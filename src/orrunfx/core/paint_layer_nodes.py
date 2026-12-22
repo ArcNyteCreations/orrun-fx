@@ -192,6 +192,44 @@ def _paint_folder(ctx, inputs, p):
     return {"layers": (*(inputs["layers"] or ()), d)}
 
 
+_FILTER = {"filter": ParamSpec("Filter", choices=("blur", "sharpen", "warp", "levels", "hue")),
+           "size": ParamSpec("Size", "m", 1e-6, 100.0, 0.0005, 0.1, 0.001, 4, help="Blur and sharpen: how far it spreads"),
+           "amount": ParamSpec("Amount", "", 0.0, 1000.0, 0.0, 4.0, 0.05, 2, help="Sharpen: how strong"),
+           "push": ParamSpec("Push", "m", 0.0, 100.0, 0.0, 0.1, 0.001, 4, help="Warp: how far it moves paint"),
+           "scale": ParamSpec("Warp size", "m", 1e-6, 10_000.0, 0.0005, 0.5, 0.001, 4), "octaves": ParamSpec("Octaves", "", 1, 12, 1, 8, 1, 0, integer=True),
+           "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True),
+           "in_low": ParamSpec("In low", min=-1e6, max=1e6, soft_min=0.0), "in_high": ParamSpec("In high", min=-1e6, max=1e6, soft_min=0.0),
+           "gamma": ParamSpec("Gamma", "", 0.01, 100.0, 0.1, 4.0, 0.01, 2),
+           "out_low": ParamSpec("Out low", min=-1e6, max=1e6, soft_min=0.0), "out_high": ParamSpec("Out high", min=-1e6, max=1e6, soft_min=0.0)}
+_FILTERD = {"filter": "blur", "size": 0.005, "amount": 1.0, "push": 0.005, "scale": 0.03, "octaves": 3, "seed": 0,
+            "in_low": 0.0, "in_high": 1.0, "gamma": 1.0, "out_low": 0.0, "out_high": 1.0}
+_HUE = {"hue": ParamSpec("Hue", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1), "saturation": ParamSpec("Saturation", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2),
+        "brightness": ParamSpec("Brightness", "", 0.0, 1000.0, 0.0, 2.0, 0.01, 2)}
+# what each filter reads, as its own setting -> the node's
+FILTERS = {"blur": {"size": "size"}, "sharpen": {"size": "size", "amount": "amount"},
+           "warp": {"amount": "push", "scale": "scale", "octaves": "octaves", "seed": "seed"},
+           "levels": {k: k for k in ("in_low", "in_high", "gamma", "out_low", "out_high")}, "hue": {k: k for k in _HUE}}
+
+
+def _filter_spec(p) -> dict:
+    return {"op": p["filter"], **{k: p[v] for k, v in FILTERS[p["filter"]].items()}}
+
+
+@node("paint_filter", "Filter Layer", "paint", "field", inputs=[LAYERS_IN, MASK_IN], outputs=[LAYERS_OUT],
+      params={**_LAYER, **_FILTER, **_HUE,
+              **{f"on_{c}": ParamSpec(f"On {v[0].lower()}", toggle=True) for c, v in CHANNELS.items()}, **_META},
+      defaults={"name": "Filter", "enabled": True, "opacity": 1.0, **_FILTERD, "hue": 0.0, "saturation": 1.0, "brightness": 1.0,
+                **{f"on_{c}": c in ("albedo", "roughness", "metal") for c in CHANNELS}, "meta": "{}"},
+      summary="{filter}: {name}")  # fmt: skip
+def _paint_filter(ctx, inputs, p):
+    """Changes the paint under it: blur, sharpen, warp, levels, or hue and saturation. Blur, sharpen and warp work along the
+    surface, so they show no seams."""
+    on = [c for c in CHANNELS if p[f"on_{c}"]]
+    if not on:
+        return {"layers": tuple(inputs["layers"] or ())}
+    return {"layers": (*(inputs["layers"] or ()), _layer(ctx, inputs, p, "filter", {"filter": {**_filter_spec(p), "channels": on}}))}
+
+
 # -- masks -------------------------------------------------------------------------------------------------------------
 _MASK = {"op": ParamSpec("Combine", choices=OPS, help="How it combines with the mask wired in"),
          "invert": ParamSpec("Invert", toggle=True),
@@ -281,6 +319,11 @@ _mask_node("mask_feature_id", "Named Face or Part", "generator", "id",
            {"name": ParamSpec("Name", text=True, help="A face, edge, corner or part named in Edit mode"),
             "width": ParamSpec("Edge width", **_SIZE)}, {"name": "", "width": 0.002},
            "A named face, edge, corner or part of the field.")
+_mask_node("mask_drips", "Drips", "generator", "drips",
+           {**_AMOUNT, "length": ParamSpec("Length", **_SIZE), "width": ParamSpec("Width", **_SIZE),
+            "direction": ParamSpec("Runs", **_DIR), "wander": ParamSpec("Wander", **_01), "seed": _SEED},
+           {"amount": 0.5, "length": 0.05, "width": 0.004, "direction": (0.0, 0.0, -1.0), "wander": 0.3, "seed": 3},
+           "Runs of rust, rain or paint down the sides.")
 _mask_node("mask_thin", "Thin Parts", "generator", "thickness", _AMOUNT, {"amount": 0.5},
            "Thin parts: fins, ears, edges light shows through.")
 
@@ -337,6 +380,9 @@ _mask_node("mask_flood", "Fill Region", "flood", "",
            "The surface reached from a point: a face, a smooth part or a whole piece.", _flood)
 _mask_node("mask_constant", "Constant Mask", "constant", "", {"value": ParamSpec("Value", **_01)}, {"value": 1.0},
            "The same everywhere.")
+_mask_node("mask_filter", "Filter Mask", "filter", "",
+           {**_FILTER, "filter": ParamSpec("Filter", choices=("blur", "sharpen", "warp", "levels"))}, _FILTERD,
+           "Changes the mask wired in: blur, sharpen, warp or levels, along the surface.", lambda c, i, p: _filter_spec(p))
 _mask_node("mask_texture", "Texture Mask", "texture", "", {}, {}, "Any texture as a mask: how bright it is.",
            lambda ctx, inputs, p: {"source": inputs["texture"] if inputs["texture"] is not None else {"value": 1.0}})
 

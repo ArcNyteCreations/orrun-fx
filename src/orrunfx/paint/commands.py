@@ -236,6 +236,9 @@ class PaintCommands:
                     chans = sorted({c for s in st for c in s.get("channels", {})})
                     er = sum(1 for s in st if s.get("erase"))
                     word += f": {len(st)} strokes ({er} erase) of {', '.join(chans) or 'nothing'}"
+                elif kind == "filter":
+                    f = d["filter"]
+                    word += f": {f['op']} of {', '.join(f.get('channels', ['albedo', 'roughness', 'metal']))}"
                 else:
                     word += ": " + ", ".join(f"{c} from {next(iter(v))}" for c, v in d.get("channels", {}).items())
                 masks = d.get("masks", [])
@@ -359,7 +362,7 @@ class PaintCommands:
         "invert", "opacity"}. Kinds: curvature {side}, ao, cavity, thickness, noise {scale, octaves, seed}, height
         {axis, start, end}, facing {direction, power}, region {center, radius | min, max, falloff}, constant,
         feature {name: a named face, edge, corner or part from field_features, width}, strokes {dabs} and
-        generator {type: edge_wear, dirt, dust, cavity_grime, position, world_normal, id, thickness, and its
+        generator {type: edge_wear, dirt, dust, cavity_grime, position, world_normal, id, thickness, drips, and its
         settings (paint_shelf lists them)}. A shelf smart mask by its name (a string) adds its masks."""
         if isinstance(mask, str):
             from .smart import shelf_masks
@@ -844,6 +847,54 @@ class PaintCommands:
             return {"index": ".".join(map(str, [*_path(index)[:-1], i + 1])) if len(_path(index)) > 1 else i + 1}
 
         return self._set_paint_stack(node, "duplicate paint layer", edit)
+
+    def paint_add_filter(self, node: str, op: str = "blur", settings: dict | None = None, channels: list | None = None,
+                         opacity: float = 1.0, index: int = -1, mask_of=None) -> dict:
+        """Add a filter: it changes all the paint under it, and stays a layer you can edit, mask, fade or hide. ``op``
+        and its ``settings``: blur (size, metres), sharpen (size, amount), warp (amount, metres; scale, octaves, seed), levels
+        (in_low, in_high, gamma, out_low, out_high) or hue (hue in degrees, saturation, brightness). ``channels``: what it
+        works on (default albedo, roughness, metal). ``mask_of``: a layer's index: the filter goes on that layer's mask
+        instead, after the masks it has (not hue). One undo step."""
+        from . import filters as F
+
+        spec = {"op": op, **(settings or {})}
+        try:
+            if mask_of is None:
+                spec = F.check({**spec, **({"channels": channels} if channels is not None else {})})
+            else:
+                spec = F.check(spec, mask=True)
+        except (TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        if mask_of is not None:
+            return self.paint_add_mask(node, mask_of, {"kind": "filter", "params": spec, "op": "replace"})
+        return self.paint_add_layer(node, {"kind": "filter", "name": op.capitalize(), "filter": spec,
+                                           "opacity": _num(opacity, "opacity", 0.0, 1.0)}, index)
+
+    def paint_show(self, node: str, show: str = "picture", layer=None) -> dict:
+        """Look at one layer of ``node``'s paint: ``layer`` shows layer (or folder) ``layer`` alone, ``mask`` where it
+        shows, white on black, ``picture`` everything again. It is for looking: paint_export takes the whole picture."""
+        if show not in ("picture", "layer", "mask"):
+            raise _err("show is picture, layer or mask")
+        host = self._paint_host(node)
+        if host is None:
+            raise _err(f"{node!r} has no paint yet (add a layer first)")
+        if self.scene.graph["nodes"][host].get("version", 1) < 2:
+            raise _err("this paint is from an older scene: turn it into nodes first (paint_to_nodes)")
+        of = ""
+        if show != "picture":
+            if layer is None:
+                raise _err("say which layer to show")
+            items, i = _get(self._paint_stack(host), layer)
+            of = items[i].get("node", "")
+            if not of:
+                raise _err("that layer is still data from an older scene: turn it into nodes first (paint_to_nodes)")
+
+        def change(gr):
+            gr.set_param(host, "show", show)
+            gr.set_param(host, "show_layer", of)
+
+        self._edit(f"show paint {show}", change)
+        return {"node": host, "show": show, "layer": of}
 
     # -- fills ---------------------------------------------------------------------------------------------------
     def paint_project_image(self, node: str, image: str, camera: dict, channel: str = "albedo",

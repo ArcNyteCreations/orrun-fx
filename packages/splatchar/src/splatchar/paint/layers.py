@@ -43,7 +43,7 @@ from .noise import fbm, fbm_gradient, groove_band, groove_frame, groove_height, 
 BLEND_MODES = ("normal", "multiply", "add", "subtract", "screen", "overlay", "detail")
 MASK_KINDS = (
     "paint", "curvature", "ao", "cavity", "thickness", "noise", "height", "facing", "region", "bake", "constant",
-    "part", "udim", "strokes", "feature", "projection", "texture", "flood",
+    "part", "udim", "strokes", "feature", "projection", "texture", "flood", "filter",
 )  # fmt: skip
 MASK_OPS = ("multiply", "add", "subtract", "max", "min", "replace")
 CLIP01 = {"roughness", "specular", "metal", "anisotropy"}

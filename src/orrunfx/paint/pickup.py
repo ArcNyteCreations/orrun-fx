@@ -51,7 +51,8 @@ class Spread:
 
     K = 9
 
-    def __init__(self, positions: np.ndarray, normals: np.ndarray, spacing: float):
+    def __init__(self, positions: np.ndarray, normals: np.ndarray, spacing: float, count: np.ndarray | None = None):
+        """``count``: how much each one stands for (clumps of samples); None: the same."""
         from scipy.spatial import cKDTree
 
         k = min(self.K, len(positions))
@@ -60,6 +61,8 @@ class Spread:
         d, i = d.reshape(len(positions), k), i.reshape(len(positions), k)
         w = np.exp(-0.5 * (d / (0.8 * h)) ** 2)
         w[(normals[i] * normals[:, None]).sum(2) <= WALL] = 0.0
+        if count is not None:
+            w *= count[i]
         w[:, 0] = np.maximum(w[:, 0], 1e-6)
         w /= w.sum(1, keepdims=True)
         self.i, self.w = i.astype(np.int32), w.astype(np.float32)

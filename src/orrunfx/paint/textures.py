@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-OPS = ("blend", "levels", "hue", "ramp", "warp", "cells", "math", "position", "direction", "mask")
+OPS = ("blend", "levels", "hue", "ramp", "warp", "cells", "math", "position", "direction", "mask", "drips")
 VECTOR = ("normal", "tangent")
 LUMA = np.array([0.2722287, 0.6740818, 0.0536895])  # ACEScg
 MAX_DEPTH = 32
@@ -77,6 +77,8 @@ def evaluate(samples, ch: str, spec: dict, call) -> tuple[np.ndarray, np.ndarray
         return 0.5 + 0.5 * samples.normals, None
     if op == "cells":
         return cells(samples, t)[:, None].repeat(3, 1), None
+    if op == "drips":
+        return drips(samples, t)[:, None].repeat(3, 1), None
     if op == "mask":
         return mask_values(samples, t.get("masks") or [], call)[:, None].repeat(3, 1), None
     if op == "warp":
@@ -175,6 +177,49 @@ def cells(samples, t: dict) -> np.ndarray:
             shade = np.where(near, _hash3(*q.T, seed + 91), shade)
             d1 = np.where(near, d, d1)
         out[at:at + (1 << 18)] = shade if t["kind"] == "cells" else np.clip(d1 if t["kind"] == "distance" else d2 - d1, 0.0, 1.0)
+    return out
+
+
+def drips(samples, t: dict) -> np.ndarray:
+    """Runs down the surface, 0 to 1: strongest where each starts, thinning and fading as it goes, with a round end.
+
+    Space across the way down is cut into cells of a few widths; each may hold a line of runs one under the other, that
+    starts at its own height. A run shows where the surface comes near its line, so it goes round corners, and only on
+    surfaces that something could run down."""
+    from splatchar.paint.noise import _hash3
+
+    down = np.asarray(t["direction"], np.float64)
+    down = down / max(np.linalg.norm(down), 1e-12)
+    a = np.eye(3)[np.abs(down).argmin()]
+    u = np.cross(down, a)
+    u /= np.linalg.norm(u)
+    v = np.cross(down, u)
+    width, length, seed = float(t["width"]), float(t["length"]), int(t["seed"])
+    amount, wander = float(t["amount"]), float(t["wander"])
+    cell, pitch = 4.0 * width, 1.6 * length
+    out = np.zeros(len(samples))
+    for at in range(0, len(samples), 1 << 18):
+        p, n = samples.positions[at:at + (1 << 18)], samples.normals[at:at + (1 << 18)]
+        z = p @ down
+        q = np.stack([p @ u, p @ v], 1)
+        c = np.floor(q / cell).astype(np.int64)
+        best = np.zeros(len(p))
+        for o in np.ndindex(3, 3):
+            k = c + (np.array(o) - 1)
+            h = [_hash3(k[:, 0], k[:, 1], np.zeros(len(k), np.int64), seed + 17 * j) for j in range(4)]
+            s = z / pitch + h[2]
+            run = np.floor(s).astype(np.int64)
+            hr = [_hash3(k[:, 0], k[:, 1], run, seed + 101 + 17 * j) for j in range(3)]
+            x = (s - run) * pitch / (length * (0.35 + 0.65 * hr[1]))  # 0 at its start, 1 at its end
+            sway = wander * width * np.stack([np.sin(z / (6.0 * width) + 6.283 * h[3]), np.cos(z / (7.3 * width) + 6.283 * h[2])], 1)
+            mid = (k + 0.2 + 0.6 * np.stack(h[:2], 1)) * cell + sway
+            d = np.linalg.norm(q - mid, axis=1)
+            r = 0.5 * width * (0.6 + 0.8 * hr[2]) * (1.0 - 0.45 * np.clip(x, 0.0, 1.0))
+            end = np.maximum(x - 1.0, 0.0) * length * (0.35 + 0.65 * hr[1])  # past its end: a round tip
+            edge = np.clip((r - np.hypot(d, end)) / (0.35 * width) + 0.5, 0.0, 1.0)
+            best = np.maximum(best, np.where(hr[0] < amount, edge * (1.0 - 0.6 * np.clip(x, 0.0, 1.0)), 0.0))
+        steep = np.clip((np.sqrt(np.maximum(1.0 - (n @ down) ** 2, 0.0)) - 0.3) / 0.4, 0.0, 1.0)
+        out[at:at + (1 << 18)] = best * steep
     return out
 
 

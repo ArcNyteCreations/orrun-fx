@@ -38,7 +38,7 @@ def _field_paint(ctx, inputs, p):
 
 def _to_v2(params: dict) -> dict:
     """The layers stay in the data parameter, so an upgraded node paints as it did (``paint_to_nodes`` makes nodes)."""
-    return params
+    return {**params, "show": "picture", "show_layer": ""}
 
 
 _V1 = NODE_VERSIONS["field_paint"][1]
@@ -46,12 +46,15 @@ _V1 = NODE_VERSIONS["field_paint"][1]
 
 @node("field_paint", "Field Paint", "field", "field", inputs=[FIELD_IN, Socket("layers", "layers")], outputs=[FIELD_OUT],
       params={**_V1.params, "stack": replace(_V1.params["stack"], label="Layers as data",
-                                             help="Layers under the wired ones, as data (from an older scene)")},
-      defaults=_V1.defaults, version=2, upgrade=_to_v2)
+                                             help="Layers under the wired ones, as data (from an older scene)"),
+              "show": ParamSpec("Show", choices=("picture", "layer", "mask"),
+                                help="picture: every layer; layer: one alone; mask: where it shows, white on black. Exporting the paint always takes the whole picture"),
+              "show_layer": ParamSpec("Of", text=True, max_len=256, help="The layer node shown alone")},
+      defaults={**_V1.defaults, "show": "picture", "show_layer": ""}, version=2, upgrade=_to_v2)
 def _field_paint2(ctx, inputs, p):
     """Paint on the field's surface: the paint layers wired in, bottom first, evaluated on its brick tiles. Evaluated
     again on whatever comes in, so the paint follows upstream changes; an import's own textures are the bottom layer."""
-    from ..paint.graph import plain
+    from ..paint.graph import plain, shown
 
     f = _need(ctx, inputs)
     if not inputs["layers"]:
@@ -60,7 +63,8 @@ def _field_paint2(ctx, inputs, p):
         under = json.loads(p["stack"] or "[]")
     except json.JSONDecodeError as e:
         raise GraphError(f"node {ctx.node_id!r}: the layer data is not JSON: {e}") from None
-    return _paint(ctx, f, p, json.dumps([*under, *plain(inputs["layers"])], separators=(",", ":")))
+    under = under if p["show"] == "picture" else []
+    return _paint(ctx, f, p, json.dumps([*under, *plain(shown(list(inputs["layers"]), p["show"], p["show_layer"]))], separators=(",", ":")))
 
 
 def _paint(ctx, f, p, stack: str) -> dict:

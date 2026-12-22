@@ -210,6 +210,8 @@ def _mask_node(m: dict) -> tuple[str, dict]:
             if [a - b for a, b in zip(c, h, strict=True)] != lo or [a + b for a, b in zip(c, h, strict=True)] != hi:
                 raise ValueError  # the halves don't give these corners back to the last digit
             p.update(shape="box", center=c, half=h)
+    elif name == "mask_filter":
+        p.update(filter_params(q))
     elif name == "mask_texture":
         if not _only(q, "source"):
             raise ValueError
@@ -267,6 +269,17 @@ def _tex_node(s: dict) -> tuple[str, dict, dict]:
                              "high": _num(s.get("hi", 1.0)), "strength": _num(s.get("strength", 1.0)),
                              "directx": bool(s.get("directx", False))}, {}
     raise ValueError
+
+
+def filter_params(spec: dict) -> dict:
+    """A filter's settings (paint.filters) as the Filter nodes have them."""
+    from .filters import DEFAULTS
+
+    q, op = {k: v for k, v in spec.items() if k != "channels"}, spec["op"]
+    q.pop("op")
+    if not _only(q, *DEFAULTS[op]):
+        raise ValueError
+    return {"filter": op, **{v: q.get(k, DEFAULTS[op][k]) for k, v in L.FILTERS[op].items()}}
 
 
 def path_params(d: dict) -> dict | None:
@@ -373,6 +386,9 @@ class _Writer:
             nid = str(want)  # as it was
         elif kind == "folder":
             nid = self.node(want, "paint_folder", p, "folder")
+        elif kind == "filter":
+            on = d["filter"].get("channels", ("albedo", "roughness", "metal"))
+            nid = self.node(want, "paint_filter", {**p, **filter_params(d["filter"]), **{f"on_{c}": c in on for c in L.CHANNELS}}, "filter")
         elif kind == "paint" and d.get("path") and (q := path_params(d)) is not None:
             nid = self.node(want, "paint_path", {**p, **q}, "path")
         elif kind == "paint":
@@ -515,6 +531,32 @@ def write(g, host: str, stack: list) -> None:
     w.finish(top)
     if g.nodes[host]["params"].get("stack") not in ("", "[]"):
         g.set_param(host, "stack", "[]")
+
+
+def shown(layers: list, show: str, node: str) -> list:
+    """What Field Paint's ``show`` paints instead of the whole stack: ``layer``: the layer node ``node`` alone (in its
+    folders); ``mask``: where it shows, white on black. The whole stack when it isn't there."""
+
+    def find(items):
+        for d in items:
+            if d.get(NODE) == node:
+                return [d]
+            if d.get("kind") == "folder" and (got := find(d.get("layers") or [])):
+                return [d, *got]
+        return None
+
+    way = find(layers) if show != "picture" else None
+    if not way:
+        return layers
+    top = {**way[-1], "enabled": True}
+    if show == "mask":
+        top = {"name": "Mask", "channels": {"albedo": {"value": 0.8}}, "masks": top.get("masks") or []}
+    for f in reversed(way[:-1]):
+        top = {**f, "enabled": True, "layers": [top], **({"opacity": 1.0} if show == "mask" else {})}
+    if show != "mask":
+        return [top]
+    flat = {"albedo": 0.0, "roughness": 1.0, "metal": 0.0, "specular": 0.0, "coat": 0.0, "opacity": 1.0, "emission": [0.0] * 3}
+    return [{"name": "Black", "channels": {c: {"value": v} for c, v in flat.items()}}, top]
 
 
 def same(a: list, b: list) -> bool:

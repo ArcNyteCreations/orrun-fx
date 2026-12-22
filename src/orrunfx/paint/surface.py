@@ -124,6 +124,9 @@ class BrickSamples:
         self._projected: list[tuple[str, np.ndarray]] = []
         self._balls: tuple[np.ndarray, np.ndarray] | None = None
         self.kept: dict = {}  # paint layers' strokes as last laid down (paint.replay)
+        self.under: dict = {}  # what lay under each filter layer at the last cook (paint.replay)
+        self.filtered: dict = {}  # filtered masks: they don't change with a brush stroke (paint.stack)
+        self.near_kept: dict = {}  # neighbours of the samples for blur and warp (paint.filters)
         self._links: tuple | None = None  # which samples are next to each other (flood)
         self.median_radius = float(np.median(self.radius)) if len(self.radius) else 0.0
 
@@ -155,6 +158,22 @@ class BrickSamples:
         hit = np.zeros(len(c), bool)
         for d in np.asarray(dabs, np.float64).reshape(-1, 4):
             hit |= ((c - d[:3]) ** 2).sum(1) <= (r + d[3] + 1e-6) ** 2
+        return np.nonzero(hit)[0]
+
+    def tiles_within(self, tiles: np.ndarray, far: float) -> np.ndarray:
+        """``tiles`` and every tile that comes within ``far`` metres of one of them."""
+        tiles = np.asarray(tiles, np.int64)
+        if far <= 0 or not len(tiles):
+            return tiles
+        self.tiles_near(np.zeros((0, 4)))  # makes the balls
+        assert self._balls is not None
+        c, r = self._balls
+        from scipy.spatial import cKDTree
+
+        hit = np.zeros(len(c), bool)
+        hit[tiles] = True
+        d, _ = cKDTree(c[tiles]).query(c, distance_upper_bound=far + 2.0 * float(r.max()))
+        hit |= d <= far + r + float(r[tiles].max()) + 1e-6
         return np.nonzero(hit)[0]
 
     def flood(self, point, angle: float, by: str) -> np.ndarray:

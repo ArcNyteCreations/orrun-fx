@@ -93,8 +93,20 @@ def _parse_items(data: list, where: str, count: list, depth: int) -> list:
                 _check_mask(m, at)
             out.append(ly)
             continue
+        if kind == "filter":
+            from . import filters as FL
+
+            try:
+                fl = FL.Filter(FL.check(d.get("filter")), str(d.get("name", "Filter")), bool(d.get("enabled", True)),
+                               float(d.get("opacity", 1.0)), [Mask(**m) for m in masks], dict(d.get("meta", {})))
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"layer {at}: {e}") from None
+            for m in fl.masks:
+                _check_mask(m, at)
+            out.append(fl)
+            continue
         if kind != "fill":
-            raise ValueError(f"layer {at}: kind is fill, paint or folder")
+            raise ValueError(f"layer {at}: kind is fill, paint, filter or folder")
         try:
             ly = layer_from_dict({**d, "masks": masks})
         except (TypeError, ValueError, KeyError) as e:
@@ -106,7 +118,7 @@ def _parse_items(data: list, where: str, count: list, depth: int) -> list:
 
 SOURCES = ("value", "noise", "bump", "grooves", "projection", "triplanar", "planar", "cylindrical", "text", "tex")
 BRICK_MASKS = ("paint", "constant", "curvature", "ao", "cavity", "thickness", "bake", "noise", "height", "facing",
-               "region", "strokes", "feature", "projection", "texture", "flood")
+               "region", "strokes", "feature", "projection", "texture", "flood", "filter")
 
 
 def _check_mask(m, i) -> None:
@@ -117,6 +129,13 @@ def _check_mask(m, i) -> None:
         q = m.params
         if q.get("by", "angle") not in ("angle", "flat", "connected") or np.asarray(q.get("point", []), np.float64).shape != (3,):
             raise ValueError(f"layer {i}: a flood mask is {{point: [x, y, z], by: angle, flat or connected, angle}}")
+    if m.kind == "filter":
+        from .filters import check as check_filter
+
+        try:
+            check_filter(m.params, mask=True)
+        except ValueError as e:
+            raise ValueError(f"layer {i}: mask: {e}") from None
     if m.kind == "texture":
         from .textures import check
 
@@ -351,6 +370,7 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
     placed as before. ``detail``: texels a tile side (0 the store's own, 8, 16, 32, -1 auto). ``stack``: the layers
     as data (the node's JSON list); with it, a stack that differs from the last one on this field only in brush
     strokes repaints only the tiles those strokes reach."""
+    from .filters import NeedsWhole
     from .replay import Replay
     from .surface import TileSamples
 
@@ -363,13 +383,16 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
         dirty = changed_strokes(was[1], stack) if was is not None else None
         if was is not None and dirty is not None:
             mapper = dab_mapper(field)
-            tiles = _with_pickups(s, replay.pending(), s.tiles_near(_reach(dirty, mapper)), mapper)
+            tiles = _with_pickups(s, replay.pending(), s.tiles_near(_reach(dirty, mapper)), mapper, _filter_reach(s, layers))
             if not len(tiles):
                 stores = was[3]
             elif len(tiles) <= PARTIAL * len(s.tile_starts()):
                 part = TileSamples(s, tiles)
                 replay.index = part.index
-                stores = s.patch(was[3], tiles, _evaluate(field, part, layers, cell, mapper, replay))
+                try:
+                    stores = s.patch(was[3], tiles, _evaluate(field, part, layers, cell, mapper, replay))
+                except NeedsWhole:
+                    pass
                 replay.index = None
     if stores is None:
         stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field), replay))
@@ -387,7 +410,7 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
     from . import fills as F
     from .anchors import follow
     from .features import resolver
-    from .stack import evaluate
+    from .stack import evaluate, over_all
     from .strokes import rasterise
 
     named = resolver(field, s.positions, cell)
@@ -398,6 +421,9 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
         q = p["flood"]
         at = follow(field, q.get("anchor"), np.array([[*map(float, q["point"]), 1.0]]))[0, :3]
         return {"values": s.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle")))}
+
+    def filters(ly, below, push):
+        return replay.filter(at[id(ly.meta)], ly.spec, below, push) if replay is not None else over_all(s, ly.spec, below, None, push)
 
     at = {id(ly.meta): k for k, ly in _paths(layers)} if replay is not None else {}  # (the stack copies layers, not meta)
 
@@ -411,14 +437,14 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
         return painted, alpha
 
     try:
-        got = evaluate(s, layers, features, projections_of(s, layers), strokes=strokes,
+        got = evaluate(s, layers, features, projections_of(s, layers), strokes=strokes, filters=filters,
                        fills=lambda c, spec, at=None: F.evaluate(s if at is None else at, c, spec))
         if replay is not None:
             replay.finish()
         return got
     except Exception:
         if replay is not None:
-            replay.kept.clear()  # some layers may be ahead of the picture
+            replay.forget()  # some layers may be ahead of the picture
         raise
 
 
@@ -428,7 +454,7 @@ def _paths(layers: list, pre: str = ""):
     for i, ly in enumerate(layers):
         if isinstance(ly, Folder):
             yield from _paths(ly.children, f"{pre}{i}.")
-        elif ly.kind == "paint":
+        elif ly.kind in ("paint", "filter"):
             yield f"{pre}{i}", ly
 
 
@@ -501,16 +527,24 @@ def _changed_item(x: dict, y: dict) -> list | None:
     return [(s, x.get("frames", "")) for s in p[k:]] + [(s, y.get("frames", "")) for s in q[k:]]
 
 
-def _with_pickups(s, strokes: list, tiles: np.ndarray, mapper) -> np.ndarray:
+def _filter_reach(s, layers: list) -> float:
+    """How far a stroke's change can travel through the filter layers of a stack."""
+    from .filters import reach
+
+    return sum(reach(ly.spec, 2.0 * s.median_radius) for ly in _walk(layers) if ly.kind == "filter" and ly.enabled)
+
+
+def _with_pickups(s, strokes: list, tiles: np.ndarray, mapper, far: float = 0.0) -> np.ndarray:
     """``tiles`` and those of every smudge, soften and clone stroke in ``strokes`` (the ones to play again) that meets
-    them, over and over: such a stroke carries a change from one end to the other, and is played back on all it reads."""
+    them, over and over: such a stroke carries a change from one end to the other, and is played back on all it reads. ``far``: filters carry it on this much."""
     todo = [set(s.tiles_near(_reach([x], mapper)).tolist()) for x in strokes]
-    have = set(tiles.tolist())
+    have = set(s.tiles_within(tiles, far).tolist())
     while have:
         hit = [bool(t & have) for t in todo]
         if not any(hit):
             break
-        have = have.union(*(t for t, h in zip(todo, hit, strict=True) if h))
+        new = set().union(*(t for t, h in zip(todo, hit, strict=True) if h)) - have
+        have |= set(s.tiles_within(np.array(sorted(new), np.int64), far).tolist())
         todo = [t for t, h in zip(todo, hit, strict=True) if not h]
     return np.array(sorted(have), np.int64)
 

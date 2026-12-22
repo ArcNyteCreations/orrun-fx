@@ -65,6 +65,7 @@ class Replay:
     def __init__(self, whole, stack: list, images):
         self.whole, self.kept = whole, whole.kept
         self.layers = keys(stack, images)
+        self.filters: set[str] = set()  # filter layers this cook ran
         self.met: set[str] = set()  # layers this cook laid down
         self.index = None  # the rows of the part being cooked; None: all
         for at in [k for k in self.kept if k not in self.layers]:
@@ -110,6 +111,30 @@ class Replay:
         """Forget layers this cook passed over (hidden ones): what lies under them may have changed unseen."""
         for at in [k for k in self.kept if k not in self.met]:
             del self.kept[at]
+        for at in [k for k in self.whole.under if k not in self.filters]:
+            del self.whole.under[at]
+
+    def forget(self) -> None:
+        """Nothing kept can be trusted (a cook stopped half way)."""
+        self.kept.clear()
+        self.whole.under.clear()
+
+    def filter(self, at: str, spec: dict, below: dict, push) -> dict:
+        """What filter layer ``at`` makes of the channels under it, on the samples being cooked. It reads past them,
+        so what lies under it is kept for the whole object, and a stroke's tiles are brought up to date in that."""
+        from .filters import NeedsWhole
+        from .stack import over_all
+
+        self.filters.add(at)
+        ix, under = self.index, self.whole.under
+        if ix is None:
+            under[at] = {c: np.array(v, np.float32) for c, v in below.items()}
+        else:
+            if at not in under:
+                raise NeedsWhole
+            for c, v in below.items():
+                under[at][c][ix] = v
+        return over_all(self.whole, spec, under[at], ix, push)
 
     @staticmethod
     def _take_back(st: State) -> None:
