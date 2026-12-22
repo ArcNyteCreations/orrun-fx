@@ -330,33 +330,48 @@ def voronoi_cells(solid, seeds: np.ndarray):
     close to linear in the number of seeds.
     """
     out = []
+    near = None
+    if len(seeds) > MANY:  # sorting every seed for each of them would take the longest: the closest will do, nearly always
+        from scipy.spatial import KDTree
+
+        near = KDTree(seeds).query(seeds, CLOSE)[1]
     for i, si in enumerate(seeds):
-        cell = solid
-        d = np.linalg.norm(seeds - si, axis=1)
-        order = np.argsort(d)
-        v, _ = _arrays(cell)
-        reach = float(np.max(np.linalg.norm(v - si, axis=1))) if len(v) else 0.0
-        cuts = []
-        for j in order:
-            if j == i:
-                continue
-            if d[j] * 0.5 > reach:
-                break
-            if d[j] < 1e-9:
-                continue
-            n = (seeds[j] - si) / d[j]
-            off = float(np.dot(n, 0.5 * (si + seeds[j])))
-            before = cell.volume()
-            cut = cell.trim_by_plane(tuple(-n), -off)
-            if cut.volume() < before - 1e-12 * max(before, 1.0):
-                cuts.append((int(j), n, off))
-                cell = cut
-                if cell.is_empty():
-                    break
-                v, _ = _arrays(cell)
-                reach = float(np.max(np.linalg.norm(v - si, axis=1))) if len(v) else 0.0
-        out.append((cell, cuts))
+        got = _cell(solid, seeds, i, near[i]) if near is not None else None
+        out.append(got if got is not None else _cell(solid, seeds, i))
     return out
+
+
+MANY, CLOSE = 2000, 96  # seeds from which on a cell looks at only its closest first, and at how many
+
+
+def _cell(solid, seeds: np.ndarray, i: int, among: np.ndarray | None = None):
+    """One cell of ``voronoi_cells``. ``among``: the seeds to look at; None if they did not settle it."""
+    si, cell = seeds[i], solid
+    ids = np.arange(len(seeds)) if among is None else among
+    dist = np.linalg.norm(seeds[ids] - si, axis=1)
+    order = np.argsort(dist)
+    v, _ = _arrays(cell)
+    reach = float(np.max(np.linalg.norm(v - si, axis=1))) if len(v) else 0.0
+    cuts = []
+    for j, d in zip(ids[order].tolist(), dist[order], strict=True):
+        if j == i:
+            continue
+        if d * 0.5 > reach:
+            return cell, cuts
+        if d < 1e-9:
+            continue
+        n = (seeds[j] - si) / d
+        off = float(np.dot(n, 0.5 * (si + seeds[j])))
+        before = cell.volume()
+        cut = cell.trim_by_plane(tuple(-n), -off)
+        if cut.volume() < before - 1e-12 * max(before, 1.0):
+            cuts.append((j, n, off))
+            cell = cut
+            if cell.is_empty():
+                return cell, cuts
+            v, _ = _arrays(cell)
+            reach = float(np.max(np.linalg.norm(v - si, axis=1))) if len(v) else 0.0
+    return (cell, cuts) if among is None else None
 
 
 # -- interior detail -------------------------------------------------------------------------------
