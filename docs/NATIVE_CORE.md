@@ -143,6 +143,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `winding_inside` (500 points, 40k triangles) | `fracture.winding_inside` (fracture seeds); same answers off the surface | 66 vs 4762 ms |
 | `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
 | `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
+| `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`

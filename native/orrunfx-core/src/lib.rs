@@ -24,6 +24,7 @@ mod chunks;
 mod concat;
 mod edges;
 mod gen;
+mod images;
 mod lodsel;
 mod mesh;
 mod meshq;
@@ -442,6 +443,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bake::tile_fit_prep, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_dilate, m)?)?;
     m.add_function(wrap_pyfunction!(bake::brick_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(images::triplanar_read, m)?)?;
     m.add_function(wrap_pyfunction!(bc::bc7_encode, m)?)?;
     m.add_function(wrap_pyfunction!(bc::bc7_decode, m)?)?;
     m.add_function(wrap_pyfunction!(bc::bc4_encode, m)?)?;

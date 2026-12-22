@@ -308,6 +308,18 @@ def _quad_positions():
     return [q.V, q.F]
 
 
+def _triplanar_read():
+    from orrunfx.paint.fills import _triplanar
+
+    g = np.random.default_rng(3)
+    img, w = g.random((7, 9, 4)), g.random((300, 3)) ** 4
+    w[:100] = np.eye(3)[g.integers(0, 3, 100)]  # square to an axis
+    w[100:120] = 0.0
+    q = P64 * 3.0
+    q[:4] = [[0.0, 1.0, -1.0], [-1e-18, 0.5, 2.0], [1.0, 1.0, 1.0], [-7.25, 1e6, 0.0]]  # on the seams, and far out
+    return [*_triplanar(img, q, w, (0.7, -0.7)), _triplanar(img, q, w)[0]]
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -352,6 +364,7 @@ CALLS = {
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
     "quad_positions": lambda t: _quad_positions(),
+    "triplanar_read": lambda t: _triplanar_read(),
 }
 
 
