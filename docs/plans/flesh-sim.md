@@ -109,7 +109,7 @@ spot on the atlas and on the imported body. No hand-placed points.
 
 First result (2026-12-22, `experimental/flesh-fit/fit_atlas.py`, shoulder set: 28 bones, 27 muscles, left side): after the
 warp the skins agree within 1.4 mm at the median (95 %: 7 mm) on both bodies. Every bone and muscle is fully inside but the
-short biceps head (98 %, its lower tendon). Bones as whole shapes sit within 10 mm of the warp (humerus worst). Muscles
+short biceps head (98 %) and, on the woman, the lowest chest part (99 %). Bones as whole shapes sit within 10 mm of the warp (humerus worst). Muscles
 come out at 0.51 to 0.76 of the atlas volume on the woman and 0.73 to 0.98 on the heavy body. The atlas' arms hang against
 its sides, so trunk and arm shapes each follow only their own skin; without that the lower ribs came out through the skin.
 Not checked yet: overlaps between shapes, joints against the bones' own ends, the right side, the rest of the body.
