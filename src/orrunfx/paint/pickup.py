@@ -33,7 +33,7 @@ class Near:
         from scipy.spatial import cKDTree
 
         self.p, self.n, self.h = positions, normals, max(float(spacing), 1e-12)
-        self.tree = cKDTree(positions)
+        self.tree = cKDTree(positions, balanced_tree=False, compact_nodes=False)  # built for one stroke: quick to build
 
     def at(self, points: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         k = min(self.K, len(self.p))
@@ -105,6 +105,11 @@ def play(samples, op: str, dabs: np.ndarray, src: np.ndarray | None, strength: f
     balls = reach(dabs, src, op)
     lo, hi = (balls[:, :3] - balls[:, 3:]).min(0) - 2 * h, (balls[:, :3] + balls[:, 3:]).max(0) + 2 * h
     box = np.nonzero(((P >= lo) & (P <= hi)).all(1))[0]
+    if len(box):  # just what lies in its reach, so that a cook of only some tiles sees the very same samples
+        q, hit = P[box], np.zeros(len(box), bool)
+        for b in balls:
+            hit |= ((q - b[:3]) ** 2).sum(1) <= b[3] ** 2
+        box = box[hit]
     if not len(box) or not len(dabs):
         return cov, look
     p, nn = P[box], N[box]

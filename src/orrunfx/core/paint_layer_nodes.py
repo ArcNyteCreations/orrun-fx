@@ -82,8 +82,6 @@ def _layer(ctx, inputs, p, kind: str, more: dict) -> dict:
          "masks": list(inputs["mask"] or ()), **more, "node": ctx.node_id}
     if p["enabled"]:
         del d["enabled"]
-    if not d["masks"]:
-        del d["masks"]
     meta = _data(ctx, p["meta"], "notes", dict)
     if meta:
         d["meta"] = meta

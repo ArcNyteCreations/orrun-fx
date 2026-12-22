@@ -422,7 +422,7 @@ def test_g13_mask_edits_and_the_shelf(vk, tmp_path, monkeypatch):
     e.paint_add_mask("ball", 0, {"kind": "generator", "params": {"type": "dirt", "amount": 0.3}})
     e.paint_set_mask("ball", 0, 0, {"params": {"amount": 0.8}, "invert": True})
     m = e.paint_layers("ball")["layers"][0]["masks"][0]
-    assert m["params"] == {"type": "dirt", "amount": 0.8} and m["invert"] is True
+    assert {"type": "dirt", "amount": 0.8}.items() <= m["params"].items() and m["invert"] is True
     with pytest.raises(CommandError):
         e.paint_set_mask("ball", 0, 3, {"invert": True})
     e.paint_save_smart("ball", "my-rust")

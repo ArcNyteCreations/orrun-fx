@@ -351,24 +351,28 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
     placed as before. ``detail``: texels a tile side (0 the store's own, 8, 16, 32, -1 auto). ``stack``: the layers
     as data (the node's JSON list); with it, a stack that differs from the last one on this field only in brush
     strokes repaints only the tiles those strokes reach."""
+    from .replay import Replay
     from .surface import TileSamples
 
     inst, s, cell = _samples_for(field, resolution, detail, layers)
     images = _stamps(stack) if stack is not None else None
     stores = None
-    if stack is not None:
+    replay = Replay(s, stack, images) if stack is not None else None
+    if replay is not None:
         was = next((d for d in _DONE if d[0] is s and d[2] == images), None)
         dirty = changed_strokes(was[1], stack) if was is not None else None
         if was is not None and dirty is not None:
             mapper = dab_mapper(field)
-            tiles = _with_pickups(s, stack, s.tiles_near(_reach(dirty, mapper)), mapper)
+            tiles = _with_pickups(s, replay.pending(), s.tiles_near(_reach(dirty, mapper)), mapper)
             if not len(tiles):
                 stores = was[3]
             elif len(tiles) <= PARTIAL * len(s.tile_starts()):
                 part = TileSamples(s, tiles)
-                stores = s.patch(was[3], tiles, _evaluate(field, part, layers, cell, mapper))
+                replay.index = part.index
+                stores = s.patch(was[3], tiles, _evaluate(field, part, layers, cell, mapper, replay))
+                replay.index = None
     if stores is None:
-        stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field)))
+        stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field), replay))
     if stack is not None:
         _DONE.insert(0, (s, stack, images, stores))
         del _DONE[_KEEP:]
@@ -379,7 +383,7 @@ PARTIAL = 0.5  # more of the tiles than this: the whole stack is as quick
 _DONE: list = []  # the last results: (samples, stack as data, image stamps, stores), newest first
 
 
-def _evaluate(field, s, layers: list, cell: float, mapper) -> dict:
+def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
     from . import fills as F
     from .anchors import follow
     from .features import resolver
@@ -395,9 +399,37 @@ def _evaluate(field, s, layers: list, cell: float, mapper) -> dict:
         at = follow(field, q.get("anchor"), np.array([[*map(float, q["point"]), 1.0]]))[0, :3]
         return {"values": s.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle")))}
 
-    return evaluate(s, layers, features, projections_of(s, layers),
-                    strokes=lambda ly, below: rasterise(s, ly.meta.get("strokes", []), mapper(ly.meta.get("frames", "")), below),
-                    fills=lambda c, spec, at=None: F.evaluate(s if at is None else at, c, spec))
+    at = {id(ly.meta): k for k, ly in _paths(layers)} if replay is not None else {}  # (the stack copies layers, not meta)
+
+    def strokes(ly, below):
+        move = mapper(ly.meta.get("frames", ""))
+        if id(ly.meta) not in at:
+            return rasterise(s, ly.meta.get("strokes", []), move, below)
+        begin, rest = replay.start(at[id(ly.meta)])
+        painted, alpha = rasterise(s, rest, move, below, begin)
+        replay.done(at[id(ly.meta)], painted, alpha)
+        return painted, alpha
+
+    try:
+        got = evaluate(s, layers, features, projections_of(s, layers), strokes=strokes,
+                       fills=lambda c, spec, at=None: F.evaluate(s if at is None else at, c, spec))
+        if replay is not None:
+            replay.finish()
+        return got
+    except Exception:
+        if replay is not None:
+            replay.kept.clear()  # some layers may be ahead of the picture
+        raise
+
+
+def _paths(layers: list, pre: str = ""):
+    from .stack import Folder
+
+    for i, ly in enumerate(layers):
+        if isinstance(ly, Folder):
+            yield from _paths(ly.children, f"{pre}{i}.")
+        elif ly.kind == "paint":
+            yield f"{pre}{i}", ly
 
 
 def _placed(stores: list, inst: list, cell: float):
@@ -469,27 +501,18 @@ def _changed_item(x: dict, y: dict) -> list | None:
     return [(s, x.get("frames", "")) for s in p[k:]] + [(s, y.get("frames", "")) for s in q[k:]]
 
 
-def _with_pickups(s, stack: list, tiles: np.ndarray, mapper) -> np.ndarray:
-    """``tiles`` and those of every smudge, soften and clone stroke that meets them, over and over: such a stroke carries
-    a change from one end to the other, and is played back on all it reads."""
-    left = [(st, d.get("frames", "")) for d in _paint_items(stack) for st in d.get("strokes", []) if st.get("op")]
-    todo = [set(s.tiles_near(_reach([x], mapper)).tolist()) for x in left]
+def _with_pickups(s, strokes: list, tiles: np.ndarray, mapper) -> np.ndarray:
+    """``tiles`` and those of every smudge, soften and clone stroke in ``strokes`` (the ones to play again) that meets
+    them, over and over: such a stroke carries a change from one end to the other, and is played back on all it reads."""
+    todo = [set(s.tiles_near(_reach([x], mapper)).tolist()) for x in strokes]
     have = set(tiles.tolist())
     while have:
-        hit = [t for t in todo if t & have]
-        if not hit:
+        hit = [bool(t & have) for t in todo]
+        if not any(hit):
             break
-        have = have.union(*hit)
-        todo = [t for t in todo if not t & have]
+        have = have.union(*(t for t, h in zip(todo, hit, strict=True) if h))
+        todo = [t for t, h in zip(todo, hit, strict=True) if not h]
     return np.array(sorted(have), np.int64)
-
-
-def _paint_items(stack: list):
-    for d in stack:
-        if d.get("kind") == "folder":
-            yield from _paint_items(d.get("layers", []))
-        elif d.get("kind") == "paint":
-            yield d
 
 
 def _reach(strokes: list, mapper) -> np.ndarray:

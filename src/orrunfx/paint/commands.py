@@ -14,6 +14,7 @@ import numpy as np
 PAINT_COMMANDS = ("paint_layers", "paint_describe", "paint_shelf", "paint_add_layer", "paint_add_folder",
                   "paint_set_layer", "paint_move_layer", "paint_remove_layer", "paint_add_mask", "paint_set_mask",
                   "paint_remove_mask", "paint_smart_material", "paint_save_smart", "paint_stroke", "paint_erase",
+                  "paint_path", "paint_set_path", "paint_fill_region", "paint_duplicate_layer",
                   "paint_project_image", "paint_fill_image", "paint_text", "paint_material_folder", "paint_detail",
                   "paint_to_nodes", "paint_export", "paint_ai_views", "paint_ai_texture")  # fmt: skip
 PAINT_READS = ("paint_layers", "paint_describe", "paint_shelf", "paint_export", "paint_ai_views")
@@ -502,7 +503,8 @@ class PaintCommands:
                      flow: float = 1.0, spacing: float | None = None, layer=None, channels: dict | None = None,
                      emission: list | None = None, erase: bool = False, tip: str = "round", seed: int = 0,
                      mirror: str = "", origin: list | None = None, pressure: list | None = None,
-                     pressure_to: str = "radius") -> dict:
+                     pressure_to: str = "radius", brush: str = "paint", strength: float = 1.0,
+                     source: list | None = None, touch: list | None = None, radial: dict | None = None) -> dict:
         """A brush stroke on ``node``'s surface along the 3D polyline ``points`` (metres, world; points off the
         surface paint what lies within ``radius`` of them). It lays down ``color`` (sRGB 0..1), ``roughness``,
         ``metal``, ``emission`` (sRGB colour; brightness from ``channels``) and any of ``channels``: {specular,
@@ -512,11 +514,15 @@ class PaintCommands:
         it names, or all). Dabs every ``spacing`` (default a quarter of the radius), each full out to ``hardness``
         of the radius and soft to its rim, at ``flow``. ``tip``: round, square, spatter, grain, chalk.
         ``mirror``: "x", "xz", ... paints the mirror images too, across planes through ``origin`` (default the
-        object's centre). ``pressure``: one 0..1 per point (a pen) scales the ``pressure_to`` radius, flow or both.
+        object's centre). ``radial`` {"count", "axis"} repeats it turned about that point. ``brush``: "smudge" drags the
+        paint already there along the stroke, "soften" blurs it, "clone" copies it from ``source`` (the point to copy
+        from when the brush is at the stroke's first point); each by ``strength`` 0..1 on the channels ``touch`` (default
+        albedo, roughness, metal), over what lies below; they take no colour. ``pressure``: one 0..1 per point (a pen) scales the ``pressure_to`` radius, flow or both.
         On a Character Body the stroke is kept in the body's rest pose, so it stays put when the body is posed;
         on other fields it is anchored to the shape under it and moves when that shape is moved or resized."""
+        from . import pickup
         from .anchors import anchor_for
-        from .strokes import TIPS, encode_dabs
+        from .strokes import TIPS, check_stroke, encode_dabs
 
         if not isinstance(points, (list, tuple)) or not points:
             raise _err("points must be a list of [x, y, z]")
@@ -527,6 +533,13 @@ class PaintCommands:
         flow = _num(flow, "flow", 0.0, 1.0)
         if tip not in TIPS:
             raise _err(f"tip is one of {', '.join(TIPS)}")
+        moving = brush in pickup.OPS
+        if not moving and brush != "paint":
+            raise _err(f"brush is paint, {', '.join(pickup.OPS)}")
+        if moving and (erase or tip != "round"):
+            raise _err(f"a {brush} stroke is round and doesn't erase")
+        if (source is not None) != (brush == "clone"):
+            raise _err("a clone stroke needs source: the point to copy from" if source is None else "source is for the clone brush")
         if not isinstance(mirror, str) or any(a not in "xyz" for a in mirror):
             raise _err("mirror is letters of x, y, z (or empty)")
         if pressure_to not in ("radius", "flow", "both"):
@@ -562,11 +575,11 @@ class PaintCommands:
         extra = dict(channels or {})
         if not isinstance(channels or {}, dict):
             raise _err("channels is a dict channel -> value")
-        strength = _num(extra.pop("emission_strength", 1.0), "emission_strength", 0.0, 1e6)
+        glow = _num(extra.pop("emission_strength", 1.0), "emission_strength", 0.0, 1e6)
         if emission is not None:
             e = _vec3(emission, "emission")
             lin = [((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92 for v in e]
-            chans["emission"] = [float(v) * strength for v in lin]
+            chans["emission"] = [float(v) * glow for v in lin]
         for c, v in extra.items():
             if c == "height":
                 chans[c] = _num(v, "height (mm)", -100.0, 100.0)
@@ -575,10 +588,12 @@ class PaintCommands:
             elif c == "albedo":
                 chans[c] = _srgb(v, "albedo")
             elif c == "emission":
-                chans[c] = [float(x) * strength for x in _vec3(v, "emission")]
+                chans[c] = [float(x) * glow for x in _vec3(v, "emission")]
             else:
                 raise _err(f"channel {c!r} isn't painted by brush (color, emission, {', '.join(CHANNEL_ARGS)})")
-        if not chans and not erase and layer is None:
+        if moving and chans:
+            raise _err(f"a {brush} stroke moves the paint that is there: give touch (channel names), not colours")
+        if not chans and not erase and not moving and layer is None:
             raise _err("give color, roughness, metal, emission or channels for a paint stroke (or erase=True)")
         f = self._paint_under(node)
         stroke: dict = {"d64": encode_dabs(D), "channels": chans, "tip": tip}
@@ -586,11 +601,24 @@ class PaintCommands:
             stroke["erase"] = True
         if seed:
             stroke["seed"] = int(seed)
+        if moving:
+            stroke.update(op=brush, strength=_num(strength, "strength", 0.0, 1.0), channels={})
+            if touch is not None:
+                stroke["touch"] = ["albedo" if c == "color" else c for c in touch] if isinstance(touch, list) else touch
+            if source is not None:
+                stroke["from"] = [a - float(b) for a, b in zip(_vec3(source, "source"), pts[0], strict=True)]
+        if radial is not None:
+            stroke["radial"] = radial
+        try:
+            check_stroke({**stroke, "erase": True} if erase else stroke if chans or moving else {**stroke, "erase": True})
+        except ValueError as x:
+            raise _err(str(x).replace("stroke 0: ", "")) from None
         lo = hi = None
         if f is not None:
             lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
-        if mirror:
-            stroke["mirror"] = mirror
+        if mirror or radial:
+            if mirror:
+                stroke["mirror"] = mirror
             stroke["origin"] = _vec3(origin, "origin") if origin is not None else \
                 [float(v) for v in ((lo + hi) / 2 if lo is not None else np.zeros(3))]
         body = None
@@ -601,7 +629,7 @@ class PaintCommands:
                 body = body_of(f)
             except Exception:  # noqa: BLE001 - a field the sculpt core can't read
                 body = None
-            if body is not None and mirror and origin is None:  # a body mirrors across its own rest centre
+            if body is not None and (mirror or radial) and origin is None:  # a body mirrors across its own rest centre
                 _names, a, b, _r = body.state.bone_rows(posed=False)
                 ends = np.concatenate([a, b])
                 stroke["origin"] = [float(v) for v in (ends.min(0) + ends.max(0)) / 2]
@@ -617,7 +645,7 @@ class PaintCommands:
                 if ly.get("kind", "fill") == "fill":  # a P1 stroke layer: a fill with a strokes mask
                     masks = ly.get("masks", [])
                     k = next((j for j, m in enumerate(masks) if m.get("kind") == "strokes"), None)
-                    if k is None or erase or mirror or tip != "round":
+                    if k is None or erase or mirror or radial or moving or tip != "round":
                         raise _err(f"paint layer {layer} is a fill layer (pick a paint layer, or none for a new one)")
                     masks = copy.deepcopy(masks)
                     if len(masks[k]["params"]["dabs"]) + len(D) > 16 * MAX_DABS:
@@ -627,7 +655,7 @@ class PaintCommands:
                     return {"index": layer, "dabs": len(D)}
                 if ly.get("kind") != "paint":
                     raise _err(f"layer {layer} is a folder: strokes go into a paint layer")
-                if not chans and not erase:  # no channels given: the layer's last brush again
+                if not chans and not erase and not moving:  # no channels given: the layer's last brush again
                     last = next((x for x in reversed(ly.get("strokes", [])) if not x.get("erase")), None)
                     if last is None:
                         raise _err("give color, roughness, metal, emission or channels for a paint stroke")
@@ -637,12 +665,12 @@ class PaintCommands:
                 return {"index": layer, "dabs": len(D)}
             if erase:
                 raise _err("an erase stroke goes into an existing paint layer (layer=)")
-            ly = {"kind": "paint", "name": "Paint", "strokes": []}
+            ly = {"kind": "paint", "name": brush.capitalize(), "strokes": []}
             st = self._body_stroke(ly, stroke, body, D)
             stack.append({**ly, "strokes": [st[0]], **st[1]})
             return {"index": len(stack) - 1, "dabs": len(D)}
 
-        return self._set_paint_stack(node, "paint erase" if erase else "paint stroke", edit)
+        return self._set_paint_stack(node, "paint erase" if erase else f"{brush} stroke" if moving else "paint stroke", edit)
 
     @staticmethod
     def _body_stroke(layer: dict, stroke: dict, body, D: np.ndarray) -> tuple[dict, dict]:
@@ -661,8 +689,12 @@ class PaintCommands:
             set_["frames"] = json.dumps(frames.to_dict(), separators=(",", ":"))
         if not frames.identity(state):
             D = D.copy()
+            first = D[0, :3].copy()
             D[:, :3] = frames.map(state, D[:, :3], to_rest=True)
             stroke = {**stroke, "d64": encode_dabs(D)}
+            if "from" in stroke:
+                src = frames.map(state, (first + np.asarray(stroke["from"]))[None], to_rest=True)[0]
+                stroke["from"] = [float(v) for v in src - D[0, :3]]
         return stroke, set_
 
     def paint_erase(self, node: str, points: list, radius: float, layer, hardness: float = 0.5, flow: float = 1.0,
@@ -682,6 +714,136 @@ class PaintCommands:
         return self.paint_stroke(node, points, radius, color=[0, 0, 0] if ch and "albedo" in ch else None,
                                  emission=[0, 0, 0] if ch and "emission" in ch else None, hardness=hardness,
                                  flow=flow, layer=layer, channels=extra or None, erase=True, mirror=mirror, tip=tip)
+
+    # -- paths and regions -------------------------------------------------------------------------------------------
+    def paint_path(self, node: str, points: list, radius: float = 0.005, color: list | None = None,
+                   channels: dict | None = None, closed: bool = False, smooth: bool = True, hardness: float = 0.8,
+                   flow: float = 1.0, spacing: float = 0.25, tip: str = "round", mirror: str = "",
+                   origin: list | None = None, radial: dict | None = None, name: str = "Path", layer=None) -> dict:
+        """A brush line through ``points`` on ``node``'s surface (world metres) as a layer that stays a path: move its
+        points or change its brush later (paint_set_path) and it is laid down again. ``smooth`` curves through the
+        points, ``closed`` joins the ends, ``spacing`` in radii (over 2 leaves gaps: rivets, stitches). ``color`` (sRGB)
+        and ``channels`` {roughness, metal, specular, height (mm), opacity, coat, emission, anisotropy} are what it lays
+        down. ``mirror``, ``origin`` and ``radial`` as paint_stroke. It follows the shape under it as strokes do."""
+        from .anchors import anchor_for
+
+        if not isinstance(points, (list, tuple)) or not points:
+            raise _err("points must be a list of [x, y, z]")
+        pts = np.array([_vec3(p, "each point") for p in points], np.float64)
+        ch = dict(channels or {})
+        if color is not None:
+            ch["albedo"] = _srgb(color)
+        if not ch:
+            raise _err("give color or channels for the path to lay down")
+        st: dict = {"path": {"points": pts.tolist(), "closed": bool(closed), "smooth": bool(smooth),
+                             "radius": _num(radius, "radius", 1e-6, 100.0), "hardness": _num(hardness, "hardness", 0.0, 1.0),
+                             "flow": _num(flow, "flow", 0.0, 1.0), "spacing": _num(spacing, "spacing", 0.01, 100.0)},
+                    "channels": ch, "tip": tip, "snap": True}
+        if radial is not None:
+            st["radial"] = radial
+        f = self._paint_under(node)
+        body = self._paint_body(f)
+        if mirror or radial:
+            if mirror:
+                st["mirror"] = mirror
+            st["origin"] = _vec3(origin, "origin") if origin is not None else self._paint_middle(f, body)
+        d: dict = {"kind": "paint", "name": str(name), "path": True}
+        if body is not None:
+            from ..sculpt.body import Frames
+
+            d["frames"] = json.dumps(Frames.capture(body.state, "skin").to_dict(), separators=(",", ":"))
+        elif f is not None and (a := anchor_for(f, pts)) is not None:
+            st["anchor"] = a
+        return self.paint_add_layer(node, {**d, "strokes": [st]}, folder=layer)
+
+    def paint_set_path(self, node: str, layer, changes: dict) -> dict:
+        """Change path layer ``layer`` of ``node``: any of points (the whole list), closed, smooth, radius, hardness,
+        flow, spacing, tip and channels {channel: value, or null to stop painting it}. One undo step."""
+        if not isinstance(changes, dict):
+            raise _err("changes is a dict of path settings")
+        keys = ("points", "closed", "smooth", "radius", "hardness", "flow", "spacing")
+        if any(k not in (*keys, "tip", "channels") for k in changes):
+            raise _err(f"a path has {', '.join(keys)}, tip and channels")
+
+        def edit(stack):
+            items, i = _get(stack, layer)
+            ly = items[i]
+            if not ly.get("path") or not ly.get("strokes"):
+                raise _err(f"paint layer {layer} is not a path")
+            st = copy.deepcopy(ly["strokes"][0])
+            st["path"].update({k: v for k, v in changes.items() if k in keys})
+            if "points" in changes:
+                st["path"]["points"] = [_vec3(p, "each point") for p in changes["points"]]
+                f = self._paint_under(node)
+                if "anchor" in st and f is not None:
+                    from .anchors import anchor_for
+
+                    st["anchor"] = anchor_for(f, np.array(st["path"]["points"])) or st["anchor"]
+            if "tip" in changes:
+                st["tip"] = changes["tip"]
+            ch = {**st["channels"], **(changes.get("channels") or {})}
+            st["channels"] = {c: v for c, v in ch.items() if v is not None}
+            items[i] = _check_layer({**ly, "strokes": [st]})
+            return {"index": layer}
+
+        return self._set_paint_stack(node, "paint path", edit)
+
+    @staticmethod
+    def _paint_body(f):
+        from ..core.sculpt_nodes import body_of
+
+        try:
+            return body_of(f) if f is not None else None
+        except Exception:  # noqa: BLE001 - a field the sculpt core can't read
+            return None
+
+    @staticmethod
+    def _paint_middle(f, body) -> list[float]:
+        """What symmetry goes about when no origin is given: a body's rest centre, else the object's."""
+        if body is not None:
+            _names, a, b, _r = body.state.bone_rows(posed=False)
+            ends = np.concatenate([a, b])
+            return [float(v) for v in (ends.min(0) + ends.max(0)) / 2]
+        if f is None:
+            return [0.0, 0.0, 0.0]
+        lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
+        return [float(v) for v in (lo + hi) / 2]
+
+    def paint_fill_region(self, node: str, point: list | None = None, name: str = "", by: str = "angle",
+                          angle: float = 30.0, color: list | None = None, channels: dict | None = None) -> dict:
+        """A fill layer on one region of ``node``'s surface. By a ``point`` on it: the surface reached from there without
+        turning more than ``angle`` degrees (``by`` "angle"), also facing the same way as the start ("flat": one face),
+        or the whole connected piece ("connected"). Or by the ``name`` of a face, edge or part (field_features lists
+        them). ``color`` (sRGB) and ``channels`` {roughness, metal, ...} are what it lays down."""
+        from .anchors import anchor_for
+
+        if (point is None) == (not name):
+            raise _err("give the region by a point on it or by a feature's name")
+        ch: dict = {c: {"value": v} for c, v in (channels or {}).items()}
+        if color is not None:
+            ch["albedo"] = {"value": _srgb(color)}
+        if not ch:
+            raise _err("give color or channels to fill with")
+        if name:
+            mask: dict = {"kind": "feature", "params": {"name": str(name)}}
+        else:
+            q: dict = {"point": _vec3(point, "point"), "by": by, "angle": _num(angle, "angle", 0.0, 180.0)}
+            f = self._paint_under(node)
+            a = anchor_for(f, np.array([q["point"]])) if f is not None else None
+            mask = {"kind": "flood", "params": {**q, "anchor": a} if a else q}
+        return self.paint_add_layer(node, {"name": f"Fill {name}" if name else "Fill region", "channels": ch, "masks": [mask]})
+
+    def paint_duplicate_layer(self, node: str, index) -> dict:
+        """Copy layer or folder ``index`` of ``node`` and put the copy just above it."""
+
+        def edit(stack):
+            items, i = _get(stack, index)
+            d = copy.deepcopy(items[i])
+            d["name"] = f"{d.get('name', 'Layer')} copy"
+            items.insert(i + 1, d)
+            return {"index": ".".join(map(str, [*_path(index)[:-1], i + 1])) if len(_path(index)) > 1 else i + 1}
+
+        return self._set_paint_stack(node, "duplicate paint layer", edit)
 
     # -- fills ---------------------------------------------------------------------------------------------------
     def paint_project_image(self, node: str, image: str, camera: dict, channel: str = "albedo",

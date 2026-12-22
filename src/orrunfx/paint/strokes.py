@@ -193,13 +193,13 @@ def placed(s: dict, dab_map=None) -> list[tuple[np.ndarray, np.ndarray | None]]:
     return list(zip(to, [move(c) for c in copies(s, src)], strict=True))
 
 
-def rasterise(samples, strokes: list, dab_map=None, below=None) -> tuple[dict, dict]:
+def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> tuple[dict, dict]:
     """(painted, alpha) per channel per sample of a paint layer's strokes. ``dab_map(stroke, dabs) -> dabs`` moves
     stored dabs to where the surface is now (anchors, a body's pose); None leaves them. ``below()`` gives the channels
-    under the layer, for the brushes that move paint."""
+    under the layer, for the brushes that move paint. ``start``: (painted, alpha) that earlier strokes made (changed)."""
     n = len(samples)
-    painted: dict[str, np.ndarray] = {}
-    alpha: dict[str, np.ndarray] = {}
+    painted: dict[str, np.ndarray] = start[0] if start else {}
+    alpha: dict[str, np.ndarray] = start[1] if start else {}
     for s in strokes:
         sets = placed(s, dab_map)
         if not sets:

@@ -123,6 +123,7 @@ class BrickSamples:
         self._base: dict[str, np.ndarray] | None = None
         self._projected: list[tuple[str, np.ndarray]] = []
         self._balls: tuple[np.ndarray, np.ndarray] | None = None
+        self.kept: dict = {}  # paint layers' strokes as last laid down (paint.replay)
         self._links: tuple | None = None  # which samples are next to each other (flood)
         self.median_radius = float(np.median(self.radius)) if len(self.radius) else 0.0
 

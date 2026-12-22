@@ -369,7 +369,9 @@ class _Writer:
              "enabled": bool(d.get("enabled", True)), "opacity": float(d.get("opacity", 1.0)), "meta": _dump(d.get("meta", {}))}
         want = d.get(NODE)
         wires: dict[str, Any] = {}
-        if kind == "folder":
+        if kind != "fill" and want in self.old and want not in self.used and self.own(self.was.value(want)["layers"][-1]) == self.own(d):
+            nid = str(want)  # as it was
+        elif kind == "folder":
             nid = self.node(want, "paint_folder", p, "folder")
         elif kind == "paint" and d.get("path") and (q := path_params(d)) is not None:
             nid = self.node(want, "paint_path", {**p, **q}, "path")
@@ -400,6 +402,11 @@ class _Writer:
         self.wire(nid, "mask", self.masks(d.get("masks", [])), "mask")
         self.at = [max(mine[0], self.at[0]), 0.0]
         return nid
+
+    @staticmethod
+    def own(d: dict) -> dict:
+        """A layer without what other nodes put into it."""
+        return {k: v for k, v in d.items() if k not in (NODE, "masks", "layers")}
 
     def value(self, ch: str, vec: bool, spec) -> Any:
         """A channel's plain value for the Fill Layer's own setting, or None: it needs a texture node."""
