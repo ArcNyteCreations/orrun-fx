@@ -28,3 +28,5 @@ def test_soot_glows_the_same_everywhere():
         assert names[k] == getattr(volume, k), k
     gate = pytest.importorskip("orrunfx.gas.fire_gate")
     assert (gate.SOOT_K, gate.LUM_K) == (names["SOOT_K"], names["LUM_K"])
+    view = pytest.importorskip("orrunfx.app.vk.gas_volume")
+    assert view.FIRE_EXPOSURE == volume.FIRE_EXPOSURE

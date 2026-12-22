@@ -18,6 +18,7 @@ import numpy as np
 
 from .raster import SHADERS
 
+FIRE_EXPOSURE = 40.0  # orrunrender.volume's, for soot that glows by Planck's law (test_gas_looks holds them equal)
 ANISOTROPY = 0.3  # orrunrender.volume.pyro_volume's
 DENSITY_SCALE = 6.0
 FLAME_SCALE = 6.0
@@ -50,12 +51,6 @@ def ground_radiance(floor_rgb, key_col, key_dir, sky):
     g = np.asarray(floor_rgb, float) * (e_key + e_sky) / np.pi
     share = float(e_key.mean() / max((e_key + e_sky).mean(), 1e-9))
     return tuple(map(float, g)), share
-
-
-def _fire_exposure() -> float:
-    from orrunrender.volume import FIRE_EXPOSURE
-
-    return FIRE_EXPOSURE
 
 
 def _bb_table() -> np.ndarray:
@@ -147,7 +142,7 @@ class GasVolumePass:
         self.info = SimpleNamespace(
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
             ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
-            flame=(_fire_exposure() if soot else FLAME_SCALE) * float(vol.get("flame_brightness", 1.0)),
+            flame=(FIRE_EXPOSURE if soot else FLAME_SCALE) * float(vol.get("flame_brightness", 1.0)),
             flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0)
             | (4 if soot else 0))
         self._vol = vol
