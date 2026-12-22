@@ -25,7 +25,7 @@ from .settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings
 from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, level_span, limit_tiles, sealed_pockets, tile_keys
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
-           "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust",
+           "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
@@ -48,6 +48,10 @@ SUBGRID = ("none", "deardorff")
 # Most substeps one step may take. Air that blew up (a flow map past its stable range) would otherwise ask for
 # millions and fill memory: the 4090 plume ran out of device memory, and a merge-queue runner was killed.
 MAX_SUBSTEPS = 64
+FUEL_INERT = 0.05  # share of a voxel taken up by unburnable gas per unit of fuel given off
+BED_SPEED = 0.1  # m/s: how fast gas rises out of a fuel bed
+DIFFUSE_STEPS = 12  # most explicit mixing steps a gas step is split into (GasSettings.molecular)
+HOT_NU = 3.0e-4  # m^2/s: air's own viscosity near a flame's temperature
 FM_COURANT = 1.5  # most cells a flow-map step may carry velocity (the ring gates run at 1)
 FM_PARTS = ("u", "v", "w", "fu", "fv", "fw")  # per flow-map step: midpoint velocity, then the change f
 CP_AIR = 1005.0  # J/(kg K)
@@ -509,6 +513,33 @@ class VkCombustion:
 
 
 @dataclass
+class VkOxygenCombustion:
+    """Fuel burns with the air it meets and stops when that runs out; soot glows and burns off (gas_burn_air)."""
+
+    ignition: float = 350.0
+    ignition_range: float = 150.0
+    heat: float = 1600.0
+    max_temperature: float = 2250.0  # rise of fuel and air in perfect proportion [K]
+    soot: float = 0.4  # share of the soot that escapes the flame and stays as smoke
+    expansion: float = 1.0  # 1 = the real swelling of heated gas
+    soot_rate: float = 300.0  # ppm/s in hot fuel short of air
+    soot_burn: float = 400.0  # 1/s in fresh hot air
+    radiation: float = 1.0
+
+    def __call__(self, solver, pl: Plan, dt: float) -> None:
+        g = solver.grid
+        solver.uses_expansion = True
+        nu = "nu_t" in g.fields
+        pl.add("gas_burn_air", g.threads, g.addr,
+               p=(g["fuel"], g["temperature"], g["density"], g["flame"], g["expansion"], g["burnt"],
+                  g["nu_t" if nu else "tmp_a"]),
+               s=(self.ignition, max(self.ignition_range, 1e-3), self.heat, self.max_temperature, self.soot,
+                  self.expansion, dt, max(solver.s.ambient, 1.0), self.soot_rate, self.soot_burn,
+                  max(solver.s.subgrid_cv, 1e-3), abs(float(np.linalg.norm(solver.s.gravity))), self.radiation),
+               i=(int(nu),))
+
+
+@dataclass
 class VkTurbulence:
     strength: float = 1.0
     size: float = 0.25
@@ -545,7 +576,7 @@ class VkGasSolver:
             g.add_field(name)
         if settings.subgrid not in SUBGRID:
             raise ValueError(f"subgrid must be one of {', '.join(SUBGRID)}")
-        if settings.subgrid != "none":
+        if settings.subgrid != "none" or settings.molecular:
             g.add_field("nu_t")
         if settings.velocity_advection not in VELOCITY_ADVECTION:
             raise ValueError(f"velocity_advection must be one of {', '.join(VELOCITY_ADVECTION)}")
@@ -571,6 +602,7 @@ class VkGasSolver:
         self.forces: list = []
         self.colliders: list = []  # callables (solver, plan): rasterize into solid/su/sv/sw
         self.uses_expansion = False
+        self.fuel_heat = 1600.0  # K one unit of fuel heats its voxel by (sources' fire_power)
         self.last_flux_substeps = 0
         self.time = 0.0
         self.steps = 0
@@ -728,6 +760,10 @@ class VkGasSolver:
                 pl.add("gas_copy", n, g.addr, p=(g["tmp_c"], g[c.name]))
         for name in ("u", "v", "w"):
             g.fields[name], g.fields[name + "2"] = g.fields[name + "2"], g.fields[name]
+        if conservative:
+            for c in self.channels.values():
+                if c.intensive:
+                    pl.add("gas_undilute", n, g.addr, p=(g[c.name], g["expansion"]), s=(dt,))
         pl.add("gas_fill", n, g.addr, p=(g["expansion"],), s=(0.0,))
         for r in self.reactions:
             r(self, pl, dt)
@@ -898,6 +934,19 @@ class VkGasSolver:
                 rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * vol)
                 pl.add("gas_emit_scalar", g.threads, g.addr, p=(g["temperature"],),
                        s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed))
+            if src.fire_power > 0.0 and "fuel" in self.channels:
+                v = source_volume(src, g.origin, g.dx, g.shape, g.closed)
+                if v > 0.0:  # fuel units a second that give fire_power once burned (a unit heats air by fuel_heat K)
+                    rate = src.fire_power * 1000.0 / (air_density(self.s.ambient) * CP_AIR * v * self.fuel_heat)
+                    pl.add("gas_emit_scalar", g.threads, g.addr, p=(g["fuel"],),
+                           s=(*pose, rate, dt, src.noise, freq, self.time), i=(src.shape, 1, src.seed))
+                    if "burnt" in self.channels:  # what wood gives off is mostly not fuel, and it holds no oxygen
+                        pl.add("gas_emit_scalar", g.threads, g.addr, p=(g["burnt"],),
+                               s=(*pose, rate * FUEL_INERT, dt, src.noise, freq, self.time),
+                               i=(src.shape, 1, src.seed))
+                    if not any(src.velocity):  # a fuel bed holds the draught back: gas leaves it, wind does not cross it
+                        pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
+                               s=(*pose, 0.0, 0.0, BED_SPEED, *src.spin), i=(src.shape,))
             if src.inflow_turbulence > 0.0:
                 speed = inflow_speed(src, self.s)
                 length = 2.0 * float(max(src.size))
@@ -957,7 +1006,7 @@ class VkGasSolver:
                                                 g["w"]), s=(s.vorticity, dt))
         for f in self.forces:
             f(self, pl, dt)
-        if s.subgrid == "deardorff":
+        if s.subgrid == "deardorff" or s.molecular:
             self._subgrid(pl, dt, scalar_dt)
 
     def _subgrid(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
@@ -971,16 +1020,31 @@ class VkGasSolver:
             nu_max = 0.95 * g.dx * g.dx / (6.0 * dt * max(1.0, inv_pr))
         else:
             nu_max = 0.95 * g.dx * g.dx / (6.0 * max(dt, sdt * inv_pr))
+        # molecular mixing of hot thin flames asks for more than one explicit step: split it (at most DIFFUSE_STEPS)
+        sub = 1
+        if s.molecular:
+            sub = min(DIFFUSE_STEPS, max(1, math.ceil(HOT_NU / nu_max)))
+            nu_max *= sub
+            dt, sdt = dt / sub, sdt / sub
+        if s.subgrid == "none":
+            pl.add("gas_fill", n, g.addr, p=(g["nu_t"],), s=(0.0,))
         pl.add("gas_centre_velocity", n, g.addr, p=(g["u"], g["v"], g["w"], g["cx"], g["cy"], g["cz"]))
-        pl.add("gas_sgs_viscosity", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["nu_t"]), s=(s.subgrid_cv, nu_max))
+        if s.subgrid != "none":
+            pl.add("gas_sgs_viscosity", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["nu_t"]), s=(s.subgrid_cv, nu_max))
+        if s.molecular and "temperature" in self.channels:
+            pl.add("gas_molecular", n, g.addr, p=(g["nu_t"], g["temperature"]), s=(s.ambient, nu_max, 1.0))
         k = dt / (g.dx * g.dx)
         for axis, name in enumerate(("u", "v", "w")):
-            pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
-            pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[name]))
+            for _ in range(sub):
+                pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
+                pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[name]))
         ks = sdt / (g.dx * g.dx)
         for c in self.channels.values():
-            pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(ks, inv_pr), i=(3,))
-            pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[c.name]))
+            if not c.diffuses:
+                continue
+            for _ in range(sub):
+                pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(ks, inv_pr), i=(3,))
+                pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[c.name]))
 
     def _walls(self, pl: Plan) -> None:
         g, n = self.grid, self.grid.threads

@@ -612,6 +612,78 @@ ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[4][n] = A.p[4][n] + A.s[7] * burn / A.s[8];
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// burning with oxygen (docs/PYRO.md "Burning with oxygen"). Channels: fuel [units: one heats its voxel by `heat` K],
+// temp [K above ambient], dens (smoke), flame = glowing soot [parts per million by volume], burnt = share of the air
+// that is burnt gas (0 = fresh air, which is what an empty tile reads).
+static const float FUEL_PURE = 19.0;     // units in undiluted fuel gas (46 MJ/kg over air's rho cp at 1600 K a unit)
+static const float SMOKE_PER_PPM = 2.6;  // smoke density one ppm of cold soot is (8.7 m^2/g against the look's 6 /m)
+static const float SIGMA_RAD = 5.670374e-8;
+
+ENTRY void gas_burn_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 fuel, p1 temp, p2 dens, p3 flame, p4 expansion, p5 burnt, p6 nu_t; s0 ignition, s1 ramp_k, s2 heat, s3 full
+    // temperature rise of a perfect mixture, s4 smoke kept, s5 grow, s6 dt, s7 ambient, s8 soot formed [ppm/s],
+    // s9 soot burned off [1/s], s10 C_v of nu_t, s11 g, s12 radiation; i0 has nu_t
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float t = A.p[1][n], f = A.p[0][n], soot = A.p[3][n];
+    if (f <= 0.0 && soot <= 0.0 && t < 1.0) return;
+    float dt = A.s[6], amb = A.s[7], t0 = t;
+    float cap = A.s[3] / A.s[2];  // fuel units fresh air can burn
+    float air = clamp(1.0 - A.p[5][n] - f / FUEL_PURE, 0.0, 1.0);
+    // mixing rate (FDS): the fastest of molecular mixing, subgrid eddies and buoyant acceleration across a voxel
+    float dm = 2.0e-5 * pow((amb + t) / 293.0, 1.7);
+    float rate = max(dm * g.inv_dx * g.inv_dx, sqrt(max(A.s[11], 0.1) / g.dx) * 2.0);
+    if (A.i[0] != 0)
+        rate = max(rate, 0.8165 * A.p[6][n] / (A.s[10] * g.dx * 0.1 * g.dx));  // sqrt(2 k / 3) / dx, with C_u 0.1: FDS's 0.4 is for voxels a flame fits inside
+    float ramp = clamp((t - A.s[0]) / A.s[1], 0.0, 1.0);
+    // too little oxygen puts a flame out (13.5 % by volume in cold air, less the hotter it is)
+    float lean = 0.64 * clamp(1.0 - t / 1400.0, 0.0, 1.0);
+    if (air < lean) ramp = 0.0;
+    float burn = min(f, air * cap) * ramp * (1.0 - exp(-rate * dt));
+    f -= burn;
+    A.p[0][n] = f;
+    A.p[5][n] = min(A.p[5][n] + burn * (1.0 / cap + 1.0 / FUEL_PURE), 1.0);
+    t += A.s[2] * burn;
+    air = clamp(air - burn / cap, 0.0, 1.0);
+    float tk = amb + t;
+    // soot: forms from hot fuel short of air, burns off where there is air, turns to smoke once it stops glowing
+    float hot = smoothstep(1150.0, 1500.0, tk) * (1.0 - smoothstep(2100.0, 2400.0, tk));
+    soot += A.s[8] * min(f / cap, 2.0) * (1.0 - air) * (1.0 - air) * hot * dt;
+    soot *= exp(-A.s[9] * air * smoothstep(1000.0, 1300.0, tk) * dt);
+    float cold = soot * (1.0 - exp(-20.0 * (1.0 - smoothstep(900.0, 1150.0, tk)) * dt));
+    soot -= cold;
+    A.p[2][n] += A.s[4] * SMOKE_PER_PPM * cold;
+    A.p[3][n] = soot;
+    // heat radiated away: soot (Planck mean, 1.81e-3 T per ppm) and hot CO2 / H2O, thinned by what is reabsorbed
+    float kap = A.s[12] * (1.81e-3 * tk * soot + 0.6 * A.p[5][n]);
+    kap /= 1.0 + 0.1 * kap;
+    float rad = 4.0 * kap * SIGMA_RAD * tk / 4.2e5;  // rho cp = 4.2e5 / T at one atmosphere
+    tk = max(tk * pow(1.0 + 3.0 * rad * tk * tk * tk * dt, -1.0 / 3.0), min(tk, amb));
+    A.p[1][n] = tk - amb;
+    // the gas swells with its temperature (constant pressure)
+    A.p[4][n] += A.s[5] * log(tk / (amb + t0)) / dt;
+}
+
+ENTRY void gas_undilute(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 field, p1 expansion the air moved with; s0 dt. The flux advection keeps field x volume, so swelling gas thins
+    // it: right for soot and smoke, wrong for a temperature or a mixture share, which this puts back.
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[0][n] *= exp(clamp(A.p[1][n] * A.s[0], -1.0, 1.0));
+}
+
+ENTRY void gas_molecular(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 nu, p1 temp; s0 ambient, s1 largest nu, s2 add to what is there (1) or not (0): hot air's own mixing
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float m = 1.5e-5 * pow((A.s[0] + max(A.p[1][n], 0.0)) / 293.0, 1.7);
+    A.p[0][n] = min(A.p[0][n] * A.s[2] + m, A.s[1]);
+}
+
 float heat_mask(Grid* g, float* temp, float* flame, int has_flame, float heat_scale, int i, int j, int k)
 {
     if (heat_scale <= 0.0) return 1.0;

@@ -25,6 +25,8 @@ class Channel:
     decay: float = 0.0  # 1/s: exponential fade toward 0
     threshold: float = 1.0e-3  # tiles holding more than this stay active
     nonneg: bool = True
+    intensive: bool = False  # a temperature or a mixture share: swelling gas does not thin it (gas_undilute)
+    diffuses: bool = True  # mixed by the subgrid model (soot particles hardly diffuse)
 
 
 @dataclass
@@ -44,6 +46,7 @@ class Source:
     seed: int = 0
     attach: str = ""  # body it rides on (the adapter moves it)
     heat_release: float = 0.0  # kW of heat poured in evenly over the shape (simkit engine), on top of ``values``
+    fire_power: float = 0.0  # kW: fuel poured in evenly over the shape by the heat it gives once burned (simkit engine)
     inflow_turbulence: float = 0.0  # intensity: horizontal velocity noise as a fraction of the source's own speed
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
@@ -79,6 +82,7 @@ class GasSettings:
     # subgrid turbulence (simkit engine): "none" or "deardorff" (eddy viscosity as FDS, NIST SP 1018)
     subgrid: str = "none"
     subgrid_cv: float = 0.1
+    molecular: bool = False  # air's own mixing too, which rules flames a few centimetres across (simkit engine)
     prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel
     # velocity (simkit engine): "maccormack" (one back-trace a step) or "flow_map" (Leapfrog Flow Maps, Sun et al.
     # 2025: leapfrog midpoint steps, and every ``flow_map_steps`` steps the velocity is carried from the cycle's
