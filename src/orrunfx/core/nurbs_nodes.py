@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import json
 
-from splatchar.model import nurbs as NB
-from splatchar.model.recipe import RecipeError
 
 from ..fields import nurbs_surface as NS
 from .field_nodes import _CENTER, _ROT, FIELD_OUT, _build, _len, _xf
@@ -20,6 +18,9 @@ DEFAULTS = {"shape": "sheet", "width": 0.3, "depth": 0.3, "radius": 0.1, "minor"
 
 def surface_of(node_id: str, params: dict) -> dict:
     """The node's control net (nurbs_surface.NET), checked."""
+    from splatchar.model import nurbs as NB
+    from splatchar.model.recipe import RecipeError
+
     p = {**DEFAULTS, **params}
     try:
         if p["shape"] != "custom":
@@ -59,6 +60,8 @@ def _nurbs(ctx, inputs, p):
     """A NURBS surface as a field: control points pull it, each by its weight. Edit the points in Curve mode (drag,
     W for weight, S for another row). Its distance is exact, so offsets, shells and blends on it stay true. A surface
     that closes on itself can be solid (Thickness 0)."""
+    from splatchar.model import nurbs as NB
+
     s = surface_of(ctx.node_id, p)
     rn = {"kind": "nurbs", **s, "transform": _xf(p)}
     th = float(p["thickness"])

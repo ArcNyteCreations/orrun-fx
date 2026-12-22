@@ -183,7 +183,7 @@ def repeated(V: np.ndarray, F: list, n: int, axis: str, weld: float) -> tuple[np
     same vertex as that one: both move to the middle, in every copy alike, so the seams close exactly."""
     if n < 2 or not len(V):
         return V, F
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     R = turns(n, axis)
     m = len(V)

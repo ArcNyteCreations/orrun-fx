@@ -38,7 +38,7 @@ def curve_points(ctx_id: str, text: str) -> list:
     return pts
 
 
-def curve_form(ctx_id: str, p: dict) -> tuple[int, object]:
+def curve_form(ctx_id: str, p: dict) -> tuple[int, str | list[float]]:
     """A NURBS curve's (order, knots) from its node's parameters."""
     kn = p.get("knots", "endpoint")
     if kn == "custom":

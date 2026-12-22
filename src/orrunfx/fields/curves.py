@@ -18,7 +18,6 @@ the ``sweep`` recipe kind and Curve Deform read. Edits (``add``, ``extrude``, ``
 from __future__ import annotations
 
 import numpy as np
-from splatchar.model import nurbs as NB
 
 KINDS = ("bezier", "poly", "nurbs")
 KNOTS = ("endpoint", "uniform", "custom")
@@ -96,6 +95,8 @@ def segments(pts: list, cyclic: bool) -> list[tuple[int, int]]:
 def nurbs_of(pts: list, cyclic: bool = False, order: int = 4, knots="endpoint"):
     """A NURBS curve ready to evaluate: (values (n, 5) = position, radius, tilt; weights; knots; order). A curve with
     fewer points than its order is of the order it can be; a closed one repeats its first points."""
+    from splatchar.model import nurbs as NB
+
     n = len(pts)
     k = max(2, min(int(order), n, NB.MAX_ORDER))
     Q = np.array([[*p["co"], p.get("radius", 1.0), p.get("tilt", 0.0)] for p in pts], np.float64)
@@ -107,6 +108,8 @@ def nurbs_of(pts: list, cyclic: bool = False, order: int = 4, knots="endpoint"):
 
 
 def _sample_nurbs(pts, cyclic, resolution, order, knots):
+    from splatchar.model import nurbs as NB
+
     Q, w, U, k = nurbs_of(pts, cyclic, order, knots)
     n = len(Q)
     ends = np.unique(U[k - 1 : n + 1])  # the spans with any length
@@ -251,6 +254,8 @@ def subdivide(pts: list, indices, cyclic: bool = False, kind: str = "bezier") ->
 def subdivide_nurbs(pts: list, indices, order: int = 4, knots="endpoint") -> tuple[list, list, int]:
     """A point more in every segment between neighbouring ``indices``, the open NURBS curve unchanged (Boehm's knot
     insertion): (points, knots, order). The order is lower than asked where the curve had too few points for it."""
+    from splatchar.model import nurbs as NB
+
     Q, w, U, k = nurbs_of(pts, False, order, knots)
     n = len(pts)
     sel = {int(i) % n for i in indices}

@@ -132,7 +132,7 @@ class CurveCommands:
             elif op == "reverse":
                 pts = CV.reverse(pts)
                 if prm.get("knots") == "custom":
-                    kv = curve_form(node, prm)[1]
+                    kv = [float(v) for v in curve_form(node, prm)[1]]
                     sets["knot_vector"] = json.dumps([kv[0] + kv[-1] - v for v in kv[::-1]], separators=(",", ":"))
             elif op == "snap":
                 f = self.field(target) if target else None
