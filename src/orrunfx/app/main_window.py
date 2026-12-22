@@ -6164,10 +6164,12 @@ class MainWindow(QMainWindow):
             return live
 
         def apply(live):
+            self.viewport.rest_view(0.0)
             if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
                 self.viewport.overlay_field = live
-                self.viewport.update()
+            self.viewport.update()
 
+        self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
         self.geo_jobs.submit("paint-quick", work, apply)
 
     def _apply_flags(self, result) -> None:

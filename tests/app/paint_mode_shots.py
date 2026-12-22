@@ -273,11 +273,13 @@ def scripted() -> dict:
             if time.perf_counter() > end + 300:
                 raise RuntimeError("the fine paint never came")
 
+    begun_at = [0.0]
+
     def run(code, whole=False, leave=False):
         """``whole``: a change of all the paint, whose fine paint comes after the first picture; ``leave``: not waited for."""
         was = weakref.ref(vp._rendered.sv) if B.VIEW == "rendered" else None
         taken = vp._rendered.retiled if was is not None else 0
-        t0 = time.perf_counter()
+        t0 = begun_at[0] = time.perf_counter()
         answer: Future = Future()
         w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
         stop = 0.0  # the longest the window's thread was busy at a stretch: here events, below the picture
@@ -322,6 +324,29 @@ def scripted() -> dict:
             sv = vp._rendered.sv
             parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
+    marks: list = []  # what a change went through until it showed: (perf_counter, step)
+
+    def marked(obj, name, step):
+        f = getattr(obj, name)
+
+        def g(*a, **k):
+            marks.append((time.perf_counter(), step + ">"))
+            try:
+                return f(*a, **k)
+            finally:
+                marks.append((time.perf_counter(), step + "."))
+
+        setattr(obj, name, g)
+
+    def steps(n=14) -> str:
+        """The first steps of the last ``run``, ms after it began."""
+        return " ".join(f"{s}{(t - begun_at[0]) * 1e3:.0f}" for t, s in marks if t >= begun_at[0])[: n * 16]
+
+    from orrunfx.paint import quick as Q
+
+    marked(w, "_refresh_flags", "refresh")
+    marked(Q, "_picture", "cook")
+    marked(Q, "coarse", "coarse")
     sampler = Sampler() if PROFILE else None
     freezes: Freezes | None = None  # on for the strokes only
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
@@ -332,6 +357,9 @@ def scripted() -> dict:
     t0 = time.perf_counter()
     rendered()
     start_s = round(time.perf_counter() - t0, 1)
+    if vp._rendered is not None:
+        for name, step in (("_make", "scene"), ("_prepared", "ready"), ("_adopt", "adopt")):
+            marked(vp._rendered, name, step)
     run('paint_smart_material("housing", "chipped_paint")')
     pauses: list = []  # Python's own collections over 50 ms: [after how many scripts, generation, seconds]
     began = [0.0]
@@ -373,6 +401,7 @@ def scripted() -> dict:
         run(code, whole=True)
         whole[name] = [seconds[-1][0], stops[-1][0], seconds[-1][1]]
         print(f"PAINT_WHOLE {name}: shown, longest stop, fine {whole[name]} s", flush=True)
+        print(f"PAINT_STEPS {name}: {steps()}", flush=True)
         if sampler is not None:
             sampler.report()
     if B.VIEW == "rendered":  # a second change, then a stroke, while the first one's fine paint cooks

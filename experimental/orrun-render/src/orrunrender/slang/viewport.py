@@ -209,6 +209,15 @@ class SlangViewport:
         self._rt_scene.camera = cam
         self.r.scene = self._rt_scene
 
+    def moves(self, camera) -> bool:
+        """Whether the next frame is one of a moving view: something moved, or ``camera`` is another."""
+        return self._moved or (int(camera.width), int(camera.height)) != (self.width, self.height) or _cam_key(camera) != self._cam
+
+    def rest(self) -> None:
+        """Leave the GPU to others for now: the film preview stops until the next frame asks for it again."""
+        if self.film is not None:
+            self.film.stop()
+
     def resize(self, width: int, height: int) -> None:
         self.rf.resize(width, height)
         self._moved = True

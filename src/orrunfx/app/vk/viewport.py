@@ -18,6 +18,7 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -929,6 +930,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         else:
             self.set_shading("solid")
         return True
+
+    def rest_view(self, seconds: float) -> None:
+        """Rendered draws no more of its still view for so long, unless something moves: what is coming needs the GPU."""
+        if self._rendered is not None:
+            self._rendered.rest_until = time.monotonic() + seconds
 
     def wants_frames(self) -> bool:
         r = self._rendered

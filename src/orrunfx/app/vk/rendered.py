@@ -528,6 +528,7 @@ class RenderedView:
         self._ready: tuple | None = None
         self._wait: tuple | None = None  # (key, since): a changed shot waiting to settle before it is prepared
         self._film_kw: dict | None = None  # the texture settings the film preview's worker was started with
+        self.rest_until = 0.0  # (time.monotonic) no more frames of the still view until then
         self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
         self.prepared = 0  # scenes prepared off the window's thread (tests)
 
@@ -677,7 +678,11 @@ class RenderedView:
         if colour != self._colour:  # Render Settings colour changed: only the display pass
             self.sv.set_view(colour[0], exposure, colour[1])
             self._colour = colour
-        self.sv.set_camera(scene_camera(viewport.camera, width, height))
+        cam = scene_camera(viewport.camera, width, height)
+        if self.info is not None and not sync and time.monotonic() < self.rest_until and not self.sv.moves(cam):
+            self.sv.rest()  # new paint is on its way: the GPU is for that, and the picture stays as it is
+            return self.sv.image_texture
+        self.sv.set_camera(cam)
         self.info = self.sv.encode(enc)
         return self.sv.image_texture
 
