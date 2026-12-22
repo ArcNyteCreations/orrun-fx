@@ -974,6 +974,40 @@ class PaintCommands:
             raise _err(str(e)) from None
         return self.paint_add_layer(node, layer)
 
+    def paint_library_search(self, words: str = "", source: str = "", limit: int = 40) -> dict:
+        """Find free (CC0) materials to paint with, on Poly Haven and ambientCG: those whose name or tags hold every
+        word ("rusty metal"), or the most used ones. ``source``: polyhaven, ambientcg or both. Reads the sites' lists
+        (kept a week, so it works offline after); downloads no material. Changes nothing in the scene."""
+        from . import library as L
+
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+            raise _err("limit is 1 to 2000")
+        try:
+            return L.search(str(words), str(source), limit)
+        except L.LibraryError as e:
+            raise _err(str(e)) from None
+
+    def paint_library_add(self, node: str, source: str, material: str, resolution: str = "2k", scale: float = 0.0,
+                          height_mm: float = 0.0, index: int = -1, folder: str | int | None = None) -> dict:
+        """Paint ``node`` with a material from the free library (paint_library_search gives ``source`` and its id): a Fill
+        Layer node with an Image node for each map, laid on with no UVs. Downloads the maps the first time (1k, 2k, 4k or
+        8k) and keeps them. ``scale``: metres a tile (0: its real size); ``height_mm``: relief of its height map (0: none)."""
+        from . import library as L
+        from .fills import material_folder
+
+        scale, height_mm = _num(scale, "scale", 0.0, 1e4), _num(height_mm, "height_mm", 0.0, 100.0)
+        self._paint_host(node)  # a wrong node is said before anything downloads
+        try:
+            got = L.fetch(str(source), material, str(resolution))
+            layer = material_folder(got["folder"], scale or got["size_m"] or 1.0, height_mm)
+        except (L.LibraryError, ValueError) as e:
+            raise _err(str(e)) from None
+        if height_mm == 0:
+            layer["channels"].pop("height", None)
+        layer["name"] = got["name"]
+        layer["meta"] = {"library": {k: got[k] for k in ("source", "id", "res", "licence")}}
+        return self.paint_add_layer(node, layer, index, folder)
+
     def paint_to_nodes(self, node: str) -> dict:
         """Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
         layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step."""
