@@ -107,3 +107,17 @@ def test_a_channel_is_crooked_and_reaches_the_ground():
     assert f.light(f.start, 0.02) > 0.4 > f.light(f.start + 1.5, 0.02)
     v, t = LG.tube(f.path, 2.0)
     assert len(v) == 5 * len(f.path) and t.max() < len(v) and np.isfinite(v).all()
+
+
+def test_the_ground_goes_on_to_the_horizon_in_rings():
+    from orrunfx.render.orrun import _round_a_square
+
+    v, t = _round_a_square(-3.0, -2.0, 5.0, 6.0, 1000.0, 1.5)
+    a, b, c = (v[t[:, k]] for k in range(3))
+    area = 0.5 * np.cross(b - a, c - a)
+    lo, hi = v.min(0), v.max(0)
+    assert (area[:, 2] > 0.0).all() and (v[:, 2] == 1.5).all()  # face up, level
+    assert lo[0] <= -1003.0 and hi[1] >= 1006.0
+    assert np.isclose(area[:, 2].sum(), np.prod(hi[:2] - lo[:2]) - 64.0)  # no gap, no overlap, the square left open
+    size = np.linalg.norm(b - a, axis=1)
+    assert (size <= 1.42 * np.maximum(np.linalg.norm(a[:, :2] - [1.0, 2.0], axis=1), 4.0)).all()

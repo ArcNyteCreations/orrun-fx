@@ -352,6 +352,8 @@ def over(w, storm: dict | None, lattice: tuple, time: float, wind, falling: floa
 
 
 ADAPT = 0.6  # of the light a cover takes away is given back by the camera: a storm still looks darker than noon
+FILM = 0.6  # and renders open up by this share of that: they see all the light that bounces about under the cover, which the
+# Lit view leaves out
 
 
 def adapted(look, snap):
@@ -360,4 +362,4 @@ def adapted(look, snap):
 
     w = getattr(snap, "weather", None) if snap is not None else None
     stops = float(w.get("stops", 0.0)) if w else 0.0
-    return look if look is None or stops <= 0.0 else replace(look, exposure=float(look.exposure) + stops)
+    return look if look is None or stops <= 0.0 else replace(look, exposure=float(look.exposure) + FILM * stops)

@@ -1075,6 +1075,8 @@ void film_body(uint3 tid)
                         n = fnr.n;
                     }
                     eps = h.eps;
+                    float away = max(h.t, max(abs(x.x), max(abs(x.y), abs(x.z))));
+                    if (away > 1000.0) eps = max(eps, 1.0e-6 * away);  // a hit is only this exact there (32-bit positions)
                     origin = x + ng * eps;
                     force_sss = 0;
                     st = ST_SSS_IN;

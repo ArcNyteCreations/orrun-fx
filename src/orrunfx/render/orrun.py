@@ -32,7 +32,8 @@ from typing import Any
 import numpy as np
 
 FLOOR_REACH = 50.0  # the floor's half size, metres past the scene's middle (it reads as endless)
-SKY_REACH = 90_000.0  # and under clouds, which go on to the horizon
+FLASH_CLAMP = 8.0  # times white: the most one path brings by a detour while lightning is alight
+SKY_REACH = 400_000.0  # and under clouds, which go on to the horizon
 BOX_MATERIAL = "plastic"
 TANK_MATERIAL = "glass"
 CHARACTER_MATERIAL = "skin"
@@ -595,11 +596,20 @@ def _floor_reach(b: _Builder) -> float:
 
 
 def _round_a_square(x0, y0, x1, y1, r: float, z: float):
-    """(vertices, triangles) of level ground ``r`` wide on every side of a square, which itself stays open."""
-    sheets = [((x0 - r, y0 - r), (x1 + r, y0)), ((x0 - r, y1), (x1 + r, y1 + r)), ((x0 - r, y0), (x0, y1)),
-              ((x1, y0), (x1 + r, y1))]
-    v = np.array([[x, y, z] for (a, c), (d, e) in sheets for x, y in ((a, c), (d, c), (d, e), (a, e))])
-    return v, np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(4)])
+    """(vertices, triangles) of level ground at least ``r`` wide on every side of a square, which itself stays open. It is
+    laid in rings of squares half as wide as what they go round: on one triangle from here to the horizon a hit is known only to
+    centimetres, and the ground would shade itself."""
+    v: list = []
+    done = 0.0
+    while done < r:
+        w = 0.5 * max(x1 - x0, y1 - y0)
+        x, y = ([lo - w, *np.linspace(lo, hi, 3), hi + w] for lo, hi in ((x0, x1), (y0, y1)))
+        for i in range(4):
+            for j in range(4):
+                if i in (0, 3) or j in (0, 3):
+                    v += [[x[i], y[j], z], [x[i + 1], y[j], z], [x[i + 1], y[j + 1], z], [x[i], y[j + 1], z]]
+        x0, y0, x1, y1, done = x[0], y[0], x[-1], y[-1], done + w
+    return np.array(v), np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(len(v) // 4)])
 
 
 def _weather(b: _Builder) -> None:
@@ -890,6 +900,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
     r.clamp_direct = max(float(settings.clamp_direct), 0.0)
     r.clamp_indirect = max(float(settings.clamp_indirect), 0.0)
+    if r.clamp_indirect == 0.0 and any(".flash " in lamp.name for lamp in scene.lamps):
+        # lightning caught in the odd raindrop is thousands of times white: a few such paths never average out
+        r.clamp_indirect = FLASH_CLAMP * 2.0 ** -float(exposure)
     out: dict = {"spp": int(settings.spp)}
     try:
         spp, done = int(settings.spp), 0
