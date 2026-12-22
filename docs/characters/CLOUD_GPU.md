@@ -28,7 +28,7 @@ Without `GH_RUNNER_PAT` the workflow skips GPU jobs with a notice instead of fai
 
 ## Spike job
 
-`char-gpu-spike` (`.github/workflows/char-gpu-spike.yml`) runs the phase 1 spike on a pod: it installs torch, gsplat and Meta's `mhr` package on the CUDA devel image (gsplat compiles its kernels on first use), downloads MHR's LOD 1 assets, checks the loader against Meta's model, then runs `splatchar run-stretch-spike --render yes`. Results are the `spike-results` artifact. It runs on pull requests labelled `char-gpu-spike` and by hand.
+(DELETED 2026-12-21, kept as history) `char-gpu-spike` (`.github/workflows/char-gpu-spike.yml`) runs the phase 1 spike on a pod: it installs torch, gsplat and Meta's `mhr` package on the CUDA devel image (gsplat compiles its kernels on first use), downloads MHR's LOD 1 assets, checks the loader against Meta's model, then runs `splatchar run-stretch-spike --render yes`. Results are the `spike-results` artifact. It runs on pull requests labelled `char-gpu-spike` and by hand.
 
 ## Safety rails
 
@@ -79,7 +79,7 @@ A job then only checks out the code and installs splatchar itself, which takes s
 
 ## Windows GPU check for gsplat (Tora's PC)
 
-`char-gsplat-windows` is the one character job allowed on the self-hosted runner on Tora's PC (Tora's OK,
+(DELETED 2026-12-21, kept as history) `char-gsplat-windows` is the one character job allowed on the self-hosted runner on Tora's PC (Tora's OK,
 12 December 2026, on the condition that it never blocks things for long). It installs gsplat from its
 prebuilt Windows wheel in a Python environment kept on the PC and rasterizes 200k splats at 1080p.
 **Finding (12 December 2026):** gsplat's Windows wheels exist only for CPython 3.10 with PyTorch 2.4 and

@@ -86,7 +86,7 @@ def test_neighbours_in_empty_blocks_are_inactive():
     singles = np.array([[15, 15, 15], [0, 0, 20], [0, 20, 0], [20, 0, 0], [0, 20, 20], [20, 20, 0], [20, 0, 20]])
     full = 48 + np.stack(np.meshgrid(*([np.arange(16)] * 3), indexing="ij"), -1).reshape(-1, 3)
     g.set_tiles(np.concatenate([singles, full]))
-    assert len(g._leaf) == (g._top >= 0).sum() == 8
+    assert len(g._leaf) == len(g._top) == 8
     s = g.slot_at(15, 15, 15)
     np.testing.assert_array_equal(g._nbr[s][[13, 26]], [s, -1])  # itself, and (16, 16, 16) in an empty block
     assert g.slots_of([[16, 16, 16]])[0] == -1

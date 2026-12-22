@@ -397,35 +397,6 @@ path = "OFL.txt"
 
 # ---------------------------------------------------------------------------------------------------
 [[component]]
-id = "mesa-llvmpipe"
-name = "Mesa software OpenGL (llvmpipe)"
-purpose = "Draws the viewport on PCs whose graphics driver has no OpenGL 3.3 (Remote Desktop, VMs, basic display)."
-group = "Interface"
-product = "orrun-fx"
-required = true
-version = "26.3.1"
-licence = "MIT"
-licence_url = "https://docs.mesa3d.org/license.html"
-homepage = "https://github.com/pal1000/mesa-dist-win"
-redistribute = true
-# inside the installer (owner's call 2026-12-14): a PC without OpenGL 3.3 still opens the same viewport offline.
-# Qt's own opengl32sw.dll is Mesa 11.2 and gives only OpenGL 3.0 on Windows (seen on the Windows CI runner)
-bundle = true
-platforms = ["windows"]
-source = "url"
-dest = "{components}/mesa/26.3.1"
-env = { ORRUNFX_MESA_GL = "{dest}" }
-modules = ["orrunfx.app.soft_gl"]
-pins = { "orrunfx.app.soft_gl:MESA_VERSION" = "26.3.1" }
-
-[[component.files]]
-url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
-sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
-size = 66270373
-# the 64-bit desktop OpenGL only: opengl32.dll (the WGL front) and the gallium driver it loads
-extract = { strip = "x64/", keep = ["opengl32.dll", "libgallium_wgl.dll"] }
-
-[[component]]
 id = "mesa-lavapipe"
 name = "Mesa software Vulkan (lavapipe)"
 purpose = "Runs the Slang renderer and the GPU sims on the CPU on PCs with no Vulkan graphics driver."
@@ -437,7 +408,7 @@ licence = "MIT"
 licence_url = "https://docs.mesa3d.org/license.html"
 homepage = "https://github.com/pal1000/mesa-dist-win"
 redistribute = true
-# inside the installer, as mesa-llvmpipe (same release archive): a PC without a Vulkan driver still renders and
+# inside the installer: a PC without a Vulkan driver still renders and
 # simulates offline, slower. The Vulkan loader only adds it after the hardware drivers (orrunrender.slang.backend)
 bundle = true
 platforms = ["windows"]
@@ -540,3 +511,45 @@ url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_overcast_
 sha256 = "312b1b04b7f10057a4f1418abc59d1166c8933cc93fc72051502edaf8d6b2fcd"
 size = 4335717
 path = "kloofendal_overcast_puresky_2k.hdr"
+
+[[component]]
+id = "hdri-set"
+name = "Lighting preset skies and studios (HDRIs, Poly Haven)"
+purpose = "The HDRI worlds the lighting presets use: a partly cloudy sky, a dusk sky and two photo studios (CC0)."
+group = "Interface"
+product = "orrun-fx"
+required = false
+version = "2k"
+licence = "CC0-1.0"
+licence_url = "https://polyhaven.com/license"
+homepage = "https://polyhaven.com/hdris"
+redistribute = true
+bundle = false
+source = "url"
+dest = "{components}/hdri"
+env = { ORRUNFX_HDRI_DIR = "{dest}" }
+modules = ["orrunfx.look.lighting"]
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+sha256 = "5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198"
+size = 5451493
+path = "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_dusk_2_puresky_2k.hdr"
+sha256 = "440d1b5d29c79bea0985a13777642df6829e80399602a9d5f39bc20203ae6d1b"
+size = 4612798
+path = "qwantani_dusk_2_puresky_2k.hdr"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr"
+sha256 = "36724313c0fc66dab126ff90f081b85a0b1ef47be65eda1417bd20b033f0573f"
+size = 6312947
+path = "studio_small_09_2k.hdr"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/photo_studio_loft_hall_2k.hdr"
+sha256 = "2eadabfce70a1f27d958aa18b2572d75883f9964f4656c10e706a44cafe129d0"
+size = 6432146
+path = "photo_studio_loft_hall_2k.hdr"

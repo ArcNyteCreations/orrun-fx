@@ -34,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from ..anim import keys as _K
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank)
 from . import animation as A
@@ -48,7 +49,11 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence")}  # added with a default that keeps old
+                "gas_source": ("heat_release", "inflow_turbulence"),
+                # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
+                "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
+                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
+                "field_quad_remesh": ("seams",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -1091,10 +1096,10 @@ class Graph:
         self._channel(node_id, channel)
         n = self._mut(node_id)
         keys = n.get("anim", {}).get(channel, [])
-        if not any(k[0] == frame for k in keys):
+        if not any(_K.frame(k) == frame for k in keys):
             raise GraphError(f"{node_id}.{channel} has no keyframe at frame {frame:g}; keys are at "
-                             f"{[k[0] for k in keys] or 'no frames'}")
-        keys = [k for k in keys if k[0] != frame]
+                             f"{[_K.frame(k) for k in keys] or 'no frames'}")
+        keys = [k for k in keys if _K.frame(k) != frame]
         self._store_keys(n, channel, keys)
         return keys
 
@@ -1102,11 +1107,11 @@ class Graph:
         """Replace a channel's keyframes (the curve editor's drag)."""
         spec, _ = self._channel(node_id, channel)
         try:
-            keys = A.check_keys([list(k) for k in keys])
+            keys = A.check_keys([k if isinstance(k, dict) else _K.copy(k) for k in keys])
         except A.AnimationError as e:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
-        for f, v, _i in keys:
-            self._check_value(node_id, channel, spec, v, f)
+        for k in keys:
+            self._check_value(node_id, channel, spec, _K.value(k), _K.frame(k))
         self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
@@ -1256,7 +1261,7 @@ class Graph:
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
-        return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
+        return any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
     def connect(self, source: str, output: str, target: str, input: str, mode: str | None = None) -> dict:
         out, inp = self.type_of(source).output(output), self.type_of(target).input(input)
@@ -1352,8 +1357,8 @@ class Graph:
                     anim[chan] = A.check_keys(keys)
                 except A.AnimationError as e:
                     raise GraphError(f"node {k!r}, channel {chan!r}: {e}") from None
-                for f, v, _i in anim[chan]:
-                    self._check_value(k, chan, spec, v, f)
+                for key in anim[chan]:
+                    self._check_value(k, chan, spec, _K.value(key), _K.frame(key))
             for chan, text in expr.items():
                 self._channel(k, chan)
                 try:
@@ -1593,7 +1598,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset", "terrain") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1945,7 +1950,12 @@ from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node network
 from . import particle_nodes  # noqa: E402,F401  (forces and particle operators: node networks N5)
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
+from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
+from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
+from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
+from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

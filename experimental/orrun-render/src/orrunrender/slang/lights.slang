@@ -55,6 +55,10 @@ float3 tri_normal(int t)
 
 // Single exit on purpose: Slang's optimiser has miscompiled early returns in functions inlined into loops (FR1's
 // ix_find; here the light-tree walk crashed lavapipe with some lanes of the group finished)
+// Set while film.slang's equiangular fog sample picks a lamp for a whole ray segment: a one-sided lamp facing away from
+// the segment's middle can still light other points of it, so it keeps its weight
+static int g_pick_two_sided = 0;
+
 float light_weight(float3 x, float3 n, int li)
 {
     float3 a = tri_v(li, 0);
@@ -66,7 +70,7 @@ float light_weight(float3 x, float3 n, int li)
     float hemi = dot(v, n) <= 0.0 ? 0.1 : 1.0;
     float pmf = R.g_tri_pmf[li];
     float w = abs(pmf) * hemi / d2;
-    if (pmf < 0.0 && dot(cross(b - a, c3 - a), v) >= 0.0) w = 0.0;  // one-sided lamp facing away
+    if (pmf < 0.0 && g_pick_two_sided == 0 && dot(cross(b - a, c3 - a), v) >= 0.0) w = 0.0;  // one-sided, facing away
     return w;
 }
 
@@ -211,16 +215,35 @@ struct LampSample
     int tri;      // the emissive triangle picked (-1: the sun or none)
 };
 
-float spot_factor(int m, float3 x)
+// A spot's cone (Cycles' spot_light_attenuation) for light leaving the lamp along v (unit, from the point of the lamp
+// towards x): like Cycles, the ray's own direction, not the one from the lamp's centre, so a big spot sphere lights a
+// wider cone near it (fog right in front of the lamp)
+float spot_factor(int m, float3 v)
 {
     float4 a = R.g_spot_a[m];
     if (a.w < -1.5) return 1.0;
     float4 b = R.g_spot_b[m];
-    float3 v = normalize(x - b.xyz);
     float t = (dot(v, a.xyz) - a.w) * b.w;
     if (t <= 0.0) return 0.0;
     if (t >= 1.0) return 1.0;
     return t * t * (3.0 - 2.0 * t);
+}
+
+// How much of a lamp's emission reaches x along w (unit, from x towards the lamp): a spot's cone (Cycles' smoothstep,
+// a.w = cos half angle) or an area lamp's Spread (a.w < -2.5: Cycles' area_light_spread_attenuation, the soft-box
+// grid; b.x = tan(spread / 2), b.y = its normalisation, a.xyz = where the lamp shines). 1 for other lamps.
+float lamp_factor(int m, float3 x, float3 w)
+{
+    float4 a = R.g_spot_a[m];
+    if (a.w < -2.5)
+    {
+        float4 sp = R.g_spot_b[m];
+        float c = dot(-w, a.xyz);
+        if (c <= 0.0) return 0.0;
+        float tan_a = sqrt(max(1.0 - c * c, 0.0)) / c;
+        return max((sp.x - tan_a) * sp.y, 0.0);
+    }
+    return spot_factor(m, -w);
 }
 
 // The largest i in [0, n) with cdf[i] <= u (cdf[0] = 0, cdf[n] = 1): a fixed number of halvings, so every lane runs
@@ -346,6 +369,69 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
 
 // An emissive triangle picked with u at (origin, n_pick) (the light tree past LOCAL_LIGHTS_MAX), a point on it from
 // uxy; the pdf (solid angle) includes the pick and ``scale`` (the chance of picking neither the HDRI nor the sun). pdf 0 = none.
+// Film v2: sample an emissive triangle by its solid angle seen from the shading point (Arvo 1995, as PBRT v4's
+// SampleSphericalTriangle) instead of by area: the 1/d^2 and lamp-cosine terms then cost no noise, which matters
+// for large studio lamps close to the subject. Off by default (the frozen Warp pictures sample by area).
+extern static const bool LIGHT_SPHERICAL = false;
+static const float SPH_MIN_SA = 3.0e-4;  // smaller (or nearly a hemisphere): area sampling, numerically safer
+static const float SPH_MAX_SA = 6.22;
+
+// The solid angle of triangle li from o (Van Oosterom & Strackee), or 0 when it is sampled by area.
+float tri_solid_angle(int li, float3 o)
+{
+    if (!LIGHT_SPHERICAL) return 0.0;
+    float3 a = normalize(tri_v(li, 0) - o);
+    float3 b = normalize(tri_v(li, 1) - o);
+    float3 c = normalize(tri_v(li, 2) - o);
+    float sa = 2.0 * atan2(abs(dot(a, cross(b, c))), 1.0 + dot(a, b) + dot(b, c) + dot(c, a));
+    return (sa >= SPH_MIN_SA && sa <= SPH_MAX_SA) ? sa : 0.0;
+}
+
+float sph_angle_between(float3 v1, float3 v2)
+{
+    if (dot(v1, v2) < 0.0) return 3.14159265358979 - 2.0 * asin(min(length(v1 + v2) * 0.5, 1.0));
+    return 2.0 * asin(min(length(v2 - v1) * 0.5, 1.0));
+}
+
+// A direction toward triangle (va, vb, vc) uniform in its solid angle from o; w = 0 when degenerate.
+float3 sample_spherical_tri(float3 va, float3 vb, float3 vc, float3 o, float2 u)
+{
+    float3 a = normalize(va - o);
+    float3 b = normalize(vb - o);
+    float3 c = normalize(vc - o);
+    float3 n_ab = cross(a, b);
+    float3 n_bc = cross(b, c);
+    float3 n_ca = cross(c, a);
+    if (dot(n_ab, n_ab) < 1.0e-20 || dot(n_bc, n_bc) < 1.0e-20 || dot(n_ca, n_ca) < 1.0e-20) return float3(0.0);
+    n_ab = normalize(n_ab);
+    n_bc = normalize(n_bc);
+    n_ca = normalize(n_ca);
+    float alpha = sph_angle_between(n_ab, -n_ca);
+    float beta = sph_angle_between(n_bc, -n_ab);
+    float gamma = sph_angle_between(n_ca, -n_bc);
+    const float PI = 3.14159265358979;
+    float a_pi = alpha + beta + gamma;
+    float ap_pi = lerp(PI, a_pi, u.x);
+    float cos_alpha = cos(alpha);
+    float sin_alpha = sin(alpha);
+    float sin_phi = sin(ap_pi) * cos_alpha - cos(ap_pi) * sin_alpha;
+    float cos_phi = cos(ap_pi) * cos_alpha + sin(ap_pi) * sin_alpha;
+    float k1 = cos_phi + cos_alpha;
+    float k2 = sin_phi - sin_alpha * dot(a, b);
+    float den = (k2 * sin_phi + k1 * cos_phi) * sin_alpha;
+    if (abs(den) < 1.0e-12) return float3(0.0);
+    float cos_bp = clamp((k2 + (k2 * cos_phi - k1 * sin_phi) * cos_alpha) / den, -1.0, 1.0);
+    float sin_bp = sqrt(max(0.0, 1.0 - cos_bp * cos_bp));
+    float3 ca = c - dot(c, a) * a;
+    if (dot(ca, ca) < 1.0e-20) return float3(0.0);
+    float3 cp = cos_bp * a + sin_bp * normalize(ca);
+    float cos_t = 1.0 - u.y * (1.0 - dot(cp, b));
+    float sin_t = sqrt(max(0.0, 1.0 - cos_t * cos_t));
+    float3 cpb = cp - dot(cp, b) * b;
+    if (dot(cpb, cpb) < 1.0e-20) return b;
+    return normalize(cos_t * b + sin_t * normalize(cpb));
+}
+
 LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, float3 back, float3 n_side, float3 n_pick)
 {
     LampSample ls;
@@ -362,28 +448,40 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
     float3 a = tri_v(li, 0);
     float3 b = tri_v(li, 1);
     float3 c = tri_v(li, 2);
-    float r1 = sqrt(uxy.x);
-    float r2 = uxy.y;
-    float3 y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+    float3 nl = normalize(cross(b - a, c - a));
+    float sa = tri_solid_angle(li, origin);
+    float3 y;
+    if (sa > 0.0)
+    {
+        float3 w = sample_spherical_tri(a, b, c, origin, uxy);
+        float dn = dot(w, nl);
+        if (abs(dn) < 1.0e-12) return ls;
+        y = origin + w * (dot(a - origin, nl) / dn);
+    }
+    else
+    {
+        float r1 = sqrt(uxy.x);
+        float r2 = uxy.y;
+        y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+    }
     if (dot(y - origin, n_side) < 0.0) ls.o = back;
     float3 wi = y - ls.o;
     float dist = length(wi);
     if (dist <= 0.0) return ls;
     wi = wi / dist;
-    float3 nl = normalize(cross(b - a, c - a));
     float cos_l = dot(nl, wi);
     if (R.g_tri_pmf[li] < 0.0 && cos_l >= 0.0) return ls;  // behind a one-sided lamp
     cos_l = abs(cos_l);
     if (cos_l <= 1.0e-8) return ls;
     int m = R.g_tris[li].w;
-    float f = spot_factor(m, ls.o);
+    float f = lamp_factor(m, ls.o, wi);
     if (f <= 0.0) return ls;
     ls.wi = wi;
     ls.dist = dist;
     ls.m = m;
     ls.f = f;
     ls.tri = li;
-    ls.pdf = lpick.pmf * scale / R.g_tri_area[li] * dist * dist / cos_l;
+    ls.pdf = sa > 0.0 ? lpick.pmf * scale / sa : lpick.pmf * scale / R.g_tri_area[li] * dist * dist / cos_l;
     return ls;
 }
 
@@ -422,6 +520,67 @@ float env_mis(int bounce, float pdf_bsdf, float3 d)
 float tri_light_pdf(float3 o, float3 n_prev, int li, float t, float cos_l)
 {
     LampInfo la = R.g_lamps[0];
-    return (1.0 - env_pick()) * (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights) / R.g_tri_area[li] * t * t
-           / max(cos_l, 1.0e-8);
+    float pick = (1.0 - env_pick()) * (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights);
+    float sa = tri_solid_angle(li, o);
+    if (sa > 0.0) return pick / sa;
+    return pick / R.g_tri_area[li] * t * t / max(cos_l, 1.0e-8);
+}
+
+// The part sp.x..sp.y of the ray o + t d inside spot m's cone (convex, so one interval; x >= y: none). Other lamps: sp.
+// Equiangular fog samples (film.slang) then fall only where the spot shines.
+bool in_spot(float3 apex, float3 axis, float c, float3 p)
+{
+    float3 v = p - apex;
+    float l = length(v);
+    return l > 0.0 && dot(v, axis) > c * l;
+}
+
+float2 spot_clip(int m, float3 o, float3 d, float2 sp, float radius)
+{
+    float4 a = R.g_spot_a[m];
+    if (a.w < -1.5) return sp;
+    float3 ax = a.xyz;
+    float c = a.w;
+    // light leaves every point of the lamp's sphere within the cone's half angle of the axis: all of it lies in the cone
+    // with the same angle from an apex radius / sin(half angle) behind the centre (Cycles' spot_light_valid_ray_segment)
+    float3 apex = R.g_spot_b[m].xyz - ax * (radius / max(sqrt(max(1.0 - c * c, 0.0)), 1.0e-4));
+    float3 co = o - apex;
+    float da = dot(d, ax);
+    float ca = dot(co, ax);
+    float qa = da * da - c * c;
+    float qb = 2.0 * (da * ca - c * c * dot(d, co));
+    float qc = ca * ca - c * c * dot(co, co);
+    float r[4];
+    int n = 0;
+    r[n++] = sp.x;
+    if (abs(qa) > 1.0e-12)
+    {
+        float disc = qb * qb - 4.0 * qa * qc;
+        if (disc >= 0.0)
+        {
+            float s = sqrt(disc);
+            float t1 = (-qb - s) / (2.0 * qa);
+            float t2 = (-qb + s) / (2.0 * qa);
+            if (t1 > t2) { float tt = t1; t1 = t2; t2 = tt; }
+            if (t1 > sp.x && t1 < sp.y) r[n++] = t1;
+            if (t2 > sp.x && t2 < sp.y) r[n++] = t2;
+        }
+    }
+    else if (abs(qb) > 1.0e-12)
+    {
+        float t1 = -qc / qb;
+        if (t1 > sp.x && t1 < sp.y) r[n++] = t1;
+    }
+    r[n++] = sp.y;
+    float lo = 1.0e30;
+    float hi = -1.0e30;
+    for (int k = 0; k + 1 < n; k++)
+    {
+        if (in_spot(apex, ax, c, o + d * (0.5 * (r[k] + r[k + 1]))))
+        {
+            lo = min(lo, r[k]);
+            hi = max(hi, r[k + 1]);
+        }
+    }
+    return float2(lo, hi);
 }

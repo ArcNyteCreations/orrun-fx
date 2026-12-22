@@ -17,7 +17,6 @@ import numpy as np
 
 from .camera import Camera
 from .color import ACESCG_TO_REC709, REC709_TO_ACESCG
-from .film import SKIN_GAUSSIANS  # noqa: F401 (documents that both use the same skin data)
 from .lighting import Lighting
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "cycles_reference.py"

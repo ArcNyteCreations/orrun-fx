@@ -1,5 +1,7 @@
 # Plan: FR7 finger gate on the real grown finger (rc.1 blocker)
 
+> **SUPERSEDED 2026-12-20.** The grown-body direction (tissue/fat layers, MHR identity, grown skeleton/skin) stopped; the body direction is now: import a base mesh and wrap our rig, MHR kept only for skeleton and weights (see docs/plans/repo-cleanup.md). Kept as history; do not build on it.
+
 Owner made this an rc.1 blocker 2026-12-18 02:55 UTC (judges/2026-12-18/roadmap/VERDICT.md, item 3). Thread
 "Characters: real grown-finger FR7 gate". Branch `claude/project-thread-8z4ecl`, built on the grown hand branch
 (PR 453, `claude/project-thread-vtbbml`); its PR opens after 453 merges.

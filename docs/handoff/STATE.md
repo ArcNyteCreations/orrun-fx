@@ -1,5 +1,7 @@
 # STATE as of 2026-12-18 03:45 UTC (main 8c6fd9e)
 
+> **STALE (written 2026-12-18).** Motion blur, scene composition and film v2/v3 have since merged; the grown-body path in section 1 stopped on 2026-12-20 (base-mesh import instead); the feature freeze lifted 2026-12-20. Live truth: open PRs and `git log`, and the project memory notes. Do not plan from this file without checking them.
+
 Companion to [START_HERE.md](START_HERE.md). Live truth: `gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"`
 and `git log`. Merged detail lives in `git log`/CHANGES.md and is not repeated here. "Note: x" = a project-memory
 note named x (design, branch, gotchas); see section 5 for export.
@@ -10,7 +12,7 @@ Remaining `PRE_RELEASE.md` blockers beyond what has merged, in the order the own
 1. **Motion blur + OCIO** (Renderer thread, branch `claude/project-thread-tyfsto`, scene FORMAT 14). Pick: per-sample shutter time (pbrt-v4/Cycles model) on hardware RT; OCIO 2.6 wheel, ACES 2.0 CG config plus our AgX as an OCIO view (baked LUT); render primaries linear Rec.709; live viewport has no blur. Note: motion-blur-ocio.
 2. **Scene composition + out-of-core hooks** (branch `claude/project-thread-p1fxt0`, FORMAT 13, merges before 14). Owner chose "USD core subset": sublayers, references, payloads, sparse overrides, time samples; USD mapping doc + .usda export; brick manifest v2 (per-chunk bounds/bytes/min-distance, index reader without chunk loads, resident/NONE rule). OUT: variants/inherits/specializes, USD import, actual paging. Note: scene-composition.
 3. **Real finger gate** (not started; start a Characters thread, top model, when a slot frees): grown finger, photo-matched, vellus on the posed hand. Brief from `orrun-fx/judges/2026-12-18/roadmap/VERDICT.md`, Notes: grown-hand-film-look, grown-bodies-skin-field.
-4. **FR7 gates** (hero props vs Cycles, finger skin vs Mitsuba, vellus vs Cycles Huang hair; FLIP thresholds in Note: fr7-gates). NOT an rc.1 blocker since Dec 18 (owner): weekly regression check, cron Sundays 02:00 UTC on Obelisk; the look bar is the finger gate + head-skin judges. Gate code merged (PR 498, 508). Do NOT dispatch while the Obelisk queue is busy; use the cron. Owner's blind A/B page is the only hand check. Known: film mode must take strands (PR 500 merged hair+shells in film).
+4. **FR7 gates** (hero props vs Cycles, finger skin vs Mitsuba, vellus vs Cycles Huang hair; FLIP thresholds in Note: fr7-gates). NOT an rc.1 blocker since Dec 18 (owner): weekly regression check (cron OFF since Dec 20: owner's no-GPU rule until film v2 lands; re-enable the Sunday 02:00 UTC line in slang-render.yml then); the look bar is the finger gate + head-skin judges. Gate code merged (PR 498, 508). Do NOT dispatch while the Obelisk queue is busy; use the cron. Owner's blind A/B page is the only hand check. Known: film mode must take strands (PR 500 merged hair+shells in film).
 5. Slang/Vulkan renderer + viewport as the shipped path (Warp render retired, PRs 432/469; app integration 446/483 done). Windows lavapipe/no-GPU fallback: PR 496 open.
 6. Then: licence audit/notices, clean-machine test (`CLEAN_MACHINE_TEST.md`), version/release job (Note: release), tag.
 

@@ -8,8 +8,8 @@
   "fitted": "2026-12-18",
   "commit": "b64cb44 (branch claude/project-thread-vtbbml)",
   "values": {
-    "splatchar.family.skin_optics:EPIDERMIS_MUSP": 11000.0,
-    "splatchar.family.skin_optics:DERMIS_SCATTER": 0.9
+    "orrunfx.character.skin_optics:EPIDERMIS_MUSP": 11000.0,
+    "orrunfx.character.skin_optics:DERMIS_SCATTER": 0.9
   },
   "result": {
     "nist_mean_delta_e": 0.68,

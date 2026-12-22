@@ -1,5 +1,7 @@
 # Plan: grown bodies P2, the whole skeleton grown from traits
 
+> **SUPERSEDED 2026-12-20.** The grown-body direction (tissue/fat layers, MHR identity, grown skeleton/skin) stopped; the body direction is now: import a base mesh and wrap our rig, MHR kept only for skeleton and weights (see docs/plans/repo-cleanup.md). Kept as history; do not build on it.
+
 Parent plan: [docs/characters/grown/README.md](../characters/grown/README.md) (phase table, P2 row). Thread
 "Characters: grow the whole skeleton (P2)", 2026-12-19. Branch `claude/project-thread-2x4fcg`, made from skin
 detail (`claude/project-thread-jvzqb3`, a01be53) with data-fitted D1 (`claude/project-thread-upx7n3`, 186fb37)

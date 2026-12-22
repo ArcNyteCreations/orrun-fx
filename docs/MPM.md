@@ -8,7 +8,7 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 
 - **Add > Sand, Powder snow, Packed snow and Mud** drops a body of that material; the first one adds an **MPM Domain** round the tank
   (or a 2 x 2 x 1.5 m box on the ground).
-- Nodes: **MPM Domain** (box, cell size, ground, friction), **MPM Body** (material, box or sphere, start
+- Nodes: **MPM Domain** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Body** (material, box or sphere, start
   velocity, material overrides; 0 keeps the preset), wired into an **MPM Solver**. One domain per solver.
 - A body gets 2 x 2 x 2 particles a cell. The cell size sets detail and cost: 4 cm previews quickly, 1-2 cm for
   a shot.
@@ -60,8 +60,14 @@ them. Hencky elasticity as sand; the yield surface in Kirchhoff stress is
 - MLS-MPM with APIC transfers and quadratic B-splines, explicit. The substeps a call takes follow the CFL limit of
   the stiffest material's wave speed (snow's hardening read back each call) and of the fastest particle or
   collider.
-- Sparse grid: blocks of 4 x 4 x 4 nodes claimed each substep through a dense block table over the domain. If the
-  block pool overflows, the call is undone from a copy of the particles, the pool doubles and the call runs again.
+- Sparse grid with no box (Dec 21, docs/plans/sims-cache-boxless.md): blocks of 4 x 4 x 4 nodes claimed each
+  substep through an open-addressing hash of 64-bit block keys (signed coordinates, +-2^20 blocks from the origin),
+  so the material goes wherever it goes and two piles a kilometre apart cost what each costs alone. The domain's
+  corners are not walls: the ground (z = 0) and colliders stop material, and a tank or a test rig that should hold
+  it uses static boxes (`mpm.core.wall_boxes`). Particles that fall below the domain's kill height leave the grid
+  (they stay where they crossed it, still; `MpmCore.gone`). If the block pool overflows, the call is undone from
+  a copy of the particles, the pool and hash double and the call runs again; past the domain's `max_blocks` the
+  frame stops with an error that names it, the particles as they were before the frame.
 - P2G scatters in fixed-point int64 atomics, so a run repeats bit for bit.
 - A call is recorded once as a Vulkan command buffer and resubmitted (simkit `vkreplay`).
 - Colliders: rigid bodies two-way (impulses back to the body, lagged), animated boxes, field colliders (bricks,

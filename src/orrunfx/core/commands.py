@@ -25,6 +25,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from ..anim import keys as _K
 from ..audio.commands import (
     ACOUSTICS_COMMANDS,
     ASSEMBLY_COMMANDS,
@@ -37,9 +38,13 @@ from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS, FieldCommands, FieldGestureCommands
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
+from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS, CurveCommands
+from ..fields.weld_commands import WELD_COMMANDS, WeldCommands
+from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS, RetopoCommands
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
+from ..rig.anim_commands import ANIM_COMMANDS, ANIM_READS, SKEL_COMMANDS, AnimCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
@@ -86,14 +91,17 @@ from . import params as P
 from . import progress
 from . import validate as V
 from . import checkpoint as sim_checkpoint
+from . import simcache
 from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
+from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
+from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
 KINDS = {
@@ -120,6 +128,19 @@ KINDS = {
 OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 
 
+def _drop_props(graph: dict, names) -> None:
+    """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
+    the same name starts from the defaults."""
+    props = graph.get("props")
+    if not props:
+        return
+    gone = set(names)
+    if gone & set(props):
+        graph["props"] = {k: v for k, v in props.items() if k not in gone}
+        if not graph["props"]:
+            graph.pop("props")
+
+
 def _kind_of(obj) -> str:
     return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
 
@@ -127,7 +148,7 @@ def _kind_of(obj) -> str:
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
                 "mpm_body": "mpm", "liquid_body": "liquid"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
-SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
+SCENE_SOLVERS = ("cloth", "anim", "character", "metal", "liquid")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
 _BUILDERS = {
     "garment": garment_from_dict, "animated_box": animated_box_from_dict, "hardware": hardware_from_dict,
@@ -146,6 +167,12 @@ AUTOSAVE_SIM_SECONDS = 5.0
 # disk; the scene itself is still copied on the engine thread.
 AUTOSAVE_SYNC_BYTES = 512 * 1024
 CHECKPOINT_SECONDS = 30.0  # while recording to a file: save the whole sim state at most this often (core/checkpoint.py)
+# ...and every this many frames, so an edit re-sims from close before the frame it changes (core/simcache.py). The
+# gap doubles, up to CHECKPOINT_FRAMES_MAX, while a checkpoint costs more than CHECKPOINT_SHARE of the time the frames
+# between two of them took to cook (big smoke and sand write hundreds of MB a checkpoint).
+CHECKPOINT_FRAMES = int(os.environ.get("ORRUNFX_CHECKPOINT_FRAMES", "10") or 10)
+CHECKPOINT_FRAMES_MAX = 160
+CHECKPOINT_SHARE = 0.1
 
 
 def _rotate_versions(p: Path, keep: int) -> None:
@@ -440,8 +467,8 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands, MapCommands, RenderCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -474,6 +501,9 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         self.recorder: CacheRecorder | None = None
         self._resume_recording = False
         self._checkpointed_at = time.monotonic()
+        self._checkpoint_frame = 0  # the frame of the last checkpoint written (or carried on from)
+        self._checkpoint_every = CHECKPOINT_FRAMES
+        self._digest_pending = False  # a build digest is still to be written after the first frame (_note_build)
         self.resumed_from: int | None = None  # the checkpoint frame a recovered sim carried on from
         self._undo: list[tuple[str, _Snap]] = []  # (label, frozen scene before the change)
         self._redo: list[tuple[str, _Snap]] = []
@@ -836,6 +866,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
             raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
+        if "cloth_groups" in values and not isinstance(values["cloth_groups"], bool):
+            raise CommandError("cloth_groups is true (a solver per contact group) or false (one solver for the scene)")
         if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
             raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
         self._checkpoint("change settings")
@@ -1006,18 +1038,63 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         if self._in_scene(self._find(name)):
             self._checkpoint(f"delete {name}")
             self.scene.remove(name)
+            if self.scene.graph is not None:
+                _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
             self._invalidate()
             return {"deleted": name}
         node = self._source_node(name)
-        self._edit(f"delete {name}", lambda g: g.remove_node(node))
+
+        def change(g: G.Graph):
+            g.remove_node(node)
+            _drop_props(g.data, [name, node])
+
+        self._edit(f"delete {name}", change)
         self.scene.joints = [j for j in self.scene.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
         return {"deleted": name}
+
+    @_guarded(mutates=True)
+    def set_object_props(self, name: str, values: dict) -> dict:
+        """Set an object's small settings (scene/object_props.py: relations, sets, instancing, motion paths, delta
+        transform and locks, visibility and ray visibility, viewport display, custom properties under "custom").
+        A value equal to its default, or None, resets it; only changed values are stored. One undo step. Returns
+        get_object_props(name)."""
+        from ..scene import object_props as OP
+
+        kind = _kind_of(self._find(name))
+        if not isinstance(values, dict) or not values:
+            raise CommandError("values must be a non-empty {setting: value} map")
+        probe = {"props": copy.deepcopy(self.scene.graph.get("props") or {})}
+        try:
+            OP.apply(probe, name, kind, values)  # checked before anything changes
+        except OP.PropError as e:
+            raise CommandError(str(e)) from None
+        self._edit(f"settings of {name}", lambda g: OP.apply(g.data, name, kind, values))
+        return self.get_object_props(name)
+
+    @_guarded(mutates=False)
+    def get_object_props(self, name: str) -> dict:
+        """An object's small settings: {values: every setting (default where unchanged), changed: [keys],
+        trays: {tray: {section: [keys]}}}."""
+        from ..scene import object_props as OP
+
+        kind = _kind_of(self._find(name))
+        g = self.scene.graph
+        return {"values": OP.resolved(g, name, kind), "changed": OP.changed(g, name),
+                "trays": {t.key: {s: [p.key for p in ps] for s, ps in t.sections.items()} for t in OP.trays(kind)}}
 
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
         obj = self._find(name)
         kind = _kind_of(obj)
-        return {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
+        out = {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
+        if kind in ("garment", "strap", "hardware"):  # the cloth card's line: "Auto -> Hero" and why
+            from ..cloth.groups import plan
+
+            g = plan(self.scene).group_of(name)
+            if g is not None:
+                out["cloth_solver"] = {"label": g.label, "tier": g.tier, "reason": g.reason, "group": g.name,
+                                       "group_items": g.items}
+        return out
 
     @_guarded(mutates=True)
     def set_param(self, name: str, param: str, value: Any) -> dict:
@@ -1043,6 +1120,11 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self._invalidate()
             return self.get_object(name)
         _validate_box(kind, candidate)
+        if param == "pin" and kind in ("garment", "strap", "hardware"):
+            from ..cloth.groups import PINS
+
+            if value not in ("", *PINS):
+                raise CommandError(f"pin must be '' (auto), vbd, zozo or nedo, got {value!r}")
         if kind in CLOTH_KINDS:
             if isinstance(obj, Garment | AnimatedBox) and param in ("panels", "seams", "keys"):
                 fresh = (garment_from_dict if isinstance(obj, Garment) else animated_box_from_dict)({"name": name, param: value})
@@ -1795,6 +1877,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             def change(g):
                 for k in held:
                     g.remove_node(k)
+                _drop_props(g.data, held)
                 rec = N.editable(g)
                 for k in subs:
                     rec.pop(k, None)
@@ -1802,7 +1885,11 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
 
             self._edit(f"delete {name}", change)
             return {"deleted": name, "nodes": held}
-        self._edit(f"delete {name}", lambda g: g.remove_node(name))
+        def change_one(g):
+            g.remove_node(name)
+            _drop_props(g.data, [name])
+
+        self._edit(f"delete {name}", change_one)
         return {"deleted": name}
 
     @_guarded(mutates=False)
@@ -1976,6 +2063,30 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return self.get_animation(node)
 
     @_guarded(mutates=True)
+    def set_keyframes_many(self, edits: list) -> dict:
+        """Replace the keyframes of several channels as one undo step (the Dope Sheet moving, scaling or deleting
+        keys across nodes): edits is [{node, param, component (optional), keys: [[frame, value, interpolation],
+        ...]}, ...]. Returns {node: animation} for every node touched."""
+        if not isinstance(edits, list):
+            raise CommandError("edits must be a list of {node, param, component, keys}")
+        plan = []
+        for e in edits:
+            if not isinstance(e, dict) or not all(k in e for k in ("node", "param", "keys")):
+                raise CommandError("each edit needs node, param and keys")
+            if not isinstance(e["keys"], list):
+                raise CommandError("keys must be a list of [frame, value, interpolation]")
+            node, param = str(e["node"]), str(e["param"])
+            plan.append((node, self._chan(param, e.get("component")), list(e["keys"])))
+
+        def change(g: G.Graph):
+            for node, chan, keys in plan:
+                g.set_keys(node, chan, keys)
+
+        n = len(plan)
+        self._edit(f"edit keys in {n} channel{'s' if n != 1 else ''}", change)
+        return {node: self.get_animation(node) for node in dict.fromkeys(p[0] for p in plan)}
+
+    @_guarded(mutates=True)
     def set_expression(self, node: str, param: str, expression: str, component: str | None = None) -> dict:
         """Drive a node parameter with an expression evaluated every frame; an empty expression removes it.
         Names: F (frame), T (seconds), FPS, value (the keyed or plain value), pi, e; functions sin, cos, tan,
@@ -2018,7 +2129,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             raise CommandError(str(e)) from None
         chans = sorted(set(n.get("anim", {})) | set(n.get("expr", {})))
         return {"node": node, "time_dependent": g.time_dependent(node),
-                "channels": {c: {"keys": [list(k) for k in n.get("anim", {}).get(c, [])],
+                "channels": {c: {"keys": [_K.copy(k) for k in n.get("anim", {}).get(c, [])],
                                  "expression": n.get("expr", {}).get(c)} for c in chans}}
 
     @_guarded(mutates=False)
@@ -2401,6 +2512,18 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return {k: list(n["pos"]) for k, n in self.scene.graph["nodes"].items()}
 
     @_guarded(mutates=False)
+    def cloth_plan(self, preview: bool = False) -> dict:
+        """The cloth solver plan: contact groups (garments, straps and hardware that can touch), the tier each runs
+        on (Preview / Fast / Hero) with the reason, the hand-over order between groups on different solvers, and what
+        a manual pick cannot do. Pin an item with ``set_param(name, "pin", "zozo")``; its whole group follows."""
+        from ..cloth.groups import plan, plan_text
+
+        p = plan(self.scene, None, preview)
+        return {"legacy": p.legacy, "text": plan_text(p), "notes": p.notes, "handover": p.handover,
+                "groups": [{"name": g.name, "items": g.items, "tier": g.tier, "backend": g.backend,
+                            "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
+
+    @_guarded(mutates=False)
     def describe_scene(self) -> dict:
         from ..scene import fileformat
 
@@ -2618,15 +2741,35 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 raise CommandError(f"the {' and '.join(bad)} simulation became unstable (NaN) at frame {frame}; "
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
-                ckpt = (self.recorder.path is not None and time.monotonic() - self._checkpointed_at > CHECKPOINT_SECONDS
-                        and not sim_checkpoint.supports(sim))
-                self.recorder.record(sim, checkpoint=ckpt)
-                if ckpt:
-                    self._checkpointed_at = time.monotonic()
+                self._record_frame(sim)
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
         return self.get_scene_stats()
+
+    def _note_build(self, built: dict) -> None:
+        self._digest_pending = False
+        self.recorder.note_build(simcache.sim_key(self.scene), built)
+
+    def _record_frame(self, sim) -> None:
+        """Record the frame just cooked, with a checkpoint every few frames (and at least every
+        CHECKPOINT_SECONDS) when recording to a file."""
+        rec = self.recorder
+        if self._digest_pending and sim.frame >= 1:
+            self._note_build(sim_checkpoint.build_digests(sim))  # after frame 1, as a resume takes its own
+        now = time.monotonic()
+        since = sim.frame - self._checkpoint_frame
+        ckpt = (rec.path is not None and not sim_checkpoint.supports(sim)
+                and (since >= self._checkpoint_every or now - self._checkpointed_at > CHECKPOINT_SECONDS))
+        t0 = time.perf_counter()
+        rec.record(sim, checkpoint=ckpt)
+        if ckpt:
+            took = time.perf_counter() - t0
+            cooked = max(now - self._checkpointed_at - took, 1e-6) if since > 0 else 0.0
+            if since > 0 and took > CHECKPOINT_SHARE * cooked:  # writing them costs too much of the sim's time
+                self._checkpoint_every = min(2 * self._checkpoint_every, CHECKPOINT_FRAMES_MAX)
+            self._checkpointed_at = time.monotonic()
+            self._checkpoint_frame = sim.frame
 
     @_guarded(mutates=False)
     def reset(self) -> dict:
@@ -2688,9 +2831,20 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self.recorder.close()  # the bake process writes this file now
         scene_file = p.with_suffix(".scene.json")
         gas_dir = _gas_dir(p)
-        if fresh or not p.exists() or not _same_scene(scene_file, self.scene):
-            p.unlink(missing_ok=True)  # another scene's frames must not be continued
-            shutil.rmtree(gas_dir, ignore_errors=True)  # nor its smoke
+        kept = None
+        had = p.exists() and not fresh  # a cache to carry on from: the result says where the bake started and why
+        if fresh:
+            p.unlink(missing_ok=True)
+            shutil.rmtree(gas_dir, ignore_errors=True)
+        else:
+            # an edit keeps the frames before the first one it changes (core/simcache.py): the bake carries on from
+            # the newest checkpoint before it; another scene's frames, or an edit at frame 0, start over
+            try:
+                old = Scene.load(scene_file) if scene_file.exists() else None
+            except (OSError, ValueError, KeyError, TypeError):
+                old = None
+            kept = simcache.prepare_resume(p, old, self.scene, self.scene.settings.fps)
+            _drop_gas_after(gas_dir, kept)
         self.scene.save(scene_file)
         cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
                "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
@@ -2720,7 +2874,10 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         frames = len(self.recorder.frames) if self.recorder else 0
         ckpt = self.recorder.last_checkpoint() if self.recorder else None
         out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None,
-               "gas_frames": len(self._baked_gas_frames())}
+               "gas_frames": len(self._baked_gas_frames()), "resim_from": kept or 0}
+        if had and kept is None:
+            out["resim_reason"] = ("the edit changes frame 0, or the cache holds no checkpoint before the first frame "
+                                   "it changes (ZOZO and NeDO cloth keep their state outside Orrun FX and write none)")
         if code == 0 and "done" in last:
             return {"status": "done", **out}
         if self._bake_cancelled:
@@ -2864,18 +3021,35 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return engine
 
     def _resume_from_checkpoint(self) -> bool:
+        """Carry the new sim on from the frame cache's last checkpoint. When the cache was made from another version
+        of the scene (an edit after the checkpoint, core/simcache.py cut the file there), arrays the edit changed keep
+        this build's values: the two builds' digests after frame 1 (checkpoint.build_digests) say which."""
         try:
             last = self.recorder.last_checkpoint()
             if last is None:
                 return False
             frame, arrays, scalars = last
-            sim_checkpoint.resume(self.sim, arrays, scalars)
+            old = self.recorder.last_build()
+            edited = old is not None and old.get("scene_key") != simcache.sim_key(self.scene)
+            if edited and (not self._digest_pending or not old.get("build")):
+                self.recorder.clear()  # cannot tell what the edit changed: start over
+                return False
+
+            def keep(sim) -> set[str]:
+                if not self._digest_pending:
+                    return set()
+                built = sim_checkpoint.build_digests(sim)
+                self._note_build(built)
+                return sim_checkpoint.edited_paths(old.get("build"), built) if edited else set()
+
+            sim_checkpoint.resume(self.sim, arrays, scalars, keep)
         except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
             # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
             self._invalidate()
             self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
             return False
         self.resumed_from = frame
+        self._checkpoint_frame = frame
         return True
 
     def _after_change(self) -> None:
@@ -2958,6 +3132,9 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:
                 resumed = False
+                self._checkpoint_frame, self._checkpoint_every = 0, CHECKPOINT_FRAMES
+                # a later edit's resume compares its build with this one, both taken after frame 1
+                self._digest_pending = self.recorder.path is not None and not sim_checkpoint.supports(self.sim)
                 if self._resume_recording:  # a recovered cache keeps its frames; carry on from its last checkpoint
                     resumed = self._resume_from_checkpoint()
                 else:
@@ -3067,12 +3244,28 @@ class _LatestWriter:
                     self.cv.notify_all()
 
 
+def _drop_gas_after(folder: Path, frame: int | None) -> None:
+    """Delete the baked smoke frames after ``frame`` (all of them for None): they are cooked again."""
+    if frame is None:
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    if not folder.is_dir():
+        return
+    for f in folder.glob("gas_*.vdb"):
+        try:
+            if int(f.stem[4:]) > frame:
+                f.unlink(missing_ok=True)
+        except ValueError:
+            continue
+
+
 def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
         a, b = Scene.load(path).to_dict(), scene.to_dict()
-        a.pop("render", None)  # final render settings never change the simulation
-        b.pop("render", None)
+        for k in ("render", "lighting"):  # final render settings and the lights never change the simulation
+            a.pop(k, None)
+            b.pop(k, None)
         return a == b
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -3164,6 +3357,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
+for _name in TERRAIN_COMMANDS:  # the terrain generator: building a tile is one undo step, the rest only read
+    setattr(Engine, _name, _guarded(mutates=_name not in TERRAIN_READS)(getattr(Engine, _name)))
 for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
@@ -3176,6 +3371,12 @@ for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; pi
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
 for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
+for _name in CURVE_COMMANDS:  # Curve mode: each point edit is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in CURVE_READS)(getattr(Engine, _name)))
+for _name in WELD_COMMANDS:  # welding: a heat tint is one undo step
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
+for _name in RETOPO_COMMANDS:  # Retopo mode and UV seams: each edit is one undo step; exports and reports read
+    setattr(Engine, _name, _guarded(mutates=_name not in RETOPO_READS)(getattr(Engine, _name)))
 for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
 for _name in PAINT_COMMANDS:  # paint on bricks: each layer, mask or stroke is one undo step; the list only reads
@@ -3184,22 +3385,26 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
+    setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
     setattr(Engine, _name, _guarded(mutates=_name not in SCRIPT_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
+for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/channel edit is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
     "clear_node_cache", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
-    "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
+    "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     *NET_COMMANDS, *ZONE_COMMANDS,
@@ -3207,7 +3412,8 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
+    *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

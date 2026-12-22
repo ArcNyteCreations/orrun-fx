@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sculpt strokes on brick generations (docs/SCULPT_MODE.md "On bricks"): the per-voxel kernel of Sculpt mode's
-//! sixteen brushes, run on the bricks a dab reaches.
+//! 32 brushes, run on the bricks a dab reaches.
 //!
 //! A sculpt layer keeps two single-level generations on the layer's lattice (vertex `g` at `g * cell` metres):
 //! the **base** (the field under the layer, filled brick by brick as dabs first reach it) and the **work**
@@ -32,7 +32,7 @@ use crate::guard;
 const HEIGHT: f64 = 0.04; // what one dab at full strength moves the surface, as a fraction of its radius
 const MAX_PATCH: usize = 1 << 24; // lattice vertices one dab may read (a 256^3 box)
 
-const BRUSHES: [&str; 16] = [
+const BRUSHES: [&str; 32] = [
     "draw",
     "inflate",
     "clay",
@@ -49,6 +49,22 @@ const BRUSHES: [&str; 16] = [
     "boolean",
     "thickness",
     "mask",
+    "draw_sharp",
+    "blob",
+    "fill",
+    "scrape",
+    "multiplane_scrape",
+    "thumb",
+    "clay_thumb",
+    "nudge",
+    "rotate",
+    "twist",
+    "pose",
+    "edge",
+    "relax",
+    "fillet",
+    "erase",
+    "randomize",
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -69,9 +85,25 @@ enum Br {
     Boolean,
     Thickness,
     Mask,
+    DrawSharp,
+    Blob,
+    Fill,
+    Scrape,
+    MultiplaneScrape,
+    Thumb,
+    ClayThumb,
+    Nudge,
+    Rotate,
+    Twist,
+    Pose,
+    Edge,
+    Relax,
+    Fillet,
+    Erase,
+    Randomize,
 }
 
-const BR: [Br; 16] = [
+const BR: [Br; 32] = [
     Br::Draw,
     Br::Inflate,
     Br::Clay,
@@ -88,6 +120,22 @@ const BR: [Br; 16] = [
     Br::Boolean,
     Br::Thickness,
     Br::Mask,
+    Br::DrawSharp,
+    Br::Blob,
+    Br::Fill,
+    Br::Scrape,
+    Br::MultiplaneScrape,
+    Br::Thumb,
+    Br::ClayThumb,
+    Br::Nudge,
+    Br::Rotate,
+    Br::Twist,
+    Br::Pose,
+    Br::Edge,
+    Br::Relax,
+    Br::Fillet,
+    Br::Erase,
+    Br::Randomize,
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -124,10 +172,30 @@ struct Params {
     cube: bool,
     cavity: f64,
     pressure_radius: bool,
+    angle: f64, // multiplane scrape: degrees between its planes
 }
 
 fn whole_stroke(b: Br) -> bool {
-    b == Br::Grab || b == Br::ElasticGrab
+    matches!(b, Br::Grab | Br::ElasticGrab | Br::Rotate | Br::Pose)
+}
+
+/// How far a dab reaches, in radii (the elastic grab's Kelvinlet tail, the pose brush's wide bend).
+fn reach_of(b: Br) -> f64 {
+    if matches!(b, Br::ElasticGrab | Br::Pose) {
+        2.5
+    } else {
+        1.0
+    }
+}
+
+const TILT: f64 = 15.0 * std::f64::consts::PI / 180.0; // clay thumb's plane lean
+
+/// v turned by `ang` radians about the unit axis k (Rodrigues).
+fn rot(v: [f64; 3], k: [f64; 3], ang: f64) -> [f64; 3] {
+    let (ca, sa) = (ang.cos(), ang.sin());
+    let kv = cross(k, v);
+    let d = dot(v, k) * (1.0 - ca);
+    [0, 1, 2].map(|i| v[i] * ca + kv[i] * sa + k[i] * d)
 }
 
 // -- falloff, stamps (brushes.falloff / brushes.stamp) ------------------------------------------------------------
@@ -488,6 +556,19 @@ fn cavity(pt: &Patch, d: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// Mean curvature (1/m): the divergence of the unit gradient (np.gradient differences, as the reference).
+fn curvature(pt: &Patch, d: &[f64]) -> Vec<f64> {
+    let g = pt.gradient(d);
+    let mut out = vec![0.0; d.len()];
+    for ax in 0..3 {
+        let comp: Vec<f64> = g.iter().map(|v| v[ax]).collect();
+        for (o, v) in out.iter_mut().zip(pt.diff(&comp, ax)) {
+            *o += v;
+        }
+    }
+    out
+}
+
 /// What one dab does: the weights (for the mask brush) or the new values where the weight is above 0.
 enum DabOut {
     Nothing,
@@ -507,6 +588,7 @@ fn dab_rule(
     last: Option<[f64; 3]>,
     gate: Option<&[f64]>,
     mask: Option<&[f64]>,
+    base: Option<&[f64]>,
 ) -> DabOut {
     let r = p.radius
         * if p.pressure_radius {
@@ -516,7 +598,7 @@ fn dab_rule(
         };
     let s = p.strength * if p.pressure_radius { 1.0 } else { pressure };
     let sign = if p.invert { -1.0 } else { 1.0 };
-    let reach = r * if p.brush == Br::ElasticGrab { 2.5 } else { 1.0 };
+    let reach = r * reach_of(p.brush);
     let g = pt.gradient(d);
     let c = if matches!(p.brush, Br::Grab | Br::ElasticGrab | Br::Boolean) {
         c_in
@@ -537,6 +619,13 @@ fn dab_rule(
         let b = cross(n, t);
         for (dv, v) in dist.iter_mut().zip(&rel) {
             *dv = dot(*v, t).abs().max(dot(*v, b).abs());
+        }
+    }
+    if p.brush == Br::Pose {
+        // weights fall off over twice the radius from a pivot half a radius under the press
+        let pv = [0, 1, 2].map(|k| c[k] - 0.5 * r * n[k]);
+        for (dv, q) in dist.iter_mut().zip(&pts) {
+            *dv = len3(q[0] - pv[0], q[1] - pv[1], q[2] - pv[2]) / 2.0;
         }
     }
     let mut w: Vec<f64> = if p.brush == Br::ElasticGrab {
@@ -738,6 +827,174 @@ fn dab_rule(
                 })
                 .collect()
         }
+        Br::DrawSharp => (0..npts)
+            .map(|i| d[i] - sign * 2.0 * h * w[i] * w[i])
+            .collect(),
+        Br::Blob => {
+            let k = 0.2 * s * sign;
+            let mut out = warp(pt, d, &|i| {
+                let v = rel[i];
+                let a = dot(v, n);
+                let m = k * w[i];
+                [0, 1, 2].map(|j| m * (v[j] - a * n[j]))
+            });
+            for (o, wi) in out.iter_mut().zip(&w) {
+                *o -= sign * h * wi;
+            }
+            out
+        }
+        Br::Fill | Br::Scrape => {
+            let lower = (p.brush == Br::Fill) == (sign > 0.0);
+            (0..npts)
+                .map(|i| {
+                    let q = pts[i];
+                    let plane = dot([q[0] - ctr[0], q[1] - ctr[1], q[2] - ctr[2]], n);
+                    let near = if d[i].abs() < r { 1.0 } else { 0.0 };
+                    let dd = (plane - d[i]).clamp(-r, r) * near;
+                    d[i] + 0.5 * s * w[i] * if lower { dd.min(0.0) } else { dd.max(0.0) }
+                })
+                .collect()
+        }
+        Br::MultiplaneScrape => {
+            let t = tangent(n, last.map(|l| [c[0] - l[0], c[1] - l[1], c[2] - l[2]]));
+            let b = cross(n, t);
+            let th = ((180.0 - p.angle).max(0.0) / 2.0).to_radians();
+            let (ct, st) = (th.cos(), th.sin());
+            let n1 = [0, 1, 2].map(|k| ct * n[k] + st * b[k]);
+            let n2 = [0, 1, 2].map(|k| ct * n[k] - st * b[k]);
+            (0..npts)
+                .map(|i| {
+                    let q = pts[i];
+                    let v = [q[0] - ctr[0], q[1] - ctr[1], q[2] - ctr[2]];
+                    let near = if d[i].abs() < r { 1.0 } else { 0.0 };
+                    if sign > 0.0 {
+                        let wedge = dot(v, n1).max(dot(v, n2));
+                        d[i] + 0.5 * s * w[i] * (wedge - d[i]).clamp(-r, r).max(0.0) * near
+                    } else {
+                        let wedge = dot(v, n2).min(dot(v, n1));
+                        d[i] + 0.5 * s * w[i] * (wedge - d[i]).clamp(-r, r).min(0.0) * near
+                    }
+                })
+                .collect()
+        }
+        Br::Thumb | Br::Nudge => {
+            let Some(l) = last else {
+                return DabOut::Nothing;
+            };
+            let mv0 = [c[0] - l[0], c[1] - l[1], c[2] - l[2]];
+            let a = dot(mv0, n);
+            let mv = [0, 1, 2].map(|k| mv0[k] - a * n[k]);
+            let f = if p.brush == Br::Thumb { 0.5 } else { 1.0 };
+            let mut out = warp(pt, d, &|i| {
+                let m = f * s * w[i];
+                [m * mv[0], m * mv[1], m * mv[2]]
+            });
+            if p.brush == Br::Thumb {
+                for (i, o) in out.iter_mut().enumerate() {
+                    let q = pts[i];
+                    let plane = dot([q[0] - ctr[0], q[1] - ctr[1], q[2] - ctr[2]], n);
+                    let near = if o.abs() < r { 1.0 } else { 0.0 };
+                    *o += 0.25 * s * w[i] * (plane - *o).clamp(-r, r) * near;
+                }
+            }
+            out
+        }
+        Br::ClayThumb => {
+            let t = tangent(n, last.map(|l| [c[0] - l[0], c[1] - l[1], c[2] - l[2]]));
+            let nt = [0, 1, 2].map(|k| TILT.cos() * n[k] - TILT.sin() * t[k]);
+            (0..npts)
+                .map(|i| {
+                    let plane = dot(rel[i], nt) - sign * 0.12 * r * s;
+                    if sign > 0.0 {
+                        d[i] - w[i] * (d[i] - plane).clamp(0.0, h * 2.0)
+                    } else {
+                        d[i] + w[i] * (plane - d[i]).clamp(0.0, h * 2.0)
+                    }
+                })
+                .collect()
+        }
+        Br::Rotate | Br::Twist => {
+            let (src, base_ang) = if p.brush == Br::Rotate {
+                let Some(dl) = delta else {
+                    return DabOut::Nothing;
+                };
+                let a = dot(dl, n);
+                let t = [0, 1, 2].map(|k| dl[k] - a * n[k]);
+                (d0, sign * len3(t[0], t[1], t[2]) / r * s)
+            } else {
+                (d, sign * 0.5 * s)
+            };
+            (0..npts)
+                .map(|i| {
+                    let q = rot(rel[i], n, -base_ang * w[i]);
+                    pt.at(src, [c[0] + q[0], c[1] + q[1], c[2] + q[2]])
+                })
+                .collect()
+        }
+        Br::Pose => {
+            let Some(dl) = delta else {
+                return DabOut::Nothing;
+            };
+            let ax0 = cross(n, dl);
+            let al = len3(ax0[0], ax0[1], ax0[2]);
+            if al < 1e-12 {
+                return DabOut::Nothing;
+            }
+            let ax = [ax0[0] / al, ax0[1] / al, ax0[2] / al];
+            let pv = [0, 1, 2].map(|k| c[k] - 0.5 * r * n[k]);
+            let ang = sign * len3(dl[0], dl[1], dl[2]) / (2.0 * r) * s;
+            (0..npts)
+                .map(|i| {
+                    let qp = pts[i];
+                    let v = rot(
+                        [qp[0] - pv[0], qp[1] - pv[1], qp[2] - pv[2]],
+                        ax,
+                        -ang * w[i],
+                    );
+                    pt.at(d0, [pv[0] + v[0], pv[1] + v[1], pv[2] + v[2]])
+                })
+                .collect()
+        }
+        Br::Edge => {
+            let cav = cavity(pt, d);
+            let blur = pt.blur(d);
+            let a = (0.5 + s).min(1.0);
+            (0..npts)
+                .map(|i| d[i] + sign * a * w[i] * cav[i].abs() * (blur[i] - d[i]))
+                .collect()
+        }
+        Br::Relax | Br::Fillet => {
+            let k = 1 + (s * if p.brush == Br::Fillet { 7.99 } else { 2.99 }) as usize;
+            let mut out = d.to_vec();
+            for _ in 0..k {
+                let kv = curvature(pt, &out);
+                for (i, o) in out.iter_mut().enumerate() {
+                    let mut kk = (kv[i] * pt.cell).clamp(-1.0, 1.0);
+                    if p.brush == Br::Fillet {
+                        kk = if sign > 0.0 { kk.min(0.0) } else { kk.max(0.0) };
+                    }
+                    *o += 0.5 * pt.cell * w[i] * kk;
+                }
+            }
+            out
+        }
+        Br::Erase => {
+            let Some(b) = base else {
+                return DabOut::Nothing;
+            };
+            let a = (2.0 * s).min(1.0);
+            (0..npts).map(|i| d[i] - a * w[i] * (d[i] - b[i])).collect()
+        }
+        Br::Randomize => {
+            let sc = (r * 0.25 * p.stamp_scale.max(1e-3)).max(1e-9);
+            (0..npts)
+                .map(|i| {
+                    let q = pts[i];
+                    let nz = 2.0 * value_noise([q[0] / sc, q[1] / sc, q[2] / sc]) - 1.0;
+                    d[i] - sign * h * w[i] * nz
+                })
+                .collect()
+        }
         Br::Mask => unreachable!(),
     };
     DabOut::Values(dn, w)
@@ -846,6 +1103,7 @@ fn params_of(d: &Bound<'_, PyDict>) -> PyResult<Params> {
         cube: gs("shape", "sphere")? == "cube",
         cavity: gf("cavity", 0.0)?.clamp(-1.0, 1.0),
         pressure_radius: gb("pressure_radius")?,
+        angle: gf("angle", 60.0)?.clamp(1.0, 179.0),
     };
     if ![p.stamp_scale, p.height].iter().all(|v| v.is_finite()) {
         return Err(PyValueError::new_err("stroke numbers must be finite"));
@@ -941,7 +1199,7 @@ impl SculptStroke {
             } else {
                 1.0
             };
-        let reach = r * if p.brush == Br::ElasticGrab { 2.5 } else { 1.0 };
+        let reach = r * reach_of(p.brush);
         let pad = 3.0 * self.cell;
         let mut lo = [c[0] - reach - pad, c[1] - reach - pad, c[2] - reach - pad];
         let mut hi = [c[0] + reach + pad, c[1] + reach + pad, c[2] + reach + pad];
@@ -971,6 +1229,31 @@ impl SculptStroke {
                     }
                     let blk = &self.blocks[&k];
                     out[i] = if start { blk.start[j] } else { blk.cur[j] };
+                    i += 1;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The base generation's values (the field under the layer) over a box the dab has loaded.
+    fn gather_base(&mut self, g0: [i64; 3], n: [usize; 3]) -> PyResult<Vec<f64>> {
+        let mut out = vec![0.0; n[0] * n[1] * n[2]];
+        let mut i = 0;
+        for x in 0..n[0] as i64 {
+            for y in 0..n[1] as i64 {
+                for z in 0..n[2] as i64 {
+                    let (b, j) = self.brick_of([g0[0] + x, g0[1] + y, g0[2] + z]);
+                    let k = morton(b);
+                    let q = match self.base.find(k).or_else(|| self.base_added.get(&k)) {
+                        Some(p) => p[j],
+                        None => {
+                            return Err(PyValueError::new_err(
+                                "SculptStroke: a base brick the dab reads is missing",
+                            ))
+                        }
+                    };
+                    out[i] = self.dequantise(q);
                     i += 1;
                 }
             }
@@ -1204,6 +1487,11 @@ impl SculptStroke {
             } else {
                 Vec::new()
             };
+            let b = if self.p.brush == Br::Erase {
+                Some(self.gather_base(g0, n)?)
+            } else {
+                None
+            };
             let p = self.p.clone();
             let last = self.last;
             let out = py.detach(|| {
@@ -1218,6 +1506,7 @@ impl SculptStroke {
                     last,
                     gate.as_deref(),
                     mask.as_deref(),
+                    b.as_deref(),
                 )
             });
             self.last = Some(c);
@@ -1518,6 +1807,7 @@ mod tests {
             cube: false,
             cavity: 0.0,
             pressure_radius: false,
+            angle: 60.0,
         }
     }
 
@@ -1546,6 +1836,7 @@ mod tests {
             &d,
             [0.0, 0.0, 0.0],
             1.0,
+            None,
             None,
             None,
             None,

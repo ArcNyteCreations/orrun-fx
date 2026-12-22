@@ -20,7 +20,8 @@ def _device_or_skip():
         pytest.skip("no Vulkan device (hardware or lavapipe)")
 
 
-QUICK = dict(q=6.0, dx=0.05, spin=1.5, t=3.0, half=0.5, top=1.2, near=3.0, far=12.0)
+# max_tiles: the sides are open, so without a budget the smoke outside the measured box takes most of the time
+QUICK = dict(q=6.0, dx=0.05, spin=1.5, t=3.0, half=0.5, top=1.2, near=3.0, far=12.0, max_tiles=48)
 
 
 @pytest.mark.slow

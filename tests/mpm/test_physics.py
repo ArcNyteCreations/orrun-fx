@@ -40,15 +40,20 @@ def lattice(lo, hi, sp):
 
 
 def make(dev, kind, x, dx, size, ground_mu=0.6, wall_mu=0.0, gravity=(0, 0, -G), v=None, **override):
-    """One body of ``kind`` in a domain from 0 to ``size`` (the ground at z = 0)."""
-    from orrunfx.mpm.core import MpmCore
+    """One body of ``kind`` in a walled box from 0 to ``size`` (the ground at z = 0). The grid has no walls: the
+    box is static box colliders (``core.walls``; a test that sets its own boxes adds them)."""
+    from orrunfx.mpm.core import MpmCore, wall_boxes
 
     m = M.resolve(kind, **override)
-    nb = np.ceil((np.asarray(size) + 6 * dx) / (4 * dx)).astype(int)
-    return MpmCore(np.full(3, -3 * dx), dx, nb, M.record(m, (dx / 2) ** 3)[None], x,
+    core = MpmCore(np.full(3, -3 * dx), dx, M.record(m, (dx / 2) ** 3)[None], x,
                    np.zeros_like(x) if v is None else v, np.zeros(len(x), np.uint32),
                    np.tile(np.asarray(M.plastic_start(m), np.float32), (len(x), 1)), [M.wave_speed(m)],
                    [m.kind in M.SNOW_KINDS], gravity=gravity, ground=0.0, ground_mu=ground_mu, wall_mu=wall_mu, dev=dev)
+    # where the grid's own walls stood before it had none: 3 nodes in from the end of its padded block box
+    nb = np.ceil((np.asarray(size) + 6 * dx) / (4 * dx))
+    core.walls = wall_boxes((0, 0, 0), (4 * nb - 6.5) * dx, wall_mu, thick=max(0.1, 4 * dx))
+    core.set_boxes(core.walls)
+    return core
 
 
 def settle(core, t_max, dt=1 / 120, still=2e-3, t_min=0.2):
@@ -144,12 +149,12 @@ def test_footprint(dev, kind, keeps):
         for _ in range(steps):
             box[0, 0:3] = (0.06, 0.06, zc)
             box[0, 10:13] = (0, 0, vz)
-            core.set_boxes(box)
+            core.set_boxes(np.concatenate([core.walls, box]))
             core.run(dt)
             zc += vz * dt
     box[0, 0:3] = (0.06, 0.06, 1.0)
     box[0, 10:13] = 0
-    core.set_boxes(box)
+    core.set_boxes(np.concatenate([core.walls, box]))
     for _ in range(48):
         core.run(1 / 120)
     p = core.read("x")

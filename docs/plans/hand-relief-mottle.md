@@ -1,5 +1,7 @@
 # Plan: hand relief, ridge variation and colour mottling fitted to photo statistics
 
+> **SUPERSEDED 2026-12-20.** The grown-body direction (tissue/fat layers, MHR identity, grown skeleton/skin) stopped; the body direction is now: import a base mesh and wrap our rig, MHR kept only for skeleton and weights (see docs/plans/repo-cleanup.md). Kept as history; do not build on it.
+
 Parent plan: [data-fitted-humans.md](data-fitted-humans.md) (the relief and mottle fits that D1 left to D3:
 [data-fitted-hand-d1.md](data-fitted-hand-d1.md), "As built"). Thread "Characters: data-fitted hand relief and
 mottling", 2026-12-18. Branch `claude/project-thread-xah6te`, stacked on D1 (`claude/project-thread-upx7n3`), which is

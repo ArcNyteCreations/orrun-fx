@@ -12,6 +12,8 @@ so the iteration count and answer match a solve that checked after every iterati
 
 from __future__ import annotations
 
+import logging
+
 import math
 import struct
 from dataclasses import dataclass, field
@@ -20,7 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from .settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
-from .tiles import TILE, TILE_VOXELS, HostTiles, sealed_pockets
+from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, level_span, limit_tiles, sealed_pockets, tile_keys
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust",
@@ -29,7 +31,7 @@ ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
            "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
            "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
-           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change")
+           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_point_impulse")
 ARGS = 288  # bytes per argument record (gas.slang Args)
 GRID_BYTES = 112
 BOXF = 16
@@ -38,6 +40,8 @@ PARTF = 24
 RZ, PAP, ALPHA, BETA, RZ_NEW, RES, BNORM, TARGET = range(8)
 CG_BLOCK = 4  # conjugate-gradient iterations per submit
 CHILDREN = np.stack(np.meshgrid(*([np.arange(2)] * 3), indexing="ij"), -1).reshape(-1, 3)  # x * 4 + y * 2 + z
+
+log = logging.getLogger(__name__)
 
 
 SUBGRID = ("none", "deardorff")
@@ -55,9 +59,9 @@ def air_density(ambient: float) -> float:
     return 101325.0 / (R_AIR * max(float(ambient), 1.0))
 
 
-def source_volume(src, origin, dx: float, shape=None) -> float:
+def source_volume(src, origin, dx: float, shape=None, closed: int = 63) -> float:
     """The emitter's volume [m^3] as the emission kernel covers it: the sum over the domain's voxels (``shape``,
-    voxel counts; None = unbounded) of its coverage clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang
+    voxel counts between the closed sides ``closed``; None = unbounded) of its coverage clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang
     gas_emit_scalar), so the heat poured in is exactly the asked-for kW whatever the voxel size, also when the
     source pokes out of the domain (the part outside pours nothing)."""
     c = np.asarray(src.transform[:3], np.float64)
@@ -67,8 +71,12 @@ def source_volume(src, origin, dx: float, shape=None) -> float:
     org = np.asarray(origin, np.float64)
     lo = np.floor((c - r - dx - org) / dx).astype(int)
     hi = np.ceil((c + r + dx - org) / dx).astype(int)
-    if shape is not None:
-        lo, hi = np.maximum(lo, 0), np.minimum(hi, np.asarray(shape, int))
+    if shape is not None:  # cut at the closed sides only: past an open side there is gas too
+        for a in range(3):
+            if closed & (1 << (2 * a)):
+                lo[a] = max(lo[a], 0)
+            if closed & (2 << (2 * a)):
+                hi[a] = min(hi[a], int(shape[a]))
         if np.any(hi <= lo):
             return 0.0
     ax = [org[a] + (np.arange(lo[a], hi[a]) + 0.5) * dx for a in range(3)]
@@ -157,7 +165,8 @@ class Plan:
             return
         r = self.r
         n = len(self.items)
-        if r._arena is None or r._arena_n < n:
+        if r._arena is None or r._arena.size < ARGS * n:  # the buffer's own size: a restore brings back _arena_n
+            # from the checkpointed run, not the buffer that went with it
             r._arena_n = max(n, 2 * r._arena_n, 256)
             r._arena = r.buffer(ARGS * r._arena_n)
         r._arena.copy_from_numpy(np.frombuffer(b"".join(it[3] for it in self.items), np.uint8).copy())
@@ -329,7 +338,7 @@ class VkPressure:
             tiles = g.active_tiles()
             shape = np.array(g.shape)
             dx = g.dx
-            while self.multigrid and len(tiles) > 1 and max(shape) > 2 * TILE:
+            while self.multigrid and len(tiles) > 1 and level_span(tiles, shape) > 2 * TILE:
                 tiles = np.unique(tiles >> 1, axis=0)
                 shape = (shape + 1) // 2
                 dx *= 2.0
@@ -524,6 +533,8 @@ class VkGasSolver:
     def __init__(self, settings: GasSettings, channels: list[Channel] | None = None, dev=None):
         self.s = settings
         self.r = Runner(dev)
+        self.lost: dict[str, float] = {}  # channel sums put to sleep with their tiles (value x m^3), see update_tiles
+        self.budget_hit = False  # the max_tiles budget stopped the gas spreading at least once
         self.device = "vulkan"
         self.grid = VkGrid(self.r, settings.lo, settings.hi, settings.dx, capacity=64, closed=settings.closed,
                            wind=settings.wind)
@@ -596,6 +607,7 @@ class VkGasSolver:
 
     def add_channel(self, c: Channel) -> None:
         self.channels[c.name] = c
+        self.lost.setdefault(c.name, 0.0)  # every channel from the start: a checkpoint's paths never change
         self.grid.add_field(c.name)
         if hasattr(self, "ckpt"):
             self._ckpt_slots()
@@ -638,21 +650,30 @@ class VkGasSolver:
             if src.active:
                 lo, hi = src.bounds()
                 parts.append(g.tiles_in_box(lo, hi))
+        for f in self.forces:  # forces that act where something is (cloth pushing the air: gas/coupling.py)
+            for lo, hi in getattr(f, "boxes", lambda pad: [])(2.0 * g.dx):
+                parts.append(g.tiles_in_box(lo, hi))
         busy = np.concatenate(parts).astype(np.int64) if parts else np.zeros((0, 3), np.int64)
-        shape = np.array(g.tiles_shape)
         if len(busy) and self.s.pad > 0:
-            lin = np.unique(np.ravel_multi_index(tuple(busy.T), g.tiles_shape))
-            off = np.stack(np.meshgrid(*[np.arange(-1, 2)] * 3, indexing="ij"), -1).reshape(-1, 3)
-            for _ in range(self.s.pad):
-                c = np.stack(np.unravel_index(lin, g.tiles_shape), 1)
-                c = (c[:, None, :] + off[None]).reshape(-1, 3)
-                c = c[((c >= 0) & (c < shape)).all(1)]
-                lin = np.unique(np.ravel_multi_index(tuple(c.T), g.tiles_shape))
-            return np.stack(np.unravel_index(lin, g.tiles_shape), 1).astype(np.int32)
+            return grow_tiles(g, busy, self.s.pad)
         return busy.astype(np.int32)
 
     def update_tiles(self) -> dict:
-        return self.grid.set_tiles(self.wanted_tiles())
+        """Wake the tiles the next step needs and put the rest to sleep. What sleeps is under every channel's
+        threshold; its sum is added to ``lost`` (per channel, in value x m^3) so culling stays measurable. Past
+        the ``max_tiles`` budget the gas stops spreading (``budget_hit``, one warning), it never crashes."""
+        g = self.grid
+        wanted, hit = limit_tiles(g, self.wanted_tiles(), self.s.max_tiles)
+        if hit and not self.budget_hit:
+            log.warning("gas: %d active tiles is the budget (max_tiles); the gas stops spreading", self.s.max_tiles)
+        self.budget_hit |= hit
+        gone = dropped_slots(g, wanted)
+        if len(gone):
+            mask = np.isin(g._active, gone)
+            for c in self.channels.values():
+                self.lost[c.name] += float(
+                    self._tile_values(5, [g[c.name]])[mask].astype(np.float64).sum()) * g.dx**3
+        return g.set_tiles(wanted)
 
     def max_speed(self) -> float:
         g = self.grid
@@ -743,9 +764,7 @@ class VkGasSolver:
         g = self.grid
         wanted = self.wanted_tiles()
         if self._fm_k and len(wanted):
-            have = np.zeros(g.tiles_shape, bool)
-            have[tuple(g.active_tiles().T)] = True
-            if not have[tuple(np.asarray(wanted).T)].all():
+            if not np.isin(tile_keys(wanted), g._lin).all():
                 self._fm_reinit()
         if self._fm_k == 0:
             g.set_tiles(wanted)
@@ -871,7 +890,7 @@ class VkGasSolver:
             if any(src.velocity) or any(src.spin):
                 pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
                        s=(*pose, *src.velocity, *src.spin), i=(src.shape,))
-            vol = (source_volume(src, g.origin, g.dx, g.shape)
+            vol = (source_volume(src, g.origin, g.dx, g.shape, g.closed)
                    if src.heat_release > 0.0 and "temperature" in self.channels else 0.0)
             if vol > 0.0:  # (a source smaller than a voxel between voxel centres, or outside the domain, pours nothing)
                 # kelvin a second that pours heat_release in over the shape's volume, as the solver keeps heat:

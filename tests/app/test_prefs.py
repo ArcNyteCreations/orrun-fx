@@ -206,13 +206,9 @@ def test_settings_apply_live(app):
         assert abs(w.viewport.camera.fov - 1.0472) < 1e-3
         p.set("viewport.grid", False)
         assert w.viewport.show_grid is False
-        from orrunfx.app.gl_film import LOOK
-
         p.set("viewport.supersample", False)
         p.set("viewport.msaa", 4)
         p.set("viewport.shadow_size", 2048)
-        assert (LOOK["supersample"], LOOK["msaa"], LOOK["shadow_size"]) == (False, 4, 2048) or \
-            not hasattr(w.viewport, "set_film_quality")
         p.reset_all("viewport")
         p.set("viewport.solid_light", "matcap")
         p.set("viewport.matcap", "Chrome")
@@ -340,23 +336,15 @@ def test_paths_default_folders(tmp_path):
     assert PA.folder(p, "paths.renders") == tmp_path
 
 
-def test_before_app_sets_threads_device_and_vsync(monkeypatch):
-    from PySide6.QtGui import QSurfaceFormat
-
+def test_before_app_sets_threads_and_device(monkeypatch):
     for var in PA.THREAD_VARS + ("ORRUNFX_DEVICE",):
         monkeypatch.delenv(var, raising=False)
-    old = QSurfaceFormat.defaultFormat()
     p = P.Preferences()
     p.set("system.threads", 4)
-    p.set("viewport.vsync", False)
     p.settings["system.device"] = P.Setting("system.device", "system", "choice", "auto", choices=("auto", "cpu"))
     p.set("system.device", "cpu")
-    try:
-        PA.before_app(p)
-        assert os.environ["OMP_NUM_THREADS"] == "4" and os.environ["ORRUNFX_DEVICE"] == "cpu"
-        assert QSurfaceFormat.defaultFormat().swapInterval() == 0
-    finally:
-        QSurfaceFormat.setDefaultFormat(old)
+    PA.before_app(p)
+    assert os.environ["OMP_NUM_THREADS"] == "4" and os.environ["ORRUNFX_DEVICE"] == "cpu"
 
 
 def test_auto_save_preferences_drive_recovery(app, tmp_path, monkeypatch):

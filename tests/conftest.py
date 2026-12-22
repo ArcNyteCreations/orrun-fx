@@ -23,6 +23,9 @@ if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMI
     os.environ.setdefault("ORRUNFX_CHECK_FORKS", "1")
 # a worker result delivered off the GUI thread raises instead of touching widgets from a worker (app/ui_results.py)
 os.environ.setdefault("ORRUNFX_CHECK_THREADS", "1")
+# the numpy twins of the compiled core may run in tests (they are its reference); worker processes a test starts
+# inherit this, since they do not import pytest (orrunfx.core.native.twins_allowed)
+os.environ.setdefault("ORRUNFX_ALLOW_TWINS", "1")
 
 # the nightly sim-kernels run: every Warp module the tests load is also compiled ahead of time for the installer
 # (core/gpu_kernels.py), one folder per xdist worker, merged afterwards
@@ -108,7 +111,8 @@ def pytest_terminal_summary(terminalreporter):
             terminalreporter.write_line(f"::warning title=flaky test::{msg}")
 
 
-_ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_pod_crash_gate.py"}
+_ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_pod_crash_gate.py",
+                       "test_modeling_modes.py", "test_sculpt_mode.py"}
 
 # Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
 # deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.
@@ -161,7 +165,7 @@ def pytest_collection_modifyitems(config, items):
             # each NeDO run starts its own PyTorch process with a CUDA context: one worker runs them, one at a time
             item.add_marker(pytest.mark.xdist_group("nedo"))
         elif item.path.name in _ONE_WORKER_MODULES:
-            # these modules share one expensive module fixture (a whole gate run, 25-100 s); spread over
+            # these modules share one expensive module fixture (a whole gate or app run, 25-190 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
             item.add_marker(pytest.mark.xdist_group(item.path.stem))
     # Longest work first: xdist hands out work in collection order, so a 4-minute gate collected last ran alone

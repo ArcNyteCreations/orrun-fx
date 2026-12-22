@@ -46,7 +46,11 @@ struct AovFrame
     int seed;
     int n_mesh_obj;
     int has_vol;
-    int pad;
+    int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
+    int pix_n;  // its pixel count
+    int row_stride;  // as film.slang's FilmFrame
+    int pad1;
+    int pad2;
 };
 
 ParameterBlock<AovRes> A;
@@ -63,8 +67,9 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
     int width = fr.width;
     int height = fr.height;
     int npix = width * height;
-    int pix = int(tid.y * R.g_dispatch_w + tid.x);
-    if (pix >= npix) return;
+    int pix = int(tid.y * R.g_dispatch_w + tid.x) + fr.pix0;
+    if (pix >= min(npix, fr.pix0 + fr.pix_n)) return;
+    if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;
     int px = pix % width;
     int py = pix / width;
     float aspect = float(height) / float(width);

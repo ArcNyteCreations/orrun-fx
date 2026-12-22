@@ -75,6 +75,39 @@ def test_render_picture_rebuilds_after_device_drop():
     assert np.array_equal(a, b)
 
 
+def _still_scenes():
+    from orrunrender.bench.slang_scenes import groom_sun
+    from orrunrender.skin import SkinParams
+
+    skin = _fr1("diffuse")
+    skin.materials[0].subsurface, skin.materials[0].skin = 1.0, SkinParams()
+    return {"diffuse": (_fr1("diffuse"), ""), "glossy": (_fr1("glossy"), "PT_PRINCIPLED"), "skin": (skin, "PT_SSS"),
+            "hair": (groom_sun(300, 48, 48), "PT_STRANDS"), "thin": (_plate_scene("thin"), "PT_PRINCIPLED PT_THIN")}
+
+
+def test_a_still_keeps_the_code_its_scene_uses():
+    import orrunrender.slang as SR
+
+    for name, (scene, uses) in _still_scenes().items():
+        on = {k for k, v in SR.SlangRenderer(scene, still=True).still_switches().items() if v}
+        assert on == set(uses.split()), name
+
+
+@pytest.mark.parametrize("name", ["glossy", "hair"])
+def test_a_still_draws_the_same_picture_with_the_unused_code_left_out(name):
+    """render_picture's program (still=True) leaves out what the scene has none of: same bits as the full one.
+    (Two scenes: each full program takes minutes to compile without a GPU. All were compared on 2026-12-22.)"""
+    import orrunrender.slang as SR
+
+    scene, _uses = _still_scenes()[name]
+    SR.drop_device("vulkan")  # a device where a view made the full program: a still would draw with that one
+    _, dev = SR.shared_device("vulkan")
+    still, full = SR.SlangRenderer(scene, device=dev, still=True), SR.SlangRenderer(scene, device=dev)
+    assert still.kernel is not full.kernel
+    assert np.array_equal(still.render(4, seed=3), full.render(4, seed=3))
+    assert SR.SlangRenderer(scene, device=dev, still=True).kernel is full.kernel  # made already: nothing more to compile
+
+
 # -- FR8 strands (hair) ----------------------------------------------------------------------------------------
 def _close(w, s, frac=0.01, mean=2e-4):
     assert w.shape == s.shape
@@ -347,6 +380,31 @@ def test_film_field_subsurface_and_skin_tiles():
     _film("film_skin_tiles", s)
 
 
+def test_film_walk_guard_keeps_the_picture(monkeypatch):
+    """Windows' subsurface walk guard (Russian roulette from step 32, cap 96; FilmRenderer.walk_guard): single walks
+    no longer run long enough to trip the GPU timeout, and the picture keeps its mean (roulette is unbiased; the cap
+    cuts ~1e-3 of the long walks). A deep, long-walking subsurface ball: the guard engages (pixels change)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    from orrunrender.skin import PRESETS_V1 as PRESETS
+
+    s = _sky(32)  # the skin ball of test_film_field_subsurface_and_skin_tiles: walks of 64+ steps in ~5% of pixels
+    s.unit_scale = 0.01
+    s.skin_model = "absorbing"
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 16), s.add_material(albedo=(0.8, 0.6, 0.5),
+                                                                                  skin=PRESETS["fair"]))
+    monkeypatch.setattr(FilmRenderer, "walk_guard", False)  # the program is linked when the renderer is made
+    off = FilmRenderer(s, "vulkan")
+    monkeypatch.setattr(FilmRenderer, "walk_guard", True)
+    on = FilmRenderer(s, "vulkan", device=off.dev)
+    a, b = off.render(64, seed=5), on.render(64, seed=5)
+    ball = (slice(10, 22), slice(10, 22))
+    assert np.abs(a - b).max() > 1e-3  # the guard changed some walks
+    assert np.allclose(a[ball].mean((0, 1)), b[ball].mean((0, 1)), rtol=0.02)
+    print("walk guard ball means", a[ball].mean((0, 1)), b[ball].mean((0, 1)))
+
+
 def test_film_recipe_relief():
     """Hit-time detail relief (ridges, pores, relief, tension; C2 creases and relief-coupled skin colour) on a 4 mm
     ball seen up close."""
@@ -566,6 +624,36 @@ def test_film_sliced_dispatches_match_one_submission():
     assert big._slice == (32 * 32, 4)
 
 
+def test_film_two_renderers_one_process_with_sliced_guide_pass():
+    """The grown-body runs lost the GPU making a second view in one process (docs/plans/film-second-render-tdr.md):
+    the denoiser's guide pass was one long submission (Windows timeout). Now it is sliced like the beauty (same
+    guides as one submission), and a second renderer made after the first's close() renders the same picture."""
+    from orrunrender import oidn
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import denoise_features
+
+    scene = S.cornell(32, 32, 4)
+    r1 = FilmRenderer(scene, "vulkan")  # its own device, closed below
+    r1.slice_s = 0.0
+    want = r1.render(4, seed=2)
+    ref_a, ref_n = denoise_features(r1, 6)  # one submission (chunk 16)
+    r1.slice_s, r1.slice_min, r1.slice_depth = 1.0e-9, 64, 2  # 64-pixel slices: 16 a sample, 2 queued
+    alb, nrm = denoise_features(r1, 6)
+    assert np.allclose(alb, ref_a, rtol=1e-4, atol=1e-6) and np.allclose(nrm, ref_n, rtol=1e-4, atol=1e-6)
+    assert 0.0 < r1.slice_max_s and r1._learnt["aov"] == (64, 1)
+    r1.close()
+    r2 = FilmRenderer(scene, "vulkan")
+    try:
+        r2.slice_s, r2.slice_min = 1.0e-9, 64
+        assert np.allclose(r2.render(4, seed=2), want, rtol=1e-4, atol=1e-6)
+        if oidn.available():
+            den = r2.denoised("srgb", guide_spp=4)
+            assert den.shape == want.shape and np.isfinite(den).all() and den.mean() > 0.2 * want.mean()
+    finally:
+        r2.close()
+
+
 def test_film_guides_from_its_own_samples_match_the_first_hit_pass():
     """guides=True: the film samples' own first hits make the denoiser's guides (the preview needs no first-hit
     program); they match aov.denoise_features' (other sample positions, so only to noise) and clear with the frame."""
@@ -654,3 +742,96 @@ def test_film_absorbing_solid_follows_beer_lambert():
     assert np.allclose(img, np.exp([-2.0, -0.5, 0.0]), rtol=0.03), img
     spec = FilmRenderer(s, "vulkan", spectral=True).render(64, seed=1)[4:12, 4:12].reshape(-1, 3).mean(0)
     assert spec[0] < 0.5 * spec[1] < 0.5 * spec[2], spec  # spectral too: red goes first, blue stays
+
+
+def _film_variant(scene, spp=4, **attrs):
+    from orrunrender.slang import FilmRenderer
+
+    with type("Variant", (FilmRenderer,), attrs)(scene, "vulkan") as r:
+        return r.render(spp, seed=3)
+
+
+def test_film_ray_tracing_pipeline_and_walk_loop_keep_the_picture():
+    """Film v2: the kernel through the ray-tracing pipeline (film_rt) and the subsurface walk's tight step loop
+    change how the GPU runs it, not the numbers: same picture as the compute kernel stepping the walk one state at
+    a time, on a subsurface skin ball."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+
+    s = _sky(16)
+    s.unit_scale = 0.01
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 12),
+                s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"]))
+    rt = _film_variant(s, film_rt=1, walk_loop=True)
+    old = _film_variant(s, film_rt=0, walk_loop=False)
+    assert float(rt.mean()) > 0.05
+    assert np.array_equal(rt, old)
+
+
+def test_film_clamping_limits_light_per_sample():
+    """Render settings' clamping (Cycles' Light Paths > Clamping): an indirect limit lowers a lit Cornell box's
+    bounce light, a direct limit its first-hit light too, and limits above every sample change nothing."""
+    from orrunrender.bench import scenes as S
+
+    sc = S.cornell(16, 16, 4)
+    free = _film_variant(sc)
+    assert np.array_equal(free, _film_variant(sc, clamp_direct=1.0e9, clamp_indirect=1.0e9))
+    ind = _film_variant(sc, clamp_indirect=0.02)
+    both = _film_variant(sc, clamp_direct=0.02, clamp_indirect=0.02)
+    assert float(both.mean()) < float(ind.mean()) < float(free.mean())
+
+
+def test_film_adaptive_sampling_stops_clean_pixels():
+    """Render settings' adaptive sampling (Cycles' Noise Threshold / Min Samples): clean pixels stop early, every
+    pixel keeps at least min samples, the picture stays the plain render's within noise, and a threshold nothing
+    meets gives the plain render (same samples; sums in other chunks)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    sc = S.cornell(16, 16, 4)
+    plain = _film_variant(sc, spp=32)
+    same = _film_variant(sc, spp=32, adaptive_threshold=1.0e-9, adaptive_min_samples=8)
+    assert np.allclose(same, plain, rtol=1e-5, atol=1e-7)  # sums in other chunks
+    attrs = {"adaptive_threshold": 0.2, "adaptive_min_samples": 8, "adaptive_step": 4}
+    with type("Variant", (FilmRenderer,), attrs)(sc, "vulkan") as r:
+        img = r.render(32, seed=3)
+        n = r.sample_counts()
+    assert n.min() >= 8 and n.max() == 32 and n.mean() < 31.0, (n.min(), n.mean())
+    assert np.isfinite(img).all()
+    assert abs(float(img.mean()) - float(plain.mean())) < 0.05 * float(plain.mean())
+
+
+def test_film_lean_image_is_bit_identical():
+    """Film v4: image()'s lean path (the mean in float64, rounded once into float32) returns the same bytes as the
+    old one (float64 frame copies through Renderer.image and _space)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    with FilmRenderer(S.lamps(16, 16, 4), "vulkan") as r:
+        r.render(3, seed=5)
+        a = r.image()
+        r.lean_image = False
+        b = r.image()
+    assert a.dtype == b.dtype == np.float32 and a.tobytes() == b.tobytes()
+
+
+@pytest.mark.parametrize("case", ["finger", "lamps"])
+def test_film_v2_sampling_is_unbiased(case):
+    """Film v2's default sampling (LAMB_NEE=2 light samples at diffuse/walk-exit vertices, MIS by count; throughput
+    roulette in skin walks; lamp triangles sampled by solid angle) converges to the Warp-era sampling's picture."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.bench.slang_scenes import posed_finger
+    from orrunrender.slang import FilmRenderer
+
+    sc = posed_finger(32, 32, cell=1e-3, glossy=False)[0] if case == "finger" else S.lamps(32, 32, 4)
+    out = []
+    for v2 in (False, True):
+        cls = type("Film", (FilmRenderer,), {"lamb_nee": 2 if v2 else 1, "walk_thr_rr": 24 if v2 else 0,
+                                             "light_spherical": v2})  # programs build in __init__
+        with cls(sc, "vulkan") as r:
+            out.append(r.render(128, seed=11 + v2).astype(np.float64))
+    a, b = out
+    assert abs(a.mean() - b.mean()) < 0.01 * a.mean()
+    # 4x4 blocks: no region biased beyond the noise
+    blk = lambda x: x.reshape(8, 4, 8, 4, -1).mean((1, 3))
+    assert float(np.abs(blk(a) - blk(b)).mean()) < 0.03 * a.mean()

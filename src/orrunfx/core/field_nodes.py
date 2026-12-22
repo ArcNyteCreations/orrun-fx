@@ -23,6 +23,7 @@ FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
 GEO_OUT = Socket("geometry", "geometry")
 PREVIEW_RESOLUTION = 96  # cells across a field's quick brick store (the viewport's first bake, node previews)
+PREVIEW_BRICKS = 1024  # a terrain tile's preview reads the finest level with at most this many bricks
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
@@ -128,9 +129,14 @@ _shape("field_half_space", "Field Half Space",
 
 
 # -- operations -----------------------------------------------------------------------------------
-_BLEND = ParamSpec("Seam", choices=("sharp", "round", "chamfer", "smooth"),
+_BLEND = ParamSpec("Seam", choices=("sharp", "round", "chamfer", "smooth", "columns", "stairs", "pipe", "engrave",
+                                     "groove", "tongue"),
                    help="sharp: a hard edge; round: a fillet of the radius; chamfer: a 45° bevel of the radius; "
-                        "smooth: a soft organic blend")
+                        "smooth: a soft organic blend; columns: round flutes along the seam; stairs: flat steps; "
+                        "pipe: a tube along the seam; engrave/groove/tongue: a V cut, a channel or a raised rib "
+                        "where B meets A")
+_STEPS = ParamSpec("Steps", "", 1, 64, 1, 12, 1, 0, integer=True,
+                   help="How many flutes (columns) or steps (stairs) the seam gets")
 _RADIUS = _len("Radius", "Size of the fillet, chamfer or blend at the seam", 0.0, (0.0, 0.1))
 
 
@@ -138,8 +144,8 @@ _RADIUS = _len("Radius", "Size of the fillet, chamfer or blend at the seam", 0.0
       inputs=[Socket("a", "field"), Socket("b", "field", multi=True)], outputs=[FIELD_OUT],
       params={"mode": ParamSpec("Mode", choices=("union", "subtract", "intersect"),
                                 help="union: join; subtract: cut every B out of A; intersect: keep the overlap"),
-              "seam": _BLEND, "radius": _RADIUS},
-      defaults={"mode": "union", "seam": "sharp", "radius": 0.0},
+              "seam": _BLEND, "radius": _RADIUS, "steps": _STEPS},
+      defaults={"mode": "union", "seam": "sharp", "radius": 0.0, "steps": 4},
       summary="{mode} of the inputs, {seam} seam[ {radius}]")
 def _boolean(ctx, inputs, p):
     """Join, cut or overlap fields, with a sharp, filleted, chamfered or smooth seam. Each field in B is
@@ -151,6 +157,8 @@ def _boolean(ctx, inputs, p):
     rn = {"kind": p["mode"], "children": [a.root, *[b.root for b in bs]], "blend": p["seam"]}
     if p["seam"] != "sharp" and p["radius"] > 0:  # a seam of radius 0 is a sharp edge
         rn["radius"] = float(p["radius"])
+        if p["seam"] in ("columns", "stairs"):
+            rn["steps"] = int(p.get("steps", 4))
     else:
         rn["blend"] = "sharp"
     return _build(ctx, rn, [a, *bs])
@@ -1165,11 +1173,16 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
 
 def view_bricks(f: FieldModel, cells: int, edges: bool):
     """The field as a U1 brick store for viewing (``cells`` level-0 cells along its longest side; sharp-edge planes
-    with ``edges``), made once per field and size. The viewport traces it (app/gl_field.py) and the Spreadsheet and
+    with ``edges``), made once per field and size. The viewport traces it (app/field_store.py) and the Spreadsheet and
     node previews read its surface: a field is never meshed for viewing; the mesher is for export (Field to Mesh)."""
     from ..unified.bricks import EDGE_ANGLE, BrickStore
 
     def make():
+        from .import_nodes import store_of
+
+        st = store_of(f)
+        if st is not None and getattr(st, "terrain_tile", None) is not None:
+            return st  # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size
         lo, hi = f.bounds()
         ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
         if not np.isfinite(ext) or ext <= 0:
@@ -1190,7 +1203,12 @@ def preview_geometry(f: FieldModel) -> Geometry:
         from ..unified.views import surface
 
         try:
-            sv = surface(view_bricks(f, PREVIEW_RESOLUTION, False))
+            st = view_bricks(f, PREVIEW_RESOLUTION, False)
+            lv = 0
+            if getattr(st, "terrain_tile", None) is not None:  # a terrain tile is its full store: preview a coarse level
+                while lv + 1 < len(st.levels) and len(st.levels[lv].coord) > PREVIEW_BRICKS:
+                    lv += 1
+            sv = surface(st, lv)
         except FieldError as e:
             raise GraphError(f"node {f.root!r}: {e}") from None
         g = Geometry.from_points(sv.P)

@@ -72,6 +72,10 @@ Agent group `rig` (AGENTS.md): `rig_add`, `rig_body`, `rig_snap`, `rig_joint`, `
 story, "7 hinges, 3 pistons, 1 pin, 1 gear pair", and each joint's state) and `rig_export` (a skeleton as `.bvh`
 or `orrunfx.skeleton/1` `.json`, one bone per body, baked over a frame range).
 
+Rig Pose channels and rig keys are also part of the one animation store (`<rig pose node id>/<joint>` paths in
+`anim_channels`), and `skel_info`/`skel_export` read any rig as the shared `orrunfx.skeleton` (hinge, ball, slider,
+spring and screw joints become DOFs; loops and couplings become constraints). See ANIMATION.md.
+
 The excavator in `rig/examples.py` (boom, stick, bucket, three rams, bucket links, slew gear) and its 96-frame
 dig cycle are the exit tests: `tests/core/test_rig.py` and `tests/app/test_rig_mode.py`.
 

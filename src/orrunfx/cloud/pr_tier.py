@@ -111,6 +111,12 @@ def shards(seconds: dict[str, float], total: int) -> dict[str, int]:
     return out
 
 
+def longest_first(nodeids: list[str], seconds: dict[str, float]) -> list[int]:
+    """Order (indices into ``nodeids``) that starts the longest modules first, each module's tests kept together and
+    in their own order: a long test picked up last would hold the whole shard while the other workers sit idle."""
+    return sorted(range(len(nodeids)), key=lambda i: (-seconds.get(module_of(nodeids[i]), 0.0), module_of(nodeids[i]), i))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.cloud.pr_tier")
     sub = ap.add_subparsers(dest="cmd", required=True)

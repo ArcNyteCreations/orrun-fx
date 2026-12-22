@@ -42,6 +42,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
 from . import bricks as B
 from . import views as VW
 
@@ -471,6 +472,30 @@ def _pos_sweep(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, S: np.ndarray
         _pin_pos(lv, Q, O, c, S)
 
 
+def _pos_sweeps(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, S: np.ndarray, iters: int,
+                use_native: bool | None = None) -> None:
+    """``iters`` position sweeps over ``O``, in place."""
+    if not native.wants("quad_positions", use_native):
+        for _ in range(iters):
+            _pos_sweep(lv, g, Q, O, S)
+        return
+    # neighbours by vertex, each vertex's in the order the sweep adds them
+    src = np.concatenate([lv.E[:, 0], lv.E[:, 1]])
+    by = np.argsort(src, kind="stable")
+    kind = np.where(lv.corner, 2, lv.crease).astype(np.uint8)
+    sets = [c for c, *_ in g.sets]
+    out = np.ascontiguousarray(O, np.float64)
+    core = native._core
+    assert core is not None
+    core.quad_positions(
+        *(np.ascontiguousarray(a, np.float64) for a in (lv.V, lv.N, Q)), out, np.ascontiguousarray(S, np.float64), kind,
+        np.concatenate([[0], np.cumsum(np.bincount(src, minlength=g.n))]).astype(np.int64),
+        np.concatenate([lv.E[:, 1], lv.E[:, 0]])[by].astype(np.int64), np.concatenate([lv.w, lv.w])[by],
+        np.concatenate(sets).astype(np.int64), np.cumsum([0, *map(len, sets)]).astype(np.int64), int(iters))
+    if out is not O:
+        O[:] = out
+
+
 def _pin_pos(lv: Level, Q, O, idx, S):
     cr = idx[lv.crease[idx] & ~lv.corner[idx]]
     if len(cr):
@@ -702,8 +727,7 @@ def solve(
             O = O - lv.N * _dot(lv.N, O - lv.V)[:, None]
             O = _round4(O, Qs[li], np.cross(lv.N, Qs[li]), lv.V, Ss[li])
             _pin_pos(lv, Qs[li], O, np.arange(len(lv.V)), Ss[li])
-        for _ in range(iters):
-            _pos_sweep(lv, graphs[li], Qs[li], O, Ss[li])
+        _pos_sweeps(lv, graphs[li], Qs[li], O, Ss[li], iters)
     return Q, O, S0
 
 
@@ -876,9 +900,22 @@ def _face_normal(P, f):
     return _unit(np.cross(P[f] - c, P[np.roll(f, -1)] - c).sum(0))
 
 
+def _face_normals(P: np.ndarray, F: np.ndarray) -> np.ndarray:
+    """``_face_normal`` of every face of ``F`` ((m, 4), -1 in the last column for a triangle)."""
+    out = np.zeros((len(F), 3))
+    for k in (3, 4):
+        m = (F[:, 3] >= 0) == (k == 4)
+        c = P[F[m, :k]]
+        c = c - c.mean(1, keepdims=True)
+        out[m] = _unit(np.cross(c, np.roll(c, -1, 1)).sum(1))
+    return out
+
+
 def _simple_loops(f: list) -> list[list]:
     """A face walk that passes a vertex twice (a twist in the lattice) cut there into simple loops; loops under
     three vertices, and pairs of loops that cancel (the same cycle both ways), go."""
+    if len(set(f)) == len(f):  # nearly every face
+        return [f] if len(f) >= 3 else []
     todo, out = [f], []
     while todo:
         g = todo.pop()
@@ -929,7 +966,7 @@ def cleanup(P: np.ndarray, faces: list, crease_cos: float = np.cos(np.radians(CR
             break
     # odd faces next to each other: merge (across smooth edges) and re-split, best pairs first
     ef = _edge_faces(faces)
-    normals = [_face_normal(P, f) for f in faces]
+    normals = {i: _face_normal(P, f) for i, f in enumerate(faces) if len(f) % 2}
     cand = []
     for (u, v), fs in ef.items():
         if len(fs) != 2:
@@ -1907,15 +1944,17 @@ def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
     return [faces[comp == c] for c in np.unique(comp)]
 
 
-def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE) -> None:
+def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE,
+           extra_seams: set | None = None) -> None:
     """UVs per face corner (``qm.uv``) and the chart per face (``qm.chart``). Seams on the sharp edges and the
     boundaries between shapes; a chart that is not a disc, holds a seam that ends inside it, or stretches more than
     ``UV_STRETCH`` over more than 2% of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
     as-rigid-as-possible). Edges where the faces fold more than ``crease_angle`` are seams too (where a coarse
-    mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density."""
+    mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density.
+    ``extra_seams``: more seam edges (``_ekey`` pairs), the user's seams marked on the field (unified.uv)."""
     V, F = qm.V, qm.F
-    seam = {_ekey(int(a), int(b)) for a, b in qm.sharp}
-    normals = np.stack([_face_normal(V, f[f >= 0]) for f in F]) if len(F) else np.zeros((0, 3))
+    seam = {_ekey(int(a), int(b)) for a, b in qm.sharp} | set(extra_seams or ())
+    normals = _face_normals(V, F)
     cos_c = np.cos(np.radians(crease_angle))
     _, ef = _face_adjacency(F, set())
     for e, fs in ef.items():

@@ -23,7 +23,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .renderer import BUF, DISPATCH_W
+from .renderer import BUF, DISPATCH_W, device_kernels, shared_kernel
 
 # the Warp renderer's FR4 defaults (cache.py, render.py, denoise.py): one source of truth for both
 FIELD_CELLS = 1 << 18
@@ -32,6 +32,7 @@ FIELD_GAP = 2.0
 ALPHA_MIN = 0.03
 YOUNG_CNT = 8
 CACHE_RAYS = 4
+STILL_DENOISED, STILL_RAW = 32, 224  # still camera: all denoised up to this many full paths, none from the second on
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 INF = np.float32(3.0e38)
 RESV_SIZE = 48  # rt.slang Resv: a ReSTIR DI reservoir
@@ -86,13 +87,26 @@ def _sheets(depth: np.ndarray, key: np.ndarray, n: int) -> np.ndarray:
     return split
 
 
+def ocio_display_program(dev, view: str, display: str = "sRGB"):
+    """(program, tables) of the display pass with OCIO's shader for ``view`` on ``display``, or None where
+    post.slang's own display pass draws it (AgX and Standard on sRGB)."""
+    from .. import ocio
+
+    v = ocio.view_name(view)
+    if v in ("AgX", "Standard") and display == "sRGB":
+        return None
+    src, tables = ocio.gpu_shader(v, display)
+    name = "".join(c if c.isalnum() else "_" for c in f"post_ocio_{v}_{display}")
+    mod = dev.load_module_from_source(name, src + '\n#define OCIO_VIEW 1\n#include "post.slang"\n')
+    return dev.link_program([mod], [mod.entry_point("display")]), tables
+
+
 def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """GPU: one surface sample per level-0 cell the surface crosses, in a store's bricks (rows, points, normals)."""
     dev = r.dev
     n = nrows * 512
     if not hasattr(r, "_samp_kernel"):
-        prog = r.load_program("rt.slang", ["cache_samples"])
-        r._samp_kernel = dev.create_compute_kernel(prog)
+        _, r._samp_kernel = r.shared_kernel("rt.slang", ["cache_samples"])
     sp = _zeros(dev, n, 16)
     sn = _zeros(dev, n, 16)
     if n:
@@ -249,11 +263,11 @@ class RealtimeFrame:
         self.setup_s = time.perf_counter() - t0
         # kernels
         t0 = time.perf_counter()
-        self.k_update = dev.create_compute_kernel(r.load_program("rt_update.slang", ["cache_update"]))
-        self.k_spatial = (dev.create_compute_kernel(r.load_program("pt.slang", ["restir_spatial"]))
-                          if self.restir else None)
-        self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
-                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
+        self.k_update = r.shared_kernel("rt_update.slang", ["cache_update"])[1]
+        self.k_spatial = r.shared_kernel("pt.slang", ["restir_spatial"])[1] if self.restir else None
+        self.k_post = {e: shared_kernel(dev, "post.slang", [e])[1]
+                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend", "still_demod",
+                                 "still_mix")}
         self._k_display_plain = self.k_post["display"]
         self._k_display_ocio: dict = {}
         self.compile_s = time.perf_counter() - t0
@@ -265,7 +279,7 @@ class RealtimeFrame:
                    "hot": float(hot), "hot_passes": int(hot_passes)}
         self._ident = np.tile(np.eye(4, dtype=np.float32)[:3], (max(len(r.inst_mats), 1), 1))
         self._to_prev = _buf(dev, self._ident)
-        self._post_prog = dev.load_program("post.slang", ["temporal"])  # the block's layout lives in it: keep it
+        self._post_prog = shared_kernel(dev, "post.slang", ["temporal"])[0]  # the block's layout lives in it: keep it
         self.exposure = float(exposure)
         self.display = display
         self.set_view(view, display)
@@ -447,20 +461,27 @@ class RealtimeFrame:
         if v in ("AgX", "Standard") and display == "sRGB":
             self.k_post["display"] = self._k_display_plain
             return
-        src, tables = ocio.gpu_shader(v, display)
         key = (v, display)
         if key not in self._k_display_ocio:
-            mod = self.dev.load_module_from_source(
-                f"post_ocio_{len(self._k_display_ocio)}", src + '\n#define OCIO_VIEW 1\n#include "post.slang"\n')
-            prog = self.dev.link_program([mod], [mod.entry_point("display")])
-            self._k_display_ocio[key] = (self.dev.create_compute_kernel(prog),
+            made = device_kernels(self.dev)
+            if ("ocio", *key) not in made:
+                prog, tables = ocio_display_program(self.dev, v, display)
+                made["ocio", *key] = (tables, self.dev.create_compute_kernel(prog))
+            tables, kernel = made["ocio", *key]
+            self._k_display_ocio[key] = (kernel,
                                          {k: _buf(self.dev, t) for k, t in tables.items()})
         self.k_post["display"], self._ocio_bufs = self._k_display_ocio[key]
 
     def _encode_post(self, enc) -> None:
+        OUT = 2
+        self._pass(enc, "temporal")
+        self._pass(enc, "remod", src=self._denoise(enc))
+        self._pass(enc, "display", src=OUT)
+
+    def _denoise(self, enc) -> int:
+        """The spatial filters over the light in ``dem``; returns the buffer that holds the result."""
         DEM, TMP, OUT = 0, 1, 2
         dn = self.dn
-        self._pass(enc, "temporal")
         src = DEM
         if dn["hot"] > 0.0:  # cut hot spots against a wide, luminance-blind blur first (denoise.Denoiser)
             a, b = DEM, TMP
@@ -475,8 +496,7 @@ class RealtimeFrame:
             dst = free[0] if src != free[0] else free[1]
             self._pass(enc, "atrous", src=src, dst=dst, step=1 << i)
             src = dst
-        self._pass(enc, "remod", src=src)
-        self._pass(enc, "display", src=OUT)
+        return src
 
     def encode_unbiased(self, enc, seed: int) -> None:
         """FR5 still view: one full path a pixel (level 0, no cache) into u_sum, then the still blend + display:
@@ -496,7 +516,12 @@ class RealtimeFrame:
         k = float(STILL_CACHE_WEIGHT) if r.samples else 0.0
         n = self.u_samples
         wa, wb = k / ((k + n) * max(r.samples, 1)), 1.0 / (k + n)
-        self._pass(enc, "blend", wa=wa, wb=wb)
+        raw = float(np.clip((n - STILL_DENOISED) / (STILL_RAW - STILL_DENOISED), 0.0, 1.0))
+        if raw < 1.0:  # a few raw paths a pixel are specks that read as a rough surface: filter them until they fade
+            self._pass(enc, "still_demod", wa=wa, wb=wb)
+            self._pass(enc, "still_mix", src=self._denoise(enc), wa=wa, wb=wb, gain=raw)
+        else:
+            self._pass(enc, "blend", wa=wa, wb=wb)
         self._pass(enc, "display", src=2)
         self.frames += 1
 

@@ -1,0 +1,103 @@
+{
+ "source": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+ "zoom": 12,
+ "attribution": "AWS Terrain Tiles (Mapzen/Tilezen): SRTM, GMTED2010, NED, ETOPO1 and others; https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+ "regions": {
+  "alpine": {
+   "where": "Bernese Alps, Switzerland",
+   "lat": 46.52,
+   "lon": 7.98,
+   "tiles": [
+    [
+     12,
+     2138,
+     1448
+    ],
+    [
+     12,
+     2139,
+     1449
+    ]
+   ],
+   "cell_m": 26.3,
+   "slope_median": 25.2743,
+   "slope_p90": 46.5055,
+   "relief": 2954.582,
+   "hypsometric": 0.6486,
+   "drainage_density": 1.9032,
+   "concavity": 0.3313
+  },
+  "rockies": {
+   "where": "Sawatch Range, Colorado",
+   "lat": 39.1,
+   "lon": -106.42,
+   "tiles": [
+    [
+     12,
+     837,
+     1563
+    ],
+    [
+     12,
+     838,
+     1564
+    ]
+   ],
+   "cell_m": 29.66,
+   "slope_median": 10.7783,
+   "slope_p90": 28.4414,
+   "relief": 1482.4922,
+   "hypsometric": 0.2478,
+   "drainage_density": 1.7927,
+   "concavity": 0.3487
+  },
+  "hills": {
+   "where": "Appalachian Plateau, West Virginia",
+   "lat": 38.4,
+   "lon": -81.3,
+   "tiles": [
+    [
+     12,
+     1122,
+     1574
+    ],
+    [
+     12,
+     1123,
+     1575
+    ]
+   ],
+   "cell_m": 29.95,
+   "slope_median": 20.2324,
+   "slope_p90": 27.8977,
+   "relief": 355.2227,
+   "hypsometric": 0.4828,
+   "drainage_density": 1.1614,
+   "concavity": 0.2251
+  },
+  "canyon": {
+   "where": "Grand Canyon, Arizona",
+   "lat": 36.1,
+   "lon": -112.1,
+   "tiles": [
+    [
+     12,
+     772,
+     1607
+    ],
+    [
+     12,
+     773,
+     1608
+    ]
+   ],
+   "cell_m": 30.88,
+   "slope_median": 9.7842,
+   "slope_p90": 47.3363,
+   "relief": 1630.4023,
+   "hypsometric": 0.6187,
+   "drainage_density": 1.4549,
+   "concavity": 0.2375
+  }
+ }
+}

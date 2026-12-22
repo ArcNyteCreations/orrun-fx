@@ -10,10 +10,44 @@ half of phase 2) comes later.
 | --- | --- | --- |
 | `zozo` | Hero garments, stiff leather, layered outfits | ZOZO contact solver (st-tech `ppf-contact-solver`, Apache 2.0): implicit, intersection-free contact for shells, rods and solids. Holds stiff leather at its real bending rigidity: a leather cantilever lands on the elastica at 1x, 10x and 100x stiffness, at any resolution, where VBD and position-based rods droop. CUDA on Windows and Linux (native, no WSL), plus a CPU backend. Colliders must be keyframed (`AnimatedBox`): coupling is one way. |
 | `vbd` | Fast previews, cloth pushing simulated rigid bodies | Newton VBD. Two-way lagged coupling with rigid bodies. Under-converges on stiff leather (see known limits). |
+| `unified` | Two-way groups (rigid bodies, gas, MPM, bodies that change shape), stiff leather | The unified Slang solver (`solid/`, `solvers/cloth_unified.py`) on the sims' Vulkan device: projected-Newton steps with a PCG solve per substep, dihedral bending calibrated on the elastica (leather cantilever within 1.2-2.5% at 1x/10x/100x), contact that never tunnels (per-vertex conservative bounds), cloth-cloth contact on. Tier name **Unified**. See below. |
 | `nedo` | Fast previews of soft garments in the app | NeDO (NVIDIA's learned cloth optimizer, `zhojyu/nedo`, Apache-2.0) in VBD's step: 8-15x faster per frame than VBD on a 4090, no layer or self pass-through. Soft sheets only, not repeatable; VBD takes over by itself for the rest (see "NeDO" below). CUDA, its own Python environment (the `nedo` component). |
 | `auto` (default) | | In the app's live view (fast runs, CUDA, NeDO installed) `nedo` when the scene suits it; otherwise, and always for repeatable runs, bakes, gates and tests, `zozo` when it is installed and no simulated rigid body is coupled into the cloth, else `vbd`. |
 
-Pick one with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
+**One solver per contact group (format 18).** Garments, straps and hardware that can touch (an attachment, the same
+`group` name, or placement bounds within 15 cm) form a *contact group*, and each group runs on one solver. Under `auto`:
+a group that needs two-way coupling (rigid hardware riding on it, or a rigid body, hair, field or gas that can reach
+it) runs on VBD (tier name **Fast**); every other group runs on ZOZO (**Hero**), all of them in ONE ZOZO scene; NeDO
+(**Preview**) takes soft groups in the app's live view. Props and hardware never move into ZOZO by default: rigid
+contact on cloth costs about 100x more per frame there (probe, 4090). Pin an item with `set_param(name, "pin", "zozo")`;
+its whole group follows (two different pins in one group: the first wins and `cloth_plan` says so). The scene-wide
+`cloth_backend` still works: when not `auto` it pins every group. Files older than format 18 keep the scene-wide
+setting exactly (`settings.cloth_groups` false). `cloth_plan()` and `get_object(...)["cloth_solver"]` show
+"Auto -> Hero" with the one-line reason; an unavailable pick says why and offers the nearest option. Groups on different
+solvers that sit near each other are ordered heavier first (`cloth_plan()["handover"]`); a solver that cannot take
+a moving cloth mesh as a collider yet is listed under `stats()["cloth"]["handover"]["not_applied"]`. Code:
+`cloth/groups.py` (plan), `solvers/cloth_groups.py` (several solvers behind the name `cloth`).
+
+**Unified (format 20).** In files of format 20 and newer (`settings.cloth_unified`) the groups `auto` gave the Fast tier
+go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet
+hardware moved by keys, drags and releases, springy attachments, cloth resting on hair; those groups stay on VBD
+and say why). Rigid hardware rides on it (`solid/rigid.py`): each substep the cloth is solved with its attached
+points held where the pieces are going, then each piece takes one implicit block step against the pins' and the
+contact's stiffness, so a 20 g buckle on stiff webbing stays stable; strap points on a buckle bar also check points
+along their edges, so a 4 mm bar cannot slip between points a centimetre apart. Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
+after two green nightlies of the side-by-side runner, `experimental/unified-solver/side_by_side.py`). It builds the
+scene exactly as VBD does (the same Newton model, read as plain arrays), so straps, seams, sewing, attachments to the
+world, static and animated colliders behave the same; field parts are read straight from their bricks inside the
+contact solve (no mesh, no push-out pass); a rigid body that lands on cloth gets back the
+force that really changed the cloth's momentum (`sd_react`), never the barrier force of a squeezed point. Bodies under
+tight garments (`coupling/body.py`): the flesh solver hands over its skin every substep (`BodySurface`, the shape may
+change), the cloth hands back the force and pressure it put on each skin point (`BodyContact`, capped at 8 kPa), and
+`take_turns(cloth, flesh, frames)` bakes the two together. Water and air push back too (format 20+): in FLIP water
+the cloth is a porous sheet that follows the water's flow through it and hands the water the opposite impulse, and
+in a gas domain the air drag's opposite impulse goes into the air, so a swinging sheet stirs still air. Tests: `tests/solid` (lavapipe, in `simkit-tests.yml`).
+Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md).
+
+Pick one for the whole scene with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
 `python -m orrunfx.cloth.gate --backend zozo`.
 
 **Orrun FX's own ZOZO build.** Orrun FX ships ZOZO with its own patches (`packaging/zozo/*.patch`), which add

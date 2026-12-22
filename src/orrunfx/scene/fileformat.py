@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 15
+FORMAT_VERSION = 21
 
 
 class FormatError(ValueError):
@@ -157,6 +157,89 @@ def _v14_to_v15(d: dict) -> dict:
     return d
 
 
+def _v15_to_v16(d: dict) -> dict:
+    """Format 16: adaptive sampling, time limit and clamping in the render settings (``render.noise_threshold``,
+    ``min_samples``, ``time_limit``, ``clamp_direct``, ``clamp_indirect``). Older files have none: adaptive sampling,
+    the limit and clamping off, every pixel the samples it was saved with. Nothing is written (sparse layers)."""
+    return d
+
+
+def _v16_to_v17(d: dict) -> dict:
+    """Format 17: ``graph.props``, each object's small settings (relations, sets, visibility, viewport display,
+    custom properties; scene/object_props.py), stored only where changed. Older files have none: every setting at
+    its default, the scene as it was saved. Nothing is written."""
+    return d
+
+
+def _v17_to_v18(d: dict) -> dict:
+    """Format 18: the cloth solver is picked per contact group (``settings.cloth_groups``, items' ``pin`` and ``group``).
+    Older files keep the scene-wide ``cloth_backend`` for every garment, exactly as saved."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.setdefault("cloth_groups", False)
+    elif st is None:
+        d["settings"] = {"cloth_groups": False}
+    return d
+
+
+def _v18_to_v19(d: dict) -> dict:
+    """Format 19: ``lighting``, the shot's lights, world, sweep and exposure (docs/plans/lighting.md). Older files have
+    none: they keep the viewport studio they were made with. Nothing is written."""
+    return d
+
+
+def _v19_to_v20(d: dict) -> dict:
+    """Format 20: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
+    solver. Older files keep VBD for them, so their shots replay as they were."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.setdefault("cloth_unified", False)
+    elif st is None:
+        d["settings"] = {"cloth_unified": False}
+    return d
+
+
+def _v20_to_v21(d: dict) -> dict:
+    """Format 21 (docs/plans/rig-foundation.md D9): a character's animation is ``channels`` in frames at ``fps`` (the
+    scene's): each joint a pose key names gets keys on ``<joint>.rx|ry|rz`` at ``time * fps`` (interpolation "ease",
+    the old smoothstep in-between), a key's root on ``root.x|y|z|yaw`` ("linear"), each muscle key on
+    ``muscle:<name>`` (its interpolation kept). Nothing else changes: the blend mode is kept, so a shot plays exactly
+    as saved (the old in-betweens and the anatomical projection stay the character's own post step). The seconds
+    keys stay too, as the view the char_rig_* commands read. A frozen copy of anim/character.py's conversion."""
+    st = d.get("settings")
+    try:
+        fps = float((st if isinstance(st, dict) else {}).get("fps", 24.0) or 24.0)
+    except (TypeError, ValueError):
+        return d  # a broken file: the scene check after migration says what is wrong
+    chars = d.get("characters")
+    for c in chars if isinstance(chars, list) else []:
+        if not isinstance(c, dict) or c.get("channels"):
+            continue
+        try:
+            _character_channels(c, fps)
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+            continue  # left as it was: the scene check refuses it with a message
+    return d
+
+
+def _character_channels(c: dict, fps: float) -> None:
+    """One character's channels from its keys and muscle keys (raises on malformed data)."""
+    ch: dict[str, list] = {}
+    for k in sorted(c.get("keys", []) or [], key=lambda k: float(k["time"])):
+        f = float(k["time"]) * fps
+        for j, v in dict(k.get("pose", {})).items():
+            for comp, x in zip(("rx", "ry", "rz"), v, strict=False):
+                ch.setdefault(f"{j}.{comp}", []).append([f, float(x), "ease"])
+        if k.get("root") is not None:
+            for comp, x in zip(("x", "y", "z", "yaw"), k["root"], strict=True):
+                ch.setdefault(f"root.{comp}", []).append([f, float(x), "linear"])
+    for m, ks in dict(c.get("muscles", {}) or {}).items():
+        ch[f"muscle:{m}"] = sorted(([float(k[0]) * fps, k[1], k[2] if len(k) > 2 else "smooth"] for k in ks),
+                                   key=lambda k: k[0])  # fmt: skip
+    c["channels"] = dict(sorted(ch.items()))
+    c["fps"] = fps
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -173,6 +256,12 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     12: ("scene composition and brick store frames (none in older files)", _v12_to_v13),
     13: ("motion blur off, AgX on sRGB for older files", _v13_to_v14),
     14: ("water bodies for the liquid solver (none in older files)", _v14_to_v15),
+    15: ("adaptive sampling, time limit and clamping off for older files", _v15_to_v16),
+    16: ("object settings at their defaults (none stored in older files)", _v16_to_v17),
+    17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
+    18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
+    19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
+    20: ("character keys become frame channels (same playback)", _v20_to_v21),
 }
 
 

@@ -59,17 +59,18 @@ def test_hdr_reader(tmp_path, rle):
 
 
 def test_cycles_equirect_convention():
-    # Cycles direction_to_equirectangular: -X looks at the image centre, +Y a quarter to the right, +Z the top row
-    uv = envmap.directions_to_uv([[-1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]])
-    assert uv[0] == pytest.approx([0.5, 0.5]) and uv[1] == pytest.approx([0.75, 0.5])
+    # Cycles direction_to_equirectangular, as Blender 5.0 renders it (bpy, measured 2026-12-21: a map of four
+    # coloured quarters seen along each axis): +X looks at the image centre, +Y a quarter to the left, +Z the top row
+    uv = envmap.directions_to_uv([[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0]])
+    assert uv[0] == pytest.approx([0.5, 0.5]) and uv[1] == pytest.approx([0.25, 0.5])
     assert uv[2][1] == pytest.approx(1.0) and uv[3][0] % 1.0 == pytest.approx(0.0, abs=1e-9)
     rng = np.random.default_rng(0)
     d = rng.normal(size=(1000, 3))
     d /= np.linalg.norm(d, axis=1, keepdims=True)
     for rot in (0.0, 37.0):
         assert np.allclose(envmap.uv_to_directions(envmap.directions_to_uv(d, rot), rot), d, atol=1e-9)
-    # turning the map by +90 degrees about Z moves what was seen along -X to +... the direction turned with it
-    assert envmap.directions_to_uv([[0, -1, 0]], 90.0)[0] == pytest.approx([0.5, 0.5])
+    # a Mapping node's +90 degree Z rotation turns the direction first: +X then sees what +Y saw (measured in bpy)
+    assert envmap.directions_to_uv([[1, 0, 0]], 90.0)[0] == pytest.approx([0.25, 0.5])
 
 
 def test_distribution_is_a_pdf_over_the_sphere():

@@ -10,6 +10,7 @@ in place opens it as a subnet that remembers the asset; saving makes the next ve
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any, cast
 
 from . import nets as N
@@ -27,6 +28,16 @@ def _err():
     from .commands import CommandError
 
     return CommandError
+
+
+def _check_pos(pos) -> None:
+    """``pos`` is None or [x, y] of finite numbers (the fuzz test passes None, bools and strings inside)."""
+    if pos is None:
+        return
+    if not isinstance(pos, list) or len(pos) != 2 or not all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in pos
+    ):
+        raise _err()("pos is [x, y]")
 
 
 def _graph(self) -> dict:
@@ -98,8 +109,7 @@ class NetCommands:
             raise _err()(f"the nodes are on different levels ({sorted(str(x) for x in levels)}); "
                          "collapse nodes that sit side by side")
         level = levels.pop() if ids else _net(data, net, allow_none=True)
-        if pos is not None and (not isinstance(pos, list) or len(pos) != 2):
-            raise _err()("pos is [x, y]")
+        _check_pos(pos)
         at = [float(v) for v in pos] if pos is not None else (_centre(data, ids) if ids else [0.0, 0.0])
         sid = N.unique(data, label)
 
@@ -152,8 +162,7 @@ class NetCommands:
         _net(data, net)
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 80):
             raise _err()("label is text of 1 to 80 characters")
-        if pos is not None and (not isinstance(pos, list) or len(pos) != 2):
-            raise _err()("pos is [x, y]")
+        _check_pos(pos)
 
         def change(g):
             rec = N.editable(g)
@@ -468,8 +477,7 @@ class NetCommands:
             ex = node_help.example(type)
         except G.GraphError as e:
             raise _err()(str(e)) from None
-        if pos is not None and (not isinstance(pos, list) or len(pos) != 2):
-            raise _err()("pos is [x, y]")
+        _check_pos(pos)
         at = [float(v) for v in pos] if pos is not None else [0.0, 0.0]
         made: dict[str, str] = {}
 

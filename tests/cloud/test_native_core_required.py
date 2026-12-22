@@ -21,7 +21,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 TWINS_ON_PURPOSE = {
     "tests.yml", "ui-shots.yml", "ui-stress.yml", "renderer-tests.yml", "renderer-bench.yml", "windows-app.yml",
     "components.yml", "components-clean-install.yml", "mutation.yml", "sim-kernels.yml", "simkit-tests.yml",
-    "char-ci.yml", "sound-reference.yml", "zozo-release.yml", "gpu-image.yml", "char-gsplat-windows.yml",
+    "char-ci.yml", "sound-reference.yml", "zozo-release.yml", "gpu-image.yml",
     "node-editor-scale.yml",
 }
 INSTALLS_APP = re.compile(r"pip install\b[^\n]*(-e \.|-e \"\.\[|-e \./packages|\.\[zozo\])")
@@ -85,3 +85,28 @@ def test_without_the_flag_a_missing_core_falls_back_as_before():
     r = _import_native({})
     assert r.returncode == 0, r.stderr
     assert "available False" in r.stdout
+
+
+def _run_kernel(env_extra: dict[str, str]) -> subprocess.CompletedProcess:
+    """A process that is not a test (no pytest) runs one wrapper with the compiled core hidden."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ORRUNFX_", "PYTEST_ADDOPTS"))}
+    env.update(env_extra)
+    code = (
+        f"import sys\nsys.path.insert(0, {str(ROOT / 'src')!r})\nsys.modules['orrunfx_core'] = None\n"
+        "import numpy as np\nfrom orrunfx.core import native\n"
+        "print('rows', native.unit_rows(np.array([[3.0, 0.0, 4.0]]))[0].tolist())\n"
+    )
+    return subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=120, cwd=ROOT)
+
+
+def test_outside_tests_a_missing_core_refuses_the_slow_twins():
+    r = _run_kernel({})
+    assert r.returncode != 0
+    assert "NativeCoreMissing" in r.stderr and "unit_rows" in r.stderr and "prebuilt wheel" in r.stderr
+
+
+def test_twins_run_when_asked_by_name_or_under_tests():
+    for env in ({"ORRUNFX_NATIVE": "0"}, {"ORRUNFX_ALLOW_TWINS": "1"}):
+        r = _run_kernel(env)
+        assert r.returncode == 0, r.stderr
+        assert "rows [0.6, 0.0, 0.8]" in r.stdout

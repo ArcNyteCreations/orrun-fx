@@ -201,9 +201,10 @@ class RefMpm:
     """The substep of mpm.slang on a dense grid of ``nn`` nodes from ``origin``."""
 
     def __init__(self, origin, dx, nn, mats, x, v, mat, plast, gravity, ground, ground_mu, wall_mu, boxes=None,
-                 wall_hi=None):
+                 wall_hi=None, walls: bool = True):
         self.o, self.dx, self.nn = np.asarray(origin, float), float(dx), np.asarray(nn)
         self.whi = self.nn - 3 if wall_hi is None else np.asarray(wall_hi)  # first wall node above hi
+        self.walls = walls  # the GPU grid has no walls (docs/plans/sims-cache-boxless.md): compare with walls=False
         self.mats = np.asarray(mats, float)
         self.x, self.v = np.array(x, float), np.array(v, float)
         self.mat = np.asarray(mat, int)
@@ -247,7 +248,7 @@ class RefMpm:
             m = m_g[t]
             v = p_g[t] / m + dt * self.g
             pos = self.o + node * dx
-            for a in range(3):
+            for a in range(3 if self.walls else 0):
                 e = np.zeros(3)
                 e[a] = 1
                 if node[a] < 3:

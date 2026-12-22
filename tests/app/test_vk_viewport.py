@@ -239,11 +239,11 @@ def _field_engine():
 
 def test_field_view_traces_bricks_in_every_mode(vk_app):
     """A field node drawn from its brick store: the traced surface matches the CPU's ray read of the same
-    bricks (gl_field.ray_hit) at the centre pixel, and Wire / X-ray draw it differently."""
+    bricks (field_store.ray_hit) at the centre pixel, and Wire / X-ray draw it differently."""
     from types import SimpleNamespace
 
     pytest.importorskip("splatchar")
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
 
     f = _field_engine().field("cut")
     if f is None:
@@ -277,7 +277,7 @@ def test_rendered_path_traces_the_displayed_field(vk_app):
     from types import SimpleNamespace
 
     pytest.importorskip("splatchar")
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
     from orrunfx.app import view_modes as VM
 
     f = _field_engine().field("cut")
@@ -351,3 +351,44 @@ def test_backdrop_copies_and_device_loss_rebuild(vk_app):
     after = vp.render_to_image(64, 48)
     assert vp._raster is not None and _rgb(after).shape == _rgb(before).shape
     vp.close()
+
+
+def test_heatmap_temperature_colours_a_box_per_vertex(vk_app):
+    """Heatmap > Temperature: a box with hot samples on one side shows a colour gradient; with no thermal data it is
+    the flat no-data grey (docs/plans/sim-heat-map.md)."""
+    from types import SimpleNamespace
+
+    from orrunfx import thermal as TH
+    from orrunfx.app.worker import Snapshot
+
+    box = SimpleNamespace(name="crate", position=(0.0, 0.0, 0.5), half_extents=(0.4, 0.4, 0.4), solver="rigid")
+    scene = SimpleNamespace(tank=None, rigid_boxes=[box], fluids=[])
+    bodies = np.array([[0.0, 0.0, 0.5, 0, 0, 0, 1.0]], np.float32)
+    pts = TH.box_samples(bodies[0][:3], bodies[0][3:], box.half_extents)
+    kelvin = (TH.AMBIENT + 600.0 * np.clip((pts[:, 0] + 0.4) / 0.8, 0, 1)).astype(np.float32)  # hot at +x
+
+    def shot(snap):
+        vp = _view(size=(320, 240))
+        vp.set_scene(scene)
+        vp.set_snapshot(snap)
+        vp.set_shading("heatmap")
+        vp.set_heat("temperature")
+        vp.set_view("front")
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        vp.camera.distance = 3.0
+        a = _rgb(vp.render_to_image(320, 240))
+        vp.close()
+        return a
+
+    hot = shot(Snapshot(0, 0.0, bodies=bodies, thermal={"rigid:crate": (pts, kelvin)}))
+    flat = shot(Snapshot(0, 0.0, bodies=bodies))
+    def ends(a):  # the box's colour at its left and right ends in the middle row, found against the backdrop
+        row = a[120].astype(float)
+        xs = np.nonzero(np.abs(row - a[2, 2]).sum(-1) > 40)[0]
+        assert len(xs) > 30
+        w = max(3, len(xs) // 8)
+        return row[xs[:w]].mean(0), row[xs[-w:]].mean(0)
+
+    left, right = ends(hot)
+    assert np.abs(left - right).sum() > 60  # cold (purple) one side, hot (yellow) the other
+    assert np.abs(hot.astype(float) - flat).mean() > 2  # without thermal data the box stays the no-data grey

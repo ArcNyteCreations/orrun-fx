@@ -404,10 +404,6 @@ def install_components(which: str, report_path: str | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     ensure_streams()
     raw = sys.argv[1:] if argv is None else argv
-    if raw[:1] == ["--glprobe"]:  # which OpenGL the system driver gives (soft_gl: run before the window loads any)
-        from .soft_gl import probe_main
-
-        return probe_main()
     if raw[:1] == ["--simworker"]:  # the installed app bakes sims in a copy of itself (Engine.bake)
         from ..components import activate
         from ..core import simworker
@@ -440,6 +436,12 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.film_worker_main()
+    if raw[:1] == ["--warmrender"]:  # ... and compiles Rendered's GPU programs ahead of the window (vk/rendered.py)
+        from ..components import activate
+        from .vk import rendered
+
+        activate()
+        return rendered.warm_main(raw[1:])
     if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
         from ..components import activate
         from ..core import liveflesh
@@ -467,9 +469,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return self_test(args.self_test)
 
-    from . import soft_gl
-
-    soft_gl.choose()  # no OpenGL 3.3 driver (Windows): Mesa's software OpenGL, loaded before Qt or PyOpenGL touch GL
     from PySide6.QtWidgets import QApplication
 
     from .main_window import MainWindow
@@ -515,12 +514,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.shading:
         apply_shading(w, args.shading)
     w.show()
-    if soft_gl.active():
-        w.notice("No OpenGL 3.3 graphics driver here: the viewport draws with software OpenGL (slower)", 12000)
     from PySide6.QtCore import QTimer
 
     if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
-        QTimer.singleShot(400, w, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
+        # after a crash: offer the autosave back, once the window is up
+        QTimer.singleShot(400, w, lambda: w.recovery_at_start(bool(args.scene)))
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()

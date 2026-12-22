@@ -55,7 +55,8 @@ def test_drag_follows_relative_wind_and_air_density():
 
 def jet_scene(field_rule=None):
     sc = Scene(settings=Settings(device="cpu"))
-    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=()))
+    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=(),
+                     pad=1, max_tiles=256))  # open sides: a wider pad wakes far more still air (minutes)
     sc.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 12.0),
                      temperature=0.0))
     return sc
@@ -72,6 +73,7 @@ def test_a_jet_lifts_a_light_chip_and_not_a_heavy_block():
     bodies = sim.stats()["rigid"]["bodies"]
     assert bodies["chip"]["position"][2] > 0.6  # blown upward against gravity (from 0.5 m)
     assert bodies["block"]["position"][2] < 1.2  # the heavy block in the same jet falls anyway
+    assert not sim.solvers["gas"].gas.budget_hit  # the jet reached the block
     assert not sim.unstable_solvers()
 
 
@@ -110,9 +112,15 @@ def test_attach_to_unknown_body_is_refused():
         Simulation(sc)
 
 
-def test_cloth_blows_in_the_gas_wind():
+@pytest.mark.parametrize("unified", [False, True])
+def test_cloth_blows_in_the_gas_wind(unified):
+    from orrunfx.solvers import cloth_unified
+
+    if unified and not cloth_unified.available()[0]:
+        pytest.skip(cloth_unified.available()[1])
     def run(rule):
         sc = Scene(settings=Settings(device="cpu"))
+        sc.settings.cloth_unified = unified  # VBD for files from before format 20, the unified solver after
         sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(4.0, 4.0, 0.0)))
         sc.add(Strap("flag", start=(0.0, 0.0, 0.9), end=(0.0, 0.0, 0.6), width=0.1, material="cotton",
                      resolution=0.025))
@@ -120,7 +128,7 @@ def test_cloth_blows_in_the_gas_wind():
         if rule:
             sc.coupling = [{"source": "gas", "target": "cloth", "mode": "field"}]
         sim = Simulation(sc, cloth_backend="auto")
-        assert type(sim.solvers["cloth"]).__name__ == "ClothSolver"
+        assert type(sim.solvers["cloth"]).__name__ == ("UnifiedClothSolver" if unified else "ClothSolver")
         sim.step(10)
         x = sim.solvers["cloth"].state_0.particle_q.numpy()
         return np.abs(x[:, :2]).max()

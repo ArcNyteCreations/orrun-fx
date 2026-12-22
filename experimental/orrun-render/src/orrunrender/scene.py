@@ -305,6 +305,8 @@ class Lamp:
       Soft falloff is off (Cycles' ``use_soft_falloff = False``: a true sphere light).
     - ``spot_size`` (full cone angle) and ``spot_blend`` as Blender; ``angle`` = the sun's angular
       diameter in radians; ``shape`` = "rectangle" or "ellipse" for area lamps.
+    - ``spread``: an area lamp's Spread (full angle, radians): under pi its emission falls off with the angle from
+      its normal like light through a soft-box grid, renormalised so the power stays (Cycles' D10594 model).
     """
     kind: str = "point"
     power: float = 10.0
@@ -319,6 +321,7 @@ class Lamp:
     angle: float = math.radians(0.526)
     name: str = ""
     lightgroup: str = ""
+    spread: float = math.pi  # area lamps: Blender's Spread (radians, full angle; pi = no grid)
 
     def __post_init__(self) -> None:
         if self.kind not in LAMP_KINDS:
@@ -339,6 +342,16 @@ class Lamp:
         return -self.matrix()[:, 2]
 
 
+def spread_terms(spread: float) -> tuple[float, float]:
+    """(tan(spread / 2), normalisation) of Cycles' area Spread (scene/light.cpp: the integral of
+    cos x (1 - tan x / tan a) sin x over [0, a], divided by tan a; a third-order Taylor form at small angles)."""
+    half = 0.5 * max(spread, 0.0)
+    if half <= 0.0:
+        return 0.0, 1e30
+    t = math.tan(half)
+    return t, (1.0 / (t - half) if half > 0.05 else 3.0 / half**3)
+
+
 @dataclass
 class LampGeometry:
     """What the renderer makes of a scene's lamps (``Scene.with_lamp_geometry``): the scene with point,
@@ -347,6 +360,7 @@ class LampGeometry:
     one_sided: set[int]                 # materials that emit from their front (winding) side only
     spot: dict[int, tuple]              # material -> (direction, cos half angle, spot_smooth, centre)
     sun: dict | None                    # dir (towards the sun), cos, pdf, radiance rgb, lightgroup
+    spread: dict[int, tuple] = field(default_factory=dict)  # area Spread: material -> (direction, tan half, norm)
 
 
 @dataclass
@@ -482,6 +496,7 @@ class Scene:
         ellipses) that emit what the Cycles lamp emits, plus the sun's parameters."""
         if not self.lamps:
             return LampGeometry(self, set(), {}, None)
+        spread: dict[int, tuple] = {}
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
                    self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
@@ -525,8 +540,10 @@ class Scene:
                 cos_half = math.cos(la.spot_size / 2.0)
                 smooth = 1.0 / ((1.0 - cos_half) * la.spot_blend) if la.spot_blend > 0 else 1e30
                 spot[mi] = (la.direction, cos_half, smooth, np.asarray(la.position, dtype=np.float64))
+            if la.kind == "area" and la.spread < math.pi - 1e-6:
+                spread[mi] = (la.direction, *spread_terms(la.spread))
             sc.add_mesh(name, v, t, mi)
-        return LampGeometry(sc, one_sided, spot, sun)
+        return LampGeometry(sc, one_sided, spot, sun, spread)
 
     def material_name(self, i: int) -> str:
         return self.materials[i].name or f"material{i}"

@@ -111,13 +111,17 @@ def validate_scene(scene, known: set | None = None) -> None:
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
     check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
-    for flag in ("repeatable", "sleep"):
+    for flag in ("repeatable", "sleep", "cloth_groups"):
         if not isinstance(getattr(s, flag, False), bool):
             raise ValueError(f"{flag} is true or false")
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings
 
         check_render_settings(scene.render)
+    if getattr(scene, "lighting", None) is not None:
+        from .lighting_commands import check_lighting
+
+        check_lighting(scene.lighting)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()
@@ -329,6 +333,8 @@ def _check_gas(scene, seen: set) -> None:
         for side in d.closed:
             check_choice(side, GAS_SIDES, "domain side")
         check_int(d.max_steps, "gas max steps", 1, 64)
+        check_int(d.pad, "gas pad", 0, 8)
+        check_int(d.max_tiles, "gas max tiles", 1, 4_000_000)
         for name in ("ambient", "cfl"):
             if getattr(d, name) <= 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} must be above 0")

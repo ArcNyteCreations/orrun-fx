@@ -74,8 +74,8 @@ jobs:
       id-token: write  # signs the attestations below (Sigstore); main pushes only use it
       attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
@@ -110,7 +110,7 @@ jobs:
           fi
       - name: Newest precompiled solver kernels (sim-kernels.yml, nightly on main)
         # A miss (no nightly yet) only means an install whose first simulation compiles, as before
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: sim-kernels
           key: sim-kernels-none
@@ -150,9 +150,9 @@ jobs:
         # app's VK_ADD_DRIVER_FILES in elevated processes, so the step above skips "simkit". Here the same bundled
         # lavapipe and Vulkan loader are named in the registry (the loader's system list, read even when elevated),
         # and the kit must run on them. Users start the app without admin rights, where the app's own setting works.
-        # Its picture check is slow by nature: lavapipe compiles the whole path tracer with LLVM on the CPU before
-        # the first sample (one thread, ~4 GB; 3 to 45 min on these runners, 2026-12-19; "first_sample_s" in the
-        # report). That is the real first-picture wait on a PC with no GPU, not a hang; the limit is for a real one.
+        # Its picture check waits for lavapipe to compile the path tracer with LLVM on one CPU thread before the first
+        # sample ("first_sample_s" in the report). The whole tracer took 3 to 51 min on these runners; since
+        # 2026-12-22 a still picture's program leaves out what its scene has none of (orrun-render still_switches).
         timeout-minutes: 80  # 2026-12-20 merge queue: over 60 with two renders (one now); branch run 19 min
         shell: pwsh
         run: |
@@ -160,6 +160,9 @@ jobs:
           $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          # The picture below takes either 4-10 or 44-51 minutes with the same code (27 runs, 2026-12-21): log the machine
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed | Format-List
+          Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory, FreeVirtualMemory | Format-List
           try {
             Start-Process -Wait -FilePath dist\orrunfx\orrunfx.exe -ArgumentList "--self-test","$pwd\selftest-lavapipe.json"
             $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json
@@ -233,7 +236,7 @@ jobs:
           cp "$(cygpath -u '${{ steps.sbom.outputs.bundle-path }}')" "release/$exe.sbom.sigstore.json"
           (cd release && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Upload the installer
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: orrunfx-${{ steps.v.outputs.version }}-setup
           path: |
@@ -242,7 +245,7 @@ jobs:
           retention-days: 30
       - name: Upload the release files
         if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-files
           path: release/
@@ -260,10 +263,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           sparse-checkout: packaging/cleanmachine
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: orrunfx-*-setup
           path: dist
@@ -295,7 +298,7 @@ jobs:
           }
       - name: Upload RESULT.md and the self-test reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: clean-machine-result
           path: ${{ runner.temp }}/clean/
@@ -313,7 +316,7 @@ jobs:
       contents: write  # create the release and upload its files
       actions: write  # read the full runs on this commit and start the missing ones
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0  # every tag and the history between them, for the notes
       - name: The tag is on main
@@ -326,7 +329,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: PYTHONPATH=src python -m orrunfx.cloud.full_runs check --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --dispatch "$GITHUB_REF_NAME"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: release-files
           path: release
@@ -357,7 +360,7 @@ jobs:
     permissions:
       contents: write  # create the pre-release and its tag
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: orrunfx-*-setup
           merge-multiple: true

@@ -426,10 +426,11 @@ def test_liquid_only_bake_renders(tmp_path):
 
 
 def test_roundness_tells_balls_and_wheels_from_boxes():
-    # surface points as the bridge passes them (vertices, triangle centres, samples): the bare vertices of a
-    # 32-segment ball leave some of the 36 angle bins seen along (1, 1, 0) with only an inner point, which made
-    # the answer 0.38 or 0.99 depending on numpy's rounding at bin edges (numpy 1.26, Python 3.12 lane, 2026-12-20)
-    sphere = bridge._surface_points(bridge.BakedObject("s", *ball(0.1, 32), matrices(np.zeros((2, 3)))), 4000)[0]
+    # points on the surface, as the bake takes them: the mesh's own vertices leave outline bins nearly empty, and
+    # when the view axis runs through some of them (1, 1, 0) which bins fill flips with the last bit of the axis
+    # (0.38 on CI's CPU, 0.99 here)
+    ball_obj = bridge.BakedObject("s", *ball(0.1, 32), matrices(np.zeros((2, 3))))
+    sphere = bridge._surface_points(ball_obj, 4000)[0]
     o = bridge.BakedObject("b", *box_mesh((0.1, 0.1, 0.1)), matrices(np.zeros((2, 3))))
     box_pts = bridge._surface_points(o, 4000)[0]
     assert bridge.roundness(sphere, (0, 0, 1)) > 0.95 and bridge.roundness(sphere, (1, 1, 0)) > 0.9

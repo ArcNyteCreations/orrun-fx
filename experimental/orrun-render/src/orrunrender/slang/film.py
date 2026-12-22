@@ -73,6 +73,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
         "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32), "g_guide": np.zeros((1, 4), np.float32),
+        "g_half": np.zeros((1, 4), np.float32), "g_active": np.zeros(1, np.int32),
         "g_sky": np.zeros((4, 4), np.float32),
         "g_env_tex": f4, "g_env_marg": np.zeros(2, np.float32), "g_env_cond": np.zeros(2, np.float32),
     }
@@ -143,6 +144,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
         lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         power = area * lum[mats]
+        # Spots are picked by the sphere's full power, as the FR1 core: a pick weighted by the cone's share drifted film
+        # 2% from FR1 on the lamps scene (test_slang_rt_lights). Narrow spots in fog get their samples from the
+        # equiangular fog sample instead (VOL_EQUI).
         light_idx = np.nonzero(power > 0)[0]
         pmf = np.zeros(len(tris), np.float32)
         if len(light_idx):
@@ -185,6 +189,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     for m, (direction, cos_half, smooth, centre) in geo.spot.items():
         sa[m] = (*direction, cos_half)
         sb[m] = (*centre, min(smooth, 1e30))
+    for m, (direction, tan_half, norm) in getattr(geo, "spread", {}).items():  # area Spread (lamp_factor)
+        sa[m] = (*direction, -3.0)
+        sb[m] = (min(tan_half, 1e30), min(norm, 1e30), 0.0, 0.0)
     a["g_spot_a"], a["g_spot_b"] = sa, sb
     sss = np.zeros((len(ms), 4), np.float32)
     for i, m in enumerate(ms):
@@ -221,6 +228,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         env_map(scene, a, lamps)
     r.has_lamps = bool(geo.one_sided or geo.sun is not None)
     r.has_sss = bool((sss[:, 0] > 0).any() or (skb[:, 2] > 0).any())
+    r.has_skin = bool((skb[:, 2] > 0).any())  # biophysical (layered) skin: its code costs ~90 registers
 
 
 class RenderAborted(RuntimeError):
@@ -300,6 +308,8 @@ class FilmRenderer(SlangRenderer):
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
         if self.use_guides:
             a["g_guide"] = np.zeros((2 * npix, 4), np.float32)
+        a["g_half"] = np.zeros((npix, 4), np.float32)  # adaptive sampling (render settings)
+        a["g_active"] = np.zeros(npix, np.int32)
         arrays.update(a)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
@@ -733,11 +743,20 @@ class FilmRenderer(SlangRenderer):
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
-                "FEAT_HAIR": int(self.n_pieces > 0)}
+                "FEAT_HAIR": int(self.n_pieces > 0),
+                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
+                "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
+
+    force_skin_code = False  # compile the layered-skin code in even when no material uses it (A/B timing)
 
     # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
     # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).
     walk_relief = os.environ.get("ORRUNRENDER_WALK_RELIEF", "fast")
+
+    def _main_kernel(self) -> tuple:
+        prog = self._program()
+        # film v2: a film program built for the ray-tracing pipeline only (_rg) has no compute kernel
+        return prog, None if self._rg is not None else self.dev.create_compute_kernel(prog)
 
     def _program(self):
         feats = self.features()
@@ -750,22 +769,135 @@ class FilmRenderer(SlangRenderer):
 
             src += "".join(f"#define {k} {float(v)!r}\n" for k, v in zip(
                 ("HAIR_EU_A", "HAIR_EU_K", "HAIR_PH_A", "HAIR_PH_K"), (*H.EU_LAW, *H.PHEO_LAW), strict=True))
+        if not self.walk_loop:
+            src += "#define FILM_WALK_LOOP 0\n"
+            name += "_w0"
+        if self.film_stats:
+            src += f"#define FILM_STATS {int(self.film_stats)}\n"
+            name += f"_st{int(self.film_stats)}"
+        if self.lamb_nee > 1:
+            src += f"#define LAMB_NEE {int(self.lamb_nee)}\n"
+            name += f"_ln{int(self.lamb_nee)}"
+        if (int(self.rr_start), bool(self.rr_sqrt)) != (3, False):
+            src += f"#define FILM_RR_START {int(self.rr_start)}\n#define FILM_RR_SQRT {int(bool(self.rr_sqrt))}\n"
+            name += f"_rr{int(self.rr_start)}{int(bool(self.rr_sqrt))}"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
+        self._rg = None
+        if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
+            # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
+            rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
+                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + '#include "film.slang"\n')
+            rprog = self.link([rmod], ["film_rg"])
+            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=self.rt_recursion,
+                                                        max_ray_payload_size=16)
+            self._rg = (pipe, self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"]))
+            return rprog  # no compute kernel: half the compile time (every render goes through the RT pipeline)
         return self.link([mod], ["film_main"])
+
+    # Film v2 R0 (2026-12-20, MoonHome 4080, tools/slang/film_v2_profile.py): the film kernel run as a ray-generation
+    # shader is 1.6-2.1x the same kernel in compute (head 43 -> 83-92 spp/s, body 65 -> 113), picture bit-identical,
+    # and faster than every compute wavefront tried (state in buffers, separate walk / shadow / ray kernels): the
+    # default where the device has RT pipelines (lavapipe has them too). 0 = compute, 2 = + SER (3-4x slower).
+    film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
+    rt_recursion = int(os.environ.get("ORRUNRENDER_RT_RECURSION", "1"))  # the raygen traces inline only
+    # Render settings (Cycles' Light Paths > Clamping): the largest light one sample adds at its first hit (direct)
+    # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
+    clamp_direct = 0.0
+    clamp_indirect = 0.0
+    # Light samples at a diffuse vertex (a skin walk's exit, a Lambert surface), MIS-weighted by count: shadow rays
+    # are cheap next to the ~16-step walk that found the exit
+    # (gate run 50621516400: 2 samples = 1.09-1.23x at equal error, 4 = 1.07-1.21x; unbiased, the reference unchanged)
+    lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "2"))
+    # Path Russian roulette (film.slang roulette): from this bounce on; rr_sqrt = Cycles' sqrt(throughput) chance
+    rr_start = 3
+    rr_sqrt = False
+    film_stats = 0  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
+    def ray_stats(self) -> dict:
+        """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""
+        g = self.bufs["g_half"].to_numpy().view(np.float32).reshape(-1, 4).astype(np.float64)
+        n = max(self.samples, 1) * g.shape[0]
+        t = g.sum(0) / n
+        if int(self.film_stats) == 3:  # clock time shares by path state (the last state of each sample left out)
+            tot = max(t.sum(), 1e-9)
+            return {"t_path_hits": round(t[0] / tot, 3), "t_shadow": round(t[1] / tot, 3),
+                    "t_walks": round(t[2] / tot, 3), "t_entry_diffuse": round(t[3] / tot, 3)}
+        if int(self.film_stats) == 2:  # clock time shares of the whole pixel's
+            tot = max(t[3], 1e-9)
+            return {"t_walk": round(t[0] / tot, 3), "t_path_rays": round(t[1] / tot, 3),
+                    "t_shadow_rays": round(t[2] / tot, 3), "t_rest": round(1.0 - t[:3].sum() / tot, 3)}
+        return {"walk_steps": round(t[0], 3), "path_rays": round(t[1], 3), "shadow_rays": round(t[2], 3),
+                "walks": round(t[3], 4), "steps_per_walk": round(t[0] / max(t[3], 1e-9), 2)}
+
+    # Lamps in fog by equiangular sampling along each segment (film.slang VOL_EQUI; ORRUNRENDER_VOL_EQUI=0 turns it off:
+    # lamp light then comes only at delta tracking's scatter events, sparkly in thin beams). Only volume scenes compile it.
+    vol_equiangular = os.environ.get("ORRUNRENDER_VOL_EQUI", "1") != "0"
+
+    walk_loop = os.environ.get("ORRUNRENDER_WALK_LOOP", "1") != "0"  # walk steps in a tight loop (film.slang)
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
     def scene_constants(self):
         """The module exporting scene.slang's switches, or None for a scene with neither hair nor posed bodies."""
         hair, shells = self.n_pieces > 0, bool(self.shells)
-        if not (hair or shells):
+        fields = shells or len(self.scene.fields) > 0 or not self.mesh_only
+        lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
+        sph = bool(self.light_spherical)
+        if not (hair or shells or sph) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}",
-            f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n")
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}",
+            f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
+            f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
+            f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n")
+
+    # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
+    # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.
+    light_spherical = os.environ.get("ORRUNRENDER_LIGHT_SPHERICAL", "0") == "1"
+
+    def prin_lobes(self) -> int:
+        """principled.slang's PRIN_LOBES bits for the lobes some material of the scene has (the rest compile out)."""
+        pm = getattr(self, "pmats", None)
+        if pm is None:
+            return -1
+        used = {1: pm["metallic"], 2: pm["transmission"], 4: pm["coat_w"], 8: pm["sheen_w"], 16: pm["tf_w"],
+                32: np.maximum(pm["aniso"], pm["coat_aniso"]), 64: pm["diff_rough"], 128: pm["disp_vd"]}
+        return sum(bit for bit, v in used.items() if np.any(np.asarray(v) != 0.0))
+
+    # film v2: leave brick-field code out of the program for a scene of meshes only (ORRUNRENDER_MESH_ONLY=0: keep it)
+    mesh_only = os.environ.get("ORRUNRENDER_MESH_ONLY", "1") != "0"
+
+    # Subsurface walk guard (sss.slang). A film kernel runs a whole path in one GPU thread, and on the grown body a few
+    # skin walks went 256-293 steps deep into the body: single paths of ~1.7 s on a 4090, so any slice holding one
+    # passed the Windows GPU timeout (docs/plans/film-second-render-tdr.md). With the guard on, a walk past
+    # walk_rr_start steps goes on with probability walk_rr_keep a step (its weight divided by it: the expected picture
+    # is unchanged, only noise) and stops at walk_max_steps (a walk that far: ~1e-3 of those past the start). On where
+    # slicing is (Windows); elsewhere the walks are as before (256 steps, no roulette: the frozen Warp references).
+    # Film v2: off everywhere by default. The guard's cap (96 steps) biases skin a little and its roulette adds noise
+    # (gate run 50619653678: the head's error a sample 4.7x Cycles' with it); with the kernel ~5x faster the deepest
+    # walks cost well under the Windows timeout (ORRUNRENDER_WALK_GUARD=1 turns it back on).
+    walk_guard = os.environ.get("ORRUNRENDER_WALK_GUARD", "0") == "1"
+    walk_rr_start, walk_rr_keep, walk_max_steps = 32, 0.9, 96
+
+    def sss_constants(self):
+        """The module exporting sss.slang's walk guard, or None with the guard off."""
+        gf, trr = float(self.walk_guided), int(self.walk_thr_rr)
+        if not self.walk_guard and gf == 0.5 and trr == 0:
+            return None
+        src = f"export static const float SSS_GUIDED_FRACTION = {gf!r};\nexport static const int SSS_THR_RR = {trr};\n"
+        name = f"film_walk_g{int(gf * 1000)}_t{trr}"
+        if self.walk_guard:
+            n0, keep, n1 = int(self.walk_rr_start), float(self.walk_rr_keep), int(self.walk_max_steps)
+            name += f"_{n0}_{int(keep * 1000)}_{n1}"
+            src += (f"export static const int SSS_MAX_STEPS = {n1};\nexport static const int SSS_RR_START = {n0};\n"
+                    f"export static const float SSS_RR_KEEP = {keep!r};\n")
+        return self.dev.load_module_from_source(name, src)
+
+    # walk sampling knobs (sss.slang): the Dwivedi-guided share of steps, throughput roulette from this step (0: off)
+    walk_guided = 0.5
+    walk_thr_rr = 24  # 4090 gate 50626887539: head +13%, hand +9%, body -2% (noise), unbiased
 
     def link(self, modules: list, entries: list):
-        extra = [m for m in (self.ntc_constants(), self.scene_constants()) if m is not None]
+        extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
         return self.dev.link_program(list(modules) + extra, [modules[0].entry_point(e) for e in entries])
 
     def load_program(self, file: str, entries: list):
@@ -786,7 +918,9 @@ class FilmRenderer(SlangRenderer):
             "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
-            "pix_n": self.width * self.height, **self._motion_frame(),
+            "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(),
+            "clamp_direct": float(self.clamp_direct), "clamp_indirect": float(self.clamp_indirect),
+            "adapt_n": 0, "adapt_half": int(self.adaptive_threshold > 0.0),
         }
 
     def _motion_frame(self) -> dict:
@@ -810,13 +944,86 @@ class FilmRenderer(SlangRenderer):
         if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
             self.flags["g_px_angle"] = px
             spy.ShaderCursor(self.res)["g_px_angle"] = px
-        if self.slice_s <= 0.0:
+        if self.slice_s <= 0.0 and self._rg is None and self.adaptive_threshold <= 0.0:
             return super().render(spp, seed=seed, chunk=chunk, _image=_image)
         t0 = time.perf_counter()
-        self._render_sliced(spp, seed, chunk)
+        if self.adaptive_threshold > 0.0:
+            self._render_adaptive(spp, seed, chunk)
+        else:
+            self._render_sliced(spp, seed, chunk)
         self.seconds += time.perf_counter() - t0
         self.samples += spp
         return self.image() if _image else None
+
+    # Render settings: adaptive sampling (Cycles' Sampling > Noise Threshold / Min Samples). 0 = off. Each pixel keeps
+    # sampling until its error estimate (Cycles': |full mean - odd-sample mean| over sqrt(mean), summed over RGB) is
+    # under the threshold, checked every adaptive_step samples after min samples; neighbours of a noisy pixel keep
+    # going too. render(spp) then gives at most spp samples a pixel (accum w counts each pixel's).
+    adaptive_threshold = 0.0
+    adaptive_min_samples = 0  # 0: automatic, as Cycles (16 / threshold^0.3, at least 4)
+    adaptive_step = 8
+    _adapted = False  # some pixel stopped early: means divide by each pixel's own count
+
+    def min_samples(self) -> int:
+        if self.adaptive_min_samples > 0:
+            return int(self.adaptive_min_samples)
+        return max(4, math.ceil(16.0 / self.adaptive_threshold ** 0.3))
+
+    def converged(self) -> np.ndarray:
+        """(h, w) bool: the pixels whose error estimate is under adaptive_threshold (before the neighbour rule)."""
+        h, w = self.height, self.width
+        acc = self.accum.to_numpy().view(np.float32).reshape(h * w, 4).astype(np.float64)
+        odd = self.bufs["g_half"].to_numpy().view(np.float32).reshape(h * w, 4)[:, :3].astype(np.float64)
+        n = np.maximum(acc[:, 3], 1.0)
+        i = acc[:, :3] / n[:, None]
+        a = 2.0 * odd / n[:, None]
+        err = np.abs(i - a).sum(1) / (1.0e-4 + np.sqrt(np.maximum(i.sum(1), 0.0)))
+        return (err < self.adaptive_threshold).reshape(h, w)
+
+    def _render_adaptive(self, spp: int, seed: int, chunk: int) -> None:
+        if self.film_stats:  # FILM_STATS writes its counts into g_half, the odd-sample half adaptive sampling reads
+            raise ValueError("film_stats (profiling) and adaptive sampling share g_half: use one at a time")
+        h, w = self.height, self.width
+        npix = h * w
+        done = 0
+        self._adapted = True  # pixels may end with different counts (even all converged before spp)
+        first = min(spp, max(self.min_samples() - self.samples, 0))
+        if first > 0:
+            self._render_sliced(first, seed, chunk)
+            done = first
+        order = np.random.default_rng(12345).permutation(npix).astype(np.int32)  # slices mix the frame's costs
+        while done < spp:
+            busy = ~self.converged()
+            # Cycles' neighbour rule: a noisy pixel keeps its 8 neighbours sampling (no hard edges in the noise)
+            b = np.pad(busy, 1)
+            busy = np.zeros_like(busy)
+            for dy in (0, 1, 2):
+                for dx in (0, 1, 2):
+                    busy |= b[dy:dy + h, dx:dx + w]
+            act = order[busy.reshape(-1)[order]]
+            if act.size == 0:
+                break
+            n = min(self.adaptive_step, spp - done)
+            if act.size < npix:
+                self.bufs["g_active"].copy_from_numpy(np.ascontiguousarray(act))
+                self._render_sliced(n, seed, chunk, active=int(act.size), sample0=self.samples + done)
+            else:
+                self._render_sliced(n, seed, chunk, sample0=self.samples + done)
+            done += n
+        self.adaptive_samples = done  # the most any pixel took this call
+
+    def sample_counts(self) -> np.ndarray:
+        """(h, w) float64: samples each pixel has (equal to ``samples`` unless adaptive sampling stopped some)."""
+        if not self._adapted:
+            return np.full((self.height, self.width), float(self.samples))
+        acc = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)
+        return acc[..., 3].astype(np.float64)
+
+    def _den(self):
+        """What the running sums divide by: the sample count, or each pixel's own (h, w, 1) after adaptive stops."""
+        if not self._adapted:
+            return max(self.samples, 1)
+        return np.maximum(self.sample_counts(), 1.0)[..., None]
 
     # Windows resets the GPU (TDR, "device lost") when the GPU can't finish or be preempted within ~2 s, and a
     # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
@@ -824,72 +1031,130 @@ class FilmRenderer(SlangRenderer):
     # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
     # Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a slice lasts as long as its
     # slowest path), so a slice is never under slice_min pixels; and slice_depth submissions stay queued, so the
-    # GPU never idles while the host waits, binds and records the next one.
+    # GPU never idles while the host waits, binds and records the next one. The AOV / denoiser-guide pass (aov.py) is sliced the same way.
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
-    _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
+    _slice: tuple[int, int] | None = None  # (pixels, samples) of the last beauty dispatch; also the first guess
+    slice_max_s = 0.0  # the longest sliced dispatch so far, GPU seconds (logs; under ~1 s keeps clear of TDR)
     # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
     # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
     abort = None
 
-    def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
-        npix = self.width * self.height
+    def row_stride(self) -> int:
+        """Slices walk the rows in this stride (mod height; coprime with it, near the golden ratio of it), so a slice
+        holds rows from all over the frame and costs about its share of the frame. In plain row order a slice ran
+        over sky rows and the next, sized from it, over the body: slices of 2+ s on a 4090 (grown-body film)."""
+        h = self.height
+        s = max(1, round(0.618 * h))
+        while math.gcd(s, h) != 1:
+            s += 1
+        return s
+
+    def _render_sliced(self, spp: int, seed: int, chunk: int, active: int = 0, sample0: int | None = None) -> None:
+        base = self.samples if sample0 is None else sample0
+
+        def record(enc, s0: int, n: int, p0: int, m: int) -> None:
+            frame = self._frame(base + s0, n, seed)
+            frame["pix0"], frame["pix_n"] = p0, m
+            frame["adapt_n"] = active
+            frame["row_stride"] = self.row_stride() if not active and (p0 or m < self.width * self.height) else 1
+            rows = [DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1]
+            if self._rg is not None:
+                with enc.begin_ray_tracing_pass() as pe:
+                    self._bind(spy.ShaderCursor(pe.bind_pipeline(*self._rg)), frame)
+                    pe.dispatch_rays(0, rows)
+                return
+            with enc.begin_compute_pass() as pe:
+                so = pe.bind_pipeline(self.kernel.pipeline)
+                self._bind(spy.ShaderCursor(so), frame)
+                pe.dispatch(rows)
+
+        tile_k = self._sliced("film", spp, chunk, record, abort=self.abort, npix=active or None)
+        if not active:
+            self._slice = tile_k
+
+    def _sliced(self, key: str, spp: int, chunk: int, record, after_pass=None, abort=None,
+                npix: int | None = None) -> tuple[int, int]:
+        """Dispatch ``spp`` samples of the frame in slices of about ``slice_s`` GPU seconds each, one submission a
+        slice. ``record(encoder, s0, n, pix0, pix_n)`` records one dispatch of samples s0..s0+n-1 over pixels
+        pix0..pix0+pix_n-1. ``after_pass(s0, n)`` (optional) runs once a pass over the whole frame has finished on
+        the GPU. ``key`` names the kernel whose slice size is learnt (kept until clear()). Returns its (pixels,
+        samples) a dispatch."""
+        npix = npix or self.width * self.height  # adaptive sampling: the active pixels' count
         floor = min(npix, max(64, self.slice_min))
-        tile, k = self._slice or (min(npix, max(floor, 1 << 16)), 1)  # first guess: one sample of 128k pixels
+        learnt = self.__dict__.setdefault("_learnt", {})
+        self.__dict__.setdefault("slice_log", [])  # (kernel, first pixel, pixels, GPU seconds) of every slice
+        if key not in learnt:  # first guess: one sample of 128k pixels
+            learnt[key] = self._slice if key == "film" and self._slice else (min(npix, max(floor, 1 << 16)), 1)
+        tile, k = learnt[key]
+        tile = min(tile, npix)
+        timed = self.slice_s > 0.0
+        if not timed:  # Linux: no GPU watchdog, whole frames of chunk samples (the ray-tracing pipeline runs here too)
+            tile, k = npix, max(chunk, 1)
         queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
         last = time.perf_counter()
         done = 0
 
         def retire() -> tuple[int, float]:
             nonlocal last
-            sid, _, m = queued.pop(0)
+            sid, q0, m = queued.pop(0)
             self.dev.wait_for_submit(sid)
             now = time.perf_counter()
             # with submissions queued the GPU ran this one alone since the one before finished
-            dt, last = now - last, now
-            return m, max(dt, 1.0e-4)
+            dt, last = max(now - last, 1.0e-4), now
+            self.slice_max_s = max(self.slice_max_s, dt)
+            if len(self.slice_log) < 200_000:
+                self.slice_log.append((key, q0, m, dt))
+            return m, dt
 
         while done < spp:
             n = min(k, spp - done) if tile >= npix else 1
             p0 = 0
             while p0 < npix:
                 m = min(tile, npix - p0)
-                frame = self._frame(self.samples + done, n, seed)
-                frame["pix0"], frame["pix_n"] = p0, m
                 enc = self.dev.create_command_encoder()
                 if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
                     enc.global_barrier()
-                with enc.begin_compute_pass() as pe:
-                    so = pe.bind_pipeline(self.kernel.pipeline)
-                    self._bind(spy.ShaderCursor(so), frame)
-                    pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                record(enc, done, n, p0, m)
                 if not queued:
                     last = time.perf_counter()
                 queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
                 p0 += m
-                if self.abort is not None and self.abort():
+                if abort is not None and abort():
                     while queued:
                         retire()
                     raise RenderAborted("film render stopped part-way")
                 if len(queued) < self.slice_depth:
                     continue
                 mt, dt = retire()
-                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
+                if not timed:
+                    continue
+                f = min(max(self.slice_s / dt, 0.25), 1.5)  # adapt, gently, by the slice just finished
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
-                    k = min(max(chunk, 1), max(1, int(n * f)))
+                    # samples may double: a whole frame well under budget stays far from the limit
+                    k = min(max(chunk, 1), max(1, int(n * min(max(self.slice_s / dt, 0.25), 2.0))))
                 else:  # one sample: change the slice
-                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
+                    # the floor only while a floor-size slice fits the budget at this slice's rate: on the grown body
+                    # 128k pixels of skin took 2.6-3 s on a 4090 (device lost), with the floor holding them there
+                    lo = floor if dt / mt * floor <= self.slice_s else 64
                     tile, k = min(npix, max(lo, int(mt * f))), 1
             done += n
+            if after_pass is not None:
+                while queued:
+                    retire()
+                after_pass(done - n, n)
         while queued:
             retire()
-        self._slice = (tile, k)
+        if timed and npix == self.width * self.height:  # a pass over fewer (adaptive) pixels: keep the frame's
+            learnt[key] = (tile, k)
+        return tile, k
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:
         super().clear()
         self._guides = None  # a new camera or scene needs new denoiser guides
+        self.__dict__.pop("_learnt", None)  # and its pixels cost differently
         if getattr(self, "use_passes", 0) and hasattr(self, "bufs"):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
@@ -897,6 +1162,10 @@ class FilmRenderer(SlangRenderer):
         if getattr(self, "use_guides", 0) and hasattr(self, "bufs"):
             b = self.bufs["g_guide"]
             b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+        if hasattr(self, "bufs") and "g_half" in self.bufs:
+            b = self.bufs["g_half"]
+            b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+        self._adapted = False
 
     def reset(self) -> None:
         self.clear()
@@ -908,7 +1177,7 @@ class FilmRenderer(SlangRenderer):
         if not self.use_passes:
             return {k: np.zeros((h, w, 3), np.float32) for k in PASS_NAMES}
         raw = self.bufs["g_passes"].to_numpy().view(np.float32).reshape(len(PASS_NAMES), h, w, 4)[..., :3]
-        raw = raw.astype(np.float64) / max(self.samples, 1)
+        raw = raw.astype(np.float64) / self._den()
         return {k: self._space(raw[i], space, self.spectral) for i, k in enumerate(PASS_NAMES)}
 
     def light_group_images(self, space: str = "srgb") -> dict[str, np.ndarray]:
@@ -916,11 +1185,23 @@ class FilmRenderer(SlangRenderer):
             return {}
         h, w = self.height, self.width
         raw = self.bufs["g_lg"].to_numpy().view(np.float32)[: self.n_groups * h * w * 4]
-        raw = raw.reshape(self.n_groups, h, w, 4)[..., :3].astype(np.float64) / max(self.samples, 1)
+        raw = raw.reshape(self.n_groups, h, w, 4)[..., :3].astype(np.float64) / self._den()
         return {g: self._space(raw[i], space, self.spectral) for i, g in enumerate(self.light_groups)}
 
     def image(self, space: str = "srgb") -> np.ndarray:
+        if self._adapted:
+            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
+            return self._space(a.astype(np.float64) / self._den(), space, self.spectral)
+        if self.lean_image and space == "srgb" and not self.spectral:
+            # the same float32 values (the mean in float64, rounded once) without the float64 frame copies:
+            # image() at 512 px took 30-40 ms on Obelisk, a render() call's whole fixed cost (film_v4_fixed.py)
+            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
+            out = np.empty(a.shape, np.float32)
+            np.true_divide(a, np.float64(max(self.samples, 1)), out=out, dtype=np.float64, casting="unsafe")
+            return out
         return self._space(super().image().astype(np.float64), space, self.spectral)
+
+    lean_image = os.environ.get("ORRUNRENDER_LEAN_IMAGE", "1") != "0"
 
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -946,7 +1227,8 @@ class FilmRenderer(SlangRenderer):
         (``guides=True``), made as ``aov.denoise_features`` makes them (sky: its colour in albedo, 0 in normal)."""
         h, w = self.height, self.width
         g = self.bufs["g_guide"].to_numpy().view(np.float32).reshape(2, h * w, 4).astype(np.float64)
-        n = max(self.samples, 1)
+        n = self._den()
+        n = n.reshape(h * w, 1) if isinstance(n, np.ndarray) else n
         cov = g[0, :, 3:4] / n
         env = np.clip(np.asarray(self.scene.environment, np.float64)[:3], 0.0, 1.0)
         alb = np.clip(g[0, :, :3] / n + (1.0 - cov) * env, 0.0, 1.0)

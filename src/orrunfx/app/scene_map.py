@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -55,6 +56,7 @@ class MapSource:
     query: list = field(default_factory=lambda: [""])  # one shared Find text (the Find page and the map)
     slice: list = field(default_factory=lambda: [None])  # one shared height slice (lo, hi) or None
     place: Callable[[], None] = lambda: None  # puts the minimap where the shot has room (drawers move)
+    terrain: Callable[[], Any] = lambda: None  # the scene's terrain.preview.Preview, None until one is ready
 
 
 def _look(source: MapSource) -> tuple:
@@ -82,6 +84,7 @@ class MapCanvas(QWidget):
         self.hover: str | None = None
         self.peek = False
         self.framed = False  # fitted once to what it shows
+        self.layer = "plan"  # the terrain picture Plan shows: plan, height or flow
         self.last_stats: dict = {}
         self._press = None
         self._last = None
@@ -119,6 +122,14 @@ class MapCanvas(QWidget):
     def fit(self) -> None:
         b = SM.bounds(self.shown or self.items)
         shot = self.source.shot()
+        pv = self.source.terrain()
+        if pv is not None and (self.compact or b is None):  # the Terrain card frames the whole terrain
+            x0, y0, x1, y1 = pv.extent
+            self.cam.fit((x0, y0, pv.hrange[0]), (x1, y1, pv.hrange[1]), max(1, self.width()),
+                         max(1, self.height()), margin=0.94)
+            self.framed = True
+            self.update()
+            return
         if b is not None:
             lo, hi = b
         elif shot is not None:
@@ -145,7 +156,7 @@ class MapCanvas(QWidget):
                 title += f" · {len(self.matched):,} found"
         opt = D.MapDraw(selected=self.source.selected(), hover=self.hover, matched=self.matched,
                         shot=self.source.shot(), slice=self.slice, ground=self.source.ground(), title=title,
-                        compact=self.compact, grid=True)
+                        compact=self.compact, grid=True, terrain=self.source.terrain(), layer=self.layer)
         self.last_stats = D.draw_map(p, w, h, self.cam, self.shown, opt)
         if not self.items:
             p.setPen(QColor(D.TEXT_DIM))
@@ -576,3 +587,107 @@ class MiniMap(QWidget):
                 self.canvas.fit()  # it follows the shot camera
             self._lk = look
             self.canvas.apply_filters()
+
+
+MAP_CARD_MODES = (("plan", "PLAN", "From above"), ("side", "SIDE", "Elevation"),
+                  ("height", "HEIGHT", "Shaded by height"), ("flow", "FLOW", "Where water runs"))
+MAP_CARD_OFF = "Needs a terrain: add a Terrain node in the Graph ({what} reads its heightfield)"
+MAP_CARD_TERRAIN = ("height", "flow")  # the modes that need a terrain
+
+
+class MapCard(QWidget):
+    """The Terrain bench's map (bible v3 section 7): a lit glass inset card at the top right of the shot with PLAN /
+    SIDE / HEIGHT / FLOW. PLAN shows the terrain lit by its materials, SIDE its silhouette; HEIGHT and FLOW need a
+    terrain and stay off (saying why) until the scene has one. Click selects, double-click flies, the expand button opens the full Map."""
+
+    def __init__(self, source: MapSource, on_expand: Callable[[], None], parent=None):
+        super().__init__(parent)
+        from .stage.components import GlassFrame
+
+        self.setObjectName("mapCard")
+        self.source = source
+        self._sig = None
+        self.frame = GlassFrame("drawer", self)
+        lay = QVBoxLayout(self.frame)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(4)
+        bar = QHBoxLayout()
+        bar.setSpacing(2)
+        self.mode_buttons: dict[str, QToolButton] = {}
+        for key, text, tip in MAP_CARD_MODES:
+            b = QToolButton()
+            b.setObjectName("mapCardMode")
+            b.setText(text)
+            b.setCheckable(True)
+            b.setAutoRaise(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, k=key: self.set_mode(k))
+            bar.addWidget(b)
+            self.mode_buttons[key] = b
+        bar.addStretch(1)
+        self.expand_btn = QToolButton()
+        self.expand_btn.setObjectName("mapCardExpand")
+        self.expand_btn.setText("⤢")
+        self.expand_btn.setToolTip("Open the full Map  (Ctrl+M)")
+        self.expand_btn.setAutoRaise(True)
+        self.expand_btn.clicked.connect(on_expand)
+        bar.addWidget(self.expand_btn)
+        lay.addLayout(bar)
+        self.canvas = MapCanvas(source, "plan", compact=True)
+        self.canvas.picked.connect(lambda n: (self.source.select(n), self.canvas.update()))
+        self.canvas.flyRequested.connect(self.source.fly_to)
+        lay.addWidget(self.canvas, 1)
+        self.mode = "plan"
+        self.mode_buttons["plan"].setChecked(True)
+        self._terrain_key = None
+        self._sync_terrain_modes()
+        self.timer = QTimer(self)
+        self.timer.setInterval(POLL_MS)
+        self.timer.timeout.connect(self.refresh)
+
+    def set_mode(self, mode: str) -> None:
+        if not self.mode_buttons[mode].isEnabled():
+            return
+        self.mode = mode
+        for k, b in self.mode_buttons.items():
+            b.setChecked(k == mode)
+        self.canvas.layer = mode if mode in MAP_CARD_TERRAIN else "plan"
+        self.canvas.set_view("side" if mode == "side" else "plan")
+
+    def _sync_terrain_modes(self) -> None:
+        """HEIGHT and FLOW on only while there is a terrain; falls back to PLAN when it goes."""
+        has = self.source.terrain() is not None
+        for key, text, tip in MAP_CARD_MODES:
+            if key in MAP_CARD_TERRAIN:
+                b = self.mode_buttons[key]
+                b.setEnabled(has)
+                b.setToolTip(tip if has else MAP_CARD_OFF.format(what=text))
+        if not has and self.mode in MAP_CARD_TERRAIN:
+            self.set_mode("plan")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.frame.setGeometry(self.rect())
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.refresh(force=True)
+        self.timer.start()
+
+    def hideEvent(self, e):
+        self.timer.stop()
+        super().hideEvent(e)
+
+    def refresh(self, force: bool = False) -> None:
+        if not self.isVisible() and not force:
+            return
+        sig = self.source.signature()
+        pv = self.source.terrain()
+        key = None if pv is None else pv.key
+        if force or sig != self._sig or key != self._terrain_key:
+            self._sig, self._terrain_key = sig, key
+            self._sync_terrain_modes()
+            self.canvas.set_items(self.source.proxies())
+            self.canvas.fit()
+        self.canvas.apply_filters()

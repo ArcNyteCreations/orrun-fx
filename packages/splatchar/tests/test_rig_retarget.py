@@ -88,6 +88,52 @@ Frame Time: 0.0333333
         read_bvh(text.replace("Frames: 2", "Frames: 3"))
 
 
+def test_bvh_turns_are_right_handed_about_every_axis():
+    """Known motion, by hand: +90 degrees takes y to z about X, z to x about Y and x to y about Z (the standard BVH
+    reading; Blender's importer places these joints the same)."""
+    text = """HIERARCHY
+ROOT a
+{{
+  OFFSET 0 0 0
+  CHANNELS 3 Zrotation Xrotation Yrotation
+  JOINT b
+  {{
+    OFFSET 1 2 3
+    CHANNELS 3 Zrotation Xrotation Yrotation
+    End Site
+    {{
+      OFFSET 1 2 3
+    }}
+  }}
+}}
+MOTION
+Frames: 1
+Frame Time: 0.04
+{} {}
+"""
+    want = {"0 90 0": [1, -3, 2], "0 0 90": [3, 2, -1], "90 0 0": [-2, 1, 3]}
+    for turn, tip in want.items():
+        _, t = read_bvh(text.format(turn, "0 0 0")).world()
+        assert np.allclose(t[0, 1], tip) and np.allclose(t[0, 2], 2 * np.array(tip)), turn
+    # Zrotation Xrotation Yrotation is R = Rz Rx Ry: Y turns first, then X, then Z
+    _, t = read_bvh(text.format("90 90 90", "0 0 0")).world()
+    assert np.allclose(t[0, 1], [-1, 3, 2])  # (1,2,3) -> (3,2,-1) -> (3,1,2) -> (-1,3,2)
+
+
+def test_bvh_of_a_turning_walk_puts_every_joint_where_the_walk_had_it(source):
+    """The walk's own joint positions are the truth. A turning walk swings the thighs about Y; a straight
+    walk leaves every Y channel at zero."""
+    lim, _ = source
+    w = walk(lim, frames=30, turn=30.0)
+    clip = clip_of(lim, w.q, w.root, w.yaw, w.motion.fps)
+    y = [cols.start + k for cols, ch in zip(clip._columns(), clip.channels, strict=True)
+         for k, c in enumerate(ch) if c == "Yrotation"]  # fmt: skip
+    assert np.abs(clip.frames[:, y]).max() > 10.0  # the motion does use the Y channels
+    m = read_bvh(write_bvh(clip)).motion(unit=1.0, up="z")
+    order = [m.names.index(n) for n in w.motion.names]
+    assert np.abs(m.positions[:, order] - w.motion.positions).max() < 1e-4
+
+
 def _gate(lim_t, r, src_motion, src_lim):
     W = r.world(lim_t)
     slide = {lb.key: foot_slide(W, lb.effector, r.contact[lb.key]) for lb in _legs(lim_t) if lb.key in r.contact}

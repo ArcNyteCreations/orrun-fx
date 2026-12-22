@@ -81,12 +81,13 @@ def test_subgrid_viscosity_vanishes_in_a_uniform_flow():
     try:
         g = s.grid
         g.set_tiles(np.ones(g.tiles_shape, bool))
+        full = tuple(8 * t for t in g.tiles_shape)  # the tiles reach past the nominal size: no box cuts them
         for name, val in (("u", 1.5), ("v", -0.5), ("w", 2.0)):
-            g.set_dense(name, np.full(g.shape, val, np.float32))
+            g.set_dense(name, np.full(full, val, np.float32))
         pl = s.r.plan()
         s._subgrid(pl, 1 / 48)
         pl.run()
-        # (cells next to the domain's sides see the outside's still air in the test filter)
+        # (cells next to the tiles' edge see the still air outside them in the test filter)
         assert np.abs(g.dense("nu_t")[1:-1, 1:-1, 1:-1]).max() < 1e-6
     finally:
         s.close()

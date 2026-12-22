@@ -212,6 +212,7 @@ class FinalRender(QObject):
         self.notes = sorted(notes)
         self.spp = settings.spp
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
+                                     env=O.worker_env(),
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      encoding="utf-8", errors="replace")  # native code writes here too
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
@@ -269,9 +270,13 @@ def _three(v) -> tuple[float, float, float]:
 class RenderSettingsDialog(QDialog):
     """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
 
-    def __init__(self, window):
+    def __init__(self, window, embedded: bool = False):
         super().__init__(window)
         self.win = window
+        self.embedded = embedded  # the Render tab of the right stack: Apply keeps it open, Revert reloads the scene's
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+            self.setObjectName("renderPanel")
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
         form = QFormLayout(self)
@@ -286,6 +291,31 @@ class RenderSettingsDialog(QDialog):
         form.addRow("Samples a pixel", self.spp_box)
         self.bounce_box = self._spin(rs.max_bounces, 0, 64)
         form.addRow("Bounces", self.bounce_box)
+        # Sampling (Cycles' Sampling panel): adaptive sampling and a time limit
+        self.noise_box = self._dspin(rs.noise_threshold, 0.0, 1.0, 0.005, 4, "Off",
+                                     "Adaptive sampling: a pixel stops once its noise is under this (Cycles' Noise "
+                                     "Threshold; 0.01 is Cycles' default). Off: every pixel gets every sample")
+        form.addRow("Noise threshold", self.noise_box)
+        self.min_box = self._spin(rs.min_samples, 0, 65536)
+        self.min_box.setSpecialValueText("Automatic")
+        self.min_box.setToolTip("Samples every pixel gets before adaptive sampling may stop it")
+        form.addRow("Min samples", self.min_box)
+        self.time_box = self._dspin(rs.time_limit, 0.0, 7 * 24 * 3600.0, 1.0, 1, "None",
+                                    "Stop each frame after this many seconds, however many samples it has")
+        self.time_box.setSuffix(" s")
+        form.addRow("Time limit", self.time_box)
+        # Light Paths > Clamping
+        self.clamp_d_box = self._dspin(rs.clamp_direct, 0.0, 1.0e6, 1.0, 2, "Off",
+                                       "The most light one sample takes at its first hit (fewer fireflies, a little "
+                                       "darker). Off: no cap")
+        self.clamp_i_box = self._dspin(rs.clamp_indirect, 0.0, 1.0e6, 1.0, 2, "Off",
+                                       "The most light one sample takes after its first bounce (Cycles' default 10)")
+        clamp = QHBoxLayout()
+        clamp.addWidget(QLabel("Direct"))
+        clamp.addWidget(self.clamp_d_box, 1)
+        clamp.addWidget(QLabel("Indirect"))
+        clamp.addWidget(self.clamp_i_box, 1)
+        form.addRow("Clamping", clamp)
         self.denoise_box = QCheckBox("Denoise (Open Image Denoise; the EXR keeps the raw image too)")
         self.denoise_box.setChecked(rs.denoise)
         form.addRow("", self.denoise_box)
@@ -337,10 +367,74 @@ class RenderSettingsDialog(QDialog):
         cam_row.addWidget(free)
         form.addRow("Camera", cam_row)
         self._show_camera()
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.apply)
-        buttons.rejected.connect(self.reject)
+        if embedded:
+            from PySide6.QtWidgets import QAbstractSpinBox
+
+            for b in self.findChildren(QAbstractSpinBox):  # scrub fields like the Lens's: the arrows ate the number
+                b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            for box, short in ((self.denoise_box, "Denoise"), (self.spectral_box, "Spectral"),
+                               (self.blur_box, "Motion blur")):
+                box.setToolTip(box.text())  # a side card is narrow: the word, with the explanation on hover
+                box.setText(short)
+            lock.setText("This view")
+            free.setText("Follow")
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Reset)
+            self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
+            self.apply_btn.setObjectName("renderApply")
+            self.apply_btn.setToolTip("Use these settings for the next render (one undo step)")
+            self.apply_btn.clicked.connect(self.apply)
+            self.revert_btn = buttons.button(QDialogButtonBox.StandardButton.Reset)
+            self.revert_btn.setText("Revert")
+            self.revert_btn.setObjectName("renderRevert")
+            self.revert_btn.setToolTip("Show the scene's settings again, dropping edits not applied")
+            self.revert_btn.clicked.connect(self.reload)
+        else:
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(self.apply)
+            buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+
+    def reload(self) -> None:
+        """Show the scene's render settings (after an undo, a loaded scene or Revert)."""
+        rs = self.win.engine.scene.render
+        for box, v in ((self.width_box, rs.width), (self.height_box, rs.height), (self.spp_box, rs.spp),
+                       (self.bounce_box, rs.max_bounces), (self.min_box, rs.min_samples)):
+            box.setValue(int(v))
+        for box, v in ((self.noise_box, rs.noise_threshold), (self.time_box, rs.time_limit),
+                       (self.clamp_d_box, rs.clamp_direct), (self.clamp_i_box, rs.clamp_indirect),
+                       (self.shutter_box, rs.shutter)):
+            box.setValue(float(v))
+        self.denoise_box.setChecked(bool(rs.denoise))
+        self.spectral_box.setChecked(bool(rs.spectral))
+        self.blur_box.setChecked(bool(rs.motion_blur))
+        self.view_combo.setCurrentText(rs.view)
+        self.display_combo.setCurrentText(rs.display)
+        self.output_edit.setText(rs.output)
+        self.camera = rs.camera
+        self._show_camera()
+
+    def keyPressEvent(self, e) -> None:
+        if self.embedded and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            e.ignore()  # a panel, not a dialog: Esc must not hide it, Enter must not apply behind the user's back
+            return
+        super().keyPressEvent(e)
+
+    def showEvent(self, e) -> None:
+        if self.embedded and not getattr(self, "_shown_once", False):  # later: undo, load and Apply reload it
+            self._shown_once = True
+            self.reload()
+        super().showEvent(e)
+
+    @staticmethod
+    def _dspin(v: float, lo: float, hi: float, step: float, decimals: int, off: str, tip: str) -> QDoubleSpinBox:
+        b = QDoubleSpinBox()
+        b.setRange(lo, hi)
+        b.setDecimals(decimals)
+        b.setSingleStep(step)
+        b.setValue(float(v))
+        b.setSpecialValueText(off)  # shown at the minimum (0)
+        b.setToolTip(tip)
+        return b
 
     @staticmethod
     def _spin(v: int, lo: int, hi: int) -> QSpinBox:
@@ -368,7 +462,10 @@ class RenderSettingsDialog(QDialog):
                 "spectral": self.spectral_box.isChecked(), "output": self.output_edit.text().strip(),
                 "camera": self.camera, "motion_blur": self.blur_box.isChecked(),
                 "shutter": round(self.shutter_box.value(), 3), "view": self.view_combo.currentText(),
-                "display": self.display_combo.currentText()}
+                "display": self.display_combo.currentText(),
+                "noise_threshold": round(self.noise_box.value(), 4), "min_samples": self.min_box.value(),
+                "time_limit": round(self.time_box.value(), 1), "clamp_direct": round(self.clamp_d_box.value(), 2),
+                "clamp_indirect": round(self.clamp_i_box.value(), 2)}
 
     def apply(self) -> None:
         from ..core.commands import CommandError
@@ -377,6 +474,9 @@ class RenderSettingsDialog(QDialog):
             self.win.engine.set_render_settings(**self.values())
         except CommandError as e:
             self.win.notice(str(e), 6000)
+            return
+        if self.embedded:
+            self.win.notice("Render settings applied", 2500)
             return
         self.accept()
 

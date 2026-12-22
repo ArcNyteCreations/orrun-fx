@@ -23,8 +23,9 @@ DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: buil
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
 # option only: every group together is the full API, and the full API is the default.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "set_tank",
+    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
+              "set_object_props", "get_object_props",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
     "nodes": ("describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
               "clear_node_cache", "create_node", "delete_node", "get_node",
@@ -39,7 +40,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
     "geometry": ("describe_geometry", "get_geometry"),
-    "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
+    "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
     "cloth": ("plan_outfit", "dress", "import_character", "attach", "drag", "detach", "list_materials"),
     "pattern": ("describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
@@ -66,12 +67,20 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
              "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
              "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
-             "field_skin_adjust"),
-    "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body"),
+             "field_skin_adjust", "field_health"),
+    "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
+               "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract"),
+    "curves": ("curve_new", "curve_edit", "curve_points"),
+    "welding": ("weld_heat_tint",),
+    "retopo": ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report"),
     "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
             "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
             "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind", "rig_bind_auto", "rig_ik", "rig_ik_fk",
             "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
+    # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
+    # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
+    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
+             "skel_export"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
@@ -79,7 +88,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
+    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
     "render": ("get_render_settings", "set_render_settings", "render_final"),
+    "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
+                 "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
     "markers": ("add_marker", "remove_marker", "list_markers"),
     "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",

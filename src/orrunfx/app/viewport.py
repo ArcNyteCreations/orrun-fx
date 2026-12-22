@@ -147,6 +147,24 @@ class ViewportControls:
         camera: Any
         update: Any
 
+    def render_look(self):
+        """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
+        lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
+        (Rendered keys its scene on it)."""
+        own = getattr(self, "_look", None)
+        if own is not None:
+            return own
+        scene = getattr(self, "scene", None)
+        d = getattr(scene, "lighting", None) if scene is not None else None
+        cached = getattr(self, "_scene_look", None)
+        if cached is None or cached[0] != d:
+            import copy
+
+            from ..core.lighting_commands import scene_look
+
+            cached = self._scene_look = (copy.deepcopy(d), scene_look(scene))
+        return cached[1]
+
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
@@ -223,7 +241,7 @@ class ViewportControls:
         self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
-        # the displayed field node as its brick store (gl_field.LiveField): traced on the GPU in every view mode,
+        # the displayed field node as its brick store (field_store.LiveField): traced on the GPU in every view mode,
         # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
         self.overlay_templates: list = []
@@ -471,6 +489,17 @@ class ViewportControls:
                 self._framed()
         self.update()
 
+    def _fit_room(self) -> None:
+        """A pinned bench frame leaves the shot less than the window: back the camera off so what was just framed
+        fits the shot's shorter side (``frame_room()`` -> (w, h) px the shot keeps; set by the Stage)."""
+        room = getattr(self, "frame_room", None)
+        if room is None:
+            return
+        w, h = room()
+        side = min(int(w), int(h))
+        if 0 < side < self.height():
+            self.camera.distance *= self.height() / side
+
     def ground_height(self) -> float:
         tank = self.scene.tank if self.scene is not None else None
         return min(0.0, float(tank.lo[2])) - 1e-4 if tank is not None else 0.0
@@ -522,7 +551,7 @@ class ViewportControls:
         self.camera.set_view(name)
         self.frame_all()
 
-    def set_view_lift(self, px: float, animate: bool = False) -> None:
+    def set_view_lift(self, px: float | tuple[float, float], animate: bool = False) -> None:
         """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
 
         The Stage calls this when the timeline drawer opens or closes (bible: the view shifts up so the subject
@@ -532,9 +561,13 @@ class ViewportControls:
         cam = self.camera
         h = max(1, self.height())
         s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
-        _, _, u = cam.basis()
-        want = -u * (float(px) * cam.distance / s) if px else np.zeros(3)
-        self._lift_px = float(px)
+        _, r, u = cam.basis()
+        # a pinned bench frame (Stage with benches) moves the subject sideways and up into what the shot keeps:
+        # px may be (dx, dy), screen px to move the subject by (y down); a plain number lifts it by that many px
+        dx, dy = (float(px[0]), float(px[1])) if isinstance(px, tuple | list) else (0.0, -float(px or 0.0))
+        k = cam.distance / s
+        want = (u * (dy * k) - r * (dx * k)) if (dx or dy) else np.zeros(3)
+        self._lift_px = (dx, dy) if dx else -dy
         anim = getattr(self, "_lift_anim", None)
         if anim is not None:  # a slide still running stops where it is: the new one starts from there
             anim.stop()
@@ -567,6 +600,7 @@ class ViewportControls:
     def _framed(self) -> None:
         """The camera was just framed afresh: framing centres the whole window, so lift again for an open drawer
         (by what the drawer covers now: the window may have been resized since it opened)."""
+        self._fit_room()
         anim = getattr(self, "_lift_anim", None)
         if anim is not None:
             anim.stop()
@@ -904,7 +938,7 @@ class ViewportControls:
             self.update()
             return
         if self.tool == "field":  # a field modeling tool: start on the traced field's surface
-            from .gl_field import pick as pick_field
+            from .field_store import pick as pick_field
 
             live = self.overlay_field
             if live is None:
@@ -927,6 +961,7 @@ class ViewportControls:
                 self.on_add(at)
             return
         name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        self._keep_anchor(name, o, d)
         if self.tool == "select" and self.on_pick_node is not None:
             from .picking import object_boxes, pick_shape, ray_obb
 
@@ -935,7 +970,7 @@ class ViewportControls:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.hidden) if n == name), None)
             if self.overlay_field is not None:  # the field's bricks, as drawn
-                from .gl_field import pick as pick_field
+                from .field_store import pick as pick_field
 
                 node = pick_field(self.overlay_field, o, d, near)[0]
             else:
@@ -1158,7 +1193,7 @@ class ViewportControls:
         for live in [*self.overlay_template_fields, self.overlay_field]:  # fields: their bricks, as drawn
             if live is None:
                 continue
-            from .gl_field import ray_hit
+            from .field_store import ray_hit
 
             dn = np.asarray(d, float) / np.linalg.norm(d)
             t = ray_hit(live, o, dn)
@@ -1287,6 +1322,42 @@ class ViewportControls:
             return None
         x0, w, _ = self.views()[0]
         return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
+
+    def _keep_anchor(self, name, o, d) -> None:
+        """Remember where the click met the object (bible v3: the edit box's x-ray leader starts there), as an
+        offset from the middle of its box so it rides along when the object moves."""
+        self._anchor = None
+        if name is None:
+            return
+        pts = self.object_corners(name)
+        if pts is None:
+            return
+        from .picking import object_boxes, ray_obb
+
+        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+                  if n == name), None)
+        if t is None or not np.isfinite(t):
+            return
+        hit = np.asarray(o, float) + float(t) * np.asarray(d, float)
+        self._anchor = (name, hit - pts.mean(0))
+
+    def object_anchor(self, name: str):
+        """The anchor ring's spot on screen (QPointF): the clicked surface point, else the middle of the object's
+        box (its pivot stand-in); None when it is not in view."""
+        from PySide6.QtCore import QPointF
+
+        pts = self.object_corners(name)
+        if pts is None:
+            return None
+        at = pts.mean(0)
+        held = getattr(self, "_anchor", None)
+        if held is not None and held[0] == name:
+            at = at + held[1]
+        x0, w, _ = self.views()[0]
+        xy, z = self.camera.project(np.asarray([at], float), max(1, w), max(1, cast(QWidget, self).height()))
+        if len(z) == 0 or z[0] <= 0.01 or not np.isfinite(xy).all():
+            return None
+        return QPointF(x0 + float(xy[0][0]), float(xy[0][1]))
 
     def frame_object(self, name: str) -> bool:
         """Frame one object (the edit box's Frame); False when it has no shape in this frame."""

@@ -60,15 +60,16 @@ def test_text_on_the_bed_reads_over_a_white_shot(stage_tokens):
 
 
 def test_no_grain_on_the_glass(stage_tokens):
-    """Bible "No decoration": no noise on the bed. The frosted body is a top-to-bottom gradient and the sheen a
-    soft diagonal one, so along a row the colour only ever drifts smoothly, in one direction (the old frost had
-    a noise tile, which jumps up and down from pixel to pixel)."""
+    """Bible "No decoration": no noise on the bed. The obsidian body (owner 2026-12-20) adds broad flow bands, a
+    top gloss and one streak, so along a row the colour drifts smoothly and turns only a few times (the old frost
+    had a noise tile, which jumps up and down from pixel to pixel)."""
     img = _glass(shot=QColor("#203040"))
     for y in range(30, 110, 7):
         row = [QColor(img.pixel(x, y)).lightness() for x in range(40, 200)]
-        steps = [b - a for a, b in zip(row, row[1:])]
+        steps = [b - a for a, b in zip(row, row[1:]) if b != a]
         assert all(abs(d) <= 1 for d in steps), y
-        assert not (any(d > 0 for d in steps) and any(d < 0 for d in steps)), y  # no up-and-down: no grain
+        turns = sum(1 for a, b in zip(steps, steps[1:]) if (a > 0) != (b > 0))
+        assert turns <= 16, (y, turns)  # broad bands and rounding, not grain (a noise tile turns ~80 times)
 
 
 def test_rim_is_glass_not_steel_and_lit_from_the_top_left(stage_tokens):

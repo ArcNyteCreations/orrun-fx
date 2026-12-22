@@ -19,8 +19,9 @@ from . import features as F
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
                  "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
                  "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
-                 "field_skin_adjust")  # fmt: skip
-EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export")
+                 "field_skin_adjust", "field_health")  # fmt: skip
+EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export",
+              "field_health")
 EXPORT_FORMATS = ("gltf", "usd", "mtlx")
 HOW = ("loop", "ring", "grow", "shrink", "similar", "linked", "all")
 REPAIRS = ("rebind", "disable", "enable", "move", "remove", "rollback", "clear_rollback")
@@ -128,6 +129,21 @@ class FieldEditCommands:
         r = self._edit_field(node, frame).recipe()
         feats = [f for f in F.all_features(r, kind or None) if F.visible(r, f)]
         return {"features": [f.describe() for f in feats], "count": len(feats)}
+
+    def field_health(self, node: str, cell: float = 0.0, frame: float = 0.0) -> dict:
+        """Field health of ``node``: volume, surface area and how true its distance is (|grad| near the surface:
+        max, mean, share within 5 % of 1, and the Lipschitz excess, which must stay at most 0.05 so tracing never
+        steps through the surface). ``cell`` is the sampling grid (0: the part's size / 96). Fix a poor one with
+        Field Filter: redistance."""
+        from .filters import measure
+
+        f = self._edit_field(node, frame)
+        if cell < 0:
+            raise _err("cell must not be negative")
+        lo, hi = f.bounds()
+        if cell and float(np.max(np.asarray(hi) - lo)) / cell > 400:
+            raise _err("cell too small for this part (over 400 cells on a side)")
+        return measure(f, cell or None)
 
     def field_measure(self, node: str, names: list, frame: float = 0.0) -> dict:
         """Live readouts for a selection: a face's wall thickness, an edge's length and, at an inside corner, the
@@ -242,12 +258,13 @@ class FieldEditCommands:
         return out
 
     def field_export(self, node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None,
-                     frame: float = 0.0) -> dict:
+                     frame: float = 0.0, seams: list | None = None) -> dict:
         """Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
         surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
         height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
         whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
-        plain maps. ``size``: texture side in texels. Changes nothing in the scene."""
+        plain maps. ``size``: texture side in texels. ``seams``: your UV seams, lines on the surface [[[x, y, z],
+        ...], ...] (as marked with uv_seam_add). Changes nothing in the scene."""
         import os
 
         from ..core import import_nodes as IN
@@ -280,6 +297,10 @@ class FieldEditCommands:
         shape = field_store(f, res, node)
         try:
             qm = QM.remesh(shape, f, faces=faces)
+            if seams:
+                from ..unified import uv as UV
+
+                QM.unwrap(qm, extra_seams=UV.seam_edges(qm, seams, 0.75 * qm.edge))
         except ValueError as e:
             raise _err(f"{node}: {e}") from None
         placed = IN.textured_parts(f)  # imports, moved or joined: each read in its own space
@@ -332,13 +353,16 @@ class FieldEditCommands:
         return out
 
     def field_import_scan(self, path: str, name: str = "", scale: float = 1.0, cell: float = 0.2, face: bool = True,
-                          flip_v: str = "auto") -> dict:
+                          flip_v: str = "auto", parts: str = "first", normal_map: bool = True,
+                          recipe: bool = False) -> dict:
         """Bring a scan in as a Scan Skin Import node and show it: an .obj (with its .mtl and colour map) or a
         .gltf/.glb. Its colour map is fitted to the layered skin model now (minutes for an 8k head, then cached):
         melanin, blood, epidermis thickness, hair cover and roughness become maps on the field, so the skin can be
         tanned, flushed or aged with ``field_skin_adjust`` and still renders as skin. ``scale`` turns the file's units
         into metres; ``cell`` is the brick cell in mm (0.2 keeps pores); ``face``: a head (T-zone gloss); ``flip_v``:
-        "auto" (decided from the UV seams), "off" or "on". One undo step."""
+        "auto" (decided from the UV seams), "off" or "on"; ``parts``: "first", "all" or comma-separated name pieces
+        (a character's "skin" parts, without eyes and teeth); ``normal_map`` False ignores the file's normal map;
+        ``recipe`` True adds our own pores and skin furrows by region. One undo step."""
         import os
 
         from ..core import scan_skin_nodes as SN
@@ -350,12 +374,18 @@ class FieldEditCommands:
             raise _err(f"path must be an existing .obj, .gltf or .glb file, got {path}")
         if flip_v not in ("auto", "off", "on"):
             raise _err("flip_v must be 'auto', 'off' or 'on'")
+        if not isinstance(parts, str) or len(parts) > 256:
+            raise _err("parts must be 'first', 'all' or name pieces separated by commas")
+        for k, v in (("normal_map", normal_map), ("recipe", recipe)):
+            if not isinstance(v, bool):
+                raise _err(f"{k} must be true or false")
         for k, v, lo, hi in (("scale", scale, 1e-4, 1e4), ("cell", cell, 0.05, 2.0)):
             if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
                 raise _err(f"{k} must be a number from {lo:g} to {hi:g}")
         base = os.path.basename(path)
         try:
-            st, _key = SN.import_scan_store(path, float(scale), float(cell), bool(face), flip_v)
+            st, _key = SN.import_scan_store(path, float(scale), float(cell), bool(face), flip_v, parts=parts,
+                                            normal_map=normal_map, recipe=recipe)
         except (OSError, ValueError, KeyError, IndexError) as e:
             raise _err(f"{base}: {e}") from None
         nid = name or os.path.splitext(base)[0].replace(" ", "_").replace(".", "_") or "scan"
@@ -367,7 +397,8 @@ class FieldEditCommands:
         def change(gr):
             nn = gr.add_node("scan_skin_import", gr.unique_id(nid, numbered=False),
                              {"path": path, "scale": float(scale), "cell": float(cell), "face": int(bool(face)),
-                              "flip_v": ("auto", "off", "on").index(flip_v)})
+                              "flip_v": ("auto", "off", "on").index(flip_v), "parts": parts,
+                              "normal_map": int(normal_map), "recipe": int(recipe)})
             gr.data["display"] = nn
             out.update(node=nn)
 

@@ -13,7 +13,7 @@ device (``VkSurfaceWidget``) and shown on a native swapchain, or read back where
 - 2D overlays (Compare's labels, Shader Check's names, the field tool's live dimensions) painted into one layer
   and composited in the same frame: Qt can't draw over the native window.
 
-Nothing here talks to OpenGL; ``gl_field`` provides only the CPU side (baking and packing brick stores).
+Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking and packing brick stores).
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
-        self.field_pass = True  # the field view traces bricks on this GPU (gl_field's packing on the CPU)
+        self.field_pass = True  # the field view traces bricks on this GPU (field_store's packing on the CPU)
         self._drag = None
         self._raster: Raster | None = None
         self._targets: tuple | None = None
@@ -352,8 +352,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 return tuple(dim * x for x in c)
         return rgb
 
+    def _model_heat(self, key: str, verts) -> tuple[np.ndarray, tuple[float, float]] | None:
+        """Heatmap's temperature per vertex of a model (world-space ``verts``) and the scale, or None."""
+        if self.shading != "heatmap" or self.heat_quantity != "temperature" or self.snapshot is None:
+            return None
+        got = getattr(self.snapshot, "thermal", {}).get(key)
+        vals, rng = self.heat()
+        if got is None or rng is None or "model:" + key not in vals:
+            return None
+        from ... import thermal as T
+
+        return T.vertex_values(np.asarray(verts), got[0], vals["model:" + key]).astype(np.float32), rng
+
     def _mesh(self, pos, nrm, idx=None, *, base, state=None, veil=None, keep=None, rough=None, metallic=None,
-              linear=False, **kw):
+              linear=False, thermal=None, **kw):
+        if thermal is not None and self._film is None:  # (key, world vertices): Heatmap > Temperature per vertex
+            h = self._model_heat(*thermal)
+            if h is not None:
+                kw["inside"], kw["heat"] = h[0], h[1]
         if self._film is not None:  # Lit: the film's program (shadow depth or PBR) with this surface's material
             prog, st, r0, m0 = self._film
             kw.pop("inside", None)
@@ -435,7 +451,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             return
         v, n = self._cube
         for name, m in self._boxes():
-            self._mesh(v, n, base=self._colour(base, "rigid", name), model=m, keep=("cube", (v, n)))
+            self._mesh(v, n, base=self._colour(base, "rigid", name), model=m, keep=("cube", (v, n)),
+                       thermal=("rigid:" + name, np.asarray(v) @ m[:3, :3].T + m[:3, 3]) if self.shading == "heatmap" else None)
 
     def _piece_meshes(self, b):
         """A breakable's pieces as one vertex list (each piece's outside then inside faces), once per fracture."""
@@ -538,7 +555,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     base = tuple(0.5 * b for b in base)
                 elif name == self.selected:
                     base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), **self._film_material("clay"),
+                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
+                           **self._film_material("clay"),
                            base=self._colour(base, "character", name, selected=name == self.selected,
                                              dim=0.5 if name in ghosts else 1.0))
         if "surfels" in what and surfels:
@@ -581,7 +599,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                self._mesh(pts, nrm, tris, base=rgb, state=st, **self._film_material(fabric, "cotton"))
+                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
+                           **self._film_material(fabric, "cotton"))
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue
@@ -629,8 +648,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return True
 
     def _trace(self, live, display, kind: str, look=None) -> None:
-        """Trace one brick store (gl_field.LiveField) in the current view mode, or through the film program."""
-        from ..gl_field import grid_step
+        """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""
+        from ..field_store import grid_step
 
         R, pixel, mode = self.raster, self._field_pixel(), self.shading
         step = grid_step(live)
@@ -658,7 +677,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
         from ...solvers.liquid import SPRAY
-        from ..gl_field import LiveField, NoSurface, TooBig, pack
+        from ..field_store import LiveField, NoSurface, TooBig, pack
 
         snap = self.snapshot
         surf = dict(getattr(snap, "mpm_surfaces", None) or {}) if snap is not None else {}
@@ -735,7 +754,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return out
 
     def _draw_template_fields(self) -> None:
-        from ..gl_field import grid_step
+        from ..field_store import grid_step
 
         lives = [t for t in getattr(self, "overlay_template_fields", ()) if t is not None]
         for live in lives:
@@ -879,25 +898,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._lines(outer, (r, g, b, 0.6))
 
     # -- Rendered ----------------------------------------------------------------------------------------------
-    def render_look(self):
-        """The Look Lit and Rendered light the scene with (the studio look, as the GL view's film)."""
-        if self._film_pass is not None:
-            return self._film_pass.look
-        if self._look is None:
-            from ...look import studio_look
-
-            self._look = studio_look()
-        return self._look
-
     def set_look(self, look) -> None:
-        """Light Lit and Rendered with ``look`` (a Look; None = the studio)."""
-        if look is None:
-            from ...look import studio_look
-
-            look = studio_look()
+        """Light Lit and Rendered with ``look`` (a Look; None = follow the scene's lighting again)."""
         self._look = look
         if self._film_pass is not None:
-            self._film_pass.look = look
+            self._film_pass.look = self.render_look()
         self.update()
 
     def cancel_rendered(self) -> bool:
@@ -1013,8 +1018,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
         if self._film_pass is None:
             self._film_pass = FilmPass(self.raster)
-            if self._look is not None:
-                self._film_pass.look = self._look
+        self._film_pass.look = self.render_look()
         self._film_pass.render(enc, self, x0, w, h, what)
         R = self.raster
         eye, view, proj, _, _ = self._camera(w, h)
@@ -1062,6 +1066,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if off is not None:
             pos = pos + off
         spd = snap.speeds if snap.speeds is not None else np.zeros(len(pos))
+        if self.shading == "heatmap" and self.heat_quantity == "temperature" and "particles" in self.heat()[0]:
+            spd = np.asarray(self.heat()[0]["particles"], np.float32)  # degrees C, not m/s
         spacing = self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04
         deep = (0.18, 0.56, 0.95)
         foam = (0.85, 0.95, 1.0) if self.shading == "debug" else deep

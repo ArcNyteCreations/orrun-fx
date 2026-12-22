@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The viewport's view modes beyond Solid, Lit and Debug (Gamma bible phase 7): Wire, X-ray, Heatmap and Color.
 
-Both viewports (gl_viewport.GLViewport and viewport.Viewport) ask this module what to draw, so the two agree:
+Both viewports (vk.viewport.VulkanViewport and viewport.Viewport) ask this module what to draw, so the two agree:
 
 - **Wire:** edges only over the empty studio: mesh edges as lines, particles as points, colliders as outlines.
 - **X-ray:** surfaces at ``XRAY_ALPHA`` so inner parts show through, hidden edges drawn faint.
@@ -39,6 +39,7 @@ HEAT_QUANTITIES = {
     "speed": ("Speed", "m/s", "Fluid particles by how fast they move"),
     "heat": ("Heat", "", "Smoke and fire by temperature (0 cold, 1 flame)"),
     "smoke": ("Smoke", "", "Smoke by its density"),
+    "temperature": ("Temperature", "\u00b0C", "Heat or cold the sims leave on models, hot liquid and gas, in degrees C"),
 }
 COLOR_BY = {"object": ("By Object", "Each object its own shade of its solver's colour"),
             "solver": ("By Solver", "One colour per solver, as Find's icons show it")}
@@ -203,6 +204,9 @@ def heat_values(snap, quantity: str) -> dict:
         return out
     if quantity == "speed" and getattr(snap, "speeds", None) is not None and getattr(snap, "points", None) is not None:
         out["particles"] = np.asarray(snap.speeds, float)
+    if quantity == "temperature":
+        _temperature_values(snap, out)
+        return out
     gp = getattr(snap, "gas_points", None)
     if gp is not None and len(gp):
         if quantity == "heat" and snap.gas_heat is not None:
@@ -210,6 +214,17 @@ def heat_values(snap, quantity: str) -> dict:
         elif quantity == "smoke" and snap.gas_density is not None:
             out["gas"] = np.asarray(snap.gas_density, float)
     return out
+
+
+def _temperature_values(snap, out: dict) -> None:
+    """Degrees C of fluid particles ("particles"), gas voxels ("gas") and every model's samples ("model:<key>")."""
+    k = 273.15
+    if getattr(snap, "temps", None) is not None:
+        out["particles"] = np.asarray(snap.temps, float) - k
+    if getattr(snap, "gas_temp", None) is not None:
+        out["gas"] = np.asarray(snap.gas_temp, float) - k
+    for key, (_pts, t) in (getattr(snap, "thermal", None) or {}).items():
+        out["model:" + key] = np.asarray(t, float) - k
 
 
 def heat_range(values: dict) -> tuple[float, float] | None:

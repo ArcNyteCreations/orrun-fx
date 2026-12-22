@@ -5,7 +5,9 @@ Animation Editor).
 Keys are diamonds. Drag a key to move it (Shift: value only, Ctrl: frame only); double-click on a channel's
 curve to add a key there; right-click a key to change its interpolation or delete it; X deletes the selected
 key. With several channels each is scaled to fit (N toggles, like Blender's Normalize). Expression
-channels draw as dashed curves (they cannot be dragged: edit the expression). Home frames everything.
+channels draw dash-dot-dot (they cannot be dragged: edit the expression); keyed curves differ by line style as well
+as colour. The selected key shows its tangent handles. Home frames everything (Fit), B bakes a channel to a key
+on every frame.
 
 Like every editor here, it only reports edits: the window turns them into the ``set_keyframes``,
 ``set_keyframe`` and ``delete_keyframe`` commands an agent can call too.
@@ -19,12 +21,16 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
+from ..anim import keys as _K
 from ..core.animation import INTERPOLATIONS
 from .theme import TOKENS
 
 CHANNEL_COLOURS = ("#ffc857", "#c9a7ff", "#f59ac8", "#4cc2ff", "#e6e6e6", "#ff9f5a", "#9be564", "#b8b8ff")
 AXIS_COLOURS = {"x": "#ff5c5c", "y": "#7bd88f", "z": "#6cb6ff"}  # Blender's axis colours
 KEY_R = 6.0
+# curves told apart by line style as well as tone (bible v3 section 5: colour alone fails for colour-blind users)
+LINE_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DotLine, Qt.PenStyle.DashDotLine)
+HANDLE_PX = 28.0  # half length of the selected key's tangent handle
 MARGIN = 36.0
 
 
@@ -198,8 +204,7 @@ class CurveEditor(QWidget):
                 for fv in s[1:]:
                     path.lineTo(self.to_px(*fv, chan))
                 pen = QPen(col, 2.0)
-                if c.get("expression"):
-                    pen.setStyle(Qt.DashLine)
+                pen.setStyle(Qt.PenStyle.DashDotDotLine if c.get("expression") else self.line_style(i))
                 p.setPen(pen)
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(path)
@@ -207,9 +212,23 @@ class CurveEditor(QWidget):
                 q = self.to_px(k[0], k[1], chan)
                 sel = self.selected == (chan, j)
                 p.setPen(QPen(QColor(0, 0, 0, 200), 1.2))
-                p.setBrush(QColor("#ffbe33") if sel else QColor(t["text"]))
+                p.setBrush(QColor(t["handle.box"]) if sel else QColor(t["text"]))
                 p.drawPolygon(QPolygonF([q + QPointF(0, -KEY_R), q + QPointF(KEY_R, 0), q + QPointF(0, KEY_R),
                                          q + QPointF(-KEY_R, 0)]))
+        if self.selected and self.selected[0] in self.channels:  # the selected key's handles (its tangent)
+            chan, j = self.selected
+            keys = self.channels[chan].get("keys", [])
+            if 0 <= j < len(keys):
+                q = self.to_px(keys[j][0], keys[j][1], chan)
+                slope = self.slope(chan, float(keys[j][0]))
+                a = self.to_px(keys[j][0] + 1.0, keys[j][1] + slope, chan) - q
+                n = math.hypot(a.x(), a.y()) or 1.0
+                d = QPointF(a.x() / n * HANDLE_PX, a.y() / n * HANDLE_PX)
+                p.setPen(QPen(QColor(t["handle.box"]), 1.2))
+                p.drawLine(q - d, q + d)
+                p.setBrush(QColor(t["text"]))
+                for e in (q - d, q + d):
+                    p.drawEllipse(e, 3.0, 3.0)
         p.setClipping(False)
         # legend
         x = r.left() + 6
@@ -251,7 +270,7 @@ class CurveEditor(QWidget):
         self.selected = hit
         if hit:
             chan, i = hit
-            self._drag = (chan, i, pos, [list(k) for k in self.channels[chan]["keys"]], e.modifiers())
+            self._drag = (chan, i, pos, [_K.copy(k) for k in self.channels[chan]["keys"]], e.modifiers())
         self.update()
 
     def mouseMoveEvent(self, e):
@@ -270,13 +289,13 @@ class CurveEditor(QWidget):
         chan, i, start, orig, mods = self._drag
         f0, v0 = self.from_px(start, chan)
         f1, v1 = self.from_px(pos, chan)
-        keys = [list(k) for k in orig]
+        keys = [_K.copy(k) for k in orig]
         df = 0.0 if mods & Qt.ShiftModifier else round(f1 - f0)
         dv = 0.0 if mods & Qt.ControlModifier else v1 - v0
         new_f = orig[i][0] + df
         if any(k[0] == new_f for j, k in enumerate(orig) if j != i):
             return  # never drop a key onto another
-        keys[i] = [new_f, orig[i][1] + dv, orig[i][2]]
+        keys[i] = _K.make(new_f, orig[i][1] + dv, orig[i][2], **_K.extras(orig[i]))
         self.channels[chan] = {**self.channels[chan], "keys": sorted(keys, key=lambda k: k[0])}
         self.selected = (chan, self.channels[chan]["keys"].index(keys[i]))
         self.update()
@@ -290,7 +309,7 @@ class CurveEditor(QWidget):
             self._drag = None
             keys = self.channels[chan]["keys"]
             if keys != orig and self.node:
-                self.keysEdited.emit(self.node, chan, [list(k) for k in keys])
+                self.keysEdited.emit(self.node, chan, [_K.copy(k) for k in keys])
 
     def mouseDoubleClickEvent(self, e):
         if e.button() != Qt.LeftButton or not self.node:
@@ -325,12 +344,45 @@ class CurveEditor(QWidget):
             self.frame_all()
         elif e.key() == Qt.Key_N:
             self.set_normalize(not self.normalize)
+        elif e.key() == Qt.Key_B and self.channels:
+            self.bake()
         elif e.key() in (Qt.Key_X, Qt.Key_Delete) and self.selected and self.node:
             chan, i = self.selected
             self.selected = None
             self.keyDeleted.emit(self.node, chan, float(self.channels[chan]["keys"][i][0]))
         else:
             super().keyPressEvent(e)
+
+    @staticmethod
+    def line_style(i: int):
+        return LINE_STYLES[i % len(LINE_STYLES)]
+
+    def slope(self, chan: str, frame: float) -> float:
+        """The curve's value change per frame at a frame (from its samples): the selected key's handle."""
+        s = self.channels.get(chan, {}).get("samples", [])
+        if len(s) < 2:
+            return 0.0
+        before = [fv for fv in s if fv[0] < frame - 1e-9]
+        after = [fv for fv in s if fv[0] > frame + 1e-9]
+        a = before[-1] if before else min(s, key=lambda fv: abs(fv[0] - frame))
+        b = after[0] if after else min(s, key=lambda fv: abs(fv[0] - frame))
+        return 0.0 if b[0] == a[0] else (b[1] - a[1]) / (b[0] - a[0])
+
+    def baked(self, chan: str) -> list:
+        """A key on every whole frame from the first key to the last, the curve's own value there (evaluated from
+        its keys, not the drawn samples): Bake, for a curve that has to leave the app as plain per-frame values."""
+        from ..core.animation import evaluate_keys
+
+        keys = self.channels.get(chan, {}).get("keys", [])
+        if len(keys) < 2:
+            return [_K.copy(k) for k in keys]
+        f, last = math.ceil(keys[0][0]), math.floor(keys[-1][0])
+        return [[float(g), float(evaluate_keys(keys, float(g))), "linear"] for g in range(int(f), int(last) + 1)]
+
+    def bake(self, chan: str | None = None) -> None:
+        chan = chan or (self.selected[0] if self.selected else next(iter(self.channels), None))
+        if chan and self.node and chan in self.channels and not self.channels[chan].get("expression"):
+            self.keysEdited.emit(self.node, chan, self.baked(chan))
 
     def key_menu(self, chan: str, i: int) -> QMenu:
         m = QMenu(self)
@@ -341,11 +393,12 @@ class CurveEditor(QWidget):
             a.setCheckable(True)
             a.setChecked(key[2] == interp)
         m.addSeparator()
+        m.addAction("Bake Channel to Keys", lambda: self.bake(chan))
         m.addAction("Delete Key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
         return m
 
     def _set_interp(self, chan: str, i: int, interp: str) -> None:
-        keys = [list(k) for k in self.channels[chan]["keys"]]
+        keys = [_K.copy(k) for k in self.channels[chan]["keys"]]
         keys[i][2] = interp
         if self.node:
             self.keysEdited.emit(self.node, chan, keys)

@@ -1,5 +1,7 @@
 # Real head skin check (renderer feasibility, ~1 agent day)
 
+> **SUPERSEDED 2026-12-20.** The grown-body direction (tissue/fat layers, MHR identity, grown skeleton/skin) stopped; the body direction is now: import a base mesh and wrap our rig, MHR kept only for skeleton and weights (see docs/plans/repo-cleanup.md). Kept as history; do not build on it.
+
 Owner ask (2026-12-18): before more hand rounds, find out whether the risk is in the renderer or in growing
 bodies. Thread "Renderer: real head skin check".
 

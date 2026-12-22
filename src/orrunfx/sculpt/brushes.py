@@ -30,6 +30,22 @@ cloth              gathers the surface along the stroke into folds
 boolean            adds (or with invert, cuts) a sphere or cube with a smooth seam: never fails
 thickness          grows thin walls outward until they reach ``height`` thick, leaves thick walls alone
 mask               paints the mask (strokes after it skip masked vertices); invert clears it
+draw_sharp         draw with a sharp profile and no smoothing of its own: fine cuts and creases
+blob               inflates and pushes outward in the plane: round blobs that magnify what is under them
+fill               like flatten, but only adds material (fills hollows up to the plane)
+scrape             like flatten, but only removes material (cuts peaks down to the plane)
+multiplane_scrape  scrapes down to two planes ``angle`` degrees apart along the stroke (a ridge); invert: a V
+thumb              pushes the surface along the stroke and flattens under it
+clay_thumb         clay against a plane leaning back along the stroke, like a thumb pushing clay forward
+nudge              pushes the surface along the stroke (no lift)
+rotate             turns the patch under the press about its normal by the drag (one move per stroke)
+twist              turns the surface about each dab's normal, most at the centre
+pose               bends what is around the press about a pivot half a radius inside it (one move per stroke)
+edge               rounds sharp edges and creases only (the field's Boundary brush); invert sharpens them
+relax              mean-curvature flow: evens bumps out without moving flat or evenly curved parts
+fillet             fills inside corners only (OpenVDB's fillet rule); invert rounds outside edges only
+erase              takes the layer's strokes back toward the field under it (displacement eraser)
+randomize          moves the surface in and out by a noise fixed in space (stamp scale sets its size)
 =================  ===================================================================================================
 """
 
@@ -41,14 +57,26 @@ from dataclasses import dataclass, field
 import numpy as np
 
 BRUSHES = ("draw", "inflate", "clay", "clay_strips", "layer", "flatten", "smooth", "pinch", "crease", "grab",
-           "elastic_grab", "snake_hook", "cloth", "boolean", "thickness", "mask")  # fmt: skip
+           "elastic_grab", "snake_hook", "cloth", "boolean", "thickness", "mask", "draw_sharp", "blob", "fill",
+           "scrape", "multiplane_scrape", "thumb", "clay_thumb", "nudge", "rotate", "twist", "pose", "edge", "relax",
+           "fillet", "erase", "randomize")  # fmt: skip
 BRUSH_WORDS = {"draw": "Draw", "inflate": "Inflate", "clay": "Clay", "clay_strips": "Clay Strips", "layer": "Layer",
                "flatten": "Flatten", "smooth": "Smooth", "pinch": "Pinch", "crease": "Crease", "grab": "Grab",
                "elastic_grab": "Elastic Grab", "snake_hook": "Snake Hook", "cloth": "Cloth", "boolean": "Boolean",
-               "thickness": "Thickness", "mask": "Mask"}  # fmt: skip
+               "thickness": "Thickness", "mask": "Mask", "draw_sharp": "Draw Sharp", "blob": "Blob", "fill": "Fill",
+               "scrape": "Scrape", "multiplane_scrape": "Multiplane Scrape", "thumb": "Thumb",
+               "clay_thumb": "Clay Thumb", "nudge": "Nudge", "rotate": "Rotate", "twist": "Twist", "pose": "Pose",
+               "edge": "Edge", "relax": "Relax", "fillet": "Fillet", "erase": "Erase",
+               "randomize": "Randomize"}  # fmt: skip
+GROUPS = (  # the Sculpt box shows brushes in these groups (and the brush pie per group)
+    ("Add", ("draw", "draw_sharp", "clay", "clay_strips", "clay_thumb", "layer", "inflate", "blob", "crease")),
+    ("Shape", ("smooth", "relax", "flatten", "fill", "scrape", "multiplane_scrape", "pinch", "edge", "fillet")),
+    ("Move", ("grab", "elastic_grab", "snake_hook", "thumb", "nudge", "rotate", "twist", "pose", "cloth")),
+    ("Other", ("boolean", "thickness", "randomize", "erase", "mask")),
+)
 FALLOFFS = ("smooth", "sphere", "root", "sharp", "linear", "constant", "curve")
 STAMPS = ("none", "noise", "pores", "scales", "ridges")
-WHOLE_STROKE = ("grab", "elastic_grab")  # only the stroke's first and last dab matter
+WHOLE_STROKE = ("grab", "elastic_grab", "rotate", "pose")  # only the stroke's first and last dab matter
 HEIGHT = 0.04  # what one dab at full strength and pressure moves the surface, as a fraction of its radius
 MAX_DABS = 20_000  # in one stroke
 
@@ -76,6 +104,10 @@ class Stroke:
     shape: str = "sphere"  # boolean
     cavity: float = 0.0  # auto mask: 0 off .. 1 only in cavities (or with invert_cavity, only on ridges)
     pressure_radius: bool = False
+    angle: float = 60.0  # multiplane scrape: degrees between its two planes
+    tile_count: int = 1  # tiling symmetry: copies of the stroke, each ``tile_offset`` further on
+    tile_offset: tuple = (0.0, 0.0, 0.0)
+    face_set: int = 0  # the mask brush paints this face set instead of the mask (invert clears it)
 
     @staticmethod
     def from_dict(d: dict) -> Stroke:
@@ -110,18 +142,32 @@ class Stroke:
                       sym, max(1, min(int(d.get("radial", 1)), 64)), str(d.get("radial_axis", "z")),
                       tuple(float(v) for v in d.get("origin", (0.0, 0.0, 0.0))), stamp,
                       float(d.get("stamp_scale", 1.0)), float(d.get("height", 0.0)), str(d.get("shape", "sphere")),
-                      float(np.clip(float(d.get("cavity", 0.0)), -1.0, 1.0)), bool(d.get("pressure_radius", False)))
+                      float(np.clip(float(d.get("cavity", 0.0)), -1.0, 1.0)), bool(d.get("pressure_radius", False)),
+                      float(np.clip(float(d.get("angle", 60.0)), 1.0, 179.0)),
+                      max(1, min(int(d.get("tile_count", 1)), 64)),
+                      _vec3(d.get("tile_offset", (0.0, 0.0, 0.0)), "tile_offset"),
+                      max(0, min(int(d.get("face_set", 0)), 255)))
 
     def to_dict(self) -> dict:
         out = {"brush": self.brush, "radius": round(self.radius, 7), "strength": round(self.strength, 4),
                "dabs": [[round(float(v), 6) for v in row[:3]] + [round(float(row[3]), 3)] for row in self.dabs]}
         defaults = Stroke(self.brush, self.radius)
         for k in ("invert", "falloff", "curve", "symmetry", "radial", "radial_axis", "origin", "stamp", "stamp_scale",
-                  "height", "shape", "cavity", "pressure_radius"):
+                  "height", "shape", "cavity", "pressure_radius", "angle", "tile_count", "tile_offset", "face_set"):
             v = getattr(self, k)
             if v != getattr(defaults, k):
                 out[k] = list(v) if isinstance(v, tuple) else v
         return out
+
+
+def _vec3(v, name: str) -> tuple:
+    try:
+        out = tuple(float(x) for x in v)
+    except (TypeError, ValueError):
+        raise StrokeError(f"{name} is three numbers") from None
+    if len(out) != 3 or not all(math.isfinite(x) for x in out):
+        raise StrokeError(f"{name} is three finite numbers")
+    return out
 
 
 # -- falloff, stamps, symmetry ---------------------------------------------------------------------------------------
@@ -175,3 +221,12 @@ def mirrors(st: Stroke) -> list[np.ndarray]:
         if not any(np.allclose(m, u) for u in uniq):
             uniq.append(m)
     return uniq
+
+
+def copies(st: Stroke) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Every copy a stroke repeats as: (3x3 map about ``st.origin``, then a world offset). Mirror and radial
+    copies (``mirrors``) times the tiling copies (``tile_count`` steps of ``tile_offset``)."""
+    offs = [np.asarray(st.tile_offset, np.float64) * k for k in range(st.tile_count)]
+    if st.tile_count > 1 and not np.any(offs[1]):
+        offs = offs[:1]
+    return [(M, o) for o in offs for M in mirrors(st)]

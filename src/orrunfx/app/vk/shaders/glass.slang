@@ -173,6 +173,16 @@ struct GlassMat {
     float refract_px;    // refraction band (px, logical)
     float refract_shift; // backdrop shift at the very edge (px, logical)
     float facet_w;       // facet band (px, logical)
+    // obsidian (bible v3, section 3): polished black volcanic glass instead of the blue-grey frost
+    float obs_on;        // 1 dark appearance (obsidian), 0 the light appearance keeps its pale frost
+    float obs_dim;       // the refracted shot is darkened to this share
+    float obs_body;      // opacity of the obsidian body over it
+    float obs_band;      // flow-band brightness
+    float obs_reflect;   // screen-space reflection of the shot on the gloss
+    float obs_gloss;     // top gloss
+    float obs_streak;    // the one specular streak
+    float obs_shadow;    // inner shadow at the edges
+    float obs_fresnel;   // how far round the frame the rim stays bright (px, logical)
     Texture2D<float4> blur;  // the half-res blur
     SamplerState smp;
 };
@@ -229,6 +239,36 @@ float line_at(float d, float at, float width) {  // coverage of a line ``width``
     return saturate(width * 0.5 + 0.5 - abs(d - at));
 }
 
+// value noise and a little fbm in window pixels: one slab for the whole window, so the flow bands line up from
+// panel to panel (they are cut from the same stone)
+float hash2(float2 q) { return frac(sin(dot(q, float2(127.1, 311.7))) * 43758.5453); }
+float vnoise(float2 q) {
+    float2 i = floor(q), f = frac(q);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(hash2(i), hash2(i + float2(1, 0)), u.x), lerp(hash2(i + float2(0, 1)), hash2(i + float2(1, 1)), u.x), u.y);
+}
+float fbm(float2 q) {
+    float a = 0.5, v = 0.0;
+    for (int k = 0; k < 4; k++) { v += a * vnoise(q); q = q * 2.03 + 17.0; a *= 0.5; }
+    return v;
+}
+
+// the obsidian body at window pixel p (straight alpha): near-black with faint flow banding, a very low green-blue
+// sheen in the bands and violet towards the top-left glare
+float obsidian_band(float2 p, float px) {
+    float2 q = p / px;  // logical px: the stone looks the same on every screen
+    float warp = fbm(q / 300.0) * 260.0 + fbm(q / 80.0) * 40.0;
+    float flow = sin((q.x * 0.35 + q.y * 0.9 + warp) / 60.0);
+    return pow(flow * 0.5 + 0.5, 4.0) * (0.5 + 0.5 * fbm(q / 120.0 + 3.0));
+}
+
+float4 obsidian(float2 p, float px) {
+    float band = obsidian_band(p, px);
+    float v = 0.010 + band * M.obs_band;
+    float3 c = float3(v * 0.97, v * (1.0 + band * 0.08), v * 1.03);
+    return float4(c, M.obs_body);
+}
+
 float3 mute(float3 c) {
     float g = dot(c, float3(0.2126, 0.7152, 0.0722));
     float3 r = g + (c - g) * M.saturation;
@@ -257,18 +297,34 @@ float4 glass_fs(GOut i) : SV_Target {
         float2 q = p;
         if (d < rb) q += inward * M.refract_shift * px * (1.0 - saturate(d / rb));
         float3 shot = mute(M.blur.SampleLevel(M.smp, q / R.frame, 0).rgb);
-        col = float4(shot, 1.0);
+        bool obs = M.obs_on > 0.5 && R.light_glass == 0;
+        col = float4(obs ? shot * M.obs_dim : shot, 1.0);
         col = over(col, float4(s.tint.rgb, pr.z));
         col = over(col, lerp(M.top, M.bottom, vt));
+        if (obs) col = over(col, obsidian(p, px));  // the near-black stone body
     } else {
         col = M.fallback;
     }
+    if (M.obs_on > 0.5 && R.light_glass == 0)  // the inner shadow: the stone is thick at its edges
+        col = over(col, float4(0.0, 0.0, 0.0, M.obs_shadow * (1.0 - saturate(d / (12.0 * px)))));
     float band = s.band;
     // the text bed: everything inside the band; thicker where the shot is bright (dark glass) or dark (pale glass)
     if ((s.flags & 2) != 0) {
         float4 bed = lerp(M.bed, float4(M.bed_worst.rgb, M.bed.a), pr.w);
         bed.a = lerp(R.bed_lo, R.bed_hi, pr.w) * saturate(d - (band + 1.0) + 0.5);
         col = over(col, bed);
+    }
+    // obsidian over the bed: the stone's bands, reflection, gloss and streak must show behind the words too
+    if ((s.flags & 4) != 0 && M.obs_on > 0.5 && R.light_glass == 0) {
+        col = over(col, float4(1.0, 1.0, 1.0, M.obs_band * obsidian_band(p, px)));  // the flow bands
+        // a faint reflection of the shot on the polish: the shot mirrored about the panel's top edge
+        float2 m = float2(p.x, 2.0 * s.box.y - p.y + size.y * 0.35);
+        float3 refl = mute(M.blur.SampleLevel(M.smp, clamp(m, float2(0.0), R.frame) / R.frame, 0).rgb);
+        col = over(col, float4(refl * M.obs_dim, M.obs_reflect));
+        col = over(col, float4(1.0, 1.0, 1.0, M.obs_gloss * pow(1.0 - vt, 3.0)));
+        float sy = s.box.y + min(size.y * 0.07, 40.0 * px) + (p.x - s.box.x) * 0.05;
+        float run = clamp(1.0 - (p.x - s.box.x) / max(1.0, size.x), 0.2, 1.0);
+        col = over(col, float4(1.0, 1.0, 1.0, M.obs_streak * exp(-pow((p.y - sy) / (2.5 * px), 2.0)) * run));
     }
     // the sheen: light caught from the top left, gone before the middle
     float reach = max(40.0 * px, min(size.x, size.y) * 1.2);
@@ -298,6 +354,10 @@ float4 glass_fs(GOut i) : SV_Target {
         }
         float t = saturate(dot(p - s.box.xy, float2(1.0, 1.0)) / max(1.0, size.x + size.y));
         float4 outer = lerp(M.rim_outer, M.rim_outer_shade, max(t, 1.0 - k));
+        if (M.obs_on > 0.5 && R.light_glass == 0) {  // fresnel: bright at the top-left cut, fading round the frame
+            float f = exp(-length(p - R.pts[s.first]) / max(1.0, M.obs_fresnel * px));
+            outer = lerp(M.rim_outer_shade, M.rim_outer, f);
+        }
         col = over(col, float4(outer.rgb, outer.a * line_at(d, 0.5 * px, 1.0 * px)));
         col = over(col, float4(M.rim_dark.rgb, M.rim_dark.a * line_at(d, 2.0 * px, 1.0 * px)));
         // the glint: one static run of light from the top-left cut along the lit edges

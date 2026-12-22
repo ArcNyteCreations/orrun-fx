@@ -338,10 +338,14 @@ class Raster:
 
     def mesh(self, pos, nrm, idx=None, *, model=None, base=(1, 1, 1), veil: float = 0.0, inside=None,
              first: int = 0, count: int | None = None, state: State = OPAQUE, flat: bool = False,
-             keep: tuple | None = None, prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
+             keep: tuple | None = None, prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0),
+             heat: tuple | None = None) -> None:
         """Triangles (``idx`` rows, or every three of ``pos``) lit as Solid (or flat), ``veil`` see-through.
         ``keep`` = (name, owner): the vertex buffers stay while ``owner``'s arrays are the same objects.
-        ``first`` / ``count``: a range of the index (or vertex) list."""
+        ``first`` / ``count``: a range of the index (or vertex) list. ``heat`` = (min, max): ``inside`` is then a
+        value per vertex drawn on Heatmap's ramp over that range (no rings)."""
+        if heat is not None:
+            keep, extra = None, (0.0, -1.0, float(heat[0]), float(heat[1]))
         if keep is not None:
             def make():
                 bufs = [self.static_buffer(pos, cols=3), self.static_buffer(nrm, cols=3)]
@@ -356,7 +360,8 @@ class Raster:
             bv = self.buffer(inside) if inside is not None else None
         n = (np.asarray(idx).size if idx is not None else len(pos)) if count is None else count
         d = {"model": np.eye(4) if model is None else model, "base": (*base[:3], 1.0 - veil), "first": first,
-             "indexed": int(bi is not None), "stripes": int(bv is not None), "lighting_override": int(flat),
+             "indexed": int(bi is not None),
+             "stripes": (2 if heat is not None else 1) if bv is not None else 0, "lighting_override": int(flat),
              "pos": bp, "nrm": bn, "extra": extra}
         if bi is not None:
             d["idx"] = bi
@@ -448,7 +453,7 @@ class Raster:
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
               look=None) -> None:
-        """Trace ``live`` (gl_field.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
+        """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
