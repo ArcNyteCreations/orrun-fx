@@ -69,4 +69,7 @@ sims work together").
 - **C2 snow cover**: snow mass equals what fell to 1 % (in wind: with what hit the sides of obstacles); none under a roof; slopes above the repose angle shed it.
 - **S1 scene**: new format version with a migration; an old file still opens; a saved weather scene round-trips.
 - **GPU (MoonHome, one batched run)**: A2 and A3 at 100 m, a 10 km storm's frame time, look shots.
+  *Measured (RTX 4080, run 50982264287, beac0bc): a storm at 200 m cells is 30 minutes old after 342 s and then takes 0.9 s
+  a step (3,484 tiles); at 100 m cells 5.9 s a frame of 2 steps (20,341 tiles). About half of a step is the shared pressure
+  solve waiting on the card. Lit frames 40 ms (storm), 74 ms (fair clouds); final render of the storm 248 s at 256 samples.*
 - Real-app shots shown to the owner before merge. Fresh-subagent check against this file, result in the PR.
