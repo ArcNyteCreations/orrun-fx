@@ -10,7 +10,7 @@ import json
 
 RETOPO_COMMANDS = ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report")
 RETOPO_READS = ("retopo_export", "uv_report")
-RETOPO_OPS = ("quad", "extend", "move", "delete", "relax", "merge", "mirror", "clear")
+RETOPO_OPS = ("quad", "extend", "move", "delete", "relax", "merge", "mirror", "radial", "clear")
 
 
 def _err(msg: str):
@@ -59,11 +59,13 @@ class RetopoCommands:
 
     def retopo_edit(self, node: str, op: str, points: list | None = None, edge: list | None = None,
                     index: int = -1, co: list | None = None, faces: list | None = None, iters: int = 5,
-                    distance: float = 0.0, axis: str = "none", snap: float = 0.0) -> dict:
+                    distance: float = 0.0, axis: str = "none", snap: float = 0.0,
+                    count: int = 1) -> dict:
         """One Retopo mode edit of a Field Retopo (one undo step; points are put on the surface). ``op``: quad (a
         face through 3 or 4 ``points``, reusing vertices within ``snap`` m), extend (pull ``edge`` [i, j] out to the
         two ``points``), move (vertex ``index`` to ``co``), delete (``faces``), relax (``iters`` passes), merge
-        (weld vertices closer than ``distance``), mirror (``axis`` none, x, y or z), clear."""
+        (weld vertices closer than ``distance``), mirror (``axis`` none, x, y or z), radial (``count``
+        copies round ``axis`` x, y or z through the origin, 1: off), clear."""
         from ..core.retopo_nodes import cage_of
         from ..unified import retopo as RT
 
@@ -96,6 +98,10 @@ class RetopoCommands:
                 if axis not in ("none", "x", "y", "z"):
                     raise _err("axis must be none, x, y or z")
                 sets["mirror"] = axis
+            elif op == "radial":
+                if axis not in ("x", "y", "z") or not 1 <= int(count) <= 64:
+                    raise _err("radial needs axis x, y or z and a count of 1 to 64")
+                sets.update(radial=int(count), radial_axis=axis)
             else:
                 cage = RT.empty()
             RT.check(cage)
@@ -121,7 +127,12 @@ class RetopoCommands:
         prm = dict(n.get("params", {}))
         src = self._input_of(node, "field")
         f = self.field(src) if src else None
-        V, F = RT.build(cage_of(node, prm.get("cage", "")), f, prm.get("mirror", "none"))
+        tol = 1e-4
+        if f is not None:
+            lo, hi = f.bounds()
+            tol *= float(max(b - a for a, b in zip(lo, hi, strict=True)))
+        V, F = RT.build(cage_of(node, prm.get("cage", "")), f, prm.get("mirror", "none"), tol,
+                        int(prm.get("radial", 1)), prm.get("radial_axis", "z"))  # fmt: skip
         if not F:
             raise _err("the cage has no faces yet")
         low = str(path).lower()

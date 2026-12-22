@@ -27,11 +27,11 @@ driver joint and bend. On a body the joints show as handles.
 
 ## Brushes
 
-32 brushes in four groups (`sculpt/brushes.py` GROUPS; the box shows one group's grid under its tab):
+33 brushes in four groups (`sculpt/brushes.py` GROUPS; the box shows one group's grid under its tab):
 
 - **Add**: Draw, Draw Sharp, Clay, Clay Strips, Clay Thumb, Layer, Inflate, Blob, Crease.
 - **Shape**: Smooth, Relax, Flatten, Fill (only raises), Scrape (only lowers), Multiplane Scrape, Pinch, Edge,
-  Fillet (rounds inside corners only).
+  Fillet (rounds inside corners only), Project (onto other objects, below).
 - **Move**: Grab, Elastic Grab, Snake Hook, Thumb, Nudge, Rotate, Twist, Pose, Cloth.
 - **Other**: Boolean, Thickness, Randomize, Erase (takes the layer's correction back to 0), Mask.
 
@@ -39,6 +39,14 @@ Falloffs: smooth, sphere, root, sharp, linear, constant and a curve. Stamps: noi
 Elastic Grab move the area under the press by the whole drag; Snake Hook follows the mouse. Mirror copies a stroke
 across the X, Y or Z plane through the model's centre (through the world origin on a body). A copy that lands on
 nothing (one arm, no other side) is skipped.
+
+**Radial** (the box's Radial copies and axis button) repeats a stroke 2 to 64 times round X, Y or Z through the same
+centre, with a ring on the surface for every copy; it adds to Mirror.
+
+**Project** moves the surface under the brush onto other objects: pick them in the box's **Project Onto** menu (they are
+wired into the Sculpt Layer's `project onto` input, so the stroke follows when they change). Ctrl only raises. With
+nothing picked the box says so. A target a layer already uses stays on for that layer: start a New Layer to go to others
+only. If the target is deleted, the layer says so and waits for the undo.
 
 **Stroke**: Stabilize (a lazy rope, in brush radii), Jitter (dabs moved across the stroke by up to that many radii)
 and Tiles (tiling symmetry: copies of every stroke side by side along X). Every compiled brush has a numpy twin in
@@ -115,6 +123,17 @@ of the generations they made with a key of the strokes, the field under them and
 (`<scene>.bricks/`, beside the brick objects) and autosaves hold those generations, so undo, redo and opening a
 scene do not replay strokes. When anything upstream changes, the key no longer matches and the layer replays.
 
+### Field health
+
+**Strokes leave a true distance.** A brush moves the surface but leaves the numbers around it stretched or squeezed, and
+later offsets, blends and strokes then read wrong distances. Every new stroke therefore ends by measuring the vertices it
+changed again from the surface it made (`"remeasure": true` in the stroke; `SculptStroke.remeasure`: closest-point
+marching out from the surface). A smooth surface stays put (a tenth of a cell); a sharp edge can move by about half a cell,
+because a grid holds no edge sharper than one. Strokes saved before replay exactly as they did; the
+command `sculpt_remeasure(layer)` turns it on for a whole layer (its Snake Hook strokes keep the pull they were made with). The box's **Health** button (`sculpt_health`) samples the
+field and says how true its distances are. One brush also changed with it: Snake Hook now follows the hand when pulled
+outward; before, it could pull the surface inward (old strokes keep their old result).
+
 **Live preview.** While a stroke is drawn, the view shows it every 90 ms: the layer replays only the stroke so far
 (the state before it is remembered) off the UI thread, and the field's quick bricks are drawn. The last preview
 is the same cook the finished stroke makes, so ending a stroke does not replay it again. A viewport that uploads
@@ -124,7 +143,7 @@ level 0) that changed since the last preview (`Engine._sculpt_dirty`, `sculpt_ch
 ## For agents
 
 Group `sculpt` (docs/AGENTS.md): `sculpt_stroke`, `sculpt_layers`, `sculpt_layer_add`, `sculpt_layer_set`,
-`sculpt_body`, `sculpt_op`, `sculpt_marks`, `sculpt_trim`, `sculpt_extract`. A stroke's dabs are world points on the surface as the body is now; the command maps them to rest.
+`sculpt_health`, `sculpt_remeasure`, `sculpt_body`, `sculpt_op`, `sculpt_marks`, `sculpt_trim`, `sculpt_extract`. A stroke's dabs are world points on the surface as the body is now; the command maps them to rest.
 
 ## Speed
 
@@ -141,7 +160,7 @@ lists, undo, saves and the live preview without replays) and
 `tests/app/test_sculpt_mode.py`, which runs `tests/app/sculpt_bench.py` in the app: Muscle strokes on the
 biceps, the elbow flexed, a 120° corrective, the upper arm made 30 % longer, undo back to the start. With
 `ORRUNFX_SCULPT_SHOTS=<dir>` the bench saves a picture after each step. `tests/sculpt/test_masks_sets.py` covers
-the ops, trims and extracts; `tests/app/test_modeling_modes.py` (bench `modeling_bench.py`) drives the brush tabs,
+the ops, trims and extracts; `tests/sculpt/test_field_health.py` the distances every brush leaves; `tests/app/test_modeling_modes.py` (bench `modeling_bench.py`) drives the brush tabs,
 a Box Mask, Grow Mask and a Lasso Trim in the app.
 
 ## Decisions

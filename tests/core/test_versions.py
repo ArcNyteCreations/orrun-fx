@@ -14,10 +14,15 @@ from orrunfx.scene import fileformat as F
 
 CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun"))
 # corpus files saved on purpose with an older node version (that node keeps cooking with its old code)
-OUTDATED = {"format21-field-paint-v1.orrun": ["crate_paint"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
+OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
+            "format22-before-library.orrun": ["post"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
             "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
-            "format10-mpm-snow-v1.orrun": ["snowball"]}
+            "format10-mpm-snow-v1.orrun": ["snowball"],
+            # from before boxes, cylinders and outlines could have flat bevels
+            "format2-field-hardware.orrun": ["plate", "slot"], "format8-field-views.orrun": ["rock_box"],
+            "format9-field-views.orrun": ["rock_box"], "format12-render-and-bricks.orrun": ["rock"],
+            "format13-shot-layers.orrun": ["rock"], "format21-field-edges-v1.orrun": ["plate", "post", "pocket", "soft"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------

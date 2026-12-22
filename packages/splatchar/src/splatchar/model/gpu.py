@@ -131,6 +131,8 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
         if getattr(prog, "bands", None) is None:
             raise NotImplementedError("band is not on the Warp GPU path")
         _compile(r, n["child"], prog)
+        if n.get("op", "add") != "add":
+            raise NotImplementedError("a band of whole distances is not on the Warp GPU path")
         if n["band"] not in prog.bands:
             prog.bands.append(n["band"])
         prog.emit(OP_BAND, prog.bands.index(n["band"]))
@@ -233,6 +235,8 @@ def _frame_z(z: np.ndarray) -> np.ndarray:
 
 def _shape_params(n: dict) -> tuple:
     k = n["kind"]
+    if n.get("flat") and float(n.get("round", 0.0)) > 0:
+        raise NotImplementedError("a flat-bevelled box or cylinder has no GPU program yet")
     if k == "box":
         return (*n["size"], float(n.get("round", 0.0)))
     if k == "sphere":

@@ -4,7 +4,8 @@
 A retopo cage is plain JSON: ``verts`` [[x, y, z], ...] and ``faces`` [[i, j, k, l], ...] (quads; a triangle has
 3). Every cook moves the vertices onto the field's surface (Newton steps along the gradient), so the cage follows
 upstream changes. ``mirror`` (x, y or z) adds the mirrored half: vertices within ``tol`` of the plane are
-shared, the copied faces' winding is reversed. Edits return a new cage: ``quad`` (four clicked points), ``extend``
+shared, the copied faces' winding is reversed. ``radial`` copies turn that round an axis through the origin; where one
+copy's border meets the next one's within ``weld``, the two are brought together and shared. Edits return a new cage: ``quad`` (four clicked points), ``extend``
 (an edge pulled out into a new quad), ``move``, ``delete``, ``relax`` (Laplacian smoothing, re-projected) and
 ``merge`` (weld vertices closer than a distance). Exports: OBJ and glTF 2.0. docs/UV_RETOPO.md.
 """
@@ -111,15 +112,12 @@ def relax(cage: dict, field=None, iters: int = 5, amount: float = 0.5) -> dict:
     if not len(V):
         return _copy(cage)
     nb: list[set] = [set() for _ in range(len(V))]
-    edge_count: dict = {}
     for f in cage["faces"]:
         for k in range(len(f)):
             a, b = f[k], f[(k + 1) % len(f)]
             nb[a].add(b)
             nb[b].add(a)
-            e = (min(a, b), max(a, b))
-            edge_count[e] = edge_count.get(e, 0) + 1
-    border = {v for e, c in edge_count.items() if c == 1 for v in e}
+    border = _border(cage["faces"])
     for _ in range(int(iters)):
         W = V.copy()
         for v in range(len(V)):
@@ -167,11 +165,81 @@ def mirrored(V: np.ndarray, F: list, axis: str, tol: float) -> tuple[np.ndarray,
     return V2, F2
 
 
-def build(cage: dict, field=None, mirror: str = "none", tol: float = 1e-4) -> tuple[np.ndarray, list]:
+def turns(n: int, axis: str) -> list[np.ndarray]:
+    """The rotations of n radial copies round an axis, the first one no turn at all."""
+    a = AXES[axis]
+    u, v = (a + 1) % 3, (a + 2) % 3
+    out = []
+    for k in range(max(int(n), 1)):
+        c, s = np.cos(2 * np.pi * k / n), np.sin(2 * np.pi * k / n)
+        R = np.eye(3)
+        R[u, u], R[u, v], R[v, u], R[v, v] = c, -s, s, c
+        out.append(R)
+    return out
+
+
+def repeated(V: np.ndarray, F: list, n: int, axis: str, weld: float) -> tuple[np.ndarray, list]:
+    """The cage turned round ``axis`` n times. A vertex that lies within ``weld`` of the next copy's vertex is the
+    same vertex as that one: both move to the middle, in every copy alike, so the seams close exactly."""
+    if n < 2 or not len(V):
+        return V, F
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+
+    R = turns(n, axis)
+    m = len(V)
+    border = _border(F)
+    pairs = []  # (i, j): vertex i is copy 1's vertex j
+    if border:
+        b = np.array(sorted(border))
+        d, near = cKDTree(V[b] @ R[1].T).query(V[b])
+        back = cKDTree(V[b]).query(V[b] @ R[1].T)[1]
+        pairs = [(int(b[i]), int(b[near[i]])) for i in range(len(b)) if d[i] <= weld and back[near[i]] == i]
+    # copy k of i is copy k + 1 of j: gather each set of vertices that are one
+    root = np.arange(n * m)
+
+    def find(x):
+        while root[x] != x:
+            root[x] = root[root[x]]
+            x = root[x]
+        return x
+
+    for k in range(n):
+        for i, j in pairs:
+            a, c = find(k * m + i), find(((k + 1) % n) * m + j)
+            root[max(a, c)] = min(a, c)
+    top = np.array([find(x) for x in range(n * m)])
+    keep, label = np.unique(top, return_inverse=True)
+    W = np.concatenate([V @ r.T for r in R])
+    count = np.bincount(label)
+    P = np.stack([np.bincount(label, W[:, c]) for c in range(3)], 1) / count[:, None]
+    G = []
+    for k in range(n):
+        for f in F:
+            g = list(dict.fromkeys(int(label[k * m + i]) for i in f))
+            if len(g) >= 3:
+                G.append(g)
+    return P, G
+
+
+def _border(F: list) -> set:
+    count: dict = {}
+    for f in F:
+        for a, b in zip(f, [*f[1:], f[0]], strict=True):
+            count[min(a, b), max(a, b)] = count.get((min(a, b), max(a, b)), 0) + 1
+    return {v for e, c in count.items() if c == 1 for v in e}
+
+
+def build(cage: dict, field=None, mirror: str = "none", tol: float = 1e-4, radial: int = 1, radial_axis: str = "z",
+          weld: float | None = None) -> tuple[np.ndarray, list]:
     V = np.asarray(cage.get("verts", []), np.float64).reshape(-1, 3)
     if field is not None and len(V):
         V = project(field, V)
-    return mirrored(V, [list(f) for f in cage.get("faces", [])], mirror, tol)
+    V, F = mirrored(V, [list(f) for f in cage.get("faces", [])], mirror, tol)
+    if radial > 1 and len(V):
+        V, F = repeated(V, F, int(radial), radial_axis, 100.0 * tol if weld is None else weld)
+        if field is not None:
+            V = project(field, V)  # the seams' middles, back on the surface
+    return V, F
 
 
 # -- export -------------------------------------------------------------------------------------------------------
