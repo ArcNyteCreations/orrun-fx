@@ -54,7 +54,8 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
-                "field_retopo": ("radial", "radial_axis")}  # added with a default that keeps old
+                "field_retopo": ("radial", "radial_axis"),
+                "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 

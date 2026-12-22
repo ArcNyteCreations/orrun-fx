@@ -10,7 +10,8 @@ from orrunfx.scene.scene import Breakable, GasDomain, GasSource
 
 def _scene(plank: str) -> Engine:
     e = Engine()
-    e.scene.add(GasDomain(name="air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.4), voxel_size=0.05))
+    e.scene.add(GasDomain(name="air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.4), voxel_size=0.05,
+                          pad=1, max_tiles=64))  # open sides: without a budget most of the time goes to far smoke
     e.scene.add(GasSource(name="match", center=(0, 0, 0.08), size=(0.06, 0.06, 0.06), temperature=900.0, fuel=1.0,
                           density=0.2, end=8))
     e.scene.add(Breakable(name="plank", position=(0, 0, 0.25), half_extents=(0.2, 0.05, 0.02), material=plank,

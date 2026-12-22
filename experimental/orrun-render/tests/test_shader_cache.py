@@ -57,6 +57,24 @@ def test_the_window_finds_the_helpers_programs_in_its_own_order(tmp_path):
     assert missed[0] >= len(order) and missed[1] == 0
 
 
+def test_a_still_pictures_program_leaves_the_views_in_the_cache(tmp_path):
+    """A thumbnail drawn before the view opens (its own cut-down program, shared_kernel's switches) must not change
+    the key the helper kept the view's programs under."""
+    missed = []
+    for still_first in (False, True):
+        dev = R.make_device("vulkan", cache=tmp_path, salt=2)
+        try:
+            if still_first:
+                off = {k: False for k in ("PT_LIVE", "PT_STRANDS", "PT_PRINCIPLED", "PT_SSS", "PT_THIN")}
+                R.shared_kernel(dev, "pt.slang", ["pt_main"], 0, off)
+            before = dev.shader_cache_stats.miss_count
+            R.shared_kernel(dev, "pt.slang", ["restir_spatial"])[1].pipeline  # noqa: B018 - made on first use
+            missed.append(dev.shader_cache_stats.miss_count - before)
+        finally:
+            dev.close()
+    assert missed[0] >= 1 and missed[1] == 0
+
+
 def test_the_view_files_are_the_helpers():
     from orrunrender.slang import warm
 

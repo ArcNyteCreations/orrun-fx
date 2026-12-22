@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from orrunfx_strategies import SIM_RUNNING, assert_scene_valid, command_call
@@ -45,3 +46,13 @@ def test_any_command_with_any_arguments(preset, data):
             assert e.scene.to_dict() == before, f"refused {name} changed the scene"
             assert e.get_history() == history, f"refused {name} left an undo step"
         assert_scene_valid(e)
+
+
+def test_render_final_without_orrun_render_is_a_plain_error(monkeypatch):
+    """Found by the fuzz above on a machine without the renderer package: it crashed with ModuleNotFoundError."""
+    import importlib.util
+
+    find = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: None if n == "orrunrender" else find(n, *a))
+    with pytest.raises(CommandError, match="orrunrender"):
+        Engine().render_final()

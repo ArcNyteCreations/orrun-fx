@@ -1821,6 +1821,14 @@
    "radius": "optional",
    "strength": "optional"
   },
+  "import_body": {
+   "height_m": "optional",
+   "name": "optional",
+   "path": "required",
+   "position": "optional",
+   "tier": "optional",
+   "up": "optional"
+  },
   "import_character": {
    "friction": "optional",
    "name": "optional",
@@ -1940,7 +1948,16 @@
    "max_modes": "optional",
    "name": "required"
   },
+  "paint_add_folder": {
+   "index": "optional",
+   "layers": "optional",
+   "masks": "optional",
+   "name": "optional",
+   "node": "required",
+   "opacity": "optional"
+  },
   "paint_add_layer": {
+   "folder": "optional",
    "index": "optional",
    "layer": "required",
    "node": "required"
@@ -1950,8 +1967,71 @@
    "mask": "required",
    "node": "required"
   },
+  "paint_ai_texture": {
+   "backend": "optional",
+   "cameras": "optional",
+   "images": "optional",
+   "node": "required",
+   "prompt": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "views": "optional"
+  },
+  "paint_ai_views": {
+   "folder": "required",
+   "node": "required",
+   "size": "optional",
+   "views": "optional"
+  },
+  "paint_describe": {
+   "node": "required"
+  },
+  "paint_detail": {
+   "detail": "required",
+   "node": "required"
+  },
+  "paint_erase": {
+   "channels": "optional",
+   "flow": "optional",
+   "hardness": "optional",
+   "layer": "required",
+   "mirror": "optional",
+   "node": "required",
+   "points": "required",
+   "radius": "required",
+   "tip": "optional"
+  },
+  "paint_export": {
+   "exr": "optional",
+   "faces": "optional",
+   "node": "required",
+   "path": "required",
+   "preset": "optional",
+   "size": "optional",
+   "udim": "optional"
+  },
+  "paint_fill_image": {
+   "channels": "optional",
+   "image": "required",
+   "mapping": "optional",
+   "name": "optional",
+   "node": "required",
+   "opacity": "optional",
+   "settings": "optional"
+  },
   "paint_layers": {
    "node": "required"
+  },
+  "paint_material_folder": {
+   "folder": "required",
+   "height_mm": "optional",
+   "node": "required",
+   "scale": "optional"
+  },
+  "paint_move_layer": {
+   "index": "required",
+   "node": "required",
+   "to": "required"
   },
   "paint_project_image": {
    "camera": "required",
@@ -1964,28 +2044,69 @@
    "index": "required",
    "node": "required"
   },
+  "paint_remove_mask": {
+   "layer": "required",
+   "mask": "required",
+   "node": "required"
+  },
+  "paint_save_smart": {
+   "description": "optional",
+   "layers": "optional",
+   "mask_of": "optional",
+   "name": "required",
+   "node": "required"
+  },
   "paint_set_layer": {
    "changes": "required",
    "index": "required",
    "node": "required"
   },
+  "paint_set_mask": {
+   "changes": "required",
+   "layer": "required",
+   "mask": "required",
+   "node": "required"
+  },
+  "paint_shelf": {},
   "paint_smart_material": {
+   "folder": "optional",
    "grooves": "optional",
    "name": "required",
    "node": "required",
    "opacity": "optional"
   },
   "paint_stroke": {
+   "channels": "optional",
    "color": "optional",
+   "emission": "optional",
+   "erase": "optional",
    "flow": "optional",
    "hardness": "optional",
    "layer": "optional",
    "metal": "optional",
+   "mirror": "optional",
    "node": "required",
+   "origin": "optional",
    "points": "required",
+   "pressure": "optional",
+   "pressure_to": "optional",
    "radius": "required",
    "roughness": "optional",
-   "spacing": "optional"
+   "seed": "optional",
+   "spacing": "optional",
+   "tip": "optional"
+  },
+  "paint_text": {
+   "channel": "optional",
+   "color": "optional",
+   "font": "optional",
+   "node": "required",
+   "origin": "required",
+   "size_px": "optional",
+   "text": "required",
+   "u": "required",
+   "v": "required",
+   "value": "optional"
   },
   "panel_modes": {
    "edges": "optional",

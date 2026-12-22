@@ -181,7 +181,8 @@ def test_a_fire_from_the_gas_solver_melts_an_aluminium_plate():
     e.connect("plate", "field", "melt", "field")
     with pytest.raises(CommandError, match="gas domain"):
         e.field_heat_from_sim("melt", seconds=1.0)
-    e.create_object("gas_domain", "air", lo=[-0.3, -0.3, 0.0], hi=[0.3, 0.3, 0.6], voxel_size=0.03, closed=[])
+    e.create_object("gas_domain", "air", lo=[-0.3, -0.3, 0.0], hi=[0.3, 0.3, 0.6], voxel_size=0.03, closed=[],
+                    pad=1, max_tiles=64)  # open sides: without a budget the hot gas fills far more tiles (minutes)
     e.create_object("gas_source", "fire", center=[0, 0, 0.15], size=[0.08, 0.08, 0.04], temperature=900.0,
                     fuel=1.0, density=0.1)
     r = e.field_heat_from_sim("melt", seconds=1.0, every=0.5)

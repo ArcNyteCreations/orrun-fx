@@ -747,6 +747,7 @@
    "field"
   ],
   "params": {
+   "detail": 0,
    "resolution": 256,
    "stack": "[]"
   }

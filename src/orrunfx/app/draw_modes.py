@@ -132,7 +132,8 @@ class DrawMode(QObject):
             self.overlay.hide()
         st = getattr(self.win, "stage", None)
         if st is not None and self._note_before is not None:
-            st.set_note(self._note_before)
+            now = getattr(self.win, "stage_note", None)  # as it is now: the scene may have changed since entering
+            st.set_note(now() if now is not None else self._note_before)
             self._note_before = None
         if self.panel is not None:
             self.panel.hide()
