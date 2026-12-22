@@ -511,7 +511,10 @@ class Patches:
     def after_restore(self) -> None:
         self._todo = []
         self._changed = self._tiles_new = True
-        self._now.written = False  # (the layer's particles are made again before the next step anyway)
+        self._now.written = False
+        if self.active:  # the info block as the last step left it: the next one retires the layer by it
+            self._build()
+            self._write_info(len(self._now.layer))
 
     # -- drawing -----------------------------------------------------------------------------------------------------
     def cell_mask(self) -> tuple[np.ndarray, np.ndarray]:

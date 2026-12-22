@@ -30,6 +30,9 @@ Vec3 = tuple[float, float, float]
 Vec2 = tuple[float, float]
 
 
+NO_BED = 10_000.0  # m: how far down the ground is under a sea so deep that waves do not feel its bed
+
+
 @dataclass
 class Settings:
     fps: float = 24.0
@@ -1059,6 +1062,14 @@ class Scene:
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""
         return [*self.rigid_boxes, *self.animated_boxes]
+
+    def ground_height(self) -> float:
+        """Where the ground lies when there is no tank [m]: 0, but in open sea its bed (far down when that is deep)."""
+        if self.settings.open_water:
+            for b in self.liquid_bodies:
+                if b.ocean_wind > 0:
+                    return float(b.hi[2]) - (float(b.ocean_depth) if b.ocean_depth > 0 else NO_BED)
+        return 0.0
 
     # -- serialization ----------------------------------------------------
     def to_dict(self) -> dict[str, Any]:

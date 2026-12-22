@@ -191,4 +191,4 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
 
 
 def floor_height(scene) -> float:
-    return float(scene.tank.lo[2]) if scene.tank is not None else 0.0
+    return float(scene.tank.lo[2]) if scene.tank is not None else scene.ground_height()

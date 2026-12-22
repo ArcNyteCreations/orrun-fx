@@ -672,7 +672,8 @@ class LiquidSolver:
 
     def stats(self) -> dict:
         c = self.c
-        return {"particles": int(c.n), "bodies": len(self.bodies), "cell": c.dx, "blocks": c.active_blocks(),
+        n = int((c.read("flag") < 2).sum()) if self.open and c.n else int(c.n)  # (open water keeps spare ones)
+        return {"particles": n, "bodies": len(self.bodies), "cell": c.dx, "blocks": c.active_blocks(),
                 "pool": int(c.cap), "substeps": int(c.last_substeps), "max_speed": float(c.max_speed),
                 "pool_grows": int(c.grows), "pressure_iterations": int(c.last_iters),
                 "viscosity_iterations": int(c.last_vis_iters),
