@@ -69,6 +69,9 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
    cut that measures imported bodies (Apache-2.0),
    Anny skeleton (CC0-1.0), Z-Anatomy-derived chains (CC-BY-SA-4.0, attribution kept). CC-BY-SA-4.0 is one-way
    compatible with GPLv3. The NOTICE ships in the app.
+8. **Anatomy inside Orrun FX** (`src/orrunfx/flesh/data/NOTICE.md`): bones and muscles from BodyParts3D (CC-BY-4.0)
+   and six trunk muscles from Z-Anatomy (CC-BY-SA-4.0, attribution kept), in two files so each keeps its own licence.
+   The NOTICE ships in the app.
 
 ### Components downloaded after install (not in the installer)
 

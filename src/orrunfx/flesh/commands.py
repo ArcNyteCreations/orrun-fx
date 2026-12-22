@@ -152,7 +152,13 @@ class FleshCommands:
             setup.prepare(ch, c.package, TissueSettings.of(flesh), _steps())
         except ValueError as e:  # not a body the rig can measure, or a bad setting
             raise _err(f"could not set up the flesh of {name}: {e}") from None
+        at = len(self._undo)
+        if c.tier != "tissue":
+            self.__dict__.setdefault("_flesh_was", {})[name] = (c.tier, dict(c.flesh), c.activation)
         self._flesh_put(name, "tissue", flesh)
+        if c.activation != "motion" and not c.muscles:  # nobody keyed a muscle: they flex with the motion by themselves
+            self.set_param(name, "activation", "motion")
+        del self._undo[at + 1:]
         return self.flesh_info(name)
 
     def flesh_set(self, name: str, sliders: dict | None = None, settings: dict | None = None) -> dict[str, Any]:
@@ -181,7 +187,6 @@ class FleshCommands:
     def flesh_test(self, name: str, moves: list | None = None, frames: int = 12) -> dict[str, Any]:
         """Play the test poses on a character's flesh (side, front, down, elbow, squat, or some of them) and measure them.
         Each says what it ``misses`` and how to fix it. Changes nothing in the scene."""
-        from ..simkit.awake import awake
         from ..solvers.character import load_character
         from . import check, setup
         from .model import TissueSettings
@@ -200,14 +205,13 @@ class FleshCommands:
         solver = TissueSolver(setup.prepare(ch, c.package, s, _steps()), ch, float(self.scene.settings.fps))
         moves = moves or list(check.MOVES)
         try:
-            with awake():
-                for i, m in enumerate(moves):
-                    def say(k, n, i=i, m=m):
-                        progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
+            for i, m in enumerate(moves):
+                def say(k, n, i=i, m=m):
+                    progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
 
-                    r = check.run(solver, m, int(frames), say)
-                    r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": FIXES[k][1]} for k in r["misses"]]
-                    got[m] = r
+                r = check.run(solver, m, int(frames), say)
+                r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": FIXES[k][1]} for k in r["misses"]]
+                got[m] = r
         finally:
             solver.close()
         path = self._flesh_test_file(ch, c, s)
@@ -215,9 +219,14 @@ class FleshCommands:
         return {"name": name, "tests": got}
 
     def flesh_remove(self, name: str) -> dict[str, Any]:
-        """Switch a character's simulated flesh off (it keeps its body, rig and keys; the fitted anatomy stays on disk).
-        One undo step."""
+        """Switch a character's simulated flesh off: it goes back to the skin it had before (it keeps its body, rig and keys;
+        the fitted anatomy stays on disk). One undo step."""
         c = self._flesh_character(name)
         if c.tier == "tissue":
-            self._flesh_put(name, "hero", {})
+            tier, flesh, activation = getattr(self, "_flesh_was", {}).get(name, ("hero", {}, c.activation))
+            at = len(self._undo)
+            self._flesh_put(name, tier, flesh)
+            if c.activation != activation:
+                self.set_param(name, "activation", activation)
+            del self._undo[at + 1:]
         return self.flesh_info(name)

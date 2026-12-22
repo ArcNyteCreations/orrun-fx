@@ -48,6 +48,8 @@ hidden += h
 if importlib.util.find_spec("splatchar") is not None:
     datas += collect_data_files("splatchar", includes=["data/*.json", "data/mhr_lod1.npz", "data/NOTICE.md"])
     hidden += collect_submodules("splatchar", filter=lambda n: not n.startswith("splatchar.mcp_server"))
+# Simulated muscle, fat and skin (flesh/): the bones and muscles it fits into a character, with their licence notice
+datas += collect_data_files("orrunfx", includes=["flesh/data/*.npz", "flesh/data/NOTICE.md"])
 # Orrun Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
 # .py (its Warp kernels compile from source) with its data tables and the .slang shaders next to
 # orrunrender/slang/renderer.py; slangpy brings the Slang compiler and its own Slang modules. Slang looks for

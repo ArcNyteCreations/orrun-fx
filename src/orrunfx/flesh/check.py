@@ -107,6 +107,7 @@ def main(argv=None) -> None:
     a.add_argument("--region", default="body")
     a.add_argument("--moves", default=",".join(MOVES))
     a.add_argument("--frames", type=int, default=24)
+    a.add_argument("--set", nargs="*", default=[], help="settings, as volume=4e6")
     a.add_argument("--keep", default="")
     a.add_argument("--out", default="")
     a = a.parse_args(argv)
@@ -120,7 +121,9 @@ def main(argv=None) -> None:
     say = lambda s: print(f"FLESH {time.perf_counter() - t0:.0f} s: {s}", flush=True)  # noqa: E731
     ch, _ = build_character("body", d[a.points].astype(float), d[a.faces])
     keep = Path(a.keep or tempfile.mkdtemp()) / "body.usda"
-    model = prepare(ch, str(keep), TissueSettings(cell=a.cell * 1e-3, region=a.region), say)
+    whole = {"substeps", "newton", "cg"}
+    sets = {k: int(v) if k in whole else float(v) for k, v in (s.split("=") for s in a.set)}
+    model = prepare(ch, str(keep), TissueSettings(cell=a.cell * 1e-3, region=a.region, **sets), say)
     s = TissueSolver(model, ch)
     say(f"{len(model.tet):,} pieces, {len(model.tri):,} skin triangles, ready")
     out = {}
