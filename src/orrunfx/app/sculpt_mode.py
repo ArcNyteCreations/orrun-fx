@@ -860,6 +860,7 @@ class SculptMode(QObject):
             self._label(p, word, at + QPointF(r * 0.72, r * 0.72))
         if (self.symmetry or self.radial > 1) and self.hover_world is not None:
             xy, z = self._project(self.ghosts(self.hover_world))
+            p.setBrush(Qt.BrushStyle.NoBrush)  # the label above leaves its fill set
             p.setPen(QPen(col("text.hi", 0.45), 1.0, Qt.PenStyle.DashLine))
             for (x, y), depth in zip(xy, z, strict=True):  # where the stroke's copies will land
                 if depth > 0:

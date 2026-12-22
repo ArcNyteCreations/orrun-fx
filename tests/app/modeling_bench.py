@@ -168,6 +168,42 @@ def sculpt(w, out):
     w.edit_mode.set_mode("object")
 
 
+def sculpt_together(w):
+    """Radial copies and the Project brush, for the owner's review only."""
+    w.send("create_node", type="field_sphere", name="dome", params={"radius": 0.15})
+    show(w, "dome")
+    view(w, "dome", 20.0, 50.0, 1.2)
+    assert w.edit_mode.set_mode("sculpt")
+    wait(w)
+    sm = w.sculpt_mode
+    for b in w.sculpt_panel.sym_buttons.values():  # radial alone
+        if b.isChecked():
+            b.click()
+    sm.set_radial(8, "z")
+    w.sculpt_panel.group_buttons["Add"].click()
+    w.sculpt_panel.brush_buttons["clay"].click()
+    drag(w, [frac(w, 0.5, 0.48), frac(w, 0.52, 0.56), frac(w, 0.5, 0.66)], "drag: Clay, 8 radial copies")
+    wait(w)
+    shot(w, "15-sculpt-radial.png")
+    sm.set_radial(1, "z")
+    w.edit_mode.set_mode("object")
+    w.send("create_node", type="field_box", name="plate", params={"size": [0.4, 0.4, 0.05]})
+    w.send("create_node", type="field_sphere", name="button", params={"radius": 0.09, "center": [0.0, 0.0, -0.03]})
+    show(w, "plate")
+    view(w, "plate", 30.0, 40.0, 1.1)
+    assert w.edit_mode.set_mode("sculpt")
+    wait(w)
+    w.sculpt_panel.group_buttons["Shape"].click()
+    w.sculpt_panel.brush_buttons["project"].click()
+    sm.set_onto("button")
+    sm.strength = 1.0
+    for y in (0.43, 0.48, 0.53):
+        drag(w, [frac(w, 0.42, y), frac(w, 0.58, y)], "drag: Project onto the hidden ball")
+        wait(w)
+    shot(w, "16-sculpt-project.png")
+    w.edit_mode.set_mode("object")
+
+
 def curve(w, out):
     w.send("create_node", type="field_sphere", name="ball", params={"radius": 0.15})
     show(w, "ball")
@@ -332,6 +368,7 @@ def main() -> dict:
     retopo(w, out)
     out["t_retopo"] = round(time.monotonic() - t, 1)
     if SHOTS:
+        sculpt_together(w)
         field_tools(w)
     out["notices"] = said
     out["inputs"] = inputs

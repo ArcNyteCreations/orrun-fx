@@ -928,9 +928,9 @@ def curve_panel(viewport, mode: CurveMode, stage=None) -> DrawPanel:
             lambda: mode.key(k.Key_V, False),
         ),
         ("reverse", "Reverse", "Switch the curve's direction  (R)", lambda: mode.key(k.Key_R, False)),
-        ("type", "Curve Type", "Next curve type: Bezier, poly, NURBS  (T)", lambda: mode.key(k.Key_T, False)),
-        ("heavier", "Pull Harder", "NURBS: the picked points pull the curve closer  (W)", lambda: mode.key(k.Key_W, False)),
-        ("lighter", "Pull Softer", "NURBS: the picked points let go of the curve  (Shift+W)",
+        ("type", "Type", "Next curve type: Bezier, poly, NURBS  (T)", lambda: mode.key(k.Key_T, False)),
+        ("heavier", "Harder", "NURBS: the picked points pull the curve closer  (W)", lambda: mode.key(k.Key_W, False)),
+        ("lighter", "Softer", "NURBS: the picked points let go of the curve  (Shift+W)",
          lambda: mode.key(k.Key_W, True)),
         ("all", "Pick All", "Pick every point, or none  (A)", lambda: mode.key(k.Key_A, False)),
         (
