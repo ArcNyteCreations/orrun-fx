@@ -232,10 +232,17 @@ def _solid_cases(scale: float) -> dict:
         QM._pos_sweeps(lv, graph, Q, O, S, 10, use_native=u)
         return O
 
+    from orrunfx.paint.fills import _triplanar
+
+    tex = np.random.default_rng(0).random((2048, 2048, 4))
+    at = np.linspace(0.0, 1.0, 1000)
+    places = np.stack([np.repeat(at, 1000), np.tile(at, 1000), np.zeros(1_000_000)], 1)
+    mix = np.tile([0.1, 0.2, 0.7], (1_000_000, 1))
     return {
         "winding_inside (500 points, 40k triangles)": lambda u: fracture.winding_inside(pts, v, f, use_native=u),
         "voxel_fill (40^3 cells, 40k triangles)": lambda u: tetmesh.inside_cells(v, f, lo, h, grid, use_native=u),
         "quad_positions (20k vertices, 10 sweeps)": sweeps,
+        "triplanar_read (1M texels, a 2048 px image)": lambda u: _triplanar(tex, places, mix, use_native=u),
     }
 
 

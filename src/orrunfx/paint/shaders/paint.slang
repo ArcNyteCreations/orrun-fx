@@ -536,9 +536,12 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
     int out_have = 0;
     float kept[DEPTH * CH] = {};
     int depth = 0;
+    // min(k, last): lavapipe runs a load that is the same for every lane once more after the last step, with no lane
+    // left, and the step past the end can be unmapped memory (as in issue 530)
+    int last = max(pc.i0 - 1, 0);
     for (int k = 0; k < pc.i0; k++)
     {
-        float* ins = pc.b2 + INS * k;
+        float* ins = pc.b2 + INS * min(k, last);
         int op = int(ins[0]);
         if (op == 5)
         {

@@ -12,8 +12,9 @@ Every merge to main and the nightly run the whole suite on both Pythons and both
 leaves out is caught within one main run, and the release job only tags a commit whose full run passed
 (``orrunfx.cloud.full_runs``).
 
-Times come from main's Linux Python 3.13 job: ``tests/orrunfx_tier.py`` writes every test's setup and call
-seconds when ``ORRUNFX_DURATIONS_OUT`` names a folder; ``build`` merges the workers' files into one map, saved
+Times come from main's Python 3.13 jobs, one map for Linux and one for Windows (some tests take three times as long
+there, so Linux times split the Windows parts badly): ``tests/orrunfx_tier.py`` writes every test's setup, call and
+teardown seconds when ``ORRUNFX_DURATIONS_OUT`` names a folder; ``build`` merges the workers' files into one map, saved
 in the Actions cache like the impact map. A missing map leaves only the static rules.
 
 CLI::
@@ -25,7 +26,7 @@ An id ending in ``::`` is a whole module.
 
 **Shards.** With ``ORRUNFX_SHARD=k/n`` (and ``ORRUNFX_DURATIONS_MAP`` naming the map) the plugin keeps only the
 modules of shard ``k``: whole modules, balanced by their measured time (``shards``), so CI runs one suite on
-``n`` runners at once. Every shard job must read the same map (tests.yml passes the exact cache key).
+``n`` runners at once. Every shard job of a system must read the same map (tests.yml passes the exact cache key).
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+PHASES = ("setup", "call", "teardown")
 LIMIT_S = 8.0  # owner 2026-12-14: "be aggressive"; the quick tier is about 10 minutes of a 4-core runner
 STATIC_PREFIXES = ("tests/stress/test_ui_monkey.py::", "tests/soak/", "tests/huge/")
 NEVER_DESELECT = ("tests/cloud/", "tests/components/", "tests/stress/test_monkey_coverage.py::")
@@ -61,13 +63,13 @@ def read_map(path: Path | None, seed: Path = SEED) -> dict:
 
 
 def build(inputs: Path, base: dict | None = None) -> dict:
-    """Merge the per-worker files ({nodeid: {"setup": s, "call": s}}) into one map; the larger time wins. A test
+    """Merge the per-worker files ({nodeid: {"setup": s, "call": s, "teardown": s}}) into one map; the larger time wins. A test
     this run did not time keeps its time from ``base`` (the map before), so a cancelled run never empties the map."""
-    tests: dict[str, dict[str, float]] = defaultdict(lambda: {"setup": 0.0, "call": 0.0})
+    tests: dict[str, dict[str, float]] = defaultdict(lambda: dict.fromkeys(PHASES, 0.0))
     for f in sorted(inputs.glob("*.json")):
         for nodeid, t in json.loads(f.read_text(encoding="utf-8")).items():
             row = tests[nodeid]
-            for when in ("setup", "call"):
+            for when in PHASES:
                 row[when] = max(row[when], float(t.get(when, 0.0)))
     new = {k: {w: round(v, 3) for w, v in t.items()} for k, t in tests.items()}
     return {"version": 1, "tests": dict(sorted({**(base or {}).get("tests", {}), **new}.items()))}
@@ -105,14 +107,15 @@ UNKNOWN_TEST_S = 2.0  # a test the map has never timed (new, or no map yet)
 
 
 def module_seconds(nodeids: list[str], durations: dict) -> dict[str, float]:
-    """Estimated seconds per test module: its tests' call times plus its slowest setup (a module fixture)."""
+    """Estimated seconds per test module: its tests' call and teardown times plus its slowest setup (a module
+    fixture)."""
     tests = durations.get("tests", {})
     calls: dict[str, float] = defaultdict(float)
     setup: dict[str, float] = defaultdict(float)
     for n in nodeids:
         m = module_of(n)
         t = tests.get(n) or tests.get(n.split("[", 1)[0])
-        calls[m] += t.get("call", 0.0) if t else UNKNOWN_TEST_S
+        calls[m] += t.get("call", 0.0) + t.get("teardown", 0.0) if t else UNKNOWN_TEST_S
         setup[m] = max(setup[m], t.get("setup", 0.0) if t else 0.0)
     return {m: calls[m] + setup[m] for m in calls}
 

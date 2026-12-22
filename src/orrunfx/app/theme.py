@@ -673,21 +673,20 @@ def apply_app_theme(app=None) -> None:
     app = app or QApplication.instance()
     if app is None or app.property("orrunfx_theme") == THEME["name"]:
         return
-    if THEME["name"] == "stage":  # Gamma: one painter for every stock control (stage/gamma_style.py)
-        from .stage.gamma_style import install
-
-        install(app)
-    else:
-        from .stage.gamma_style import uninstall
-
-        uninstall(app)
-        app.setStyle("Fusion")
     from . import fonts
+    from .stage.gamma_style import install, uninstall
+    from .stage.glass import filters_paused
 
     fonts.load()  # Rajdhani and JetBrains Mono, when their components are installed
-    app.setPalette(palette())
-    # Fusion puts stock icons on OK/Cancel; Blender-style dialogs have plain text buttons
-    app.setStyleSheet(stylesheet() + "\nQDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }\n")
+    with filters_paused(app):
+        if THEME["name"] == "stage":  # Gamma: one painter for every stock control (stage/gamma_style.py)
+            install(app)
+        else:
+            uninstall(app)
+            app.setStyle("Fusion")
+        app.setPalette(palette())
+        # Fusion puts stock icons on OK/Cancel; Blender-style dialogs have plain text buttons
+        app.setStyleSheet(stylesheet() + "\nQDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }\n")
     app.setProperty("orrunfx_theme", THEME["name"])
 
 
@@ -772,12 +771,15 @@ def refresh_app_theme(app=None) -> None:
     app = app or QApplication.instance()
     if app is None:
         return
+    from .stage.glass import filters_paused
+
     app.setProperty("orrunfx_theme", None)
     apply_app_theme(app)
-    for w in app.topLevelWidgets():
-        if w.styleSheet():  # windows that set the stylesheet themselves (MainWindow) get the new one
-            w.setStyleSheet(stylesheet())
-        w.update()
+    with filters_paused(app):
+        for w in app.topLevelWidgets():
+            if w.styleSheet():  # windows that set the stylesheet themselves (MainWindow) get the new one
+                w.setStyleSheet(stylesheet())
+            w.update()
 
 
 def contrast_failures(t: dict, pairs: list | None = None) -> list[str]:

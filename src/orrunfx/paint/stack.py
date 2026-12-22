@@ -132,7 +132,7 @@ class Compiled:
         self.radius = samples.median_radius
         base = samples.base()
         self.base = base
-        self._row([5, self._put(np.concatenate([np.asarray(base[c], np.float64).reshape(len(samples), -1)
+        self._row([5, self._put(np.concatenate([np.asarray(base[c], np.float32).reshape(len(samples), -1)
                                                 for c in CHANNELS], 1))])
         self._emit(with_metal(layers), 0)
 

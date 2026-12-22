@@ -4,8 +4,8 @@
   measured list (newline-separated ids, ``module::`` for a whole module), from the ``where`` job.
 * ``ORRUNFX_SHARD=k/n`` with ``ORRUNFX_DURATIONS_MAP=<map>``: keep only shard ``k``'s modules.
   A map alone also puts the longest modules first (CI passes xdist ``--no-loadscope-reorder`` to keep that order).
-* ``ORRUNFX_DURATIONS_OUT=<folder>``: write each test's setup and call seconds there (one file per xdist
-  worker), for main's durations map.
+* ``ORRUNFX_DURATIONS_OUT=<folder>``: write each test's setup, call and teardown seconds there (one file
+  per xdist worker), for main's durations maps.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from orrunfx.cloud.pr_tier import deselected, longest_first, module_of, module_seconds, read_map, shards
+from orrunfx.cloud.pr_tier import PHASES, deselected, longest_first, module_of, module_seconds, read_map, shards
 
 
 def _on(name: str) -> bool:
@@ -32,6 +32,7 @@ class TierPlugin:
         self.left: list[str] = []
         self.shard = ""
         self.times: dict[str, dict[str, float]] = {}
+        self.failed: set[str] = set()
         self.saved = time.monotonic()
 
     @pytest.hookimpl(trylast=True)
@@ -71,7 +72,10 @@ class TierPlugin:
             self.left = [i.nodeid for i in drop]
 
     def pytest_runtest_logreport(self, report):
-        if report.when in ("setup", "call") and report.outcome != "rerun":
+        if report.failed:  # stopped early: its time says nothing, so the map keeps the one before (2026-12-22: one
+            self.failed.add(report.nodeid)  # broken run put 7,200 tests in the map at 0 s and the parts lost balance)
+            self.times.pop(report.nodeid, None)
+        elif report.when in PHASES and report.outcome != "rerun" and report.nodeid not in self.failed:
             self.times.setdefault(report.nodeid, {})[report.when] = round(report.duration, 3)
             if self.config is not None and time.monotonic() - self.saved > SAVE_EVERY_S:
                 self._save_times(self.config)
