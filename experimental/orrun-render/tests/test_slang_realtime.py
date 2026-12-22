@@ -388,3 +388,51 @@ def test_film_preview_pipe_skips_junk():
     b.seek(0)
     rd = F._Reader(io.BufferedReader(b))
     assert rd.recv()[0] == "frame" and rd.recv() == ("status", "done")
+
+
+def test_a_scene_goes_to_the_film_preview_without_copying_its_arrays():
+    """A painted object's arrays are gigabytes. Pickled into one message they kept Python's lock, and so the app's
+    window, for 0.6 s (and past MAX_MSG the worker never got them), so they follow the message as they are."""
+    import io
+
+    from orrunrender.slang import film_preview as F
+
+    class Pipe(io.BytesIO):
+        wrote: list = []
+
+        def write(self, b):
+            self.wrote.append(b)
+            return super().write(b)
+
+    b = Pipe()
+    big = np.arange(3 << 16, dtype=np.uint32).reshape(-1, 3)
+    msg = ("scene", 4, {"tiles": big, "again": big, "odd": big[:, ::2], "small": np.arange(5)})
+    F._send(b, msg, apart=True)
+    F._send(b, ("want", 5, None))
+    assert len(b.wrote[0]) < 1 << 20
+    assert any(isinstance(x, memoryview) and np.shares_memory(np.asarray(x), big) for x in b.wrote)
+    b.seek(0)
+    rd = F._Reader(io.BufferedReader(b))
+    kind, gen, got = rd.recv()
+    assert (kind, gen) == ("scene", 4) and rd.recv() == ("want", 5, None)
+    for k, v in msg[2].items():
+        assert got[k].dtype == v.dtype and np.array_equal(got[k], v)
+
+
+def test_scenes_painted_over_before_the_view_is_still_are_not_sent():
+    from orrunrender.slang.film_preview import FilmPreview
+
+    sent = []
+    fp = FilmPreview.__new__(FilmPreview)
+    fp._want_key = fp._latest = fp._next_scene = None
+    fp._gen, fp._key_of = 0, {}
+    fp._post = sent.append
+    cam = _scene(32).camera
+    a, b = _scene(32), _scene(32)
+    fp.set_scene(a)
+    fp.set_scene(b)
+    assert [m[0] for m in sent] == ["stop", "stop"]
+    fp.want(cam)
+    fp.want(cam)
+    assert [m[0] for m in sent[2:]] == ["scene", "want"]
+    assert sent[2][2].fields is b.fields and sent[2][1] == sent[3][1] == 3
