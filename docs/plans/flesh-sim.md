@@ -60,3 +60,21 @@ Changed on the way: tissue held by two bones is left out (joint space; it was cr
 armpit count as far apart for contact, the shoulder blade turns in its own plane (the first rule drove its tip into the
 ribs in a forward raise), no inner sliding cut reaches the armpit skin, skin 200 N/m, contact 4000 N/m. Skin bending
 stiffness up to 0.01 N m made no difference and was dropped. Skin crosses itself in the sharp fold on top of the shoulder.
+
+### After the fixes (2026-12-22, 8 mm, 113,712 live tets, CPU, 16 frames)
+
+Causes found: free tissue on the sliding side of a cut was still bolted to the bone it slides on (it crushed the
+subscapularis and drove the fold), and once freed it sank into the ball of the arm bone. Now only the copy with bone in it is
+held, the cuff muscles slide over the ball, and the arm bone (4 mm in from its surface) is solid to tissue. Settings:
+bulk 1 MPa, skin 300 N/m, contact 4000 N/m, contact skips pairs under 12 mm at rest.
+
+| # | Side raise 150 | Forward raise 120 | Verdict |
+| --- | --- | --- | --- |
+| S1 | 0.12 % inside out at worst | 0.11 % | pass |
+| S2 | whole -0.6 %, every muscle within 5 % | whole -0.6 %; all within 5 % but the small coracobrachialis (40 ml), -7.7 % | pass |
+| S3 | 0.10 % | 0.43 % | pass |
+| S4 | 1.94x | 1.69x | pass |
+| S5 | 1.0 s a frame before these fixes; to be timed again | same | not confirmed |
+| S6 | armpit opens, no web, no hole | same | owner's eye |
+
+Left over: a few grid points still sit inside the arm bone (19 of them deeper than 2 mm, one 14 mm).
