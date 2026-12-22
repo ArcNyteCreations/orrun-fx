@@ -47,7 +47,8 @@ class MatchCommands:
 
     def match_start(self, name: str, keep: str, take: str, points: str = "chest") -> dict:
         """Start matching two body files (OBJ, glTF, GLB): ``keep`` is the body whose mesh stays, ``take`` the one a
-        shape comes from. ``points`` picks the list of spots to place. Nothing is copied into the scene."""
+        shape comes from. ``points`` picks what is matched, and so the
+        list of spots to place: "chest" or "mouth" (the lips). Nothing is copied into the scene."""
         from ..character.match import mesh as MM
         from ..character.match import points as PT
 
@@ -148,6 +149,7 @@ class MatchCommands:
 
     def _match_map(self, m: dict):
         """(body A, the map, the check's answer), kept for the last match worked on."""
+        from ..character.match import mouth as MO
         from ..character.match import points as PT
         from ..character.match import wrap as W
 
@@ -164,12 +166,16 @@ class MatchCommands:
                        f"{'the body that stays' if nxt[1] == 'a' else 'the source body'}")
         a, b = self._match_body(m, "a"), self._match_body(m, "b")
         try:
-            mp = W.lay_match(a, b, m)
-            answer = W.check(mp)
+            if m["list"] == "mouth":
+                mp = MO.lay_mouth(a, b, m)
+                answer = MO.check(mp)
+            else:
+                mp = W.lay_match(a, b, m)
+                answer = W.check(mp)
         except ValueError as e:
             raise _err(str(e)) from None
         answer |= {"match": m["name"], "size_ratio": round(mp.scale, 4),
-                   "fold_guides": len(mp.guides[0]), "surface_gap_mm": round(mp.stats["gap_median_mm"], 2), "doubts": PT.doubts(m)}
+                   "list": m["list"], "fold_guides": len(mp.guides[0]), "surface_gap_mm": round(mp.stats["gap_median_mm"], 2), "doubts": PT.doubts(m)}
         self.__dict__["_match_kept"] = (key, (a, mp, answer))
         return a, mp, answer
 
@@ -177,7 +183,7 @@ class MatchCommands:
         """Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
         from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
         of the body that stays). Over 5 mm at any of them fails, and so does a breast with no clear fold, where nothing
-        can be checked (``unchecked``). ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+        can be checked (``unchecked``). Lips are checked the same way on the line between them, within 3 mm. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
         smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles."""
         return copy.deepcopy(self._match_map(self._match(match))[2])
 
@@ -188,15 +194,19 @@ class MatchCommands:
         exactly the same, and its polygons beyond a ring of finer triangles round it; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
         ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
         (0.4 to 1.25) makes them smaller or larger.
+        A "mouth" match moves the lips and leaves both options alone; the skin inside the mouth stays the body's own.
         ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
         skin matches the finer patch; fingers, toes and ears keep their triangles. Then every point has a new number. Refused when the check fails, unless ``even_if_off``."""
         from ..character.match import mesh as MM
+        from ..character.match import mouth as MO
         from ..character.match import transfer as TR
 
         m = self._match(match)
         p = Path(out)
         if part not in TR.PARTS:
             raise _err(f"part is one of {', '.join(TR.PARTS)}")
+        if m["list"] == "mouth" and (part != "breasts" or size != 1.0):
+            raise _err("part and size are for a chest match")
         if not TR.SIZES[0] <= size <= TR.SIZES[1] or (part != "nipples" and size != 1.0):
             raise _err(f"size is {TR.SIZES[0]:g} to {TR.SIZES[1]:g}, for part 'nipples' only")
         if not 0 <= smooth <= TR.SMOOTHEST:
@@ -211,9 +221,15 @@ class MatchCommands:
                    else "no clear fold was found on both bodies, so nothing could be checked")
             if answer["points"] and answer["worst_mm"] <= answer["limit_mm"]:
                 why = f"no clear fold was found under the {' and '.join(answer['unchecked'])} breast"
+            if m["list"] == "mouth":
+                why = ("no clear line was found between the lips" if answer["unchecked"] else
+                       f"the line between the lips lands {answer['worst_mm']} mm off (limit {answer['limit_mm']:g} mm)")
             raise _err(f"the check failed: {why}. Fix the points, or use even_if_off to look at it anyway")
         try:
-            body, report = TR.transfer(a, mp, m, part=part, size=size, smooth=smooth)
+            if m["list"] == "mouth":
+                body, report = MO.transfer(a, mp, m, smooth=smooth)
+            else:
+                body, report = TR.transfer(a, mp, m, part=part, size=size, smooth=smooth)
             MM.write_obj(p, body, Path(m["a"]["path"]).parent)
         except (OSError, ValueError) as e:
             raise _err(str(e)) from None

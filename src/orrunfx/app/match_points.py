@@ -101,6 +101,7 @@ class BodyView(QWidget):
         self.side = side
         self.body: Body | None = None
         self.message = "No body yet"
+        self.kind = "chest"  # what the match is about: where a first look goes
         self.dots: dict[str, tuple[int, str, np.ndarray]] = {}  # name -> (number, role, place)
         self.active: str | None = None
         self.colour = True
@@ -126,12 +127,13 @@ class BodyView(QWidget):
         self.update()
 
     def home(self) -> None:
-        """The chest from the front (the first list is about it), a good first look at a standing body."""
+        """The chest, or the face for lips, from the front."""
         b = self.body
         if b is None:
             return
-        self.centre = (b.lo + b.hi) / 2 + b.up * 0.22 * b.height
-        self.span = 0.5 * b.height
+        face = self.kind == "mouth"
+        self.centre = (b.lo + b.hi) / 2 + b.up * (0.42 if face else 0.22) * b.height
+        self.span = (0.16 if face else 0.5) * b.height
         self.set_view("Front")
 
     def set_view(self, name: str) -> None:
@@ -330,6 +332,11 @@ class MatchPoints(QWidget):
         self.picker = QComboBox()
         self.picker.setAccessibleName("Match")
         self.picker.activated.connect(lambda _i: self.show_match(self.picker.currentText()))
+        self.kind = QComboBox()
+        for key, label in PT.LIST_LABELS.items():
+            self.kind.addItem(label, key)
+        self.kind.setAccessibleName("What to match")
+        self.kind.setToolTip("What the next new match is for: it decides which points are asked")
         self.new_btn = QPushButton("New Match…")
         self.new_btn.clicked.connect(lambda: self.new_match())
         self.colour_btn = QPushButton("Colours")
@@ -343,7 +350,7 @@ class MatchPoints(QWidget):
         self.match_save_btn = QPushButton("Save")
         self.match_save_btn.setToolTip("Save the scene, its points included (Ctrl+S)")
         self.match_save_btn.clicked.connect(lambda: win.act_save_quick.trigger())
-        for x in (self.picker, self.new_btn, self.colour_btn, self.match_undo_btn, self.match_redo_btn, self.match_save_btn):
+        for x in (self.picker, self.kind, self.new_btn, self.colour_btn, self.match_undo_btn, self.match_redo_btn, self.match_save_btn):
             top.addWidget(x)
         top.addStretch(1)
         lay.addLayout(top)
@@ -401,7 +408,7 @@ class MatchPoints(QWidget):
         foot = QHBoxLayout()
         foot.addStretch(1)
         self.check_btn = QPushButton("Check")
-        self.check_btn.setToolTip("Match the bodies from your points and measure how far off the fold under the breast lands")
+        self.check_btn.setToolTip("Match the bodies from your points and measure how far off the fold under the breast, or the line between the lips, lands")
         self.check_btn.clicked.connect(lambda: self._work("match_check", "Matching the bodies (about a minute, longer for a very dense sculpt)…"))
         self.part = QComboBox()
         self.part.addItem("Whole breasts", "breasts")
@@ -488,7 +495,12 @@ class MatchPoints(QWidget):
             return
         spots, now = PT.spots(m["list"]), self.current()
         doubt = {(d["side"], d["point"]) for d in PT.doubts(m)}
+        for w in (self.part, self.nipple_size):
+            w.setVisible(m["list"] == "chest")
         for side, v in self.views.items():
+            if v.kind != m["list"]:
+                v.kind = m["list"]
+                v.home()
             at = m["points"]
             v.dots = {s.key: (i + 1, s.role, np.array(at[s.key][side], float)) for i, s in enumerate(spots)
                       if side in at.get(s.key, {})}
@@ -613,7 +625,7 @@ class MatchPoints(QWidget):
             k += 1
         self._starting = f"match{k}"
         self.prompt.setText("Reading the bodies…")
-        self.win.send("match_start", name=self._starting, keep=keep, take=take)
+        self.win.send("match_start", name=self._starting, keep=keep, take=take, points=self.kind.currentData())
 
     def _work(self, command: str, text: str, **args) -> None:
         self.said.setText(text)
@@ -630,8 +642,10 @@ class MatchPoints(QWidget):
         if path:
             path = path if path.lower().endswith(".obj") else f"{path}.obj"
             self._work("match_transfer", "Moving the shape…", out=path, even_if_off=not self.answer["passed"],
-                       part=self.part.currentData(), size=self.nipple_size.value() / 100 if self.nipple_size.isEnabled() else 1.0,
-                       smooth=2 if self.smooth.isChecked() else 0)
+                       smooth=2 if self.smooth.isChecked() else 0,
+                       **({} if self.answer["list"] == "mouth" else {
+                           "part": self.part.currentData(),
+                           "size": self.nipple_size.value() / 100 if self.nipple_size.isEnabled() else 1.0}))
 
     # -- the engine's answers ----------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
@@ -659,6 +673,11 @@ class MatchPoints(QWidget):
 
     @staticmethod
     def verdict(answer: dict) -> str:
+        if answer["list"] == "mouth":
+            if answer["unchecked"]:
+                return "Not checked: no clear line between the lips was found on both faces."
+            return (f"Check {'passed' if answer['passed'] else 'failed'}: the line between the lips is up to "
+                    f"{answer['worst_mm']:.1f} mm off (limit {answer['limit_mm']:g} mm).")
         if not answer["points"]:
             return "Not checked: no clear fold under the breast was found on both bodies."
         rows = ", ".join(f"{r['name']} {r['off_mm']:.1f} mm" for r in answer["points"])

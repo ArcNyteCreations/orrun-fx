@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Match Points on lips (docs/plans/match-points.md). The faces are made up; the source's lips are modelled shut, the
+kept face has two real lips with a pocket behind them."""
+
+import numpy as np
+import orrunfx_match_bodies as B
+import pytest
+
+from orrunfx.character.match import mesh as MM
+from orrunfx.character.match import mouth as MO
+from orrunfx.character.match import points as PT
+from orrunfx.character.match import surface as S
+from orrunfx.character.match import transfer as TR
+
+
+def body(V, F):
+    return MM.BodyMesh("", V, np.zeros((0, 2)), F, np.full_like(F, -1), np.full(len(F), -1), [], [])
+
+
+@pytest.fixture(scope="module")
+def pair():
+    a, b = body(*B.face(0.003, **B.FACE_KEEP)), body(*B.face(0.0018, **B.FACE_TAKE))
+    m = B.match(B.face_places(**B.FACE_KEEP), B.face_places(**B.FACE_TAKE), "mouth")
+    return a, b, m, MO.lay_mouth(a, b, m)
+
+
+@pytest.fixture(scope="module")
+def moved(pair):
+    a, _, m, mp = pair
+    return MO.transfer(a, mp, m, detail=0.001)
+
+
+def front(mesh, x, y):
+    """How far forward the skin is there."""
+    o = np.array([[x, y, 0.3]])
+    t, f, _ = S.query(mesh.V, mesh.F).ray(o, np.array([[0, 0, -1.0]]), 0.5)
+    assert f[0] >= 0
+    return 0.3 - t[0]
+
+
+def test_seven_points_are_asked_and_the_line_is_found(pair):
+    _, _, m, mp = pair
+    PT.check_matches([m])
+    assert len(PT.spots("mouth")) == 7 and PT.next_point(m) is None
+    for f in (mp.a, mp.b):
+        assert np.abs(f.line[:, 1] - B.LINE).max() < 1.2e-3 and f.depth.min() > 1e-3
+    r = MO.check(mp)
+    assert r["passed"] and len(r["points"]) == 8 and r["worst_mm"] <= r["limit_mm"] == 3.0 and not r["unchecked"]
+
+
+def test_lips_come_from_the_source(pair, moved):
+    a, b, _, mp = pair
+    got, rep = moved
+    for t in (0.5, -0.5):  # halfway up each lip, a little off the middle where no edge lies
+        before = front(a, 0.0031, B.LINE + t * B.FACE_KEEP["tall"])
+        after = front(got, 0.0031, B.LINE + t * B.FACE_KEEP["tall"])
+        want = (B.FACE_TAKE["full"] / mp.scale - B.FACE_KEEP["full"]) * 0.8
+        assert after - before == pytest.approx(want, abs=0.0012)
+    assert rep["open_edges_added"] == 0 and rep["turned_over"] <= 20
+    assert rep["through_each_other_after_mm"]["deepest"] < 0.3
+    far = np.linalg.norm(a.V - [0, B.LINE, 0.095], axis=1) > 0.05
+    np.testing.assert_array_equal(got.V[:len(a.V)][far], a.V[far])
+
+
+def test_the_mouth_can_still_open(pair, moved):
+    """The two lips stay two sheets joined only at the corners and behind, with the pocket's end where it was."""
+    a, _, _, _ = pair
+    got = moved[0]
+    assert TR._open_edges(MM.weld(got.V)[1][got.F]) == TR._open_edges(MM.weld(a.V)[1][a.F])
+    r = moved[1]
+    assert r["points_that_follow"] > 100
+    end = np.flatnonzero((np.abs(a.V[:, 1] - B.LINE) < 1e-9) & (np.abs(a.V[:, 0]) < 0.01) & (a.V[:, 2] < 0.08)
+                         & (a.V[:, 2] > 0.05))
+    assert len(end) and np.linalg.norm(got.V[end] - a.V[end], axis=1).max() < 0.0035
+
+
+def test_another_unit_and_winding_and_a_smoothed_face(pair):
+    a, b, m, mp = pair
+    cm = MM.BodyMesh("", 100 * a.V, a.VT, a.F[:, ::-1], a.FT, a.M, [], [])
+    m2 = {**m, "a": {**m["a"], "scale": 0.01},
+          "points": {k: {"a": [100 * x for x in p["a"]], "b": p["b"]} for k, p in m["points"].items()}}
+    mp2 = MO.lay_mouth(cm, b, m2)
+    assert MO.check(mp2)["worst_mm"] == pytest.approx(MO.check(mp)["worst_mm"], abs=0.02)
+    got, rep = MO.transfer(cm, mp2, m2, detail=0.0015, smooth=1)
+    assert rep["open_edges_added"] == 0 and rep["turned_over"] <= 40 and len(got.F) > 4 * len(a.F)
+    assert front(MM.BodyMesh("", got.V / 100, got.VT, got.F, got.FT, got.M, [], []), 0.0031, B.LINE + 0.0045) > front(
+        a, 0.0031, B.LINE + 0.0045) + 0.0008
+
+
+def test_a_flat_face_and_a_wrong_line_do_not_pass(pair):
+    a, _, m, mp = pair
+    flat = {**B.FACE_TAKE, "full": 0.0}
+    m2 = B.match(B.face_places(**B.FACE_KEEP), B.face_places(**flat), "mouth")
+    r = MO.check(MO.lay_mouth(a, body(*B.face(0.002, **flat)), m2))
+    assert not r["passed"] and r["unchecked"] == ["mouth"]
+    off = MO.MouthMap(mp.a, mp.b, lambda p: mp.warp(p) + [0, 0.006, 0], mp.plain, mp.scale, mp.guides, mp.stats)
+    assert not MO.check(off)["passed"]
+
+
+def test_swapped_corners_are_doubted(pair):
+    m = pair[2]
+    assert PT.doubts(m) == []
+    pts = {k: dict(p) for k, p in m["points"].items()}
+    pts["left_corner"]["b"], pts["right_corner"]["b"] = pts["right_corner"]["b"], pts["left_corner"]["b"]
+    d = PT.doubts({**m, "points": pts})
+    assert d and d[0]["side"] == "b" and "swapped" in d[0]["why"]
+    pts = {k: dict(p) for k, p in m["points"].items()}
+    pts["upper_lip"]["a"] = [0.012, *pts["upper_lip"]["a"][1:]]
+    assert [x["point"] for x in PT.doubts({**m, "points": pts})] == ["upper_lip"]

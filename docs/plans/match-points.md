@@ -130,3 +130,22 @@ turned over (gathered towards the fold and the region's edge), and the edge slop
 degrees. **The owner's verdict on the look (2026-12-22): "really good"**, so this pair
 passes. That run used the first version of the finder. Reading, fitting and moving took 6 minutes and 28 GB with a source of 33 M
 triangles.
+
+## Lips (2026-12-22)
+
+Arc asked for "only the nipples and lips". A "Lips" match (`points="mouth"`, `character/match/mouth.py`) asks for 7 points:
+the two corners, the middle of the upper and lower lip's edge, under the nose, the nose's tip and the chin.
+
+- **The line between the lips** is found on both faces from the front: at 17 places between the corners, the deepest
+  groove between the two lip edges, as one even line. Every other place holds the map; the 8 between only check it
+  (over 3 mm fails, and so does a mouth without a clear groove).
+- **Upper and lower lip never mix**: skin above the line only takes the source's skin from above its line. The change is
+  one smooth field for both lips.
+- **The mouth still opens**: the skin inside stays the body's own and follows the lips, fading out 18 mm in.
+- The nose stays as it is; the change fades to nothing over the outer 30 % of the patch.
+
+On 26 pairs of free faces (MakeHuman, every mouth, nose, chin and cheek slider at random, clicks 2 mm off, seeds 20 to 31 used while
+building it, 40 to 53 not): the line check passes on all, worst 2.45 mm. Before and after, the median distance from the
+source's lip shape falls in 19 of the 26 (by a fifth in the
+middle pair) and rises in 7, by up to 45 %. **Not good yet:** every pair has turned-over triangles (1 to 1150), and the two lips press into each other by up to 0.75 mm (0.65 mm
+in the free faces themselves). Arc has not seen a result yet: the gate is Arc's eye on the CC4 body.
