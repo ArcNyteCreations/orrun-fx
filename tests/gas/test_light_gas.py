@@ -30,6 +30,8 @@ def _take_off(light: bool, hot: float = 1200.0, radius: float = 0.2) -> float:
     field = np.zeros(g.capacity * 512, np.float32)
     field[g.voxel_index(g.voxel_coords()[ball])] = hot
     g.set_field("temperature", field)
+    if light:
+        g.set_field("mass", -field / (300.0 + field))
     dt, n = 0.002, 10
     for _ in range(n):
         s.step(dt)
@@ -38,6 +40,22 @@ def _take_off(light: bool, hot: float = 1200.0, radius: float = 0.2) -> float:
     a = float(g.values("w").reshape(ball.shape)[ball].mean()) / (n * dt * 9.81)
     s.close()
     return a
+
+
+def test_a_fire_gives_off_the_power_asked_for():
+    """Heat and unburnt fuel in the air grow by exactly what the bed gives off (radiation off), swirls or not."""
+    from orrunfx.gas import fire_gate as fg
+
+    s = fg.fire(60.0, (0.15, 0.15, 0.04), 0.05, (0.6, 2.0), split=True, radiation=0.0, noise=0.0)
+    held = []
+    for _ in range(48):
+        s.step(1 / 96)
+        c = s.cg
+        gas = (1.0 + c.values("mass")).astype(np.float64)
+        held.append(float((gas * (c.values("temperature") + 1600.0 * c.values("fuel"))).sum()) * c.dx**3 * 1.177 * 1.005)
+    s.close()
+    assert held[-1] == pytest.approx(60.0 * 48 / 96, rel=0.03)
+    assert held[-1] - held[23] == pytest.approx(60.0 * 24 / 96, rel=0.03)
 
 
 def test_a_hot_ball_takes_off_as_its_weight_says():

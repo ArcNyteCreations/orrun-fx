@@ -75,7 +75,7 @@ def test_a_small_fire_has_a_core_of_fuel_and_no_air():
     fg.run(s, 0.35)
     d, _ = fg.dense(s, ("fuel", "temperature", "burnt", "flame"))
     c = tuple(np.array(d["fuel"].shape[:2]) // 2)
-    assert d["fuel"][c].max() > 4.0  # the middle of the bed: rich
+    assert d["fuel"][c].max() > 0.8 and d["burnt"][c].max() > 0.7  # the middle: fuel left over, little air
     assert d["temperature"].max() > 950.0 and d["temperature"].max() < 2250.0
     lit = d["temperature"] > 1000.0
     assert lit.any() and d["burnt"][lit].min() > 0.2

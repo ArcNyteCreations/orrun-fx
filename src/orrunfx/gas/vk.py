@@ -26,7 +26,7 @@ from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, leve
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
-           "gas_grow", "gas_advect_flux_all", "gas_light_push", "gas_keep_pressure", "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
+           "gas_grow", "gas_diffuse_mass", "gas_advect_mass", "gas_fill_space", "gas_bed", "gas_advect_flux_all", "gas_light_push", "gas_keep_pressure", "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
@@ -54,6 +54,7 @@ BED_FUEL = 8.7  # and in what hot wood gives off (14 MJ/kg)
 SWIRL_GAIN = 1.75  # noise potential to swirl speed, measured: gives the rms the energy asks for (test_split.py)
 SWIRL_TURN = 0.3  # how fast swirls change as they are carried (share of the gas speed over their size)
 DIFFUSE_STEPS = 12  # most explicit mixing steps a gas step is split into (GasSettings.molecular)
+FILL_SHARE = 0.7  # of a mismatch between a voxel and the gas in it that one step makes good (GasSettings.light_gas)
 FINE_NU = 0.5 ** (4.0 / 3.0)  # eddy viscosity left below half-size voxels (energy falls as size^(2/3))
 HOT_NU = 3.0e-4  # m^2/s: air's own viscosity near a flame's temperature
 FM_COURANT = 1.5  # most cells a flow-map step may carry velocity (the ring gates run at 1)
@@ -544,7 +545,7 @@ class VkOxygenCombustion:
                p=(g["fuel"], g["temperature"], g["density"], g["flame"], g["expansion"], g["burnt"],
                   g["nu_t" if nu else "tmp_a"]),
                s=(self.ignition, max(self.ignition_range, 1e-3), self.heat, self.max_temperature, self.soot,
-                  self.expansion, dt, max(solver.s.ambient, 1.0), self.soot_rate, self.soot_burn,
+                  0.0 if solver.by_mass else self.expansion, dt, max(solver.s.ambient, 1.0), self.soot_rate, self.soot_burn,
                   max(solver.s.subgrid_cv, 1e-3), abs(float(np.linalg.norm(solver.s.gravity))), self.radiation),
                i=(int(nu),))
 
@@ -622,6 +623,7 @@ class VkGasSolver:
                 raise ValueError("light_gas needs maccormack velocity")
             for name in ("p_now", "p_last"):
                 g.add_field(name)
+            self.cg.add_field("mass")  # the gas's density over ambient air's, less 1 (0 where nothing is)
         self._dt_last = 0.0
         self._push = 1.0  # how much harder than ambient air the lightest gas is pushed (light_gas)
         for c in channels or [Channel("density"), Channel("temperature", threshold=0.5)]:
@@ -823,11 +825,15 @@ class VkGasSolver:
         if conservative:
             cg = self.cg
             for c in self.channels.values():
-                if c.intensive:
+                if c.intensive and not self.by_mass:
                     pl.add("gas_undilute", cg.threads, cg.addr, p=(cg[c.name], cg["expansion"]), s=(dt,))
         pl.add("gas_fill", self.cg.threads, self.cg.addr, p=(self.cg["expansion"],), s=(0.0,))
         for r in self.reactions:
             r(self, pl, dt)
+        if self.by_mass:
+            cg, self.uses_expansion = self.cg, True
+            pl.add("gas_fill_space", cg.threads, cg.addr, p=(cg["mass"], cg["temperature"], cg["expansion"]),
+                   s=(max(self.s.ambient, 1.0), FILL_SHARE / dt))
         if split:
             self._coarse_copies(pl)
         self._forces(pl, dt)
@@ -878,7 +884,8 @@ class VkGasSolver:
             pl.add("gas_swirl", f.threads, f.addr, p=(f["u"], f["v"], f["w"], f["nu_t"]),
                    s=(s.detail * SWIRL_GAIN * per_nu * size, 1.0 / size, self._turned, *(float(x) for x in self._carried)),
                    i=(s.seed + 101,))
-        pl.add("gas_swell", f.threads, f.addr, p=(f["u"], f["v"], f["w"], f["expansion"]))
+        if not self.by_mass:
+            pl.add("gas_swell", f.threads, f.addr, p=(f["u"], f["v"], f["w"], f["expansion"]))
 
     def _gas_drift(self, pl: Plan) -> tuple[np.ndarray, float]:
         """Mean velocity of the hot gas (weighted by its heat), wind included, and its size [m/s]."""
@@ -1041,6 +1048,8 @@ class VkGasSolver:
             pose = [float(x) for x in src.transform] + [float(x) for x in src.size]
             freq = 1.0 / max(src.noise_size, 1e-4)
             for name, amount in src.values.items():
+                if name == "temperature" and src.fire_power > 0.0 and self.by_mass:
+                    continue  # that of the gas it gives off (gas_bed)
                 if name in self.channels and amount != 0.0:
                     pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
                            s=(*pose, float(amount), dt, src.noise, freq, self.time), i=(src.shape, src.mode, src.seed))
@@ -1056,10 +1065,15 @@ class VkGasSolver:
                 pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["temperature"],),
                        s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed))
             if src.fire_power > 0.0 and "burnt" in self.channels:
-                # a bed or wick gives off hot gas of a fixed mixture (BED_FUEL, the rest cannot burn, no air), just fast
-                # enough to carry fire_power out of its top
+                # a bed or wick gives off hot gas of a fixed mixture (BED_FUEL, the rest cannot burn, no air)
                 v = source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed)
-                if v > 0.0:
+                if v > 0.0 and self.by_mass:  # exactly as much as holds fire_power
+                    bed = max(src.values.get("temperature", 0.0), 0.0)
+                    held = air_density(self.s.ambient) * CP_AIR * (self.fuel_heat * BED_FUEL + bed)
+                    pl.add("gas_bed", cg.threads, cg.addr, p=(cg["mass"], cg["temperature"], cg["fuel"], cg["burnt"]),
+                           s=(*pose, src.fire_power * 1000.0 / (held * v), dt, src.noise, freq, self.time, bed),
+                           i=(src.shape, src.seed, int(self.fuel_heat), 2250))
+                elif v > 0.0:  # just fast enough to carry fire_power out of its top
                     for name, amount, noise in (("fuel", BED_FUEL, src.noise), ("burnt", 1.0 - BED_FUEL / FUEL_PURE, 0.0)):
                         pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
                                s=(*pose, amount, dt, noise, freq, self.time), i=(src.shape, 0, src.seed))
@@ -1094,6 +1108,16 @@ class VkGasSolver:
         for axis, name in enumerate(("u", "v", "w")):
             self._advect_field(pl, name, axis, dt, False, g[name + "2"])
 
+    @property
+    def by_mass(self) -> bool:
+        """Channels move and mix by mass, not volume (GasSettings.light_gas; all of them fit one dispatch)."""
+        return self.s.light_gas and "temperature" in self.channels and len(self.channels) <= 5
+
+    @property
+    def shares(self) -> set:
+        """Channels that are a part or property of the gas and so ride on its mass (by_mass)."""
+        return {c.name for c in self.channels.values() if c.intensive or c.name == "temperature"}
+
     def _swap(self, a: str, b: str, grid=None) -> None:
         """Field ``a`` was just written into scratch ``b``: trade buffers instead of copying back."""
         f = (grid or self.grid).fields
@@ -1103,17 +1127,24 @@ class VkGasSolver:
         g = self.cg
         h = dt / sub
         u, v, w = g["u"], g["v"], g["w"]
-        names = list(self.channels)
+        by_mass = self.by_mass
+        names = ["mass", *self.channels] if by_mass else list(self.channels)
         for at in range(0, len(names), 6):
             some = names[at:at + 6]
             for q in range(len(some)):
                 g.add_field(f"flux_{q}")
-            below = sum(int(self.channels[c].nonneg) << q for q, c in enumerate(some))
+            below = sum(int(c != "mass" and self.channels[c].nonneg) << q for q, c in enumerate(some))
             for _ in range(sub):
                 src = [g[c] for c in some]
                 dst = [g[f"flux_{q}"] for q in range(len(some))]
                 pad = [src[0]] * (6 - len(some))
-                pl.add("gas_advect_flux_all", g.threads, g.addr, p=(u, v, w, *src, *pad, *dst), s=(h,), i=(len(some), below))
+                if by_mass:
+                    shares = sum(int(c in self.shares) << q for q, c in enumerate(some))
+                    pl.add("gas_advect_mass", g.threads, g.addr,
+                           p=(u, v, w, *src, *pad, *dst), s=(h,), i=(len(some), below, shares))
+                else:
+                    pl.add("gas_advect_flux_all", g.threads, g.addr, p=(u, v, w, *src, *pad, *dst), s=(h,),
+                           i=(len(some), below))
                 for q, c in enumerate(some):
                     self._swap(c, f"flux_{q}", g)
         self.last_flux_substeps = sub
@@ -1171,20 +1202,42 @@ class VkGasSolver:
         if s.molecular and "temperature" in self.channels:
             pl.add("gas_molecular", n, g.addr, p=(g["nu_t"], g["temperature"]), s=(s.ambient, nu_max, 1.0))
         k = dt / (g.dx * g.dx)
+        by_mass = self.by_mass
         for axis, name in enumerate(("u", "v", "w")):
             for _ in range(sub):
-                pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
+                if by_mass:
+                    pl.add("gas_diffuse_mass", n, g.addr, p=(g["nu_t"], g["temperature"], *[g[name]] * 4, *[g["tmp_a"]] * 4),
+                           s=(k, 1.0, s.ambient), i=(axis, 1))
+                else:
+                    pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
                 self._swap(name, "tmp_a")
         if self.cg is not g:
             self._fine_mixing(pl, dt * sub, inv_pr)
             return
-        ks = sdt / (g.dx * g.dx)
-        for c in self.channels.values():
-            if not c.diffuses:
+        self._mix_channels(pl, g, sdt / (g.dx * g.dx), inv_pr, sub, "tmp_a")
+
+    def _mix_channels(self, pl: Plan, g: VkGrid, k: float, inv_pr: float, sub: int, scratch: str) -> None:
+        """``sub`` mixing steps of every channel that mixes, by mass where hot gas is light."""
+        names = [c.name for c in self.channels.values() if c.diffuses]
+        shares = [c for c in names if c in self.shares] if self.by_mass else []
+        for at in range(0, len(shares), 4):
+            some = shares[at:at + 4]
+            for q in range(len(some)):
+                g.add_field(f"flux_{q}")
+            for _ in range(sub):
+                src, dst = [g[c] for c in some], [g[f"flux_{q}"] for q in range(len(some))]
+                pad = 4 - len(some)
+                pl.add("gas_diffuse_mass", g.threads, g.addr,
+                       p=(g["nu_t"], g["mass"], *src, *src[:1] * pad, *dst), s=(k, inv_pr, 0.0),
+                       i=(3, len(some)))
+                for q, c in enumerate(some):
+                    self._swap(c, f"flux_{q}", g)
+        for c in names:
+            if c in shares:
                 continue
             for _ in range(sub):
-                pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(ks, inv_pr), i=(3,))
-                self._swap(c.name, "tmp_a")
+                pl.add("gas_diffuse_var", g.threads, g.addr, p=(g[c], g["nu_t"], g[scratch]), s=(k, inv_pr), i=(3,))
+                self._swap(c, scratch, g)
 
     def _fine_mixing(self, pl: Plan, dt: float, inv_pr: float) -> None:
         """The channels' subgrid and molecular mixing on the fine grid."""
@@ -1194,13 +1247,7 @@ class VkGasSolver:
         pl.add("gas_prolong", f.threads, f.addr, p=(g["nu_sgs"], f["nu_t"]), s=(FINE_NU,), i=(3,), g2=g.addr)
         if s.molecular and "temperature" in self.channels:
             pl.add("gas_molecular", f.threads, f.addr, p=(f["nu_t"], f["temperature"]), s=(s.ambient, nu_max * sub, 1.0))
-        for c in self.channels.values():
-            if not c.diffuses:
-                continue
-            for _ in range(sub):
-                pl.add("gas_diffuse_var", f.threads, f.addr, p=(f[c.name], f["nu_t"], f["tmp_c"]),
-                       s=(dt / sub / (f.dx * f.dx), inv_pr), i=(3,))
-                self._swap(c.name, "tmp_c", f)
+        self._mix_channels(pl, f, dt / sub / (f.dx * f.dx), inv_pr, sub, "tmp_c")
 
     def _walls(self, pl: Plan) -> None:
         g, n = self.grid, self.grid.threads

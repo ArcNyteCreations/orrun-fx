@@ -441,6 +441,108 @@ ENTRY void gas_advect_flux_all(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID
     }
 }
 
+// the value a face with Courant number c takes from behind it
+float limited_face(float c, float b2, float b1, float a1, float a2)
+{
+    float fu = c < 0.0 ? a1 : b1, fuu = c < 0.0 ? a2 : b2, fd = c < 0.0 ? b1 : a1;
+    return fu + 0.5 * (1.0 - abs(c)) * mc_slope(fu - fuu, fd - fu);
+}
+
+ENTRY void gas_advect_mass(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // gas_advect_flux_all for gas that keeps its own mass: faces carry mass, and heat and mixture shares ride on it, so
+    // none is made or lost. Equal volumes at 1500 K and 300 K make gas of 500 K, five parts of it air; averaging by
+    // volume made 900 K, half of it air, and flames twice too tall.
+    // p0..2 u v w, p3..8 src (the first is the gas's density / ambient air's, less 1), p9..14 dst; s0 dt;
+    // i0 fields, i1 bit per field: never below 0, i2 bit per field: a share (the rest is matter per volume)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float dt = A.s[0];
+    float cr[6], r[15], mf[6];
+    int m[15];
+    float r0 = 1.0 + A.p[3][n];
+    float mass = r0;
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int3 o = int3(step_of(axis, 0), step_of(axis, 1), step_of(axis, 2));
+        cr[2 * axis] = face_speed(g, A.p[axis], axis, i, j, k) * dt * g.inv_dx;
+        cr[2 * axis + 1] = face_speed(g, A.p[axis], axis, i + o.x, j + o.y, k + o.z) * dt * g.inv_dx;
+        for (int q = 0; q < 5; q++)
+        {
+            int e = index_n(g, i + (q - 2) * o.x, j + (q - 2) * o.y, k + (q - 2) * o.z);
+            m[5 * axis + q] = e;
+            r[5 * axis + q] = e < 0 ? 1.0 : 1.0 + A.p[3][e];
+        }
+        int b = 5 * axis;
+        mf[2 * axis] = limited_flux(cr[2 * axis], r[b], r[b + 1], r[b + 2], r[b + 3]);
+        mf[2 * axis + 1] = limited_flux(cr[2 * axis + 1], r[b + 1], r[b + 2], r[b + 3], r[b + 4]);
+        mass += mf[2 * axis] - mf[2 * axis + 1];
+    }
+    mass = max(mass, 0.02);
+    A.p[9][n] = mass - 1.0;
+    for (int h = 1; h < A.i[0]; h++)
+    {
+        float* src = A.p[3 + h];
+        bool share = ((A.i[2] >> h) & 1) != 0;
+        float x = share ? src[n] * r0 : src[n];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float v[5];
+            for (int q = 0; q < 5; q++) { int e = m[5 * axis + q]; v[q] = e < 0 ? 0.0 : src[e]; }
+            float ca = cr[2 * axis], cb = cr[2 * axis + 1];
+            if (share)
+                x += mf[2 * axis] * limited_face(ca, v[0], v[1], v[2], v[3])
+                     - mf[2 * axis + 1] * limited_face(cb, v[1], v[2], v[3], v[4]);
+            else
+                x += limited_flux(ca, v[0], v[1], v[2], v[3]) - limited_flux(cb, v[1], v[2], v[3], v[4]);
+        }
+        if (share) x /= mass;
+        if (((A.i[1] >> h) & 1) != 0) x = max(x, 0.0);
+        A.p[9 + h][n] = x;
+    }
+}
+
+ENTRY void gas_fill_space(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // Gas swells until its mass at its temperature fills its voxel (constant pressure): burning, radiation and mixing
+    // all come out of this one mismatch, and what one step leaves over the next one takes.
+    // p0 density less 1, p1 temperature, p2 expansion (added to); s0 ambient, s1 share / dt
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float over = log(max((1.0 + A.p[0][n]) * (A.s[0] + max(A.p[1][n], 0.0)) / A.s[0], 0.02));
+    A.p[2][n] += clamp(over, -1.0, 1.0) * A.s[1];
+}
+
+ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // A fuel bed or wick gives off exactly its power as hot gas, whatever air blows through it.
+    // p0 density less 1, p1 temperature, p2 fuel, p3 burnt; s0..9 transform + size, s10 gas given off [1/s, of ambient
+    // density], s11 dt, s12 noise, s13 freq, s14 time, s15 its temperature; i0 shape, i1 seed, i2 heat, i3 full
+    // temperature rise of a perfect mixture
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float3 p = cell_centre(g, i, j, k);
+    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+    if (cv <= 0.0) return;
+    if (A.s[12] > 0.0)
+    {
+        float freq = A.s[13], time = A.s[14];
+        float nz = noise(rand_init(A.i[1]), float4(p * freq + float3(0.0, 0.0, -1.3 * time * freq), 0.7 * time));
+        cv *= clamp(1.0 + A.s[12] * nz, 0.0, 2.0);
+    }
+    float had = max(1.0 + A.p[0][n], 0.02), more = cv * A.s[10] * A.s[11], now = had + more;
+    float t = (had * A.p[1][n] + more * A.s[15]) / now;
+    float f = (had * A.p[2][n] + more * BED_FUEL) / now;
+    float b = (had * A.p[3][n] + more * (1.0 - BED_FUEL / FUEL_PURE)) / now;
+    // embers keep it alight on some of its own fuel: heat K a unit, cap units fresh air can burn
+    float heat = float(A.i[2]), cap = float(A.i[3]) / heat;
+    float coal = min(max(A.s[15] - t, 0.0) / heat, min(f, max(1.0 - b - f / FUEL_PURE, 0.0) * cap));
+    A.p[3][n] = min(b + coal * (1.0 / cap + 1.0 / FUEL_PURE), 1.0);
+    A.p[2][n] = f - coal;
+    A.p[1][n] = t + heat * coal;
+    A.p[0][n] = now - 1.0;
+}
+
 float neighbour_or(Grid* g, float* f, int i, int j, int k, float own)
 {
     int m = index_n(g, i, j, k);
@@ -524,6 +626,44 @@ ENTRY void gas_diffuse_var(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         acc += coef * (f[m] - f0);
     }
     A.p[2][n] = f0 + A.s[0] * A.s[1] * acc;
+}
+
+// ambient air's density over the gas's, from its temperature (amb > 0) or its own density less 1 (amb = 0)
+float warmth_at(Grid* g, float* temp, float amb, int loc, int i, int j, int k)
+{
+    if (amb <= 0.0) return 1.0 / max(1.0 + value_n(g, temp, i, j, k), 0.02);
+    float t0 = max(value_n(g, temp, i, j, k), 0.0);
+    if (loc >= 3) return amb + t0;
+    return amb + 0.5 * (t0 + max(value_n(g, temp, i - step_of(loc, 0), j - step_of(loc, 1), k - step_of(loc, 2)), 0.0));
+}
+
+ENTRY void gas_diffuse_mass(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // gas_diffuse_var by mass, for up to 4 shares (or a velocity) at once: cold air at a flame's edge is five times as
+    // dense as the flame, so what a face lets through weighs by its density and changes thin hot gas the most.
+    // p0 nu (cells), p1 temperature, or density less 1 where s2 = 0 (cells only), p2..5 f, p6..9 out; s0 dt / dx^2, s1 1 / Prandtl, s2 ambient; i0 location, i1 fields
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int loc = A.i[0], many = A.i[1];
+    float f0[4], acc[4];
+    for (int h = 0; h < 4; h++) { f0[h] = h < many ? A.p[2 + h][n] : 0.0; acc[h] = 0.0; }
+    if (index_n(g, i, j, k) >= 0)
+    {
+        float w0 = warmth_at(g, A.p[1], A.s[2], loc, i, j, k);
+        float m0 = nu_at(g, A.p[0], loc, i, j, k) / w0;
+        for (int q = 0; q < 6; q++)
+        {
+            int3 o = int3(0);
+            o[q >> 1] = (q & 1) == 0 ? -1 : 1;
+            int m = index_n(g, i + o.x, j + o.y, k + o.z);
+            if (m < 0) continue;
+            float m1 = nu_at(g, A.p[0], loc, i + o.x, j + o.y, k + o.z)
+                       / warmth_at(g, A.p[1], A.s[2], loc, i + o.x, j + o.y, k + o.z);
+            float coef = 0.5 * (m0 + m1) * w0;
+            for (int h = 0; h < many; h++) acc[h] += coef * (A.p[2 + h][m] - f0[h]);
+        }
+    }
+    for (int h = 0; h < many; h++) A.p[6 + h][n] = f0[h] + A.s[0] * A.s[1] * acc[h];
 }
 
 // inflow turbulence on an emitter: the horizontal air velocity in the source and a shell round it is pulled
@@ -665,7 +805,9 @@ ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 // burning with oxygen (docs/PYRO.md "Burning with oxygen"). Channels: fuel [units: one heats its voxel by `heat` K],
 // temp [K above ambient], dens (smoke), flame = glowing soot [parts per million by volume], burnt = share of the air
 // that is burnt gas (0 = fresh air, which is what an empty tile reads).
+static const float BED_FUEL = 8.7;  // as in gas/vk.py
 static const float FUEL_PURE = 19.0;     // units in undiluted fuel gas (46 MJ/kg over air's rho cp at 1600 K a unit)
+static const float SOOT_OH = 0.3;  // of the burn-off in fresh air
 static const float SOOT_MOST = 12.0;     // ppm: growth stops as the soot ages (flames of wood, wax and oil hold 1 to 10)
 static const float SMOKE_PER_PPM = 2.6;  // smoke density one ppm of cold soot is (8.7 m^2/g against the look's 6 /m)
 static const float SIGMA_RAD = 5.670374e-8;
@@ -701,7 +843,9 @@ ENTRY void gas_burn_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     // soot: forms from hot fuel short of air, burns off where there is air, turns to smoke once it stops glowing
     float hot = smoothstep(1250.0, 1600.0, tk) * (1.0 - smoothstep(2100.0, 2400.0, tk));
     soot += A.s[8] * min(f / cap, 2.0) * (1.0 - air) * (1.0 - air) * hot * max(1.0 - soot / SOOT_MOST, 0.0) * dt;
-    soot *= exp(-A.s[9] * air * smoothstep(1000.0, 1300.0, tk) * dt);
+    // off where there is air, and where the fuel has just run out: there the flame's own OH eats it, air or not
+    float eaten = max(air, SOOT_OH * (1.0 - smoothstep(0.0, 0.3, f)));
+    soot *= exp(-A.s[9] * eaten * smoothstep(1000.0, 1300.0, tk) * dt);
     float cold = soot * (1.0 - exp(-20.0 * (1.0 - smoothstep(900.0, 1150.0, tk)) * dt));
     soot -= cold;
     A.p[2][n] += A.s[4] * SMOKE_PER_PPM * cold;
