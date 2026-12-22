@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 
@@ -42,9 +44,10 @@ class TooFine(ValueError):
     """The asked detail needs more triangles than allowed."""
 
 
-def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray, h: float, VT: np.ndarray | None = None,
-               FT: np.ndarray | None = None, M: np.ndarray | None = None, limit: int = 1_500_000):
-    """Split every edge longer than ``h`` inside ``region`` (triangle mask) until none is left. ``W`` is each
+def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray,
+               h: float | Callable[[np.ndarray], np.ndarray], VT: np.ndarray | None = None, FT: np.ndarray | None = None, M: np.ndarray | None = None, limit: int = 1_500_000):
+    """Split every edge longer than ``h`` inside ``region`` (triangle mask) until none is left; ``h`` may also
+    be a function of the edges' middles, for a mesh that grows coarser outwards. ``W`` is each
     vertex's position id (weld): both sides of a UV seam split alike, so no crack opens. An edge the region shares
     with the rest is never split, and the triangles grow towards it. Returns (P, W, F, region, VT, FT, M); old vertices and triangles outside keep
     their numbers and order (outside triangles first)."""
@@ -63,12 +66,13 @@ def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray, 
         ew, te = edges_of(W[F])
         at = np.zeros(int(W.max()) + 1, np.int64)
         at[W] = np.arange(len(W))
-        length = np.linalg.norm(P[at[ew[:, 0]]] - P[at[ew[:, 1]]], axis=1)
+        p, q = P[at[ew[:, 0]]], P[at[ew[:, 1]]]
+        length = np.linalg.norm(p - q, axis=1)
         beside = np.zeros(len(ew))
         np.maximum.at(beside, te.ravel(), np.repeat(length[te].max(1), 3))
         # long sides first: splitting the short sides of a triangle whose long side must stay (the region's edge)
         # would go on for ever and leave needles there
-        mark = (length > h) & (length > 0.7 * beside)
+        mark = (length > (h(0.5 * (p + q)) if callable(h) else h)) & (length > 0.7 * beside)
         mark &= ~np.isin(ew[:, 0] * span + ew[:, 1], rim)
         if not mark.any():
             break

@@ -171,6 +171,25 @@ def test_nipples_on_a_smoothed_body(pair):
         TR.transfer(a, mp, m, smooth=9)
 
 
+def test_fine_triangles_grow_gradually_into_a_coarse_body(pair):
+    """No ring of long thin triangles where the patch meets the body's own large ones: shaded smoothly it shows as
+    spikes (owner, 2026-12-22)."""
+    _, _, m, mp = pair
+    a = body(*B.torso(0.02, **B.KEEP))
+    mp = replace(mp, a=W.Skin(a, 1.0, mp.a.query.closest(np.array(m["points"]["left_nipple"]["a"])[None])[0]))
+    got, rep = TR.transfer(a, mp, m, detail=0.001, part="nipples")
+    tips = np.array([m["points"][f"{w}_nipple"]["a"] for w in ("left", "right")])
+    X = got.V[got.F]
+    away = np.linalg.norm(X.mean(1)[:, None] - tips, axis=2).min(1)
+    side = np.linalg.norm(X - np.roll(X, 1, 1), axis=2).max(1)
+    area = np.linalg.norm(np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), axis=1) / 2
+    ring = (away > 0.8 * TR.NIPPLE) & (away < 1.2 * TR.NIPPLE)
+    thin = side**2 / (2 * area) > 8  # length over height
+    assert area[ring & thin].sum() < 0.005 * area[ring].sum()  # 0.031 without the graded ring, now 0.001
+    assert side[ring].max() < 0.006  # 33 mm without it, now 3.3
+    assert rep["open_edges_added"] == 0
+
+
 def test_the_fold_lands_within_the_limit(pair):
     r = W.check(pair[3])
     assert len(r["points"]) >= 6 and r["passed"] and r["limit_mm"] == 5.0, r
@@ -237,9 +256,10 @@ def test_a_very_dense_body_is_not_refused_for_its_own_triangles():
 def test_a_source_finer_than_the_limit_moves_at_the_detail_that_fits(pair, monkeypatch):
     a, _, m, mp = pair
     real, asked = S.split_long, []
+    tip = mp.a.query.closest(np.array([m["points"]["left_nipple"]["a"]]))[0]
 
     def small(*args, **kw):
-        asked.append(args[4])
+        asked.append(float(args[4](tip)[0]))  # the size allowed inside the region
         return real(*args, **{**kw, "limit": 4000})
 
     monkeypatch.setattr(TR.S, "split_long", small)

@@ -4,7 +4,8 @@
 Inside the region A's triangles are split to B's detail and every point takes B's surface at its partner, turned and
 sized to A. That surface does not meet A at the region's edge, so a correction is added: the smoothest field (least
 bending) that equals the mismatch on A's skin just outside. The edge then meets in position and in slope, and the
-source's relief rides on top unchanged. Outside the region nothing moves.
+source's relief rides on top unchanged. Outside the region nothing moves,
+but A's triangles round it are cut too, coarser and coarser outwards, so no fine edge meets a large triangle.
 
 "nipples" is a small patch that sits in the middle of A's own skin, so a sharp end of B's fine relief would show as a
 ring: there the relief fades to nothing over the patch's outer part, and ``size`` makes it smaller or larger.
@@ -33,6 +34,7 @@ FADE = 0.6  # of the patch's radius: from here outwards the relief fades
 SIZES = (0.4, 1.25)
 FINEST = 0.0005  # m
 SMOOTHEST = 3  # steps, each four times the triangles
+GROW = 0.25  # how much longer an edge may be per metre away from the region: small triangles grow into A's own
 RINGS = 0.03  # m of A's skin outside the region that the correction is tied to
 
 
@@ -103,6 +105,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
         raise ValueError("the region holds no skin: the points are too close together for this mesh")
     pick = np.zeros(len(a.F), bool)
     pick[skin.faces[inside]] = True
+    away = S.query(skin.V, skin.F[inside])
 
     if detail is None:  # B's own spacing where the region lands
         hit = np.unique(m.b.query.closest(m(skin.V[skin.F[inside]].mean(1)))[1])
@@ -110,10 +113,13 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     detail = max(detail, FINEST)
     while True:  # a very dense source: the finest detail that fits, which the report names
         try:
-            P, W, F, reg, VT, FT, M = S.split_long(a.V * sc, skin.weld, a.F, pick, detail, a.VT, a.FT, a.M)
+            wide = pick | _around(skin, away, detail, len(a.F))
+            P, W, F, new, VT, FT, tag = S.split_long(a.V * sc, skin.weld, a.F, wide, _sizes(away, detail), a.VT, a.FT,
+                                                     2 * a.M + pick)
             break
         except S.TooFine:
             detail *= 1.1
+    M, reg = tag // 2, tag % 2 == 1  # reg: the region itself, without the graded ring round it
     # one row per position from here on
     ids, first, inv = np.unique(W, return_index=True, return_inverse=True)
     X, G = P[first], inv.ravel()[F]
@@ -122,8 +128,8 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     free[G[~reg]] = False  # the region's edge stays A's
     own = np.zeros(len(a.F), bool)
     own[skin.faces] = True
-    order = np.concatenate([np.flatnonzero(~pick), np.full(int(reg.sum()), -1)])  # split_long's row order
-    patch = reg | np.where(order >= 0, own[order], False)
+    order = np.concatenate([np.flatnonzero(~wide), np.full(int(new.sum()), -1)])  # split_long's row order
+    patch = new | np.where(order >= 0, own[order], False)
     tie = np.zeros(len(ids), bool)
     edge = np.unique(G[reg])
     tie[edge[~free[edge]]] = True
@@ -167,7 +173,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     moved = free[inv.ravel()]
     V[moved] = X2[inv.ravel()[moved]] / sc
     poly = None if a.poly is None else np.where(order >= 0, a.poly[order], -1)
-    out = replace(a, V=V, F=F, poly=poly, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=a.M if M is None else M)
+    out = replace(a, V=V, F=F, poly=poly, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=M)
     n0, n1 = S.face_normals(X, G), S.face_normals(X2, G)
     report = {"detail_mm": round(1e3 * detail, 2), "size": size,
               "triangles": [given, len(F)], "smooth": smooth, "points_in_region": int(free.sum()),
@@ -177,6 +183,23 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
               "turned_over": _turned_over(m, y, H, np.einsum("ij,ikj->ik", X2[use], turn), fr),
               "open_edges_added": _open_edges(G) - _open_edges(skin.weld[a.F])}
     return out, report
+
+
+def _sizes(away, detail: float):
+    """The longest edge allowed at a place: B's detail in the region, growing with the distance from it. A fine patch
+    joined straight to large triangles is a ring of long thin ones, which show as spikes when shaded smoothly."""
+    return lambda p: detail + GROW * np.linalg.norm(away.closest(p)[0] - p, axis=1)
+
+
+def _around(skin, away, detail: float, count: int) -> np.ndarray:
+    """Mask of A's triangles (rows of its file) with an edge longer than ``_sizes`` allows. The others need no
+    cut, so the graded ring ends where A's own triangles are small enough."""
+    e, te = S.edges_of(skin.F)
+    p, q = skin.V[e[:, 0]], skin.V[e[:, 1]]
+    long = np.linalg.norm(p - q, axis=1) > _sizes(away, detail)(0.5 * (p + q))
+    out = np.zeros(count, bool)
+    out[skin.faces[long[te].any(1)]] = True
+    return out
 
 
 def _distance(skin, centres: np.ndarray, reach: float) -> np.ndarray:

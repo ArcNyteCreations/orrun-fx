@@ -24,11 +24,14 @@ the other, says how far off it is at points it never saw, and moves one region's
    left and right that do not mirror, a midline point off the middle, swapped sides. It only asks for a look.
 6. **Transfer** (`character/match/transfer.py`): inside a region round chosen points, the target's mesh is refined to
    the source's detail and takes the source's surface plus a smooth correction that meets the target in position and
-   slope. Outside the region every vertex, UV and material, and every polygon wholly outside, stays exactly as it was. Writes a new OBJ; never
+   slope. Outside the region every vertex, UV and material stays exactly as it was, and so does every polygon beyond a graded ring round it. Writes a new OBJ; never
    overwrites. The file's normals, groups, vertex colours and loose lines are not written (the command and the window say so).
    What moves is the whole breasts, or "nipples only": 4 cm of skin round each tip, so the body keeps its own breasts.
    The nipples have a size (80 % is 80 % as large as the source's). A small patch in the middle of plain skin would show
    where the source's fine relief stops, so its relief fades to nothing over the outer 40 % of the patch.
+   Round the region the body's own triangles are cut too, coarser and coarser outwards (a side may be a quarter as long
+   as its distance from the region), without moving the surface. Before, the fine patch met the large triangles directly
+   and the long thin ones between them showed as spikes in smooth shading (owner, 2026-12-22, on the 85 % nipples).
    A coarse body shows flat facets round the fine patch. ``smooth`` ("Smooth the body", off by default) first cuts every
    triangle of the body into four and rounds it (Loop subdivision, moved out so it still passes through the old points),
    once to three times; the window uses two. Then no old polygon is kept. On a free body of 26,756 triangles two steps
