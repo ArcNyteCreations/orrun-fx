@@ -392,7 +392,7 @@ def test_film_preview_pipe_skips_junk():
 
 def test_a_scene_goes_to_the_film_preview_without_copying_its_arrays():
     """A painted object's arrays are gigabytes. Pickled into one message they kept Python's lock, and so the app's
-    window, for 0.6 s (and past MAX_MSG the worker never got them), so they follow the message as they are."""
+    window, while they were copied (and past MAX_MSG the worker never got them), so they follow the message as they are."""
     import io
 
     from orrunrender.slang import film_preview as F

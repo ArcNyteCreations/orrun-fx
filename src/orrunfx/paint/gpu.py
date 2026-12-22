@@ -42,7 +42,7 @@ class PaintGpu:
     def settle(self, most: int = 0) -> None:
         """Give the memory of buffers nothing uses any more back now, when more than ``most`` bytes were made since the
         last time. SlangPy keeps them until some later GPU step and then frees them all with Python's lock held: gigabytes
-        of a whole cook stopped the window for 0.6 s in the middle of a brush stroke."""
+        of a whole cook stayed until a brush stroke, which then paid for them."""
         if self._made > most:
             self.dev.wait()
             self._made = 0

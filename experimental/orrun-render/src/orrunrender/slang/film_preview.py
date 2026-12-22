@@ -11,7 +11,7 @@ this module under the same Python; the app passes its own entry so a frozen buil
 Protocol: pickled messages, each after MAGIC, its byte length, how many arrays follow it and CRC-32 (so text that
 native code writes to the worker's stdout, which Windows can't redirect for it, is skipped). A scene's arrays follow
 its message as they are: pickled into it, a painted object's gigabytes kept Python's lock, and so the app's window,
-for 0.6 s. To the worker:
+while they were copied. To the worker:
 ("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera), ("stop", gen), ("quit",). From
 it: ("status", text[, gen]), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
 

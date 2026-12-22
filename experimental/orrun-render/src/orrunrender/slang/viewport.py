@@ -280,7 +280,7 @@ class SlangViewport:
     def release(self) -> None:
         """Close, and give the GPU memory back now; nothing of this view can be used after. Dropped references do not:
         whatever still holds the view keeps it until Python's next collection, and SlangPy then frees it inside
-        some later device call, with Python's lock held (a painted object's gigabytes: 0.6 s in a brush stroke)."""
+        some later device call, with Python's lock held (a painted object is gigabytes)."""
         self.close()
         dev, r, rf = self.dev, self.r, self.rf
         self.__dict__.clear()
