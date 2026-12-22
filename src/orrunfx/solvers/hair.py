@@ -328,7 +328,7 @@ class HairSolver:
 
 
 def default_rules(solvers: dict, rules: list) -> list[dict]:
-    """Coupling the scene's hair gets unless it names its own (files of format 23 and newer): smoke and wind blow it,
+    """Coupling the scene's hair gets unless it names its own (files of format 24 and newer): smoke and wind blow it,
     water wets and carries it, and cloth lies on it and is held up by it."""
     hair = solvers.get("hair")
     if hair is None or not getattr(hair, "together", False) or any(r.target == "hair" for r in rules):

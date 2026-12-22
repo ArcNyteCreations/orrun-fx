@@ -1,72 +1,63 @@
-# Asset browser (one panel for everything reusable)
+# Asset browser: the Library
 
-Status: planned (roadmap item, not started). Requested by the owner 2026-12-21 after a pipeline-readiness review
-(project files `orrun-fx/review/pipeline-readiness/`) found no shared browser and weak asset management. Goal: the
-app should feel polished, and reusing things should never mean hunting through menus or folders.
-
-## Where we are (verified on main dbf4709)
-- Node assets (`src/orrunfx/core/assets.py`): package nodes as `<name>-v<N>.orrunasset`, library folder
-  (`%LOCALAPPDATA%\orrun-fx\assets`, `ORRUNFX_ASSET_DIR`), versions with Upgrade badge, commands `create_asset`,
-  `list_assets`, `describe_asset`, `install_asset`, `save_asset`. They only show in the Add menu "Assets" list.
-- Presets and material library exist as separate lists; characters, garments, HDRIs, scenes and caches have no shared
-  place. `docs/FEATURE_PARITY.md` and `BLENDER_PARITY.md` mark the asset browser "Partial / Add".
+Status: built (one PR). Arc asked for it 2026-12-21 and again 2026-12-22 ("time for the asset browser", after the
+weather clouds). Rewritten 2026-12-22 against main 7711b97 and PR 625 (painter phase 2), since merged.
 
 ## Goal
-One **Library** panel in the Stage (a bench panel under the UI bible: pins to one edge, never tiled) that lists every
-reusable thing, with thumbnails, search and tags, versions and "where used", and drag and drop into the shot or the
-graph. The same library is reachable from code mode and MCP.
+One **Library** panel that shows everything reusable with pictures, search and tags, and puts it in the shot with a
+drag or a double-click. Code mode and MCP reach the same library.
 
-## Scope (one PR)
-1. **Library core, Qt-free** (`src/orrunfx/library/`): one index over many roots (user library, project library,
-   shared folder path set in settings). An asset = a file or folder + a small sidecar `asset.json`
-   (id, name, kind, version, tags, licence, author, created, thumbnail, dependencies, content hash). Kinds:
-   node asset, material/preset, character (grown or imported), garment/pattern, hair groom, HDRI/sky, lighting preset
-   (PR 587), brick object/sculpt, scene/layer (composition), sim preset, cache.
-   Index is a rebuildable cache (SQLite) over the folders; the files stay the truth.
-2. **Versioning**: every save of the same name = next version; scenes pin the version they used (reuses the node
-   asset rule: finished shots never change by surprise). Per-asset history, Upgrade/Keep per use, "where used" report
-   across open scene and project (scans pins), dependency list (textures, HDRIs, parent assets), missing-file check.
-3. **Thumbnails**: generated off the UI thread at 256 px with the viewport renderer, cached by content hash, with
-   a turntable hover for characters. Film-quality thumbnails are optional later, never needed.
-4. **Panel UI** (obsidian-glass Stage look, tokens from `theme.py`): grid/list toggle, kind chips, tag filter,
-   search with the existing Find grammar, favourites, recent, sort, size slider; detail card with versions, licence,
-   dependencies, "where used". Drag to the shot places the asset (characters/garments/props at the cursor on the
-   ground or surface; HDRI/lighting preset sets the world/lights; material drops on the object under the cursor;
-   node asset drops into the graph). Double-click opens, right-click: Rename, Tag, New version, Reveal, Export,
-   Delete (to Trash, never hard delete).
-5. **Publish and share**: "Add to Library" from any selection (object, garment, graph selection, scene layer);
-   export/import a `.orrunlib` bundle (zip with sidecars and dependencies, SHA256 listed) for sharing; shared folder
-   roots are read-only unless opted in, with a "changed underneath" warning.
-6. **Code mode/MCP**: `library.search(...)`, `library.place(...)`, `library.publish(...)`, `library.versions(...)`
-   typed API entries, plus agent help card. Placement is one undo step.
-7. **Licensing and provenance**: each asset carries a licence field and a source; the panel shows a badge and the
-   export dialog warns on look-reference-only assets (owner rule: paid scan packs are reference only unless the
-   seller allows derivatives). No downloads from third-party sites in this phase.
-8. **Starter content** limited to what we already ship or the licence allows (existing presets, materials, the 32
-   lighting presets, a few HDRIs from CC0 sources). Each entry is listed in `components.toml`/`docs/COMPONENTS.md`
-   when it is downloaded rather than bundled.
+## What exists already, and stays where it is
+| Ready-made things | Their store | How the Library adds one |
+| --- | --- | --- |
+| Lighting presets (`look/lighting.py`) | code | `apply_light_preset` |
+| Smoke and fire (`gas/presets.py`) | code | `create_pyro` |
+| Terrain presets (`terrain/presets.py`) | code | `terrain_preset` node |
+| Start scenes (`scene/presets.py`) | code | `new_scene` |
+| Smart materials and the paint shelf (`paint/smart.py`) | code, `~/.orrunfx/paint/shelf` | `paint_smart_material` |
+| Free materials, Poly Haven and ambientCG (`paint/library.py`, PR 625) | download cache | `paint_library_add` |
+| Node assets (`core/assets.py`) | `.orrunasset` folder | `install_asset` + `create_node` |
+| Skies: HDRIs (`look/lighting.py` HDRIS) | component folder | `set_lighting` |
+| Sky covers (PR 609, `weather/cover.py`) | code | `set_sky_cover`, listed here once it merges |
+| Weather presets (PR 609, `weather/presets.py`) | code | `create_weather`, listed here once it merges |
+
+**Rule: one window, each part keeps its own store.** A part joins with one listing function in
+`library/sources.py`; nothing is copied into a second library. The painter's separate Free Materials window goes away:
+its menu entry opens the Library on Materials.
+
+## Scope
+1. **Saved assets** (`src/orrunfx/library/store.py`, Qt-free): a folder per asset (`asset.json` + `v1/`, `v2/`...).
+   What can be saved: **objects** (any nodes with what feeds them, and cloth, bodies and characters, with the files
+   they read copied in), **lighting**, **scenes**, **models** (.glb/.gltf), **skies** (.hdr/.exr). A version folder never
+   changes once written. The index is a rebuildable cache; the folders are the truth.
+2. **Versions and "where used"**: saving under the same name makes the next version. The scene remembers which
+   asset and version each placed thing came from (`graph.library`, new scene format step), so the detail card lists
+   the uses in the open scene and in a folder of scenes, and says when a newer version exists. A placed object is a
+   copy and never changes by itself.
+3. **Pictures**: shipped pictures for the built-in presets, the site's picture for free materials, and for saved
+   things the view at the moment of saving (Retake replaces it). A thing without one shows its kind's icon.
+4. **Panel** (a Stage drawer, pins like the others; tokens from `theme.py`): kind rail, search, tags, favourites,
+   recent, picture size, detail card (about, versions, licence, uses, missing files). Drag into the shot places at the
+   cursor; a material paints the shown field; a double-click or Add does the same at the middle.
+   Right-click: Rename, Tags, Favourite, Retake picture, Export, Show in folder, Remove (to the library's trash,
+   Undo in the message).
+5. **Share**: `.orrunlib` bundles (zip, every file's SHA-256 listed and checked) and extra library folders,
+   read-only unless opted in.
+6. **Licence**: every item carries a licence and a source. "Look reference only" items show a badge, cannot be
+   placed, and are never put in a bundle.
+7. **Agents**: `library_search`, `library_info`, `library_place`, `library_save`, ... each placement is one undo step.
 
 ## Out of scope
-Cloud/online library or marketplace, ShotGrid/Ayon/Kitsu publish hooks (they build on this index later), live
-multi-user locking, USD asset resolver (later: the index becomes the resolver backend), AI tagging.
+Marketplace or cloud library, ShotGrid/Ayon/Kitsu, live locking, a USD resolver, AI tagging, film-quality or turntable
+pictures, sim caches as assets (they belong to one shot), replacing a placed copy with a newer version in place.
 
-## Acceptance (measurable, automated)
-- Index of 10,000 assets opens the panel in < 300 ms and searches in < 50 ms (`check_speed`).
-- Add -> reopen app -> asset is present with version, tags and thumbnail; deleting the index and rebuilding gives the
-  identical listing.
-- Scene pins version N; publishing N+1 leaves the scene on N and shows an Upgrade badge; "where used" finds every use.
-- Drag-drop placement for each kind is covered by the UI monkey test and a headless command test; one undo step each.
-- Bundle round trip: export -> import on a clean library reproduces hashes; a tampered bundle is refused.
-- `list_assets` and old `.orrunasset` files load unchanged (old files added to `tests/data/`); no shipped node or scene
-  format changes in place.
-- Verify: fresh subagent checks the PR against this file and the `dump_ui` tree; screenshots at 1366 and 1920 for the
-  owner's look check.
-
-## Order inside the single PR
-core index + sidecars -> versions/pins/where-used -> thumbnails -> panel UI + drag/drop -> publish/bundle ->
-code-mode API -> licence badges -> starter content. Size estimate 8-10 agent days (not measured).
-
-## Dependencies and fit
-Lands with or after UI bible phase S1 (pinned panels); uses Scene composition (format 13) for scene/layer assets and
-the lighting PR 587 presets. Later: the readiness-review items "publish + path resolver" and an Ayon addon sit on top
-of this index.
+## Acceptance
+- 10,000 saved assets: searched in under 50 ms (`check_speed`); the index is read off the window's thread.
+- Save, reopen: same listing with versions, tags and picture. Delete the index: the identical listing comes back.
+- Scene keeps version N after N+1 is saved; "where used" finds each use, also in saved scenes on disk.
+- Every kind places in one undo step, and undo restores the scene exactly.
+- An object that reads files places on another machine: its files travel inside the asset.
+- Bundle round trip gives the same files; a changed byte, a path outside the folder or a zip bomb is refused.
+- Old `.orrunasset` files and `list_assets` unchanged; a format 22 scene file in `tests/data/scenes/` opens.
+- Panel actions are in the UI monkey test; app shots at 1366 and 1920 for Arc before merge.
+- A fresh reviewer checks the PR against this file.

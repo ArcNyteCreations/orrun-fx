@@ -111,7 +111,11 @@ def check(data: dict) -> None:
 
 
 def forget_node(data: dict, node_id: str) -> None:
-    """A deleted node leaves every box it was in (copy on write)."""
+    """A deleted node leaves every box it was in, and its library note goes with it (copy on write)."""
+    if node_id in (data.get("library") or ()):
+        data["library"] = {k: v for k, v in data["library"].items() if k != node_id}
+        if not data["library"]:
+            data.pop("library")
     if any(node_id in b["nodes"] for b in data.get("boxes", ())):
         data["boxes"] = [{**b, "nodes": [k for k in b["nodes"] if k != node_id]} if node_id in b["nodes"] else b
                          for b in data["boxes"]]
@@ -125,6 +129,7 @@ def copy_nodes(data: dict, ids: list[str]) -> dict:
     missing = [k for k in ids if k not in nodes]
     if missing:
         raise G.GraphError(f"no node {missing[0]!r}; nodes are {sorted(nodes)}")
+    ids = [*ids, *_paint_of(data, ids)]
     keep = set(ids)
     out = {"kind": CLIP_KIND, "nodes": {k: copy.deepcopy(nodes[k]) for k in ids},
            "links": [copy.deepcopy(e) for e in data["links"] if e["from"] in keep and e["to"] in keep]}
@@ -134,6 +139,16 @@ def copy_nodes(data: dict, ids: list[str]) -> dict:
     if data.get("display") in keep:
         out["display"] = data["display"]
     return out
+
+
+def _paint_of(data: dict, ids: list[str]) -> list[str]:
+    """The layers, masks and textures that feed the Field Paints among ``ids``: a copy without them has no paint."""
+    hosts = [k for k in ids if data["nodes"][k].get("type") == "field_paint"]
+    if not hosts:
+        return []
+    from ..paint.graph import upstream
+
+    return sorted(set().union(*(upstream(data, k) for k in hosts)) - set(ids))
 
 
 def _fresh(taken, base: str) -> str:
@@ -216,7 +231,33 @@ def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str 
     if clip.get("display") in names and not g.display_node():
         g.data["display"] = names[clip["display"]]
     check_nodes(g, list(names.values()))
+    _pack_paint(g, names, src, net)
     return names
+
+
+def _pack_paint(g: G.Graph, names: dict[str, str], src: dict, net: str | None) -> None:
+    """Pasted paint nodes that came from a Field Paint's own subnet go into one of the new Field Paint's."""
+    from . import nets as N
+
+    for k, new in names.items():
+        if src[k].get("type") != "field_paint":
+            continue
+        from ..paint.graph import upstream
+
+        home = src[k].get(N.KEY)
+        back = {v: o for o, v in names.items()}
+        mine = [m for m in upstream(g.data, new) if m in back and src[back[m]].get(N.KEY) not in (None, home)
+                and g.nodes[m].get(N.KEY) == net]
+        if not mine:
+            continue
+        sub = N.unique(g.data, f"{new}_layers")
+        x, y = g.nodes[new]["pos"]
+        rec: dict = {"label": "Paint layers", "pos": [x - 130.0, y + 62.0]}
+        if net is not None:
+            rec[N.KEY] = net
+        N.editable(g)[sub] = rec
+        for m in mine:
+            g.edit_node(m)[N.KEY] = sub
 
 
 def check_nodes(g: G.Graph, ids: list[str]) -> None:

@@ -184,6 +184,7 @@ class ViewportControls:
         # live dimensions: (text, (x, y) widget pixels) drawn beside the cursor while a field tool drags, or None
         self.field_label = None
         self.on_field_drag = self.on_field_gesture = None
+        self.on_library_drop = None  # on_library_drop(ref, point): a library item dragged in
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -877,17 +878,45 @@ class ViewportControls:
         top = self.scene.tank.hi[2] if self.scene.tank is not None else floor + 1.0
         return [float(hit[0]), float(hit[1]), float(floor + 0.85 * (top - floor))]
 
+    def surface_at(self, pos) -> list[float] | None:
+        """The world point under a screen point: on the shown field, an object's box, else the ground."""
+        from .field_store import surface_point
+        from .picking import object_boxes, ray_obb, ray_plane_z
+
+        if self.scene is None:
+            return None
+        o, d = self._ray(pos)
+        d = np.asarray(d, float) / np.linalg.norm(d)
+        hits = [t for _n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+                if (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
+        if self.overlay_field is not None and (p := surface_point(self.overlay_field, o, d)) is not None:
+            hits.append(float((p - o) @ d))
+        if (g := ray_plane_z(o, d, max(0.0, self.ground_height()))) is not None:
+            hits.append(float((np.asarray(g, float) - o) @ d))
+        return None if not hits else [float(x) for x in np.asarray(o, float) + min(hits) * d]
+
+    def middle_point(self) -> list[float]:
+        """Where something added without a place goes: on the ground under what the camera looks at."""
+        t = self.camera.target
+        return [float(t[0]), float(t[1]), max(0.0, self.ground_height())]
+
     def dragEnterEvent(self, e):
+        from .library_panel import MIME as LIBRARY
         from .shelf import MIME
 
-        if e.mimeData().hasFormat(MIME):
+        if e.mimeData().hasFormat(MIME) or e.mimeData().hasFormat(LIBRARY):
             e.acceptProposedAction()
 
     dragMoveEvent = dragEnterEvent
 
     def dropEvent(self, e):
+        from .library_panel import MIME as LIBRARY
         from .shelf import MIME
 
+        if e.mimeData().hasFormat(LIBRARY) and self.on_library_drop is not None:
+            self.on_library_drop(bytes(e.mimeData().data(LIBRARY)).decode(), self.surface_at(e.position()))
+            e.acceptProposedAction()
+            return
         if not e.mimeData().hasFormat(MIME) or self.on_drop is None:
             return
         key = bytes(e.mimeData().data(MIME)).decode()

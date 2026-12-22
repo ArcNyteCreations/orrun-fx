@@ -3,6 +3,8 @@
 An asset is a network of nodes packaged as one reusable node with its own parameters, like a Houdini
 Digital Asset. Use it to share a setup between shots and people, or to tidy a big network.
 
+The [Library](LIBRARY.md) lists node assets beside everything else you can reuse.
+
 ## In the app
 
 - Select nodes in the node editor, open the Add menu (Shift A or right-click) and choose **Package as an

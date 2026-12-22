@@ -67,7 +67,7 @@ def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True) ->
     """The tank's floor and walls as static box records (feel nothing). ``dx``: the grid's cell. A wall that lies on a
     plane of grid nodes must hold those nodes, or the material stands a cell deep in it (rounding decided), and the
     walls reach down beside the floor, or that sunken layer creeps out under them and falls away: sand drained out of
-    a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 23, whose sand must lie
+    a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 24, whose sand must lie
     as it was saved."""
     if scene.tank is None:
         return np.zeros((0, 24), np.float32)
@@ -120,7 +120,7 @@ class MpmSolver:
 
         self.device = device
         self.scene = scene
-        self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 23+: couples to water and air
+        self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 24+: couples to water and air
         self._listener = None
         self.bodies: list[MpmBody] = [b for b in scene.mpm_bodies if b.solver == self.name]
         doms = [d for d in scene.mpm_domains if d.solver == self.name]

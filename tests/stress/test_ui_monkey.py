@@ -99,6 +99,14 @@ def settle(app, w, timeout=600):
     pump(app)
 
 
+@pytest.fixture(autouse=True)
+def _no_sites(monkeypatch):
+    """The Library asks Poly Haven and ambientCG when Materials opens; stress runs never do."""
+    from orrunfx.library import sources
+
+    monkeypatch.setattr(sources, "web", lambda words, limit: ([], {}))
+
+
 @pytest.fixture
 def window(app):
     w = MainWindow(end_frame=24)
@@ -1641,9 +1649,57 @@ def a_draw_modes(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_library(r, w):
+    """The Library drawer: open and close it, kinds, words, the picture size, picking, favourites, Add, a drop in the
+    shot, saving the selection, the item menu's Remove and its Undo. Nothing leaves the test's own library folder, and
+    the free material sites are not asked (see ``_no_sites``)."""
+    from orrunfx.app import library_panel as LP
+
+    p = getattr(w, "library_panel", None)
+    if p is None:
+        return
+    if not p.isVisible():
+        r.choice([w.act_library.trigger, w.stage.library_btn.click])()
+        return
+    step = r.choice(["kind", "kind", "words", "size", "pick", "like", "add", "drop", "save", "menu", "remove", "close"])
+    if step == "kind":
+        p.rail.setCurrentRow(r.randrange(p.rail.count()))
+    elif step == "words":
+        p.words.setText(r.choice(["", "fire", "soft light", "zzz", "a"]))
+        p.search()
+    elif step == "size":
+        p.size_slider.setValue(r.randint(*LP.SIZES))
+    elif step == "close":
+        w.stage.library_btn.click()
+    elif step == "save":
+        names = p.selection()
+        if names:
+            w.send("library_save", name=r.choice(["Monkey one", "Monkey two"]), objects=names, picture=p.view_picture())
+    elif step == "menu":
+        p.library_save_btn.menu().aboutToShow.emit()
+        p.library_more_btn.menu().aboutToShow.emit()
+        p.item_menu().deleteLater()
+    elif p.rows.rows:
+        p.grid.setCurrentIndex(p.rows.index(r.randrange(len(p.rows.rows))))
+        row = p.current()
+        if step == "like":
+            p.library_like_btn.click()
+        elif step == "remove" and row["saved"]:
+            p.remove()
+            if r.random() < 0.5:
+                p.library_back_btn.click()
+        elif step == "add" and row["kind"] not in ("effect", "scene", "terrain"):  # those build sims: other steps do
+            p.library_add_btn.click()
+        elif step == "drop" and row["kind"] in ("object", "lighting"):
+            vp = w.viewport
+            q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+            vp.on_library_drop(row["ref"], vp.surface_at(q))
+
+
 def a_paint_mode(r, w):
     """Paint mode: the Paint button in the mode row on a shown field, then drags (strokes), the keys (E eraser,
-    I pick colour, F radius, X mirror, N new layer), the Paint box (tools, channels, scrub fields, tip, mirror, layer
+    I pick colour, F radius, X mirror, N new layer, S smudge, C clone source, Enter and Backspace for a path), the
+    Paint box (tools, channels, scrub fields, tip, mirror, layer
     rows, the Add, Layer, Detail and Export menus' first entries), undo and Tab out. Refusals (eraser with no
     paint layer, a pick on bare tiles) are expected."""
     pm = getattr(w, "paint_mode", None)
@@ -1675,7 +1731,8 @@ def a_paint_mode(r, w):
         QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key":
         QTest.mouseMove(vp, q)
-        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape])
+        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape,
+                      Qt.Key_S, Qt.Key_C, Qt.Key_Return, Qt.Key_Backspace])  # fmt: skip
         QTest.keyClick(vp, k)
         if k == Qt.Key_F:  # the radius drag: a move, then a click keeps it
             QTest.mouseMove(vp, q + QPoint(20, 0))
@@ -1687,12 +1744,16 @@ def a_paint_mode(r, w):
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
             btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
+                    box.fill_btn, box.back_btn, box.nodes_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
                 r.choice(shown).click()
     elif step == "menu" and box is not None and box.isVisible():
         menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        subs = [a.menu() for a in menu.actions() if a.menu() is not None]  # smart materials, generators, filters
+        if subs and r.random() < 0.6:
+            menu = r.choice(subs)
         acts = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.menu() is None
                 and not a.text().endswith("…")]  # no file dialogs
         if acts:
@@ -2123,6 +2184,7 @@ ACTIONS = [
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
+ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 
