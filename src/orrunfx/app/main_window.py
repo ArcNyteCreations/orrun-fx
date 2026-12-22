@@ -828,6 +828,10 @@ class MainWindow(QMainWindow):
         self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
                                     tip="Turn the selected field node's material parts into breakables of their "
                                         "real materials, joined where they touch (Field Material tags the parts)")
+        self.act_fissure = A("Ground Fissure from This Frame", self.ground_fissure, None, "mod_physics",
+                             tip="A crack that runs through the ground along a curve, starting on the frame on screen "
+                                 "(put it where the foot lands). Uses the selected Field Spline, or makes a curve across "
+                                 "the ground to bend in Curve mode")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -839,7 +843,7 @@ class MainWindow(QMainWindow):
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
-                                               self.act_field_collider])
+                                               self.act_field_collider, None, self.act_fissure])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -4631,6 +4635,31 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def ground_fissure(self) -> None:
+        """Simulate > Ground Fissure from This Frame: along the selected Field Spline, or a new curve over the ground."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        picked = self.selected_node or self.selected
+        args: dict = {"start": float(self.slider.value())}
+        if picked in nodes and nodes[picked]["type"] == "field_spline":
+            args["curve"] = picked
+        else:
+            blocks = [b for b in self.engine.scene.breakables if b.shape == "box" and b.name in nodes and not b.fissure]
+            ground = next((b for b in blocks if b.name == picked), None)
+            if ground is None:
+                args.update(origin=[-2.0, 0.0, 0.0], target=[2.0, 0.0, 0.0])
+            else:  # along its longer side, from near one end to near the other
+                import numpy as np
+
+                from ..destruction.build import world_mesh
+
+                v = world_mesh(ground)[0]
+                lo, hi = v.min(0), v.max(0)
+                mid, k = 0.5 * (lo + hi), int(np.argmax((hi - lo)[:2]))
+                a, b = ([float(mid[0]), float(mid[1]), float(hi[2])] for _ in range(2))
+                a[k], b[k] = float(mid[k] - 0.35 * (hi - lo)[k]), float(mid[k] + 0.35 * (hi - lo)[k])
+                args.update(ground=ground.name, origin=a, target=b, width=round(float((hi - lo)[:2].min()) / 12, 3))
+        self.send_args("create_fissure", args)
+
     def field_to_hardware(self) -> None:
         """Simulate > Make Cloth Hardware from Field, on the selected field node."""
         node = self.selected_node or self.selected
@@ -4690,7 +4719,7 @@ class MainWindow(QMainWindow):
             self.node_view.select_object(None)
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure",
                     "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
@@ -4713,7 +4742,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -4751,6 +4780,10 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "create_fissure" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
+                        "node", 8000)
         if name == "field_to_hardware" and isinstance(result, dict) and result.get("name"):
             self._scene_changed(self.slider.value())
             self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"

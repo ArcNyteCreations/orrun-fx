@@ -1420,6 +1420,18 @@ def export_baked_gas(folder: str, start: int = 1, end: int = 0, every: int = 1) 
 
 # --- destruction -----------------------------------------------------------------------------------------
 
+def create_fissure(target: list | None = None, origin: list | None = None, curve: str | None = None, ground: str | None = None, start: float = 1.0, name: str = 'fissure', **settings) -> dict:
+    """
+    A crack that runs through the ground along a curve you can edit (Curve mode), from frame ``start`` on: the
+    frame an animated foot lands on, say. Give ``curve`` (a Field Spline's name) or ``origin`` and ``target``
+    ([x, y, z] each): a curve is made between them. It starts at the curve's first point and ends at its last.
+    ground: the breakable box it runs through (none: the one under the start, or a new concrete slab under the whole
+    curve). settings: the Ground Fissure node's speed, ease, width, reach, depth, jag, branches, lift, burst; change
+    them later with set_node_param. One undo step.
+
+    [group: destruction; changes the scene (undoable)]
+    """
+
 def add_joint(name: str, a: str, b: str = 'world', kind: str = 'weld', point: list[float] | None = None, axis: list[float] | None = None, break_force: float = 0.0, break_torque: float = 0.0, force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0, stiffness: float = 0.0) -> dict:
     """
     Join two rigid parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one

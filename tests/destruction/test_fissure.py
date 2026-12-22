@@ -150,3 +150,40 @@ def test_active_from_holds_it_still_until_then():
     assert np.array_equal(r.core.read("x"), x0)
     r.step_many(1 / 1152, 48)
     assert (r.core.read("x").reshape(-1, 3)[:5, 2] < x0.reshape(-1, 3)[:5, 2] - 1e-3).all()
+
+
+def test_the_command_makes_a_ground_and_a_curve_that_steers_it():
+    from orrunfx.core.commands import CommandError, Engine
+
+    e = Engine()
+    r = e.create_fissure(origin=[-2, 0, 0], target=[2, 0.5, 0], start=12, width=0.3)
+    b = e.scene.breakables[0]
+    f = fissure.parse(b.fissure)
+    assert (r["ground"], f.start, f.width) == (b.name, 12, 0.3)
+    assert f.path[0] == (-2.0, 0.0, 0.0) and f.path[-1] == pytest.approx((2.0, 0.5, 0.0))
+    assert b.position[2] + b.half_extents[2] == pytest.approx(0.0)  # its top is where the curve lies
+    e.curve_edit(r["curve"], "move", [3], co=[2, 1.5, 0])  # the target is dragged: the crack follows
+    assert fissure.parse(e.scene.breakables[0].fissure).path[-1] == pytest.approx((2.0, 1.5, 0.0))
+    e.set_node_param(r["node"], "start", 30.0)
+    assert fissure.parse(e.scene.breakables[0].fissure).start == 30
+    with pytest.raises(CommandError, match="does not start on"):
+        e.curve_edit(r["curve"], "move", [0], co=[-20, 0, 0])
+    for _ in range(3):
+        e.undo()
+    assert not e.scene.breakables
+
+
+def test_the_command_uses_the_ground_and_curve_there_are():
+    from orrunfx.core.commands import CommandError, Engine
+
+    e = Engine()
+    e.create_object("breakable", "street", position=[0, 0, -0.2], half_extents=[3, 2, 0.2])
+    e.create_object("breakable", "wall", position=[0, 1.8, 0.5], half_extents=[0.5, 0.1, 0.5])
+    c = e.curve_new("path", [[-2, 0, 0], [0, 0.4, 0], [2, 0, 0]])["node"]
+    r = e.create_fissure(curve=c, start=5)
+    assert r["ground"] == "street" and r["curve"] == c
+    assert {b.name: bool(b.fissure) for b in e.scene.breakables} == {"street": True, "wall": False}
+    for bad in ({}, {"origin": [0, 0, 0], "target": [0, 0, 1]}, {"curve": "street"}, {"curve": c, "ground": "nope"},
+                {"curve": c, "wide": 2}):
+        with pytest.raises(CommandError):
+            e.create_fissure(name="x", **bad)

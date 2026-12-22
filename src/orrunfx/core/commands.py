@@ -1396,6 +1396,76 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return {**summary, "used": report["used"], "ignored": report["ignored"]}
 
     @_guarded(mutates=True)
+    def create_fissure(self, target: list | None = None, origin: list | None = None, curve: str | None = None,
+                       ground: str | None = None, start: float = 1.0, name: str = "fissure", **settings) -> dict:
+        """A crack that runs through the ground along a curve you can edit (Curve mode), from frame ``start`` on: the
+        frame an animated foot lands on, say. Give ``curve`` (a Field Spline's name) or ``origin`` and ``target``
+        ([x, y, z] each): a curve is made between them. It starts at the curve's first point and ends at its last.
+        ground: the breakable box it runs through (none: the one under the start, or a new concrete slab under the whole
+        curve). settings: the Ground Fissure node's speed, ease, width, reach, depth, jag, branches, lift, burst; change
+        them later with set_node_param. One undo step."""
+        import numpy as np
+
+        from ..destruction.fissure import block_under
+        from ..fields import curves as CV
+        from .curve_nodes import curve_points
+
+        graph = self.scene.graph
+        if curve is not None:
+            n = graph["nodes"].get(curve)
+            if n is None or n["type"] != "field_spline":
+                raise CommandError(f"{curve!r} is not a Field Spline")
+            p = n["params"]
+            pts = curve_points(curve, p.get("points", ""))
+            if len(pts) < 2:
+                raise CommandError(f"{curve!r} needs at least two points")
+            line = CV.sample(CV.recalc(pts), False, p.get("type", "bezier"), 8)[0]
+        elif origin is None or target is None:
+            raise CommandError("give a curve, or origin and target")
+        else:
+            try:
+                line = np.array([origin, target], float).reshape(2, 3)
+            except (TypeError, ValueError):
+                raise CommandError("origin and target are [x, y, z]") from None
+            if not np.isfinite(line).all() or np.linalg.norm(line[1, :2] - line[0, :2]) < 1e-3:
+                raise CommandError("origin and target must be two different places")
+        values = {**G.NODE_TYPES["fissure"].defaults, "start": start, **settings}
+        blocks = [b for b in self.scene.breakables if b.shape == "box" and b.name in graph["nodes"]]
+        if ground is None:
+            ground = block_under(blocks, line[0])
+        elif ground not in [b.name for b in blocks]:
+            raise CommandError(f"{ground!r} is not a breakable box")
+        out: dict = {}
+
+        def change(g: G.Graph):
+            made = ground
+            if made is None:  # a slab with room round the crack for the ground that stays still
+                width = float(values["width"])
+                lo, hi = line.min(0) - 8 * width, line.max(0) + 8 * width
+                half = [*(0.5 * (hi - lo))[:2].tolist(), 0.6 * width]
+                made = g.add_node("breakable", g.unique_id("ground"), {
+                    "position": [*(0.5 * (lo + hi))[:2].tolist(), float(line[:, 2].min()) - half[2]], "half_extents": half,
+                    "material": "concrete", "pieces": 1})
+                g.connect(made, "objects", self._ensure_solver(g, "rigid"), "objects")
+            path = curve
+            if path is None:
+                # two points in the middle too, so that there is something to bend
+                pts = [CV.point(q) for q in (line[0] + (line[1] - line[0]) * np.linspace(0, 1, 4)[:, None]).tolist()]
+                path = g.add_node("field_spline", g.unique_id(f"{name}_path"),
+                                  {"points": json.dumps(CV.recalc(pts), separators=(",", ":")), "radius": 0.02})
+            node = g.add_node("fissure", g.unique_id(name), values)
+            wires = [dict(e) for e in g.links if e["from"] == made and e["out"] == "objects"]
+            g.connect(made, "objects", node, "objects")
+            g.connect(path, "field", node, "curve")
+            for e in wires:
+                g.disconnect(e["from"], e["out"], e["to"], e["in"])
+                g.connect(node, "objects", e["to"], e["in"])
+            out.update(node=node, curve=path, ground=made)
+
+        self._edit(f"create {name}", change)
+        return out
+
+    @_guarded(mutates=True)
     def add_joint(self, name: str, a: str, b: str = "world", kind: str = "weld", point: list[float] | None = None,
                   axis: list[float] | None = None, break_force: float = 0.0, break_torque: float = 0.0,
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
@@ -3437,7 +3507,7 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
-    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    "create_fissure", "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,

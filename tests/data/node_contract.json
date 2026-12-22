@@ -149,6 +149,7 @@
    "detail": 0.05,
    "dust": 1.0,
    "dust_cloud": 0.0,
+   "fissure": "",
    "glue": "on",
    "grain": [
     0.0,
@@ -1047,6 +1048,27 @@
    "ripple": 0.0,
    "seed": 0,
    "spatter": -1
+  }
+ },
+ "fissure@1": {
+  "inputs": [
+   "objects",
+   "curve"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "branches": 4,
+   "burst": 0.0,
+   "depth": 0.0,
+   "ease": 0.25,
+   "jag": 0.35,
+   "lift": 0.12,
+   "reach": 0.0,
+   "speed": 8.0,
+   "start": 1.0,
+   "width": 0.35
   }
  },
  "fluid_block@1": {

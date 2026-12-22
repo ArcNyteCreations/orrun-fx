@@ -82,6 +82,19 @@ def text(f: Fissure) -> str:
     return json.dumps({k: v for k, v in asdict(f).items() if k == "path" or v != getattr(Fissure, k)})
 
 
+def block_under(blocks, start) -> str | None:
+    """The name of the breakable that ``start`` lies over (seen from above; the highest one), or None."""
+    from .build import world_mesh
+
+    best = None
+    for b in blocks:
+        v = world_mesh(b)[0]
+        lo, hi = v.min(0), v.max(0)
+        if (lo[:2] <= start[:2]).all() and (hi[:2] >= start[:2]).all() and (best is None or hi[2] > best[0]):
+            best = (hi[2], b.name)
+    return best and best[1]
+
+
 def curve(points, step: float) -> np.ndarray:
     """A smooth curve through ``points`` (centripetal Catmull-Rom: no loops or overshoot), a point every ``step``."""
     p = np.asarray(points, float)

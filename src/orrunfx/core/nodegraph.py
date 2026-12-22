@@ -562,6 +562,58 @@ def _glue(ctx, inputs, p):
         b, glue=p["glue"] == "on", strength=p["strength"], anchored=p["anchored"] == "on"))}
 
 
+@node("fissure", "Ground Fissure", "modify", "attribute", inputs=[OBJ_IN, Socket("curve", "field")], outputs=[OBJ_OUT],
+      params={"start": ParamSpec("Start frame", "", 0.0, 1e6, 0.0, 240.0, 1.0, 1,
+                                 help="The frame the crack starts on: match it to the foot landing"),
+              "speed": ParamSpec("Speed", "m/s", 0.05, 500.0, 0.5, 40.0, 0.5, 2, help="How fast the crack runs along the path"),
+              "ease": ParamSpec("Ease", "s", 0.0, 60.0, 0.0, 2.0, 0.05, 2,
+                                help="Time it takes to get up to speed, and to slow down at the target"),
+              "width": ParamSpec("Width", "m", 0.01, 100.0, 0.05, 3.0, 0.01, 3, help="How wide it opens; narrower at both ends"),
+              "reach": ParamSpec("Reach", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+                                 help="How far to each side the ground may move (0: 2.2 widths); further away it stays still"),
+              "depth": ParamSpec("Depth", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+                                 help="How far the middle can fall below the ground's underside (0: 3 widths)"),
+              "jag": ParamSpec("Jagged", "", 0.0, 3.0, 0.0, 1.0, 0.05, 2,
+                               help="How far the crack strays from the path, in widths; it always ends on the target"),
+              "branches": ParamSpec("Branches", "", 0, 40, 0, 12, 1, 0, integer=True, help="Side cracks"),
+              "lift": ParamSpec("Lift", "m", 0.0, 20.0, 0.0, 1.0, 0.01, 3, help="How high the edges are thrown up"),
+              "burst": ParamSpec("Burst", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+                                 help="How far round the start the ground cracks at once (0: 2 widths)")},
+      defaults={"start": 1.0, "speed": 8.0, "ease": 0.25, "width": 0.35, "reach": 0.0, "depth": 0.0, "jag": 0.35,
+                "branches": 4, "lift": 0.12, "burst": 0.0},
+      summary="From frame {start} a crack {width} wide runs along the curve at {speed}")
+def _fissure(ctx, inputs, p):
+    """A crack that runs through the ground along a curve: wire a Breakable into Objects and a Field Spline into Curve.
+    It starts on a set frame at the curve's first point and ends at its last. Blocks the curve doesn't start on pass
+    through as they are."""
+    from ..destruction import fissure as F
+    from ..destruction.build import check
+
+    c = _need(inputs, "curve", ctx)
+    sweep = c.nodes[c.root]
+    if sweep.get("kind") != "sweep":
+        raise GraphError(f"node {ctx.node_id!r}: wire a Field Spline straight into Curve")
+    if sweep.get("cyclic"):
+        raise GraphError(f"node {ctx.node_id!r}: the curve is closed; a crack needs a start and an end")
+    path = tuple(tuple(round(float(x), 5) for x in q) for q in sweep["points"])
+    src = _need(inputs, "objects", ctx)
+    under = F.block_under(src.breakables, path[0])
+    if under is None:
+        raise GraphError(f"node {ctx.node_id!r}: the curve does not start on a breakable block wired into Objects")
+
+    def crack(b: Breakable) -> Breakable:
+        if b.name != under:
+            return b
+        try:
+            b = replace(b, fissure=F.text(F.Fissure(path, **p)))
+            check(b)
+        except ValueError as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        return b
+
+    return {"objects": src.map(breakable=crack)}
+
+
 @node("sound_material", "Sound Material", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={"material": P.SPECS["rigid_box"]["sound_material"]}, defaults={"material": "steel"},
       summary="Sounds like {material} when hit")
