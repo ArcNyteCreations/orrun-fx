@@ -32,6 +32,7 @@ OPACITY = ParamSpec("Opacity", "", -2, 2, 0, 1, 0.01, 2)
 BEND = ParamSpec("Bend", "°", -180, 180, 0, 160, 1, 0)
 STABILIZE = ParamSpec("Stabilize", "", 0, 4, 0, 2, 0.05, 2)
 JITTER = ParamSpec("Jitter", "", 0, 2, 0, 1, 0.05, 2)
+RADIAL = ParamSpec("Radial", "", 1, 64, 1, 16, 1, 0)
 TILES = ParamSpec("Tiles", "", 1, 16, 1, 8, 1, 0)
 MASK_WORDS = {"grow": "Grow Mask", "shrink": "Shrink Mask", "smooth": "Smooth Mask", "sharpen": "Sharpen Mask",
               "contrast": "Increase Contrast", "invert": "Invert Mask", "clear": "Clear Mask"}  # fmt: skip
@@ -154,6 +155,28 @@ class SculptPanel(GlassFrame):
             row.addWidget(b)
             self.sym_buttons[a] = b
         lay.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        row.addWidget(_label("Radial copies", "editBoxLabel"))
+        self.radial = ScrubField(RADIAL, mode.radial, "Radial symmetry: copies of each stroke turned round the axis "
+                                 "through the middle (1: off)")  # fmt: skip
+        self.radial.setObjectName("sculptRadial")
+        self.radial.committed.connect(lambda v: mode.set_radial(int(round(v))))
+        self.radial_axis = StageButton("", "The axis radial copies turn round (click to cycle)")
+        self.radial_axis.setObjectName("sculptRadialAxis")
+        self.radial_axis.clicked.connect(lambda: mode.set_radial(mode.radial, {"x": "y", "y": "z", "z": "x"}[
+            mode.radial_axis]))  # fmt: skip
+        row.addWidget(self.radial, 1)
+        row.addWidget(self.radial_axis, 1)
+        lay.addLayout(row)
+        # the Project brush's targets, shown with that brush only
+        self.onto_btn = StageButton("", "Project Onto: the other fields this brush moves the surface onto "
+                                    "(Ctrl while painting only pushes outward)")  # fmt: skip
+        self.onto_btn.setObjectName("sculptProjectOnto")
+        self.onto_menu = QMenu(self)
+        self.onto_menu.aboutToShow.connect(self._fill_onto)
+        self.onto_btn.setMenu(self.onto_menu)
+        lay.addWidget(self.onto_btn)
         # stroke: stabilizer, jitter, tiling symmetry
         st = QGridLayout()
         st.setHorizontalSpacing(int(TOKENS["space.1"]))
@@ -202,6 +225,11 @@ class SculptPanel(GlassFrame):
         lrow.addWidget(_label("Opacity", "editBoxLabel"))
         lrow.addWidget(self.opacity)
         lay.addLayout(lrow)
+        self.health_btn = StageButton("", "Field health: whether the distances round this layer's strokes are true "
+                                      "ones, which trims, bevels and collisions rely on")  # fmt: skip
+        self.health_btn.setObjectName("sculptHealth")
+        self.health_btn.clicked.connect(mode.health_click)
+        lay.addWidget(self.health_btn)
         # corrective
         self.corr = QWidget(self)
         cl = QGridLayout(self.corr)
@@ -237,6 +265,13 @@ class SculptPanel(GlassFrame):
         self.stabilize.set_value(m.stabilize)
         self.jitter.set_value(m.jitter)
         self.tiles.set_value(m.tile_count)
+        self.radial.set_value(m.radial)
+        self.radial_axis.setText(f"Round {m.radial_axis.upper()}")
+        onto = m.targets()
+        self.onto_btn.setVisible(m.brush == "project" and m.tool is None)
+        self.onto_btn.setText(f"Project Onto: {', '.join(onto) or 'pick a field'}")
+        self.health_btn.setText(m.health_word())
+        self.health_btn.setEnabled(m.layer is not None)
         self.radius.set_value(m.radius_px)
         self.strength.set_value(m.strength)
         self.falloff_btn.setText(f"Falloff: {m.falloff.capitalize()}")
@@ -321,6 +356,17 @@ class SculptPanel(GlassFrame):
         for k, (_shape, word) in GESTURES.items():
             m.addAction(word, lambda k=k: self.mode.set_tool(k))
         return m
+
+    def _fill_onto(self) -> None:
+        """The other fields in the scene, the picked ones ticked."""
+        self.onto_menu.clear()
+        names = self.mode.onto_choices()
+        for n in names:
+            a = self.onto_menu.addAction(n, lambda n=n: self.mode.set_onto(n))
+            a.setCheckable(True)
+            a.setChecked(n in self.mode.targets())
+        if not names:
+            self.onto_menu.addAction("No Other Field in the Scene").setEnabled(False)
 
     def _group(self, g: str) -> None:
         self.group = g

@@ -134,7 +134,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Mesh: colour attributes | Different | Paint layers on bricks. |
 | Mesh: attributes, face maps, normals | Partial | Geometry attributes and Spreadsheet exist. Custom normals: Not needed (a polygon shading repair; field normals are exact). |
 | Mesh: remesh, texture space | Different / Field needed | Field to Mesh and Quad Remesh. Texture space: Field needed (see Viewport Display). |
-| Curve and surface (NURBS, Bezier, poly) | Partial | Field Spline (Bezier and poly, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode (docs/CURVES.md). NURBS and surfaces Missing. |
+| Curve and surface (NURBS, Bezier, poly) | Partial | Field Spline (Bezier, poly and NURBS with weights, order and knots, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode; Field NURBS Surface (sheet, tube, sphere, torus or your own net, exact distance), its points edited in Curve mode (docs/CURVES.md). Trimmed surfaces and NURBS file exchange Missing. |
 | Curve geometry (extrude, bevel, taper, fill) | Partial | Field Profile extrudes or revolves an outline. |
 | Text object | Missing | No 3D text. Undecided whether needed. |
 | Metaball | Different | Fields blend shapes with smooth Boolean. Not a gap. |
@@ -166,8 +166,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
 | Array | Have | Field Array, Array node. |
-| Bevel | Have | `field_bevel`, Bevel edit tool. |
-| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush. |
+| Bevel | Have | `field_bevel`, Bevel edit tool; `field_bevel_all` for every edge, round or flat; Edit Bevel changes any of them later. |
+| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
 | Cast | Missing | |
 | Cloth | Have | Garments, ZOZO solver (`CLOTH.md`). |
@@ -402,7 +402,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Face sets | Have | Face sets by gesture or expand; hide/show by set; mask from a set (docs/SCULPT_MODE.md). |
 | Trim, Lasso Trim, Line Project, Project, Gestures | Have | Box/Lasso Trim (cut), Line Project, box/lasso mask and hide; Extract, Slice. |
 | Mask by colour, auto-masking (topology, face set, cavity, angle) | Unverified | |
-| Symmetry (mirror, radial, tiling) | Partial | Mirror and tiling Have. Radial Missing. |
+| Symmetry (mirror, radial, tiling) | Have | Mirror, radial (2 to 64 copies round X, Y or Z) and tiling. |
 | Falloff curve, stamps (texture) | Have | |
 | Stroke methods (dots, space, airbrush, drag), stabilize, smooth stroke | Partial | Space stroke, stabilizer (lazy rope) and jitter Have. Dots, airbrush Missing. |
 | Brush radius, strength, invert, smooth hold | Have | F, Shift+F, Ctrl, Shift. |

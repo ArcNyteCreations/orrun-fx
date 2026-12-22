@@ -271,6 +271,84 @@ def test_field_view_traces_bricks_in_every_mode(vk_app):
     vp.close()
 
 
+def test_a_high_slope_bound_leaves_no_holes(vk_app):
+    """A post on a plate, seen past the post: rays that skim it used up their steps when the field's slope bound was
+    high (a filter's is about 20), and the plate behind it was missing."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("splatchar")
+    from scipy import ndimage
+
+    from orrunfx.app import field_store as GF
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", "slab", {"size": [0.4, 0.25, 0.08]})
+    e.create_node("field_cylinder", "post", {"radius": 0.06, "height": 0.3, "center": [0, 0, 0.1]})
+    e.create_node("field_boolean", "both", {"mode": "union"})
+    e.connect("slab", "field", "both", "a")
+    e.connect("post", "field", "both", "b")
+    f = e.field("both")
+    if f is None:
+        pytest.skip("field nodes need the character core")
+    shots = []
+    for lip in (1.0, 21.0):
+        live = GF.live_field("both", f)
+        live.packed = {**live.packed, "lip": lip}
+        live.lip = lip
+        vp = _view(size=(320, 240))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.show_grid = False
+        vp.overlay_field = live
+        vp.camera.target = np.array([0.0, 0.0, 0.05])
+        vp.camera.distance = 0.8
+        vp.camera.yaw, vp.camera.pitch = 0.52, 0.52
+        vp.set_shading("solid")
+        shots.append(_rgb(vp.render_to_image(320, 240)).astype(float))
+        vp.close()
+    differ = np.abs(shots[0] - shots[1]).sum(-1) > 30
+    assert not ndimage.binary_opening(differ, np.ones((3, 3))).any()  # outline pixels may flip; a hole is an area
+
+
+def test_outlines_are_clean(vk_app):
+    """A box's outline against the same view at four times the size: pixels half covered were drawn whole, and
+    normals that point a little away were turned round, so outlines were rows of light and dark specks (28 levels off
+    on average; about 4 now)."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("splatchar")
+    from scipy import ndimage
+
+    from orrunfx.app import field_store as GF
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", "b", {"size": [0.4, 0.25, 0.08]})
+    f = e.field("b")
+    if f is None:
+        pytest.skip("field nodes need the character core")
+    live = GF.live_field("b", f)
+
+    def shot(k):
+        vp = _view(size=(320 * k, 240 * k))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.show_grid = False
+        vp.overlay_field = live
+        vp.camera.target = np.zeros(3)
+        vp.camera.distance = 0.8
+        vp.camera.yaw, vp.camera.pitch = 0.52, 0.52
+        vp.set_shading("solid")
+        img = _rgb(vp.render_to_image(320 * k, 240 * k)).astype(float)
+        vp.close()
+        return img
+
+    fine = shot(4).reshape(240, 4, 320, 4, 3).mean((1, 3))
+    solid = np.abs(fine - fine[0, 0]).sum(-1) > 30
+    rim = ndimage.binary_dilation(solid, iterations=2) & ~ndimage.binary_erosion(solid, iterations=2)
+    off = np.abs(shot(1) - fine).mean(-1)[rim]
+    assert rim.sum() > 1000 and off.mean() < 8 and np.percentile(off, 95) < 45
+
+
 def test_rendered_path_traces_the_displayed_field(vk_app):
     """Rendered: Orrun Render's Slang path tracer draws the displayed field (its brick store read as the
     renderer's BrickSet); a still view keeps asking for frames while it converges."""
