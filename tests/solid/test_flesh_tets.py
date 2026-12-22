@@ -83,7 +83,7 @@ def test_free_muscle_shortens_to_the_worked_out_length(core_cls):
 
 
 def test_same_run_as_a_separate_double_precision_solver(core_cls):
-    """A dynamic bend with muscle pull, step by step, against numpy + scipy Newton (experimental/flesh-arm)."""
+    """A dynamic bend with muscle pull, step by step, against numpy + scipy Newton (docs/plans/flesh-arm-test.md)."""
     import sys
     from pathlib import Path
 

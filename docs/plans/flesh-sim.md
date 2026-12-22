@@ -107,7 +107,7 @@ with the final skin surface. Lesson: the walls of a sliding cut must not count a
 Both bodies are measured with the same template (the import rig's MHR skin), so a point on the template names the same
 spot on the atlas and on the imported body. No hand-placed points.
 
-1. Atlas skin closed into one surface (`experimental/flesh-fit/atlas_skin.py`) and rigged by the import rig. First try: the
+1. Atlas skin closed into one surface (`scripts/flesh_atlas`) and rigged by the import rig. First try: the
    template lies on it within 0.5 mm at the median. Hands do not fit (atlas fingers touch) and stay out of scope.
 2. The template laid on both bodies gives matching skin points. Atlas joints come from its real bones, not from the
    template (the shoulder joint guessed from skin is about 30 mm off the real ball).
@@ -116,9 +116,44 @@ spot on the atlas and on the imported body. No hand-placed points.
 4. Checks: muscles and bones inside the skin, bones keep their shape, overlaps between muscles no worse than in the atlas.
    Bodies: the free MakeHuman woman and heavy man in tests/data/bodies.
 
-First result (2026-12-22, `experimental/flesh-fit/fit_atlas.py`, shoulder set: 28 bones, 27 muscles, left side): after the
+First result (2026-12-22, shoulder set: 28 bones, 27 muscles, left side): after the
 warp the skins agree within 1.4 mm at the median (95 %: 7 mm) on both bodies. Every bone and muscle is fully inside but the
 short biceps head (98 %) and, on the woman, the lowest chest part (99 %). Bones as whole shapes sit within 10 mm of the warp (humerus worst). Muscles
 come out at 0.51 to 0.76 of the atlas volume on the woman and 0.73 to 0.98 on the heavy body. The atlas' arms hang against
 its sides, so trunk and arm shapes each follow only their own skin; without that the lower ribs came out through the skin.
 Not checked yet: overlaps between shapes, joints against the bones' own ends, the right side, the rest of the body.
+
+## Whole body, in the app (steps 3 to 5, 2026-12-22)
+
+Product code: `src/orrunfx/flesh/` (fit, tissue, solver, commands, layers), panel `app/flesh_panel.py`, guide
+[FLESH.md](../FLESH.md). The body is 522,007 pieces at 8 mm. Marks S1 to S5 apply to every test pose
+(`python -m orrunfx.flesh.check`).
+
+Step size, on the 4080 (run 51126049033, woman, 8 mm, 24 frames; "small" muscles are under 50 ml):
+
+| Steps a frame | Elbow: skin crossed | Squat: skin crossed | ms a frame |
+| --- | --- | --- | --- |
+| 8 | 0.30 % | 0.67 %, miss | about 1,000 |
+| 16 (Final uses this) | 0.04 % | 0.09 % | 1,406 |
+
+Keeping volume harder, more solver rounds, and softer fat did not fix the squat.
+
+Known gap: small muscles near a strongly bent joint lose volume in the simulation (plantaris 36 to 49 % in the squat,
+pronator teres about 10 % at the elbow). They are one or two pieces thick at 8 mm, and no setting tried helps. The check
+judges muscles of 50 ml and more, which show in the skin, and reports the small ones beside them. This mark was changed after
+those results were seen.
+
+## Cloth on the flesh (step 6)
+
+Cloth meets the skin as it moves through the frame; what it presses comes back to the flesh one frame later, half of the last
+push kept, at most 8 kPa. A 3 kPa band 3 cm wide round the thigh dents it 1.0 mm on average (12 mm pieces) and stays steady.
+
+## Breasts (step 6)
+
+- Found from the skin's shape. The atlas' chest muscle is a trained man's (20 to 30 mm thick), and the first fit filled the
+  breast with it: 8 mm of fat was left. Under a breast it is now held to 10 mm.
+- Soft tissue 150 Pa, skin 8 N/m, ligaments that tighten with travel, gravity when the chest leans.
+- Marks (Norris 2020, PMC7365429; breasts of 540 ml a side; vertical travel on the chest): walking 3.6 / 2.6 / 1.4 cm and
+  running 6.7 / 4.6 / 2.7 cm for bare, low and high support. `experimental/flesh-body/bust_check.py` measures them with an
+  up-and-down of the trunk of 4 cm at 2 Hz and 8.6 cm at 2.7 Hz, which are assumed, not from the paper.
+- Lesson: strain damping in pieces this soft breaks down in fast motion. The loss is a force on the swing instead.
