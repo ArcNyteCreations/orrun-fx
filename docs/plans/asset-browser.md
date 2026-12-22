@@ -1,7 +1,7 @@
 # Asset browser: the Library
 
-Status: in build (one PR). Arc asked for it 2026-12-21 and again 2026-12-22 ("time for the asset browser", after the
-weather clouds). Rewritten 2026-12-22 against main 7711b97 and PR 625 (painter phase 2), which it is stacked on.
+Status: built (one PR). Arc asked for it 2026-12-21 and again 2026-12-22 ("time for the asset browser", after the
+weather clouds). Rewritten 2026-12-22 against main 7711b97 and PR 625 (painter phase 2), since merged.
 
 ## Goal
 One **Library** panel that shows everything reusable with pictures, search and tags, and puts it in the shot with a
