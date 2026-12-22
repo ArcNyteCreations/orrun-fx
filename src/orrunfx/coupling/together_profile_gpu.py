@@ -48,7 +48,7 @@ def names():
     return {k.handle: e for _, ks in Kernels._cache.values() for e, k in ks.items()}
 
 
-def by_kernel(drop, step, n=2):
+def by_kernel(drop, step, n=2, top=22):
     # GPU ms a frame per kernel: every dispatch in a submit of its own (their sum is more than the frame's time)
     rec, ms = vkreplay.Recording, {}
     begin, dispatch, indirect = vkreplay.Replay.record, rec.dispatch, rec.dispatch_indirect
@@ -88,7 +88,7 @@ def by_kernel(drop, step, n=2):
     finally:
         drop()
         vkreplay.Replay.record = begin
-    return {k: [c // n, round(v / n, 3)] for k, (c, v) in sorted(ms.items(), key=lambda q: -q[1][1])[:22]}
+    return {k: [c // n, round(v / n, 3)] for k, (c, v) in sorted(ms.items(), key=lambda q: -q[1][1])[:top]}
 
 
 def host(step, n=6):

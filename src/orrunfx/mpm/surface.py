@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from ..simkit.prims import HashGrid, Kernels, Scan, buffer
+from ..simkit.readback import fetch
 from .core import CHUNK
 
 KERNEL_RADIUS = 2.0  # spacings
@@ -109,7 +110,7 @@ class ParticleSurface:
         rec.submit()
         rec.free()
         self.evaluated += m
-        return out.to_numpy().view(np.float32)[:m].astype(np.float64)
+        return fetch(self.core.dev, out, 4 * m).view(np.float32).astype(np.float64)
 
     def rest_offsets(self, p: np.ndarray) -> np.ndarray:
         """Per point (m, 3) the offset to where its material was at rest (surf_rest; build_grid first)."""
@@ -131,7 +132,7 @@ class ParticleSurface:
         rec.submit()
         rec.free()
         self._surf_args()
-        return self._rest.to_numpy().view(np.float32)[:3 * m].reshape(m, 3).copy()
+        return fetch(self.core.dev, self._rest, 12 * m).view(np.float32).reshape(m, 3).copy()
 
     def _surf_args(self, m: int = 0, pts=None, out=None, rest=None) -> None:
         x0 = self.core.bufs["x0"].device_address + 12 * self.first
@@ -253,14 +254,15 @@ class ParticleSurface:
                 a = self._bargs_for(1, self._cb, self._ca, m, cl, keep_d=KEEP * cl)
                 k = self._run([("bb_corners", 128 * m, a), ("bb_keep", m, a), ("scan", m), ("bb_gather", 128 * m, a),
                                ("bb_last", 1, a)])
-            coord = self._ca.to_numpy().view(np.int32)[:3 * k].reshape(k, 3).copy()
-            sdf = self._sdf_out.to_numpy()[:512 * k].reshape(k, 512).copy()
+            # only what this level kept: the buffers have room for the largest level of any frame so far
+            coord = fetch(self.core.dev, self._ca, 12 * k).view(np.int32).reshape(k, 3).copy()
+            sdf = fetch(self.core.dev, self._sdf_out, 512 * k).reshape(k, 512).copy()
             order = np.argsort(morton(coord), kind="stable")
             built.append(Level(coord[order], sdf[order]))
             n = 8 * k if lv else 0
             if n:
                 if n > self._cap:  # grow, keeping the kept coords the children come from
-                    keep = self._ca.to_numpy()[:12 * k].copy()
+                    keep = fetch(self.core.dev, self._ca, 12 * k).copy()
                     self._ensure_build(n)
                     self._ca.copy_from_numpy(keep)
                 a = self._bargs_for(2, self._ca, self._cb, k, cl)

@@ -23,15 +23,16 @@ from .hull import Hull
 PAIR = 80  # floats per pair (rigid.slang)
 LATE = 24  # colours solved in turn
 COLOUR_ROUNDS = 10
+SWEEP_BODIES = 512  # up to this many are solved by one group of threads (rb_sweep), more by a dispatch per colour
 BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
-            "broken broke_step load bforce peak events counters").split()  # fmt: skip
+            "broken broke_step load bforce peak events pair_mask counters").split()  # fmt: skip
 INFO = struct.Struct(f"<{len(POINTERS) + 1}Q4i4f4f4f2i2f2i")
 PUSH = struct.Struct("<Qf3i")
-ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_count", "rb_pair_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
+ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
            "rb_adj_clear", "rb_adj_count", "rb_adj_fill", "rb_adj_sort", "rb_colour", "rb_order_clear", "rb_order_count",
-           "rb_order_args", "rb_order_fill", "rb_solve", "rb_late", "rb_dual_pair", "rb_dual_bond", "rb_break", "rb_end",
+           "rb_order_args", "rb_order_fill", "rb_sweep", "rb_solve", "rb_late", "rb_dual_pair", "rb_dual_bond", "rb_break", "rb_end",
            "rb_debris_place", "rb_debris_emit", "rb_debris_move")
 STATE = ("x", "lo", "q", "v", "force", "vprev", "slept", "quiet", "held", "island", "wake", "pair_at", "col", "blam", "broken",
          "broke_step", "load", "bforce", "peak", "counters")  # what a checkpoint has to hold
@@ -92,6 +93,7 @@ class RigidCore:
         self.ckpt, self.ckpt_sizes = np.zeros(0, np.uint8), []
         self.debris = None  # rigid.debris.RigidDebris
         self.parity = 0
+        self.sweeps = self.nb <= SWEEP_BODIES
         self.colours = LATE  # solved in turn, see fit_colours
         self._recs: dict = {}
         self.b: dict = {}
@@ -188,6 +190,7 @@ class RigidCore:
         for name, w in (("load", 1), ("bforce", 3), ("peak", 1)):
             self._buf(name, np.zeros(max(m, 1) * w), np.float32)
         self._buf("events", np.zeros(4 * (MAX_EVENTS if m else 1)), np.int32)
+        self._buf("pair_mask", np.zeros(nb * ((ng + 31) // 32)), np.uint32)
         self._buf("counters", np.zeros(8), np.int32)
         self.scan = Scan(self.rp, nb + 1)
 
@@ -232,6 +235,7 @@ class RigidCore:
 
         go("rb_aabb", ng)
         go("rb_alert", nb)
+        go("rb_pair_mask", nb * ((ng + 31) // 32))
         go("rb_pair_count", nb + 1)
         self.scan.record(rec, self.b["pair_n"], self.b["pair_n"], nb + 1)
         go("rb_pair_write", nb + 1)
@@ -256,7 +260,9 @@ class RigidCore:
         # with their neighbours taking the load (a bond held at its strength for a whole step would pass on far more
         # momentum than it can)
         for _ in range(self.break_rounds if m else 1):
-            for _ in range(self.iterations):
+            if self.sweeps:
+                go("rb_sweep", 1, self.iterations)
+            for _ in range(0 if self.sweeps else self.iterations):
                 for c in (*range(self.colours), LATE):
                     rec.dispatch_indirect(k["rb_solve"], self.b["args"], 16 * c, PUSH.pack(address, h, par, c, 0))
                 rec.dispatch_indirect(k["rb_late"], self.b["args"], 16 * LATE, PUSH.pack(address, h, par, LATE, 0))
@@ -282,6 +288,8 @@ class RigidCore:
     def fit_colours(self) -> None:
         """Record only as many colours as the bodies used lately, with some to spare (once a frame): on a GPU an empty
         dispatch costs as much as a small one. Bodies that need a later colour before the next frame are solved together."""
+        if self.sweeps:
+            return  # (an empty colour costs it nothing)
         c = self.read("counters", np.int32)
         need = min(LATE, max(int(c[5]), 0) + 2) if c[1] else LATE
         if need > self.colours or need < self.colours - 5:  # (re-recording costs more than a few empty dispatches)

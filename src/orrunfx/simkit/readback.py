@@ -74,7 +74,7 @@ class _Reader:
         _ok("vkAllocateMemory", code)
         _ok("vkBindBufferMemory", self.bind(a.dev, buf.value, mem.value, 0))
         _ok("vkMapMemory", self.map(a.dev, mem.value, 0, _U64(-1).value, 0, C.byref(at)))
-        self.size, self.buf, self.mem, self.at = size, buf.value, mem.value, at.value
+        self.size, self.buf, self.mem, self.at = size, buf.value, mem.value, at.value or 0
 
     def fetch(self, handle: int, size: int, offset: int) -> np.ndarray:
         a = self.a

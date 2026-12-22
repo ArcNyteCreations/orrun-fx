@@ -42,6 +42,7 @@ C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD, C_VITERS = 7, 12,
 C_GRID = 8
 N_COUNTS = 32
 MAX_RECORDINGS = 16  # by substeps a call: a splash runs through many, and recording one takes longer than running it
+SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
@@ -331,7 +332,9 @@ class FlipCore:
         for name, nb in (("sed_acc", 8 * SACC * 64), ("sed_f", 4 * SFL * 64)):
             if name not in b:
                 b[name] = buffer(self.dev, nb * self.cap)
-        sub = min(max(int(math.ceil(c.dx / self.dx - 1e-6)), 1), 4)  # points per particle and axis
+        # points per particle and axis, at most 0.8 water cells apart: there the weights of evenly spread points add up
+        # to 1 within 1.2 % (sinc(1 / 0.8)^3 of the quadratic B-spline)
+        sub = min(max(int(math.ceil(0.5 * c.dx / (0.8 * self.dx) - 1e-6)), 1), 4)
         raw = struct.pack("<9Q2i2f", *[self._addr(p) for p in (
             c.bufs["x"], c.bufs["v"], c.bufs["mat"], c.bufs["mats"], b["sed_mats"], b["sed_dv"], b["sed_dv0"],
             b["sed_acc"], b["sed_f"])], self.n_sed, sub, 0.5 * c.dx, WATER_VISCOSITY)
@@ -444,13 +447,18 @@ class FlipCore:
     def _cells(self, rec, kernel: str, h: float, args: int, off: int = 0) -> None:
         rec.dispatch_indirect(self.k[kernel], self.bufs["counts"], 4 * args, self._push(h, off))
 
-    def _recording(self, k: int, dt: float):
-        key = (k, float(dt))
-        rec = self._recs.get(key)
-        if rec is not None:
-            return rec
+    def _keep(self, key, rec):
         if len(self._recs) >= MAX_RECORDINGS:
             self._recs.pop(next(iter(self._recs))).free()
+        rec.end()
+        self._recs[key] = rec
+        return rec
+
+    def _start(self):
+        """What a call does once, before its substeps: colliders' trees, and the particles saved for a retry."""
+        rec = self._recs.get("start")
+        if rec is not None:
+            return rec
         rec = self.rp.record()
         if self.n_box:
             assert self.box_bvh is not None
@@ -462,7 +470,14 @@ class FlipCore:
             else:
                 self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
         self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet, 3 * self.n_sed))
-        h = dt / k
+        return self._keep("start", rec)
+
+    def _recording(self, k: int, h: float):
+        """``k`` substeps of ``h`` seconds."""
+        rec = self._recs.get((k, h))
+        if rec is not None:
+            return rec
+        rec = self.rp.record()
         for _ in range(k):
             if self.ocean is not None:
                 self.ocean.record(rec)
@@ -497,9 +512,7 @@ class FlipCore:
             if self.n_sed:
                 self._per_particle(rec, "fls_g2p", h, self.n_sed)
             self._per_particle(rec, "fl_g2p", h)
-        rec.end()
-        self._recs[key] = rec
-        return rec
+        return self._keep((k, h), rec)
 
     def run(self, dt: float) -> int:
         """Advance ``dt`` seconds; returns the substeps taken."""
@@ -512,12 +525,13 @@ class FlipCore:
             self.sheet_scale = 1.0 / k
             self._write_info()
         while True:
-            rec = self._recording(k, dt)
-            rec.submit()
+            start = self._start()
+            start.submit()
             if self.n_tris and not self._mesh_built:
                 self._mesh_built = True
-                self._recs.pop((k, float(dt)), None)
-                rec.free()
+                self._recs.pop("start").free()
+            for at in range(0, k, SUBMIT):  # (Windows resets a GPU that works on one submit for 2 s)
+                self._recording(min(SUBMIT, k - at), float(dt) / k).submit()
             c = fetch(self.dev, self.bufs["counts"]).view(np.uint32)[:N_COUNTS]
             if not c[C_OVERFLOW]:
                 break
@@ -533,7 +547,6 @@ class FlipCore:
         self.dead += int(c[C_DEAD])
         self.liquid_cells = int(c[C_LIQ])
         self.substeps_run += k
-        self.last_substeps = k
         self.last_substeps = k
         self._last_dt = float(dt)
         self.calls += 1

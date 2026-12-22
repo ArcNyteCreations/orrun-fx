@@ -90,6 +90,50 @@ for f in range(48):
 say(ms=1000 * float(np.mean(ts[8:])), substeps=[sim.solvers["mpm"].c.last_substeps if hasattr(sim.solvers["mpm"].c, "last_substeps") else 0, sim.solvers["liquid"].c.last_substeps])
 """
 
+# what the exchange itself takes of a coupled frame: its kernels' part of the GPU's time (every dispatch timed alone, in a
+# splashing frame) and the host's side of it. COUNT of together_profile_gpu.py goes before this
+EXCHANGE = MIXED[: MIXED.index("ts = []")].replace('sys.argv[1] == "on"', "True") + r"""
+from orrunfx.coupling.sediment import Sediment
+from orrunfx.flip.core import FlipCore
+HOST = {"step": 0.0, "run": 0.0}
+
+
+def clocked(cls, name, key):
+    old = getattr(cls, name)
+
+    def call(*a, **k):
+        t = time.perf_counter()
+        try:
+            return old(*a, **k)
+        finally:
+            HOST[key] += 1000 * (time.perf_counter() - t)
+
+    setattr(cls, name, call)
+
+
+clocked(Sediment, "step", "step")
+clocked(FlipCore, "run", "run")
+frame = lambda: (sim.step(1), sim.solvers["liquid"].c.read("flag"))
+for _ in range(16):
+    frame()
+for k in (*SUB, *HOST):
+    (SUB if k in SUB else HOST)[k] = 0.0
+t = time.perf_counter()
+for _ in range(8):
+    frame()
+ms, gpu, side = 125 * (time.perf_counter() - t), SUB["gpu_ms"] / 8, (HOST["step"] - HOST["run"]) / 8
+
+
+def drop():
+    for s in sim.solvers.values():
+        s.c._drop_recordings()
+
+
+got = by_kernel(drop, frame, top=999)
+part = sum(v for k, (_, v) in got.items() if k.startswith("fls_")) / sum(v for _, v in got.values())
+say(ms=ms, gpu_ms=gpu, host_ms=side, kernels=part, share=(part * gpu + side) / ms, substeps=sim.solvers["liquid"].c.last_substeps)
+"""
+
 RIGID = r"""
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import RigidBox, Scene, Settings, Tank
@@ -209,7 +253,14 @@ def main() -> int:
     finally:
         subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(base)], check=False)
         shutil.rmtree(tmp, ignore_errors=True)
-    versus("P1 exchange", lambda: run(MIXED, "on"), lambda: run(MIXED, "off"), 1 / 0.75)
+    from orrunfx.coupling.together_profile_gpu import COUNT
+
+    try:
+        e, on, off = run(COUNT + EXCHANGE), run(MIXED, "on"), run(MIXED, "off")
+        gate("P1 exchange", e["share"] < 0.25, f"{100 * e['share']:.1f} % of the coupled frame (limit 25 %) {json.dumps(e)}; "
+             f"the whole scene together {on['ms']:.0f} ms a frame, water steps {on['substeps'][1]}, apart {off['ms']:.0f}, {off['substeps'][1]}")
+    except Exception as e:  # noqa: BLE001
+        gate("P1 exchange", False, f"{type(e).__name__}: {e}")
     versus("R3 rigid", lambda: run(RIGID, "slang"), lambda: run(RIGID, "newton"), 1.25)
     versus("R3 hair", lambda: run(HAIR, "slang"), lambda: run(HAIR, "warp"), 1.25)
     for dx in (0.0275, 0.0183333):

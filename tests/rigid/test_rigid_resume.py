@@ -39,19 +39,25 @@ def test_a_body_frozen_at_the_checkpoint_falls_on_after_a_resume():
 
 
 def test_many_substeps_in_one_submit_equal_single_ones():
-    """Batches and the recorded number of colours change what the GPU is sent, not what comes out."""
+    """Batches, the recorded number of colours and one dispatch for a whole solve (rb_sweep) change what the GPU is sent,
+    not what comes out."""
     from orrunfx.rigid.core import LATE, Part, Plane, RigidCore
     from orrunfx.rigid.hull import box
 
     def core():
         return RigidCore([Part(box((0.1, 0.1, 0.1)), [0.12 * (k % 2), 0.0, 0.12 + 0.21 * k]) for k in range(6)], [Plane()])
 
-    a, b = core(), core()
+    a, b, c = core(), core(), core()
+    assert c.sweeps
+    for x in (a, b):
+        x.sweeps = False
     for _ in range(3):
         a.step(1 / 576, 17)
         a.fit_colours()
+        c.step(1 / 576, 17)
         for _ in range(17):
             b.step(1 / 576)
     assert a.colours < LATE == b.colours
     for name in ("x", "q", "v"):
         assert np.array_equal(a.read(name), b.read(name)), name
+        assert np.array_equal(a.read(name), c.read(name)), name

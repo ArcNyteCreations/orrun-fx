@@ -70,7 +70,7 @@ struct SedSim
     float* dv0;          // 3
     int64_t* acc;        // SACC per cell
     float* f;            // SFL per cell
-    int n, sub;          // sub^3 points stand for a particle wider than half a cell
+    int n, sub;          // sub^3 points stand for a particle wider than 0.8 cells
     float spacing, visc;
 };
 

@@ -4,9 +4,9 @@
 //     contact and bond it has, body colours in turn; multipliers carry the hard part and warm start the next step;
 //   * separating axes with the Gauss-map edge test (Gregorius 2013), then clipping one face against the other.
 //
-// One substep: rb_aabb, rb_pair_count/scan/rb_pair_write (broad phase, sorted pairs), rb_collide (manifolds, matched to
+// One substep: rb_aabb, rb_pair_mask/count/scan/write (broad phase, sorted pairs), rb_collide (manifolds, matched to
 // the last step's), rb_wake_*, rb_predict, rb_adj_* (pairs by body), rb_colour*, then per iteration one rb_solve per
-// colour and rb_dual_*; rb_break (bond strength), rb_end (velocities).
+// colour and rb_dual_* (small scenes: rb_sweep does all of them); rb_break (bond strength), rb_end (velocities).
 //
 // Units: forces are kept as h^2 F (kg m) and stiffness as h^2 k (kg), so every number in the 6x6 system is of the
 // size of the bodies' masses whatever the step. Body frames sit at the centre of mass.
@@ -87,6 +87,7 @@ struct Rigid
     float* bforce;   // 3
     float* peak;
     int* events;     // 4
+    uint* pair_mask; // per body: a bit per geom
     int* counters;   // 0 events, 1 steps, 2 pairs asked for, 3 bodies left uncoloured (ever), 4 touching pairs,
                      // 5 colours in use lately
     Debris* debris;  // null: none
@@ -225,25 +226,38 @@ void rb_alert(uint3 tid: SV_DispatchThreadID)
     }
 }
 
-[shader("compute")][numthreads(16, 1, 1)]
+// A bit per body and later geom: is that pair wanted? One thread for 32 geoms, so no thread walks the whole scene
+[shader("compute")][numthreads(64, 1, 1)]
+void rb_pair_mask(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
+{
+    Rigid* s = pc.s;
+    uint words = uint(s.ng + 31) / 32, t = (gid.y * 65535u + gid.x) * 64u + gi;
+    int i = int(t / words), w = int(t % words);
+    if (i >= s.nb) return;
+    uint m = 0;
+    for (int j = max(32 * w, i + 1); j < min(32 * w + 32, s.ng); ++j)
+        if (wanted(s, i, j)) m |= 1u << (j & 31);
+    s.pair_mask[t] = m;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
 void rb_pair_count(uint3 tid: SV_DispatchThreadID)
 {
     Rigid* s = pc.s;
-    int i = int(tid.x);
+    int i = int(tid.x), words = (s.ng + 31) / 32;
     if (i > s.nb) return;
     uint n = 0;
     if (i < s.nb)
-        for (int j = i + 1; j < s.ng; ++j)
-            if (wanted(s, i, j)) n++;
+        for (int w = (i + 1) / 32; w < words; ++w) n += countbits(s.pair_mask[i * words + w]);
     s.pair_n[i] = n;
 }
 
 // pair_n holds the scan of itself now
-[shader("compute")][numthreads(16, 1, 1)]
+[shader("compute")][numthreads(64, 1, 1)]
 void rb_pair_write(uint3 tid: SV_DispatchThreadID)
 {
     Rigid* s = pc.s;
-    int i = int(tid.x);
+    int i = int(tid.x), words = (s.ng + 31) / 32;
     if (i > s.nb) return;
     uint* at = s.pair_at + pc.par * (s.nb + 1);
     uint k = s.pair_n[i];
@@ -253,17 +267,14 @@ void rb_pair_write(uint3 tid: SV_DispatchThreadID)
         s.counters[2] = max(s.counters[2], int(k));
         return;
     }
-    for (int j = i + 1; j < s.ng; ++j)
-        if (wanted(s, i, j))
-        {
+    for (int w = (i + 1) / 32; w < words; ++w)
+        for (uint m = s.pair_mask[i * words + w]; m != 0; m &= m - 1, ++k)
             if (k < uint(s.cap))
             {
                 float* p = s.pair + (pc.par * s.cap + int(k)) * PAIR;
                 p[0] = asfloat(i);
-                p[1] = asfloat(j);
+                p[1] = asfloat(32 * w + int(firstbitlow(m)));
             }
-            k++;
-        }
 }
 
 // ---- narrow phase ------------------------------------------------------------------------------------------------
@@ -969,40 +980,27 @@ void solve_body(Rigid* s, int i, out float3 x, out float4 q)  // x: what it move
     q = normalize(qmul(qexp(dw), q));
 }
 
-// a: colour. Bodies of one colour share nothing, so each may write its pose at once
-[shader("compute")][numthreads(8, 1, 1)]
-void rb_solve(uint3 tid: SV_DispatchThreadID)
+// Bodies of one colour share nothing, so each may write its pose at once
+void solve_one(Rigid* s, int i, bool late)
 {
-    Rigid* s = pc.s;
-    if (tid.x >= s.col_n[pc.a]) return;
-    int i = s.order[s.args[4 * pc.a + 3] + tid.x];
     float3 x;
     float4 q;
     solve_body(s, i, x, q);
-    if (pc.a < LATE) { st3(s.xd, i, x); st4(s.q, i, q); return; }
+    if (!late) { st3(s.xd, i, x); st4(s.q, i, q); return; }
     put3(s.xt + 7 * i, 0.5 * (x + ld3(s.xd, i)));  // left over: from the same poses, half a step each
     float4 o = ld4(s.q, i);
     q = normalize(dot(q, o) < 0.0 ? o - q : o + q);
     put3(s.xt + 7 * i + 3, q.xyz);
     s.xt[7 * i + 6] = q.w;
 }
-[shader("compute")][numthreads(8, 1, 1)]
-void rb_late(uint3 tid: SV_DispatchThreadID)
+void take_late(Rigid* s, int i)
 {
-    Rigid* s = pc.s;
-    if (tid.x >= s.col_n[LATE]) return;
-    int i = s.order[s.args[4 * LATE + 3] + tid.x];
     st3(s.xd, i, at3(s.xt + 7 * i));
     st4(s.q, i, at4(s.xt + 7 * i + 3));
 }
-
-[shader("compute")][numthreads(32, 1, 1)]
-void rb_dual_pair(uint3 tid: SV_DispatchThreadID)
+void dual_pair(Rigid* s, uint k)
 {
-    Rigid* s = pc.s;
-    uint* at = s.pair_at + pc.par * (s.nb + 1);
-    if (tid.x >= at[s.nb]) return;
-    float* p = s.pair + (pc.par * s.cap + int(tid.x)) * PAIR;
+    float* p = s.pair + (pc.par * s.cap + int(k)) * PAIR;
     int n = asint(p[2]);
     if (n == 0) return;
     int a = asint(p[0]), b = asint(p[1]);
@@ -1022,16 +1020,61 @@ void rb_dual_pair(uint3 tid: SV_DispatchThreadID)
         if (l.x > 0.0 && abs(cn) > 2.0e-6) d[12] = min(d[12] * s.ramp, top);
     }
 }
-[shader("compute")][numthreads(64, 1, 1)]
-void rb_dual_bond(uint3 tid: SV_DispatchThreadID)
+void dual_bond(Rigid* s, int c)
 {
-    Rigid* s = pc.s;
-    int c = int(tid.x);
     if (c >= s.nbond || s.broken[c] != 0) return;
     BondF o = bond_force(s, c, pc.h * pc.h);
     put3(s.blam + 8 * c, o.F);
     put3(s.blam + 8 * c + 3, o.T);
 }
+
+// a: colour
+[shader("compute")][numthreads(8, 1, 1)]
+void rb_solve(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    if (tid.x < s.col_n[pc.a]) solve_one(s, s.order[s.args[4 * pc.a + 3] + tid.x], pc.a == LATE);
+}
+[shader("compute")][numthreads(8, 1, 1)]
+void rb_late(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    if (tid.x < s.col_n[LATE]) take_late(s, s.order[s.args[4 * LATE + 3] + tid.x]);
+}
+[shader("compute")][numthreads(32, 1, 1)]
+void rb_dual_pair(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    if (tid.x < s.pair_at[pc.par * (s.nb + 1) + s.nb]) dual_pair(s, tid.x);
+}
+
+// All iterations of a small scene (a: how many) in one group of threads. Its colours hold a few bodies each, and on a GPU
+// starting a dispatch costs several times what solving them does; inside a group the threads only wait for each other.
+static const uint SWEEP = 128;
+[shader("compute")][numthreads(SWEEP, 1, 1)]
+void rb_sweep(uint t: SV_GroupIndex)
+{
+    Rigid* s = pc.s;
+    uint pairs = s.pair_at[pc.par * (s.nb + 1) + s.nb];
+    for (int it = 0; it < pc.a; ++it)
+    {
+        for (int c = 0; c <= LATE; ++c)
+        {
+            uint n = s.col_n[c], at = s.args[4 * c + 3];
+            if (n == 0) continue;
+            for (uint k = t; k < n; k += SWEEP) solve_one(s, s.order[at + k], c == LATE);
+            AllMemoryBarrierWithGroupSync();
+            if (c < LATE) continue;
+            for (uint k = t; k < n; k += SWEEP) take_late(s, s.order[at + k]);
+            AllMemoryBarrierWithGroupSync();
+        }
+        for (uint k = t; k < pairs; k += SWEEP) dual_pair(s, k);
+        for (int k = int(t); k < s.nbond; k += int(SWEEP)) dual_bond(s, k);
+        AllMemoryBarrierWithGroupSync();
+    }
+}
+[shader("compute")][numthreads(64, 1, 1)]
+void rb_dual_bond(uint3 tid: SV_DispatchThreadID) { dual_bond(pc.s, int(tid.x)); }
 
 // ---- end of the step -----------------------------------------------------------------------------------------------
 [shader("compute")][numthreads(64, 1, 1)]
