@@ -38,7 +38,7 @@ def scene_store(scene, owners: set[str] | None = None) -> dict:
         layers = getattr(c, "layers", None) or []
         if not want(c.name) or not (c.channels or layers):
             continue
-        st = {"channels": {f"{c.name}/{p}": ch for p, ch in c.channels.items()},
+        st: dict = {"channels": {f"{c.name}/{p}": ch for p, ch in c.channels.items()},
               "layers": [dict(ly, name=f"{c.name}: {ly['name']}",
                               channels={f"{c.name}/{p}": ch for p, ch in ly["channels"].items()}) for ly in layers]}
         if float(c.fps) != fps:  # channels are frames at the character's own fps: rescale, seconds kept

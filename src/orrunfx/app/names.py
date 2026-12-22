@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
-RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's Rig tab)
+from typing import Any
+
+RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_lens, the shelf's Rig tab)
     "tool": "Pose",
     "tool_tip": "Pose the selected character: drag any joint and the whole body follows, never past what it allows. "
                 "Click a joint to pin it in place (filled green), click again to let it go",
@@ -115,7 +117,7 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
                          "inside the body's limits (one undo step; keys already there are replaced)",
 }
 
-DOPE = {  # the Dope Sheet (scene_dope.py)
+DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
     "summary": "Summary",
     "physics": "Physics",
     "physics_says": {"air": "in the air: {state}", "ground": "on the ground: {state}"},

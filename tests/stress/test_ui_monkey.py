@@ -1382,7 +1382,7 @@ def a_dope(r, w):
         if m["target"] and r.random() < 0.5:
             t = r.choice(m["target"])
             extra = ["follow"] if t["kind"] == "arm" else []
-            w.rig.map_limb(t["key"], r.choice([None, *[s["key"] for s in m["source"]], *extra]), r.choice([0.0, 0.25, 0.5]))
+            w.rig.map_limb(t["key"], r.choice([None, *[s["key"] for s in m["source"] if s["kind"] == t["kind"]], *extra]), r.choice([0.0, 0.25, 0.5]))
         if r.random() < 0.3:
             w.rig.set_follow(r.choice([0.0, 0.3, 0.5, 1.0]))
         if r.random() < 0.2:

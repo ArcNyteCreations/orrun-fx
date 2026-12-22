@@ -179,6 +179,7 @@ class RigControls:
         self.tween_mode = "tween"
         self.tweening = False  # the In-between slider is held: the controls show its pose, nothing is keyed yet
         self.ghost_on = False
+        self._ghost_posed: dict[int, tuple] = {}
         self.ghost_weight = 1.0
         self.ghost_data = None  # character.motion.Ghost, or None while it is worked out
         self.ghost_note = ""  # why there is none
@@ -443,6 +444,8 @@ class RigControls:
         """A click on a joint: pin it where it is, or let it go (a toe stands for its foot)."""
         from ..character.motion import feet
 
+        if self.lim is None:
+            return
         ids = self.lim.sk.joints
         joint = next((f.joint for f in feet(self.lim) if joint in [ids[i] for i in f.ids]), joint)
         self.part, self.joint = joint, self.turns.get(joint, joint)
@@ -499,6 +502,7 @@ class RigControls:
     def _begin_pull(self, part: str):
         from splatchar.rig import fullbody as FB
 
+        assert self.lim is not None
         pins = [FB.pin_here(self.lim, self.q, j) for j in sorted(self.held() - {part}, key=self.lim.sk.index)]
         return FB.Drag(self.lim, self.q, part, pins)
 
@@ -656,7 +660,7 @@ class RigControls:
             from ..character.motion import ghost
 
             try:
-                g, note = ghost(snap, span[0], span[1], lim), ""
+                g, note = ghost(snap, span[0], span[1], lim, poses=False), ""
             except Exception as e:  # noqa: BLE001 - a motion it cannot read shows why, never stops the tool
                 g, note = None, f"{NAMES['ghost']}: {e}"
             self.results.post(self._ghost_ready, g, note, kind="ghost", job=job)
@@ -667,7 +671,7 @@ class RigControls:
     def _ghost_ready(self, g, note: str) -> None:
         if self.closed or not self.ghost_on:
             return
-        self.ghost_data, self.ghost_note = g, note
+        self.ghost_data, self.ghost_note, self._ghost_posed = g, note, {}
         self.on_ghost()
         self.w.viewport.update()
 
@@ -703,7 +707,7 @@ class RigControls:
     def accept_ghost(self) -> None:
         c = self.w.engine.scene.find(self.name) if self.name else None
         span = self._ghost_range(c) if c is not None else None
-        if span is not None:
+        if c is not None and span is not None:
             s = float(c.fps) / float(self.w.engine.scene.settings.fps)
             self.w._graph_edit("physics_accept", name=self.name, start=span[0] / s, end=span[1] / s, weight=self.ghost_weight)
 
@@ -715,7 +719,7 @@ class RigControls:
 
     def ghost_shapes(self) -> list:
         """The path of the body's weight, the ghost's path, and the ghost's bones at this frame."""
-        from ..character.motion import TOUCH, turn
+        from ..character.motion import TOUCH, ghost_pose, turn
 
         g = self.ghost_data
         if not self.ghost_on or g is None or self.lim is None or len(g.q) == 0:
@@ -738,8 +742,11 @@ class RigControls:
         if abs(fr[n] - f) > 1.0 or self.ghost_note:
             return out
         if g.off[n] > TOUCH:
-            _, t = self.lim.world(np.asarray(g.q[n], float)[None])
-            t = t[0] @ turn(g.root[n, 3]).T + g.root[n, :3] + self.offset
+            if n not in self._ghost_posed:  # its pose is worked out for the frame on show only (about 10 ms)
+                self._ghost_posed[n] = ghost_pose(g, n, self.lim)
+            q, root = self._ghost_posed[n]
+            _, t = self.lim.world(np.asarray(q, float)[None])
+            t = t[0] @ turn(root[3]).T + root[:3] + self.offset
             at = {j: t[i] for i, j in enumerate(self.lim.sk.joints)}
             segs = [p for a, b in self.bones for p in (at[b], at[a])]
             out.append(HV.Shape("", "rig.ghost", lines=np.array(segs), width=2.5, alpha=0.85))

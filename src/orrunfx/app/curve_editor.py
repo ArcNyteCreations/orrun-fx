@@ -291,7 +291,7 @@ class CurveEditor(QWidget):
         side = self.handle_at(pos)
         if side is not None and self.selected is not None:
             chan, i = self.selected
-            alone = bool(e.modifiers() & Qt.ShiftModifier)
+            alone = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self._bend = (chan, i, side, [_K.copy(k) for k in self.channels[chan]["keys"]], alone)
             return
         hit = self.key_at(pos)
@@ -314,13 +314,14 @@ class CurveEditor(QWidget):
         if self._bend is not None:
             chan, i, side, orig, alone = self._bend
             f, v = self.from_px(pos, chan)
-            free = alone or (isinstance(orig[i], dict) and orig[i].get("ht") == "free" and "hl" in orig[i])
+            own = _K.extras(orig[i])
+            free = alone or (own.get("ht") == "free" and "hl" in own)
             self._redrawn(chan, _C.with_handle(orig, i, side, f - orig[i][0], v - orig[i][1], align=not free))
             self.update()
             return
         if self._drag is None:
             over = self.handle_at(pos) or self.key_at(pos)
-            self.setCursor(Qt.PointingHandCursor if over else Qt.ArrowCursor)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
             return
         chan, i, start, orig, mods = self._drag
         f0, v0 = self.from_px(start, chan)

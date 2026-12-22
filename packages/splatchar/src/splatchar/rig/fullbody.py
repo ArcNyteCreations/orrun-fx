@@ -23,7 +23,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-
 ITERS = 40
 TOL = 5e-4  # metres: a drag this close is done
 PIN_TOL = 1.5e-3  # metres: a pin this close holds
@@ -259,7 +258,8 @@ class _Problem:
         ax = ax[self.free]
         at = t[self.lim._dof_joint[self.free]]
         J = np.cross(ax[None], P[:, None] - at[None]) * self.dof_moves[:, self.free, None]  # (P, F, 3)
-        J = np.concatenate([J, np.broadcast_to(np.eye(3), (len(P), 3, 3))], 1).transpose(0, 2, 1).reshape(-1, len(ax) + 3)
+        J = np.concatenate([J, np.broadcast_to(np.eye(3), (len(P), 3, 3))], 1)
+        J = J.transpose(0, 2, 1).reshape(-1, len(ax) + 3)
         Jc = None
         if self.mass is not None:
             m = self.mass
@@ -272,12 +272,12 @@ class _Problem:
 
 def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None, *, offset=(0.0, 0.0, 0.0),
          com=None, balance: bool = True, move_root: bool = True, home=None, start=None, iters: int = ITERS,
-         tol: float = TOL) -> Result:  # fmt: skip
+         tol: float = TOL, settle: float = 0.0) -> Result:  # fmt: skip
     """Pull ``joint`` (its point ``offset``) to ``target`` from pose ``q0``, the ``pins`` held (default: the feet
-    that stand on the ground, where they are). ``joint=None`` only restores the pins. ``com``: where the centre of mass should be
-    (skeleton frame, with the shift), in place of balance. ``home``: the pose to stay
-    near (default ``q0``: give the pose at the start of a drag while its moves warm-start from one another), and
-    ``start`` the root's shift already made. Without a pin the root stays, or the whole body would just slide along."""
+    that stand on the ground, where they are). ``joint=None`` only restores the pins. ``com``: where the centre of mass
+    should be (skeleton frame, with the shift), in place of balance. ``home``: the pose to stay near (default ``q0``:
+    give the pose at the start of a drag while its moves warm-start from one another), and ``start`` the root's shift
+    already made. ``settle``: stop, the pins held, at a step that gains less than this share of what is left. Without a pin the root stays, or the whole body would just slide along."""
     q = np.array(lim.vector(q0) if isinstance(q0, dict) else q0, float)
     shift = np.zeros(3) if start is None else np.array(start, float)
     if not lim.allowed(q):
@@ -364,7 +364,8 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
                 R, t, P, cm, ax = pr.at(q, shift)
                 d, pe, c = judge(P, cm, q, shift)
     it = 0
-    for it in range(1, iters + 1):
+    while it < iters:
+        it += 1
         J, Jc = pr.jacobian(R, t, P, ax)
         e = (goal - P).reshape(-1)
         w = w3.copy()
@@ -430,14 +431,14 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
                 break
             continue
         lam = max(lam * 0.5, DAMP)
+        slow = settle > 0.0 and gain < settle * c and pe1 <= PIN_TOL and not held
         q, shift, R, t, P, cm, ax, c = q1, s1, R1, t1, P1, cm1, ax1, c1
         if pe1 <= hold and (best[1] > PIN_TOL or d1 < best[0] - 1e-6 or (d1 < best[0] + tol and c1 < best[2])):
             best = (d1, pe1, c1, q.copy(), shift.copy())
-        if (d1 <= tol and pe1 <= PIN_TOL and gain < 1e-6) or (gain < 1e-9 and not held):
+        if (d1 <= tol and pe1 <= PIN_TOL and gain < 1e-6) or (gain < 1e-9 and not held) or slow:
             break
     d, pe, _, q, shift = best
-    return Result(q, shift, d, pe, bool(lim.allowed(q)), it, sorted({lim.sk.joints[int(j)] for j in fj}),
-                  list(pins))
+    return Result(q, shift, d, pe, bool(lim.allowed(q)), it, sorted({lim.sk.joints[int(j)] for j in fj}), list(pins))
 
 
 class Drag:
@@ -512,12 +513,17 @@ def pull(lim, q0, joint: str, target, pins: list[Pin] | None = None, *, offset=(
 
 def _unlocked(lim, home, away: float, pins) -> np.ndarray:
     """The pose to stay near, with the pinned limbs' joints that rest at the end of their range (a straight knee or
-    elbow) eased off it as the goal moves ``away`` (metres). A straight limb cannot start to fold on its own: no small turn of its
+    elbow) eased off it as the goal moves ``away`` (metres). A straight limb cannot start to fold on its own: no small
+    turn of its
     joints shortens it, so a body standing on straight legs would never crouch."""
     amount = UNLOCK * min(away / UNLOCK_FULL, 1.0)
     names = {p.joint for p in pins}
-    on = {x for b in limbs(lim) if names & {lim.sk.joints[j] for j in b.joints}
-          for x in b.joints[: b.joints.index(b.effector)]}
+    on = {
+        x
+        for b in limbs(lim)
+        if names & {lim.sk.joints[j] for j in b.joints}
+        for x in b.joints[: b.joints.index(b.effector)]
+    }
     out = home.copy()
     for k in np.flatnonzero(np.isin(lim._dof_joint, list(on))):
         lo, hi = lim.range_lo[k], lim.range_hi[k]

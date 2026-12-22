@@ -3,6 +3,7 @@
 
 import numpy as np
 import pytest
+
 from splatchar.rig import fullbody as F
 from splatchar.rig.limits import JointLimits
 from splatchar.rig.plans import build_plan

@@ -124,6 +124,7 @@ def test_live_is_repeatable_and_follows_its_keys(shift):
     c = hero(e)
     a = pose_at(c, 10.3 / FPS)
     M._LIVE.clear()
+    M._SOLVED.clear()
     b = pose_at(c, 10.3 / FPS)
     assert all(np.array_equal(a[j], b[j]) for j in a)
     from orrunfx.scene.anim_store import scene_dirty_range
@@ -464,3 +465,44 @@ def test_a_lost_package_still_plays_its_keys_and_layers(shift):
     a, b = pose_at(c, 0.4), pose_at(keys, 0.4)
     assert a and all(np.allclose(a[j], b[j]) for j in b)
     assert root_at(c, 0.4)[2] == pytest.approx(root_at(keys, 0.4)[2] + 0.1)
+
+
+def test_an_edit_works_out_only_the_frames_it_reaches(engine, monkeypatch):
+    """Twelve keys, every stretch filled: changing one key solves the stretches beside it (and the next ones, whose
+    path leans on it), not all eleven."""
+    e = engine
+    for i in range(12):
+        e.pose_key("hero", 4 * i, pose={"upperarm.L": {"flex": 5.0 * i}}, root=[0, 0, -0.01 * (i % 2), 0])
+    e.anim_inbetween("hero")
+    done, solve = [], M._solve_span
+    monkeypatch.setattr(M, "_solve_span", lambda c, lim, fr, *a: done.append(fr[0]) or solve(c, lim, fr, *a))
+    e.pose_key("hero", 20, pose={"upperarm.L": {"flex": 70.0}}, root=[0, 0, -0.02, 0])
+    assert done and set(done) <= {12.0, 16.0, 20.0, 24.0}
+    done.clear()
+    e.undo()
+    pose_at(hero(e), 18 / FPS)
+    assert not done  # the frames from before the edit are still there
+
+
+def test_the_ghost_of_a_walk_stays_smooth(engine):
+    """A captured walk: the ghost's body moves no more jerkily than the walk does, keeps the standing feet on their
+    spots, and carries its weight where the ghost's path says."""
+    from pathlib import Path
+
+    e = engine
+    e.char_rig_import_motion("hero", str(Path(__file__).parents[1] / "data" / "motion" / "biped_walk.bvh"), every=2)
+    c = hero(e)
+    lim = rig_limits(c.package)
+    g = M.ghost(c, lim=lim)
+    assert g.off.max() > M.TOUCH
+    tr = M.track(lim, g.track.frames, c.fps, g.q, g.root)
+
+    def jerk(p):
+        return np.linalg.norm(np.diff(p, 2, axis=0), axis=2).max(1)
+
+    assert np.percentile(jerk(tr.joints), 95) < 1.4 * np.percentile(jerk(g.track.joints), 95)
+    assert jerk(tr.joints).max() < 1.4 * jerk(g.track.joints).max()
+    for j, m in g.contacts.items():
+        i = lim.sk.index(j)
+        assert np.linalg.norm((tr.joints - g.track.joints)[m, i], axis=1).max(initial=0.0) < 3e-3
+    assert np.linalg.norm(tr.com - g.com, axis=1).mean() < 0.02

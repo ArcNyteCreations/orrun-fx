@@ -21,6 +21,14 @@ TWEEN_MODES = ("tween", "blend_previous", "blend_next", "push_pull", "ease")
 SNAP = 1e-3  # frames: a key this close is the same key
 
 
+def _three(v) -> tuple[float, float, float]:
+    return float(v[0]), float(v[1]), float(v[2])
+
+
+def _four(v) -> tuple[float, float, float, float] | None:
+    return None if v is None else (float(v[0]), float(v[1]), float(v[2]), float(v[3]))
+
+
 def _err(msg: str):
     from ..core.commands import CommandError
 
@@ -220,7 +228,7 @@ class AnimTools:
             keys = [dataclasses.replace(k, root=(0.0, 0.0, 0.0, 0.0)) for k in keys]
         elif root is not None and not any(k.root is not None for k in c.keys):
             root = None
-        new = PoseKey(t, {j: tuple(float(x) for x in v) for j, v in euler.items()}, None if root is None else tuple(root))
+        new = PoseKey(t, {j: _three(v) for j, v in euler.items()}, _four(root))
         keys = sorted([*keys, new], key=lambda k: k.time)
         self._tools_write(label, c, keys=keys, **fields)
         if breakdown:
@@ -425,7 +433,7 @@ class AnimTools:
         moves = bool(tr.root.any()) or any(k.root is not None for k in c.keys)
         eulers = _key_poses(lim, tr.q, c.blend == "channels")
         keys = [k for k in c.keys if not fr[0] - SNAP <= k.time * c.fps <= fr[-1] + SNAP]
-        keys += [PoseKey(float(f) / c.fps, {j: tuple(v) for j, v in e.items()}, tuple(float(x) for x in r) if moves else None)
+        keys += [PoseKey(float(f) / c.fps, {j: _three(v) for j, v in e.items()}, _four(r) if moves else None)
                  for f, e, r in zip(fr, eulers, tr.root, strict=True)]  # fmt: skip
         live = [x for x in c.live if x["end"] <= fr[0] + SNAP or x["start"] >= fr[-1] - SNAP]
         self._tools_write(f"bake {name}", c, keys=sorted(keys, key=lambda k: k.time), live=live,

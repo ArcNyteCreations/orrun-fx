@@ -2880,6 +2880,7 @@ class MainWindow(QMainWindow):
         self.rig.on_ghost = self._ghost_changed
         self._bodies: dict = {}
         self._curves_of: tuple = (None, None)
+        self._curves_seen: tuple | None = None
         # the Dope Sheet: every key of the scene, with its own ruler and tool row (bible v3 section 5)
         from .scene_dope import SceneDopePanel
 
@@ -7177,8 +7178,11 @@ class MainWindow(QMainWindow):
             return {}
         fps = float(self.engine.scene.settings.fps)
         a, b = min(lo, *(k[0][0] for k in want.values())), max(hi, *(k[-1][0] for k in want.values()))
-        step = max(1.0, (b - a) / 400.0)
-        times = [a + i * step for i in range(int((b - a) / step) + 1)]
+        step = max(1.0, (b - a) / 120.0)
+        times = sorted({a + i * step for i in range(int((b - a) / step) + 1)} | {k[0] for ks in want.values() for k in ks})
+        now = (name, MO.version(c), [dict(x) for x in c.live], c.blend, c.package, fps, heads, a, b)
+        if self._curves_seen is not None and self._curves_seen[0] == now:  # nothing moved since they were drawn
+            return {chan: dict(x, keys=[_K.copy(k) for k in x["keys"]]) for chan, x in self._curves_seen[1].items()}
         bare = dataclasses.replace(c, layers=[])
         out = {chan: {"keys": keys, "expression": None, "samples": []} for chan, keys in want.items()}
         try:
@@ -7193,6 +7197,7 @@ class MainWindow(QMainWindow):
             self._log("error", f"curves: {e}", {})
             for x in out.values():
                 x["samples"] = [(f, float(A.evaluate_keys(x["keys"], f))) for f in times]
+        self._curves_seen = (now, {chan: dict(x) for chan, x in out.items()})
         return out
 
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:

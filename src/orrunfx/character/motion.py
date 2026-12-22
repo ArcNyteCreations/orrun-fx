@@ -16,6 +16,8 @@ the character's own (``c.fps``). World positions leave out the character's ``pos
 from __future__ import annotations
 
 import copy
+import hashlib
+import itertools
 import dataclasses
 import math
 import os
@@ -38,7 +40,12 @@ FLIGHT_MIN = 2  # frames without a contact before it counts as leaving the groun
 OFF_FLIGHT = 0.02  # metres the centre of mass may stray from its ballistic path
 OFF_BALANCE = 0.04  # metres the push may come from outside the feet
 TOUCH = 2e-3  # metres: a smaller correction leaves the pose alone
-LIVE_KEPT = 64  # spans kept worked out
+LIVE_KEPT = 2048  # spans kept worked out (about 40 kB each)
+VERSIONS_KEPT = 8  # versions of characters' keys told apart without looking at the poses again
+SETTLE = 0.02  # the ghost's pose is done when a step gains less than this share of what is left
+GHOST_ITERS = 30
+CALM = tuple(math.comb(8, i) / 256.0 for i in range(9))  # frames either side that even out the ghost on the ground
+LEAN_MOST = 0.3  # body heights the ghost moves the weight over standing feet at most
 PHYSICS = "physics"  # the layer an accepted ghost goes to
 ROOT = ("x", "y", "z", "yaw")
 EULER = ("rx", "ry", "rz")
@@ -72,7 +79,10 @@ def turn(yaw: float) -> np.ndarray:
 
 
 # ------------------------------------------------------------------ what plays
-_LIVE: OrderedDict = OrderedDict()
+_LIVE: OrderedDict = OrderedDict()  # a span of one version of the keys
+_SOLVED: OrderedDict = OrderedDict()  # what a span came to, by the poses it was worked out from
+_VERSIONS: list[tuple] = []
+_COUNT = itertools.count()
 _LIVE_LOCK = threading.RLock()
 
 
@@ -80,26 +90,44 @@ def _span_at(c, f: float) -> dict | None:
     return next((s for s in c.live if s["start"] <= f <= s["end"]), None)
 
 
-def _live_span(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(frames, q (N, D), root (N, 4)) of a live span, worked out once per version of the keys."""
-    path = os.path.abspath(c.package)
-    key = (path, os.path.getmtime(path) if os.path.exists(path) else id(lim), span["start"], span["end"], float(c.fps), c.blend)
+def version(c) -> int:
+    """A number for what the character's keys say now; the same keys always get the same one while it is kept."""
     now = (c.channels, c.contacts, [k.time for k in c.keys])
     with _LIVE_LOCK:
-        for was, out in _LIVE.get(key, ()):
+        for i, (was, n) in enumerate(_VERSIONS):
             if was == now:
-                _LIVE.move_to_end(key)
-                return out
-        out = inbetween(c, span, lim)
-        _LIVE[key] = [(copy.deepcopy(now), out), *_LIVE.get(key, [])[:3]]
-        _LIVE.move_to_end(key)
-        while len(_LIVE) > LIVE_KEPT:
-            _LIVE.popitem(last=False)
-        return out
+                _VERSIONS.insert(0, _VERSIONS.pop(i))
+                return n
+        _VERSIONS.insert(0, (copy.deepcopy(now), next(_COUNT)))
+        del _VERSIONS[VERSIONS_KEPT:]
+        return _VERSIONS[0][1]
+
+
+def _kept(store: OrderedDict, key, make):
+    """``store[key]``, made when it is not there; the oldest ones go."""
+    out = store.pop(key, None)
+    if out is None:
+        out = make()
+    store[key] = out
+    while len(store) > LIVE_KEPT:
+        store.popitem(last=False)
+    return out
+
+
+def _body_of(c, lim) -> tuple:
+    path = os.path.abspath(c.package)
+    return path, os.path.getmtime(path) if os.path.exists(path) else id(lim)
+
+
+def _live_span(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(frames, q (N, D), root (N, 4)) of a live span, worked out once per version of the keys."""
+    with _LIVE_LOCK:
+        key = (*_body_of(c, lim), span["start"], span["end"], float(c.fps), c.blend, version(c))
+        return _kept(_LIVE, key, lambda: inbetween(c, span, lim))
 
 
 def warm(c) -> None:
-    """Work out every live span whose keys changed."""
+    """Work out every live span an edit changed."""
     for span in c.live[-LIVE_KEPT:]:
         _live_span(c, span, _limits(c))
 
@@ -158,7 +186,8 @@ def played_root(c, t: float, lim=None) -> tuple[float, float, float, float] | No
         got = _live_at(c, f, lim)
         assert got is not None
         if root is not None or got[1].any():
-            root = tuple(float(x) for x in got[1])
+            r = got[1]
+            root = (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
     moved = [p for p in AL.targets(c.layers) if p.startswith("root.")]
     if moved:
         r = list(root or (0.0,) * 4)
@@ -232,11 +261,12 @@ def whole_frames(c, start=None, end=None) -> np.ndarray:
 
 def sample(c, frames, lim=None, base: bool = False) -> Track:
     """The motion as it plays (``base``: the keys alone)."""
-    from ..solvers.character import base_pose_at, base_root_at, pose_at, root_at
+    from ..solvers.character import base_pose_at, base_root_at, pose_at, root_at, warm_pose_dofs
 
     lim = _limits(c) if lim is None else lim
     pose, root = (base_pose_at, base_root_at) if base else (pose_at, root_at)
-    Q = [_dofs(lim, pose(c, f / c.fps, lim)) for f in frames]
+    warm_pose_dofs(lim, [k.pose for k in c.keys])
+    Q = warm_pose_dofs(lim, [pose(c, f / c.fps, lim) for f in frames])  # in one batch
     R = [root(c, f / c.fps) or (0.0,) * 4 for f in frames]
     return track(lim, frames, c.fps, Q, R)
 
@@ -367,22 +397,32 @@ def _smooth_root(c, fr: np.ndarray, root: np.ndarray) -> np.ndarray:
 
 
 def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The frames of a live span: (frames, q, root). Its two ends are exactly the keys' own pose."""
-    from splatchar.rig import fullbody as FB
-
+    """The frames of a live span: (frames, q, root). Its two ends are exactly the keys' own pose. Only what goes into
+    a span decides what comes out, so an edit works out again just the spans its poses reach."""
     fr = frame_range(c, span["start"], span["end"])
     tr = sample(c, fr, lim, base=True)
     Q, R = tr.q.copy(), _smooth_root(c, fr, tr.root)
+    said = {x["joint"]: x["state"] for x in c.contacts
+            if x["start"] <= span["start"] and x["end"] >= span["end"] and x["joint"] in lim.sk.joints}  # fmt: skip
+    poses = hashlib.sha1(b"".join(np.ascontiguousarray(x).tobytes() for x in (fr, Q, R))).digest()
+    key = (*_body_of(c, lim), float(c.fps), tuple(sorted(said.items())), poses)
+    with _LIVE_LOCK:
+        Q, R = _kept(_SOLVED, key, lambda: _solve_span(c, lim, fr, Q, R, said))
+    return fr, Q, R
+
+
+def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
+    """The poses ``Q`` and path ``R`` with the feet that stand at both ends held or stepping, inside the limits."""
+    from splatchar.rig import fullbody as FB
+
     ends = track(lim, fr[[0, -1]], c.fps, Q[[0, -1]], R[[0, -1]])
     floor = floor_of(lim, ends)
     height = float(np.ptp(lim.bind[:, 2, 3])) or 1.0
-    said = {x["joint"]: x["state"] for x in c.contacts
-            if x["start"] <= span["start"] and x["end"] >= span["end"] and x["joint"] in lim.sk.joints}  # fmt: skip
     standing = {f.joint for f in feet(lim) if (_clearance(lim, ends, f).min(1) - floor <= 0.03 * height).all()}
     held = sorted((standing | {j for j, s in said.items() if s == "hold"}) - {j for j, s in said.items() if s == "free"},
                   key=lim.sk.index)  # fmt: skip
     if not held or len(fr) < 3:
-        return fr, Q, R
+        return Q, R
     ball = {f.joint: f.ids[1] for f in feet(lim) if len(f.ids) > 2}
     move = np.linalg.norm(ends.joints[1] - ends.joints[0], axis=1)
     # a heel that lifts between the keys is no step: the ball of that foot is what stays
@@ -414,7 +454,7 @@ def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             r = r2 if r2.pin_error < r.pin_error else r
         Q[n] = r.q
         R[n, :3] += turn(R[n, 3]) @ r.shift
-    return fr, Q, R
+    return Q, R
 
 
 # ------------------------------------------------------------------ the physics ghost
@@ -431,8 +471,6 @@ class Ghost:
 
 def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
     """Where the weight would go. ``poses`` False works out only the paths and the states (quick, for the bar)."""
-    from splatchar.rig import fullbody as FB
-
     lim = _limits(c) if lim is None else lim
     tr = sample(c, whole_frames(c, start, end), lim)
     stand = contacts_of(c, lim, tr)
@@ -453,7 +491,7 @@ def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
         path = tr.com[i] + (tr.com[j] - tr.com[i]) * (s / T)[:, None]
         path[:, 2] += 0.5 * G * s * (T - s)
         shift[i : j + 1] = path - tr.com[i : j + 1]
-        worst = float(np.linalg.norm(shift[i : j + 1], axis=1).max())
+        worst = float(np.max(np.linalg.norm(shift[i : j + 1], axis=1)))
         spans.append({**d, "state": "off" if worst > OFF_FLIGHT else "ok", "off": worst})
     floor = floor_of(lim, tr, c)
     for a, b in runs(~flying):
@@ -464,20 +502,69 @@ def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
         spans.append({"start": float(tr.frames[a]), "end": float(tr.frames[b]), "kind": "ground",
                       "state": "off" if worst > OFF_BALANCE else "ok", "off": worst})  # fmt: skip
     spans.sort(key=lambda x: x["start"])
-    Q, R = tr.q.copy(), tr.root.copy()
-    off = np.linalg.norm(shift, axis=1)
+    g = Ghost(tr, tr.q.copy(), tr.root.copy(), tr.com + shift, np.linalg.norm(shift, axis=1), spans, stand)
     if poses:
-        for n in np.flatnonzero(off > TOUCH):
-            on = [j for j, m in stand.items() if m[n]]
-            if not on:
-                R[n, :3] += shift[n]
-                continue
-            back = turn(-R[n, 3])
-            pins = [FB.pin_here(lim, Q[n], j) for j in on]
-            r = FB.drag(lim, Q[n], None, pins=pins, com=back @ (tr.com[n] + shift[n] - R[n, :3]))
-            Q[n] = r.q
-            R[n, :3] += turn(R[n, 3]) @ r.shift
-    return Ghost(tr, Q, R, tr.com + shift, off, spans, stand)
+        for n in np.flatnonzero(g.off > TOUCH):
+            g.q[n], g.root[n] = ghost_pose(g, int(n), lim, after=n > 0 and g.off[n - 1] > TOUCH)
+        _calm(g, lim)
+    return g
+
+
+def _calm(g: Ghost, lim) -> None:
+    """Even out what the ghost changes from frame to frame on the ground (each frame was worked out by itself, and a
+    leg has more than one way to reach its foot), then put the standing feet back on their spots."""
+    from splatchar.rig import fullbody as FB
+
+    dq, dr = g.q - g.track.q, g.root[:, :3] - g.track.root[:, :3]
+    fr = g.track.frames
+    for x in g.spans:
+        i = np.flatnonzero((fr >= x["start"]) & (fr <= x["end"]))
+        if x["kind"] != "ground" or len(i) < 3 or g.off[i].max() <= TOUCH:
+            continue
+        for d in (dq, dr):
+            pad = np.pad(d[i], ((len(CALM) // 2,) * 2, (0, 0)), mode="edge")
+            d[i] = sum(w * pad[k : k + len(i)] for k, w in enumerate(CALM))
+        for n in i:
+            q, root = np.clip(g.track.q[n] + dq[n], lim.range_lo, lim.range_hi), g.track.root[n]
+            pins = [FB.pin_here(lim, g.track.q[n], j) for j, m in g.contacts.items() if m[n]]
+            shift = turn(-root[3]) @ dr[n]
+            if pins:  # as seen from the moved body, so putting the feet back does not undo the move
+                pins = [dataclasses.replace(p, point=tuple(np.asarray(p.point) - shift)) for p in pins]
+                r = FB.drag(lim, q, None, pins=pins, balance=False, iters=GHOST_ITERS)
+                q, shift = r.q, shift + r.shift
+            elif not lim.allowed(q):
+                q = np.asarray(lim.project(q), float).reshape(-1)
+            g.q[n] = q
+            g.root[n, :3] = root[:3] + turn(root[3]) @ shift
+
+
+def ghost_pose(g: Ghost, n: int, lim, after: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """(q, root) of the ghost at its frame ``n``: the motion's pose with its weight where it would go, the feet kept
+    where the motion has them. ``after``: lean on from the ghost's pose a frame earlier, so the frames stay together."""
+    from splatchar.rig import fullbody as FB
+
+    q, root = g.track.q[n], g.track.root[n].copy()
+    if g.off[n] <= TOUCH:
+        return q, root
+    f = g.track.frames[n]
+    if any(x["kind"] == "air" and x["start"] <= f <= x["end"] for x in g.spans):
+        root[:3] += g.com[n] - g.track.com[n]
+        return q, root
+    # a foot on its way to the next step keeps its path too: let go, it would swing with the hips and snap back
+    on = {f.joint for f in feet(lim)} | {j for j, m in g.contacts.items() if m[n]}
+    pins = [FB.pin_here(lim, q, j) for j in sorted(on, key=lim.sk.index)]
+    stands = {j for j, m in g.contacts.items() if m[n]}
+    pins = [p if p.joint in stands else dataclasses.replace(p, facing=None) for p in pins]
+    by = g.com[n] - g.track.com[n]  # no body on its feet leans further than this: a wilder ask shows as far as it goes
+    by = by * min(1.0, LEAN_MOST * (float(np.ptp(lim.bind[:, 2, 3])) or 1.0) / float(g.off[n]))
+    com = turn(-root[3]) @ (g.track.com[n] + by - root[:3])
+    q0, start = q, None
+    if after:
+        q0 = np.clip(q + g.q[n - 1] - g.track.q[n - 1], lim.range_lo, lim.range_hi)
+        start = turn(-root[3]) @ (g.root[n - 1, :3] - g.track.root[n - 1, :3])
+    r = FB.drag(lim, q0, None, pins=pins, com=com, home=q, start=start, tol=TOUCH, settle=SETTLE, iters=GHOST_ITERS)
+    root[:3] += turn(root[3]) @ r.shift
+    return r.q, root
 
 
 def _balance(lim, tr: Track, stand: dict, a: int, b: int, floor: float, dt: float) -> np.ndarray:
