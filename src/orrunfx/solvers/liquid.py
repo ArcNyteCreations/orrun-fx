@@ -861,6 +861,7 @@ class LiquidSolver:
                 "viscosity_iterations": int(c.last_vis_iters),
                 "unconverged": int(c.unconverged), "spray": int(c.spray), "foam": dict(self.foam.kinds) if self.foam is not None else {}, "gone": int(c.dead),
                 "liquid_cells": int(getattr(c, "liquid_cells", 0)), "asleep": bool(self.asleep),
+                "left_out": int(self.c.ocean.short) if self.open else 0,  # (things with no room for full water round them)
                 "river_full": bool(self.river is not None and self.river.flood.full),  # (its map has no room to spread further)
                 "slept_calls": int(self.slept_calls), "steps": int(self.steps), "frozen": bool(self.frozen)}
 

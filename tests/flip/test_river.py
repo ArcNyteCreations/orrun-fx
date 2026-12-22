@@ -68,6 +68,18 @@ def test_a_river_falls_and_carries_a_crate(vulkan):
     assert drawn and all(np.isfinite(p).all() and len(t) for p, t in drawn.values())
 
 
+def test_a_fall_is_simulated_with_nothing_in_it(vulkan):
+    """R6: the river itself asks for full water where it falls, and nowhere in the still pool."""
+    full = LiquidBody("start", flow="lake", lo=(-4.7, -1.1, 1), hi=(-0.1, 1.1, 1.45), cell=DX, map_cell=2 * DX)
+    s, liq = _sim(liquid_bodies=[_spring(), _pond(), full], animated_boxes=_channel())
+    for _ in range(8):
+        s.step()
+    o = liq.c.ocean
+    x = o.tiles()[:, 0] * o.size
+    assert ((x <= 0.0) & (x + o.size >= 0.0)).any() and liq.stats()["particles"] > 100
+    assert not liq.stats()["left_out"]
+
+
 def test_a_lake_stays_in_its_hollow_or_box(vulkan):
     """A lake fills its hollow and rests; on open ground, which holds no lake, only its box is filled."""
     s, liq = _sim(liquid_bodies=[_pond()], animated_boxes=_channel())

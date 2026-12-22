@@ -91,10 +91,10 @@ round every solid in or near the water, before it gets there, and, in rivers, wh
 that touch are one patch. They follow what moves, go deeper with what dives, and go again 3 s after the last thing
 left. With nothing in it the sea costs no particles.
 
-- **Size.** By default a patch reaches past a thing by its own size, at least 12 cells; **Full water round things** sets it in
-  metres. It is as deep as the thing and the waves need, not as the sea is (deep water adds pressure rounds, not detail).
+- **Size.** By default a patch reaches past a thing by its own size, at least 12 cells; **Full water round things** asks for
+  more, in metres. It is as deep as the thing and the waves need, not as the sea is (deep water adds pressure rounds, not detail).
 - **At its edges** the two cells round a patch, and under it, are refilled each substep with water that moves as the sea
-  or river does there, and within 15 % of the side the water is eased to that. A slow flow through the sides keeps the
+  or river does there, and over the outermost tile the water is eased to that. A slow flow through the sides keeps the
   patch's volume that of the water it stands in for.
 - **What sinks** out of the patch still feels the water's lift and drag, and is not simulated round any more.
 - **The drawn surface** follows the simulated water through the last cells of a patch, then crosses under it, so no line
@@ -102,8 +102,8 @@ left. With nothing in it the sea costs no particles.
 
 ## Rivers and floods
 
-**Water is a** on the Water node (or Add > River): a **spring** gives **Flow** cubic metres a second over its box, a
-**drain** takes it, **rain** falls over it (mm/h), and a **lake** fills the hollow it stands in up to its box's top
+**Water is a** on the Water node (or Add > River): a **spring** gives **Flow** cubic metres a second over a disc as
+wide as its box, a **drain** takes it, **rain** falls over it (mm/h), and a **lake** fills the hollow it stands in up to its box's top
 (only its box, where the ground holds no lake). Together they are one river, which runs over the ground, field parts and
 boxes that stand still.
 

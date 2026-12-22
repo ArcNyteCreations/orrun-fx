@@ -119,13 +119,13 @@ def test_a_patch_moves_as_the_sea_round_it(vulkan):
         err.append(np.var(got - want))
     off = np.array(off)
     assert p.missing == 0
-    assert np.abs(off - off[:12].mean()).max() < 0.08 * o.wave_height(), off
+    assert np.abs(off).max() < 0.08 * o.wave_height(), off
     assert math.sqrt(np.mean(err)) < 0.05 * o.wave_height(), math.sqrt(np.mean(err)) / o.wave_height()
 
 
 def test_a_crate_half_as_heavy_as_water_floats_half_under(vulkan):
     """P4: at rest in a calm sea, its middle is at the water's level within 5 % of its height."""
-    s, liq = _sea([RigidBox("crate", position=(0, 0, 0.04), half_extents=(0.5,) * 3, density=500.0)])
+    s, liq = _sea([RigidBox("crate", position=(0, 0, 0.15), half_extents=(0.5,) * 3, density=500.0)])
     z = []
     for _ in range(42):  # (one swing: 1.7 s)
         s.step()
@@ -192,11 +192,10 @@ def test_the_sea_meets_the_patch(vulkan):
         s.step()
     dx = liq.c.dx
     water = liq.surface_stores()["sea"]
-    pts, _ = liq.sea_meshes()["sea" + SEA]
+    pts, tris = liq.sea_meshes()["sea" + SEA]
     first, mask = liq.c.ocean.cell_mask()
     from scipy.ndimage import distance_transform_edt, map_coordinates
 
-    pts = pts[np.abs(pts[:, :2] - pts[:, :2].mean(0)).max(1) < 12]
     d = np.where(mask, distance_transform_edt(mask) - 0.5, 0.0)
     at = map_coordinates(d, (pts[:, :2] / dx - first - 0.5).T, order=1, cval=0.0)
 
@@ -207,9 +206,11 @@ def test_the_sea_meets_the_patch(vulkan):
     assert len(over) > 200 and 0.0 < np.quantile(over, 0.02) and np.quantile(over, 0.98) < 0.05 * dx
     cross = pts[(at > 2.6) & (at < 3.4)]
     assert np.quantile(np.abs(gap(cross)), 0.98) < 0.05 * dx
-    # slopes: over a cell round the crossing, the gap changes by less than tan(3 degrees)
-    inner = gap(pts[(at > 3.4) & (at < 4.0)])
-    assert abs(np.median(inner) - np.median(gap(cross))) / (0.7 * dx) < math.tan(math.radians(3))
+    # slopes: along every edge of the drawn sea there, up to the crossing, the gap changes by less than tan(3 degrees)
+    e = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)
+    e = e[((at[e] > 1.0) & (at[e] < 3.1)).all(1)]
+    turn = np.abs(gap(pts[e[:, 0]]) - gap(pts[e[:, 1]])) / np.linalg.norm(pts[e[:, 0], :2] - pts[e[:, 1], :2], axis=1)
+    assert len(e) > 200 and np.quantile(turn, 0.98) < math.tan(math.radians(3))
     assert S.CROSS == 3.0
 
 

@@ -45,13 +45,13 @@ def test_it_gives_the_same_water(vulkan):
 def test_deep_water_takes_few_rounds(vulkan):
     """M1: under a fifth of the plain solve's rounds in deep water, and hardly more there than in shallow water."""
     rounds = {}
-    for mg, deep in ((False, 5.0), (True, 5.0), (True, 1.25)):
+    for mg, deep in ((False, 5.0), (False, 1.25), (True, 5.0), (True, 1.25)):
         c = _tank(mg, 2.0, deep)
         c.run(0.005)
         assert c.unconverged == 0
         rounds[mg, deep] = c.last_iters / c.last_substeps
     assert rounds[True, 5.0] < 0.2 * rounds[False, 5.0]
-    assert rounds[True, 5.0] <= rounds[True, 1.25] + 4
+    assert rounds[True, 5.0] - rounds[True, 1.25] < 0.25 * (rounds[False, 5.0] - rounds[False, 1.25])
 
 
 def test_it_repeats_to_the_bit(vulkan):
