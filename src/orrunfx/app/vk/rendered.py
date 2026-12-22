@@ -532,7 +532,7 @@ class RenderedView:
     def drop(self) -> None:
         self.cancel()
         if self.sv is not None:
-            self.sv.close()  # the film preview's worker (returns at once) and device
+            self.sv.release()  # the film preview's worker (returns at once) and device
         self.sv = None
         self.key = None
         self.failed = None
@@ -780,7 +780,7 @@ class RenderedView:
             self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
             return
         if self.sv is not None:
-            self.sv.close()
+            self.sv.release()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
         try:
             film = {"command": film_command()} if whole else False
@@ -815,7 +815,7 @@ class RenderedView:
 
     def _fail(self, key, why: str) -> None:
         if self.sv is not None:
-            self.sv.close()
+            self.sv.release()
         self.sv = None
         self.key = None
         self.failed = key

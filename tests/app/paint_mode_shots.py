@@ -287,6 +287,9 @@ def scripted() -> dict:
             retiled.append(len(seconds))
         elif was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
             rebuilt.append(len(seconds))
+            if was() is not None:
+                print(f"PAINT_HELD the old renderer after script {len(seconds)}: "
+                      f"{[type(x).__name__ for x in gc.get_referrers(was())]}", flush=True)
             sv = vp._rendered.sv
             parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
