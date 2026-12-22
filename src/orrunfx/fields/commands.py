@@ -8,16 +8,18 @@ by frame; each command is one undo step. The viewport tools and the simulations 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
                   "field_damage_remove", "field_damage_from_sim",
                   "field_pull", "field_bevel", "field_slot", "field_loopcut", "field_shapes",
-                  "field_reorder", "field_draw_cut", "field_plug", "field_plugs", "field_repeat",
-                  "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
+                  "field_reorder", "field_draw_cut", "field_cut_open", "field_cut_edit", "field_cut_live", "field_plug", "field_plugs", "field_repeat",
+                  "field_bevel_edge", "field_bevel_at", "field_bevel_edit", "field_bevel_all", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
                   "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider",
                   "field_grow")  # fmt: skip
-FIELD_READS = ("field_damage_list", "field_shapes", "field_plugs", "field_melt_report")  # the rest are undo steps
+FIELD_READS = ("field_bevel_at", "field_cut_open", "field_damage_list", "field_shapes", "field_plugs", "field_melt_report")  # the rest are undo steps
 HARDEN_TEXT_MAX = 5_000_000  # the Field From Liquid node's Frozen liquid text limit
 HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
@@ -38,6 +40,11 @@ def _frame(frame) -> float | None:
 
 
 class FieldCommands:
+    if TYPE_CHECKING:  # the Engine these are mixed into
+        scene: Any
+        _edit: Any
+        field: Any
+
     def _damage_node(self, node: str) -> list[dict]:
         from . import damage as D
         from .model import FieldError
@@ -777,15 +784,20 @@ class FieldGestureCommands:
 
     def field_draw_cut(self, node: str, origin: list, direction: list, shape: str, points: list, depth: float,
                        mode: str = "cut", sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0,
-                       inset_width: float = 0.0015, frame: float = 0.0) -> dict:
+                       inset_width: float = 0.0015, frame: float = 0.0, style: dict | None = None,
+                       through: bool = False) -> dict:
         """Draw a shape on a face of ``node``'s field and use it, as BoxCutter does. The ray from ``origin``
         along ``direction`` picks the face (the drawing plane, lined up with the shape that made it); ``points``
         are world points on it (box: two corners; circle, ngon: centre then rim; lasso: the path), snapped to
         ``grid`` metres. ``mode``: cut (a pocket ``depth`` deep), join (a boss ``depth`` high), slice (cut, and
         keep the cut piece as its own node), inset (a panel line ``inset_width`` wide along the outline),
-        make (a new part standing ``depth`` on the face, wired to nothing). One undo step. Answers the new
-        nodes and the outline's size on the face."""
+        make (a new part standing ``depth`` on the face, wired to nothing). ``style`` finishes the cutter, in
+        metres and degrees: corner and corner_style (round or flat), cap and cap_style (a bevel round the floor),
+        wall (keep only a wall that thick), copies (line with step, ring with ring_at) and count, mirror (x, y, xy)
+        with mirror_at, turn. ``through`` cuts right through the part. One undo step. Answers the new nodes and the
+        outline's size on the face."""
         from . import gestures as GS
+        from . import live_cut as LC
         from .model import FieldError
 
         for v, name, zero_ok, hi in ((depth, "depth", False, 100.0), (grid, "grid", True, 10.0),
@@ -797,43 +809,95 @@ class FieldGestureCommands:
         if not isinstance(points, list):
             raise _err("points must be a list of [x, y, z] world points")
         try:
-            got = GS.draw_cut(self._gesture_field(node, frame), self.scene.graph, *self._ray(origin, direction),
-                              shape, points, float(depth), mode, int(sides), float(grid), float(corner_radius))
+            f = self._gesture_field(node, frame)
+            o, d = self._ray(origin, direction)
+            got = GS.draw_cut(f, self.scene.graph, o, d, shape, points, float(depth), mode,
+                              int(sides), float(grid), float(corner_radius))
+            style = style or {}
+            bad = sorted(set(style) - set(LC.STYLE))
+            if bad:
+                raise FieldError(f"unknown style {', '.join(bad)}; one of {', '.join(LC.STYLE)}")
+            cut = LC.LiveCut.drawn(node, got, None, float(inset_width))
+            cut.p.update({k: v for k, v in style.items() if k != "turn"})
+            cut.p["turn"] += float(style.get("turn", 0.0))
+            if through:
+                cut.through(f)
         except (FieldError, TypeError, ValueError) as e:
             raise _err(str(e)) from None
         out: dict = {}
+        self._edit(f"{mode} {got['params']['shape']} on {node}", lambda g: out.update(cut.put(g)))
+        return {**out, "face": got["face"], "width": got["width"], "height": got["height"], "depth": cut.depth}
 
-        def change(g):
-            o = g.add_node("field_outline", g.unique_id(f"{node}_{mode}", numbered=True), got["params"])
-            out["outline"] = o
-            n = g.nodes[node]
-            if mode == "make":
-                return
-            if mode == "inset":
-                gr = g.add_node("field_groove", g.unique_id(f"{node}_inset_line", numbered=True),
-                                {"depth": float(depth), "width": 0.5 * float(inset_width)})
-                _insert_after(g, node, gr, "field")
-                g.connect(o, "field", gr, "guide")
-                out["groove"] = gr
-                return
-            want = "union" if mode == "join" else "subtract"
-            if n["type"] == "field_boolean" and n["params"].get("mode") == want and mode != "slice":
-                g.connect(o, "field", node, "b")
-                out["boolean"] = node
-                return
-            b = g.add_node("field_boolean", g.unique_id(f"{node}_{'join' if want == 'union' else 'cut'}",
-                                                        numbered=True), {"mode": want})
-            _insert_after(g, node, b, "a")
-            g.connect(o, "field", b, "b")
-            out["boolean"] = b
-            if mode == "slice":  # the cut piece: what of the part lay inside the outline, as its own node
-                piece = g.add_node("field_boolean", g.unique_id(f"{node}_piece", numbered=True), {"mode": "intersect"})
-                g.connect(node, "field", piece, "a")
-                g.connect(o, "field", piece, "b")
-                out["piece"] = piece
+    def field_cut_open(self, cutter: str = "") -> dict:
+        """What a drawn cutter is now: its mode, depth, outline and style (see field_draw_cut), in the numbers
+        field_cut_edit takes. Empty: the last cutter put into the shown part."""
+        from .model import FieldError
 
-        self._edit(f"{mode} {got['params']['shape']} on {node}", change)
-        return {**out, "face": got["face"], "width": got["width"], "height": got["height"], "depth": got["depth"]}
+        try:
+            cut = self._live_cut(cutter)
+        except FieldError as e:
+            raise _err(str(e)) from None
+        return {"cutter": cut.cutter, "node": cut.node, "mode": cut.mode, "depth": cut.depth,
+                "width": cut.p["size"][0], "height": cut.p["size"][1], "params": cut.p}
+
+    def field_cut_edit(self, cutter: str, depth: float | None = None, mode: str | None = None,
+                       style: dict | None = None, move: list | None = None) -> dict:
+        """Change a drawn cutter in place: its ``depth``, ``mode`` (cut and join swap), ``style`` (as field_draw_cut)
+        and ``move`` [x, y] metres over the face. One undo step."""
+        from . import live_cut as LC
+        from .model import FieldError
+
+        out: dict = {}
+        try:
+            cut = self._live_cut(cutter)
+            bad = sorted(set(style or {}) - set(LC.STYLE) - {"size", *LC.OUTLINE})
+            if bad:
+                raise FieldError(f"unknown style {', '.join(bad)}; one of {', '.join(LC.STYLE)}")
+            if mode is not None:
+                cut._mode(mode)
+            if depth is not None:
+                if not 0 < float(depth) <= 100:
+                    raise FieldError("depth must be from 0 to 100 m")
+                cut.depth = float(depth)
+            if move is not None:
+                cut.grab("move")
+                cut.drag(0.0, (float(move[0]), float(move[1])))
+            cut.p.update(style or {})
+            self._edit(f"edit the cutter {cut.cutter}", lambda g: out.update(cut.put(g)))
+        except (FieldError, TypeError, ValueError, IndexError) as e:
+            raise _err(str(e)) from None
+        return {**out, "depth": cut.depth, "mode": cut.mode}
+
+    def field_cut_live(self, node: str, params: dict, mode: str, depth: float, inset_width: float = 0.0015) -> dict:
+        """Put a finished live cutter into ``node``: ``params`` are its Field Outline's (what the live cutter in the
+        view shows). field_draw_cut is the one to call by hand. One undo step."""
+        from . import live_cut as LC
+
+        if mode not in LC.MODES:
+            raise _err(f"mode must be one of {', '.join(LC.MODES)}")
+        if node not in (self.scene.graph or {"nodes": {}})["nodes"]:
+            raise _err(f"no node {node!r}: the part this cutter was drawn on is gone")
+        out: dict = {}
+        self._edit(f"{mode} on {node}", lambda g: out.update(LC.insert(g, node, dict(params), mode, float(depth),
+                                                                       float(inset_width))))
+        return out
+
+    def _live_cut(self, cutter: str = ""):
+        """The LiveCut of an existing cutter (empty: the last one in the shown part)."""
+        from . import live_cut as LC
+        from .model import FieldError
+
+        g = self.scene.graph or {"nodes": {}, "links": []}
+        name = cutter or LC.last_cutter(g)
+        if not name:
+            raise FieldError("no drawn cutter in the shown part")
+        extent = 0.0
+        user = LC._use(g, name)[0] if name in g["nodes"] else name
+        part = next((lk["from"] for lk in g["links"] if lk["to"] == user and lk["in"] in ("a", "field")), None)
+        if part is not None:
+            lo, hi = self._gesture_field(part, 0.0).bounds()
+            extent = float(np.max(np.asarray(hi) - np.asarray(lo)))
+        return LC.LiveCut.opened(g, name, extent)
 
 
     def field_plugs(self) -> dict:
@@ -934,6 +998,65 @@ class FieldGestureCommands:
         self._edit(f"bevel one edge of {node}", change)
         return {**out, "length": info["length"], "follows_edits": info["follows"]}
 
+
+    def field_bevel_at(self, node: str, origin: list, direction: list, frame: float = 0.0) -> dict:
+        """Which bevel or fillet made the surface where the ray meets ``node``'s field: the node that holds it, what
+        it is (a seam, a shape's own edges, one edge, a cutter's corners or floor, every edge), its width in metres
+        and whether it is round or flat."""
+        b, _ = self._bevel_at(node, origin, direction, frame)
+        return {"node": b.node, "what": b.what, "width": b.width, "style": b.style}
+
+    def field_bevel_edit(self, node: str, origin: list, direction: list, width: float | None = None,
+                         style: str | None = None, frame: float = 0.0) -> dict:
+        """Change the bevel or fillet under the ray: its ``width`` in metres (0 takes it away, back to the sharp edge)
+        and ``style`` (round, flat, or switch for the other one). Everything after it follows. One undo step."""
+        from . import bevel_edit as BE
+        from .model import FieldError
+
+        if width is not None and (isinstance(width, bool) or not isinstance(width, (int, float)) or not 0 <= width <= 1):
+            raise _err("width must be from 0 to 1 m")
+        b, graph = self._bevel_at(node, origin, direction, frame)
+        if style == "switch":
+            style = "round" if b.style == "flat" else "flat"
+        try:
+            new = BE.values(graph, b, width, style)
+        except FieldError as e:
+            raise _err(str(e)) from None
+
+        self._edit(f"{'remove' if width == 0 else 'change'} the bevel on {b.node}",
+                   lambda g: BE.write(g, b.node, new, float(frame), self.scene.settings.fps))
+        return {"node": b.node, "what": b.what, "width": b.width if width is None else float(width),
+                "style": style or b.style}
+
+    def _bevel_at(self, node, origin, direction, frame):
+        from . import bevel_edit as BE
+        from . import gestures as GS
+        from .model import FieldError
+
+        graph = BE.at_frame(self.scene.graph, node, float(frame), self.scene.settings.fps)
+        try:
+            at, _ = GS.hit(self._gesture_field(node, frame), *self._ray(origin, direction))
+            return BE.find(graph, node, lambda g: self.field(node, frame=float(frame), graph=g), at), graph
+        except FieldError as e:
+            raise _err(str(e)) from None
+
+    def field_bevel_all(self, node: str, width: float, kind: str = "chamfer") -> dict:
+        """Bevel every edge of ``node``'s field at once: ``kind`` chamfer or round for the outside edges, chamfer_inside
+        or fillet for the inside corners, ``width`` metres. A Field Filter after ``node`` (wires and display move
+        along). One undo step."""
+        if kind not in ("chamfer", "round", "chamfer_inside", "fillet"):
+            raise _err("kind must be chamfer, round, chamfer_inside or fillet")
+        if isinstance(width, bool) or not isinstance(width, (int, float)) or not 0 < width <= 1:
+            raise _err("width must be above 0 and at most 1 m")
+        out: dict = {}
+
+        def change(g):
+            f = g.add_node("field_filter", g.unique_id(f"{node}_bevel", numbered=True), {"filter": kind, "radius": float(width)})
+            _insert_after(g, node, f, "field")
+            out["node"] = f
+
+        self._edit(f"bevel every edge of {node}", change)
+        return out
 
     def field_panel_line(self, node: str, points: list, width: float = 0.002, depth: float = 0.002,
                          loop: bool = False, frame: float = 0.0) -> dict:

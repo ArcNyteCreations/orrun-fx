@@ -25,7 +25,7 @@ import numpy as np
 
 from .brushes import WHOLE_STROKE, Stroke, StrokeError
 from .canvas import Lazy
-from .gens import BAND, Correction, GenBand, LayerGens, replay
+from .gens import BAND, Correction, GenBand, LayerGens, Pages, replay, with_pages
 
 TARGETS = ("surface", "bone", "muscle", "fat", "skin", "detail")
 CACHE_BYTES = 256 << 20  # remembered replays
@@ -39,6 +39,7 @@ class Spec:
     strokes: list[Stroke] = field(default_factory=list)
     keys: list = field(default_factory=list)  # per stroke: the corrective key (driver angle) or None
     raw: list = field(default_factory=list)  # the strokes as given (for hashing)
+    onto: str = ""  # what the Project strokes go to, by content (they replay when it changes)
 
 
 def parse(text) -> Spec:
@@ -73,6 +74,12 @@ def parse(text) -> Spec:
     return sp
 
 
+def measured(spec: Spec) -> bool | None:
+    """Whether every stroke that moves the surface ends re-measured (None: no such stroke yet)."""
+    s = [st.remeasure for st in spec.strokes if isinstance(st, Stroke) and st.brush != "mask"]
+    return all(s) if s else None
+
+
 def auto_cell(lo, hi, target: str = "surface") -> float:
     """A grid cell for a layer on an object of bounds [lo, hi]: 1/256 of its longest side (detail: 1/1024)."""
     ext = float(np.max(np.asarray(hi) - np.asarray(lo)))
@@ -83,6 +90,19 @@ def auto_cell(lo, hi, target: str = "surface") -> float:
 _lock = threading.Lock()
 _cooking: dict[str, threading.Lock] = {}  # one lock per layer state being cooked
 _cache: OrderedDict[str, LayerGens] = OrderedDict()
+
+
+_pages: OrderedDict[str, Pages] = OrderedDict()  # the pages of the last few fields strokes were made on
+PAGE_FIELDS = 3
+
+
+def _pages_of(base_key: str) -> Pages:
+    with _lock:
+        got = _pages.setdefault(base_key, Pages())
+        _pages.move_to_end(base_key)
+        while len(_pages) > PAGE_FIELDS:
+            _pages.popitem(last=False)
+        return got
 
 
 def _remember(key: str, entry: LayerGens) -> None:
@@ -122,6 +142,8 @@ def state_keys(spec: Spec, base_key: str, cell: float) -> list[str]:
     for d, k in zip(spec.raw, spec.keys, strict=True):
         h.update(json.dumps(d, sort_keys=True, default=float).encode())
         h.update(repr(k).encode())
+        if spec.onto and d.get("brush") == "project":
+            h.update(spec.onto.encode())
         out.append(h.hexdigest())
     return out
 
@@ -140,20 +162,21 @@ def recall(spec: Spec, base_key: str, cell: float) -> LayerGens | None:
 
 
 def cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None, near=None, stored: str = "",
-         band: float = BAND) -> LayerGens:
+         band: float = BAND, target=None) -> LayerGens:
     """The layer's generations and mask, replayed on the field ``base_fn`` (world points -> distance). ``near``: a
     world point the layer's lattice is laid out around (the first dab when left out).
     One cook of the same layer at a time: the scene's cook, the viewport and a pick often ask for the same layer at
     once, and the later ones then find the first one's result in the cache instead of replaying it. ``stored``: the
     node's ``gens`` parameter (``stored_text``): the state it names is used as is when it fits. ``band``: cells
-    either side of the surface the pages hold (part of ``base_key`` when not the default)."""
+    either side of the surface the pages hold (part of ``base_key`` when not the default). ``target``: layer
+    points -> the distance to what the Project brush goes to (``spec.onto`` names it)."""
     key = hashlib.sha1(f"{base_key}|{cell!r}|{json.dumps(spec.raw, sort_keys=True, default=float)}|"
-                       f"{spec.keys!r}".encode()).hexdigest()
+                       f"{spec.keys!r}|{spec.onto}".encode()).hexdigest()
     with _lock:
         lk = _cooking.setdefault(key, threading.Lock())
     try:
         with lk:  # the same layer: wait for the first cook and take its result from the cache
-            return _cook(spec, base_key, base_fn, cell, gate, near, stored, band)
+            return _cook(spec, base_key, base_fn, cell, gate, near, stored, band, target)
     finally:
         with _lock:
             if not lk.locked():
@@ -170,7 +193,7 @@ def _near(spec: Spec, near):
 
 
 def _cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None, near=None, stored: str = "",
-          band: float = BAND) -> LayerGens:
+          band: float = BAND, target=None) -> LayerGens:
     hashes = state_keys(spec, base_key, cell)
     if hashes and _recall(hashes[-1]) is None:
         kept = from_stored(stored, spec, base_key, cell)
@@ -185,10 +208,13 @@ def _cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None, near=None,
     if start == len(hashes) and state is not None:
         return state
     state = state.copy() if state is not None else LayerGens.start(cell, _near(spec, near), band)
+    base_fn = with_pages(base_fn, _pages_of(base_key))
     if gate is not None and not isinstance(gate, Lazy):
         gate = Lazy(cell, gate)
+    if target is not None:
+        target = Lazy(cell, target)
     for i in range(start, len(spec.strokes)):
-        replay(state, spec.keys[i], spec.strokes[i], base_fn, gate)
+        replay(state, spec.keys[i], spec.strokes[i], base_fn, gate, target=target)
         if i >= len(hashes) - 2:  # the last two states: the next stroke, and its undo, start from them
             _remember(hashes[i], state.copy())
     return state
@@ -253,6 +279,7 @@ def from_stored(text, spec: Spec, base_key: str, cell: float) -> LayerGens | Non
     if base is None or any(w is None for w in works.values()):
         return None
     st = LayerGens(cell, base, works)
+    st.measured = measured(spec)
     st.mask_known = not any(not isinstance(s, Stroke) or s.brush == "mask" for s in spec.strokes)
     return st
 
@@ -265,7 +292,11 @@ def band_node(child: str, state: LayerGens, opacity: float = 1.0) -> tuple[dict,
     st = GenBand([(c, opacity) for c in state.grids().values()])
     if not st.parts:
         return None
-    return {"kind": "band", "child": child, "band": st.register(), "reach": st.reach() * 1.01}, st
+    node = {"kind": "band", "child": child, "band": st.register(), "reach": st.reach() * 1.01}
+    box = st.box()
+    if box is not None:  # built up past the band: how far is not in the pages, where it is
+        node["box"] = [[float(v) for v in b] for b in box]
+    return node, st
 
 
 # -- into a brick store ----------------------------------------------------------------------------------------------

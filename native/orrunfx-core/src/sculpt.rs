@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sculpt strokes on brick generations (docs/SCULPT_MODE.md "On bricks"): the per-voxel kernel of Sculpt mode's
-//! 32 brushes, run on the bricks a dab reaches.
+//! 33 brushes, run on the bricks a dab reaches.
 //!
 //! A sculpt layer keeps two single-level generations on the layer's lattice (vertex `g` at `g * cell` metres):
 //! the **base** (the field under the layer, filled brick by brick as dabs first reach it) and the **work**
@@ -14,7 +14,7 @@
 //! layer (`missing` -> evaluate -> `fill`); the brush rules below are the old numpy kernel's (`sculpt/brushes.py`
 //! up to this phase, kept in tests as the reference), in f64.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use numpy::ndarray::{Array2, Array3};
@@ -32,7 +32,7 @@ use crate::guard;
 const HEIGHT: f64 = 0.04; // what one dab at full strength moves the surface, as a fraction of its radius
 const MAX_PATCH: usize = 1 << 24; // lattice vertices one dab may read (a 256^3 box)
 
-const BRUSHES: [&str; 32] = [
+const BRUSHES: [&str; 33] = [
     "draw",
     "inflate",
     "clay",
@@ -65,6 +65,7 @@ const BRUSHES: [&str; 32] = [
     "fillet",
     "erase",
     "randomize",
+    "project",
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,9 +102,10 @@ enum Br {
     Fillet,
     Erase,
     Randomize,
+    Project,
 }
 
-const BR: [Br; 32] = [
+const BR: [Br; 33] = [
     Br::Draw,
     Br::Inflate,
     Br::Clay,
@@ -136,6 +138,7 @@ const BR: [Br; 32] = [
     Br::Fillet,
     Br::Erase,
     Br::Randomize,
+    Br::Project,
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -589,6 +592,7 @@ fn dab_rule(
     gate: Option<&[f64]>,
     mask: Option<&[f64]>,
     base: Option<&[f64]>,
+    band: f64,
 ) -> DabOut {
     let r = p.radius
         * if p.pressure_radius {
@@ -766,7 +770,9 @@ fn dab_rule(
             let Some(l) = last else {
                 return DabOut::Nothing;
             };
-            let mv = [c[0] - l[0], c[1] - l[1], c[2] - l[2]];
+            // The pull is how far the hand moved (`delta`). Strokes from before re-measuring took it from the point brought
+            // onto the surface instead, which turned a pull away from the surface into a push; they stay as saved.
+            let mv = delta.unwrap_or([c[0] - l[0], c[1] - l[1], c[2] - l[2]]);
             warp(pt, d, &|i| {
                 let m = w[i] * s;
                 [m * mv[0], m * mv[1], m * mv[2]]
@@ -985,6 +991,22 @@ fn dab_rule(
             let a = (2.0 * s).min(1.0);
             (0..npts).map(|i| d[i] - a * w[i] * (d[i] - b[i])).collect()
         }
+        Br::Project => {
+            // `base` holds the target's distances here: the surface goes to where the target's is
+            let Some(b) = base else {
+                return DabOut::Nothing;
+            };
+            (0..npts)
+                .map(|i| {
+                    let v = d[i] + s.min(1.0) * w[i] * (b[i].clamp(-band, band) - d[i]);
+                    if p.invert {
+                        v.min(d[i]) // outward only
+                    } else {
+                        v
+                    }
+                })
+                .collect()
+        }
         Br::Randomize => {
             let sc = (r * 0.25 * p.stamp_scale.max(1e-3)).max(1e-9);
             (0..npts)
@@ -1024,6 +1046,8 @@ pub struct SculptStroke {
     base_added: BTreeMap<u64, Page>, // and into the base
     p: Params,
     last: Option<[f64; 3]>,
+    /// A re-measure waiting for bricks: its region, the vertices beside them, how many are measured.
+    marching: Option<(Region, Vec<u32>, usize)>,
 }
 
 fn single_level(g: &BrickGen, what: &str) -> PyResult<()> {
@@ -1289,6 +1313,414 @@ impl SculptStroke {
     }
 }
 
+// -- re-measuring: the distance back to a distance after a stroke ---------------------------------------------------
+
+/// One vertex's nearest known surface point: the distance there is `off + |x - p|` (metres; `off` is 0 for a point
+/// on the surface, or a frozen vertex's own distance when that vertex stands in for the surface behind it).
+#[derive(Clone, Copy)]
+struct Near {
+    p: [f64; 3],
+    off: f64,
+}
+
+const FREE: u8 = 0; // outside the stroke: only lowered, when the new surface came nearer
+const OPEN: u8 = 1; // changed by the stroke: measured again
+const DONE: u8 = 2;
+const SURFACE: u8 = 3; // measured from the crossings on its own edges: stays as it is
+
+/// The bricks a re-measure works on, flat: vertex id = slot * 512 + index in the page.
+struct Region {
+    slot: HashMap<u64, u32>,
+    keys: Vec<[i64; 3]>,
+    old: Vec<f64>, // signed distance before
+    val: Vec<f64>, // new |distance| (infinity: not reached)
+    near: Vec<Near>,
+    state: Vec<u8>,
+    side: Vec<[i64; 6]>, // neighbour slots: -1 not looked up, -2 no such brick
+    missing: BTreeSet<u64>,
+    wait: Vec<u32>, // vertices whose neighbour is in a missing brick
+}
+
+const STEP: [[i64; 3]; 6] = [
+    [-1, 0, 0],
+    [1, 0, 0],
+    [0, -1, 0],
+    [0, 1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+];
+
+struct Ahead(f64, u32); // the marching front, nearest first
+
+impl PartialEq for Ahead {
+    fn eq(&self, o: &Self) -> bool {
+        self.cmp(o).is_eq()
+    }
+}
+impl Eq for Ahead {}
+impl PartialOrd for Ahead {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Ahead {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+    }
+}
+
+impl SculptStroke {
+    fn region_slot(&mut self, r: &mut Region, k: u64) -> Option<usize> {
+        if let Some(i) = r.slot.get(&k) {
+            return Some(*i as usize);
+        }
+        if !self.load(k) {
+            r.missing.insert(k);
+            return None;
+        }
+        let i = r.keys.len();
+        r.slot.insert(k, i as u32);
+        r.keys.push(unmorton(k));
+        let b = &self.blocks[&k];
+        r.old.extend_from_slice(&b.cur);
+        r.val.resize(r.val.len() + PAGE, f64::INFINITY);
+        r.near.resize(
+            r.near.len() + PAGE,
+            Near {
+                p: [0.0; 3],
+                off: 0.0,
+            },
+        );
+        let eps = 1e-9 * self.cell;
+        r.state.extend(b.cur.iter().zip(&b.start).map(|(c, s)| {
+            if (c - s).abs() > eps {
+                OPEN
+            } else {
+                FREE
+            }
+        }));
+        r.side.push([-1; 6]);
+        Some(i)
+    }
+
+    /// The vertex one step along direction `d` (index into STEP) from vertex `i`, if its brick exists.
+    fn beside(&mut self, r: &mut Region, i: usize, d: usize) -> Option<usize> {
+        let (s, j) = (i / PAGE, i % PAGE);
+        let ax = d / 2;
+        let sh = 3 * ax;
+        let c = (j >> sh) & 7;
+        if d.is_multiple_of(2) {
+            if c > 0 {
+                return Some(i - (1 << sh));
+            }
+        } else if c < 7 {
+            return Some(i + (1 << sh));
+        }
+        let mut n = r.side[s][d];
+        if n == -1 {
+            let b = [0, 1, 2].map(|k| r.keys[s][k] + STEP[d][k]);
+            n = if b.iter().any(|v| *v < 0 || *v >= MAX_COORD) {
+                -2
+            } else {
+                match self.region_slot(r, morton(b)) {
+                    Some(t) => t as i64,
+                    None => -2,
+                }
+            };
+            r.side[s][d] = n;
+        }
+        if n < 0 {
+            return None;
+        }
+        let jn = if d.is_multiple_of(2) {
+            j | (7 << sh)
+        } else {
+            j & !(7 << sh)
+        };
+        Some(n as usize * PAGE + jn)
+    }
+
+    fn vertex(&self, r: &Region, i: usize) -> [f64; 3] {
+        let (b, j) = (r.keys[i / PAGE], (i % PAGE) as i64);
+        let o = [j & 7, (j >> 3) & 7, (j >> 6) & 7];
+        [0, 1, 2].map(|k| (self.org[k] + b[k] * BRICK + o[k]) as f64 * self.cell)
+    }
+
+    /// Where the surface is from vertex `i`, from the crossings on its six lattice edges: the foot on the plane
+    /// through them (None when no edge crosses). Two vertices of one edge get distances in the ratio their old values
+    /// had, so the crossing, and with it the surface, stays where it was.
+    fn crossing(&mut self, r: &mut Region, i: usize) -> Option<(f64, Near)> {
+        let a = r.old[i];
+        let mut inv = [0.0f64; 3]; // 1 / signed crossing distance along each axis
+        for d in 0..6 {
+            let Some(n) = self.beside(r, i, d) else {
+                continue;
+            };
+            let b = r.old[n];
+            if (a < 0.0) == (b < 0.0) {
+                continue;
+            }
+            let t = (a / (a - b)).clamp(1e-6, 1.0) * self.cell;
+            let (ax, sg) = (d / 2, if d.is_multiple_of(2) { -1.0 } else { 1.0 });
+            if 1.0 / t > inv[ax].abs() {
+                inv[ax] = sg / t;
+            }
+        }
+        let s2 = dot(inv, inv);
+        if s2 == 0.0 {
+            return None;
+        }
+        let x = self.vertex(r, i);
+        let p = [0, 1, 2].map(|k| x[k] + inv[k] / s2);
+        Some((1.0 / s2.sqrt(), Near { p, off: 0.0 }))
+    }
+
+    /// A vertex the stroke left alone, as a source for its changed neighbours: the surface point its own distance
+    /// and gradient name when the field there is a distance, else the vertex itself with its distance.
+    #[allow(clippy::needless_range_loop)] // the axis is also the direction looked in
+    fn frozen(&mut self, r: &mut Region, i: usize) -> Near {
+        let v = r.old[i];
+        let x = self.vertex(r, i);
+        let mut g = [0.0f64; 3];
+        for ax in 0..3 {
+            let (Some(a), Some(b)) = (self.beside(r, i, 2 * ax), self.beside(r, i, 2 * ax + 1))
+            else {
+                return Near { p: x, off: v.abs() };
+            };
+            if r.state[a] != FREE && r.state[b] != FREE {
+                return Near { p: x, off: v.abs() };
+            }
+            // the side away from the stroke still holds the untouched field
+            g[ax] = if r.state[a] != FREE {
+                (r.old[b] - v) / self.cell
+            } else if r.state[b] != FREE {
+                (v - r.old[a]) / self.cell
+            } else {
+                (r.old[b] - r.old[a]) / (2.0 * self.cell)
+            };
+        }
+        let l = len3(g[0], g[1], g[2]);
+        if !(0.9..1.1).contains(&l) {
+            return Near { p: x, off: v.abs() };
+        }
+        Near {
+            p: [0, 1, 2].map(|k| x[k] - v * g[k] / l),
+            off: 0.0,
+        }
+    }
+
+    /// The field after the stroke at a world point, trilinearly. None where a brick is held by neither generation: the
+    /// stroke never reached it, so the field there is as it was (and the brick is not asked for).
+    fn moved_at(&mut self, r: &mut Region, p: [f64; 3]) -> Option<f64> {
+        let g = [0, 1, 2].map(|k| p[k] / self.cell - self.org[k] as f64);
+        let i0 = g.map(|v| v.floor() as i64);
+        let mut out = 0.0;
+        for n in 0..8i64 {
+            let o = [n & 1, (n >> 1) & 1, (n >> 2) & 1];
+            let c = [0, 1, 2].map(|k| i0[k] + o[k]);
+            let b = c.map(|v| v >> 3);
+            if b.iter().any(|v| *v < 0 || *v >= MAX_COORD) {
+                return None;
+            }
+            let k = morton(b);
+            let s = match r.slot.get(&k) {
+                Some(s) => *s as usize,
+                None if self.load(k) => self.region_slot(r, k)?,
+                None => return None,
+            };
+            let j = ((c[2] & 7) * 64 + (c[1] & 7) * 8 + (c[0] & 7)) as usize;
+            let mut t = 1.0;
+            for k in 0..3 {
+                let f = g[k] - i0[k] as f64;
+                t *= if o[k] == 1 { f } else { 1.0 - f };
+            }
+            out += t * r.old[s * PAGE + j];
+        }
+        Some(out)
+    }
+
+    /// Whether the surface an untouched vertex measured its distance to has moved away: the stroke reached the
+    /// surface but not the vertex, so its number is as wrong as the changed ones'.
+    #[allow(clippy::needless_range_loop)] // the axis is also the direction looked in
+    fn stale(&mut self, r: &mut Region, i: usize) -> bool {
+        let v = r.old[i];
+        let x = self.vertex(r, i);
+        let mut g = [0.0f64; 3];
+        for ax in 0..3 {
+            let (Some(a), Some(b)) = (self.beside(r, i, 2 * ax), self.beside(r, i, 2 * ax + 1))
+            else {
+                return false;
+            };
+            g[ax] = match (r.state[a] == FREE, r.state[b] == FREE) {
+                (false, true) => r.old[b] - v,
+                (true, false) => v - r.old[a],
+                _ => 0.5 * (r.old[b] - r.old[a]),
+            };
+        }
+        let l = len3(g[0], g[1], g[2]);
+        if l < 1e-9 * self.cell {
+            return false;
+        }
+        let foot = [0, 1, 2].map(|k| x[k] - v * g[k] / l);
+        self.moved_at(r, foot)
+            .is_some_and(|d| d.abs() > 0.35 * self.cell)
+    }
+
+    /// Measure the changed vertices again (closest-point marching out from the surface and the untouched field). A
+    /// march that ran into bricks nobody holds yet is kept, and the next call goes on from there.
+    fn march(&mut self, force: bool) -> (Region, usize) {
+        let resumed = self.marching.is_some();
+        let (mut r, mut heap, open) = match self.marching.take() {
+            Some((mut r, wait, open)) => {
+                r.missing.clear();
+                for s in r.side.iter_mut().flatten() {
+                    *s = (*s).max(-1); // a brick that was not there may be now
+                }
+                let heap = wait
+                    .into_iter()
+                    .map(|i| Ahead(r.val[i as usize], i))
+                    .collect();
+                (r, heap, open)
+            }
+            None => self.sources(force),
+        };
+        if !r.missing.is_empty() && !resumed && !force {
+            return (r, open); // the sources themselves lack bricks: they are found again with them
+        }
+        let mut wait: Vec<u32> = Vec::new();
+        let scale = self.scale();
+        let slack = 0.05 * self.cell; // under one 8-bit step: an untouched vertex this close is right already
+        while let Some(Ahead(v, i)) = heap.pop() {
+            let id = i;
+            let i = i as usize;
+            if v > r.val[i] || v >= scale {
+                continue; // a nearer way was found since, or the band ends here
+            }
+            if r.state[i] == OPEN {
+                r.state[i] = DONE;
+            }
+            let nr = r.near[i];
+            let neg = r.old[i] < 0.0;
+            for d in 0..6 {
+                let lacking = r.missing.len();
+                let Some(n) = self.beside(&mut r, i, d) else {
+                    if r.missing.len() > lacking || r.side[i / PAGE][d] == -2 {
+                        wait.push(id);
+                    }
+                    continue;
+                };
+                if (r.old[n] < 0.0) != neg || r.state[n] == SURFACE {
+                    continue;
+                }
+                let x = self.vertex(&r, n);
+                let c = nr.off + len3(x[0] - nr.p[0], x[1] - nr.p[1], x[2] - nr.p[2]);
+                let known = match r.state[n] {
+                    FREE => r.val[n].min(r.old[n].abs() - slack),
+                    DONE => r.val[n] - 1e-9 * self.cell,
+                    _ => r.val[n],
+                };
+                if c < known {
+                    r.val[n] = c;
+                    r.near[n] = nr;
+                    heap.push(Ahead(c, n as u32));
+                }
+            }
+        }
+        if !r.missing.is_empty() {
+            wait.sort_unstable();
+            wait.dedup();
+            r.wait = wait;
+        }
+        (r, open)
+    }
+
+    /// What a march starts from: the region, the vertices on either side of the surface and at the edge of the change,
+    /// and how many vertices are to be measured.
+    fn sources(&mut self, force: bool) -> (Region, std::collections::BinaryHeap<Ahead>, usize) {
+        let scale = self.scale();
+        let mut keys: Vec<u64> = self
+            .blocks
+            .iter()
+            .filter(|(_, b)| b.cur != b.start)
+            .map(|(k, _)| *k)
+            .collect();
+        keys.sort_unstable();
+        let mut r = Region {
+            slot: HashMap::new(),
+            keys: Vec::new(),
+            old: Vec::new(),
+            val: Vec::new(),
+            near: Vec::new(),
+            state: Vec::new(),
+            side: Vec::new(),
+            missing: BTreeSet::new(),
+            wait: Vec::new(),
+        };
+        for k in &keys {
+            self.region_slot(&mut r, *k);
+        }
+        let n0 = r.old.len();
+        // the bricks beside a changed face are needed whatever comes: ask for them before the long way round
+        for s in 0..keys.len() {
+            for d in 0..6usize {
+                let sh = 3 * (d / 2);
+                let end = if d.is_multiple_of(2) { 0 } else { 7 };
+                let face =
+                    (0..PAGE).find(|j| (j >> sh) & 7 == end && r.state[s * PAGE + j] == OPEN);
+                if let Some(j) = face {
+                    self.beside(&mut r, s * PAGE + j, d);
+                }
+            }
+        }
+        if !force && !r.missing.is_empty() {
+            return (r, std::collections::BinaryHeap::new(), 0);
+        }
+        let mut heap = std::collections::BinaryHeap::new();
+        let mut open = 0usize;
+        let mut todo: Vec<usize> = (0..n0).filter(|i| r.state[*i] == OPEN).collect();
+        let mut edge: Vec<usize> = Vec::new(); // untouched vertices beside changed ones
+        let mut seen: HashSet<usize> = HashSet::new();
+        // first settle which vertices are wrong: the changed ones, and those that measured to a surface now gone
+        let mut at = 0;
+        while at < todo.len() {
+            let i = todo[at];
+            at += 1;
+            for d in 0..6 {
+                let Some(n) = self.beside(&mut r, i, d) else {
+                    continue;
+                };
+                // a clamped page value says only "farther than the band": nothing to measure from
+                if r.state[n] != FREE || r.old[n].abs() >= 0.98 * scale || !seen.insert(n) {
+                    continue;
+                }
+                if self.stale(&mut r, n) {
+                    r.state[n] = OPEN;
+                    todo.push(n);
+                } else {
+                    edge.push(n);
+                }
+            }
+        }
+        for i in &todo {
+            open += 1;
+            if r.old[*i].abs() < 0.999 * scale {
+                if let Some((v, nr)) = self.crossing(&mut r, *i) {
+                    r.val[*i] = v;
+                    r.near[*i] = nr;
+                    r.state[*i] = SURFACE;
+                    heap.push(Ahead(v, *i as u32));
+                }
+            }
+        }
+        for n in edge {
+            r.near[n] = self.frozen(&mut r, n);
+            r.val[n] = r.old[n].abs();
+            heap.push(Ahead(r.val[n], n as u32));
+        }
+        (r, heap, open)
+    }
+}
+
 type BoxOut = ([i64; 3], [i64; 3]);
 
 #[pymethods]
@@ -1330,6 +1762,7 @@ impl SculptStroke {
                 base_added: BTreeMap::new(),
                 p: params_of(params)?,
                 last: None,
+                marching: None,
             })
         })
     }
@@ -1443,7 +1876,8 @@ impl SculptStroke {
     /// One dab at world point ``c`` with pen ``pressure``; ``delta``: the grab brushes' move; ``gate``, ``mask``:
     /// arrays over the ``patch`` box (0..1 where the dab may act; 1 = masked). Returns the weights over the box for
     /// the mask brush (the caller paints its mask with them), else None.
-    #[pyo3(signature = (c, pressure, delta=None, gate=None, mask=None))]
+    #[pyo3(signature = (c, pressure, delta=None, gate=None, mask=None, target=None))]
+    #[allow(clippy::too_many_arguments)]
     fn dab<'py>(
         &mut self,
         py: Python<'py>,
@@ -1452,6 +1886,7 @@ impl SculptStroke {
         delta: Option<[f64; 3]>,
         gate: Option<PyReadonlyArray3<'_, f64>>,
         mask: Option<PyReadonlyArray3<'_, f64>>,
+        target: Option<PyReadonlyArray3<'_, f64>>,
     ) -> PyResult<Option<Bound<'py, PyArray3<f64>>>> {
         guard("SculptStroke.dab", || {
             if !(c.iter().all(|v| v.is_finite()) && pressure.is_finite()) {
@@ -1459,6 +1894,7 @@ impl SculptStroke {
                     "a dab's centre and pressure must be finite",
                 ));
             }
+            self.marching = None;
             let (g0, g1) = self.patch_box(c, pressure, delta);
             let n = Self::dims(g0, g1)?;
             let pt = Patch {
@@ -1489,11 +1925,13 @@ impl SculptStroke {
             };
             let b = if self.p.brush == Br::Erase {
                 Some(self.gather_base(g0, n)?)
+            } else if self.p.brush == Br::Project {
+                arr(&target)?
             } else {
                 None
             };
             let p = self.p.clone();
-            let last = self.last;
+            let (last, band) = (self.last, self.scale());
             let out = py.detach(|| {
                 dab_rule(
                     &p,
@@ -1507,6 +1945,7 @@ impl SculptStroke {
                     gate.as_deref(),
                     mask.as_deref(),
                     b.as_deref(),
+                    band,
                 )
             });
             self.last = Some(c);
@@ -1521,6 +1960,50 @@ impl SculptStroke {
                     Ok(None)
                 }
             }
+        })
+    }
+
+    /// Give the vertices this stroke changed their distance to the surface back (a brush rule moves the surface
+    /// but leaves the numbers around it stretched or squeezed), and lower untouched ones the new surface came
+    /// nearer to. The surface stays where the stroke put it. Returns the bricks (m, 3) it needs and that neither
+    /// generation holds: `fill` them and call again (nothing is changed until none are missing, or `force`).
+    #[pyo3(signature = (force=false))]
+    fn remeasure<'py>(
+        &mut self,
+        py: Python<'py>,
+        force: bool,
+    ) -> PyResult<Bound<'py, PyArray2<i64>>> {
+        guard("SculptStroke.remeasure", || {
+            let scale = self.scale();
+            let (mut r, open) = py.detach(|| self.march(force));
+            if open > 0 && (force || r.missing.is_empty()) {
+                let slack = 1e-9 * self.cell;
+                for (s, b) in r.keys.iter().enumerate() {
+                    let blk = self.blocks.get_mut(&morton(*b)).expect("loaded");
+                    for j in 0..PAGE {
+                        let i = s * PAGE + j;
+                        let v = match r.state[i] {
+                            FREE if r.val[i] >= r.old[i].abs() => continue,
+                            _ => r.val[i].min(scale),
+                        };
+                        let v = if r.old[i] < 0.0 { -v } else { v };
+                        if (v - blk.cur[j]).abs() > slack {
+                            blk.cur[j] = v;
+                            blk.dirty = true;
+                        }
+                    }
+                }
+                return Ok(Array2::zeros((0, 3)).into_pyarray(py));
+            }
+            let missing = std::mem::take(&mut r.missing);
+            if !r.wait.is_empty() {
+                let wait = std::mem::take(&mut r.wait);
+                self.marching = Some((r, wait, open));
+            }
+            let out: Vec<i64> = missing.iter().flat_map(|k| unmorton(*k)).collect();
+            Ok(Array2::from_shape_vec((out.len() / 3, 3), out)
+                .expect("shape")
+                .into_pyarray(py))
         })
     }
 
@@ -1702,13 +2185,151 @@ pub fn sculpt_correction<'py>(
     })
 }
 
-/// What a layer's correction amounts to: {"bricks": n differing, "min", "max" (metres), "slope" (an upper bound
-/// on its gradient), "lo", "hi" (world box of the differing bricks, or None)}.
+/// The steepest a page's trilinear interpolant gets inside the page, times the cell (its cells' largest edge
+/// difference per axis, squared and summed).
+fn page_slope(p: &Page, scale: f64) -> f64 {
+    let mut m = 0.0f64;
+    let at = |x: usize, y: usize, z: usize| deq(p[z * 64 + y * 8 + x], scale);
+    for z in 0..7 {
+        for y in 0..7 {
+            for x in 0..7 {
+                let mut e = [0.0f64; 3];
+                for u in 0..2 {
+                    for v in 0..2 {
+                        e[0] = e[0].max((at(x + 1, y + u, z + v) - at(x, y + u, z + v)).abs());
+                        e[1] = e[1].max((at(x + u, y + 1, z + v) - at(x + u, y, z + v)).abs());
+                        e[2] = e[2].max((at(x + u, y + v, z + 1) - at(x + u, y + v, z)).abs());
+                    }
+                }
+                m = m.max(dot(e, e));
+            }
+        }
+    }
+    m.sqrt()
+}
+
+/// A page value this much of the band says only "farther than the band".
+const CLAMPED: f64 = 0.98;
+
+/// The field with a re-measured layer on it (strokes with ``remeasure``) at world points (n, 3), given the distance
+/// ``child`` of the field under it there. Where the layer moved the surface the answer is the layer's own measured
+/// distance; where it did not, the field under it, sharp edges and all; past the band, the largest bound both agree on
+/// (``tall``: the box where the layer's surface is farther than the band from the field's).
 #[pyfunction]
+#[pyo3(signature = (work, base, pts, child, tall=None))]
+pub fn sculpt_layer_distance<'py>(
+    py: Python<'py>,
+    work: PyRef<'_, BrickGen>,
+    base: PyRef<'_, BrickGen>,
+    pts: PyReadonlyArray2<'_, f64>,
+    child: numpy::PyReadonlyArray1<'_, f64>,
+    tall: Option<([f64; 3], [f64; 3])>,
+) -> PyResult<Bound<'py, numpy::PyArray1<f64>>> {
+    guard("sculpt_layer_distance", || {
+        check_pair(&work, &base)?;
+        let a = pts.as_array();
+        let ch = child.as_array();
+        if a.ncols() != 3 || ch.len() != a.nrows() {
+            return Err(PyValueError::new_err("points are (n, 3), child (n,)"));
+        }
+        let (org, cell, scale) = lattice(&work);
+        let (wl, bl) = (&work.levels[0], &base.levels[0]);
+        let pv: Vec<([f64; 3], f64)> = a
+            .rows()
+            .into_iter()
+            .zip(ch.iter())
+            .map(|(r, c)| ([r[0], r[1], r[2]], *c))
+            .collect();
+        let one = |(p, c): &([f64; 3], f64)| -> f64 {
+            let c = *c;
+            let far = match &tall {
+                None => c.abs(),
+                Some((lo, hi)) => {
+                    let q = [0, 1, 2].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
+                    c.abs().min(len3(q[0], q[1], q[2]).max(scale))
+                }
+            };
+            let bound = if c < 0.0 { -far } else { far };
+            let g = p.map(|v| v / cell);
+            if !(c.is_finite() && g.iter().all(|v| v.is_finite() && v.abs() < 4e15)) {
+                return bound;
+            }
+            let i0 = g.map(|v| v.floor() as i64);
+            let f = [0, 1, 2].map(|k| g[k] - i0[k] as f64);
+            let (mut w, mut b, mut same) = (0.0, 0.0, true);
+            for n in 0..8i64 {
+                let o = [n & 1, (n >> 1) & 1, (n >> 2) & 1];
+                let mut t = 1.0;
+                for k in 0..3 {
+                    t *= if o[k] == 1 { f[k] } else { 1.0 - f[k] };
+                }
+                if t == 0.0 {
+                    continue;
+                }
+                let v = pair_at(wl, bl, org, scale, [0, 1, 2].map(|k| i0[k] + o[k]));
+                let (wv, bv) = match v {
+                    Some((wv, bv, eq)) => {
+                        same &= eq;
+                        (wv, bv)
+                    }
+                    None => {
+                        let q = c.clamp(-scale, scale); // a brick no stroke reached: the field under the layer
+                        (q, q)
+                    }
+                };
+                w += t * wv;
+                b += t * bv;
+            }
+            if same {
+                return bound;
+            }
+            let moved = (1.0 - (w - b).abs() / cell).max(0.0);
+            let clamped = ((scale - 2.0 * cell - c.abs()) / cell).clamp(0.0, 1.0);
+            let v = w + (c - b) * moved * clamped;
+            if w.abs() >= CLAMPED * scale && (w < 0.0) == (c < 0.0) && far > v.abs() {
+                bound
+            } else {
+                v
+            }
+        };
+        let out: Vec<f64> = py.detach(|| {
+            use rayon::prelude::*;
+            pv.par_iter().map(one).collect()
+        });
+        Ok(out.into_pyarray(py))
+    })
+}
+
+/// Work and base at one lattice vertex, and whether their bricks are the same page (None: no brick there).
+fn pair_at(
+    work: &Level,
+    base: &Level,
+    org: [i64; 3],
+    scale: f64,
+    g: [i64; 3],
+) -> Option<(f64, f64, bool)> {
+    let c = [g[0] - org[0], g[1] - org[1], g[2] - org[2]];
+    let b = c.map(|v| v >> 3);
+    if c.iter().any(|v| *v < 0) || b.iter().any(|v| *v >= MAX_COORD) {
+        return None;
+    }
+    let k = morton(b);
+    let (wp, bp) = (work.find(k)?, base.find(k)?);
+    let j = ((c[2] & 7) * 64 + (c[1] & 7) * 8 + (c[0] & 7)) as usize;
+    let eq = Arc::ptr_eq(wp, bp) || wp[j] == bp[j];
+    Some((deq(wp[j], scale), deq(bp[j], scale), eq))
+}
+
+/// What a layer's correction amounts to: {"bricks": n differing, "min", "max" (metres), "slope" (an upper bound
+/// on its gradient), "lo", "hi" (world box of the differing bricks, or None), "work_slope" (the steepest the work
+/// gets in them, 0 without ``slopes``), "tall" (the box where the layer's surface is past the base's band, or None)}.
+#[pyfunction]
+#[pyo3(signature = (work, base, slopes=false))]
 pub fn sculpt_correction_stats<'py>(
     py: Python<'py>,
     work: PyRef<'_, BrickGen>,
     base: PyRef<'_, BrickGen>,
+    slopes: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     guard("sculpt_correction_stats", || {
         check_pair(&work, &base)?;
@@ -1718,8 +2339,28 @@ pub fn sculpt_correction_stats<'py>(
         let (mut mn, mut mx, mut slope) = (0.0f64, 0.0f64, 0.0f64);
         let mut lo = [i64::MAX; 3];
         let mut hi = [i64::MIN; 3];
+        // "tall": vertices near the layer's surface where the base page is clamped (the field under the layer is
+        // farther than the band there, so work - base no longer says how far the surface moved)
+        let (mut tlo, mut thi) = ([i64::MAX; 3], [i64::MIN; 3]);
+        let mut wslope = 0.0f64;
         for k in &keys {
             let b = unmorton(*k);
+            if let (Some(wp), Some(bp)) = (wl.find(*k), bl.find(*k)) {
+                for j in 0..PAGE {
+                    let (w, bv) = (deq(wp[j], scale), deq(bp[j], scale));
+                    if bv.abs() >= CLAMPED * scale && w.abs() < CLAMPED * scale {
+                        let o = [j & 7, (j >> 3) & 7, (j >> 6) & 7];
+                        for a in 0..3 {
+                            let g = org[a] + b[a] * BRICK + o[a] as i64;
+                            tlo[a] = tlo[a].min(g - 1);
+                            thi[a] = thi[a].max(g + 1);
+                        }
+                    }
+                }
+                if slopes {
+                    wslope = wslope.max(page_slope(wp, scale));
+                }
+            }
             for x in -1..=BRICK {
                 for y in -1..=BRICK {
                     for z in -1..=BRICK {
@@ -1754,6 +2395,13 @@ pub fn sculpt_correction_stats<'py>(
         out.set_item("min", mn)?;
         out.set_item("max", mx)?;
         out.set_item("slope", slope / cell * 3f64.sqrt())?;
+        out.set_item("work_slope", wslope / cell)?;
+        if tlo[0] > thi[0] {
+            out.set_item("tall", py.None())?;
+        } else {
+            let w = |g: [i64; 3]| g.map(|v| v as f64 * cell);
+            out.set_item("tall", (w(tlo), w(thi)))?;
+        }
         if keys.is_empty() {
             out.set_item("lo", py.None())?;
             out.set_item("hi", py.None())?;
@@ -1841,6 +2489,7 @@ mod tests {
             None,
             None,
             None,
+            0.0,
         ) else {
             panic!("no change")
         };
