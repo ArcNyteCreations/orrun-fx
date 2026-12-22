@@ -37,8 +37,10 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - name: kit, sand, water, solids
-            tests: tests/simkit tests/mpm tests/flip tests/solid
+          - name: kit, sand, solids
+            tests: tests/simkit tests/mpm tests/solid
+          - name: water
+            tests: tests/flip
           - name: together, rigid, hair, flow maps
             tests: >-
               tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py

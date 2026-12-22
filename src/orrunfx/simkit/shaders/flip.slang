@@ -2320,16 +2320,16 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
     if (fl == DEAD) return;
     float dt = pc.dt;
     float3 x = ld3(s.x, i), v = ld3(s.v, i);
-    if (fl == SPRAY)
+    bool was = fl == SPRAY, drop;  // (drop: too little water round it to be water)
+    if (was)
     {
         // a droplet in air: gravity and quadratic drag (radius a quarter cell), back in where it lands in liquid
         float sp = length(v);
         v += dt * (gravity(s) - s.drag * sp * v);
         x += dt * v;
         push_out(s, x, v);
-        if (phase_at(s, x) >= 0.5 || on_floor(s, x)) fl = LIQUID;
+        drop = phase_at(s, x) < 0.5;
         for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
-        ((Atomic<uint>*)(s.counts + C_SPRAY)).add(fl == SPRAY ? 1u : 0u);
     }
     else
     {
@@ -2366,8 +2366,11 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         {
             s.C[9 * i + 3 * r] = C[r][0]; s.C[9 * i + 3 * r + 1] = C[r][1]; s.C[9 * i + 3 * r + 2] = C[r][2];
         }
-        if (ph0 < s.spray_phi && !on_floor(s, x)) fl = SPRAY;
+        drop = ph0 < s.spray_phi;
     }
+    if (drop) drop = !on_floor(s, x);
+    fl = drop ? SPRAY : LIQUID;
+    if (was) ((Atomic<uint>*)(s.counts + C_SPRAY)).add(drop ? 1u : 0u);
     if (x.z < s.kill_z || any(isnan(x)))
     {
         fl = DEAD;
