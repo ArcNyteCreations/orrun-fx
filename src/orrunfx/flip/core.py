@@ -137,7 +137,7 @@ class FlipCore:
         self.n_sed = 0
         self._sed_solid = False
         self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
-        self._idle = -1
+        self._idle: tuple | None = None  # (boxes, cloth points, grains) told that there is no water round them
         self.box_speed = 0.0
         self._mesh_speed = 0.0
         self._recs: dict = {}
@@ -610,14 +610,18 @@ class FlipCore:
         if self.ocean is not None and not self.ocean.begin(dt):  # nothing in the sea: no water to simulate
             self.last_substeps = self.last_iters = self.spray = 0
             self.max_speed = 0.0
-            if self.n_box and self._idle != self.n_box:  # what the water last did to them is over
-                self.bufs["box_imp"].copy_from_numpy(np.zeros(self.bufs["box_imp"].size, np.uint8))
-            self._idle = self.n_box
+            now = (self.n_box, self.n_sheet, self.n_sed)
+            if self._idle != now:  # what the water last did to them is over
+                for name, n in zip(("box_imp", "sheet_out", "sed_dv"), now, strict=True):
+                    if n:
+                        self.bufs[name].copy_from_numpy(np.zeros(self.bufs[name].size, np.uint8))
+                self._clear_table()  # (no blocks: nothing is near the water)
+                self._idle = now
             self.ocean.end(dt)
             return 0
         if self.n == 0:
             return 0
-        self._idle = -1
+        self._idle = None
         k = self.substeps_for(dt)
         if self.n_sheet and self.sheet_scale != 1.0 / k:
             self.sheet_scale = 1.0 / k
@@ -720,6 +724,7 @@ class FlipCore:
             self.write(name, self.ckpt[name])
         self._drop_recordings()
         self._mesh_built = False
+        self._idle = None
         self._alloc_pool(self.cap)
         self._clear_table()
 

@@ -114,4 +114,5 @@ class Foam:
         self.ckpt = self.read()
 
     def after_restore(self) -> None:
+        self._fit(max(self.core.n, 1))  # (``room`` is the saved run's, the buffers are this one's)
         self._set(self.ckpt)

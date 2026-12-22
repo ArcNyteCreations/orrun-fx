@@ -252,7 +252,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                     "at sea, 0 none"),
         "flow": ParamSpec("Water is a", choices=("body", "spring", "drain", "rain", "lake"),
                           help="body: the box full of water. The others make a river or flood that runs over the ground: "
-                               "a spring pours in, a drain takes out, rain falls everywhere, a lake fills its hollow "
+                               "a spring pours in, a drain takes out, rain falls over the box, a lake fills its hollow "
                                "to the box's top"),
         "flow_rate": ParamSpec("Flow", "m³/s, rain mm/h", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
                                help="How much a spring gives or a drain takes (a brook 1, a small river 20); for rain "

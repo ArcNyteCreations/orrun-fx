@@ -22,6 +22,7 @@ SLOTS = 32  # moments looked back at (8 s)
 LACE = 1.1  # how ragged foam's edge is, in standard deviations
 NEAR = 48.0  # m round the middle at the finest spacing; twice as coarse each time the distance doubles
 FINE = 8  # foam's own grid is this much finer than the one the waves are read on
+WIDEST = 1024  # points a side of the grids the waves are read on
 MOST = 500_000  # fine cells drawn at most
 OVER = 0.01  # m the foam lies on the water
 
@@ -121,7 +122,8 @@ class Whitecaps:
         none = np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int32)
         if not math.isfinite(self.limit):
             return none
-        g = 2.0 ** math.floor(math.log2(0.25 * self.ocean.shortest))
+        # (a sea with tiny ripples is not drawn with foam as fine: each grid stays under WIDEST points a side)
+        g = max(2.0 ** math.floor(math.log2(0.25 * self.ocean.shortest)), 2.0 ** math.ceil(math.log2(2.0 * NEAR / WIDEST)))
         lo, hi = np.array([sheet.x[0], sheet.y[0]]), np.array([sheet.x[-1], sheet.y[-1]])
         mid = np.round(np.asarray(middle, np.float64)[:2] / 16.0) * 16.0
         far = float(np.abs(np.stack([lo - mid, hi - mid])).max())

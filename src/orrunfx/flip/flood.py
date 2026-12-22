@@ -26,6 +26,15 @@ LEAST = 0.005  # m of water that counts as there
 
 
 @dataclass
+class Shower:
+    """Rain over a rectangle ``lo`` .. ``hi`` (x, y), ``rate`` in m/s."""
+
+    lo: tuple[float, float]
+    hi: tuple[float, float]
+    rate: float
+
+
+@dataclass
 class Inlet:
     """Water put in (``rate`` m3/s over 0) or taken out (under 0) over a disc."""
 
@@ -43,6 +52,7 @@ class Flood:
 
         self.dev, self.rp, self.dx, self.ground = dev, rp, float(cell), ground
         self.rough, self.inlets, self.rain, self.most = float(rough), list(inlets), float(rain), int(most)
+        self.showers: list = []  # rain over a part of the map (``rain``: over all of it)
         self.k = Kernels.get(rp, "flood.slang", ENTRIES)
         self._buffer = buffer
         self.first = np.zeros(2, np.int64)  # the map's first cell, counted from the world's origin
@@ -59,10 +69,13 @@ class Flood:
         self.ckpt_lost = np.zeros((0, 0), np.float32)
 
     def open(self) -> None:
-        """The map over its springs."""
-        r = [np.array([[q.x - q.radius, q.y - q.radius], [q.x + q.radius, q.y + q.radius]]) for q in self.inlets if q.rate > 0]
+        """The map over its springs and showers."""
+        r = [np.array([q.lo, q.hi]) for q in self.showers] + [np.array([[q.x - q.radius, q.y - q.radius], [q.x + q.radius, q.y + q.radius]]) for q in self.inlets if q.rate > 0]
         if r:
             self.cover(np.min([a[0] for a in r], 0), np.max([a[1] for a in r], 0))
+            if not self.nx:
+                raise ValueError(f"river: its springs and rain lie too far apart for a height map of {self.dx:g} m cells; "
+                                 "raise River map cell, or make two rivers with a Liquid Solver each")
 
     def reset(self) -> None:
         """Dry again (the map is made anew at the next start)."""
@@ -151,6 +164,10 @@ class Flood:
             if w.sum() > 0:
                 src += q.rate * w / (w.sum() * self.dx**2)
         self.src = src
+        for q in self.showers:
+            on = (np.abs(x - 0.5 * (q.lo[0] + q.hi[0])) <= 0.5 * (q.hi[0] - q.lo[0]))[:, None] & (
+                np.abs(y - 0.5 * (q.lo[1] + q.hi[1])) <= 0.5 * (q.hi[1] - q.lo[1]))[None]
+            src += q.rate * (on & ~self.void)
         self._put("src", src)
         self._write_info()
 

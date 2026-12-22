@@ -101,3 +101,29 @@ def test_a_river_resumes_the_same(vulkan):
     assert np.array_equal(la.river.now, lb.river.now)
     for name in ("x", "v", "flag"):
         assert np.array_equal(la.c.read(name), lb.c.read(name))
+
+
+def test_rain_wets_its_box_and_no_more(vulkan):
+    """Rain on open ground: what fell is there, and the map only spreads as far as the water runs."""
+    rain = LiquidBody("rain", flow="rain", lo=(-2, -2, 3), hi=(2, 2, 4), flow_rate=3600.0, cell=DX, map_cell=2 * DX)
+    s, liq = _sim(liquid_bodies=[rain])
+    for _ in range(12):
+        s.step()
+    flood = liq.river.flood
+    assert flood.volume() == pytest.approx(0.5 * 4 * 4 * 1e-3, rel=0.02)
+    assert max(flood.shape) < 200 and not liq.stats()["river_full"]
+
+
+def test_springs_too_far_apart_say_so(vulkan):
+    far = LiquidBody("far", flow="spring", lo=(3000, 3000, 0), hi=(3001, 3001, 0.2), cell=DX, map_cell=2 * DX)
+    with pytest.raises(ValueError, match="too far apart"):
+        _sim(liquid_bodies=[_spring(), far])[0].step()
+
+
+def test_a_wedge_is_ground_by_its_slope(vulkan):
+    """A river runs over the shape of a still convex solid, not over the box round it."""
+    from orrunfx.solvers.liquid import _box_sdf
+
+    slope = np.array([[0.6, 0.0, 0.8, 0.0]])  # a 1 m box cut from its upper side at -x down to +x
+    d = _box_sdf((0.5, 0.5, 0.5), slope)(np.array([[0.4, 0.0, 0.4], [-0.3, 0.0, 0.0], [0.0, 0.0, 0.1]]))
+    assert d[0] > 0.0 > d[1] and d[2] == pytest.approx(0.08)

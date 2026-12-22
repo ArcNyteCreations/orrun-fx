@@ -2767,6 +2767,9 @@ class MainWindow(QMainWindow):
         if self.engine.scene.tank is not None:
             self.notice("The sea needs a scene without a tank: delete the tank first", 8000)
             return
+        if self.engine.scene.liquid_bodies:
+            self.notice("The sea can't share a scene's Liquid Solver with other water: delete that water first", 8000)
+            return
         name = self._new_name("ocean")
         target = self.slider.value()
         self.cancel_cook()

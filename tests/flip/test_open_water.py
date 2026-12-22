@@ -163,6 +163,7 @@ def test_resume_over_a_change_of_tiles(vulkan):
         b.step()
     for name in ("x", "v", "flag"):
         assert np.array_equal(a.solvers["liquid"].c.read(name), b.solvers["liquid"].c.read(name)), name
+    assert np.array_equal(a.solvers["liquid"].foam.read(), b.solvers["liquid"].foam.read())
 
 
 def test_a_stone_sinks_out_of_the_full_water(vulkan):
@@ -173,6 +174,7 @@ def test_a_stone_sinks_out_of_the_full_water(vulkan):
         s.step()
         z.append(_pose(s)[2])
     assert not liq.c.ocean.active
+    assert liq.c.block_bounds() is None and not liq.c.box_impulses().any()  # (nothing left of the water it met)
     # terminal: (2000 - 1000) g V = 1/2 1000 Cd A v^2
     v = math.sqrt(2 * 9.81 * 0.5 / 1.05)
     assert (z[-7] - z[-1]) * 4 == pytest.approx(v, rel=0.05)
@@ -209,3 +211,29 @@ def test_the_sea_meets_the_patch(vulkan):
     inner = gap(pts[(at > 3.4) & (at < 4.0)])
     assert abs(np.median(inner) - np.median(gap(cross))) / (0.7 * dx) < math.tan(math.radians(3))
     assert S.CROSS == 3.0
+
+
+def test_hair_and_sand_meet_only_real_water(vulkan):
+    """Hair does not get wet from the patches' spare particles, and sand lies on a shallow sea's bed."""
+    from types import SimpleNamespace
+
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.flip.ocean import Ocean
+    from orrunfx.hair.solver_slang import SlangFibreSolver
+    from orrunfx.scene.scene import MpmBody, MpmDomain
+
+    c, _ = _core(Ocean(wind=1.0, fetch=50.0, shortest=2.0, seed=1), 0.25)
+    c.grow(1000)
+    flag = np.full(1000, 2, np.uint32)
+    flag[:10] = 0
+    c.write("flag", flag)
+    hair = SimpleNamespace(liquid=SimpleNamespace(core=c), sim=SimpleNamespace(liquid=None, dev=c.dev, rp=c.rp))
+    SlangFibreSolver._take_liquid(hair)
+    x = hair.sim.liquid.x.to_numpy().view(np.float32).reshape(-1, 3)
+    assert not x[:10].any() and x[10:, 0].min() > 1e5
+
+    sea = LiquidBody("sea", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.25, ground=False, ocean_wind=1.0, ocean_fetch=0.05,
+                     ocean_depth=3.0)
+    s = Simulation(Scene(liquid_bodies=[sea], mpm_domains=[MpmDomain("dom", lo=(-1, -1, -4), hi=(1, 1, 1), cell=0.1)],
+                         mpm_bodies=[MpmBody("sand", lo=(-0.2, -0.2, -2.9), hi=(0.2, 0.2, -2.6))]))
+    assert s.solvers["mpm"].core.ground == pytest.approx(-3.0)

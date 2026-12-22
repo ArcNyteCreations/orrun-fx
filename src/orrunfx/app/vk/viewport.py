@@ -553,9 +553,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def shows_sea(self) -> bool:
         """An open sea is drawn: the floor at z = 0 would cut through its waves, so it is left out."""
-        from ...solvers.liquid import body_of
+        from ...solvers.liquid import SEA, body_of
 
-        return any(body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
+        return any(n.endswith(SEA) and body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
 
     def _draw_seas(self):
         """The open sea round an ocean's simulated piece, in the water's look."""

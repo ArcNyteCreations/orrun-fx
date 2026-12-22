@@ -34,6 +34,7 @@ SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities bac
 MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
 SPRAY = "::spray"  # surface_stores' key of a body's spray droplets: its name and this
 FOAM = "::foam"  # and of its foam and bubbles
+RIVER = "::river"  # and of a river's height map, where it is not simulated in full
 SEA = "::sea"  # and of the open sea drawn round an ocean tank
 CAPS = "::caps"  # the foam on it (flip/whitecaps.py)
 FOAM_COLOUR = (0.86, 0.9, 0.92)
@@ -50,7 +51,7 @@ ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam",
 
 def body_of(name: str) -> str:
     """The water a surface store belongs to (its own name, or its spray's, foam's, sea's or whitecaps')."""
-    return name.removesuffix(SPRAY).removesuffix(FOAM).removesuffix(SEA).removesuffix(CAPS)
+    return name.removesuffix(SPRAY).removesuffix(FOAM).removesuffix(SEA).removesuffix(CAPS).removesuffix(RIVER)
 
 
 class _Points:
@@ -117,12 +118,14 @@ def _half_sizes(q, h) -> np.ndarray:
     return sum(np.abs(_turn(q, np.eye(3)[a] * h[:, a : a + 1])) for a in range(3))
 
 
-def _box_sdf(half):
-    h = np.asarray(half, np.float64)
+def _box_sdf(half, planes=()):
+    """Distance to a box, or to the convex solid of ``planes`` (n . x <= d) in it."""
+    h, w = np.asarray(half, np.float64), np.asarray(planes, np.float64).reshape(-1, 4)
 
     def sdf(p):
         q = np.abs(p) - h
-        return np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(1), 0.0)
+        d = np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(1), 0.0)
+        return np.maximum(d, (p @ w[:, :3].T - w[:, 3]).max(1)) if len(w) else d
 
     return sdf
 
@@ -425,19 +428,23 @@ class LiquidSolver:
         return [n for n in out if n is not None]
 
     # -- a river's ground -------------------------------------------------------------------------------------------
-    def _still(self) -> tuple[list, np.ndarray]:
-        """The field parts and the boxes that stand still: what a river runs over."""
+    def _still(self) -> tuple[list, np.ndarray, list]:
+        """The field parts, and the boxes that stand still with each one's planes: what a river runs over."""
         t, f = self._t, self._t.fields
         parts = [k for k in range(f.count) if not np.abs(f.velocity.numpy()[k]).max() > 0] if (
             f is not None and f.count and f.bricks is not None) else []
-        boxes = [b[(b[:, 19] == 0) & ~(np.abs(b[:, 10:16]).max(1) > 0)] for b, _ in t.boxes.values() if len(b)]
-        return parts, np.concatenate([self.static_boxes, *boxes])
+        boxes, planes = [self.static_boxes], [np.zeros((0, 4))] * len(self.static_boxes)
+        for b, w in t.boxes.values():
+            for r in b[(b[:, 19] == 0) & ~(np.abs(b[:, 10:16]).max(1) > 0)] if len(b) else ():
+                boxes.append(r[None])
+                planes.append(np.asarray(w, np.float64).reshape(-1, 4)[int(r[17]) : int(r[17] + r[18])])
+        return parts, np.concatenate(boxes), planes
 
     def _ground(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """The ground's height at places (nan: none)."""
         from ..flip.river import ground_height
 
-        parts, boxes = self._still()
+        parts, boxes, planes = self._still()
         f = self._t.fields
         solids, lows, highs = [], [], []
         if parts:
@@ -446,9 +453,9 @@ class LiquidSolver:
                 r = _half_sizes(q[k : k + 1, 3:7], 0.5 * (hi - lo)[k : k + 1])[0]
                 c = q[k, :3] + _turn(q[k : k + 1, 3:7], 0.5 * (hi + lo)[k : k + 1])[0]
                 solids.append((q[k, :3], q[k, 3:7], c - r, c + r, stores[k].sample_sdf))
-        for b in boxes:
+        for b, w in zip(boxes, planes, strict=True):
             r = _half_sizes(b[None, 3:7], b[None, 7:10])[0]
-            solids.append((b[:3], b[3:7], b[:3] - r, b[:3] + r, _box_sdf(b[7:10])))
+            solids.append((b[:3], b[3:7], b[:3] - r, b[:3] + r, _box_sdf(b[7:10], w)))
         out = np.zeros(len(x)) if self.solid_ground else np.full(len(x), np.nan)
         if not solids:
             return out
@@ -476,17 +483,15 @@ class LiquidSolver:
     def _run_river(self, h: float) -> None:
         """The river ``h`` seconds on, over the ground as it is now."""
         flood = self.river.flood
-        parts, boxes = self._still()
+        parts, boxes, planes = self._still()
         f = self._t.fields
-        key = boxes[:, :10].tobytes() + (np.array([f.version]).tobytes() + f.transform.numpy()[parts].tobytes() if parts else b"")
+        key = boxes[:, :10].tobytes() + b"".join(w.tobytes() for w in planes) + (np.array([f.version]).tobytes() + f.transform.numpy()[parts].tobytes() if parts else b"")
         if not flood.nx:
-            flood.inlets, flood.rain = self._inlets()
+            flood.inlets, flood.showers = self._inlets()
             flood.open()
             for b in self.bodies:
                 mid = 0.5 * (np.asarray(b.lo, np.float64) + np.asarray(b.hi, np.float64))
-                if b.flow == "rain":
-                    flood.cover(b.lo[:2], b.hi[:2])
-                elif b.flow == "lake":
+                if b.flow == "lake":
                     flood.set_level(mid[0], mid[1], float(b.hi[2]), 0.5 * (np.asarray(b.hi) - np.asarray(b.lo))[:2])
         elif key != self.ground_key:
             flood.reground()
@@ -494,17 +499,17 @@ class LiquidSolver:
         flood.run(h)
         self.river.read()
 
-    def _inlets(self) -> tuple[list, float]:
-        from ..flip.flood import Inlet
+    def _inlets(self) -> tuple[list, list]:
+        from ..flip.flood import Inlet, Shower
 
-        out, rain = [], 0.0
+        out, rain = [], []
         for b in self.bodies:
             lo, hi = np.asarray(b.lo, np.float64), np.asarray(b.hi, np.float64)
             c, r = 0.5 * (lo + hi), 0.5 * float((hi - lo)[:2].max())
             if b.flow in ("spring", "drain"):
                 out.append(Inlet(float(c[0]), float(c[1]), r, float(b.flow_rate) * (1.0 if b.flow == "spring" else -1.0)))
             elif b.flow == "rain":
-                rain += float(b.flow_rate) / 3.6e6
+                rain.append(Shower(tuple(lo[:2]), tuple(hi[:2]), float(b.flow_rate) / 3.6e6))
         return out, rain
 
     def _adrift(self, b: np.ndarray, planes: np.ndarray):
@@ -635,7 +640,8 @@ class LiquidSolver:
 
     def set_relevance(self, levels, policy: str = "freeze") -> bool:
         """Dormant off screen: frozen (state kept, continues where it stopped)."""
-        self.frozen = levels is not None and len(levels) > 0 and int(levels[0]) == 0
+        # (never the sea or a river: its full water is only a part of what is in view)
+        self.frozen = not self.open and levels is not None and len(levels) > 0 and int(levels[0]) == 0
         return False
 
     def graph_safe(self) -> bool:
@@ -769,7 +775,7 @@ class LiquidSolver:
             lo = np.asarray(r.corner) + 0.5 * r.cell
             s = tank.sheet(0.0, lo, lo + (np.asarray(r.shape) - 1) * r.cell, RIVER_LINES, top, 1.0 * r.cell, r.drawn())
             used, tris = np.unique(s.triangles, return_inverse=True)
-            return {name + SEA: (s.points[used], tris.reshape(-1, 3).astype(np.int32))}
+            return {name + RIVER: (s.points[used], tris.reshape(-1, 3).astype(np.int32))}
         if self.open:
             s = tank.sheet(float(b.ocean_extent), b.lo, b.hi, top=top)
         else:
@@ -855,6 +861,7 @@ class LiquidSolver:
                 "viscosity_iterations": int(c.last_vis_iters),
                 "unconverged": int(c.unconverged), "spray": int(c.spray), "foam": dict(self.foam.kinds) if self.foam is not None else {}, "gone": int(c.dead),
                 "liquid_cells": int(getattr(c, "liquid_cells", 0)), "asleep": bool(self.asleep),
+                "river_full": bool(self.river is not None and self.river.flood.full),  # (its map has no room to spread further)
                 "slept_calls": int(self.slept_calls), "steps": int(self.steps), "frozen": bool(self.frozen)}
 
     def state_arrays(self) -> list:

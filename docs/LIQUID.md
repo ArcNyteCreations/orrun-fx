@@ -103,7 +103,7 @@ left. With nothing in it the sea costs no particles.
 ## Rivers and floods
 
 **Water is a** on the Water node (or Add > River): a **spring** gives **Flow** cubic metres a second over its box, a
-**drain** takes it, **rain** falls everywhere (mm/h), and a **lake** fills the hollow it stands in up to its box's top
+**drain** takes it, **rain** falls over it (mm/h), and a **lake** fills the hollow it stands in up to its box's top
 (only its box, where the ground holds no lake). Together they are one river, which runs over the ground, field parts and
 boxes that stand still.
 
