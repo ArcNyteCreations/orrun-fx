@@ -856,7 +856,8 @@ impl Band {
 
 const MAX_ORDER: usize = 6;
 const STARTS: usize = 4;
-const STEPS: usize = 30;
+const NEAR: usize = 48;
+const STEPS: usize = 40;
 
 #[derive(Clone)]
 pub struct Nurbs {
@@ -902,6 +903,26 @@ fn basis(u: &[f64], order: usize, t: f64, span: usize) -> [[f64; MAX_ORDER]; 3] 
         }
     }
     cur
+}
+
+/// The second derivatives [a, b, c] with every downward curvature turned up (nurbs.py `_uphill`), so a step from
+/// them always goes down and leaves a saddle or a ridge fast.
+fn uphill([a, b, c]: V3, uu: f64, vv: f64) -> V3 {
+    let ridge = 1e-9 * (uu + vv) + 1e-300;
+    let (su, sv) = ((uu + ridge).sqrt(), (vv + ridge).sqrt());
+    let (x, y, z) = (a / (su * su), b / (su * sv), c / (sv * sv));
+    let (m, h) = (0.5 * (x + z), (0.5 * (x - z)).hypot(y));
+    let (mut p, mut q) = (1.0, 0.0);
+    if m - h <= 1e-9 {
+        let (hi, lo) = ((m + h).abs().max(1e-9), (m - h).abs().max(1e-9));
+        p = if h > 0.0 { (hi - lo) / (2.0 * h) } else { 0.0 };
+        q = if h > 0.0 { hi - p * (m + h) } else { hi };
+    }
+    [
+        (p * x + q) * su * su,
+        p * y * su * sv,
+        (p * z + q) * sv * sv,
+    ]
 }
 
 impl Nurbs {
@@ -1004,11 +1025,8 @@ impl Nurbs {
                 (cur, d2, lam) = (tried, e, 1.0);
                 let g = [dot(r, su), dot(r, sv)];
                 let (uu, uv, vv) = (dot(su, su), dot(su, sv), dot(sv, sv));
-                let (mut a, mut b, mut c) = (uu + dot(r, suu), uv + dot(r, suv), vv + dot(r, svv));
-                if !(a > 0.0 && a * c - b * b > 1e-9 * (uu * vv + 1e-300)) {
-                    let ridge = 1e-9 * (uu + vv) + 1e-300;
-                    (a, b, c) = (uu + ridge, uv, vv + ridge);
-                }
+                let hess = [uu + dot(r, suu), uv + dot(r, suv), vv + dot(r, svv)];
+                let [a, b, c] = uphill(hess, uu, vv);
                 let stop = [0, 1].map(|k| {
                     !self.wrap[k]
                         && ((tried[k] <= self.lo[k] && g[k] > 0.0)
@@ -1035,13 +1053,32 @@ impl Nurbs {
     }
 
     pub fn distance(&self, p: V3) -> f64 {
-        let mut near = Vec::with_capacity(STARTS + 1);
-        self.tree.nearest(p, STARTS.min(self.uv.len()), &mut near);
+        let mut near = Vec::with_capacity(NEAR + 1);
+        self.tree.nearest(p, NEAR.min(self.uv.len()), &mut near);
         let (mut d2, mut at) = (f64::INFINITY, [0.0; 2]);
+        let mut used: Vec<[f64; 2]> = Vec::with_capacity(STARTS);
         for (_, i) in &near {
-            let (d, t) = self.newton(p, self.uv[*i as usize]);
+            let t = self.uv[*i as usize];
+            // the nearest sample, then the nearest that lie apart from those already started from
+            let apart = used.iter().all(|s| {
+                (0..2).any(|a| {
+                    let mut g = (t[a] - s[a]).abs();
+                    if self.wrap[a] {
+                        g = g.min(self.hi[a] - self.lo[a] - g);
+                    }
+                    g > 2.5 * self.step[a]
+                })
+            });
+            if !apart {
+                continue;
+            }
+            used.push(t);
+            let (d, t) = self.newton(p, t);
             if d < d2 {
                 (d2, at) = (d, t);
+            }
+            if used.len() == STARTS {
+                break;
             }
         }
         let mut d = d2.sqrt();

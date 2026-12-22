@@ -29,7 +29,8 @@ The older **Field Curve** node (tubes along geometry lines) is unchanged.
 
 A `shape` (sheet, tube, sphere, torus, or custom: its own `net` of points and weights) with a `thickness`; a surface that
 closes on itself can be solid (thickness 0). The distance is to the surface itself, by Newton steps to its closest
-point, not to a mesh of it: sphere, tube and torus are exact. Points that lie on one another (a sphere's poles, a seam)
+point, not to a mesh of it: sphere, tube and torus are exact. On very uneven nets (weights ten times apart) about one
+point in 40,000 can find the second nearest place instead. Points that lie on one another (a sphere's poles, a seam)
 are edited together, so a closed surface stays closed, though it can get a crease there. Not built: trimmed surfaces,
 and STEP, IGES or 3DM files.
 
@@ -49,7 +50,7 @@ other field shown, two clicks start a new curve on that field's surface (or on t
 | V | cycle the handle type (Shift+V backward) |
 | R | reverse the direction |
 | T | next type: Bezier, poly, NURBS (Shift+T backward) |
-| W / Shift+W | NURBS: the picked points pull harder / softer |
+| W / Shift+W | NURBS: the picked points pull harder / softer (each by its own weight, so a circle stays one) |
 | A | pick all or none |
 | Tab | back to Object mode |
 
@@ -68,4 +69,4 @@ handle, reverse, snap, draw (a freehand stroke fitted within a tolerance), set (
 ## Speed
 
 Per million points on the 4-CPU box, compiled core (numpy): a round sweep 0.34 s (3.5 s), a rectangular one 0.72 s
-(10 s), a NURBS sphere 2.6 s (about 290 s).
+(10 s), a NURBS sphere 4.5 s (about 440 s).

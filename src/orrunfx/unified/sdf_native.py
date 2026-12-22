@@ -331,6 +331,11 @@ def warped(model):
     batches with it, so picking, sculpting and the health check are as quick as the bake."""
     if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()) or not native.has("SdfProgram"):
         return None
+    from splatchar.model.recipe import EXTERNALS
+
+    for n in _recipe(model).nodes.values():
+        if n["kind"] == "external" and any(getattr(EXTERNALS.get(n["ref"]), "open", None) or ()):
+            return None  # an open mesh is a shell as thick as the cell being baked: a kept program would fix that
     meshes: list = []
     program = compile_model(model, meshes)
     if program is None:

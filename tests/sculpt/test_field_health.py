@@ -168,6 +168,67 @@ def test_new_strokes_are_healthy_and_old_layers_stay_as_saved():
     assert e.sculpt_health(layer, 1000)["old_strokes"] == 5
 
 
+def test_a_partial_erase_leaves_true_distances():
+    clay, erase = _stroke("clay"), {"brush": "erase", "radius": 0.04, "dabs": T._arc(), "remeasure": True}
+    for s in (0.15, 0.3, 0.6):
+        f = T._run(T._ball, [clay, clay, {**erase, "strength": s}]).field(None, T._ball)
+        p = _changed(f, T._ball)
+        off = (np.abs(f(p)) - cKDTree(_surface(f, p.min(0) - 4 * C, p.max(0) + 4 * C, 500_000)).query(p)[0]) / C
+        assert np.abs(np.percentile(off, [1, 99])).max() <= 0.6, s
+
+
+def _block(p):
+    q = np.abs(np.asarray(p, np.float64).reshape(-1, 3)) - [0.06, 0.06, 0.1]
+    return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+
+
+@pytest.mark.parametrize("brush", ["draw", "clay", "smooth", "multiplane_scrape", "crease"])
+def test_along_a_sharp_edge(brush):
+    """True distances there too. The edge itself moves by part of a cell: a grid holds no edge sharper than one."""
+    s = _stroke(brush, dabs=[[0.06, y, 0.1, 1.0] for y in np.linspace(-0.03, 0.03, 13)])
+    was, now = (T._run(_block, [{**s, "remeasure": r}]).field(None, _block) for r in (False, True))
+    lo, hi = [0.02, -0.05, 0.05], [0.12, 0.05, 0.16]
+    a, b = _surface(was, lo, hi, 400_000), cKDTree(_surface(now, lo, hi, 400_000))
+    a = a[(np.abs(a[:, 1]) < 0.045) & (a[:, 0] > 0.03) & (a[:, 2] > 0.06)]
+    assert np.percentile(b.query(a)[0], 99) < 0.7 * C
+    p = np.random.default_rng(1).uniform([0.03, -0.03, 0.07], [0.1, 0.03, 0.15], (60_000, 3))
+    p = p[(np.abs(now(p)) < 3 * C) & (np.abs(now(p) - _block(p)) > 0.02 * C)][:2000]
+    off = (np.abs(now(p)) - b.query(p)[0]) / C
+    assert np.abs(np.percentile(off, [1, 99])).max() <= 0.6
+
+
+def test_a_trim_stays_healthy():
+    e = _engine()
+    top = [[10.0, 0, 0, 0], [0, 10.0, 0, 0], [0, 0, -1.0, 0], [0, 0, 0, 1.0]]
+    n = e.sculpt_trim("ball", "box", [[-0.1, -1], [1, 1]], top, "cut")["boolean"]
+    h = e.sculpt_health(n, 4000)
+    assert h["healthy"] and h["steepest"] <= 1.05, h
+
+
+def test_an_old_snake_hook_keeps_its_shape_when_measured_again():
+    e = _engine()
+    dabs = [[0.0, 0.0, 0.1 + 0.004 * i, 1.0] for i in range(8)]
+    layer = e.sculpt_stroke("ball", {"brush": "clay", "radius": 0.02, "strength": 0.1, "dabs": T._arc(3)})["layer"]
+    e.set_node_param(layer, "strokes", json.dumps([{"brush": "snake_hook", "radius": 0.03, "strength": 1.0,
+                                                    "dabs": dabs}]))  # fmt: skip
+
+    def top():
+        z = np.linspace(0.05, 0.16, 5001)
+        return z[e.field(layer).distance(np.c_[np.zeros((5001, 2)), z]) < 0].max()
+
+    was = top()
+    e.sculpt_remeasure(layer)
+    assert abs(top() - was) < 0.5 * e.sculpt_health(layer, 1000)["cell"]
+
+
+def test_a_deleted_project_target_is_said():
+    e = _engine()
+    d = {"brush": "project", "radius": 0.04, "strength": 1.0, "dabs": [[0.0, 0.0, 0.1, 1.0]] * 4}
+    layer = e.sculpt_stroke("ball", d, project_onto=["slab"])["layer"]
+    e.delete_node("slab")
+    assert "Project strokes" in e.node_status()["nodes"][layer]["error"]
+
+
 def test_project_reaches_the_other_field_and_follows_it():
     e = _engine()
     d = {"brush": "project", "radius": 0.04, "strength": 1.0, "dabs": [[0.0, 0.0, 0.1, 1.0]] * 12}

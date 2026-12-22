@@ -128,7 +128,7 @@ def _curve_answers(p):
 def test_the_core_gives_the_recipes_distances(kind, name, spec):
     r = _model(kind, spec)
     fast = _compiled(r)
-    p = _points(20_000)
+    p = _points(100_000 if kind != "nurbs" else 20_000)
     err = np.abs(fast(p) - r.distance(p))
     if (kind, name) == ("deform", "curve"):
         err = np.min([err] + [np.abs(fast(p) - a) for a in _curve_answers(p)], axis=0)

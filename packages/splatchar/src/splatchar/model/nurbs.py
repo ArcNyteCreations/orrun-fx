@@ -17,8 +17,9 @@ import numpy as np
 
 MAX_ORDER = 6
 MAX_SIDE = 256  # control points along u or v
-STARTS = 4  # samples Newton starts from
-STEPS = 30
+STARTS = 4  # samples Newton starts from: the nearest, then the nearest that lie apart from those
+NEAR = 48  # how many near samples they are picked from
+STEPS = 40
 
 
 def knots(n: int, order: int, kind: str = "endpoint") -> np.ndarray:
@@ -128,6 +129,23 @@ def check(n: dict) -> None:
         raise RecipeError("a NURBS sheet needs a thickness")
 
 
+def _uphill(a, b, c, uu, vv):
+    """The second derivatives [[a, b], [b, c]] with every downward curvature turned up, so a step from them always
+    goes down and leaves a saddle or a ridge fast (Dauphin et al. 2014). Curvatures are judged per metre along u
+    and v (``uu``, ``vv``: the squared lengths of Su and Sv)."""
+    ridge = 1e-9 * (uu + vv) + 1e-300
+    su, sv = np.sqrt(uu + ridge), np.sqrt(vv + ridge)
+    x, y, z = a / (su * su), b / (su * sv), c / (sv * sv)
+    m, h = 0.5 * (x + z), np.hypot(0.5 * (x - z), y)
+    hi, lo = np.maximum(np.abs(m + h), 1e-9), np.maximum(np.abs(m - h), 1e-9)
+    # |A| = p A + q for a 2 x 2 matrix with eigenvalues m + h and m - h
+    p = np.where(h > 0, (hi - lo) / np.where(h > 0, 2 * h, 1.0), 0.0)
+    q = np.where(h > 0, hi - p * (m + h), hi)
+    ok = m - h > 1e-9
+    p, q = np.where(ok, 1.0, p), np.where(ok, 0.0, q)
+    return (p * x + q) * su * su, p * y * su * sv, (p * z + q) * sv * sv
+
+
 class Surface:
     """One nurbs node, ready to measure to: its samples (Newton's starts) and which way is out."""
 
@@ -179,7 +197,7 @@ class Surface:
     def _samples(self, a: int) -> np.ndarray:
         """Parameters of the samples: a few in every knot span, with both ends."""
         k = np.unique(np.clip(self.U[a], self.lo[a], self.hi[a]))
-        per = 2 * self.k[a]
+        per = 3 * self.k[a]
         return np.concatenate([np.linspace(k[i], k[i + 1], per, endpoint=False) for i in range(len(k) - 1)] + [k[-1:]])
 
     def derivs(self, uv: np.ndarray, order: int = 2) -> list[np.ndarray]:
@@ -220,14 +238,22 @@ class Surface:
     def closest(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The closest surface point's distance and (u, v) for each point."""
         N = len(p)
-        k = min(STARTS, len(self.uv))
-        start = self.tree.query(p, k=k, workers=-1)[1].reshape(N, -1)
+        near = self.tree.query(p, k=min(NEAR, len(self.uv)), workers=-1)[1].reshape(N, -1)
+        free = np.ones(near.shape, bool)
         best, buv = np.full(N, np.inf), np.zeros((N, 2))
-        for c in range(k):
-            uv = self.uv[start[:, c]].copy()
-            d2, uv = self._newton(p, uv)
-            m = d2 < best
-            best[m], buv[m] = d2[m], uv[m]
+        for _ in range(STARTS):
+            on = np.flatnonzero(free.any(1))
+            if not len(on):
+                break
+            uv = self.uv[near[on, free[on].argmax(1)]]
+            apart = np.abs(self.uv[near[on]] - uv[:, None])
+            for a in (0, 1):
+                if self.wrap[a]:
+                    apart[..., a] = np.minimum(apart[..., a], self.hi[a] - self.lo[a] - apart[..., a])
+            free[on] &= (apart > 2.5 * self.step).any(2)  # the next start lies apart from this one
+            d2, uv = self._newton(p[on], uv.copy())
+            m = d2 < best[on]
+            best[on[m]], buv[on[m]] = d2[m], uv[m]
         return np.sqrt(best), buv
 
     def _newton(self, p: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -251,9 +277,7 @@ class Surface:
             f, g = dot(r, Su), dot(r, Sv)
             uu, uv_, vv = dot(Su, Su), dot(Su, Sv), dot(Sv, Sv)
             a, b, c = uu + dot(r, Suu), uv_ + dot(r, Suv), vv + dot(r, Svv)
-            bad = ~((a > 0) & (a * c - b * b > 1e-9 * (uu * vv + 1e-300)))
-            ridge = 1e-9 * (uu + vv) + 1e-300
-            a, b, c = np.where(bad, uu + ridge, a), np.where(bad, uv_, b), np.where(bad, vv + ridge, c)
+            a, b, c = _uphill(a, b, c, uu, vv)
             # an edge the step would leave through holds that parameter; the other one still moves
             stop = [np.zeros(N, bool) if self.wrap[k] else
                     ((try_uv[:, k] <= self.lo[k]) & (h > 0)) | ((try_uv[:, k] >= self.hi[k]) & (h < 0))

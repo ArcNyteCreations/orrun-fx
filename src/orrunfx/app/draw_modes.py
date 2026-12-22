@@ -314,7 +314,7 @@ class CurveMode(DrawMode):
         if self.ntype(n) in ("field_spline", "field_nurbs_surface"):
             self.curve = n
         else:
-            self.curve = None
+            self.curve, self.data = None, _no_curve()
             self.target = n if n and self.engine.field(n) is not None else None
         self.picked, self.pending = [], None
         super().enter()
@@ -472,10 +472,10 @@ class CurveMode(DrawMode):
         elif k == Qt.Key.Key_A:
             self.picked = [] if len(self.picked) == n else list(range(n))
         elif k == Qt.Key.Key_W and self.picked and self.data["type"] in ("nurbs", "surface"):
-            w = float(self.data["points"][self.picked[-1]].get("weight", 1.0))
-            w = float(np.clip(w / WEIGHT_STEP if shift else w * WEIGHT_STEP, 1e-3, 1e3))
             (self.send_net if self.is_surface else self.send)(
-                "weight" if self.is_surface else "set", indices=sorted(self.picked), weight=round(w, 6)
+                "weight" if self.is_surface else "set",
+                indices=sorted(self.picked),
+                factor=1 / WEIGHT_STEP if shift else WEIGHT_STEP,
             )
         elif self.is_surface:
             if k == Qt.Key.Key_S and self.picked:
@@ -522,7 +522,7 @@ class CurveMode(DrawMode):
             self.curve = result.get("node")
             self.picked = [1]
         if name in ("undo", "redo") and self.curve not in self.engine.scene.graph.get("nodes", {}):
-            self.curve = None
+            self.curve, self.data = None, _no_curve()
         super().on_done(name, result)
 
     # -- drawing -------------------------------------------------------------------------------------------------

@@ -269,14 +269,15 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
             if len(pts) > 1:
                 _dab(s, lg, key, st, base_fn, gate, pts[0], float(st.dabs[-1, 3]), pts[-1] - pts[0])
         else:
-            pull = st.brush == "snake_hook" and st.remeasure  # the hand's own moves (an older stroke's: sculpt.rs)
+            # the hand's own moves (an older stroke's: sculpt.rs)
+            pull = st.brush == "snake_hook" and st.remeasure and not st.old_pull
             for j, (p, pr) in enumerate(zip(pts, st.dabs[:, 3], strict=True)):
                 _dab(s, lg, key, st, base_fn, gate, p, float(pr), p - pts[j - 1] if pull and j else None, target)
                 if on_dab is not None:
                     w, lg.base, dirty = s.commit()
                     lg.works[key] = w
                     on_dab(w, dirty)
-        if st.remeasure and st.brush not in ("mask", "erase"):  # erase brings back the field under it as it is
+        if st.remeasure and st.brush != "mask":
             _remeasure(s, base_fn)
         w, lg.base, dirty = s.commit()
         if on_dab is not None and st.remeasure:

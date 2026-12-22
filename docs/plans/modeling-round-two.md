@@ -75,13 +75,21 @@ Changes to the gates, each made because the first wording measured the wrong thi
 - **Gate 1.** |grad| alone punishes places where a brush makes real creases. The test now compares against the true
   distance to the surface the stroke made: after five strokes the field is within 0.6 cell of it from the 1st to the
   99th percentile, and the slope over one cell is at most 1.3 at the 99th. Every brush in the test passes; the same strokes
-  without the re-measure fail (tested too). Erase, Thickness and Project are not in that test: Erase and Thickness were
-  not measured, and Project has its own, with the slope checked.
+  without the re-measure fail (tested too). Erase and Project have tests of their own; Thickness has
+  none. The surface keeps to 0.1 cell on smooth shapes (8 brushes tested), but a sharp edge moves by up to 0.6 cell (99th
+  percentile), as a grid holds none sharper. Trim, Extract and Slice keep |grad| <= 1.05 at the 99th percentile within a
+  cell of the surface, not at every sample: farther out, Extract and Slice read differently in big and small batches, as
+  they do on main.
 - **Gate 2.** Stroke plus re-measure takes under twice the stroke alone. On whole bodies the
   sculpt test script takes 117 s against main's 125 s run side by side, since page memory and a re-measure that
   resumes paid for it.
-- **Gate 6.** 3x or more on a million points on a quiet machine: twist 4.3x, noise 27x, curve deform 37x, lattice
-  117x, round sweep 10x, rectangular sweep 14x, weld bead 4.6x, NURBS sphere 113x.
+- **Gate 6.** A million points on a quiet machine: lattice 135x, curve deform 32x, noise 19x, image 12x, sweeps 9 to
+  17x, weld bead 7x, NURBS 86 to 153x, twist, taper and wave 3.5x. **Missed** by bend (2.0 to 2.6x) and stretch (2.5 to
+  2.8x), which take about 0.1 s in numpy. Curve deform equals numpy except where two of its segments are equally near;
+  the test takes either answer there. NURBS is compared on 20,000 points.
+- **Gate 5.** The first build missed it at a torus's core circle and on a sphere's axis (0.5 mm); Newton's step now turns
+  downward curvature up and starts from samples that lie apart. Wavy sheets match a dense search; on nets with weights
+  ten times apart about 1 point in 40,000 still finds the second nearest place.
 - **Gate 8.** Memory was left out of the comparison (docs/SDF_MODELER_COMPARISON.md says so). The fillet came out far
   behind Blender (61 s against 2 s), so the filters' brick builds were moved into the core: now about 6 s.
 

@@ -499,7 +499,13 @@ class SculptMode(QObject):
         return list(dict.fromkeys([*wired, *(n for n in self.onto if n in g["nodes"])]))
 
     def set_onto(self, node: str) -> None:
-        """Turn a Project target on or off."""
+        """Turn a Project target on or off. One this layer's strokes already went to stays: they still follow it."""
+        links = self.engine.scene.graph.get("links", [])
+        if any(lk["from"] == node and lk["to"] == self.layer and lk["in"] == "project onto" for lk in links):
+            self.win.notice(f"This layer's strokes already follow {node}: start a New Layer (N) to project onto "
+                            "something else only", 5000)  # fmt: skip
+            self.refresh()
+            return
         self.onto = [n for n in self.onto if n != node] if node in self.onto else [*self.onto, node]
         self.refresh()
 

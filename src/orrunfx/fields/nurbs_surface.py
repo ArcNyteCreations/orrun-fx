@@ -35,7 +35,8 @@ def together(P: np.ndarray, sel: list[int]) -> np.ndarray:
     return np.flatnonzero((d <= tol).any(1))
 
 
-def edit(s: dict, op: str, sel: list[int], co=None, by=None, weight=None, along: str = "u") -> dict:
+def edit(s: dict, op: str, sel: list[int], co=None, by=None, weight=None, along: str = "u",
+         factor=None) -> dict:
     out = {k: s[k] for k in NET}
     P = np.array(s["points"], np.float64)
     if op not in OPS:
@@ -50,9 +51,13 @@ def edit(s: dict, op: str, sel: list[int], co=None, by=None, weight=None, along:
             raise ValueError("co and by are [x, y, z]")
         P[together(P, sel), :3] += step
     elif op == "weight":
-        if weight is None or not 1e-6 <= float(weight) <= 1e6:
+        if weight is None and factor is None:
+            raise ValueError("weight needs a weight or a factor")
+        at = together(P, sel)
+        new = P[at, 3] * float(factor) if weight is None else np.full(len(at), float(weight))
+        if not np.all((new >= 1e-6) & (new <= 1e6)):
             raise ValueError("weight must be 0.000001 to 1000000")
-        P[together(P, sel), 3] = float(weight)
+        P[at, 3] = new
     else:
         P = _insert(out, P, sel[0], along)
     out["points"] = P.tolist()

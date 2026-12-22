@@ -166,6 +166,9 @@ def _sculpt_layer(ctx, inputs, p):
     body = body_of(f)
     opacity = float(p["opacity"])
     onto = [t for t in inputs.get("project onto") or [] if t is not None]
+    if not onto and any(getattr(s, "brush", "") == "project" for s in spec.strokes):
+        raise GraphError(f"node {who!r}: what its Project strokes went to is gone: undo that, or wire a field into "
+                         "'project onto'")  # fmt: skip
     if body is None:
         if not spec.strokes:
             return {"field": f}

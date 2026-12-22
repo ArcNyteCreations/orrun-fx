@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from scipy.interpolate import BSpline
 from scipy.optimize import minimize
+from scipy.spatial import cKDTree
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields import curves as CV
@@ -44,11 +45,32 @@ def test_subdividing_keeps_the_curve():
     pts = [
         {**CV.point(c, 1 + 0.1 * i, 10.0 * i), "weight": 1.0 + i % 3} for i, c in enumerate(rng.uniform(-1, 1, (7, 3)))
     ]
-    new, U = CV.subdivide_nurbs(pts, range(7), 4)
-    assert len(new) == 13
+    new, U, order = CV.subdivide_nurbs(pts, range(7), 4)
+    assert len(new) == 13 and order == 4
     a, b = CV.nurbs_of(pts, False, 4), CV.nurbs_of(new, False, 4, U)
     t = np.linspace(0, 1, 500)
     assert np.abs(NB.curve(a[0], a[1], a[2], 4, t) - NB.curve(b[0], b[1], b[2], 4, t)).max() < 1e-10
+
+
+def test_a_curve_still_works_after_subdividing_it_in_any_type():
+    e = Engine()
+    c = e.curve_new("c", [[0, 0, 0], [0.1, 0, 0], [0.1, 0.1, 0]])["node"]
+    e.curve_edit(c, "type", kind="nurbs")
+    a = CV.nurbs_of(e.curve_points(c)["points"], False, 4)
+    e.curve_edit(c, "subdivide", [0, 1])  # three points: the curve is of order 3 whatever the node says
+    d = e.curve_points(c)
+    b = CV.nurbs_of(d["points"], False, d["order"], d["knots"])
+    t = np.linspace(0, 1, 200)
+    assert a[3] == b[3] == 3
+    assert np.abs(NB.curve(a[0], a[1], a[2], 3, t) - NB.curve(b[0], b[1], b[2], 3, t)).max() < 1e-10
+    for kind in ("bezier", "nurbs"):
+        e.curve_edit(c, "type", kind=kind)
+        e.curve_edit(c, "subdivide", [0, 1])
+        assert e.curve_points(c)["points"] and e.field(c) is not None
+    e.curve_edit(c, "type", kind="bezier")
+    e.curve_edit(c, "subdivide")
+    e.curve_edit(c, "type", kind="nurbs")
+    assert e.field(c) is not None
 
 
 def test_a_closed_curve_is_smooth_where_it_closes():
@@ -70,6 +92,50 @@ def test_spheres_tori_and_tubes_are_exact_distances():
         e.set_node_param(n, "thickness", 0.01 if shape == "tube" else 0.0)
         e.set_node_param(n, "depth", 0.2)
         assert np.abs(e.field(n).distance(P) - ref).max() < 1e-6, shape
+
+
+def test_points_as_far_from_one_side_as_from_another():
+    """A torus's core circle and a ball's axis, where Newton's steps have almost nothing to go by."""
+    e = Engine()
+    r = np.random.default_rng(0)
+    a = r.uniform(0, 2 * np.pi, 5000)
+    core = np.c_[0.1 * np.cos(a), 0.1 * np.sin(a), 0 * a]
+    axis = np.c_[np.zeros((2000, 2)), r.uniform(-0.09, 0.09, 2000)]
+    for shape, p in (("torus", core + r.normal(0, 1e-4, core.shape)), ("torus", core + r.normal(0, 1e-3, core.shape)),
+                     ("sphere", axis), ("sphere", r.normal(0, 1e-3, (2000, 3)))):  # fmt: skip
+        n = e.nurbs_new("s", shape)["node"]
+        e.set_node_param(n, "thickness", 0.0)
+        want = np.hypot(np.hypot(p[:, 0], p[:, 1]) - 0.1, p[:, 2]) - 0.03
+        want = want if shape == "torus" else np.linalg.norm(p, axis=1) - 0.1
+        f = e.field(n)
+        assert np.abs(f.distance(p) - want).max() < 1e-9
+        assert np.abs(f.recipe().distance(p) - want).max() < 1e-9  # numpy too
+
+
+def test_wavy_sheets_against_a_dense_search():
+    for seed in range(3):
+        r = np.random.default_rng(seed)
+        s = NB.sheet(0.4, 0.4, 6, 6)
+        Q = np.array(s["points"])
+        Q[:, 2] = r.uniform(-0.08, 0.08, 36)
+        S = NB.Surface({**s, "points": Q.tolist(), "thickness": 0.01})
+        p = r.uniform([-0.2, -0.2, -0.12], [0.2, 0.2, 0.12], (3000, 3))
+        g = np.linspace(0, 1, 500)
+        near = cKDTree(S.derivs(np.stack(np.meshgrid(g, g, indexing="ij"), -1).reshape(-1, 2), 0)[0]).query(p)[0]
+        assert (S.distance(p) + 0.005 <= near + 1e-5).all()  # nothing on the surface is nearer than what it found
+
+
+def test_scaling_weights_keeps_a_ball_round():
+    e = Engine()
+    n = e.nurbs_new("s", "sphere")["node"]
+    e.set_node_param(n, "thickness", 0.0)
+    d = e.field(n).distance(P)
+    e.nurbs_edit(n, "weight", list(range(45)), factor=1.25)
+    assert np.abs(e.field(n).distance(P) - d).max() < 1e-9
+    e.nurbs_edit(n, "weight", [0], factor=1.25)  # a pole: round about its axis still
+    a = np.linspace(0, 2 * np.pi, 50)
+    ring = np.c_[0.04 * np.cos(a), 0.04 * np.sin(a), np.full(50, -0.08)]
+    assert np.ptp(e.field(n).distance(ring)) < 1e-9
 
 
 def test_a_bent_sheet_is_as_far_as_the_nearest_point_a_search_finds():

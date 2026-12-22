@@ -248,9 +248,9 @@ def subdivide(pts: list, indices, cyclic: bool = False, kind: str = "bezier") ->
     return recalc(out, cyclic)
 
 
-def subdivide_nurbs(pts: list, indices, order: int = 4, knots="endpoint") -> tuple[list, list]:
+def subdivide_nurbs(pts: list, indices, order: int = 4, knots="endpoint") -> tuple[list, list, int]:
     """A point more in every segment between neighbouring ``indices``, the open NURBS curve unchanged (Boehm's knot
-    insertion): (points, knots)."""
+    insertion): (points, knots, order). The order is lower than asked where the curve had too few points for it."""
     Q, w, U, k = nurbs_of(pts, False, order, knots)
     n = len(pts)
     sel = {int(i) % n for i in indices}
@@ -261,7 +261,7 @@ def subdivide_nurbs(pts: list, indices, order: int = 4, knots="endpoint") -> tup
     out = []
     for q, wt in zip(Q, w, strict=True):
         out.append({**point(q[:3], max(float(q[3]), 0.0), q[4]), "weight": float(wt)})
-    return recalc(out), U.tolist()
+    return recalc(out), U.tolist(), k
 
 
 def delete(pts: list, indices, cyclic: bool = False) -> list:
@@ -278,18 +278,24 @@ def set_handle(pts: list, indices, handle: str, cyclic: bool = False) -> list:
     return recalc(out, cyclic)
 
 
+def _weight(w: float) -> float:
+    if not 1e-6 <= w <= 1e6:
+        raise ValueError("weight must be 0.000001 to 1000000")
+    return w
+
+
 def set_values(pts: list, indices, radius: float | None = None, tilt: float | None = None,
-               weight: float | None = None) -> list:
+               weight: float | None = None, factor: float | None = None) -> list:
     out = _copy(pts)
     for i in indices:
+        if factor is not None:  # each point's own weight, so their ratios (a circle's) stay
+            out[int(i)]["weight"] = _weight(float(out[int(i)].get("weight", 1.0)) * float(factor))
         if radius is not None:
             out[int(i)]["radius"] = float(radius)
         if tilt is not None:
             out[int(i)]["tilt"] = float(tilt)
         if weight is not None:
-            if not 1e-6 <= float(weight) <= 1e6:
-                raise ValueError("weight must be 0.000001 to 1000000")
-            out[int(i)]["weight"] = float(weight)
+            out[int(i)]["weight"] = _weight(float(weight))
     return out
 
 

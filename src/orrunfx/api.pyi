@@ -2067,7 +2067,7 @@ def curve_new(name: str = 'curve', points: list | None = None, profile: str = 'c
     [group: curves; changes the scene (undoable)]
     """
 
-def curve_edit(node: str, op: str, indices: list | None = None, co: list | None = None, left: list | None = None, right: list | None = None, handle: str = '', end: int = -1, target: str = '', offset: float = 0.0, samples: list | None = None, tolerance: float = 0.005, radius: float | None = None, tilt: float | None = None, at: int | None = None, kind: str = '', weight: float | None = None) -> dict:
+def curve_edit(node: str, op: str, indices: list | None = None, co: list | None = None, left: list | None = None, right: list | None = None, handle: str = '', end: int = -1, target: str = '', offset: float = 0.0, samples: list | None = None, tolerance: float = 0.005, radius: float | None = None, tilt: float | None = None, at: int | None = None, kind: str = '', weight: float | None = None, factor: float | None = None) -> dict:
     """
     One Curve mode edit of a Field Spline (one undo step). ``op``:
     add (Pen click: a point at ``co``, before index ``at`` or at the end), extrude (a new point at ``co`` after
@@ -2076,7 +2076,7 @@ def curve_edit(node: str, op: str, indices: list | None = None, co: list | None 
     (toggle closed), handle (set ``handle`` auto, vector, aligned or free on ``indices``), reverse (switch
     direction), snap (put ``indices``, or all, on ``target``'s surface, ``offset`` above it), draw (replace the
     points with a freehand stroke ``samples`` fitted within ``tolerance`` m), set (``radius``, ``tilt``
-    and/or NURBS ``weight`` on ``indices``), type (``kind`` bezier, poly or nurbs).
+    and/or NURBS ``weight`` on ``indices``, or their own weights times ``factor``), type (``kind`` bezier, poly or nurbs).
 
     [group: curves; changes the scene (undoable)]
     """
@@ -2096,11 +2096,12 @@ def nurbs_new(name: str = 'surface', shape: str = 'sheet') -> dict:
     [group: curves; changes the scene (undoable)]
     """
 
-def nurbs_edit(node: str, op: str, indices: list | None = None, co: list | None = None, by: list | None = None, weight: float | None = None, along: str = 'u') -> dict:
+def nurbs_edit(node: str, op: str, indices: list | None = None, co: list | None = None, by: list | None = None, weight: float | None = None, along: str = 'u', factor: float | None = None) -> dict:
     """
     One edit of a Field NURBS Surface's control points (one undo step; the surface keeps its own points from
     then on: shape custom). ``op``: move (``indices`` ``by`` [x, y, z], or the first of them to ``co`` and the
-    others along with it), weight (``weight`` on ``indices``: above 1 pulls the surface closer), insert (a new
+    others along with it), weight (``weight`` on ``indices``, above 1 pulls the surface closer; or
+    their own weights times ``factor``, which keeps their ratios), insert (a new
     row of points after the row of ``indices[0]``, ``along`` u or v; the shape is kept exactly). Points lying on
     one another, as at a sphere's poles, move together.
 

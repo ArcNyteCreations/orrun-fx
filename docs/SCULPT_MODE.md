@@ -45,7 +45,8 @@ centre, with a ring on the surface for every copy; it adds to Mirror.
 
 **Project** moves the surface under the brush onto other objects: pick them in the box's **Project Onto** menu (they are
 wired into the Sculpt Layer's `project onto` input, so the stroke follows when they change). Ctrl only raises. With
-nothing picked the box says so.
+nothing picked the box says so. A target a layer already uses stays on for that layer: start a New Layer to go to others
+only. If the target is deleted, the layer says so and waits for the undo.
 
 **Stroke**: Stabilize (a lazy rope, in brush radii), Jitter (dabs moved across the stroke by up to that many radii)
 and Tiles (tiling symmetry: copies of every stroke side by side along X). Every compiled brush has a numpy twin in
@@ -122,11 +123,14 @@ of the generations they made with a key of the strokes, the field under them and
 (`<scene>.bricks/`, beside the brick objects) and autosaves hold those generations, so undo, redo and opening a
 scene do not replay strokes. When anything upstream changes, the key no longer matches and the layer replays.
 
+### Field health
+
 **Strokes leave a true distance.** A brush moves the surface but leaves the numbers around it stretched or squeezed, and
 later offsets, blends and strokes then read wrong distances. Every new stroke therefore ends by measuring the vertices it
 changed again from the surface it made (`"remeasure": true` in the stroke; `SculptStroke.remeasure`: closest-point
-marching out from the surface). The surface itself stays put. Strokes saved before replay exactly as they did; the
-command `sculpt_remeasure(layer)` turns it on for a whole layer. The box's **Health** button (`sculpt_health`) samples the
+marching out from the surface). A smooth surface stays put (a tenth of a cell); a sharp edge can move by about half a cell,
+because a grid holds no edge sharper than one. Strokes saved before replay exactly as they did; the
+command `sculpt_remeasure(layer)` turns it on for a whole layer (its Snake Hook strokes keep the pull they were made with). The box's **Health** button (`sculpt_health`) samples the
 field and says how true its distances are. One brush also changed with it: Snake Hook now follows the hand when pulled
 outward; before, it could pull the surface inward (old strokes keep their old result).
 

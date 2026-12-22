@@ -237,6 +237,8 @@ class SculptCommands:
         if old:
             for d in old:
                 d["remeasure"] = True
+                if d.get("brush") == "snake_hook":
+                    d["old_pull"] = True  # it keeps the shape it was made with
 
             def change(g):
                 g.set_param(layer, "strokes", json.dumps(strokes, separators=(",", ":")))

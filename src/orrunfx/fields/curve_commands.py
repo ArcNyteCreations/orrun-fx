@@ -79,7 +79,7 @@ class CurveCommands:
                    left: list | None = None, right: list | None = None, handle: str = "", end: int = -1,
                    target: str = "", offset: float = 0.0, samples: list | None = None, tolerance: float = 0.005,
                    radius: float | None = None, tilt: float | None = None, at: int | None = None,
-                   kind: str = "", weight: float | None = None) -> dict:
+                   kind: str = "", weight: float | None = None, factor: float | None = None) -> dict:
         """One Curve mode edit of a Field Spline (one undo step). ``op``:
         add (Pen click: a point at ``co``, before index ``at`` or at the end), extrude (a new point at ``co`` after
         ``end`` -1 or before ``end`` 0), move (point ``indices[0]`` to ``co``, or its ``left`` / ``right``
@@ -87,7 +87,7 @@ class CurveCommands:
         (toggle closed), handle (set ``handle`` auto, vector, aligned or free on ``indices``), reverse (switch
         direction), snap (put ``indices``, or all, on ``target``'s surface, ``offset`` above it), draw (replace the
         points with a freehand stroke ``samples`` fitted within ``tolerance`` m), set (``radius``, ``tilt``
-        and/or NURBS ``weight`` on ``indices``), type (``kind`` bezier, poly or nurbs)."""
+        and/or NURBS ``weight`` on ``indices``, or their own weights times ``factor``), type (``kind`` bezier, poly or nurbs)."""
         from ..core.curve_nodes import curve_form, curve_points
 
         if op not in CURVE_OPS:
@@ -117,8 +117,8 @@ class CurveCommands:
             elif op == "subdivide" and kind_now == "nurbs":
                 if cyc:
                     raise _err("a closed NURBS curve can't be subdivided: open it first (C), then close it again")
-                pts, new = CV.subdivide_nurbs(pts, sel or range(len(pts)), *curve_form(node, prm))
-                sets.update(knots="custom", knot_vector=json.dumps(new, separators=(",", ":")))
+                pts, new, order = CV.subdivide_nurbs(pts, sel or range(len(pts)), *curve_form(node, prm))
+                sets.update(knots="custom", knot_vector=json.dumps(new, separators=(",", ":")), order=order)
             elif op == "subdivide":
                 pts = CV.subdivide(pts, sel or list(range(len(pts))), cyc, kind_now)
             elif op == "delete":
@@ -147,7 +147,7 @@ class CurveCommands:
                     raise _err("draw needs samples: the stroke's points [[x, y, z], ...]")
                 pts = CV.fit(samples, float(tolerance), cyc)
             elif op == "set":
-                pts = CV.set_values(pts, sel or list(range(len(pts))), radius, tilt, weight)
+                pts = CV.set_values(pts, sel or list(range(len(pts))), radius, tilt, weight, factor)
             else:
                 if kind not in CV.KINDS:
                     raise _err(f"type needs kind {', '.join(CV.KINDS)}")
@@ -157,7 +157,8 @@ class CurveCommands:
         if len(pts) > CV.MAX_POINTS:
             raise _err(f"a curve holds at most {CV.MAX_POINTS} points")
         text = json.dumps(pts, separators=(",", ":"))
-        if op in ("add", "extrude", "delete", "draw") and prm.get("knots") == "custom":
+        count = op in ("add", "extrude", "delete", "draw") or (op == "subdivide" and kind_now != "nurbs")
+        if count and prm.get("knots") == "custom":
             sets.update(knots="endpoint", knot_vector="")  # knots of their own fit one number of points only
 
         def change(g):
@@ -200,15 +201,17 @@ class CurveCommands:
         return out
 
     def nurbs_edit(self, node: str, op: str, indices: list | None = None, co: list | None = None,
-                   by: list | None = None, weight: float | None = None, along: str = "u") -> dict:
+                   by: list | None = None, weight: float | None = None, along: str = "u",
+                   factor: float | None = None) -> dict:
         """One edit of a Field NURBS Surface's control points (one undo step; the surface keeps its own points from
         then on: shape custom). ``op``: move (``indices`` ``by`` [x, y, z], or the first of them to ``co`` and the
-        others along with it), weight (``weight`` on ``indices``: above 1 pulls the surface closer), insert (a new
+        others along with it), weight (``weight`` on ``indices``, above 1 pulls the surface closer; or
+        their own weights times ``factor``, which keeps their ratios), insert (a new
         row of points after the row of ``indices[0]``, ``along`` u or v; the shape is kept exactly). Points lying on
         one another, as at a sphere's poles, move together."""
         s = self._surface(node)
         try:
-            new = NS.edit(s, op, [int(i) for i in (indices or [])], co, by, weight, along)
+            new = NS.edit(s, op, [int(i) for i in (indices or [])], co, by, weight, along, factor)
         except ValueError as e:
             raise _err(str(e)) from None
         text = json.dumps(new, separators=(",", ":"))

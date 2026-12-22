@@ -527,7 +527,9 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
   evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with
   edge, damage or scatter nodes, a sculpt layer's band, a band of over 8192 tiles or an image over 512 x 512 give None
   and use the recipe. `tests/unified/test_native_warps.py` holds `warp.rs` within 1e-9 m of numpy (1e-7 for the
-  iterated lattice and NURBS maps) and at least 3 times as fast. Within rounding of the recipe (above).
+  iterated lattice and NURBS maps) (but where two bends of a curve deform are equally near, either answer
+  is right). A million points: lattice, curve and noise deforms, sweeps, weld beads and NURBS surfaces 7 to 150 times
+  as fast; bend, stretch, taper, twist and wave, cheap in numpy already, 2 to 3.5 times. Within rounding of the recipe (above).
 - `SdfProgram`: a program kept parsed, `eval(points)`. `FieldModel.distance` reads fields with a deform, sweep, weld
   or NURBS surface through it from 512 points up, so picks and sculpting on them are as quick as the bake.
 - `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
