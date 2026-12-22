@@ -83,7 +83,7 @@ def _parse_items(data: list, where: str, count: list, depth: int) -> list:
                     check_stroke(s, j)
                 except ValueError as e:
                     raise ValueError(f"layer {at}: {e}") from None
-            body = {k: v for k, v in d.items() if k not in ("strokes", "frames", "kind", "masks")}
+            body = {k: v for k, v in d.items() if k not in ("strokes", "frames", "kind", "masks", "path")}
             try:
                 ly = layer_from_dict({**body, "kind": "paint", "masks": masks})
             except (TypeError, ValueError, KeyError) as e:
@@ -104,15 +104,26 @@ def _parse_items(data: list, where: str, count: list, depth: int) -> list:
     return out
 
 
-SOURCES = ("value", "noise", "bump", "grooves", "projection", "triplanar", "planar", "cylindrical", "text")
+SOURCES = ("value", "noise", "bump", "grooves", "projection", "triplanar", "planar", "cylindrical", "text", "tex")
 BRICK_MASKS = ("paint", "constant", "curvature", "ao", "cavity", "thickness", "bake", "noise", "height", "facing",
-               "region", "strokes", "feature", "projection")
+               "region", "strokes", "feature", "projection", "texture", "flood")
 
 
 def _check_mask(m, i) -> None:
     if m.kind not in BRICK_MASKS:
         raise ValueError(f"layer {i}: {m.kind} masks aren't on bricks (bricks have no UVs; parts are feature "
                          "masks with the part's name)")
+    if m.kind == "flood":
+        q = m.params
+        if q.get("by", "angle") not in ("angle", "flat", "connected") or np.asarray(q.get("point", []), np.float64).shape != (3,):
+            raise ValueError(f"layer {i}: a flood mask is {{point: [x, y, z], by: angle, flat or connected, angle}}")
+    if m.kind == "texture":
+        from .textures import check
+
+        try:
+            check(m.params.get("source"))
+        except ValueError as e:
+            raise ValueError(f"layer {i}: mask texture: {e}") from None
 
 
 def _check(ly, i) -> None:
@@ -129,6 +140,13 @@ def _check(ly, i) -> None:
         for k in ("triplanar", "planar", "cylindrical"):
             if k in spec and (not isinstance(spec[k], dict) or not isinstance(spec[k].get("image"), str)):
                 raise ValueError(f"layer {i}: {k} needs an image path")
+        if "tex" in spec:
+            from .textures import check
+
+            try:
+                check(spec)
+            except ValueError as e:
+                raise ValueError(f"layer {i}: {ch}: {e}") from None
         if "text" in spec and (not isinstance(spec["text"], dict) or not str(spec["text"].get("text", ""))):
             raise ValueError(f"layer {i}: a text fill needs its text")
         if "grooves" in spec:
@@ -187,10 +205,13 @@ def _walk(items: list):
 def projections_of(samples, layers: list) -> dict:
     """rgba per sample of every projected image in the stack (paint.slang ``ps_project``), folders included."""
     from .stack import Folder, _pkey
+    from .textures import leaves
 
     out = {}
     for ly in _walk(layers):
-        specs = [] if isinstance(ly, Folder) else [s["projection"] for s in ly.channels.values() if "projection" in s]
+        srcs = [] if isinstance(ly, Folder) else list(ly.channels.values())
+        srcs += [m.params["source"] for m in ly.masks if m.kind == "texture"]
+        specs = [s["projection"] for src in srcs for s in leaves(src) if "projection" in s]
         specs += [m.params for m in ly.masks if m.kind == "projection"]
         for p in specs:
             k = _pkey(p)
@@ -300,12 +321,29 @@ def dab_mapper(field):
             if frames is not None and body is not None:
                 d = np.array(d, copy=True)
                 d[:, :3] = frames.map(body.state, d[:, :3], to_rest=False)
-                return d
-            return follow(field, stroke.get("anchor"), d)
+                return snap(field, d) if stroke.get("snap") else d
+            d = follow(field, stroke.get("anchor"), d)
+            return snap(field, d) if stroke.get("snap") else d
 
         return run
 
     return mapper
+
+
+def snap(field, d: np.ndarray) -> np.ndarray:
+    """Dabs moved onto the surface nearest them (a path's: the curve between two points cuts through a round shape)."""
+    try:
+        p = np.array(d[:, :3], np.float64)
+        for _ in range(8):
+            dist, g = np.asarray(field.distance(p), np.float64), np.asarray(field.gradient(p), np.float64)
+            p -= dist[:, None] * g / np.maximum((g * g).sum(1, keepdims=True), 0.25)
+    except (AttributeError, TypeError, NotImplementedError):  # a field that has no distance to ask (an import's store)
+        return d
+    if not np.isfinite(p).all():
+        return d
+    d = np.array(d, np.float64, copy=True)
+    d[:, :3] = p
+    return d
 
 
 def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, stack=None):
@@ -323,7 +361,7 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
         dirty = changed_strokes(was[1], stack) if was is not None else None
         if was is not None and dirty is not None:
             mapper = dab_mapper(field)
-            tiles = s.tiles_near(_reach(dirty, mapper))
+            tiles = _with_pickups(s, stack, s.tiles_near(_reach(dirty, mapper)), mapper)
             if not len(tiles):
                 stores = was[3]
             elif len(tiles) <= PARTIAL * len(s.tile_starts()):
@@ -343,13 +381,23 @@ _DONE: list = []  # the last results: (samples, stack as data, image stamps, sto
 
 def _evaluate(field, s, layers: list, cell: float, mapper) -> dict:
     from . import fills as F
+    from .anchors import follow
     from .features import resolver
     from .stack import evaluate
     from .strokes import rasterise
 
-    return evaluate(s, layers, resolver(field, s.positions, cell), projections_of(s, layers),
-                    strokes=lambda ly: rasterise(s, ly.meta.get("strokes", []), mapper(ly.meta.get("frames", ""))),
-                    fills=lambda c, spec: F.evaluate(s, c, spec))
+    named = resolver(field, s.positions, cell)
+
+    def features(p: dict) -> dict:
+        if "flood" not in p:
+            return named(p)
+        q = p["flood"]
+        at = follow(field, q.get("anchor"), np.array([[*map(float, q["point"]), 1.0]]))[0, :3]
+        return {"values": s.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle")))}
+
+    return evaluate(s, layers, features, projections_of(s, layers),
+                    strokes=lambda ly, below: rasterise(s, ly.meta.get("strokes", []), mapper(ly.meta.get("frames", "")), below),
+                    fills=lambda c, spec, at=None: F.evaluate(s if at is None else at, c, spec))
 
 
 def _placed(stores: list, inst: list, cell: float):
@@ -403,7 +451,7 @@ def changed_strokes(old: list, new: list) -> list | None:
 
 
 def _changed_item(x: dict, y: dict) -> list | None:
-    names = ("name", "meta")  # what no texel depends on
+    names = ("name", "meta", "path")  # what no texel depends on
     kind = x.get("kind", "fill")
     if kind != y.get("kind", "fill"):
         return None
@@ -421,15 +469,41 @@ def _changed_item(x: dict, y: dict) -> list | None:
     return [(s, x.get("frames", "")) for s in p[k:]] + [(s, y.get("frames", "")) for s in q[k:]]
 
 
+def _with_pickups(s, stack: list, tiles: np.ndarray, mapper) -> np.ndarray:
+    """``tiles`` and those of every smudge, soften and clone stroke that meets them, over and over: such a stroke carries
+    a change from one end to the other, and is played back on all it reads."""
+    left = [(st, d.get("frames", "")) for d in _paint_items(stack) for st in d.get("strokes", []) if st.get("op")]
+    todo = [set(s.tiles_near(_reach([x], mapper)).tolist()) for x in left]
+    have = set(tiles.tolist())
+    while have:
+        hit = [t for t in todo if t & have]
+        if not hit:
+            break
+        have = have.union(*hit)
+        todo = [t for t in todo if not t & have]
+    return np.array(sorted(have), np.int64)
+
+
+def _paint_items(stack: list):
+    for d in stack:
+        if d.get("kind") == "folder":
+            yield from _paint_items(d.get("layers", []))
+        elif d.get("kind") == "paint":
+            yield d
+
+
 def _reach(strokes: list, mapper) -> np.ndarray:
     """[x, y, z, reach] of every dab of (stroke, frames) pairs where the paint lands now: mirrored, then moved."""
-    from .strokes import dabs_of, mirrored
+    from .pickup import reach
+    from .strokes import placed
     from .surface import REACH
 
     out = []
     for s, frames in strokes:
-        d = mapper(frames)(s, mirrored(dabs_of(s), s.get("mirror", ""), s.get("origin")))
-        out.append(np.concatenate([d[:, :3], d[:, 3:4] * REACH], 1))
+        for d, src in placed(s, mapper(frames)):
+            if s.get("op"):
+                out.append(reach(d, src, s["op"]))
+            out.append(np.concatenate([d[:, :3], d[:, 3:4] * REACH], 1))
     return np.concatenate(out) if out else np.zeros((0, 4))
 
 

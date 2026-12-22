@@ -123,6 +123,7 @@ class BrickSamples:
         self._base: dict[str, np.ndarray] | None = None
         self._projected: list[tuple[str, np.ndarray]] = []
         self._balls: tuple[np.ndarray, np.ndarray] | None = None
+        self._links: tuple | None = None  # which samples are next to each other (flood)
         self.median_radius = float(np.median(self.radius)) if len(self.radius) else 0.0
 
     def __len__(self) -> int:
@@ -154,6 +155,38 @@ class BrickSamples:
         for d in np.asarray(dabs, np.float64).reshape(-1, 4):
             hit |= ((c - d[:3]) ** 2).sum(1) <= (r + d[3] + 1e-6) ** 2
         return np.nonzero(hit)[0]
+
+    def flood(self, point, angle: float, by: str) -> np.ndarray:
+        """1 on the samples a fill from ``point`` reaches, else 0. ``by``: ``angle`` walks from sample to sample while
+        the surface turns less than ``angle`` degrees between them (a face with its rounded edges, a smooth part),
+        ``flat`` also stops where it faces more than ``angle`` from the start, ``connected`` takes the whole piece."""
+        n = len(self)
+        if not n:
+            return np.zeros(0)
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+
+        if self._links is None:
+            tree = cKDTree(self.positions)
+            d, i = tree.query(self.positions, k=min(10, n), workers=-1)
+            d, i = d.reshape(n, -1)[:, 1:], i.reshape(n, -1)[:, 1:]
+            a = np.repeat(np.arange(n), i.shape[1])
+            b = i.ravel()
+            near = d.ravel() < 5.0 * np.maximum(self.radius[a], self.radius[b])
+            a, b = a[near], b[near]
+            self._links = (tree, a, b, (self.normals[a] * self.normals[b]).sum(1))
+        tree, a, b, dot = self._links
+        start = int(tree.query(np.asarray(point, np.float64))[1])
+        ok = dot > -0.2  # the other side of a thin wall is never next door
+        if by != "connected":
+            ok &= dot >= np.cos(np.radians(float(angle)))
+        if by == "flat":
+            faces = self.normals @ self.normals[start] >= np.cos(np.radians(float(angle)))
+            ok &= faces[a] & faces[b]
+        g = coo_matrix((np.ones(int(ok.sum()), np.int8), (a[ok], b[ok])), shape=(n, n))
+        _k, label = connected_components(g, directed=False)
+        return (label == label[start]).astype(np.float64)
 
     def offsets(self) -> list[int]:
         return list(np.cumsum([0] + [len(p.p) for p in self.parts]))
@@ -371,6 +404,9 @@ class TileSamples(BrickSamples):
 
     def bakes(self, names):
         return {k: v[self.index] for k, v in self.whole.bakes(names).items()}
+
+    def flood(self, point, angle, by):
+        return self.whole.flood(point, angle, by)[self.index]
 
     def project(self, spec):
         return self.whole.project(spec)[self.index]

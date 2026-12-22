@@ -210,6 +210,7 @@ class Level:
         self.edge_cell = np.zeros(0, np.uint32)
         self.edge_planes = np.zeros((0, EDGE_BYTES), np.uint8)
         self._decoded: dict[str, np.ndarray] = {}
+        self._up: tuple | None = None  # each tile's parent tile on the next level (BrickStore._patch_from_finer)
 
     def __len__(self) -> int:
         return len(self.coord)
@@ -834,7 +835,7 @@ class BrickStore:
     def _patch_from_finer(self, ch: TileChannel, lv: int, ti: np.ndarray) -> np.ndarray:
         """``_tiles_from_finer`` for the parents of the finer level's tiles ``ti`` only; the parents' tile numbers."""
         P, F = self.levels[lv], self.levels[lv - 1]
-        kept = getattr(F, "_up", None)  # each tile's parent tile number, made once per tile layout
+        kept = F._up  # each tile's parent tile number, made once per tile layout
         if kept is None or kept[0] is not F.facing or kept[1] is not P.facing:
             bits = (F.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
             bi, f = np.nonzero(bits)

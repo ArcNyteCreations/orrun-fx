@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from ..fields.model import FieldError, FieldModel
 from .field_nodes import FIELD_IN, FIELD_OUT, _need
-from .nodegraph import GraphError, node
+from .nodegraph import NODE_VERSIONS, GraphError, Socket, node
 from .params import ParamSpec
 
 
@@ -32,14 +33,45 @@ def _field_paint(ctx, inputs, p):
     """Paint on the field's surface: a stack of layers (Substance-style fills and masks, smart materials, brush
     strokes, projected images) evaluated on its brick tiles. Re-evaluated on whatever comes in, so the paint
     follows upstream changes; an import's own textures are the bottom layer."""
+    return _paint(ctx, _need(ctx, inputs), p, p["stack"])
+
+
+def _to_v2(params: dict) -> dict:
+    """The layers stay in the data parameter, so an upgraded node paints as it did (``paint_to_nodes`` makes nodes)."""
+    return params
+
+
+_V1 = NODE_VERSIONS["field_paint"][1]
+
+
+@node("field_paint", "Field Paint", "field", "field", inputs=[FIELD_IN, Socket("layers", "layers")], outputs=[FIELD_OUT],
+      params={**_V1.params, "stack": replace(_V1.params["stack"], label="Layers as data",
+                                             help="Layers under the wired ones, as data (from an older scene)")},
+      defaults=_V1.defaults, version=2, upgrade=_to_v2)
+def _field_paint2(ctx, inputs, p):
+    """Paint on the field's surface: the paint layers wired in, bottom first, evaluated on its brick tiles. Evaluated
+    again on whatever comes in, so the paint follows upstream changes; an import's own textures are the bottom layer."""
+    from ..paint.graph import plain
+
+    f = _need(ctx, inputs)
+    if not inputs["layers"]:
+        return _paint(ctx, f, p, p["stack"])
+    try:
+        under = json.loads(p["stack"] or "[]")
+    except json.JSONDecodeError as e:
+        raise GraphError(f"node {ctx.node_id!r}: the layer data is not JSON: {e}") from None
+    return _paint(ctx, f, p, json.dumps([*under, *plain(inputs["layers"])], separators=(",", ":")))
+
+
+def _paint(ctx, f, p, stack: str) -> dict:
+    """``f`` with the layers of ``stack`` (JSON) painted on it."""
     from splatchar.model.recipe import EXTERNALS
 
     from ..paint import node as PN
     from .import_nodes import StoreShape
 
-    f = _need(ctx, inputs)
     try:
-        layers = PN.parse(p["stack"])
+        layers = PN.parse(stack)
     except ValueError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     if not layers:
@@ -47,13 +79,13 @@ def _field_paint(ctx, inputs, p):
     detail = int(p.get("detail", 0))
     if detail not in (-1, 0, *PN.DETAILS):
         raise GraphError(f"node {ctx.node_id!r}: detail is -1 (auto), 0, 8, 16 or 32")
-    key = PN.content_key(f, p["stack"], int(p["resolution"]), detail)
+    key = PN.content_key(f, stack, int(p["resolution"]), detail)
     shape = EXTERNALS.get("import-" + key)
     if shape is None:
         from ..paint.stack import StackError
 
         try:
-            st = PN.paint_field(f, layers, int(p["resolution"]), detail, json.loads(p["stack"] or "[]"))
+            st = PN.paint_field(f, layers, int(p["resolution"]), detail, json.loads(stack or "[]"))
         except (StackError, ValueError, TypeError, KeyError, RuntimeError) as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
         root = f.nodes[f.root]

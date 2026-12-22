@@ -533,6 +533,7 @@ class FilmRenderer(SlangRenderer):
                     n3 += len(vals)
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))
+            self._tile_at[si].update({c: (rs[k], t0s[k]) for k, c in enumerate(G.FCHANNELS) if rs[k]})  # retile()
             hb, lb = recipe_mod.bounds(bs, mm_unit)
             dh_all.append(np.stack([hb * mm_unit / c, lb], 1).astype(np.float32))
             cf, cc, ci, (ca, cb, cd, cw) = recipe_mod.crease_lists(bs, mm_unit)  # C2 creases, as FieldUpload

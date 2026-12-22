@@ -119,7 +119,7 @@ def test_g2_strokes_cover_their_path_and_the_eraser_gives_back_the_layer_below(s
     stack = [{"name": "base", "channels": {"albedo": {"value": [0.2, 0.6, 0.2]}}},
              {"kind": "paint", "name": "p", "strokes": [st, {**st, "erase": True, "channels": {}}]}]
     out = S.evaluate(s, PN.parse(json.dumps(stack)),
-                     strokes=lambda ly: rasterise(s, ly.meta["strokes"]))["albedo"]
+                     strokes=lambda ly, below: rasterise(s, ly.meta["strokes"]))["albedo"]
     core = d < 0.5 * rad
     assert np.abs(out[core] - [0.2, 0.6, 0.2]).max() < 1e-3
     # every tip paints and stays inside its radius
@@ -219,7 +219,7 @@ def test_g4_painted_tiles_meet_across_facings_and_bricks(sphere):
     a, b, rad = [-0.04, -0.02, 0.0], [0.04, -0.02, 0.0], 0.04
     st = _stroke([a, b], rad, hardness=0.9, channels={"albedo": [0.8, 0.4, 0.1]})
     ch = S.evaluate(s, PN.parse(json.dumps([{"kind": "paint", "strokes": [st]}])),
-                    strokes=lambda ly: rasterise(s, ly.meta["strokes"]))
+                    strokes=lambda ly, below: rasterise(s, ly.meta["strokes"]))
     back = BrickSamples([(s.write(ch)[0], np.eye(3, 4))])
     col = back.base()["albedo"]
     f = np.concatenate([np.repeat(pt.f, pt.r * pt.r) for pt in back.parts])

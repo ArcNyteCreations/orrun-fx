@@ -9,7 +9,12 @@ each stroke one coat (its dabs keep the most coverage, as ``splatchar.paint.laye
 
 - paint: the stroke laid *over* the paint so far, ``alpha' = alpha + coverage * (1 - alpha)`` and
   ``value' = (value * alpha * (1 - coverage) + stroke value * coverage) / alpha'`` (faint old paint counts faintly);
-- erase: ``alpha *= 1 - coverage`` on the stroke's channels (every channel when it names none).
+- erase: ``alpha *= 1 - coverage`` on the stroke's channels (every channel when it names none);
+- smudge, soften, clone (``"op"``, ``"strength"``, ``"touch"``: channels, ``"from"``: clone's source, as an offset
+  from the dabs): they move the paint already there (``paint.pickup``).
+
+A path is a stroke whose dabs are laid along a curve through a few points: ``"path": {"points", "closed", "smooth",
+"radius", "hardness", "flow", "spacing"}`` instead of dabs, and ``"snap": true`` puts its dabs on the surface.
 
 Strokes are resolution free, seam free across facings and bricks (they live in 3D) and move with the shape
 (``anchors``), which is what paint that follows edits and poses needs (docs/plans/field-painter.md, P4).
@@ -17,7 +22,7 @@ Strokes are resolution free, seam free across facings and bricks (they live in 3
 Layer JSON (the Field Paint node's stack): ``{"kind": "paint", "name", "opacity", "enabled", "blend", "masks",
 "frames" (a body's rest frames, or absent), "strokes": [stroke, ...]}``; a stroke is ``{"dabs": [[...6]] or "d64":
 base64 float32 rows of 6, "channels": {channel: value}, "erase", "tip", "seed", "mirror": "x"/"xz"/..., "origin",
-"anchor": {"shape", "m", "s"}}``.
+"radial": {"count", "axis"} (copies turned about the origin), "anchor": {"shape", "m", "s"}}``.
 """
 
 from __future__ import annotations
@@ -26,10 +31,13 @@ import base64
 
 import numpy as np
 
+from . import pickup
+
 TIPS = ("round", "square", "spatter", "grain", "chalk")  # paint.slang ps_dabs tips
 PAINTABLE = ("albedo", "roughness", "specular", "metal", "anisotropy", "emission", "height", "opacity", "coat")
 WIDTH3 = ("albedo", "emission")
 MAX_STROKES = 20_000
+MAX_PATH_DABS = 65_536
 
 
 def encode_dabs(d: np.ndarray) -> str:
@@ -38,7 +46,9 @@ def encode_dabs(d: np.ndarray) -> str:
 
 
 def dabs_of(stroke: dict) -> np.ndarray:
-    """A stroke's dab rows (m, 6) float64 from either form."""
+    """A stroke's dab rows (m, 6) float64 from any of its forms."""
+    if "path" in stroke:
+        return path_dabs(stroke["path"])
     if "d64" in stroke:
         raw = base64.b64decode(stroke["d64"])
         if len(raw) % 24:
@@ -52,6 +62,43 @@ def dabs_of(stroke: dict) -> np.ndarray:
     if d.shape[1] < 6:  # hardness 0.5, flow 1 where left out
         d = np.concatenate([d, np.tile([0.5, 1.0][d.shape[1] - 4:], (len(d), 1))], 1)
     return d[:, :6]
+
+
+def path_dabs(path: dict) -> np.ndarray:
+    """The dabs along a path: straight lines through its points, or a smooth curve (Catmull-Rom) through them."""
+    pts = np.asarray(path.get("points", []), np.float64).reshape(-1, 3)
+    if not len(pts):
+        return np.zeros((0, 6))
+    r = float(path.get("radius", 0.005))
+    line = curve(pts, bool(path.get("closed", False)), bool(path.get("smooth", True)))
+    seg = np.linalg.norm(np.diff(line, axis=0), axis=1)
+    at = np.concatenate([[0.0], np.cumsum(seg)])
+    n = int(np.ceil(at[-1] / max(float(path.get("spacing", 0.25)) * r, 1e-9))) + 1 if at[-1] > 0 else 1
+    if n > MAX_PATH_DABS:
+        raise ValueError(f"the path needs {n} dabs (at most {MAX_PATH_DABS}); use a larger spacing or radius")
+    s = np.linspace(0.0, at[-1], n)
+    out = np.zeros((n, 6))
+    for k in range(3):
+        out[:, k] = np.interp(s, at, line[:, k]) if at[-1] > 0 else line[0, k]
+    out[:, 3:] = r, float(path.get("hardness", 0.5)), float(path.get("flow", 1.0))
+    return out
+
+
+def curve(pts: np.ndarray, closed: bool, smooth: bool, each: int = 16) -> np.ndarray:
+    """Points along the line through ``pts``: ``each`` a span when smooth."""
+    if len(pts) < 2:
+        return pts
+    ring = np.concatenate([pts, pts[:1]]) if closed else pts
+    if not smooth or len(pts) < 3:
+        return ring
+    if closed:
+        q = np.concatenate([pts[-1:], pts, pts[:2]])
+    else:
+        q = np.concatenate([2 * pts[:1] - pts[1:2], pts, 2 * pts[-1:] - pts[-2:-1]])
+    t = np.linspace(0.0, 1.0, each, endpoint=False)[:, None]
+    out = [0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)
+           for a, b, c, d in zip(q[:-3], q[1:-2], q[2:-1], q[3:], strict=True)]
+    return np.concatenate([*out, ring[-1:]])
 
 
 def check_stroke(s, i: int = 0) -> None:
@@ -72,7 +119,25 @@ def check_stroke(s, i: int = 0) -> None:
         a = np.asarray(v, np.float64).ravel()
         if a.size not in ((3, 1) if c in WIDTH3 else (1,)) or not np.isfinite(a).all():
             raise ValueError(f"stroke {i}: {c} is {'an rgb triple' if c in WIDTH3 else 'one number'}")
-    if not ch and not s.get("erase"):
+    op = s.get("op")
+    if op is not None:
+        if op not in pickup.OPS:
+            raise ValueError(f"stroke {i}: op is one of {', '.join(pickup.OPS)}")
+        t = s.get("touch", pickup.TOUCH)
+        if not isinstance(t, (list, tuple)) or not t or any(c not in PAINTABLE for c in t):
+            raise ValueError(f"stroke {i}: touch is a list of channels ({', '.join(PAINTABLE)})")
+        g = s.get("strength", 1.0)
+        if isinstance(g, bool) or not isinstance(g, (int, float)) or not 0.0 <= g <= 1.0:
+            raise ValueError(f"stroke {i}: strength is 0 to 1")
+        if op == "clone":
+            v = np.asarray(s.get("from", []), np.float64)
+            if v.shape != (3,) or not np.isfinite(v).all():
+                raise ValueError(f"stroke {i}: a clone stroke needs from: [x, y, z], its source from the brush")
+    q = s.get("radial")
+    if q is not None and (not isinstance(q, dict) or q.get("axis", "z") not in ("x", "y", "z")
+                          or isinstance(q.get("count"), bool) or not isinstance(q.get("count"), int) or not 1 <= q["count"] <= 64):
+        raise ValueError(f"stroke {i}: radial is {{count: 1 to 64, axis: x, y or z}}")
+    if not ch and not s.get("erase") and op is None:
         raise ValueError(f"stroke {i}: a paint stroke needs channels (an erase stroke may name none)")
     if s.get("tip", "round") not in TIPS:
         raise ValueError(f"stroke {i}: tip is one of {', '.join(TIPS)}")
@@ -94,20 +159,62 @@ def mirrored(d: np.ndarray, mirror: str, origin) -> np.ndarray:
     return out
 
 
-def rasterise(samples, strokes: list, dab_map=None) -> tuple[dict, dict]:
+def copies(s: dict, d: np.ndarray) -> list[np.ndarray]:
+    """The stroke's dabs ``d`` and every copy its symmetry makes: turned about the origin (``radial``), then mirrored."""
+    o = np.asarray(s.get("origin") if s.get("origin") is not None else (0.0, 0.0, 0.0), np.float64)
+    out = [d]
+    q = s.get("radial")
+    if q:
+        a = "xyz".index(q.get("axis", "z"))
+        u, v = (a + 1) % 3, (a + 2) % 3
+        for k in range(1, int(q["count"])):
+            t = 2.0 * np.pi * k / int(q["count"])
+            m, x, y = d.copy(), d[:, u] - o[u], d[:, v] - o[v]
+            m[:, u] = o[u] + np.cos(t) * x - np.sin(t) * y
+            m[:, v] = o[v] + np.sin(t) * x + np.cos(t) * y
+            out.append(m)
+    if not len(d) or not s.get("mirror"):
+        return out
+    return [c for m in out for c in mirrored(m, s["mirror"], o).reshape(-1, *d.shape)]
+
+
+def placed(s: dict, dab_map=None) -> list[tuple[np.ndarray, np.ndarray | None]]:
+    """(dabs, clone's source dabs or None) of every copy of stroke ``s`` where the surface is now. Copies are made in
+    the space the stroke is stored in (rest on a body, the shape as it was), then each moves with the surface."""
+    d = dabs_of(s)
+    if not len(d):
+        return []
+    move = (lambda x: dab_map(s, x)) if dab_map is not None else (lambda x: x)
+    to = [move(c) for c in copies(s, d)]
+    if s.get("op") != "clone":
+        return [(c, None) for c in to]
+    src = d.copy()
+    src[:, :3] += np.asarray(s["from"], np.float64)
+    return list(zip(to, [move(c) for c in copies(s, src)], strict=True))
+
+
+def rasterise(samples, strokes: list, dab_map=None, below=None) -> tuple[dict, dict]:
     """(painted, alpha) per channel per sample of a paint layer's strokes. ``dab_map(stroke, dabs) -> dabs`` moves
-    stored dabs to where the surface is now (anchors, a body's pose); None leaves them."""
+    stored dabs to where the surface is now (anchors, a body's pose); None leaves them. ``below()`` gives the channels
+    under the layer, for the brushes that move paint."""
     n = len(samples)
     painted: dict[str, np.ndarray] = {}
     alpha: dict[str, np.ndarray] = {}
     for s in strokes:
-        d = dabs_of(s)
-        if not len(d):
+        sets = placed(s, dab_map)
+        if not sets:
             continue
-        # mirror in the space the stroke is stored in (rest on a body, the shape as it was), then move every copy
-        d = mirrored(d, s.get("mirror", ""), s.get("origin"))
-        if dab_map is not None:
-            d = dab_map(s, d)
+        if s.get("op"):
+            if below is None:
+                raise ValueError(f"a {s['op']} stroke needs the paint under it (a Field Paint node)")
+            under = below()
+            for d, src in sets:
+                look = pickup.looks(painted, alpha, under, s.get("touch", pickup.TOUCH))
+                cov, new = pickup.play(samples, s["op"], d, src, float(s.get("strength", 1.0)), look)
+                if cov.any():
+                    pickup.lay(painted, alpha, under, cov, new)
+            continue
+        d = np.concatenate([x for x, _ in sets])
         rows = np.zeros((len(d), 8))
         rows[:, :6] = d
         rows[:, 6] = TIPS.index(s.get("tip", "round"))

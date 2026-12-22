@@ -166,7 +166,7 @@ class Sampler:
 
 def scripted() -> dict:
     """The same housing painted by an agent's script (code mode's run_script) with no mouse or keys: each script is a
-    stroke, and each makes the Rendered view remake its renderer. Seconds of each script and its first frame."""
+    stroke, which the Rendered view takes in place. Seconds of each script and its first frame."""
     import math
 
     import numpy as np
@@ -197,6 +197,7 @@ def scripted() -> dict:
 
     def run(code):
         was = weakref.ref(vp._rendered.sv) if B.VIEW == "rendered" else None
+        taken = vp._rendered.retiled if was is not None else 0
         t0 = time.perf_counter()
         answer: Future = Future()
         w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
@@ -208,12 +209,15 @@ def scripted() -> dict:
         t1 = time.perf_counter()
         vp.render_to_image()
         seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
-        if was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
+        if was is not None and vp._rendered.retiled > taken:
+            retiled.append(len(seconds))
+        elif was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
             rebuilt.append(len(seconds))
             sv = vp._rendered.sv
             parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
+    retiled: list = []  # the scripts whose painted tiles the renderer that was up took in place
     parts: list = []  # where each new renderer's time went
     seconds: list = []
     t0 = time.perf_counter()
@@ -232,7 +236,9 @@ def scripted() -> dict:
         sampler.report(10)
     B.shot(w, "10-housing-by-script.png")
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
-    return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "parts": parts[-3:], "strokes": sum(len(r.get("strokes") or []) if isinstance(
+    return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "retiled": len(retiled),
+            "stroke_s": round(float(np.median([sum(x) for x in seconds[1:]])), 3), "worst_s": round(max(sum(x) for x in seconds[1:]), 3),
+            "parts": parts[-3:], "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 
 
@@ -252,7 +258,7 @@ def part(name: str) -> int:
         elif name == "script":
             rep = scripted()
             print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
-            drew = rep["view"] != "rendered" or rep["rebuilt"] == len(rep["seconds"])  # every script's paint was drawn
+            drew = rep["view"] != "rendered" or rep["rebuilt"] + rep["retiled"] == len(rep["seconds"])  # every script's paint was drawn
             code = 0 if rep["strokes"] == 10 and drew else 1
         else:
             rep = showcase()

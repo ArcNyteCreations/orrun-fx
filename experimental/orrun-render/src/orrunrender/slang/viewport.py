@@ -111,6 +111,35 @@ class SlangViewport:
                 self.dev.wait()
         self.load_s = time.perf_counter() - t0
 
+    def retile(self, scene, warm: int = WARM_FRAMES) -> bool:
+        """Draw ``scene`` from now on when only its fields' surface tiles changed (a brush stroke): the painted tiles go
+        into the renderer that is up, and the light cache starts over as a new renderer's does. False, with nothing
+        changed, when more changed (``set_scene``, or a new viewport)."""
+        t0 = time.perf_counter()
+        sc = copy.copy(scene)
+        sc.camera = self.scene.camera
+        rt_scene, cut = core_scene(sc)
+        enc = self.dev.create_command_encoder()
+        if not self.r.retile(rt_scene, enc):
+            return False
+        self.scene, self._rt_scene, self.cut = sc, rt_scene, cut
+        self.r.scene = self._rt_scene
+        self.rf.forget(enc)
+        self._seed = self._still = 0
+        self._moved = True
+        self.info = None
+        if len(self.rf.layout.sites):
+            for k in range(int(warm)):
+                self._encode_update(enc, k)
+        self.dev.submit_command_buffer(enc.finish())
+        if self._wait:
+            self.dev.wait()
+        if self.film is not None:
+            self.film.set_scene(scene)
+            self._film_shown = None
+        self.load_s = time.perf_counter() - t0
+        return True
+
     def set_scene(self, scene, warm: int = WARM_FRAMES) -> None:
         """Draw ``scene`` from now on (a new shot: other meshes, lamps, characters), at this view's size, view
         transform and exposure. The film preview keeps its own scene (``set_film_scene``)."""

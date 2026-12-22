@@ -22,6 +22,7 @@ the Vulkan viewport is the app's view.
 
 from __future__ import annotations
 
+import logging
 import math
 import sys
 import time
@@ -525,6 +526,7 @@ class RenderedView:
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
         self._ready: tuple | None = None  # (key, scene, notes, shortfall, exposure): a prepared scene for the GPU
         self._wait: tuple | None = None  # (key, since): a changed shot waiting to settle before it is prepared
+        self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
         self.prepared = 0  # scenes prepared off the window's thread (tests)
 
     def drop(self) -> None:
@@ -651,6 +653,8 @@ class RenderedView:
             self.drop()
             return None
         key, make, settle, exposure = spec
+        if self.sv is not None and _only_paint(self.key, key):
+            settle = 0.0  # a brush stroke: shown at once
         changed = self.key is None or not _same_key(self.key, key) or self._stale
         if changed and not (self.failed is not None and _same_key(self.failed, key)):
             if sync:
@@ -764,6 +768,11 @@ class RenderedView:
             return
         whole = self.film_preview and can_bake()  # the still view's film preview: film mode on a hardware GPU
         kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
+        if self.sv is not None and self._retiled(sc, exposure):
+            self.key, self.failed, self.status = key, None, None
+            self.notes = notes
+            self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
+            return
         if self.sv is not None:
             self.sv.close()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
@@ -781,6 +790,19 @@ class RenderedView:
         self.notes = notes
         self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
         self._wants()
+
+    def _retiled(self, sc, exposure: float) -> bool:
+        """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke).
+        Anything it can't take, or a failure, is a new renderer's job."""
+        try:
+            if not self.sv.retile(sc):
+                return False
+        except Exception as e:  # noqa: BLE001 - a new renderer draws it, or says why not
+            logging.getLogger(__name__).warning("Rendered: painted tiles not taken in place: %s", e)
+            return False
+        self.sv.rf.exposure = float(exposure)
+        self.retiled += 1
+        return True
 
     def _fail(self, key, why: str) -> None:
         if self.sv is not None:
@@ -841,6 +863,14 @@ def register() -> bool:
         return False
     VM.register_renderer(_REGISTERED)
     return True
+
+
+def _only_paint(old, key) -> bool:
+    """Two scene keys that differ in nothing but the paint on their fields."""
+    if old is None or key is None or len(old) != len(key) or old[0] != "fields":
+        return False
+    return all(a is b or (getattr(a, "unpainted", None) is not None and getattr(b, "unpainted", None) is not None)
+               for a, b in zip(old, key, strict=True))
 
 
 def _same_key(old, key) -> bool:

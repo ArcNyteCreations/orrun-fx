@@ -15,7 +15,7 @@ PAINT_COMMANDS = ("paint_layers", "paint_describe", "paint_shelf", "paint_add_la
                   "paint_set_layer", "paint_move_layer", "paint_remove_layer", "paint_add_mask", "paint_set_mask",
                   "paint_remove_mask", "paint_smart_material", "paint_save_smart", "paint_stroke", "paint_erase",
                   "paint_project_image", "paint_fill_image", "paint_text", "paint_material_folder", "paint_detail",
-                  "paint_export", "paint_ai_views", "paint_ai_texture")  # fmt: skip
+                  "paint_to_nodes", "paint_export", "paint_ai_views", "paint_ai_texture")  # fmt: skip
 PAINT_READS = ("paint_layers", "paint_describe", "paint_shelf", "paint_export", "paint_ai_views")
 MAX_DABS = 4096
 CHANNEL_ARGS = ("roughness", "metal", "specular", "anisotropy", "height", "opacity", "coat")
@@ -50,12 +50,13 @@ def _num(v, what: str, lo: float, hi: float) -> float:
 
 
 def _check_layer(d) -> dict:
+    from .graph import plain
     from .node import parse
 
     if not isinstance(d, dict):
         raise _err("a layer is a dict: {name, channels: {channel: source}, masks: [...], opacity, blend}")
     try:
-        parse([d])
+        parse(plain([d]))
     except ValueError as e:
         raise _err(str(e).replace("layer 0: ", "")) from None
     return d
@@ -65,11 +66,13 @@ def _check_mask(m) -> dict:
     from splatchar.paint.layers import Mask
 
     from .generators import expand
+    from .graph import plain_mask
 
     if not isinstance(m, dict):
         raise _err("a mask is a dict: {kind, params, op, lo, hi, contrast, invert, opacity}")
+    clean = plain_mask(m)
     try:
-        for x in (expand(m) if m.get("kind") == "generator" else [m]):
+        for x in (expand(clean) if m.get("kind") == "generator" else [clean]):
             Mask(**x)
     except (TypeError, ValueError) as e:
         raise _err(f"mask: {e}") from None
@@ -151,7 +154,13 @@ class PaintCommands:
     def _paint_stack(self, host: str | None) -> list:
         if host is None:
             return []
-        return json.loads(self.scene.graph["nodes"][host]["params"].get("stack", "[]") or "[]")
+        from ..core.nodegraph import GraphError
+        from .graph import read
+
+        try:
+            return read(self.scene.graph, host)
+        except GraphError as e:
+            raise _err(str(e)) from None
 
     def _paint_under(self, node: str):
         """The field a Field Paint node (or the node it will be put after) paints: the field under the paint."""
@@ -168,10 +177,11 @@ class PaintCommands:
         host = self._paint_host(node)
         stack = copy.deepcopy(self._paint_stack(host))
         result = edit(stack)
+        from .graph import plain, write
         from .node import parse
 
         try:
-            parse(stack)
+            parse(plain(stack))
         except ValueError as e:
             raise _err(str(e)) from None
         out: dict = {}
@@ -183,7 +193,10 @@ class PaintCommands:
 
                 h = gr.add_node("field_paint", gr.unique_id(f"{node}_paint", numbered=False), {})
                 _insert_after(gr, node, h, "field")
-            gr.set_param(h, "stack", json.dumps(stack, separators=(",", ":")))
+            if gr.nodes[h].get("version", 1) < 2:  # an older scene's: its layers stay data until paint_to_nodes
+                gr.set_param(h, "stack", json.dumps(stack, separators=(",", ":")))
+            else:
+                write(gr, h, stack)
             out["node"] = h
 
         self._edit(label, change)
@@ -191,7 +204,8 @@ class PaintCommands:
 
     # -- reading --------------------------------------------------------------------------------------------------
     def paint_layers(self, node: str) -> dict:
-        """The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first: fill layers
+        """The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first. Each layer, mask and
+        texture is a node in the graph and says which (``node``); change it here or there. They are fill layers
         (channels with their sources), paint layers (their brush strokes) and folders (their own ``layers``), each
         with its masks and generators, as data paint_set_layer takes back. A layer in a folder is named by a path:
         "2.0" is layer 0 inside the folder at 2."""
@@ -447,9 +461,10 @@ class PaintCommands:
         """Save to the person's shelf: the layers at ``layers`` (paths; all when none) as a smart material, or
         the masks of layer ``mask_of`` as a smart mask. Paint layers keep their strokes only where they were
         painted, so a smart material keeps fills and folders. Changes nothing in the scene."""
+        from .graph import plain
         from .smart import save
 
-        stack = self._paint_stack(self._paint_host(node))
+        stack = plain(self._paint_stack(self._paint_host(node)))
         if mask_of is not None:
             items, i = _get(stack, mask_of)
             ms = items[i].get("masks", [])
@@ -745,6 +760,26 @@ class PaintCommands:
         except ValueError as e:
             raise _err(str(e)) from None
         return self.paint_add_layer(node, layer)
+
+    def paint_to_nodes(self, node: str) -> dict:
+        """Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
+        layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step."""
+        from .graph import read, write
+
+        host = self._paint_host(node)
+        if host is None:
+            raise _err(f"{node!r} has no paint yet (add a layer first)")
+        stack = read(self.scene.graph, host)
+        made: list = []
+
+        def change(gr):
+            before = set(gr.nodes)
+            gr.upgrade_node(host)
+            write(gr, host, stack)
+            made.extend(sorted(set(gr.nodes) - before))
+
+        self._edit("paint as nodes", change)
+        return {"node": host, "layers": len(stack), "nodes": made}
 
     def paint_detail(self, node: str, detail: int) -> dict:
         """Texels a tile side the paint is laid down at: 0 the surface's own (8 on a new field), 8, 16 or 32 (4x
