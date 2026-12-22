@@ -7,6 +7,7 @@ import json
 import shutil
 import time
 import zipfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -546,6 +547,18 @@ def test_a_bundle_with_a_broken_description_is_refused_plainly(tmp_path, raw):
             "0123456789ab/asset.json": [len(raw), hashlib.sha256(raw).hexdigest()]}}))
     with pytest.raises(S.LibraryError):
         S.bring_in(f)
+
+
+# -- pictures ---------------------------------------------------------------------------------------------------------
+def test_every_preset_the_app_ships_has_its_picture():
+    """A new preset needs one too: scripts/library_pictures.py makes what is missing."""
+    rows = SRC._built_in()
+    assert [r["ref"] for r in rows if not r["picture"]] == []
+    shown = {Path(r["picture"]) for r in rows}
+    assert {f for f in SRC.PICTURES.rglob("*") if f.is_file()} == shown  # and none is left of a preset that went away
+    for f in shown:
+        data = f.read_bytes()
+        assert data[:2] == b"\xff\xd8" and 1500 < len(data) < 100_000, f
 
 
 # -- size -------------------------------------------------------------------------------------------------------------
