@@ -130,13 +130,16 @@ def showcase() -> dict:
 
 
 class Sampler:
-    """Where every thread is, 100 times a second while ``on``: seconds per stack of this repo's functions."""
+    """Where every thread is, 200 times a second while ``on``: the share of the time each of this repo's functions is
+    on a thread's stack, and what the window's thread is in while it has not come round (``beat``) for 0.1 s."""
 
     def __init__(self):
         import collections
         import threading
 
-        self.on, self.stacks, self.ticks = False, collections.Counter(), 0
+        self.on, self.ticks, self.beat = False, 0, time.perf_counter()
+        self.inside, self.stalls = collections.Counter(), collections.Counter()
+        self.main = threading.get_ident()
         threading.Thread(target=self._run, name="paint-sampler", daemon=True).start()
 
     def _run(self) -> None:
@@ -144,7 +147,7 @@ class Sampler:
 
         me = threading.get_ident()
         while True:
-            time.sleep(0.01)
+            time.sleep(0.005)
             if not self.on:
                 continue
             self.ticks += 1
@@ -156,15 +159,22 @@ class Sampler:
                 while f is not None:
                     c = f.f_code
                     if ("orrunfx" in c.co_filename or "orrunrender" in c.co_filename) and c.co_name != "_run":
-                        rows.append(f"{os.path.basename(c.co_filename)}:{f.f_lineno}:{c.co_name}")
+                        rows.append(f"{os.path.basename(c.co_filename)}:{c.co_name}")
                     f = f.f_back
-                if rows:
-                    self.stacks[names.get(ident, "?") + " | " + " < ".join(rows[:10])] += 1
+                for r in set(rows):
+                    self.inside[f"{names.get(ident, '?')} | {r}"] += 1
+                if ident == self.main and time.perf_counter() - self.beat > 0.1:
+                    self.stalls[" < ".join(rows[:9])] += 1
 
-    def report(self, strokes: int) -> None:
-        print(f"PAINT_PROFILE {self.ticks} ticks over {strokes} strokes; share of all ticks per stack", flush=True)
-        for k, v in self.stacks.most_common(30):
-            print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k[:600]}", flush=True)
+    def report(self) -> None:
+        self.on = False
+        for k, v in self.inside.most_common(75):
+            print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k}", flush=True)
+        for k, v in self.stalls.most_common(12):
+            print(f"PAINT_STALL {v} samples {k}", flush=True)
+        self.ticks = 0
+        self.inside.clear()
+        self.stalls.clear()
 
 
 KEEP: list = []  # the windows, so that Python never takes one down (part() leaves the process at once)
@@ -211,11 +221,15 @@ def scripted() -> dict:
         stop = 0.0  # the longest the window's thread was busy at a stretch: here events, below the picture
         while not answer.done() or w.busy or w.pending or w.geo_jobs._busy:
             a = time.perf_counter()
+            if sampler is not None:
+                sampler.beat = a
             B.app.processEvents()
             stop = max(stop, time.perf_counter() - a)
             time.sleep(0.001)
         answer.result()  # a script that failed raises here
         t1 = time.perf_counter()
+        if sampler is not None:
+            sampler.beat = t1 + 1e9  # the picture is waited for: no stall
         vp.render_to_image()
         seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
         stops.append([round(stop, 3), seconds[-1][1]])  # (the picture waits for its scene; a live view draws on)
@@ -226,6 +240,7 @@ def scripted() -> dict:
             sv = vp._rendered.sv
             parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
+    sampler = Sampler() if PROFILE else None
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
     retiled: list = []  # the scripts whose painted tiles the renderer that was up took in place
     parts: list = []  # where each new renderer's time went
@@ -235,7 +250,6 @@ def scripted() -> dict:
     rendered()
     start_s = round(time.perf_counter() - t0, 1)
     run('paint_smart_material("housing", "chipped_paint")')
-    sampler = Sampler() if PROFILE else None
     pauses: list = []  # Python's own collections over 50 ms: [after how many scripts, generation, seconds]
     began = [0.0]
 
@@ -251,16 +265,14 @@ def scripted() -> dict:
         run(f'paint_detail("housing", {detail})')
         first = len(seconds)
         if sampler is not None:
-            sampler.stacks.clear()
-            sampler.ticks, sampler.on = 0, True
+            sampler.on = True
         for i in range(10):
             x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
             run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
                 f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
         if sampler is not None:
-            sampler.on = False
             print(f"PAINT_PROFILE detail {detail}", flush=True)
-            sampler.report(10)
+            sampler.report()
         mine = [sum(x) for x in seconds[first:]]
         rounds[detail] = {"stroke_s": round(float(np.median(mine)), 3), "worst_s": round(max(mine), 3),
                           "window_stop_s": max(a for a, _b in stops[first:])}
