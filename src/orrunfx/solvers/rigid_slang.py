@@ -1,0 +1,444 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan): the solver new scenes use.
+
+The same bodies, bonds, sleep, debris and reports as ``rigid_newton.NewtonRigidSolver``, which older scenes keep
+(``settings.rigid_engine``). Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
+Warp arrays appear only where coupled solvers expect them (``colliders``).
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import warp as wp
+
+from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_planes
+from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
+from ..rigid.bonds import BondTable
+from ..rigid.core import MAX_EVENTS, Part, Plane, RigidCore
+from ..rigid.hull import box, convex_hull
+from ..rigid.sleep import SlangRigidSleep, island_labels
+from ..scene.scene import Scene
+
+WALL = 0.1  # half-thickness of the tank's walls [m]
+LIKE_MASSES = 10.0  # heaviest over lightest body up to which a pile needs only half the iterations (a heavy body on a light one more)
+FROZEN = 2
+
+
+class _View:
+    """A solver array other code reads (``numpy``) or sets (``assign``), like a Warp array."""
+
+    def __init__(self, get, put=None):
+        self.numpy = get
+        self.assign = put
+
+
+class _Glue:
+    """The bonds' side of the solver, as the reports read it."""
+
+    def __init__(self, core: RigidCore, table: BondTable):
+        self.core, self.table, self.bonds, self.count = core, table, table.bonds, len(table)
+        self.body_a, self.body_b = table.a, table.b
+        self.stiffness = table.stiffness
+
+    def forces(self) -> np.ndarray:
+        """Per bond, in the last substep: tension (N, negative = compression), shear (N), torque (N m)."""
+        return self.core.read("bforce")[: 3 * self.count].reshape(-1, 3).astype(float)
+
+    def broken_mask(self) -> np.ndarray:
+        return self.core.read("broken", np.int32)[: self.count] != 0
+
+    def break_events(self) -> list[tuple[int, int, str]]:
+        """(bond, substep, failure) for every break so far, in the order they happened."""
+        n = min(int(self.core.read("counters", np.int32)[0]), MAX_EVENTS)
+        ev = self.core.read("events", np.int32)[: 4 * n].reshape(-1, 4)
+        return sorted(((int(e[0]), int(e[1]), FAILURES.get(int(e[2]), "?")) for e in ev), key=lambda e: (e[1], e[0]))
+
+
+def tank_statics(scene, mu: float = 0.5) -> list:
+    """The tank's floor and walls, or a ground plane."""
+    if scene.tank is None:
+        return [Plane(friction=mu)]
+    lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
+    c, h = (lo + hi) / 2, (hi - lo) / 2
+    walls = [((c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL))]
+    walls += [((x, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])) for x in (lo[0] - WALL, hi[0] + WALL)]
+    walls += [((c[0], y, c[2]), (h[0], WALL, h[2])) for y in (lo[1] - WALL, hi[1] + WALL)]
+    return [Part(box(he), np.array(p, float), friction=mu) for p, he in walls]
+
+
+def _rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    t = 2.0 * np.cross(q[:, :3], v)
+    return v + q[:, 3:] * t + np.cross(q[:, :3], t)
+
+
+class SlangRigidSolver:
+    def __init__(self, name: str = "rigid", substeps: int = 48, iterations: int = 8):
+        self.name = name
+        self.substeps = substeps
+        self.iterations = iterations
+        self.model: Any = None
+        self.glue: Any = None
+
+    # -- SolverAdapter -----------------------------------------------------
+    def build(self, scene: Scene, device: str) -> None:
+        self.device = device
+        boxes = [o for o in scene.colliders() if o.solver == self.name]
+        self.names = [o.name for o in boxes]
+        index = {n: i for i, n in enumerate(self.names)}
+        parts: list = []
+        self._com: Any = []  # centre of mass in the body's reported frame
+        half, self._planes = [], []
+        for o in boxes:
+            weld = getattr(o, "weld", "")
+            if weld and (weld not in index or getattr(boxes[index[weld]], "weld", "")):
+                raise ValueError(f"rigid box {o.name!r} is welded to {weld!r}, which is not a free rigid box")
+            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, velocity=o.velocity))
+            self._com.append(np.zeros(3))
+            half.append(list(o.half_extents))
+            self._planes.append(box_planes(o.half_extents))
+        skip: list = []
+        bonds = self._add_breakables(scene, parts, half, skip)
+        bonds += self._add_joints(scene, boxes, len(bonds))
+        self._reported = len(bonds)  # welds come after: they never break and no report counts them
+        skip += [(b.a, b.b, k) for k, b in enumerate(bonds) if b.b >= 0 and b.kind == KIND_GLUE]
+        for i, o in enumerate(boxes):
+            if getattr(o, "weld", ""):
+                j = index[o.weld]
+                mid = 0.5 * (np.array(o.position, float) + np.array(boxes[j].position, float))
+                bonds.append(Bond(i, j, mid, np.array([0.0, 0.0, 1.0]), group="weld"))
+                skip.append((i, j, -1))
+        # the longest step: as the Newton solver's, half that where bonds can break (a blow has to travel through the
+        # pieces before the next bond is tested, or too few bonds break)
+        self.max_dt = 1.0 / (24.0 * 24.0 * (2.0 if bonds else 1.0))
+        n = len(parts)
+        mass = np.array([p.density * p.hull.volume for p in parts])
+        table = None
+        if bonds:
+            table = BondTable(bonds, np.array([p.position for p in parts]), np.array([p.rotation for p in parts]),
+                              solver_stiffness(bonds, 1.0 / mass, self.max_dt))
+        self._gravity = tuple(float(g) for g in scene.settings.gravity)
+        iterations = self.iterations
+        self._easy = table is None and n > 0 and bool(mass.max() <= LIKE_MASSES * mass.min())
+        if self._easy:
+            iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
+        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, iterations)
+        self._com = np.array(self._com, float).reshape(-1, 3)
+        self._half = np.array(half, np.float32).reshape(-1, 3)
+        self._radii = np.array([np.linalg.norm(p.hull.verts, axis=1).max() for p in parts])
+        self.glue = _Glue(self.core, table) if table is not None else None
+        self._views(mass)
+        self._colliders: Any = None
+        self._mirrored = False  # the boxes handed out are where the bodies are now
+        self._burn = self._burn_table(n)
+        self.sleep = SlangRigidSleep(self) if getattr(scene.settings, "sleep", False) and n else None
+        self.debris = self._make_debris(scene, len(bonds))
+        self.reset()
+
+    def _views(self, mass: np.ndarray) -> None:
+        core = self.core
+
+        def flags():
+            return np.where(core.read("held", np.int32)[: core.nb] != 0, 2, 1).astype(np.int32)
+
+        self.model = SimpleNamespace(
+            body_count=core.nb, body_mass=_View(lambda: mass.astype(np.float32)), gravity=_View(lambda: np.array([self._gravity])),
+            body_inertia=_View(lambda: core.inertia.astype(np.float32)), body_com=_View(lambda: self._com.astype(np.float32)),
+            body_flags=_View(flags))  # fmt: skip
+        self.state_0 = SimpleNamespace(body_q=_View(self.body_transforms, self._set_q),
+                                       body_qd=_View(lambda: core.read("v")[: 6 * core.nb].reshape(-1, 6), self._set_qd))
+
+    def _burn_table(self, n: int):
+        """Per body: how its material burns (BoxColliders.burn), or None when nothing here can burn."""
+        rows = np.zeros((n, 4), np.float32)
+        for bb in self.breakables:
+            m = bb.material
+            if m.char_rate <= 0.0:
+                continue
+            for p in bb.fracture.pieces:
+                # charred from every side: through once the front reaches the middle of its thinnest side
+                rows[bb.first_body + p.index] = (m.char_rate, m.ignition, m.density * m.heat_of_combustion,
+                                                 0.5 * float(np.ptp(p.hull_vertices, axis=0).min()))
+        return rows if rows[:, 0].any() else None
+
+    def _add_breakables(self, scene: Scene, parts: list, half: list, skip: list) -> list:
+        """Pieces of every breakable as convex bodies; returns the bonds between them."""
+        from ..destruction import build as D
+        from ..rigid.build import overlapping_hulls
+
+        self.breakables: list = []
+        bonds: list = []
+        floor = D.floor_height(scene)
+        hulls: list = []
+        for br in [x for x in scene.breakables if x.solver == self.name]:
+            fr, mat, first = D.break_up(br), D.material_of(br), len(parts)
+            for p in fr.pieces:
+                h = convex_hull(p.hull_vertices)
+                hulls.append((br.name, len(parts), p.hull_vertices + p.centre))
+                parts.append(Part(h, np.asarray(p.centre, float) + h.com, density=mat.density, friction=mat.friction,
+                                  velocity=tuple(br.velocity)))
+                self._com.append(h.com)
+                half.append(list(0.5 * np.ptp(p.hull_vertices, axis=0)))
+                self._planes.append(hull_planes(p.hull_vertices))
+            new = D.bonds_for(br, fr, first, floor)
+            self.breakables.append(D.BuiltBreakable(br.name, first, fr, mat, range(len(bonds), len(bonds) + len(new))))
+            bonds += new
+        skip += [(i, j, -1) for i, j in overlapping_hulls(hulls)]
+        return bonds
+
+    def _add_joints(self, scene: Scene, boxes: list, first_bond: int) -> list:
+        """Bonds of the scene's joints (constraint networks) between this solver's bodies."""
+        self.joints: dict[str, range] = {}
+        if not getattr(scene, "joints", None):
+            return []
+        from ..destruction import build as D
+        from ..destruction import joints as J
+
+        parts = {o.name: [J.box_part(i, o.position, o.half_extents)] for i, o in enumerate(boxes)
+                 if o in scene.rigid_boxes}
+        for built in self.breakables:
+            parts[built.name] = [J.hull_part(built.first_body + p.index, p.hull_vertices + p.centre)
+                                 for p in built.fracture.pieces]
+        bonds, ranges = J.network_bonds(scene.joints, parts, D.floor_height(scene))
+        self.joints = {k: range(r.start + first_bond, r.stop + first_bond) for k, r in ranges.items()}
+        return bonds
+
+    def _make_debris(self, scene: Scene, n_bonds: int):
+        """Debris chunks and dust thrown out where a breakable's bonds break (none for joints)."""
+        if not n_bonds or not self.breakables:
+            return None
+        from ..destruction.build import floor_height
+        from ..rigid.build import debris_table
+        from ..rigid.debris import RigidDebris
+
+        chunks, dust, size = debris_table(scene, self.breakables, n_bonds)
+        if not chunks.any() and not dust.any():
+            return None
+        return RigidDebris(self.core, chunks, dust, size, floor_height(scene))
+
+    def reset(self) -> None:
+        self._mirrored = False
+        self._idle = None  # the forces every body sleeps under, once all of them do (step has nothing to do then)
+        n = self.core.nb  # (arrays from the start: a checkpoint of a frozen body thaws after a resume)
+        self._frozen = np.zeros(n, bool)
+        self._frozen_qd = np.zeros((n, 6), np.float32)
+        self._region_of = np.full(n, -1, np.int64)
+        self.frozen_frames = 0
+        self.core.reset()
+        if self.debris is not None:
+            self.debris.reset()
+        if self.sleep is not None:
+            self.sleep.reset()
+
+    # -- activity regions (core/activity.py) ------------------------------------------------------------
+    def frozen_mask(self) -> np.ndarray:
+        return self._frozen
+
+    def regions(self):
+        """Busy islands (bodies moving together), for relevance. Sleeping bodies are not busy."""
+        from ..core.activity import Regions
+
+        n = self.core.nb
+        if not n:
+            return Regions.empty()
+        busy = (self.core.read("held", np.int32)[:n] & 1) == 0
+        label = island_labels(self)
+        x = self.core.read("x")[: 3 * n].reshape(n, 3).astype(np.float64)
+        v = self.core.read("v")[: 6 * n].reshape(n, 6).astype(np.float64)
+        frozen = self.frozen_mask()
+        if frozen.any():  # a frozen body moves as it did when it froze
+            v[frozen] = np.asarray(self._frozen_qd)[frozen]
+        r = self._radii
+        speed = np.linalg.norm(v[:, :3], axis=1) + np.linalg.norm(v[:, 3:], axis=1) * r
+        ids = np.unique(label[busy])
+        self._region_of = np.full(n, -1, np.int64)
+        if not len(ids):
+            return Regions.empty()
+        k = np.searchsorted(ids, label)
+        k[~busy | (k >= len(ids)) | (ids[np.minimum(k, len(ids) - 1)] != label)] = -1
+        self._region_of = k
+        lo, hi, sp = np.full((len(ids), 3), np.inf), np.full((len(ids), 3), -np.inf), np.zeros(len(ids))
+        m = k >= 0
+        np.minimum.at(lo, k[m], x[m] - r[m, None])
+        np.maximum.at(hi, k[m], x[m] + r[m, None])
+        np.maximum.at(sp, k[m], speed[m])
+        return Regions(lo, hi, sp)
+
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
+        """Freeze dormant islands (held still; velocity kept) and thaw relevant ones. None thaws all."""
+        n = self.core.nb
+        if not n:
+            return
+        frozen = self.frozen_mask().copy()
+        if levels is None:
+            want = np.zeros(n, bool)
+        else:
+            k = self._region_of
+            want = (k >= 0) & (np.asarray(levels)[np.maximum(k, 0)] == 0)
+            want |= frozen & (k < 0)  # nothing moved it: stays frozen
+        if np.array_equal(want, frozen):
+            return
+        v = self.core.read("v")[: 6 * n].reshape(n, 6)
+        held = self.core.read("held", np.int32)[:n]
+        freeze, thaw = want & ~frozen, frozen & ~want
+        self._frozen_qd[freeze] = v[freeze]
+        v[freeze] = 0.0
+        v[thaw] = self._frozen_qd[thaw]
+        self._set_qd(v)
+        self.core.write("held", np.where(want, held | FROZEN, held & ~FROZEN), np.int32)
+        self._frozen = want
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Once a frame: put still islands to sleep, and make room for more contacts before they run out."""
+        self._mirrored = False
+        if self._idle is not None:
+            assert self.sleep is not None
+            self.sleep.frames_asleep += self.core.nb
+            return
+        self.core.end_frame()
+        if self.sleep is not None:
+            if self.sleep.end_frame(frame_dt) and self.debris is None and not self._frozen.any():
+                self._idle = self.core.read("force")[: 6 * self.core.nb].reshape(-1, 6)
+        if self._frozen.any():
+            self.frozen_frames += int(self._frozen.sum())
+
+    def step(self, dt: float) -> None:
+        self.step_many(dt, 1)
+
+    joins_syncs = True  # a frame's sync steps may come in one step_many when no other solver is there
+
+    def step_many(self, dt: float, n: int) -> None:
+        self._mirrored = False
+        if self._idle is None:  # with every body asleep and nothing new pushing, a step would change nothing
+            if self._easy and n % 2 == 0:  # nobody to meet in between, and such bodies hold in steps twice as long
+                dt, n = 2.0 * dt, n // 2
+            self.core.step(dt, n)
+
+    def after_steps(self) -> None:
+        """The boxes handed out follow the bodies to where the steps left them: whoever pushes back at the end of this
+        handover reads them there, not one handover behind (a skin's springs shake with the extra lag)."""
+        if self._colliders is not None:
+            self.colliders()
+            self._mirrored = True
+
+    def graph_safe(self) -> bool:
+        return False  # not Warp work: a recorded Warp graph would leave it out
+
+    # -- reports -------------------------------------------------------------------------------------------
+    def stats(self) -> dict:
+        q = self.body_transforms()
+        out: dict[str, Any] = {"bodies": {n: {"position": q[i, :3].tolist(), "rotation": q[i, 3:].tolist()} for i, n in enumerate(self.names)}}
+        broken = self.glue.broken_mask() if self.glue is not None else np.zeros(0, bool)
+        if self.breakables:
+            out["breakables"] = {}
+            for bb in self.breakables:
+                n = len(bb.fracture.pieces)
+                cen = q[bb.first_body:bb.first_body + n, :3]
+                out["breakables"][bb.name] = {
+                    "pieces": n, "bonds": len(bb.bonds), "broken": int(broken[bb.bonds.start:bb.bonds.stop].sum()),
+                    "centre": cen.mean(axis=0).tolist(), "lowest": float(cen[:, 2].min()),
+                }
+        if self.debris is not None:
+            out["debris"] = self.debris.counts()
+        if self.sleep is not None:
+            out["sleep"] = self.sleep.stats()
+        if self._frozen.any() or self.frozen_frames:
+            out["frozen"] = {"bodies": int(self._frozen.sum()), "body_frames": int(self.frozen_frames)}
+        if self.joints:
+            out["joints"] = {k: {"bonds": len(r), "broken": int(broken[r.start:r.stop].sum())} for k, r in self.joints.items()}
+        return out
+
+    def joint_points(self) -> np.ndarray:
+        """World positions (M, 3) of the joint bonds that still hold (for the viewport's joint markers)."""
+        if not self.joints:
+            return np.zeros((0, 3))
+        idx = np.concatenate([np.arange(r.start, r.stop) for r in self.joints.values()]).astype(int)
+        idx = idx[~self.glue.broken_mask()[idx]]
+        a, out = self.glue.body_a[idx], self.glue.table.anchor_a[idx].copy()
+        on = a >= 0
+        if on.any():
+            x, q = self._poses()
+            out[on] = x[a[on]] + _rotate(q[a[on]], out[on])
+        return out
+
+    def joint_forces(self, name: str) -> np.ndarray:
+        """Per bond of a joint, last substep: (tension N, shear N, torque N m); broken bonds read 0."""
+        r = self.joints[name]
+        f = self.glue.forces()[r.start:r.stop]
+        return np.where(self.glue.broken_mask()[r.start:r.stop, None], 0.0, f)
+
+    def piece_transforms(self, name: str) -> np.ndarray:
+        """World transforms (x, y, z, qx, qy, qz, qw) of a breakable's pieces, in piece order."""
+        for bb in self.breakables:
+            if bb.name == name:
+                return self.body_transforms()[bb.first_body:bb.first_body + len(bb.fracture.pieces)]
+        raise KeyError(name)
+
+    # -- coupling ------------------------------------------------------------
+    def colliders(self) -> BoxColliders | None:
+        n, d = self.core.nb, self.device
+        if n == 0:
+            return None
+        if self._mirrored and self._colliders is not None:  # nothing moved since after_steps
+            self._mirrored = False
+            return self._colliders
+        q, v = self.body_transforms(), self.state_0.body_qd.numpy()
+        # speeds are asked for at the reported centre, not the centre of mass
+        v[:, :3] -= np.cross(v[:, 3:], _rotate(q[:, 3:], self._com)).astype(np.float32)
+        c = self._colliders
+        if c is None:
+            shapes: dict[str, Any] = {}
+            if self.breakables:  # pieces are not boxes: hand coupled solvers their real (convex) shapes
+                count = np.array([len(p) for p in self._planes], np.int32)
+                start = np.concatenate([[0], np.cumsum(count)[:-1]])
+                shapes["planes"] = wp.array(np.concatenate([np.asarray(p, np.float32).reshape(-1, 4) for p in self._planes]), dtype=wp.vec4, device=d)
+                shapes["plane_range"] = wp.array(np.stack([start, count], 1).astype(np.int32), dtype=wp.vec2i, device=d)
+            self._colliders = c = BoxColliders(
+                n, wp.array(q, dtype=wp.transform, device=d), wp.array(self._half, dtype=wp.vec3, device=d),
+                wp.array(v, dtype=wp.spatial_vector, device=d), wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=d),
+                wp.array(self.model.body_mass.numpy(), dtype=float, device=d), **shapes,
+                burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None)  # fmt: skip
+            return c
+        c.transform.assign(q)
+        c.velocity.assign(v)
+        return c
+
+    def apply_forces(self, batch: ForceBatch) -> None:
+        f, t = batch.force.numpy().astype(np.float64), batch.torque.numpy().astype(np.float64)
+        if batch.added_mass is not None:
+            # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
+            # fluid it drags along (see rigid_newton._stabilized_wrench); every equilibrium stays where it was
+            m, ma = self.core.mass, batch.added_mass.numpy().astype(np.float64)
+            w = np.where(ma > 0, m / (m + np.maximum(ma, 0.0)), 1.0)[:, None]
+            f = w * f - (1.0 - w) * m[:, None] * np.asarray(self._gravity)
+            t = w * t
+        if self._idle is not None:  # the GPU's own wake rule (rb_wake_mark), asked before the step is skipped
+            g = float(np.linalg.norm(self._gravity))
+            if (np.linalg.norm(f - self._idle[:, :3], axis=1) > self.core.force_share * self.core.mass[: len(f)] * g).any():
+                self._idle = None
+        self.core.write("force", np.concatenate([f, t], 1))
+
+    # -- data out ---------------------------------------------------------------
+    def _poses(self) -> tuple[np.ndarray, np.ndarray]:
+        n = self.core.nb
+        return self.core.read("x")[: 3 * n].reshape(n, 3), self.core.read("q")[: 4 * n].reshape(n, 4)
+
+    def body_transforms(self) -> np.ndarray:
+        x, q = self._poses()
+        return np.concatenate([x - _rotate(q, self._com), q], 1).astype(np.float32)
+
+    def _set_qd(self, v) -> None:
+        self._mirrored, self._idle = False, None
+        self.core.write("v", v)
+
+    def _set_q(self, a) -> None:
+        self._mirrored, self._idle = False, None
+        a = np.asarray(a, np.float64).reshape(-1, 7)
+        self.core.write("x", a[:, :3] + _rotate(a[:, 3:], self._com))
+        self.core.write("q", a[:, 3:])
+
+    def nonfinite(self) -> int:
+        """NaN or infinite numbers in the bodies' state (core/simulation.py asks every solver)."""
+        return int(sum((~np.isfinite(self.core.read(k))).sum() for k in ("x", "q", "v")))

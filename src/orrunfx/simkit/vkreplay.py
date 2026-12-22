@@ -191,6 +191,7 @@ class Replay:
         self._pool = pool.value
         self._layouts: dict[int, int] = {}
         self._kernels: list[Kernel] = []
+        self.modules: dict[str, dict[str, Kernel]] = {}  # prims.Kernels: a shader file's kernels by entry point
         self._recordings: list[Recording] = []
         self.timestamp_ns = 1e9 / float(device.info.timestamp_frequency)
 
@@ -223,14 +224,18 @@ class Replay:
         self._recordings.append(r)
         return r
 
+    def __del__(self):
+        """A sim that is thrown away (an edited scene is built again) gives its GPU work back, whoever forgot to."""
+        if getattr(self, "_pool", 0) and not sys.is_finalizing():  # (at exit the driver frees it all)
+            self.close()
+
     def close(self) -> None:
         a = self.api
         for r in self._recordings:
             r._free()
         self._recordings.clear()
-        from .prims import Kernels
-
-        Kernels.drop(self)
+        self.modules.clear()
+        self._kernels.clear()
         for lay in self._layouts.values():
             a.DestroyPipelineLayout(a.dev, lay, None)
         self._layouts.clear()

@@ -124,14 +124,11 @@ class Wet:
     """Per point wetness of one ``FibreSolver`` and the water it carries."""
 
     def __init__(self, solver, density: np.ndarray, roots: np.ndarray, dry_time: float = 1200.0):
-        d = solver.device
         S, n = solver.S, solver.n
         self.dry_time = float(dry_time)
-        self.wet = wp.zeros(S * n, dtype=float, device=d)
-        self.phi = wp.zeros(S * n, dtype=float, device=d)
-        self._corr = wp.zeros(S * n, dtype=wp.vec3, device=d)
-        self._rho_f = wp.array(np.broadcast_to(np.asarray(density, np.float64)[:, None], (S, n)).ravel()
-                               .astype(np.float32), dtype=float, device=d)
+        self.wet = solver._zeros(S * n, 1)
+        self.phi = solver._zeros(S * n, 1)
+        self._rho_f = solver._arr(np.broadcast_to(np.asarray(density, np.float64)[:, None], (S, n)).ravel(), 1)
         self._m0 = solver.mass.numpy().copy()
         self._applied = None
         if S > 1:
@@ -142,6 +139,11 @@ class Wet:
         else:
             spacing = 0.0
         self.reach = max(1.5 * spacing, 4.0 * float(solver.radius.numpy().max(initial=0.0)), 1e-4)
+        self._engine(solver)
+
+    def _engine(self, solver) -> None:
+        d = solver.device
+        self._corr = wp.zeros(solver.S * solver.n, dtype=wp.vec3, device=d)
         self._grid = wp.HashGrid(64, 64, 64, device=d)
         self._dummy = wp.zeros(1, dtype=wp.vec3, device=d)
 
@@ -165,7 +167,7 @@ class Wet:
 
     def carry(self, solver) -> None:
         """Wet points carry water: the mass grows by HOLD times the dry mass at full wetness (per frame)."""
-        w = self.wet.numpy()
+        w = self.wet.numpy().copy()  # Warp gives a view on the CPU: kept as it is, it would never differ from itself
         if self._applied is not None and np.abs(w - self._applied).max(initial=0.0) < 0.01:
             return
         self._applied = w

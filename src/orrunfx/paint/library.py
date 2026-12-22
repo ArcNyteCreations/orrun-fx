@@ -110,6 +110,21 @@ def _list(source: str, refresh: bool = False) -> list[dict]:
     return new
 
 
+def kept(source: str) -> dict[str, dict]:
+    """A site's materials by id from the list kept on this computer, however old ({} when there is none yet)."""
+    f = folder() / f"{_check(source)}.json"
+    try:
+        stamp = (str(f), f.stat().st_mtime_ns)
+        if _KEPT.get(source, (None,))[0] != stamp:
+            _KEPT[source] = (stamp, {a["id"]: a for a in json.loads(f.read_text(encoding="utf-8"))})
+        return _KEPT[source][1]
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+
+
+_KEPT: dict[str, tuple] = {}  # source: (its file and time, the materials by id)
+
+
 def _check(source: str) -> str:
     if source not in SOURCES:
         raise LibraryError(f"source is {' or '.join(SOURCES)}")

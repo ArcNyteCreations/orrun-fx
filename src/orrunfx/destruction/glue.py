@@ -25,39 +25,10 @@ Kinds other than glue arrive in the constraint-network phase; their solve is her
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 import numpy as np
 import warp as wp
 
-KIND_GLUE, KIND_HINGE, KIND_BALL, KIND_SPRING, KIND_SLIDER = 0, 1, 2, 3, 4
-KINDS = {"glue": KIND_GLUE, "weld": KIND_GLUE, "bolt": KIND_GLUE, "nail": KIND_GLUE, "fixed": KIND_GLUE,
-         "hinge": KIND_HINGE, "ball": KIND_BALL, "spring": KIND_SPRING, "slider": KIND_SLIDER}
-UNBREAKABLE = 1.0e30
-
-
-@dataclass
-class Bond:
-    """One constraint, in world coordinates at rest (built into device arrays by GlueNetwork)."""
-
-    a: int
-    b: int  # -1: the world
-    point: np.ndarray  # world anchor at rest
-    normal: np.ndarray  # unit, from a towards b (for tension and shear); any unit vector for joints
-    tension: float = UNBREAKABLE  # N: pulled apart along the normal
-    compression: float = UNBREAKABLE  # N: crushed along the normal
-    shear: float = UNBREAKABLE  # N: slid across the normal
-    torque: float = UNBREAKABLE  # N m: bent or twisted
-    kind: int = KIND_GLUE
-    axis: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 1.0]))  # hinge axis (world, at rest)
-    stiffness: float = 0.0  # N/m; 0 = rigid
-    group: str = ""  # the object or network it belongs to (reports)
-    # glue: the bond's real stiffness (E A / L). Bonds of one group are softened together just enough to
-    # converge, so loads still split between them in proportion to their real stiffness (a big facet
-    # carries more than a sliver; with rigid bonds the split would follow the solve order instead).
-    material_stiffness: float = 0.0
-    area: float = 0.0  # bonded area [m^2]: sets the bending stiffness, k * area / 6 (0: rigid in rotation)
-
+from .bonds import FAILURES, Bond, solver_stiffness
 
 @wp.func
 def _quat_vec(q: wp.quat):
@@ -311,9 +282,6 @@ def _tick(step: wp.array[wp.int32]):
     step[0] = step[0] + 1
 
 
-FAILURES = {1: "tension", 2: "compression", 3: "shear", 4: "torque"}
-
-
 def colour_bonds(a: np.ndarray, b: np.ndarray) -> list[np.ndarray]:
     """Greedy colouring: bonds in one colour share no body (the world is shared freely)."""
     colours: list[list[int]] = []
@@ -356,33 +324,6 @@ def _qrot(q, v):
     u = np.array(q[:3])
     w = q[3]
     return 2 * np.dot(u, v) * u + (w * w - np.dot(u, u)) * np.asarray(v) + 2 * w * np.cross(u, v)
-
-
-STIFFNESS_CAP = 30.0  # bonds may be this many times stiffer than their bodies' mass over dt^2
-
-
-def solver_stiffness(bonds: list[Bond], inv_mass: np.ndarray, dt: float) -> np.ndarray:
-    """Stiffness each bond is solved with [N/m]: its own ``stiffness`` if set, else its material
-    stiffness, scaled down per group (and capped per bond) so that bonds stay within STIFFNESS_CAP times
-    their bodies' mass over dt^2."""
-    k = np.array([bd.stiffness if bd.stiffness > 0 else bd.material_stiffness for bd in bonds], dtype=float)
-    groups: dict[str, list[int]] = {}
-    for i, bd in enumerate(bonds):
-        if bd.stiffness <= 0 and bd.material_stiffness > 0:
-            groups.setdefault(bd.group, []).append(i)
-    for idx in groups.values():
-        cap = []
-        for i in idx:
-            bd = bonds[i]
-            w = (inv_mass[bd.a] if bd.a >= 0 else 0.0) + (inv_mass[bd.b] if bd.b >= 0 else 0.0)
-            cap.append(STIFFNESS_CAP / (max(w, 1e-12) * dt * dt))
-        cap = np.array(cap)
-        # one scale for the group keeps its loads split by real stiffness; it is set by the typical bond, not
-        # the smallest piece (a few tiny shards round an impact made a whole pane as soft as a spring), and
-        # each bond is still held to its own cap
-        scale = min(1.0, float(np.percentile(cap / k[idx], 25)))
-        k[idx] = np.minimum(k[idx] * scale, cap)
-    return k
 
 
 class GlueNetwork:

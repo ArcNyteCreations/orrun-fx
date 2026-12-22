@@ -93,6 +93,8 @@ calls = {
     "quad_positions neighbour out of range": lambda: c.quad_positions(
         *(np.zeros((1, 3)) for _ in range(4)), np.ones(1), np.zeros(1, np.uint8), np.array([0, 1]), np.array([5]),
         np.ones(1), np.array([0]), np.array([0, 1]), 1),
+    "triplanar_read weights": lambda: c.triplanar_read(np.zeros((2, 2, 4)), np.zeros((3, 3)), np.zeros((2, 3))),
+    "triplanar_read no image": lambda: c.triplanar_read(np.zeros((0, 2, 4)), np.zeros((3, 3)), np.zeros((3, 3))),
     "quad_positions falling offsets": lambda: c.quad_positions(
         *(np.zeros((2, 3)) for _ in range(4)), np.ones(2), np.zeros(2, np.uint8), np.array([0, 2, 1]), np.array([1]),
         np.ones(1), np.array([0, 1]), np.array([0, 2]), 1),
@@ -112,7 +114,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 26, r.stdout
+    assert len(lines) == 28, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

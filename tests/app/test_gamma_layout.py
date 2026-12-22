@@ -154,6 +154,21 @@ def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatc
         T.use_theme("classic")
 
 
+def test_the_library_button_turns_to_its_icon_before_the_arm_reaches_left(app, monkeypatch):
+    _widen(monkeypatch, 170)
+    win = _window(app, 1920, 1080)
+    try:
+        st = win.stage
+        st.set_light("Default studio", True)
+        assert st.view_l.x() == int(win.viewport.width() * 0.2)
+        b = st.library_btn
+        assert not b.text() and not b.icon().isNull() and b.accessibleName() == "Library"
+        assert b.width() >= T.MIN_TARGET
+    finally:
+        win.close()
+        T.use_theme("classic")
+
+
 def test_sideways_words_at_full_width(wide):
     st = wide.stage
     assert not st.compact and wide.viewport.width() >= COMPACT_W

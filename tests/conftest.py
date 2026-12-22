@@ -56,6 +56,18 @@ if settings is not None:
         settings.load_profile("orrunfx")
 
 
+@pytest.fixture(scope="session")
+def vulkan():
+    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe)."""
+    pytest.importorskip("slangpy")
+    from orrunfx.simkit import device
+
+    try:
+        device.make_device()
+    except Exception as e:  # no Vulkan driver at all
+        pytest.skip(f"no Vulkan device: {e}")
+
+
 def pytest_addoption(parser):
     parser.addoption("--nightly", action="store_true", help="run heavy nightly tests (soak, huge scenes, agent)")
     parser.addoption("--gpu", action="store_true", help="run CUDA-only tests")
@@ -182,6 +194,8 @@ def _private_asset_library(tmp_path_factory):
     library in the real home folder of the machine running the tests (the PC runners use Tora's)."""
     if not os.environ.get("ORRUNFX_ASSET_DIR"):
         os.environ["ORRUNFX_ASSET_DIR"] = str(tmp_path_factory.mktemp("asset-library"))
+    if not os.environ.get("ORRUNFX_LIBRARY_DIR"):  # the Library (orrunfx.library)
+        os.environ["ORRUNFX_LIBRARY_DIR"] = str(tmp_path_factory.mktemp("library"))
     # the disk node cache: never the real user cache folder, and off unless a run asks for it
     # (ORRUNFX_NODE_CACHE=1 runs the whole suite through it), so cooked/reused stay as each test expects
     if not os.environ.get("ORRUNFX_NODE_CACHE_DIR"):

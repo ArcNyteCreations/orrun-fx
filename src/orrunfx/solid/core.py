@@ -17,6 +17,7 @@ import numpy as np
 
 from ..simkit import device as simdev
 from ..simkit.prims import Kernels, Mesh, buffer
+from ..simkit.readback import fetch
 from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
@@ -318,7 +319,7 @@ class SolidCore:
         warm starts all carry from substep to substep, so a resumed run is bit for bit the one that never stopped.
         One array and a flat index (name, size, ...), since buffers made on the first step (the contact grid) are
         not in a freshly built core, which a checkpoint path per buffer would need."""
-        raws = [(name, np.asarray(buf.to_numpy(), np.uint8).ravel()) for name, buf in self.b.items()]
+        raws = [(name, np.asarray(fetch(self.dev, buf), np.uint8).ravel()) for name, buf in self.b.items()]
         self.ckpt = np.concatenate([r for _, r in raws]) if raws else np.zeros(0, np.uint8)
         self.ckpt_index = [x for name, r in raws for x in (name, int(r.nbytes))]
 
@@ -452,7 +453,7 @@ class SolidCore:
     # -- results ----------------------------------------------------------------------------------------------------
     def read(self, name: str) -> np.ndarray:
         n = self.m.n
-        return self.b[name].to_numpy().view(np.float32)[: 3 * n].reshape(n, 3).copy()
+        return fetch(self.dev, self.b[name]).view(np.float32)[: 3 * n].reshape(n, 3).copy()
 
     def positions(self) -> np.ndarray:
         return self.read("x")
@@ -470,7 +471,7 @@ class SolidCore:
             self._fresh = True
 
     def _take(self, name: str, count: int, scale: float) -> np.ndarray:
-        raw = self.b[name].to_numpy().view(np.int64)[:count].copy()
+        raw = fetch(self.dev, self.b[name]).view(np.int64)[:count].copy()
         self.b[name].copy_from_numpy(np.zeros(max(count, 2), np.int64))
         return raw.astype(np.float64) / scale
 
@@ -484,7 +485,7 @@ class SolidCore:
         """Per vertex: the impulse it gave two-way shapes since the last call (n, 3) and which shape (n,; -1 none,
         the last one it touched); resets."""
         n = self.m.n
-        raw = self.b["react_v"].to_numpy().view(np.float32)[: 4 * n].reshape(n, 4).copy()
+        raw = fetch(self.dev, self.b["react_v"]).view(np.float32)[: 4 * n].reshape(n, 4).copy()
         self.b["react_v"].copy_from_numpy(np.zeros(4 * max(n, 1), np.float32))
         return raw[:, :3].astype(np.float64), raw[:, 3].astype(np.int64) - 1
 
@@ -502,5 +503,4 @@ class SolidCore:
 
     def close(self) -> None:
         self._drop_recordings()
-        Kernels.drop(self.rp)
         self.rp.close()

@@ -31,7 +31,7 @@ ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
            "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
            "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
-           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_point_impulse")
+           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_fm_strain")
 ARGS = 288  # bytes per argument record (gas.slang Args)
 GRID_BYTES = 112
 BOXF = 16
@@ -552,6 +552,7 @@ class VkGasSolver:
         self.flow_map = settings.velocity_advection == "flow_map"
         self._fm_k = 0  # steps taken in the current flow-map cycle
         self._fm_dt = 0.0  # the cycle's step (a cycle needs one fixed step)
+        self._fm_strain = 0.0  # the cycle's strain so far (settings.flow_map_strain)
         self._fm_n = 1  # substeps per step() (Courant under 1 for the flow map)
         if self.flow_map:
             if settings.flow_map_steps < 1:
@@ -632,7 +633,8 @@ class VkGasSolver:
             self._tb.buf, self._tb.n = self.r.buffer(4 * max(n, 64)), max(n, 64)
         f = list(fields) + [fields[0]] * (4 - len(fields))
         pl = self.r.plan()
-        pl.add("gas_tile_reduce", n * 64, g.addr, p=(*f, self._tb.buf), i=(what, len(fields)))
+        pl.add("gas_fm_strain" if what < 0 else "gas_tile_reduce", n * 64, g.addr, p=(*f, self._tb.buf),
+               i=(what, len(fields)))
         pl.run()
         return self._tb.buf.to_numpy().view(np.float32)[:n].copy()
 
@@ -680,6 +682,13 @@ class VkGasSolver:
         if not g.n_active:
             return 0.0
         return float(self._tile_values(1, [g["u"], g["v"], g["w"]]).max())
+
+    def max_strain(self, prefix: str = "") -> float:
+        """The largest strain rate (1/s, Frobenius norm) in the air: of ``u, v, w`` or of the fields so prefixed."""
+        g = self.grid
+        if not g.n_active:
+            return 0.0
+        return float(self._tile_values(-1, [g[prefix + c] for c in "uvw"]).max()) / g.dx
 
     def flux_substeps(self, dt: float) -> int:
         g = self.grid
@@ -816,7 +825,12 @@ class VkGasSolver:
                 pl.add("gas_scale", n, g.addr, p=(g[c.name],), s=(math.exp(-c.decay * dt),))
         pl.run()
         self._fm_k = k + 1
-        if self._fm_k >= self.s.flow_map_steps:
+        limit = self.s.flow_map_strain
+        if limit > 0.0:
+            last = self.max_strain(f"fm{k}_") * dt
+            self._fm_strain = last if k == 0 else self._fm_strain + last
+        # (the next step is taken to strain as much as this one, so the cycle ends before it passes the limit)
+        if self._fm_k >= self.s.flow_map_steps or (limit > 0.0 and not self._fm_strain + last <= limit):
             info = self._fm_reinit()
         self.time += dt
         self.steps += 1

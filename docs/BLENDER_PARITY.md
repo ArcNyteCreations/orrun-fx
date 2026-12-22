@@ -194,7 +194,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
-| Ocean | Missing | Oceans are listed in `FEATURE_PARITY.md` section 6. Home: Terrain bench. |
+| Ocean | Partial | Add > Ocean: a simulated piece of open sea with the sea drawn round it (`LIQUID.md`). Missing: a sea surface alone, chop. |
 | Particle Instance | Partial | Copy to Points. |
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
 | Remesh | Have | Field Quad Remesh (F6). |
@@ -297,7 +297,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Hair BSDF, toon, glass, translucent, refraction as separate BSDFs | Partial | Principled covers glass and translucency. Hair BSDF in the renderer is "next" (`FEATURE_PARITY.md`). |
 | Material settings (blend mode, backface culling, shadow mode, pass index, viewport display) | Missing | Home: Materials tray. |
 | Texture painting | Have | Paint on bricks (`PAINT_ON_BRICKS.md`), layers, masks, smart materials. Paint verb "not ready yet" in Stage. |
-| Material preview, asset thumbnails | Unverified | |
+| Material preview, asset thumbnails | Partial | The Library's pictures (`LIBRARY.md`); saved things keep the view at saving. |
 
 ### 3.6 World, render, output, view layer and scene
 
@@ -434,7 +434,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Text editor | Not planned | Script and edit through MCP and the agent panel. Python console: Unverified. |
 | Video sequencer | Undecided | |
 | File browser | Partial | File dialogs. |
-| Asset browser and asset libraries | Partial | Assets (`ASSETS.md`), presets, `install_asset`. Shared browser panel planned (`docs/plans/asset-browser.md`). |
+| Asset browser and asset libraries | Have | The Library (`LIBRARY.md`): drag in, save with versions, tags, bundles, shared folders. Node assets: `ASSETS.md`. |
 | Preferences | Have | `prefs.py`, `PREFERENCES.md`, remappable keymap. |
 | Info log, status bar, statistics | Partial | Activity and agent panels, cook state in the bottom arm. |
 | Undo history | Have | `get_history`, undo, redo. |
@@ -517,7 +517,7 @@ Rules for trays:
 | Paint | Layers, Brush, Masks | Material settings, texture painting tools |
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |
-| Terrain | Terrain tools, Ocean | Ocean, landscape (Missing today) |
+| Terrain | Terrain tools, Ocean | Ocean (as water, Add > Ocean), landscape (Missing today) |
 | Layout | Collections, Camera, Scene map | Collections, camera objects, annotate, quad view (Undecided) |
 
 Two verbs are in the list of twelve but not yet in the verb bar: Terrain and Layout (the bar has ten verbs, with Model

@@ -112,6 +112,7 @@ from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..library.commands import LIBRARY_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -426,7 +427,9 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "create_zone": "Adding a zone"}
+              "create_zone": "Adding a zone", "library_place": "Adding from the library",
+              "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
+              "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
 
 
 def plain_step(label) -> str:
@@ -719,6 +722,8 @@ class MainWindow(QMainWindow):
         # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
         self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
                                tip="Every object around you from above, the side or in 3D; click selects, F flies")
+        self.act_library = A("Library", lambda: self.toggle_library(), "Ctrl+Shift+L", "filebrowser",
+                             tip="Objects, materials, lighting, effects and scenes to drag into the shot, and your own")
         self.act_minimap = A("Minimap", lambda: self.toggle_minimap(), "Shift+M", "view_ortho",
                              tip="A small map in the shot's corner; its expand button opens the full Map")
         from PySide6.QtGui import QDesktopServices
@@ -776,6 +781,9 @@ class MainWindow(QMainWindow):
         self.act_add_water = A("Water", self.add_water, None, "mod_fluidsim",
                                tip="Water (FLIP): a column in the tank that breaks and splashes, or a pool on the "
                                    "ground; no domain box needed")
+        self.act_add_ocean = A("Ocean", self.add_ocean, None, "mod_fluidsim",
+                               tip="A piece of open sea with a fresh wind's waves, simulated as water that things can "
+                                   "float and splash in, and the sea drawn round it")
         self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
                                tip="A block of the older particle fluid (SPH) in the tank")
         self.add_node_menu = QMenu("Node")
@@ -802,9 +810,11 @@ class MainWindow(QMainWindow):
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+            self.act_add_ocean.setEnabled(False)
+            self.act_add_ocean.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
+        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
@@ -1269,6 +1279,12 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # the Library: everything reusable with its picture (docs/LIBRARY.md)
+        from .library_panel import LibraryPanel
+
+        self.library_panel = LibraryPanel(self)
+        self.library_dock = self._dock("Library", "filebrowser", self.library_panel, Qt.LeftDockWidgetArea)
+        self.library_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -1606,6 +1622,56 @@ class MainWindow(QMainWindow):
             self.map_dock.setVisible(vis)
         if self.map_dock.isVisible() or "Map" in getattr(self, "stage_open", []):
             self.map_panel.refresh(force=True)
+
+    def toggle_library(self, on: bool | None = None) -> None:
+        if self.stage is not None:
+            self.toggle_drawer("Library", on)
+        else:
+            self.library_dock.setVisible((not self.library_dock.isVisible()) if on is None else on)
+
+    def open_library(self, kind: str) -> None:
+        """The Library on one kind of thing (the Paint box's Free Materials)."""
+        self.toggle_library(True)
+        self.library_panel.show_kind(kind)
+
+    def _on_library_done(self, name: str, result, origin: str) -> None:
+        self.library_panel.on_done(name, result)
+        if not isinstance(result, dict):
+            return
+        if name == "library_place" and "scene" not in result:
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._refresh_handles()
+            self._show_light()
+            if self.lighting_panel.isVisible():
+                self.lighting_panel.reload()
+            if "lighting" in result or "sky" in result:
+                self.viewport.update()
+                if self.viewport.shading not in self.LIGHT_VIEWS:
+                    self.set_shading("lit")
+            elif origin == "UI" and self.engine.scene.object_names():  # (nodes alone have nothing to simulate)
+                self._scene_changed(self.slider.value())
+            made = next((n for n in result.get("objects", []) if n in self.engine.scene.object_names()), None)
+            if made and origin == "UI":
+                self.select(made)
+        if origin != "UI":
+            return
+        said = {"library_place": lambda r: "; ".join([f"Added {r['placed']}", *r.get("notes", [])]),
+                "library_save": lambda r: f"Saved {r['name']} to the library" + (
+                    f" as version {r['version']}" if r["version"] > 1 else "") + (
+                    f"; {len(r['missing'])} file(s) it reads are not on this computer" if r["missing"] else "") + (
+                    "; " + "; ".join(r["notes"]) if r["notes"] else ""),
+                "library_export": lambda r: f"Exported {', '.join(r['assets'])} to {Path(r['path']).name}",
+                "library_import": lambda r: f"Added {', '.join(a['name'] for a in r['assets'])} to the library",
+                "library_uses": lambda r: "Used in " + (", ".join(dict.fromkeys(
+                    f"{Path(u['scene']).name if u['scene'] else 'this scene'}" + (f" (version {u['version']})" if u["version"]
+                                                                                 else "") for u in r["uses"]))
+                    or "no scene there"),
+                "library_restore": lambda r: f"Restored {r['restored']}" if "restored" in r else ""}.get(name)
+        text = said(result) if said else ""
+        if text:
+            self.notice(text, 8000)
 
     def toggle_minimap(self, on: bool | None = None) -> None:
         """Shift+M: the small Plan map in the shot's corner."""
@@ -2639,9 +2705,28 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell)
+        from ..solvers.liquid import ONE_WATER
+
+        # it joins the first water's solver, so it is the same water
+        same = {k: getattr(sc.liquid_bodies[0], k) for k in ONE_WATER} if n else {"foam": 1.0}
+        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, **same)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_ocean(self) -> None:
+        """An 8 m piece of open sea, 2 m deep, still water at z = 0, under a fresh wind: the FLIP liquid with the sea's
+        waves at its sides, and the sea drawn round it. Not in a scene with a tank, whose walls would cut it."""
+        if self.engine.scene.tank is not None:
+            self.notice("The sea needs a scene without a tank: delete the tank first", 8000)
+            return
+        name = self._new_name("ocean")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_object", kind="liquid_body", name=name, lo=[-4.0, -4.0, -2.0], hi=[4.0, 4.0, 0.0], cell=0.2,
+                  foam=1.0, foam_life=8.0, density=1025.0, ground=False, ocean_wind=8.0, ocean_fetch=3.0)
         self._select_after = name
         self._scene_changed(target)
 
@@ -2954,6 +3039,7 @@ class MainWindow(QMainWindow):
         if command in ("new_scene", "load_scene") and self.pending == 0 and not any(self.engine.get_history().values()):
             self._first_scene = True  # the untouched startup scene: undoing back to it is not a step (_undo_floor)
         self.pending += 1
+        self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
@@ -2965,11 +3051,18 @@ class MainWindow(QMainWindow):
         if self.pending == 0:
             self._work = (work_word(command, args), time.monotonic())
         self.pending += 1
+        self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:
             st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
+
+    def _note_edit(self, command: str) -> None:
+        if command in ("new_scene", "load_scene", "save_scene"):
+            self._edit_waiting = False  # the open scene is replaced, or written with every edit sent before
+        elif changes_scene(command) and command not in ("bake", "export_baked_gas"):
+            self._edit_waiting = True
 
     # -- agents on the live link -------------------------------------------------------------
     def start_agent_link(self, port: int = 0, path=None):
@@ -3184,12 +3277,12 @@ class MainWindow(QMainWindow):
 
         return folder(self.prefs, key)
 
-    def save_scene_quick(self) -> None:
-        """Ctrl+S: save over the scene's own file, or ask for one the first time."""
+    def save_scene_quick(self) -> bool:
+        """Ctrl+S: save over the scene's own file, or ask for one the first time. False when none was picked."""
         if self.scene_path:
             self._save_to(self.scene_path)
-        else:
-            self.save_scene()
+            return True
+        return self.save_scene()
 
     def _save_to(self, path: str) -> None:
         self.send("save_scene", path=path)
@@ -3197,13 +3290,14 @@ class MainWindow(QMainWindow):
         self.scene_label.setText(Path(path).stem)
         self.notice(f"Saved {Path(path).name}", 4000)
 
-    def save_scene(self) -> None:
+    def save_scene(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
                                               self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
                                               SCENE_FILTER)
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
+        return bool(path)
 
     def view_thumbnail(self):
         """A picture of the viewport as it is now (for the start screen's recent scenes)."""
@@ -4653,12 +4747,23 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.stage is not None and self.stage._note.startswith("Empty scene"):
             self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
             self.node_view.set_cooking(())
         from .export import done_text
 
+        if name in LIBRARY_COMMANDS:
+            self._on_library_done(name, result, origin)
+            if name == "library_place" and isinstance(result, dict) and "scene" in result:
+                name = "new_scene"  # another scene opened, without a file of its own: Save asks where
+                self.preset = self.scene_path = self.recovered_from = None
+                for a in self.preset_actions.values():
+                    a.setChecked(False)
+                self._clear_cache()
+                if origin == "UI" and self.engine.scene.object_names():
+                    self.send("build")
         said = done_text(name, result) if origin == "UI" else None
         if said:
             self._exporting = None
@@ -4675,6 +4780,10 @@ class MainWindow(QMainWindow):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
         if name in ("load_scene", "new_scene"):
             self._history_queued = {"undo": 0, "redo": 0}  # another history: nothing waits on the old one
+            baked = (result.get("baked") if isinstance(result, dict) else None) or {}
+            self._baked_frames, self._baked_gas = baked.get("frames", 0), baked.get("gas_frames", 0)
+            if self._baked_frames:
+                self.notice(f"This scene's bake is back: {self._baked_frames} frames", 8000)
         if name in ("load_scene", "new_scene") and getattr(self, "_first_scene", False):
             self._first_scene = False
             u = getattr(self.engine, "_undo", [])
@@ -4743,6 +4852,9 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+            if self._close_when_saved:
+                self._close_when_saved = False
+                QTimer.singleShot(0, self, self.close)
         if name == "field_to_physical" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
@@ -4870,6 +4982,7 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.pending == 0:
             self.node_view.set_cooking(())
         if message.startswith("set_node_param:"):
@@ -4903,6 +5016,8 @@ class MainWindow(QMainWindow):
             self.notice(f"Export failed: {message.split(':', 1)[-1].strip()}", 12000)
         if message.startswith("set_character_sliders:") and self._slider_sends:
             self._slider_sends.pop(0)
+        if message.startswith("save_scene:"):
+            self._close_when_saved = False  # nothing was written: the window stays open
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
@@ -5309,6 +5424,7 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_library_drop = self._on_library_drop
         self.viewport.on_groom = self._on_groom
         self.viewport.on_cloth = self._on_cloth
         self.viewport.on_cloth_drag = self._on_cloth_drag
@@ -5389,6 +5505,9 @@ class MainWindow(QMainWindow):
         self.shelf.show()
         if self.shelf.float_btn.isChecked() != on:
             self.shelf.float_btn.setChecked(on)
+
+    def _on_library_drop(self, ref: str, point) -> None:
+        self.library_panel.place(ref, point if point is not None else self.viewport.middle_point())
 
     def _on_tool_drop(self, key: str, position) -> None:
         if key == "box" and position is not None:
@@ -5711,6 +5830,8 @@ class MainWindow(QMainWindow):
             self._fill_bake_lens(node_id, node["params"])
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
+        if t.name == "sim_scene":
+            self._fill_sim_scene_lens()
         if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
             from . import shapes_panel
 
@@ -5768,6 +5889,25 @@ class MainWindow(QMainWindow):
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
         self.params_layout.addWidget(shot)
+
+    def _fill_sim_scene_lens(self) -> None:
+        """A Sim Scene node: which sims of this shot act on each other now."""
+        from ..core.nodegraph import NODE_TYPES
+        from ..coupling.sim_scene import pairs_in
+
+        names = NODE_TYPES["sim_scene"].params
+        panel = PropPanel("In this shot")
+        pairs = pairs_in(self.engine.scene)
+        for k, on in pairs.items():
+            lab = QLabel(f"{names[k].label}  ·  {'push each other' if on else 'off: pass through'}")
+            lab.setObjectName("simPair" if on else "faint")
+            lab.setWordWrap(True)
+            panel.body_layout.addWidget(lab)
+        if not pairs:
+            none = QLabel("No two sims here can meet yet")
+            none.setObjectName("faint")
+            panel.body_layout.addWidget(none)
+        self.params_layout.addWidget(panel)
 
     def _select_wired(self, name: str) -> None:
         if name in self.engine.scene.object_names():
@@ -7498,7 +7638,8 @@ class MainWindow(QMainWindow):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
-                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None)}.get(name)
+                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Library": getattr(self, "library_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -8261,7 +8402,44 @@ class MainWindow(QMainWindow):
                                   frame, self.end_frame)
         self.stage.set_playing(self.play_timer.isActive())
 
+    ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
+    _close_when_saved = False
+    _edit_waiting = False  # an edit was sent and the queue has not emptied since
+
+    def unsaved(self) -> bool:
+        """Has the scene changes no file holds, or edits still waiting their turn? (An untouched new or sample scene
+        has none.)"""
+        return self._edit_waiting or self._undo_top() is not self._saved_top or bool(self.recovered_from and not self.scene_path)
+
+    def _may_close(self, ask=None) -> bool:
+        """Ask about unsaved changes before closing. True: close now. Save closes once the file is written.
+        ``ask() -> "save" | "discard" | "cancel"`` replaces the dialog in tests."""
+        if not self.ask_to_save or not self.unsaved():
+            return True
+        choice = (ask or self._ask_save)()
+        if choice == "save":
+            self.stop()
+            self.cancel_cook()
+            if self._baking is not None:  # the save waits its turn behind the bake: stop it, its frames are kept
+                self._baking["cancel"] = True
+                self.engine.cancel_bake()
+            self._close_when_saved = self.save_scene_quick()  # no file picked: the window stays
+        return choice == "discard"
+
+    def _ask_save(self) -> str:
+        name = Path(self.scene_path).name if self.scene_path else "this scene"
+        box = QMessageBox(QMessageBox.Question, "Save Changes", f"Save changes to {name} before closing?", parent=self)
+        save = box.addButton("Save", QMessageBox.AcceptRole)
+        drop = box.addButton("Don't Save", QMessageBox.DestructiveRole)
+        box.setEscapeButton(box.addButton("Cancel", QMessageBox.RejectRole))
+        box.setDefaultButton(save)
+        box.exec()
+        return "save" if box.clickedButton() is save else "discard" if box.clickedButton() is drop else "cancel"
+
     def closeEvent(self, e):
+        if not self._may_close():
+            e.ignore()
+            return
         if self.match_window is not None:
             self.match_window.results.close()  # a body still being read must not land on a closed window
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
@@ -8269,11 +8447,14 @@ class MainWindow(QMainWindow):
         self.prefs_link.closing()
         self.stop_agent_link()
         self._close_map()
+        self.library_panel.shut()
         self.stop()
         self.thread.quit()
         self.geo_jobs.close()
         if self.brick_jobs is not None:
             self.brick_jobs.close()
+        from .recovery import drop_frames, keep_frames
+
         worker, engine, autosave = self.worker, self.engine, self.autosave_path
         self.autosave_path = None
 
@@ -8281,6 +8462,8 @@ class MainWindow(QMainWindow):
             worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
             if autosave is not None:
                 engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+            if not keep_frames(engine, autosave, engine.scene_path):  # a saved scene's bake is there next time
+                drop_frames(engine, autosave)
 
         if self.thread.wait(5000):
             wind_down()
@@ -8334,7 +8517,9 @@ class MainWindow(QMainWindow):
                 self.notice(f"Could not recover the autosave: {err}", 8000)
                 return "failed"
             # the crashed session's bake: baking the recovered scene again carries on from its last checkpoint
-            baked = self.autosave_path is not None and R.adopt_cache(left.path, self.autosave_path)
+            # (a bake that belongs to a saved scene goes back to that scene)
+            baked = (not R.give_back(left.path.with_suffix(".where")) and self.autosave_path is not None
+                     and R.adopt_cache(left.path, self.autosave_path))
             self.stop()
             self.cancel_cook()
             self.preset = None

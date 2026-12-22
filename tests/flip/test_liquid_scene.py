@@ -43,7 +43,7 @@ def test_water_surface_is_a_brick_store(vulkan):
     e.set_tank([-0.3, -0.3, 0.0], [0.3, 0.3, 0.5])
     e.step(6)
     s = snapshot(e)
-    assert set(s.liquid_surfaces) <= {"pond", "pond spray"}  # the water, and its spray as droplets of its own
+    assert set(s.liquid_surfaces) <= {"pond", "pond::spray"}  # the water, and its spray as droplets of its own
     st = s.liquid_surfaces["pond"]
     assert len(st.levels[0]) > 0
     d = st.sample_sdf(np.array([[-0.15, 0.0, 0.03], [0.0, 0.0, 0.45]]))

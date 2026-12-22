@@ -6,6 +6,8 @@ There is no domain box: the grid follows the water. What holds it is colliders: 
 ground plane (z = 0, when a body asks for it and there is no tank), and the coupled solvers' colliders:
 - rigid -> liquid, lagged: boxes and fracture pieces are walls the water pushes back (buoyancy, splashes, a crate
   carried along), its pressure summed per body over the handover and handed back as forces;
+- mpm -> liquid, both ways ("mixture" rule, files of format 24 and newer): sand, snow, mud and jelly share the
+  water's cells (coupling/sediment.py: drag, one pressure, buoyancy, displacement);
 - anim -> liquid, field -> liquid, character -> liquid, one way: animated boxes, field parts (as bricks) and
   characters' skin push the water.
 
@@ -29,12 +31,24 @@ SLEEP_SPEED = 0.1  # of sqrt(g dx): an RMS speed under this counts as at rest
 SLEEP_AFTER = 1.0  # seconds at rest before the water sleeps
 SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities back)
 MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
-SPRAY = " spray"  # surface_stores' key of a body's spray droplets: its name and this
+SPRAY = "::spray"  # surface_stores' key of a body's spray droplets: its name and this
+FOAM = "::foam"  # and of its foam and bubbles
+SEA = "::sea"  # and of the open sea drawn round an ocean tank
+FOAM_COLOUR = (0.86, 0.9, 0.92)
 SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
 SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
 SURFACE_RADIUS = 1.2  # spacings: the wide kernel's smoothing pulls the surface in; this keeps still water's level
 MAX_SURFACE_LEVELS = 8  # levels of a water's stores (the film reads 9 at most; spray across 10 m made 10)
 SPRAY_RADIUS = 0.4  # spacings: a droplet's radius (0.2 cells: millimetres at a 1 cm cell)
+
+
+# what every body of water in one Liquid Solver shares
+ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life")
+
+
+def body_of(name: str) -> str:
+    """The water a surface store belongs to (its own name, or its spray's, foam's or sea's)."""
+    return name.removesuffix(SPRAY).removesuffix(FOAM).removesuffix(SEA)
 
 
 class _Points:
@@ -75,6 +89,7 @@ class _Handover:
         self.surface_key = None
         self.surface_maker = None  # orrunfx.mpm.surface.ParticleSurface over the water's particles (not spray)
         self.spray_maker = None  # and one over the spray droplets
+        self.foam_maker = None  # and one over the foam and bubbles
         self.surface_stores: dict = {}
         self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
         self.field_version = None
@@ -96,6 +111,16 @@ def seed_body(b: LiquidBody, spacing: float) -> np.ndarray:
     elif b.shape != "box":
         raise ValueError(f"water {b.name!r}: shape {b.shape!r} (box or sphere)")
     return x
+
+
+def ocean_of(b: LiquidBody, dx: float):
+    """The sea ``b`` is a piece of (flip/ocean.py), or None. Waves too short for cells of ``dx`` are left out."""
+    if not b.ocean_wind > 0:
+        return None
+    from ..flip.ocean import Ocean
+
+    return Ocean(wind=float(b.ocean_wind), fetch=1000.0 * float(b.ocean_fetch), direction=float(b.ocean_direction),
+                 depth=float(b.ocean_depth), shortest=8.0 * dx, seed=int(b.seed))
 
 
 class LiquidSolver:
@@ -120,6 +145,7 @@ class LiquidSolver:
         self.device = device
         self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
+        self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
         if not dx > 0:
@@ -128,29 +154,57 @@ class LiquidSolver:
         xs, vs = [], []
         self.ranges: dict[str, tuple[int, int]] = {}
         n0 = 0
+        sea = ocean_of(self.bodies[0], dx) if self.bodies else None  # (one body then: check_scene)
+        wet = 0
         for b in self.bodies:
-            x = seed_body(b, dx / 2.0)
+            if sea is not None:
+                from ..flip.ocean import seed_tank
+
+                x, v, wet = seed_tank(sea, b.lo, b.hi, dx, int(b.seed))
+                v = v + np.asarray(b.velocity, np.float32)
+            else:
+                x = seed_body(b, dx / 2.0)
+                v = np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape)
             xs.append(x)
-            vs.append(np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
+            vs.append(v)
             self.ranges[b.name] = (n0, n0 + len(x))
             n0 += len(x)
         x = np.concatenate(xs).astype(np.float32) if xs else np.zeros((0, 3), np.float32)
         v = np.concatenate(vs).astype(np.float32) if vs else np.zeros((0, 3), np.float32)
         first = self.bodies[0] if self.bodies else LiquidBody("x")
-        ground = 0.0 if (scene.tank is None and any(b.ground for b in self.bodies)) else None
+        ground = 0.0 if (scene.tank is None and sea is None and any(b.ground for b in self.bodies)) else None
         kill = min((float(b.kill_height) for b in self.bodies), default=-100.0)
         self.core = FlipCore(dx, x, v, density=float(first.density), gravity=scene.settings.gravity, ground=ground,
-                             kill_z=kill, flip=float(first.flip))
+                             kill_z=kill, flip=float(first.flip), viscosity=float(first.viscosity),
+                             tension=float(first.tension), contact_angle=float(first.contact_angle))
+        self.core.sheet_by_mass = bool(getattr(scene.settings, "sims_together", False))  # (older files keep their results)
+        if sea is not None:
+            from ..flip.ocean import OceanTank
+
+            OceanTank(self.core, sea, first.lo, first.hi, wet)
+        self.foam = None
+        if first.foam > 0 and len(x):
+            from ..flip.foam import Foam
+
+            self.foam = Foam(self.core, amount=float(first.foam), life=float(first.foam_life))
         self.static_boxes = np.zeros((0, 24), np.float32)
         if scene.tank is not None:  # walls reach down through the floor: no seam for water to be pushed into
             from ..flip.gates import tank_boxes
 
             self.static_boxes = tank_boxes(scene.tank.lo, scene.tank.hi)
         self._t = _Handover()
+        self._box_src: list = []  # whose box each one is (None: the tank's)
         self.reset()
 
     def reset(self) -> None:
         self.c.reset()
+        if self.c.ocean is not None:
+            self.c.ocean.reset()
+        if self.foam is not None:
+            self.foam.reset()
+        if self.mixture is not None:
+            self.mixture[0].reset()
+            self.c.set_sediment(None)
         self.time = 0.0
         self.frame_calls = 0
         self.asleep = False  # at rest with nothing moving it: calls are skipped, state kept
@@ -251,18 +305,44 @@ class LiquidSolver:
         self._last_boxes = now
         return moved
 
+    def mixture_exchange(self, source: str) -> dict:
+        """The last step's exchange with the MPM material in the water."""
+        return {} if self.mixture is None else {"impulse": self.mixture[0].exchanged}
+
+    def _material_moves(self) -> bool:
+        """MPM material in or near the water that is not at rest either."""
+        if self.mixture is None:
+            return False
+        exchange, mpm = self.mixture
+        if mpm.c.max_speed < SLEEP_SPEED * math.sqrt(9.81 * self.c.dx):
+            return False
+        return exchange.active or exchange.near(mpm.c, self.c, 2.0 * mpm.c.dx + mpm.c.max_speed * SLEEP_CHECK)
+
+    takes_mixture = "water"  # what a gas it shares cells with (Coupler, mode "mixture") reads it as
+
+    def set_mixture(self, source: str, mpm) -> None:
+        """Couple with an MPM solver's material through the grid (Coupler, mode "mixture")."""
+        from ..coupling.sediment import Sediment
+
+        g = math.sqrt(sum(float(a) ** 2 for a in self.scene.settings.gravity))
+        exchange = Sediment(mpm.materials, 0.5 * mpm.c.dx, g)
+        self.mixture = (exchange, mpm)
+        mpm.set_fluid_listener(exchange)
+
     def _due(self) -> float:
         """Time the water may go before its next step: what keeps it under a cell of motion per step (its own
         speed, a falling start, a moving collider), at most MAX_HOLD so lagged forces stay fresh."""
         c = self.c
         speed = c.max_speed + c.box_speed + 9.81 * MAX_HOLD
+        if self.mixture is not None and self.mixture[0].active:
+            speed = max(speed, self.mixture[1].c.max_speed + 9.81 * MAX_HOLD)
         return min(MAX_HOLD, c.cfl * c.dx / max(speed, 1e-6))
 
     def step(self, dt: float) -> None:
         """Called on every coupling handover; steps the water only when its own limit is due (the others may hand
         over far more often than water needs: XPBD rigid bodies at 24 per frame). In between, reaction forces
         hold their last value."""
-        moving = self._colliders_move()
+        moving = self._colliders_move() or self._material_moves()
         if self.asleep and moving:
             self.asleep, self.calm = False, 0.0
         self.time += dt
@@ -270,6 +350,10 @@ class LiquidSolver:
         self._t.dt = 0.0  # no new reaction forces unless the water steps now
         if self.asleep or self.frozen:
             self.slept_calls += 1
+            if self.frozen and self.mixture is not None:
+                self.mixture[0].release(self.mixture[1].c, self.c)
+            if self.foam is not None and self.foam.n and not self.frozen:
+                self.foam.step(dt)  # still water, but its foam goes on fading
             return
         self._acc += dt
         if self._acc < self._due() * (1.0 - 1e-6):
@@ -284,7 +368,13 @@ class LiquidSolver:
             j = j if j is not None and len(j) == len(pts) else np.zeros((len(pts), 3))
             self.c.set_sheet(pts, j)  # every step, so an impulse is spent once
             self._t.sheet_j = None
-        self.c.run(h)
+        if self.mixture is not None:
+            exchange, mpm = self.mixture
+            exchange.step(mpm.c, self.c, h)
+        else:
+            self.c.run(h)
+        if self.foam is not None:
+            self.foam.step(h)
         self._t.dt = h
         self._t.pushed = None
         self.steps += 1
@@ -300,7 +390,7 @@ class LiquidSolver:
             calm = rms < SLEEP_SPEED * math.sqrt(9.81 * self.c.dx)
             self.calm = self.calm + self._since_check if calm else 0.0
             self._since_check = 0.0
-            self.asleep = self.calm >= SLEEP_AFTER
+            self.asleep = self.calm >= SLEEP_AFTER and self.c.ocean is None  # (the sea never rests)
 
     # -- activity regions (core/activity.py) ------------------------------------------------------------------------
     def regions(self):
@@ -342,6 +432,13 @@ class LiquidSolver:
         j = getattr(t, "sheet_j", None)
         t.sheet_j = imp.copy() if j is None or j.shape != imp.shape else j + imp
 
+    def liquid_field(self):
+        """The water for hair to get wet in (rule liquid -> hair, mode "field")."""
+        from ..coupling.liquid import CoreLiquid
+
+        c = self.c
+        return CoreLiquid(c, float(c.dx), float(c.density * c.dx**3 / 8), float(c.density)) if c.n else None
+
     def surface_flow(self, source: str):
         """Two way with cloth: (water density, cell, share of the last step each cloth point sat in water, the
         water's velocity there); held between the water's steps. None: not this source, or not stepped yet."""
@@ -370,7 +467,7 @@ class LiquidSolver:
         if self._t.dt <= 0:  # not stepped on this handover (or asleep): the last forces hold
             return self._t.last_forces.get(source)
         imp = self.c.box_impulses()
-        src = np.array([s == source for s in getattr(self, "_box_src", [])], bool)
+        src = np.array([s == source for s in self._box_src], bool)
         if not len(imp) or not src.any():
             return None
         body = rec[0][:, 20].astype(np.int64)
@@ -387,7 +484,7 @@ class LiquidSolver:
     def surface_stores(self) -> dict:
         """The water's surface now as brick stores built on the GPU (orrunfx.mpm.surface's particle surface), made
         once per call: {first body's name: the water (its particles in the water, a wide smoothed kernel), that name
-        + SPRAY: the spray as small droplets}. Their grids grow (rebuilt with room to spare) when the water leaves
+        + SPRAY: the spray as small droplets, + FOAM: its foam and bubbles as smaller specks}. Their grids grow (rebuilt with room to spare) when the water leaves
         them: there is no domain box."""
         t = self._t
         if t.surface_key == self.frame_calls:
@@ -396,14 +493,44 @@ class LiquidSolver:
         if self.c.n and self.bodies:
             x, f = self.c.read("x"), self.c.read("flag")
             name = self.bodies[0].name
+            if self.c.ocean is not None:  # the layer round the tank is the sea's, which draws itself there
+                own = ((x >= self.c.ocean.lo) & (x <= self.c.ocean.hi))[:, :2].all(1)
+                x, f = x[own], f[own]
             for key, kind, attr in ((name, 0, "surface_maker"), (name + SPRAY, 1, "spray_maker")):
                 pts = x[f == kind]
                 if len(pts):
                     out[key] = self._surface(attr, pts, key, spray=kind == 1)
+            if self.foam is not None and self.foam.n:
+                out[name + FOAM] = self._surface("foam_maker", self.foam.positions(), name + FOAM, spray=True,
+                                                 cap=self.foam.cap)
         t.surface_stores, t.surface_key = out, self.frame_calls
         return out
 
-    def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool):
+    def sea_meshes(self) -> dict:
+        """The open sea drawn round an ocean tank: {the water's name + SEA: (points, triangles)}, a sheet with the tank
+        left out. Its triangles stay the same from frame to frame."""
+        tank = self.c.ocean
+        if tank is None or not self.bodies[0].ocean_extent > 0:
+            return {}
+        name = self.bodies[0].name
+        store = self.surface_stores().get(name)
+
+        def top(xy, z):
+            """Where the drawn water's surface crosses above ``xy``, within 3 cells of ``z`` (nan: nowhere)."""
+            if store is None:  # no water left in the tank
+                return np.full(len(xy), np.nan)
+            up = np.linspace(3.0, -3.0, 49) * self.c.dx  # from above: the first water met
+            p = np.concatenate([np.column_stack([xy, z + q]) for q in up])
+            d = np.asarray(store.sample_sdf(p), np.float64).reshape(len(up), -1)
+            k = np.argmax(d < 0.0, 0)
+            i = np.arange(len(xy))
+            a, b = d[np.maximum(k - 1, 0), i], d[k, i]
+            at = up[np.maximum(k - 1, 0)] + (up[k] - up[np.maximum(k - 1, 0)]) * a / np.where(a - b > 0, a - b, 1.0)
+            return np.where((k > 0) & (b < 0.0), z + at, np.nan)
+
+        return {name + SEA: tank.sheet(float(self.bodies[0].ocean_extent), top=top)}
+
+    def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool, cap: int = 0):
         from ..mpm.surface import ParticleSurface
         from ..unified.bricks import BRICK
 
@@ -416,7 +543,7 @@ class LiquidSolver:
             room = min(max(0.5 * span, 0.25), 2.0)
             # the store's finest cell, coarser when spray has spread far: its levels stay within what the film reads
             cell = max(0.25 * self.c.dx, (span + 2.0 * room) / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
-            points = _Points(self.c, max(len(pts), self.c.n))
+            points = _Points(self.c, max(len(pts), cap or self.c.n))
             if spray:
                 mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, aniso=False,
                                      radius=SPRAY_RADIUS)
@@ -459,7 +586,8 @@ class LiquidSolver:
         return {"particles": int(c.n), "bodies": len(self.bodies), "cell": c.dx, "blocks": c.active_blocks(),
                 "pool": int(c.cap), "substeps": int(c.last_substeps), "max_speed": float(c.max_speed),
                 "pool_grows": int(c.grows), "pressure_iterations": int(c.last_iters),
-                "unconverged": int(c.unconverged), "spray": int(c.spray), "gone": int(c.dead),
+                "viscosity_iterations": int(c.last_vis_iters),
+                "unconverged": int(c.unconverged), "spray": int(c.spray), "foam": dict(self.foam.kinds) if self.foam is not None else {}, "gone": int(c.dead),
                 "liquid_cells": int(getattr(c, "liquid_cells", 0)), "asleep": bool(self.asleep),
                 "slept_calls": int(self.slept_calls), "steps": int(self.steps), "frozen": bool(self.frozen)}
 
@@ -480,6 +608,10 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     """Coupling the scene gets unless it names its own for the liquid solver (see the module docstring)."""
     have = {(r.source, r.target) for r in rules}
     out = []
+    if ("liquid", "gas") not in have and getattr(solvers.get("gas"), "mixes", False):
+        out.append({"source": "liquid", "target": "gas", "mode": "mixture"})
+    if ("mpm", "liquid") not in have and getattr(solvers.get("mpm"), "in_fluids", False):
+        out.append({"source": "mpm", "target": "liquid", "mode": "mixture"})
     if not any(r.target == "liquid" for r in rules):
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
             if src in solvers and (src, "liquid") not in have:
@@ -501,7 +633,10 @@ def check_scene(scene: Scene) -> None:
     for b in scene.liquid_bodies:
         if b.shape not in LIQUID_SHAPES:
             raise ValueError(f"water {b.name!r}: shape {b.shape!r} (one of {', '.join(LIQUID_SHAPES)})")
-        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height)):
+        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height,
+                                         b.viscosity, b.tension, b.contact_angle,
+                                         b.foam, b.foam_life, b.ocean_wind, b.ocean_fetch,
+                                         b.ocean_direction, b.ocean_depth, b.ocean_extent)):
             raise ValueError(f"water {b.name!r}: box, velocity and values must be finite")
         if not b.cell > 0:
             raise ValueError(f"water {b.name!r}: cell must be more than 0")
@@ -509,11 +644,25 @@ def check_scene(scene: Scene) -> None:
             raise ValueError(f"water {b.name!r}: density must be more than 0")
         if not 0.0 <= b.flip <= 1.0:
             raise ValueError(f"water {b.name!r}: splash (flip) must be 0 to 1")
+        if b.viscosity < 0 or b.tension < 0:
+            raise ValueError(f"water {b.name!r}: thickness and surface tension cannot be negative")
+        if b.foam < 0 or not b.foam_life > 0:
+            raise ValueError(f"water {b.name!r}: foam cannot be negative and has to last more than 0 seconds")
+        if b.ocean_wind > 0:
+            if b.shape != "box" or scene.tank is not None or sum(o.solver == b.solver for o in scene.liquid_bodies) > 1:
+                raise ValueError(f"water {b.name!r}: a piece of the ocean is a box, the only water of its solver, in a "
+                                 "scene without a tank")
+            if not b.ocean_fetch > 0 or b.ocean_depth < 0 or b.ocean_extent < 0:
+                raise ValueError(f"water {b.name!r}: the wind's run must be more than 0, the sea's depth and the part "
+                                 "drawn not negative")
+        if not 0.0 < b.contact_angle < 180.0:
+            raise ValueError(f"water {b.name!r}: contact angle must be between 0 and 180 degrees")
         # every body is seeded at its solver's finest cell (build), not its own
         cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
         first = next(o for o in scene.liquid_bodies if o.solver == b.solver)
-        if (b.density, b.flip) != (first.density, first.flip):
-            raise ValueError(f"water {b.name!r}: density and splash must match {first.name!r} (one liquid solver "
+        if any(getattr(b, k) != getattr(first, k) for k in ONE_WATER):
+            raise ValueError(f"water {b.name!r}: density, splash, thickness, surface tension, contact angle and foam "
+                             f"must match {first.name!r} (one liquid solver "
                              "simulates one water; give other water its own Liquid Solver)")
         n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (cell / 2)), 1)))
         total[b.solver] = total.get(b.solver, 0) + n
