@@ -14,3 +14,13 @@ for i, sets in enumerate((["volume=4e6"], ["substeps=16"], ["volume=4e6", "subst
     print("TIMING", *sets, flush=True)
     subprocess.run([sys.executable, "-m", "orrunfx.flesh.check", *BODY, "--out", str(OUT / f"flesh-try-{i}.npz"), "--set", *sets],
                    timeout=1500, env={**os.environ, "PYTHONPATH": os.pathsep.join(SRC)})
+    import base64
+    import zlib
+
+    import numpy as np
+
+    d = np.load(OUT / f"flesh-try-{i}.npz")
+    for m in ("elbow", "squat"):  # the skin itself, for a picture made elsewhere: 0.1 mm steps
+        raw = base64.b64encode(zlib.compress(np.round(d[m] * 1e4).astype(np.int16).tobytes(), 9)).decode()
+        for k in range(0, len(raw), 8000):
+            print(f"SKIN {i} {m} {raw[k:k + 8000]}", flush=True)
