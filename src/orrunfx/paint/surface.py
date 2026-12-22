@@ -9,6 +9,7 @@ in world space, so noise and masks run across the parts as across one object."""
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -138,6 +139,7 @@ class BrickSamples:
         self.under: dict = {}  # what lay under each filter layer at the last cook (paint.replay)
         self.filtered: dict = {}  # filtered masks: they don't change with a brush stroke (paint.stack)
         self.near_kept: dict = {}  # neighbours of the samples for blur and warp (paint.filters)
+        self._floods: dict = {}  # the last few floods
         self._links: tuple | None = None  # which samples are next to each other (flood)
         self._tree: Any = None
         self.median_radius = float(np.median(self.radius)) if len(self.radius) else 0.0
@@ -208,6 +210,9 @@ class BrickSamples:
         n = len(self)
         if not n:
             return np.zeros(0)
+        asked = (tuple(np.asarray(point, np.float64).tolist()), float(angle), by)
+        if asked in self._floods:  # (every batch of a whole cook asks)
+            return self._floods[asked]
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import connected_components
         from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
@@ -219,7 +224,11 @@ class BrickSamples:
             grid = 0.5 * float(np.median(self.radius)) + 1e-12
             face = 2 * np.abs(N).argmax(1) + (N[np.arange(n), np.abs(N).argmax(1)] < 0)
             keys = np.concatenate([np.floor(P / grid).astype(np.int64), face[:, None]], 1)
-            _u, first, spot = np.unique(keys[whole], axis=0, return_index=True, return_inverse=True)
+            keys = keys[whole] - keys[whole].min(0) if whole.any() else keys[whole]
+            wide = keys.max(0) + 1 if len(keys) else np.ones(4, np.int64)
+            if np.prod(wide.astype(np.float64)) < 2.0**62:  # one number a place sorts far faster than four
+                keys = ((keys[:, 0] * wide[1] + keys[:, 1]) * wide[2] + keys[:, 2]) * wide[3] + keys[:, 3]
+            _u, first, spot = np.unique(keys, axis=0, return_index=True, return_inverse=True)
             rows = np.nonzero(whole)[0]
             keep = rows[first] if len(rows) else np.arange(n)
             P, N, R = P[keep], N[keep], self.radius[keep]
@@ -245,7 +254,11 @@ class BrickSamples:
             ok &= faces[a] & faces[b]
         g = coo_matrix((np.ones(int(ok.sum()), np.int8), (a[ok], b[ok])), shape=(len(N), len(N)))
         _k, label = connected_components(g, directed=False)
-        return (label == label[start]).astype(np.float64)[of]
+        out = (label == label[start])[of].astype(np.float32)
+        while len(self._floods) >= 4:
+            del self._floods[next(iter(self._floods))]
+        self._floods[asked] = out
+        return out
 
     def offsets(self) -> list[int]:
         return list(np.cumsum([0] + [len(p.p) for p in self.parts]))
@@ -294,10 +307,13 @@ class BrickSamples:
         n = len(self)
         out = [np.zeros(n) for _ in rows]
         reach = []
+        box = (self.positions.min(0), self.positions.max(0)) if n and rows else None
         for k, d in enumerate(rows):  # a stroke that reaches none of the samples needs no GPU pass
             if n and len(d):
                 far = d[:, 3:4] * REACH
                 lo, hi = (d[:, :3] - far).min(0), (d[:, :3] + far).max(0)
+                if (hi < box[0]).any() or (lo > box[1]).any():
+                    continue
                 if ((self.positions >= lo) & (self.positions <= hi)).all(1).any():
                     reach.append(k)
         if not reach:
@@ -374,7 +390,7 @@ class BrickSamples:
         """The stack's bottom: the stores' own tiles (colour, roughness + metal, normals, anisotropy), else
         mid grey, roughness 0.5, the field normal. Albedo in linear ACEScg as splatchar keeps it. Read once."""
         if self._base is None:
-            self._base = self._read_base()
+            self._base = {c: np.asarray(v, np.float32) for c, v in self._read_base().items()}  # (what the GPU reads)
         return dict(self._base)
 
     def _read_base(self) -> dict[str, np.ndarray]:
@@ -462,18 +478,64 @@ class BrickSamples:
         return out
 
 
+class Batches:
+    """A whole stack's result, stored batch after batch: the tiles of the samples, a run at a time, encoded as they come.
+    ``stores()`` then gives what ``write`` of everything at once does, byte for byte."""
+
+    def __init__(self, samples: BrickSamples):
+        self.s = samples
+        self.new = threading.Lock()  # batches are stored on several threads
+        self.got: list[dict] = [{} for _ in samples.parts]  # channel -> [tile channel, blocks, asked for]
+
+    def add(self, part: int, a: int, b: int, ch: dict[str, np.ndarray]) -> None:
+        """The stack's result ``ch`` on tiles ``a`` to ``b`` of part ``part``."""
+        pt = self.s.parts[part]
+        for tc, v, asked in _stored(pt, pt.f[a:b], ch, every=True):
+            plain = np.asarray(tc.default, np.float32)[:3]
+            if not asked and not (v != plain).any():
+                continue  # as the channel is where nothing was painted
+            blocks = pt.store.encode_texels(tc, v)
+            with self.new:
+                at = self.got[part].get(tc.name)
+                if at is None:
+                    blank = pt.store.encode_texels(tc, np.broadcast_to(plain, (1, pt.r * pt.r, 3)))
+                    at = self.got[part][tc.name] = [tc, np.repeat(blank, len(pt.bi), 0), False]
+                at[0] = tc if asked == 2 else at[0]
+                at[2] = at[2] or bool(asked)
+            at[1][a:b] = blocks
+
+    def stores(self) -> list:
+        out = []
+        for pt, got in zip(self.s.parts, self.got, strict=True):
+            st = _copy_store(pt.store)
+            for tc, blocks, asked in got.values():
+                if not asked:
+                    continue
+                have = st.tile_channels.get(tc.name)
+                if have is not None and (have.codec, have.r, have.encoding) != (tc.codec, tc.r, tc.encoding):
+                    _drop_channel(st, tc.name)
+                st.put_blocks(tc, blocks)
+            out.append(st)
+        return out
+
+
 class TileSamples(BrickSamples):
     """The samples of some tiles of a BrickSamples (a brush stroke's), for the stack to run on those alone. What the
     whole object decides (texel size, height range, SDF bakes, projections) comes from the whole object."""
 
-    def __init__(self, whole: BrickSamples, tiles: np.ndarray):
+    def __init__(self, whole: BrickSamples, tiles):
+        """``tiles``: sorted tile numbers, or a slice of samples that holds whole tiles (a batch: nothing is copied)."""
         self.whole, self.gpu = whole, whole.gpu
+        self.median_radius = whole.median_radius
+        if isinstance(tiles, slice):
+            self.index = ix = tiles
+            self.positions, self.normals, self.radius = whole.positions[ix], whole.normals[ix], whole.radius[ix]
+            return
         size = np.concatenate([np.full(len(pt.bi), pt.r * pt.r) for pt in whole.parts])[tiles]
         first = whole.tile_starts()[tiles]
         at = np.cumsum(size) - size
         self.index = ix = np.repeat(first - at, size) + np.arange(int(size.sum()))
         self.positions, self.normals, self.radius = whole.positions[ix], whole.normals[ix], whole.radius[ix]
-        self.median_radius = whole.median_radius
 
     def heights(self, axis):
         return self.whole.heights(axis)
@@ -494,9 +556,10 @@ class TileSamples(BrickSamples):
         return {k: v[self.index] for k, v in self.whole.base().items()}
 
 
-def _stored(pt: Part, f: np.ndarray, ch: dict[str, np.ndarray], keep=()) -> list:
+def _stored(pt: Part, f: np.ndarray, ch: dict[str, np.ndarray], keep=(), every: bool = False) -> list:
     """(tile channel, stored texels (t, r*r, 3)) of the stack's result on the tiles of a part whose facings are ``f``.
-    The channels not every surface needs come only where painted, in the part's own store or in ``keep``."""
+    The channels not every surface needs come only where painted, in the part's own store or in ``keep``; with ``every``
+    all come, each with whether it was asked for."""
     from splatchar.paint.colors import acescg_to_srgb
 
     r2 = pt.r * pt.r
@@ -519,22 +582,30 @@ def _stored(pt: Part, f: np.ndarray, ch: dict[str, np.ndarray], keep=()) -> list
     put = [(TileChannel("colour", "bc7", pt.r, "srgb"), col),
            (TileChannel("roughmetal", "bc5", pt.r, "linear"), rm),
            (TileChannel("normal", "bc5", pt.r, "normal-axis", (128.0, 128.0, 255.0)), nv)]
+    ask = [2, 2, 2]  # 2: painted (or a channel every surface has), 1: only there already, 0: neither
     an = np.clip(ch["anisotropy"], 0, 1)
-    if an.max(initial=0.0) > 1e-3 or "aniso" in has:  # zeros where painted back to isotropic
+    is_an = an.max(initial=0.0) > 1e-3
+    if is_an or "aniso" in has or every:  # zeros where painted back to isotropic
         tl = ch["tangent"] @ Minv.T
         a = np.arctan2(tl[rr, uv[:, 1]], tl[rr, uv[:, 0]])
-        av = np.stack([np.cos(2 * a) * an, np.sin(2 * a) * an, np.zeros(k)], 1)
-        put.append((pt.store.tile_channels.get("aniso") if an.max(initial=0.0) <= 1e-3 and "aniso" in pt.store.tile_channels
+        av = np.stack([np.cos(2 * a) * an, np.sin(2 * a) * an, np.zeros(k)], 1) + 0.0  # (no -0: it has other bytes)
+        put.append((pt.store.tile_channels.get("aniso") if not is_an and "aniso" in pt.store.tile_channels
                     else TileChannel("aniso", "f16", pt.r, "physical", (0.0, 0.0, 0.0)), av))
+        ask.append(2 if is_an else int("aniso" in has))
     # OpenPBR inputs the base tiles don't carry (orrunrender.field_tiles.PHYSICAL), only where painted or
     # already there: emission (linear, the renderer's units) and openpbr_mask (opacity, coat weight, mm)
-    em = np.maximum(np.asarray(ch["emission"], np.float64).reshape(k, 3), 0.0)
-    if em.max(initial=0.0) > 1e-6 or "emission" in has:
+    em = np.maximum(np.asarray(ch["emission"], np.float64).reshape(k, 3), 0.0) + 0.0
+    is_em = em.max(initial=0.0) > 1e-6
+    if is_em or "emission" in has or every:
         put.append((TileChannel("emission", "f16", pt.r, "physical", (0.0, 0.0, 0.0)), em))
-    mk = np.stack([np.clip(ch["opacity"], 0, 1), np.clip(ch["coat"], 0, 1), np.asarray(ch["height"], np.float64)], 1)
-    if np.abs(mk - [1.0, 1.0, 0.0]).max(initial=0.0) > 1e-4 or "openpbr_mask" in has:
+        ask.append(2 if is_em else int("emission" in has))
+    mk = np.stack([np.clip(ch["opacity"], 0, 1), np.clip(ch["coat"], 0, 1), np.asarray(ch["height"], np.float64)], 1) + 0.0
+    is_mk = np.abs(mk - [1.0, 1.0, 0.0]).max(initial=0.0) > 1e-4
+    if is_mk or "openpbr_mask" in has or every:
         put.append((TileChannel("openpbr_mask", "f16", pt.r, "physical", (1.0, 1.0, 0.0)), mk))
-    return [(tc, np.asarray(v, np.float32).reshape(t, r2, 3)) for tc, v in put]
+        ask.append(2 if is_mk else int("openpbr_mask" in has))
+    out = [(tc, np.asarray(v, np.float32).reshape(t, r2, 3)) for tc, v in put]
+    return [(*x, q) for x, q in zip(out, ask, strict=True)] if every else out
 
 
 def read_image(src) -> np.ndarray:

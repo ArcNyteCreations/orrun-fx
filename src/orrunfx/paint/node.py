@@ -432,6 +432,12 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
                 except NeedsWhole:
                     pass
                 replay.index = None
+    if stores is None and replay is not None and not reads_past(stack) and not replay.pending():
+        try:
+            stores = _in_batches(field, s, layers, cell, dab_mapper(field), replay)
+        except NeedsWhole:
+            pass
+        replay.index = None
     if stores is None:
         stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field), replay))
         s.gpu.settle()  # here, not in the next brush stroke
@@ -439,6 +445,67 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
         _DONE.insert(0, (s, stack, images, stores))
         del _DONE[_KEEP:]
     return _placed(stores, inst, cell)
+
+
+BATCH = 1 << 18  # texels cooked at a time
+
+
+def reads_past(d) -> bool:
+    """Whether a stack (as data) has a filter that reads past the texel it writes, or a filtered mask: those need all
+    of what lies under them at once."""
+    from .filters import SPATIAL
+
+    if isinstance(d, list):
+        return any(reads_past(x) for x in d)
+    if not isinstance(d, dict):
+        return False
+    if d.get("kind") == "filter" and not ("filter" in d and d["filter"].get("op") not in SPATIAL):
+        return True
+    return any(reads_past(v) for k, v in d.items() if k != "strokes")
+
+
+def _in_batches(field, s, layers: list, cell: float, mapper, replay) -> list:
+    """The stores of a whole cook, made a run of tiles at a time: a layer costs only the runs it reaches, and no array
+    is as long as the object. One batch is encoded on another thread while the next is worked out."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .surface import Batches, TileSamples
+
+    s.filtered.clear()  # as a whole cook does: an image may have changed on disk
+    s.under.clear()
+    where: dict = {}
+
+    def once(frames: str):
+        """Where a stroke's dabs lie now: the same for every batch."""
+        move = mapper(frames)
+
+        def run(stroke: dict, d: np.ndarray) -> np.ndarray:
+            k = (id(stroke), frames, d.tobytes())
+            if k not in where:
+                where[k] = move(stroke, d)
+            return where[k]
+
+        return run
+
+    out = Batches(s)
+    waiting: list = []
+    with ThreadPoolExecutor(2, thread_name_prefix="paint-store") as pool:
+        for j, (pt, o) in enumerate(zip(s.parts, s.offsets(), strict=False)):
+            r2 = pt.r * pt.r
+            step = max(1, BATCH // r2)
+            for a in range(0, len(pt.bi), step):
+                b = min(a + step, len(pt.bi))
+                part = TileSamples(s, slice(o + a * r2, o + b * r2))
+                replay.index = part.index
+                got = _evaluate(field, part, layers, cell, once, replay)
+                waiting.append(pool.submit(out.add, j, a, b, got))
+                if len(waiting) > 2:
+                    waiting.pop(0).result()
+        for w in waiting:
+            w.result()
+    replay.collected()
+    s.gpu.settle()  # here, not in the next brush stroke
+    return out.stores()
 
 
 PARTIAL = 0.5  # more of the tiles than this: the whole stack is as quick
