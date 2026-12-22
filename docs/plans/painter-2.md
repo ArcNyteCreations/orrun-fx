@@ -3,6 +3,10 @@
 Owner 2026-12-22 00:38 UTC: "yes please do that after this" (the order below, agreed in the painter thread).
 PR 599 merged 2026-12-22 04:21 UTC; this phase is one PR on top of it.
 
+Owner 2026-12-22 04:34 UTC: "everything should be node based, but yes to everything go for it". Read as: every paint
+layer, folder, mask, generator, filter and material is a node in the existing node editor, and the Paint box is a
+simpler view of the same nodes. So the node base (item 2) comes before the tools, not last.
+
 ## Goal
 
 Painting on a field feels live, and the tools a texture artist reaches for every day are there, so nobody has to
@@ -27,16 +31,24 @@ on Windows.
    - Rendered keeps its renderer when only tiles changed (same bricks, same tile layout): upload the changed tiles
      into the existing buffers, restart the still image, and reset the light cache only where colour changed.
    - The cook composites and encodes only the tiles a stroke touched, when the layer order allows it.
-2. **Tools.** Smudge, soften and clone; paths (points on the surface, editable after, with the brush laid along them);
+2. **Node base.** New wire types beside `field`: `layers` (a paint layer stack), `mask` and `texture` (a value or colour
+   for each texel). They carry a recipe, not texels, so wiring costs nothing until Field Paint cooks.
+   - Nodes: Paint Layer (holds the strokes), Fill Layer, Paint Folder, Layer Stack (order), Mask, Generator, and texture
+     nodes (noise, image, ramp, blend, levels, warp, curvature, cavity, position). 20 to 30 in all.
+   - Field Paint version 2 takes a `layers` input. Its nodes live in a subnet of their own, so the main graph stays clean.
+   - The Paint box, the brushes and every `paint_*` command read and write those nodes. A layer row and its node are the
+     same thing: rename, reorder, hide or delete in either place.
+   - Version 1 (layers as data in one parameter) keeps loading and cooking as it does; one command turns it into nodes,
+     with the same texels.
+3. **Tools.** Smudge, soften and clone; paths (points on the surface, editable after, with the brush laid along them);
    polygon-style fill by named face, part, connected region or angle; straight lines; lazy mouse; radial symmetry.
-   Fields have no texel grid that lasts, so each is stored as a recorded operation in 3D and replayed on a cook, as
-   strokes are now. Smudge and clone read the layer below at the time they replay, so they follow edits too.
-3. **Layer filters.** Blur, sharpen, warp, levels, hue and saturation, on a layer or a mask. Blur and warp work along the
+   Fields have no texel grid that lasts, so each is stored as a recorded operation in 3D in its Paint Layer node and
+   replayed on a cook. Smudge and clone read the layer below at the time they replay, so they follow edits too.
+4. **Filters, as nodes.** Blur, sharpen, warp, levels, hue and saturation, on a layer or a mask. Blur and warp work along the
    surface in 3D, across brick edges. Also solo and mask view, duplicate layer, and the drips generator.
-4. **Free material library.** Search and one-click add from Poly Haven and ambientCG (both CC0), in the Paint box. Files
-   download only when picked, are cached, and land as an ordinary triplanar fill. Listed in `components.toml`.
-5. **Node materials.** Fill sources and brush tips made from a node network in the existing node editor: noise, patterns,
-   warp, blend, colour ramp, and the field's own curvature, cavity and position as inputs. Start with 20 to 30 nodes.
+5. **Free material library, as nodes.** Search and one-click add from Poly Haven and ambientCG (both CC0), in the Paint
+   box. Files download only when picked, are cached, and land as a Material node with its image nodes. Listed in
+   `components.toml`.
 
 ## Out of scope
 
@@ -55,7 +67,9 @@ particle brushes, engine live link, TRELLIS.2 texturing.
 | T3 fill | Fills exactly the named face or region, checked by area on a box and a cylinder |
 | F1 filters | Blur and warp show no seam at brick or facing edges (largest step under 2/255 on a flat field) |
 | C1 library | Search, add and reopen offline from the cache; nothing downloads before a pick |
-| N1 nodes | A node fill gives the same texels as its numpy reference; old scenes load unchanged |
+| N1 same texels | Each node matches its numpy reference; a version 1 stack turned into nodes gives the same texels |
+| N2 one truth | Any edit in the Paint box shows in the nodes and the other way round (random edit test, both ways) |
+| N3 old scenes | Scenes with version 1 Field Paint load and cook unchanged (a file in `tests/data/scenes/`) |
 | U1 | Every tool is a command, one undo step, in the Paint box, and in the UI monkey |
 
 Ends with a fresh-subagent check against this file, a code review, and pictures from the real app for the owner.
@@ -74,5 +88,4 @@ App checks run by code mode only while the owner is on the PC; mouse checks run 
 - **In-place tile updates** touch the renderer that every Rendered view uses. Keep them behind an exact "same layout"
   test and fall back to a new renderer.
 - **Smudge and clone replay** can get slow with many operations. Measure at 500 operations and cache per layer.
-- **Size.** This is about 12 to 16 agent days, a rough guess from the last phase's estimate. If it must be cut, items 1 to
-  3 are the useful half and 5 goes last.
+- **Size.** This is about 12 to 16 agent days, a rough guess from the last phase's estimate. The owner said yes to all five items.
