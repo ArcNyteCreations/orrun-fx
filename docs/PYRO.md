@@ -69,15 +69,21 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 
 - **Channels.** `fuel` (one unit heats its own gas by `heat` K), `burnt` (the share of the air used up; 0 is fresh air, so
   empty tiles need no filling), `flame` (soot, parts per million by volume), `temperature`, `density` (smoke).
-  Temperature, fuel and burnt are shares of the gas: swelling does not thin them (`gas_undilute`).
+  Temperature, fuel and burnt are shares of the gas and ride on its **mass**, which is carried as a field of its own
+  (`mass`, `gas_advect_mass`, `gas_diffuse_mass`): cold air weighs five times what a flame does, so equal volumes of the two
+  make mostly air. Averaging by volume made heat from nothing (170 kW in the plume of a 60 kW fire) and flames twice too tall.
+- **Swelling.** Gas swells until its mass at its temperature fills its voxel (`gas_fill_space`), which takes in burning,
+  radiation and mixing at once.
+- **The bed** gives off exactly its power as hot gas, whatever air blows through it (`gas_bed`); embers relight it on its own
+  fuel. `tests/gas/test_light_gas.py` holds heat plus unburnt fuel to within 3 % of what was fed in.
 - **Burning.** `min(fuel, what the air can burn)` at FDS's mixing rate (the fastest of molecular mixing, subgrid eddies
-  and buoyancy across a voxel), out below 13.5 % oxygen when cool. The gas swells by its real temperature rise.
+  and buoyancy across a voxel), out below 13.5 % oxygen when cool.
 - **Hot gas is light** (`GasSettings.light_gas`): a pressure slope pushes gas at 1500 K five times as hard as cold air, which
   is what rolls a fire's edge into puffs; gas of one density only stands as a column. The projection keeps constant
   coefficients and takes the difference from the last steps' pressure (Dodd and Ferrante 2014, `gas_light_push`). A hot ball
   let go in still air takes off at 1.25 g (its weight says 1.14 g in endless air, 1.16 g in the test's box), against 0.55 g
   without it (`tests/gas/test_light_gas.py`).
-- **Soot** forms in hot fuel short of air, burns off at the edge, and turns to smoke once it stops glowing. It radiates
+- **Soot** forms in hot fuel short of air, burns off at the edge and where the fuel has just run out, and turns to smoke once it stops glowing. It radiates
   its heat away, which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
   1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.
