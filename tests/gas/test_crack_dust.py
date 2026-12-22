@@ -51,3 +51,17 @@ def test_a_bake_keeps_dust_that_has_no_domain_of_its_own(tmp_path):
     assert got["status"] == "done" and got["gas_frames"] >= 1
     out = e.export_baked_gas(str(tmp_path / "vdb"))
     assert out["frames"] and (tmp_path / "vdb" / "pyro.json").exists()
+
+
+def test_a_scene_with_only_dust_can_be_written_out_as_gas(vulkan, tmp_path):
+    from types import SimpleNamespace
+
+    from orrunfx.app.export import why_not
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("breakable", "wall", position=[0, 0, 0.5], half_extents=[0.4, 0.08, 0.5], pieces=6, dust_cloud=1.0)
+    assert not e.scene.gas_domains
+    out = e.export_gas_sequence(str(tmp_path / "gas"), end=1)
+    assert out["frames"] == [1] and (tmp_path / "gas" / "pyro.json").exists()
+    assert why_not(SimpleNamespace(engine=e, _baking=None), "gas") == ""

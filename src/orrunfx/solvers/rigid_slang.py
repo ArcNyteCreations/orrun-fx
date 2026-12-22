@@ -491,6 +491,8 @@ class SlangRigidSolver:
         frozen = self.frozen_mask().copy()
         if levels is None:
             want = np.zeros(n, bool)
+        elif not len(levels):  # nothing moves: all as it is
+            return
         else:
             k = self._region_of
             want = (k >= 0) & (np.asarray(levels)[np.maximum(k, 0)] == 0)

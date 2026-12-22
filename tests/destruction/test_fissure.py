@@ -286,3 +286,20 @@ def test_dust_falls_into_the_crack_and_lies_on_the_floor_beside_it(vulkan):
     r.step_many(1 / 1152, 48)
     z = d._read("dx").reshape(-1, 3)[:2, 2]
     assert z[0] < -0.1 and z[1] == 0.0
+
+
+def test_waiting_ground_is_not_frozen_so_it_gets_its_push(vulkan):
+    """Relevance leaves alone what waits for the crack: frozen, it would lose the push it is let go with."""
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    s.breakables.append(ground())
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    waits = (r.core.read("held", np.int32)[: r.core.nb] & 8) != 0
+    assert waits.any()
+    r.set_relevance(np.zeros(len(r.regions())))
+    assert not r.frozen_mask()[waits].any()
+    r.step_many(1 / 1152, 480)
+    r.set_relevance(None)
+    assert np.abs(r.core.read("v").reshape(-1, 6)[: r.core.nb][waits, 2]).max() > 0.1

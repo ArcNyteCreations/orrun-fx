@@ -85,7 +85,7 @@ def _emit(
             cv[k] = base + d * spread * wp.randf(state, 0.3, 1.0)
             cr[k] = chunk_size[c] * wp.randf(state, 0.25, 1.0)
             c_alive[k] = 1
-            c_kind[k] = bond_kind[c]
+            c_kind[k] = bond_kind[c]  # ty: ignore[invalid-assignment]
     nd = n_dust[c]
     if nd > 0:
         k0 = wp.atomic_add(d_count, 0, nd)
