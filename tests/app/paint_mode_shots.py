@@ -71,6 +71,7 @@ def showcase() -> dict:
     from PySide6.QtTest import QTest
 
     w = B.MainWindow(layout="stage")
+    KEEP.append(w)
     B.show(w)
     vp = w.viewport
     vp.set_textures("full", 2048 << 20)
@@ -165,6 +166,9 @@ class Sampler:
             print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k[:600]}", flush=True)
 
 
+KEEP: list = []  # the windows, so that Python never takes one down (part() leaves the process at once)
+
+
 def scripted() -> dict:
     """The same housing painted by an agent's script (code mode's run_script) with no mouse or keys: each script is a
     stroke, which the Rendered view takes in place. Seconds of each script and its first frame."""
@@ -174,6 +178,7 @@ def scripted() -> dict:
     import paint_bench as B
 
     w = B.MainWindow(layout="stage")
+    KEEP.append(w)
     B.show(w)
     vp = w.viewport
     vp.set_textures("full", 2048 << 20)
@@ -202,14 +207,17 @@ def scripted() -> dict:
         t0 = time.perf_counter()
         answer: Future = Future()
         w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
-        while not answer.done():
+        stop = 0.0  # the longest the window's thread was busy at a stretch: here events, below the picture
+        while not answer.done() or w.busy or w.pending or w.geo_jobs._busy:
+            a = time.perf_counter()
             B.app.processEvents()
+            stop = max(stop, time.perf_counter() - a)
             time.sleep(0.001)
         answer.result()  # a script that failed raises here
-        B.wait(w)
         t1 = time.perf_counter()
         vp.render_to_image()
         seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+        stops.append([round(stop, 3), seconds[-1][1]])  # (the picture waits for its scene; a live view draws on)
         if was is not None and vp._rendered.retiled > taken:
             retiled.append(len(seconds))
         elif was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
@@ -221,6 +229,7 @@ def scripted() -> dict:
     retiled: list = []  # the scripts whose painted tiles the renderer that was up took in place
     parts: list = []  # where each new renderer's time went
     seconds: list = []
+    stops: list = []
     t0 = time.perf_counter()
     rendered()
     start_s = round(time.perf_counter() - t0, 1)
@@ -228,13 +237,20 @@ def scripted() -> dict:
     sampler = Sampler() if PROFILE else None
     if sampler is not None:
         sampler.on = True
-    for i in range(10):
-        x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
-        run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
-            f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+    rounds = {}  # per detail: 10 strokes from the script's start to the Rendered picture that shows them
+    for detail in (8, 32):
+        run(f'paint_detail("housing", {detail})')
+        first = len(seconds)
+        for i in range(10):
+            x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
+            run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
+                f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+        mine = [sum(x) for x in seconds[first:]]
+        rounds[detail] = {"stroke_s": round(float(np.median(mine)), 3), "worst_s": round(max(mine), 3),
+                          "window_stop_s": max(a for a, _b in stops[first:])}
     if sampler is not None:
         sampler.on = False
-        sampler.report(10)
+        sampler.report(20)
     B.shot(w, "10-housing-by-script.png")
     drawn = len(rebuilt) + len(retiled) == len(seconds)
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
@@ -255,8 +271,7 @@ paint_add_filter("housing", "hue", {"hue": 150.0, "saturation": 1.1})''')
         run('''paint_library_add("housing", "polyhaven", "rusty_metal_02", resolution="2k", scale=0.35)''')
         B.shot(w, "14-housing-library-rust.png")
     return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "retiled": len(retiled),
-            "stroke_s": round(float(np.median([sum(x) for x in seconds[1:11]])), 3),
-            "worst_s": round(max(sum(x) for x in seconds[1:11]), 3),
+            "rounds": rounds, "stops": stops,
             "parts": parts[-3:], "drawn": drawn, "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 
@@ -278,7 +293,10 @@ def part(name: str) -> int:
             rep = scripted()
             print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
             drew = rep["view"] != "rendered" or rep["drawn"]  # every script's paint was drawn
-            code = 0 if rep["strokes"] == 10 and drew else 1
+            slow = [k for k, v in rep["rounds"].items() if v["stroke_s"] > 0.5 or v["worst_s"] > 1.0 or v["window_stop_s"] > 0.1]
+            if slow and not PROFILE:  # gates L1 and L3, on a PC GPU
+                print(f"PAINT_GATE too slow at detail {slow}: {rep['rounds']}", flush=True)
+            code = 0 if rep["strokes"] >= 20 and drew and (PROFILE or not slow) else 1
         else:
             rep = showcase()
             print("PAINT_HOUSING " + json.dumps(rep), flush=True)

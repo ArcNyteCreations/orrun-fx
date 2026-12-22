@@ -2298,6 +2298,7 @@
    "by": "angle",
    "contrast": 0.0,
    "enabled": true,
+   "frames": "",
    "hi": 1.0,
    "invert": false,
    "lo": 0.0,

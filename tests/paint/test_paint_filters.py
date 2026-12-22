@@ -118,6 +118,26 @@ def test_f1_warp_moves_an_edge_by_no_more_than_it_says_and_a_mask_holds_a_filter
     assert np.abs(b["roughness"][off] - (x[off] > 0)).max() < 0.02
 
 
+def test_f1_warp_goes_across_bricks_and_edges_without_a_step():
+    """Paint that rises slowly along x, warped: neighbours differ by no more than the warp bends it, on every facing."""
+    from scipy.spatial import cKDTree
+
+    e = Engine()
+    e.create_node("field_box", "it", {"size": [0.1, 0.1, 0.1], "corner_radius": 0.01})
+    n = e.paint_add_layer("it", {"name": "low", "channels": {"roughness": {"value": 0.0}}})["node"]
+    e.set_node_param(n, "resolution", 64)
+    e.paint_add_layer("it", {"name": "ramp", "channels": {"roughness": {"value": 1.0}},
+                             "masks": [{"kind": "height", "params": {"axis": [1, 0, 0], "start": -0.05, "end": 0.05}}]})
+    s, b = _cook(e, n)
+    d, i = cKDTree(s.positions).query(s.positions, k=5)
+    near = d < 0.0011
+    was = (np.abs(b["roughness"][i] - b["roughness"][:, None]) * near).max()
+    e.paint_add_filter("it", "warp", {"amount": 0.01, "scale": 0.04}, ["roughness"])
+    s, b = _cook(e, n)
+    now = (np.abs(b["roughness"][i] - b["roughness"][:, None]) * near).max()
+    assert now < was + 0.05
+
+
 def test_filter_on_a_mask_blurs_it_and_leaves_later_masks_sharp():
     from scipy.special import erf
 

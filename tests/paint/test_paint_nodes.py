@@ -102,7 +102,7 @@ def _step(r, stack_len):
     """One random paint command, as (name, args): the same on both engines."""
     i = int(r.integers(max(stack_len, 1)))
     ch, src = SOURCES[int(r.integers(len(SOURCES)))]
-    k = int(r.integers(9))
+    k = int(r.integers(14))
     if stack_len == 0 or k == 0:
         return "paint_add_layer", ({"name": f"L{r.integers(99)}", "channels": {ch: src}},)
     if k == 1:
@@ -119,6 +119,16 @@ def _step(r, stack_len):
         return "paint_smart_material", (["rust", "chipped_paint", "leather"][int(r.integers(3))],)
     if k == 7:
         return "paint_stroke", ([[0.05, -0.02, 0.0], [0.05, 0.02, 0.01]], 0.01, [0.9, 0.2, 0.1])
+    if k == 8:
+        return "paint_add_filter", (["blur", "warp", "hue"][int(r.integers(3))],)
+    if k == 9:
+        return "paint_add_filter", ("levels", {"gamma": 2.0}, None, 1.0, -1, i)
+    if k == 10:
+        return "paint_path", ([[0.05, -0.02, 0.0], [0.05, 0.02, 0.01]], 0.004, [0.1, 0.2, 0.9])
+    if k == 11:
+        return "paint_fill_region", ([0.05, 0.0, 0.0], "", "flat", 20.0, [0.4, 0.4, 0.1])
+    if k == 12:
+        return "paint_duplicate_layer", (i,)
     return "paint_set_mask", (i, 0, {"opacity": 0.5, "invert": True})
 
 
@@ -168,6 +178,76 @@ def test_n2_an_edit_of_a_node_shows_in_the_layers_and_stays_through_other_edits(
     assert {k: json.dumps(e.scene.graph["nodes"][k]) for k in before} == before
     e.paint_remove_layer("crate", 0)
     assert "ramp" not in e.scene.graph["nodes"] and tex not in e.scene.graph["nodes"]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_n2_random_edits_of_nodes_show_in_the_layers(seed):
+    """The other way round: settings changed on the nodes are what paint_layers says and what a next command keeps."""
+    r = np.random.default_rng(seed)
+    e = _engine()
+    e.paint_smart_material("crate", "rust")
+    e.paint_add_filter("crate", "blur")
+    e.paint_path("crate", [[0.05, -0.02, 0.0], [0.05, 0.02, 0.01]], 0.004, [0.1, 0.2, 0.9])
+    for _ in range(12):
+        items = e.paint_layers("crate")["layers"]
+        ly = items[int(r.integers(len(items)))]
+        what = ["opacity", "bypass", "name", "mask"][int(r.integers(4))]
+        if what == "opacity":
+            v = round(float(r.random()), 3)
+            e.set_node_param(ly["node"], "opacity", v)
+            want = {**ly, "opacity": v}
+        elif what == "bypass":
+            on = bool(r.random() < 0.5)
+            e.set_node_flag(ly["node"], "bypass", on)
+            want = {**ly, "enabled": not on}
+        elif what == "name":
+            e.set_node_param(ly["node"], "name", f"n{r.integers(99)}")
+            want = {**ly, "name": e.scene.graph["nodes"][ly["node"]]["params"]["name"]}
+        elif ly.get("masks"):
+            m = ly["masks"][0]
+            e.set_node_flag(m["node"], "bypass", True)
+            want = {**ly, "masks": [{**m, "enabled": False}, *ly["masks"][1:]]}
+        else:
+            continue
+        i = next(k for k, x in enumerate(items) if x["node"] == ly["node"])
+        _same([e.paint_layers("crate")["layers"][i]], [want])
+        e.paint_add_layer("crate", {"name": "top", "channels": {"roughness": {"value": 0.1}}})
+        _same([e.paint_layers("crate")["layers"][i]], [want])
+        e.undo()
+
+
+def test_a_filter_on_no_channel_stays_and_does_nothing(vk):
+    e = _engine()
+    n = e.paint_smart_material("crate", "rust")["node"]
+    was = _texels(e, n)
+    e.paint_add_filter("crate", "blur")
+    f = e.paint_layers("crate")["layers"][-1]["node"]
+    for c in ("albedo", "roughness", "metal"):
+        e.set_node_param(f, f"on_{c}", False)
+    e.paint_set_layer("crate", 0, {"name": "same"})
+    assert e.paint_layers("crate")["layers"][-1]["node"] == f
+    now = _texels(e, n)
+    assert all(np.array_equal(now[k], was[k]) for k in was)
+    with pytest.raises(CommandError, match="disconnect"):
+        e.set_node_flag(e.paint_layers("crate")["layers"][0]["channels"]["albedo"]["node"], "bypass", True)
+
+
+def test_layers_shared_by_two_objects_change_on_one_only():
+    e = _engine()
+    a = e.paint_smart_material("crate", "rust")["node"]
+    e.create_node("field_sphere", "ball", {"radius": 0.05})
+    b = e.paint_add_layer("ball", {"name": "own", "channels": {"roughness": {"value": 0.1}}})["node"]
+    top = e.paint_layers("crate")["layers"][-1]["node"]
+    e.connect(top, "layers", b, "layers")
+    first = copy.deepcopy(e.paint_layers("crate")["layers"])
+    e.paint_add_layer("ball", {"name": "over", "channels": {"roughness": {"value": 0.2}}})
+    assert e.paint_layers("ball")["layers"][-2]["node"] == top, "paint on top leaves the layers shared"
+    e.paint_remove_layer("ball", 0)
+    _same(e.paint_layers("crate")["layers"], first)
+    _same(e.paint_layers("ball")["layers"][:-1], first[1:])
+    assert not _upstream(e, a) & _upstream(e, b)
+    e.undo()
+    _same(e.paint_layers("ball")["layers"][:-1], first)
 
 
 def test_a_copied_layer_gets_nodes_of_its_own_when_it_changes():
@@ -258,6 +338,21 @@ def _noise(p, scale, seed=0, octaves=4):
     from splatchar.paint.noise import fbm
 
     return fbm(p, scale, octaves, 0.5, seed)
+
+
+def test_n3_an_old_scene_paints_what_it_did_before_paint_was_nodes(vk):
+    """Texels written by the code that shipped the version 1 painter (main at 03d17515 and after), 4096 of them."""
+    from orrunfx.core.import_nodes import textured_parts
+    from orrunfx.paint.surface import BrickSamples
+
+    e = Engine()
+    e.load_scene(str(SCENE))
+    e.set_node_param("crate_paint", "resolution", 64)
+    s = BrickSamples([(textured_parts(e.field("crate_paint"))[0][0], np.eye(3, 4))])
+    with np.load(SCENE.with_suffix(".texels.npz")) as was:
+        assert len(s) == int(was["n"])
+        for k in ("albedo", "roughness"):
+            assert np.abs(s.base()[k][was["pick"]] - was[k]).max() < 0.004, k
 
 
 def test_n1_texture_nodes_match_their_numpy_reference(samples):

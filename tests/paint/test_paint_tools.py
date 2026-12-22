@@ -140,6 +140,81 @@ def test_t2_moved_paint_follows_its_part():
     assert np.quantile(np.abs(now[i][close] - was[close]), 0.99) < 0.15 and np.abs(now[i][close] - was[close]).mean() < 0.01
 
 
+def test_t2_paint_stays_on_a_body_that_is_posed():
+    """Each tool's paint, by where it lies in the rest pose, is the same before and after the forearm bends."""
+    from scipy.spatial import cKDTree
+
+    from orrunfx.core.sculpt_nodes import body_of
+    from orrunfx.sculpt.body import Frames
+
+    e = Engine()
+    e.create_node("character_body", "arm", {"template": "arm"})
+    n = e.paint_add_layer("arm", {"name": "base", "channels": {"roughness": {"value": 0.2}}})["node"]
+    p, nn, _r = _look(e, n)
+    body = body_of(e.field("arm"))
+    names, a, b, _rad = body.state.bone_rows(posed=False)
+    k = list(names).index("lowerarm01.L")
+    mid = (a[k] + b[k]) / 2
+    i = int(np.argmin(((p - mid) ** 2).sum(1)))
+    c = p[i]
+    t = np.cross(nn[i], [0.3, 0.8, 0.5])
+    t /= np.linalg.norm(t)
+    tools = {"stroke": lambda: e.paint_stroke("arm", [c.tolist()], 0.012, roughness=0.9, hardness=0.95),
+             "path": lambda: e.paint_path("arm", [(c - 0.02 * t).tolist(), (c + 0.02 * t).tolist()], 0.006, channels={"roughness": 0.9}),
+             "fill": lambda: e.paint_fill_region("arm", c.tolist(), by="flat", angle=25.0, channels={"roughness": 0.9})}  # fmt: skip
+    for name, put in tools.items():
+        e.set_node_param("arm", "pose", "{}")
+        put()
+        mean = []
+        for pose in ("{}", '{"lowerarm01.L": [0, 60, 0]}'):
+            e.set_node_param("arm", "pose", pose)
+            q, _m, r = _look(e, n)
+            state = body_of(e.field("arm")).state
+            rest = Frames.capture(state, "skin").map(state, q, to_rest=True)
+            on = r > 0.55
+            mean.append(rest[on])
+        d = cKDTree(mean[0]).query(mean[1])[0]
+        assert len(mean[0]) > 20 and np.quantile(d, 0.95) < 0.006, name
+        back = cKDTree(mean[1]).query(mean[0])[0]
+        assert np.quantile(back, 0.95) < 0.006, name  # none of it lost
+        e.paint_remove_layer("arm", -1)
+
+
+@pytest.mark.parametrize("brush", ["smudge", "soften", "clone"])
+def test_a_stroke_along_the_mirror_line_is_laid_down_once(brush):
+    looks = []
+    for mirror in ("", "y"):
+        e, n = _scene()
+        e.paint_stroke("it", [[-0.03, 0, 0.05], [0.03, 0, 0.05]], 0.012, brush=brush, strength=0.5, mirror=mirror,
+                       **({"source": [0.03, 0.02, 0.05]} if brush == "clone" else {}))  # fmt: skip
+        looks.append(_look(e, n)[2])
+    if brush == "clone":  # its mirror image copies from the other side: the same here, both sources are alike
+        assert np.abs(looks[0] - looks[1]).max() < 0.02
+    else:
+        assert np.abs(looks[0] - looks[1]).max() < 1e-6
+
+
+def test_t1_smudge_and_clone_show_no_brick_edges():
+    """Paint that only changes along x stays so, whichever brick a sample is in: neighbours across y agree."""
+    from scipy.spatial import cKDTree
+
+    for brush, more in (("smudge", {}), ("clone", {"source": [-0.03, 0, 0.05]})):
+        e, n = _scene()
+        e.paint_stroke("it", [[-0.02, 0, 0.05], [0.02, 0, 0.05]], 0.02, brush=brush, hardness=0.5, strength=0.8, **more)
+        p, nn, r = _look(e, n)
+        tile_n = 8 * 8
+        top = (nn[:, 2] > 0.99) & (np.abs(p[:, 0]) < 0.045) & (np.abs(p[:, 1]) < 0.045)
+        q, v = p[top], r[top]
+        tile = np.arange(len(p))[top] // tile_n  # a tile's samples are next to each other
+        d, i = cKDTree(q).query(q, k=9)
+        near = np.median(d[:, 1])  # one sample apart
+        pair = (d > 0) & (d < 1.2 * near) & (np.abs(q[i][..., 0] - q[:, None, 0]) < 0.2 * near)
+        step, over = np.abs(v[i] - v[:, None]), tile[i] != tile[:, None]
+        inside, across = step[pair & ~over], step[pair & over]
+        assert len(across) > 300 and inside.max() > 0.05
+        assert across.max() < 1.2 * inside.max() and np.quantile(across, 0.99) < 1.2 * np.quantile(inside, 0.99) + 0.02, brush
+
+
 def test_a_path_goes_along_its_points_on_the_surface_and_can_be_edited():
     e, n = _scene("field_sphere", radius=0.05)
     a = [0.05, 0.0, 0.0]

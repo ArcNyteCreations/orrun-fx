@@ -208,11 +208,11 @@ def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> t
             if below is None:
                 raise ValueError(f"a {s['op']} stroke needs the paint under it (a Field Paint node)")
             under = below()
-            for d, src in sets:
-                look = pickup.looks(painted, alpha, under, s.get("touch", pickup.TOUCH))
-                cov, new = pickup.play(samples, s["op"], d, src, float(s.get("strength", 1.0)), look)
-                if cov.any():
-                    pickup.lay(painted, alpha, under, cov, new)
+            look = pickup.looks(painted, alpha, under, s.get("touch", pickup.TOUCH))
+            made = [pickup.play(samples, s["op"], d, src, float(s.get("strength", 1.0)), look) for d, src in sets]
+            cov, new = pickup.meet(look, made)
+            if cov.any():
+                pickup.lay(painted, alpha, under, cov, new)
             continue
         d = np.concatenate([x for x, _ in sets])
         rows = np.zeros((len(d), 8))

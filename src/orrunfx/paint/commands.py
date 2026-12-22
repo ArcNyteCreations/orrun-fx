@@ -834,8 +834,16 @@ class PaintCommands:
         else:
             q: dict = {"point": _vec3(point, "point"), "by": by, "angle": _num(angle, "angle", 0.0, 180.0)}
             f = self._paint_under(node)
-            a = anchor_for(f, np.array([q["point"]])) if f is not None else None
-            mask = {"kind": "flood", "params": {**q, "anchor": a} if a else q}
+            body = self._paint_body(f)
+            if body is not None:  # kept in the rest pose, as strokes are: posing the body leaves the region alone
+                from ..sculpt.body import Frames
+
+                frames = Frames.capture(body.state, "skin")
+                q["point"] = [float(v) for v in frames.map(body.state, np.array([q["point"]]), to_rest=True)[0]]
+                q["frames"] = json.dumps(frames.to_dict(), separators=(",", ":"))
+            elif f is not None and (a := anchor_for(f, np.array([q["point"]]))):
+                q["anchor"] = a
+            mask = {"kind": "flood", "params": q}
         return self.paint_add_layer(node, {"name": f"Fill {name}" if name else "Fill region", "channels": ch, "masks": [mask]})
 
     def paint_duplicate_layer(self, node: str, index) -> dict:
@@ -859,6 +867,8 @@ class PaintCommands:
         instead, after the masks it has (not hue). One undo step."""
         from . import filters as F
 
+        if channels is not None and not channels:
+            raise _err("give the filter a channel to work on")
         spec = {"op": op, **(settings or {})}
         try:
             if mask_of is None:

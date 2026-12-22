@@ -75,6 +75,21 @@ def test_a_painted_scene_in_place_is_a_new_renderers_picture():
     assert np.abs(_frames(sv) - first).max() <= 1e-5
 
 
+def test_ten_strokes_in_place_are_a_new_renderers_picture():
+    """Gate L2 (docs/plans/painter-2.md): nothing adds up over many strokes."""
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc, bs = _tiled(size=24)
+    n = 6 * len(bs.levels[0])
+    sv = SlangViewport(sc, warm=0)
+    for k in range(10):
+        sc, bs = _tiled(size=24, seed=k + 1, tiles=np.arange(k * n // 10, (k + 1) * n // 10), base=bs)
+        assert sv.retile(sc, warm=0)
+        _frames(sv, 1)
+    assert sv.retile(sc, warm=0)  # its frames start again, as the new one's do
+    assert np.abs(_frames(sv) - _frames(SlangViewport(sc, warm=0))).max() <= 1e-5
+
+
 def test_retile_refuses_what_is_not_tiles():
     from orrunrender.slang.viewport import SlangViewport
 

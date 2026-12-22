@@ -77,7 +77,7 @@ def check(spec, mask: bool = False) -> dict:
         raise ValueError("filter setting amount can't be under 0")
     if not mask:
         ch = spec.get("channels", CHANNELS)
-        if not isinstance(ch, (list, tuple)) or not ch or any(c not in ALL for c in ch):
+        if not isinstance(ch, (list, tuple)) or any(c not in ALL for c in ch):
             raise ValueError(f"a filter's channels are some of {', '.join(ALL)}")
         out["channels"] = list(ch)
     return out
@@ -188,7 +188,9 @@ def spatial(W, spec: dict, v: np.ndarray, rows: np.ndarray | None, push) -> np.n
     """Blur, sharpen or warp of ``v`` (n, k) over all samples ``W``, on ``rows``. ``push()``: a warp's (rows, 3) in -1..1."""
     if spec["op"] == "warp":
         at = slice(None) if rows is None else rows
-        return read(W, v, W.positions[at] + spec["amount"] * push(), W.normals[at])
+        n, d = W.normals[at], spec["amount"] * push()
+        d = d - (d * n).sum(1, keepdims=True) * n  # along the surface: under an edge the nearest paint jumps from side to side
+        return read(W, v, W.positions[at] + d, n)
     soft = blur(W, v, float(spec["size"]), rows)
     if spec["op"] == "blur":
         return soft

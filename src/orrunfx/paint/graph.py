@@ -9,6 +9,7 @@ removes what nothing uses any more. So a layer row and its node are one thing, w
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any
 
@@ -186,7 +187,7 @@ def _mask_node(m: dict) -> tuple[str, dict]:
     else:
         p.update(lo=_num(m.get("lo", 0.0)), hi=_num(m.get("hi", 1.0)), contrast=_num(m.get("contrast", 0.0)))
     if name == "mask_flood":
-        p["anchor"] = _dump(q.pop("anchor", {}))
+        p.update(anchor=_dump(q.pop("anchor", {})), frames=str(q.pop("frames", "")))
         p.update(_own(q, d, ("point", "by", "angle")))
     elif name in ("mask_gradient", "mask_height"):
         if name == "mask_gradient":
@@ -524,6 +525,58 @@ def write(g, host: str, stack: list) -> None:
     """Make the nodes wired into Field Paint ``host`` (version 2) of Graph ``g`` give ``stack``."""
     if g.nodes[host].get("version", 1) < 2:
         raise GraphError(f"{host!r} keeps its layers as data (version 1); turn them into nodes first")
+    if _changes_others(g, host, stack):
+        stack = _own_copies(g, host, stack)
+    _write(g, host, stack)
+
+
+def _others(g, host: str) -> list[str]:
+    """The other Field Paint nodes that some of ``host``'s paint nodes feed too."""
+    r = _Reader(g.data)
+    mine = r.upstream(host)
+    return [k for k, n in g.nodes.items() if k != host and n["type"] == "field_paint" and r.upstream(k) & mine]
+
+
+def _changes_others(g, host: str, stack: list) -> bool:
+    """Whether writing ``stack`` would change what another object shows, through nodes they share."""
+    from ..core.nodegraph import Graph
+
+    others = _others(g, host)
+    if not others:
+        return False
+    was = {k: plain(read(g.data, k)) for k in others}
+    trial = Graph(copy.deepcopy(g.data))
+    _write(trial, host, stack)
+    return any(plain(read(trial.data, k)) != was[k] for k in others)
+
+
+def _own_copies(g, host: str, stack: list) -> list:
+    """Give ``host`` nodes of its own in place of those it shares with other objects; ``stack`` with their names."""
+    r = _Reader(g.data)
+    theirs = set().union(*(r.upstream(k) for k in _others(g, host)))
+    mine = r.upstream(host)
+    new: dict[str, str] = {}
+    for k in sorted(mine & theirs):
+        n = g.nodes[k]
+        new[k] = g.add_node(n["type"], g.unique_id(k), copy.deepcopy(n["params"]), pos=[n["pos"][0], n["pos"][1] + 2 * ROW])
+        g.edit_node(new[k]).update({x: copy.deepcopy(n[x]) for x in (N.KEY, "anim", "expr", "flags") if x in n})
+    for e in [dict(x) for x in g.links]:
+        if e["from"] not in new:
+            continue
+        if e["to"] in new:
+            g.connect(new[e["from"]], e["out"], new[e["to"]], e["in"])
+        elif e["to"] in mine or e["to"] == host:
+            g.connect(new[e["from"]], e["out"], e["to"], e["in"])
+
+    def named(v):
+        if isinstance(v, dict):
+            return {k: new.get(x, x) if k == NODE and isinstance(x, str) else named(x) for k, x in v.items()}
+        return [named(x) for x in v] if isinstance(v, (list, tuple)) else v
+
+    return named(stack)
+
+
+def _write(g, host: str, stack: list) -> None:
     w = _Writer(g, host)
     if stack:
         w.at = [-COL, 0.0]

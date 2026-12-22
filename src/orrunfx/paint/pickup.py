@@ -158,6 +158,23 @@ def play(samples, op: str, dabs: np.ndarray, src: np.ndarray | None, strength: f
     return cov, out
 
 
+def meet(look: dict, made: list) -> tuple[np.ndarray, dict]:
+    """One result for the copies a stroke's symmetry makes, all played on the same paint ``look``: where two of them
+    meet, a mean weighted by how much each changes, so a stroke along the mirror line is not laid down twice."""
+    if len(made) == 1:
+        return made[0]
+    cov = np.max([c for c, _ in made], 0)
+    out = {}
+    for ch, was in look.items():
+        # what each would show over the paint, as a step from it; a soften's cover fades out, so it counts too
+        cover = np.where(cov > 0, cov, 1.0)[:, None]
+        steps = [(v[ch] - was) * (c[:, None] / cover) for c, v in made]
+        w = [np.linalg.norm(s, axis=1, keepdims=True) for s in steps]
+        total = np.sum(w, 0)
+        out[ch] = was + sum(s * k for s, k in zip(steps, w, strict=True)) / np.where(total > 0, total, 1.0)
+    return cov, out
+
+
 def lay(painted: dict, alpha: dict, below: dict, cov: np.ndarray, new: dict) -> None:
     """Put ``new`` over a layer's own paint by ``cov`` so that the picture there becomes ``mix(picture, new, cov)``."""
     for c, v in new.items():

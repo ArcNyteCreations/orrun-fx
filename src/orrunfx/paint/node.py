@@ -97,7 +97,8 @@ def _parse_items(data: list, where: str, count: list, depth: int) -> list:
             from . import filters as FL
 
             try:
-                fl = FL.Filter(FL.check(d.get("filter")), str(d.get("name", "Filter")), bool(d.get("enabled", True)),
+                spec = FL.check(d.get("filter"))
+                fl = FL.Filter(spec, str(d.get("name", "Filter")), bool(d.get("enabled", True)) and bool(spec["channels"]),
                                float(d.get("opacity", 1.0)), [Mask(**m) for m in masks], dict(d.get("meta", {})))
             except (TypeError, ValueError) as e:
                 raise ValueError(f"layer {at}: {e}") from None
@@ -316,6 +317,39 @@ def _samples_for(field, resolution: int, detail: int, layers: list):
     return hit
 
 
+REST_CELLS = 256  # bricks' cells along a body for its regions, at rest
+_REGIONS: list = []  # (what was asked, the rest pose's samples, 1 where the region is), newest first
+
+
+def body_region(field, q: dict, p: np.ndarray) -> np.ndarray | None:
+    """1 where points ``p`` on the posed body ``field`` are in region ``q`` (a flood mask's settings with ``frames``).
+    The region is walked on the body at rest, once, so no pose changes it; None when ``field`` is no body."""
+    from ..core.sculpt_nodes import _body_field, body_of
+    from ..sculpt.body import BodyState, Frames, SculptedBody
+    from .surface import BrickSamples
+
+    try:
+        body = body_of(field)
+    except Exception:  # noqa: BLE001 - not a field the sculpt core knows
+        return None
+    if body is None:
+        return None
+    now = body.state
+    still = _body_field("rest", SculptedBody(BodyState(now.template, now.lengths, {}, {}), body.layers))
+    asked = (still.key(), json.dumps(q, sort_keys=True))
+    hit = next((h for h in _REGIONS if h[0] == asked), None)
+    if hit is None:
+        rest = next((h[1] for h in _REGIONS if h[0][0] == asked[0]), None)
+        if rest is None:
+            rest = BrickSamples(instances_of(still, REST_CELLS, None))
+        state = body_of(still).state
+        at = Frames.from_dict(json.loads(q["frames"])).map(state, np.array([q["point"]], np.float64), to_rest=False)[0]
+        hit = (asked, rest, rest.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle"))))
+        _REGIONS.insert(0, hit)
+        del _REGIONS[8:]
+    return hit[2][hit[1].nearest(Frames.capture(now, "skin").map(now, np.asarray(p, np.float64), to_rest=True))]
+
+
 def dab_mapper(field):
     """``(stroke, dabs) -> dabs`` for paint layers on ``field``: a body's rest frames to the pose now, else the
     stroke's anchor to its shape now (paint.anchors)."""
@@ -419,6 +453,8 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
         if "flood" not in p:
             return named(p)
         q = p["flood"]
+        if q.get("frames") and (on := body_region(field, q, s.positions)) is not None:
+            return {"values": on}
         at = follow(field, q.get("anchor"), np.array([[*map(float, q["point"]), 1.0]]))[0, :3]
         return {"values": s.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle")))}
 

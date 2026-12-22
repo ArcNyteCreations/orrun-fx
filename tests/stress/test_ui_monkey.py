@@ -1685,6 +1685,9 @@ def a_paint_mode(r, w):
                 r.choice(shown).click()
     elif step == "menu" and box is not None and box.isVisible():
         menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        subs = [a.menu() for a in menu.actions() if a.menu() is not None]  # smart materials, generators, filters
+        if subs and r.random() < 0.6:
+            menu = r.choice(subs)
         acts = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.menu() is None
                 and not a.text().endswith("…")]  # no file dialogs
         if acts:

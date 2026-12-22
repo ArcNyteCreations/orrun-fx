@@ -225,8 +225,6 @@ def _paint_filter(ctx, inputs, p):
     """Changes the paint under it: blur, sharpen, warp, levels, or hue and saturation. Blur, sharpen and warp work along the
     surface, so they show no seams."""
     on = [c for c in CHANNELS if p[f"on_{c}"]]
-    if not on:
-        return {"layers": tuple(inputs["layers"] or ())}
     return {"layers": (*(inputs["layers"] or ()), _layer(ctx, inputs, p, "filter", {"filter": {**_filter_spec(p), "channels": on}}))}
 
 
@@ -367,7 +365,7 @@ _mask_node("mask_feature", "Feature Mask", "feature", "",
 def _flood(ctx, inputs, p):
     out = {"point": [float(x) for x in p["point"]], "by": p["by"], "angle": float(p["angle"])}
     a = _data(ctx, p["anchor"], "the anchor", dict)
-    return {**out, "anchor": a} if a else out
+    return {**out, **({"anchor": a} if a else {}), **({"frames": p["frames"]} if p["frames"] else {})}
 
 
 _mask_node("mask_flood", "Fill Region", "flood", "",
@@ -375,8 +373,9 @@ _mask_node("mask_flood", "Fill Region", "flood", "",
             "by": ParamSpec("Stops at", choices=("angle", "flat", "connected"),
                             help="angle: a sharper turn than this; flat: also where it faces away; connected: the whole piece"),
             "angle": ParamSpec("Angle", "°", 0.0, 180.0, 0.0, 90.0, 1.0, 1),
-            "anchor": ParamSpec("Follows", text=True, max_len=65536, help="The shape the start moves with, as data")},
-           {"point": (0.0, 0.0, 0.0), "by": "angle", "angle": 30.0, "anchor": "{}"},
+            "anchor": ParamSpec("Follows", text=True, max_len=65536, help="The shape the start moves with, as data"),
+            "frames": ParamSpec("Rest frames", text=True, max_len=BIG, help="On a Character Body: the rest pose the start is kept in")},
+           {"point": (0.0, 0.0, 0.0), "by": "angle", "angle": 30.0, "anchor": "{}", "frames": ""},
            "The surface reached from a point: a face, a smooth part or a whole piece.", _flood)
 _mask_node("mask_constant", "Constant Mask", "constant", "", {"value": ParamSpec("Value", **_01)}, {"value": 1.0},
            "The same everywhere.")

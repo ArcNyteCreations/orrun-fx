@@ -128,6 +128,7 @@ class BrickSamples:
         self.filtered: dict = {}  # filtered masks: they don't change with a brush stroke (paint.stack)
         self.near_kept: dict = {}  # neighbours of the samples for blur and warp (paint.filters)
         self._links: tuple | None = None  # which samples are next to each other (flood)
+        self._tree: Any = None
         self.median_radius = float(np.median(self.radius)) if len(self.radius) else 0.0
 
     def __len__(self) -> int:
@@ -176,6 +177,14 @@ class BrickSamples:
         hit |= d <= far + r + float(r[tiles].max()) + 1e-6
         return np.nonzero(hit)[0]
 
+    def nearest(self, p: np.ndarray) -> np.ndarray:
+        """The sample nearest each point."""
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+
+        if self._tree is None:
+            self._tree = cKDTree(self.positions)
+        return self._tree.query(p, workers=-1)[1]
+
     def flood(self, point, angle: float, by: str) -> np.ndarray:
         """1 on the samples a fill from ``point`` reaches, else 0. ``by``: ``angle`` walks from sample to sample while
         the surface turns less than ``angle`` degrees between them (a face with its rounded edges, a smooth part),
@@ -188,25 +197,39 @@ class BrickSamples:
         from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         if self._links is None:
-            tree = cKDTree(self.positions)
-            d, i = tree.query(self.positions, k=min(10, n), workers=-1)
-            d, i = d.reshape(n, -1)[:, 1:], i.reshape(n, -1)[:, 1:]
-            a = np.repeat(np.arange(n), i.shape[1])
+            P, N = self.positions, self.normals
+            # texels of neighbouring facings lie on the same spot: they are one place, or a place's nearest are all itself
+            whole = (N * N).sum(1) > 0.25  # (a texel off the surface has no normal: it goes with the nearest place)
+            grid = 0.5 * float(np.median(self.radius)) + 1e-12
+            face = 2 * np.abs(N).argmax(1) + (N[np.arange(n), np.abs(N).argmax(1)] < 0)
+            keys = np.concatenate([np.floor(P / grid).astype(np.int64), face[:, None]], 1)
+            _u, first, spot = np.unique(keys[whole], axis=0, return_index=True, return_inverse=True)
+            rows = np.nonzero(whole)[0]
+            keep = rows[first] if len(rows) else np.arange(n)
+            P, N, R = P[keep], N[keep], self.radius[keep]
+            tree, m = cKDTree(P), len(keep)
+            of = np.empty(n, np.int64)
+            of[rows] = spot.ravel()
+            if m and not whole.all():
+                of[~whole] = tree.query(self.positions[~whole], workers=-1)[1]
+            d, i = tree.query(P, k=min(16, m), workers=-1)
+            d, i = d.reshape(m, -1)[:, 1:], i.reshape(m, -1)[:, 1:]
+            a = np.repeat(np.arange(m), i.shape[1])
             b = i.ravel()
-            near = d.ravel() < 5.0 * np.maximum(self.radius[a], self.radius[b])
+            near = d.ravel() < 5.0 * np.maximum(R[a], R[b])
             a, b = a[near], b[near]
-            self._links = (tree, a, b, (self.normals[a] * self.normals[b]).sum(1))
-        tree, a, b, dot = self._links
+            self._links = (tree, N, a, b, (N[a] * N[b]).sum(1), of)
+        tree, N, a, b, dot, of = self._links
         start = int(tree.query(np.asarray(point, np.float64))[1])
         ok = dot > -0.2  # the other side of a thin wall is never next door
         if by != "connected":
             ok &= dot >= np.cos(np.radians(float(angle)))
         if by == "flat":
-            faces = self.normals @ self.normals[start] >= np.cos(np.radians(float(angle)))
+            faces = N @ N[start] >= np.cos(np.radians(float(angle)))
             ok &= faces[a] & faces[b]
-        g = coo_matrix((np.ones(int(ok.sum()), np.int8), (a[ok], b[ok])), shape=(n, n))
+        g = coo_matrix((np.ones(int(ok.sum()), np.int8), (a[ok], b[ok])), shape=(len(N), len(N)))
         _k, label = connected_components(g, directed=False)
-        return (label == label[start]).astype(np.float64)
+        return (label == label[start]).astype(np.float64)[of]
 
     def offsets(self) -> list[int]:
         return list(np.cumsum([0] + [len(p.p) for p in self.parts]))
