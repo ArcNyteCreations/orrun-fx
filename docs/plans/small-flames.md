@@ -39,3 +39,9 @@ The combustion model, flame colour, sampling a flame as a light source, and what
 - Every other preset at scale 1 or more cooks to the same domain and sources as version 3.
 - Old scenes and version 3 nodes draw the same (brightness 1).
 - Viewport, Rendered, finals and the Blender export all use the setting.
+
+## Result
+Final renders on an RTX 4080 (run 51092998183), brightness 1 against version 4, same sims: the real-size candle goes from
+invisible to a clear flame under moonlight and under an overcast sky, the torch from a ghost to a bright flame, and the
+campfire looks the same. Still open: the candle's flame is a thin red streak about 10 cm tall, where a real one is a yellow
+teardrop of 2 to 4 cm. That is the preset's burning, not its brightness.
