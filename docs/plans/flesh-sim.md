@@ -157,3 +157,20 @@ push kept, at most 8 kPa. A 3 kPa band 3 cm wide round the thigh dents it 1.0 mm
   running 6.7 / 4.6 / 2.7 cm for bare, low and high support. `experimental/flesh-body/bust_check.py` measures them with an
   up-and-down of the trunk of 4 cm at 2 Hz and 8.6 cm at 2.7 Hz, which are assumed, not from the paper.
 - Lesson: strain damping in pieces this soft breaks down in fast motion. The loss is a force on the swing instead.
+
+## Gravity, floors and boxes (2026-12-22, asked for by the owner)
+
+- The scene's gravity, less Earth's as the body was made hanging in it (`TissueModel.lean`). Standing: no force.
+- The ground and the 16 nearest rigid and animated boxes are analytic contacts of the same solve, so they do not lag. A shot that
+  starts lying down first reaches its pose without them, then they come up to it: an arm on its way there would be dragged
+  through the floor.
+- Woman, 12 mm, CPU: on the back 2 cm into a floor, nothing inside out and 0.01 % of the skin crossed; on one side 3 cm into it,
+  0.05 % and 0.37 %. The deltoid under her loses 17 % there: 3 cm is more than it is thick (the test pose now uses 2 cm).
+- One way: the flesh does not lift the body or push a box.
+
+## Male genitals (2026-12-22, asked for by the owner)
+
+Found where the skin stands 15 to 25 mm in front of the thighs below the pubic bone; carried by the pelvis alone; the same soft
+part as a breast without a size setting. Neither free body nor the atlas has them, so the only shape tested is a plain swelling
+put on the free woman's skin (400 ml with the fat over the pubic bone, 10 mm pieces, hip region, 8.6 cm at 2.7 Hz): 6.7 cm of travel
+bare and 2.2 cm in firm support, nothing inside out. No measured travel was found to compare with.
