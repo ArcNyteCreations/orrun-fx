@@ -92,3 +92,17 @@ Fat within 50 mm of the elbow gets its own free copy of the bone nodes it touche
 By eye the crease is a little cleaner and the elbow tip hardly changes: most of its sharpness is in the atlas skin itself,
 which also has tears there. So the look is judged on an imported body (step 3), not on the atlas skin. Not yet run at 5 mm
 with the final skin surface. Lesson: the walls of a sliding cut must not count as skin for contact.
+
+## Fit inside an imported body: method (step 3)
+
+Both bodies are measured with the same template (the import rig's MHR skin), so a point on the template names the same
+spot on the atlas and on the imported body. No hand-placed points.
+
+1. Atlas skin closed into one surface (`experimental/flesh-fit/atlas_skin.py`) and rigged by the import rig. First try: the
+   template lies on it within 0.5 mm at the median. Hands do not fit (atlas fingers touch) and stay out of scope.
+2. The template laid on both bodies gives matching skin points. Atlas joints come from its real bones, not from the
+   template (the shoulder joint guessed from skin is about 30 mm off the real ball).
+3. Atlas shapes are posed to the imported body's pose joint by joint, then warped smoothly so the skins match. Bones move
+   as whole shapes with a scale.
+4. Checks: muscles and bones inside the skin, bones keep their shape, overlaps between muscles no worse than in the atlas.
+   Bodies: the free MakeHuman woman and heavy man in tests/data/bodies.
