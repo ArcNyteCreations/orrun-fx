@@ -112,6 +112,7 @@ from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..library.commands import LIBRARY_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -419,7 +420,9 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "create_zone": "Adding a zone"}
+              "create_zone": "Adding a zone", "library_place": "Adding from the library",
+              "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
+              "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
 
 
 def plain_step(label) -> str:
@@ -705,6 +708,8 @@ class MainWindow(QMainWindow):
         # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
         self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
                                tip="Every object around you from above, the side or in 3D; click selects, F flies")
+        self.act_library = A("Library", lambda: self.toggle_library(), "Ctrl+Shift+L", "filebrowser",
+                             tip="Objects, materials, lighting, effects and scenes to drag into the shot, and your own")
         self.act_minimap = A("Minimap", lambda: self.toggle_minimap(), "Shift+M", "view_ortho",
                              tip="A small map in the shot's corner; its expand button opens the full Map")
         from PySide6.QtGui import QDesktopServices
@@ -790,7 +795,7 @@ class MainWindow(QMainWindow):
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
+        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
@@ -1255,6 +1260,12 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # the Library: everything reusable with its picture (docs/LIBRARY.md)
+        from .library_panel import LibraryPanel
+
+        self.library_panel = LibraryPanel(self)
+        self.library_dock = self._dock("Library", "filebrowser", self.library_panel, Qt.LeftDockWidgetArea)
+        self.library_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -1592,6 +1603,52 @@ class MainWindow(QMainWindow):
             self.map_dock.setVisible(vis)
         if self.map_dock.isVisible() or "Map" in getattr(self, "stage_open", []):
             self.map_panel.refresh(force=True)
+
+    def toggle_library(self, on: bool | None = None) -> None:
+        if self.stage is not None:
+            self.toggle_drawer("Library", on)
+        else:
+            self.library_dock.setVisible((not self.library_dock.isVisible()) if on is None else on)
+
+    def open_library(self, kind: str) -> None:
+        """The Library on one kind of thing (the Paint box's Free Materials)."""
+        self.toggle_library(True)
+        self.library_panel.show_kind(kind)
+
+    def _on_library_done(self, name: str, result, origin: str) -> None:
+        self.library_panel.on_done(name, result)
+        if not isinstance(result, dict):
+            return
+        if name == "library_place" and "scene" not in result:
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._refresh_handles()
+            self._show_light()
+            if self.lighting_panel.isVisible():
+                self.lighting_panel.reload()
+            if "lighting" in result or "sky" in result:
+                self.viewport.update()
+                if self.viewport.shading not in self.LIGHT_VIEWS:
+                    self.set_shading("lit")
+            elif origin == "UI":
+                self._scene_changed(self.slider.value())
+            made = next((n for n in result.get("objects", []) if n in self.engine.scene.object_names()), None)
+            if made and origin == "UI":
+                self.select(made)
+        if origin != "UI":
+            return
+        said = {"library_place": lambda r: "; ".join([f"Added {r['placed']}", *r.get("notes", [])]),
+                "library_save": lambda r: f"Saved {r['name']} to the library" + (
+                    f" as version {r['version']}" if r["version"] > 1 else "") + (
+                    f"; {len(r['missing'])} file(s) it reads are not on this computer" if r["missing"] else "") + (
+                    "; " + "; ".join(r["notes"]) if r["notes"] else ""),
+                "library_export": lambda r: f"Exported {', '.join(r['assets'])} to {Path(r['path']).name}",
+                "library_import": lambda r: f"Added {', '.join(a['name'] for a in r['assets'])} to the library",
+                "library_restore": lambda r: f"Restored {r['restored']}" if "restored" in r else ""}.get(name)
+        text = said(result) if said else ""
+        if text:
+            self.notice(text, 8000)
 
     def toggle_minimap(self, on: bool | None = None) -> None:
         """Shift+M: the small Plan map in the shot's corner."""
@@ -4637,6 +4694,10 @@ class MainWindow(QMainWindow):
             self.node_view.set_cooking(())
         from .export import done_text
 
+        if name in LIBRARY_COMMANDS:
+            self._on_library_done(name, result, origin)
+            if name == "library_place" and isinstance(result, dict) and "scene" in result:
+                name = "new_scene"  # another scene opened, without a file of its own: Save asks where
         said = done_text(name, result) if origin == "UI" else None
         if said:
             self._exporting = None
@@ -5286,6 +5347,7 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_library_drop = self._on_library_drop
         self.viewport.on_groom = self._on_groom
         self.viewport.on_cloth = self._on_cloth
         self.viewport.on_cloth_drag = self._on_cloth_drag
@@ -5366,6 +5428,9 @@ class MainWindow(QMainWindow):
         self.shelf.show()
         if self.shelf.float_btn.isChecked() != on:
             self.shelf.float_btn.setChecked(on)
+
+    def _on_library_drop(self, ref: str, point) -> None:
+        self.library_panel.place(ref, point if point is not None else self.viewport.middle_point())
 
     def _on_tool_drop(self, key: str, position) -> None:
         if key == "box" and position is not None:
@@ -7439,7 +7504,8 @@ class MainWindow(QMainWindow):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
-                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None)}.get(name)
+                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Library": getattr(self, "library_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -8210,6 +8276,7 @@ class MainWindow(QMainWindow):
         self.prefs_link.closing()
         self.stop_agent_link()
         self._close_map()
+        self.library_panel.shut()
         self.stop()
         self.thread.quit()
         self.geo_jobs.close()

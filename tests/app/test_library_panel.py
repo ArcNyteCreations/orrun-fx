@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Library drawer (docs/plans/asset-browser.md): what it lists, putting a thing in the shot by button and by drag,
+saving, favourites, removing with Undo, and the free materials' answers arriving late."""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QMimeData, QPointF, Qt
+from PySide6.QtGui import QDropEvent
+from PySide6.QtWidgets import QApplication
+
+from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx.app import library_panel as LP
+from orrunfx.app.main_window import MainWindow
+from orrunfx.core.commands import Engine
+from orrunfx.terrain.images import write_png
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def wait(app, cond, timeout=60, what=""):
+    wait_until(cond, timeout, pump=app.processEvents, what=what)
+
+
+@pytest.fixture
+def window(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORRUNFX_LIBRARY_DIR", str(tmp_path / "library"))
+    monkeypatch.setattr(LP.SRC, "web", lambda words, limit=60: ([], {}))
+    e = Engine()
+    e.new_scene()
+    e.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.5], half_extents=[0.5, 0.5, 0.5])
+    w = MainWindow(engine=e, layout="stage")
+    w.autocook_btn.setChecked(False)
+    w.resize(1600, 900)
+    w.show()
+    w._refresh_scene()
+    w.stage.library_btn.click()
+    wait(app, lambda: w.library_panel.isVisible() and w.library_panel.rows.rows, what="the listing")
+    yield w
+    w.cancel_cook()
+    w.close()
+
+
+def pick(p, ref):
+    at = next(i for i, r in enumerate(p.rows.rows) if r["ref"].startswith(ref))
+    p.grid.setCurrentIndex(p.rows.index(at))
+    return p.rows.rows[at]
+
+
+def idle(app, w):
+    wait(app, lambda: w.pending == 0, what="the commands")
+
+
+def test_lists_every_kind_and_searches(app, window):
+    p = window.library_panel
+    assert window.stage.library_btn.isChecked()
+    assert {"lighting", "effect", "terrain", "scene", "material"} <= {r["kind"] for r in p.rows.rows}
+    p.show_kind("lighting")
+    assert p.rows.rows and {r["kind"] for r in p.rows.rows} == {"lighting"}
+    p.show_kind("effect", "fire")
+    assert p.rows.rows and all(r["kind"] == "effect" for r in p.rows.rows)
+    p.words.setText("zzzqqq")
+    p.search()
+    assert not p.rows.rows and "Nothing found" in p.says.text() and not p.card.isVisible()
+
+
+def test_lighting_and_effects_by_the_button_are_one_undo_step(app, window):
+    w, p = window, window.library_panel
+    p.show_kind("lighting")
+    pick(p, "light:")
+    p.library_add_btn.click()
+    idle(app, w)
+    assert (w.engine.scene.lighting or {}).get("preset")
+    before = len(w.engine.get_history()["undo"])
+    p.show_kind("effect")
+    pick(p, "effect:")
+    p.library_add_btn.click()
+    idle(app, w)
+    assert len(w.engine.get_history()["undo"]) == before + 1, "one step"
+    w.send("undo")
+    idle(app, w)
+    assert len(w.engine.get_history()["undo"]) == before
+
+
+def test_save_then_drag_into_the_shot_lands_under_the_cursor(app, window, monkeypatch):
+    w, p = window, window.library_panel
+    w.select("crate")
+    monkeypatch.setattr(LP.LibraryPanel, "view_picture", lambda self: "")
+    p.save_selected()
+    d = p.findChild(LP.SaveDialog)
+    assert d.name.text() == "crate"
+    d.name.setText("Old crate")
+    d.tags.setText("wood, prop")
+    d.accept()
+    idle(app, w)
+    wait(app, lambda: any(r["name"] == "Old crate" for r in p.rows.rows), what="the saved crate")
+    r = next(r for r in p.rows.rows if r["name"] == "Old crate")
+    assert r["tags"] == ["wood", "prop"] and r["saved"]
+    vp = w.viewport
+    at = QPointF(vp.width() * 0.62, vp.height() * 0.72)
+    want = vp.surface_at(at)
+    assert want is not None
+    md = QMimeData()
+    md.setData(LP.MIME, r["ref"].encode())
+    n = len(w.engine.scene.rigid_boxes)
+    vp.dropEvent(QDropEvent(at, Qt.DropAction.CopyAction, md, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    idle(app, w)
+    assert len(w.engine.scene.rigid_boxes) == n + 1
+    new = w.engine.scene.rigid_boxes[-1]
+    assert np.allclose(new.position[:2], want[:2], atol=1e-3)
+    assert w.selected == new.name
+
+
+def test_a_drop_on_an_object_lands_on_it(window):
+    vp = window.viewport
+    vp.camera.frame(np.array([-0.5, -0.5, 0.0]), np.array([0.5, 0.5, 1.0]))
+    vp.camera.pitch = 0.6
+    tops = [q for y in np.linspace(0.1, 0.9, 80) if (q := vp.surface_at(QPointF(vp.width() / 2, vp.height() * y)))
+            and abs(q[2] - 1.0) < 1e-3]
+    assert tops and all(max(abs(q[0]), abs(q[1])) <= 0.5 + 1e-3 for q in tops), "the crate's top face"
+
+
+def test_a_free_material_that_cannot_be_downloaded_says_so(app, window, monkeypatch):
+    from orrunfx.paint import library as L
+
+    def fetch(*_a, **_k):
+        raise OSError("no connection")
+
+    monkeypatch.setattr(L, "fetch", fetch)
+    w, p = window, window.library_panel
+    sent = []
+    monkeypatch.setattr(w, "send_args", lambda c, a: sent.append(c))
+    p._download("web:polyhaven/oak", "polyhaven/oak", "crate")
+    wait(app, lambda: not p.busy, what="the download")
+    assert p.says.text() == "no connection" and not sent and p.bar.isHidden()
+
+
+def test_favourite_remove_and_undo(app, window, tmp_path):
+    w, p = window, window.library_panel
+    w.send("library_save", kind="object", name="Crate two", objects=["crate"])
+    idle(app, w)
+    pick(p, "saved:")
+    p.library_like_btn.click()
+    idle(app, w)
+    p.rail.setCurrentRow(1)
+    assert [r["name"] for r in p.rows.rows] == ["Crate two"]
+    pick(p, "saved:")
+    p.remove()
+    idle(app, w)
+    assert not any(r["name"] == "Crate two" for r in p.rows.rows)
+    assert not p.library_back_btn.isHidden() and "Crate two" in p.says.text()
+    p.library_back_btn.click()
+    idle(app, w)
+    assert any(r["name"] == "Crate two" for r in p.rows.rows)
+
+
+def test_look_only_items_cannot_be_dragged_or_added(app, window):
+    w, p = window, window.library_panel
+    w.send("library_save", kind="object", name="Reference", objects=["crate"], look_only=True)
+    idle(app, w)
+    pick(p, "saved:")
+    i = p.grid.currentIndex()
+    assert not p.rows.flags(i) & Qt.ItemFlag.ItemIsDragEnabled
+    assert not p.library_add_btn.isEnabled()
+
+
+def test_pictures_load_off_the_window_thread(app, window, tmp_path):
+    w, p = window, window.library_panel
+    pic = tmp_path / "p.png"
+    write_png(pic, np.full((40, 60, 3), 200, np.uint8))
+    w.send("library_save", kind="object", name="Pictured", objects=["crate"], picture=str(pic))
+    idle(app, w)
+    r = pick(p, "saved:")
+    assert r["picture"]
+    p.picture(r)
+    wait(app, lambda: p.picture(r) is not None, what="the picture")
+    assert p.picture(r).width() == 60
+
+
+def test_late_answers_from_an_older_search_are_dropped(app, window):
+    p = window.library_panel
+    p.show_kind("material")
+    n = p.number
+    p.show_kind("lighting")
+    shown = list(p.rows.rows)
+    p._found(n, [{**shown[0], "ref": "web:polyhaven/late"}], {}, "")
+    assert p.rows.rows == shown
+
+
+def test_closing_the_window_stops_the_workers(app, window):
+    p = window.library_panel
+    window.close()
+    assert p.stop.is_set()
+    p._read("x", "y", p.number)  # nothing is posted to a closed window
+

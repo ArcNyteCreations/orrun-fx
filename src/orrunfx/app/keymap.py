@@ -61,6 +61,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Esc", "Escape", "=", "Esc"),
     K("window", "M", "Add Marker", "="),
     K("window", "Ctrl+M", "Scene Map", "", "", owner="Scene map"),
+    K("window", "Ctrl+Shift+L", "Library", "", "", owner="Library"),
     K("window", "Shift+M", "Minimap", "", "", owner="Scene map"),
     K("window", "L", "Loop Playback", ""),
     K("window", "Ctrl+Space", "Toggle Maximize Area", "=", "Ctrl+B"),

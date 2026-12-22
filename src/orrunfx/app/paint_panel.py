@@ -463,9 +463,7 @@ class PaintPanel(GlassFrame):
         return [round(float(v), 4) for v in srgb_to_acescg(np.asarray([self.mode.color]))[0]]
 
     def free_materials(self) -> None:
-        from .paint_library import LibraryDialog
-
-        LibraryDialog(self.mode, self).open()
+        self.mode.win.open_library("material")
 
     def _generator(self, kind: str) -> None:
         if self.mode.layer is None:

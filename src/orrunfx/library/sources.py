@@ -118,11 +118,11 @@ def _saved_row(a: dict) -> dict:
 
 SOURCES: tuple[Callable[[], list[dict]], ...] = (lambda: list(_built_in()), _shelf, _node_assets, _skies)
 _LOCK = threading.Lock()
-_saved: tuple = (None, [])
+_saved: tuple[object, list[tuple[str, dict]]] = (None, [])
 
 
-def saved() -> list[dict]:
-    """The rows of the saved assets, made again only when the index changed."""
+def saved() -> list[tuple[str, dict]]:
+    """(words to search, row) of the saved assets, made again only when the index changed."""
     global _saved
     ix = S.index()
     if not ix.loaded:

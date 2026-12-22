@@ -196,7 +196,7 @@ def capture(engine, names: list[str], files: Path) -> tuple[dict, list[str]]:
                 data["bricks"].append(copy.deepcopy(b))
                 for h in {b["store"], *(h for _f, h in b.get("frames") or ())}:
                     genstore.save(engine._gens[h], files / "bricks")
-    props = {k: v for k, v in (graph.get("props") or {}).items() if _belongs(k, objects | set(keep))}
+    props = {k: v for k, v in dict(graph.get("props") or {}).items() if _belongs(k, objects | set(keep))}
     if props:
         data["props"] = copy.deepcopy(props)
     data["roots"] = [n for n in dict.fromkeys(names)]

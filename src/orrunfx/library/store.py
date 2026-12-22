@@ -400,7 +400,7 @@ def save(name: str, kind: str, fill: Callable[[Path], tuple[dict, list[str]]], *
                 shutil.rmtree(to)
             os.replace(tmp, to)
             _put(home, meta)
-        return get(meta["id"]), v
+        return get(str(meta["id"])), v
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -596,7 +596,7 @@ def _payload_digest(d: Path) -> dict:
     return {k: v for k, v in _read(d / "version.json")["files"].items() if k not in PICTURES}
 
 
-def _unpack(z: zipfile.ZipFile, to: Path) -> dict[str, list]:
+def _unpack(z: zipfile.ZipFile, to: Path) -> dict[str, tuple[int, str]]:
     infos = {i.filename: i for i in z.infolist() if not i.is_dir()}
     if "bundle.json" not in infos or infos["bundle.json"].file_size > MAX_JSON:
         raise LibraryError("this file is not a library bundle")
@@ -607,7 +607,7 @@ def _unpack(z: zipfile.ZipFile, to: Path) -> dict[str, list]:
             raise KeyError("format")
         if head["format_version"] > FORMAT_VERSION:
             raise LibraryError("this bundle was made by a newer Orrun FX; update to open it")
-        listed = {str(k): [int(v[0]), str(v[1])] for k, v in listed.items()}
+        listed: dict[str, tuple[int, str]] = {str(k): (int(v[0]), str(v[1])) for k, v in listed.items()}
     except (KeyError, TypeError, IndexError, UnicodeDecodeError, json.JSONDecodeError):
         raise LibraryError("this file is not a library bundle") from None
     if set(infos) != {*listed, "bundle.json"}:
