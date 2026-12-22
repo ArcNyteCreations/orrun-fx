@@ -28,7 +28,7 @@ def puffing(d: float) -> float:
     return 1.5 / math.sqrt(d)
 
 
-def fire(q_kw: float, size, dx: float, box, *, shape: int = 1, temperature: float = 700.0, buoyancy: float = 1.0,
+def fire(q_kw: float, size, dx: float, box, *, shape: int = 1, temperature: float = 900.0, buoyancy: float = 1.0,
          vorticity: float = 0.2, smoke: float = 0.2, turbulence: float = 0.0, noise: float = 0.3,
          noise_size: float = 0.05, split: bool = False, detail: float = 1.0,
          **burning) -> VkGasSolver:

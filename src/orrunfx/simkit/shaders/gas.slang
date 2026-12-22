@@ -617,6 +617,7 @@ ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 // temp [K above ambient], dens (smoke), flame = glowing soot [parts per million by volume], burnt = share of the air
 // that is burnt gas (0 = fresh air, which is what an empty tile reads).
 static const float FUEL_PURE = 19.0;     // units in undiluted fuel gas (46 MJ/kg over air's rho cp at 1600 K a unit)
+static const float SOOT_MOST = 12.0;     // ppm: growth stops as the soot ages (flames of wood, wax and oil hold 1 to 10)
 static const float SMOKE_PER_PPM = 2.6;  // smoke density one ppm of cold soot is (8.7 m^2/g against the look's 6 /m)
 static const float SIGMA_RAD = 5.670374e-8;
 
@@ -649,8 +650,8 @@ ENTRY void gas_burn_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     air = clamp(air - burn / cap, 0.0, 1.0);
     float tk = amb + t;
     // soot: forms from hot fuel short of air, burns off where there is air, turns to smoke once it stops glowing
-    float hot = smoothstep(1150.0, 1500.0, tk) * (1.0 - smoothstep(2100.0, 2400.0, tk));
-    soot += A.s[8] * min(f / cap, 2.0) * (1.0 - air) * (1.0 - air) * hot * dt;
+    float hot = smoothstep(1250.0, 1600.0, tk) * (1.0 - smoothstep(2100.0, 2400.0, tk));
+    soot += A.s[8] * min(f / cap, 2.0) * (1.0 - air) * (1.0 - air) * hot * max(1.0 - soot / SOOT_MOST, 0.0) * dt;
     soot *= exp(-A.s[9] * air * smoothstep(1000.0, 1300.0, tk) * dt);
     float cold = soot * (1.0 - exp(-20.0 * (1.0 - smoothstep(900.0, 1150.0, tk)) * dt));
     soot -= cold;

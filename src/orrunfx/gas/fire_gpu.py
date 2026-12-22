@@ -81,6 +81,7 @@ CAMP = dict(q_kw=60.0, size=(0.15, 0.15, 0.04), box=(0.6, 2.0))
 CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is the air's
     "camp_fast": dict(**CAMP, dx=0.025, split=True),
     "camp_fast_plain": dict(**CAMP, dx=0.025, split=True, detail=0.0),
+    "camp_fast_sooty": dict(**CAMP, dx=0.025, split=True, soot_rate=900.0, soot_burn=150.0),
     "camp_full": dict(**CAMP, dx=0.0125),
     "torch_fast": dict(q_kw=5.0, size=(0.035, 0.035, 0.02), dx=0.008, box=(0.3, 1.2), noise_size=0.02, split=True),
     "candle": dict(q_kw=0.07, size=(0.003, 0.003, 0.004), dx=0.0005, box=(0.03, 0.12), shape=0, vorticity=0.0,
@@ -124,7 +125,7 @@ def main() -> int:
     for name, c in CASES.items():
         t = time.perf_counter()
         s = fg.fire(**c)
-        secs = SECONDS.get(name, 3.0)
+        secs = SECONDS.get(name, 2.5)
         m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.4, 0.75, 1.0)])
         d = 2.0 * c["size"][0] * (1.128 if c.get("shape", 1) else 1.0)
         report(name, s, time.perf_counter() - t,

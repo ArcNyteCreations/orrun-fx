@@ -126,13 +126,13 @@ def _real(**kw) -> dict:
 # Fires that burn with oxygen (Pyro Preset v5): the domain's changes, and each source's. ``fire_power`` is what such a
 # fire gives off (kW), which sets its height (Heskestad; gas/fire_gate.py checks it).
 REAL_FIRES: dict[str, tuple[dict, dict]] = {
-    "campfire": (_real(voxel_size=0.0125), {"size": (0.15, 0.15, 0.04), "center": (0.0, 0.0, 0.04), "fire_power": 60.0,
+    "campfire": (_real(voxel_size=0.0125), {"size": (0.15, 0.15, 0.04), "center": (0.0, 0.0, 0.04), "fire_power": 60.0, "temperature": 900.0,
                                             "noise": 0.3, "noise_size": 0.05}),
     "torch": (_real(voxel_size=0.004), {"shape": "box", "size": (0.035, 0.035, 0.02), "center": (0.0, 0.0, 0.05),
-                                        "fire_power": 5.0, "noise": 0.3, "noise_size": 0.02}),
+                                        "fire_power": 5.0, "temperature": 900.0, "noise": 0.3, "noise_size": 0.02}),
     "candle": (_real(voxel_size=0.0005, vorticity=0.0, air="full", soot=0.0),
                {"size": (0.003, 0.003, 0.003), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
-    "wreckage_fire": (_real(voxel_size=0.05, soot=1.0), {"fire_power": 2000.0, "density": 0.0}),
+    "wreckage_fire": (_real(voxel_size=0.05, soot=1.0), {"fire_power": 2000.0, "temperature": 900.0, "density": 0.0}),
 }
 
 
