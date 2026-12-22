@@ -34,7 +34,8 @@ struct Draw {
     float4 centre;  // grid centre; surfels: override rgb + a flag
     uint first;  // first index (or vertex) this draw reads
     int indexed;  // 1: g_idx gives the vertices
-    int stripes;  // 1: darken the end of every ring or layer (g_inside); 2: Heatmap value per vertex (extra.zw range)
+    int stripes;  // 1: darken the end of every ring or layer (g_inside); 2: Heatmap value per vertex (extra.zw range);
+                  // 3: a colour per vertex (val: r + 256 g + 65536 b), tint.rgb over it by tint.a
     int flags;  // surfels: bit 0 quantized; sprites: bit 0 alpha from tint.a
     uint chunk;  // surfels: records per chunk box
     uint lighting_override;  // 1: flat (X-ray's faint edges, Wire)
@@ -146,6 +147,7 @@ struct MeshOut {
     float3 n : NORMAL;
     float3 wpos : TEXCOORD0;
     float inside : TEXCOORD1;
+    float3 rgb : TEXCOORD2;  // the mesh's own colour here (sRGB)
 };
 
 [shader("vertex")]
@@ -159,16 +161,22 @@ MeshOut mesh_vert(uint vid) {
     o.wpos = w.xyz;
     o.n = mul((float3x3)D.model, D.nrm[v]);
     o.inside = D.stripes != 0 ? D.val[v] : 0.0;
+    o.rgb = D.base.rgb;
+    if (D.stripes == 3) {  // a whole number under 2^24, which a float holds exactly
+        uint q = uint(o.inside + 0.5);
+        o.rgb = lerp(float3(q & 255, (q >> 8) & 255, q >> 16) / 255.0, D.tint.rgb, D.tint.a);
+        o.inside = 0.0;
+    }
     o.pos = mul(F.view_proj, w);
     return o;
 }
 
 [shader("fragment")]
 Targets mesh_fs(MeshOut i) {
-    float3 col = D.base.rgb;
+    float3 col = i.rgb;
     if (D.stripes == 2) {
         col = heat_ramp((i.inside - D.extra.z) / max(D.extra.w - D.extra.z, 1e-9));  // Heatmap: a value per vertex
-    } else if (D.stripes != 0) {
+    } else if (D.stripes == 1) {
         float x = frac(i.inside), aa = max(fwidth(i.inside), 1e-4);
         float late = smoothstep(0.78 - aa, 0.78 + aa, x) * (1.0 - smoothstep(1.0 - aa, 1.0, x));
         col *= lerp(1.0, 0.55, late);

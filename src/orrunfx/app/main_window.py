@@ -737,7 +737,8 @@ class MainWindow(QMainWindow):
                                      "blood, hair and roughness maps, so its skin can be tanned, flushed or aged")
         self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
                                  tip="A finished body mesh (OBJ, glTF or USD) in as a posable character: its shape "
-                                     "stays as it is, our skeleton and skin weights are fitted to it")
+                                     "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
+                                     "come along")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, then use it as Poly or Splat")
         self.act_new_character.setEnabled(self.can_create)
@@ -4137,7 +4138,7 @@ class MainWindow(QMainWindow):
             name = stem
             while name in taken:
                 name, n = f"{stem}{n}", n + 1
-            self.notice(f"Importing {_P(path).name}: fitting our skeleton to its shape (about 20 seconds)", 8000)
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (1 to 4 minutes)", 8000)
             self.send("import_body", path=path, name=name)
 
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
@@ -4807,7 +4808,9 @@ class MainWindow(QMainWindow):
             self.create_name = character
             self.notice(f"Made {character}: shape it in the Create area")
         elif name == "import_body" and character:
-            self.notice(f"Imported {character}: pose it in Animate or the Character workspace")
+            notes = ((result or {}).get("look") or {}).get("notes", [])
+            self.notice(". ".join([f"Imported {character}: pose it in Animate or the Character workspace", *notes]),
+                        12000 if notes else 5000)
         elif name in ("promote_character", "publish_character") and isinstance(result, dict):
             self.notice(f"Published {character or ''} to {result.get('package', result.get('path', ''))}".strip())
         self._refresh_scene()
