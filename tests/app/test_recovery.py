@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -298,6 +299,65 @@ def test_closing_with_changes_asks_to_save(app, tmp_path, monkeypatch):
     assert not w.close()  # Save: closes once the file is written
     wait_until(lambda: not w.isVisible(), 60, pump=app.processEvents, what="the window never closed after saving")
     assert scene.exists() and len(asked) == 3
+
+
+def test_an_edit_still_waiting_counts_as_unsaved(app, tmp_path):
+    w = _box_window(tmp_path, app)
+    w.send("create_object", kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    assert w.unsaved()  # the worker has not run it yet
+    _settle(w, app)
+    w._save_to(str(tmp_path / "shot.orrun"))
+    _settle(w, app)
+    assert not w.unsaved()
+    w.close()
+
+
+@pytest.mark.parametrize("answer", ["discard", "recover"])
+def test_a_crash_with_a_saved_scenes_bake_open_does_not_lose_it(app, tmp_path, answer):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    _baked_and_saved(auto, scene, app).close()
+    w = _box_window(auto, app)
+    w.open_path(str(scene))
+    _settle(w, app)
+    w.engine.recorder.close()  # as if it died here: its files, under a process that is gone
+    dead = _dead_pid()
+    for f in list(auto.glob(f"session-{os.getpid()}.*")):
+        shutil.copy(f, f.with_name(f.name.replace(str(os.getpid()), str(dead))))
+    w.engine.recorder = None
+    for f in auto.glob(f"session-{os.getpid()}.*"):
+        f.unlink()
+    w.autosave_path = None
+    w.close()
+    assert not list(auto.glob("kept-*.orc"))
+    w = _box_window(auto, app)
+    assert w.offer_recovery(auto, ask=lambda t: answer) == answer
+    _settle(w, app)
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+    w.open_path(str(scene))
+    _settle(w, app)
+    assert w._baked_frames == 5
+    w.close()
+
+
+def test_a_script_that_starts_another_scene_keeps_the_bake(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    w = _baked_and_saved(auto, scene, app)
+    w.engine.new_scene()  # as a script calls it: on the engine, not through the window's command
+    w.close()
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+
+
+def test_building_the_sim_in_the_app_keeps_a_restored_bake(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    _baked_and_saved(auto, scene, app, process=True).close()
+    w = _box_window(auto, app)
+    w.worker.sim_process = True
+    w.open_path(str(scene))
+    _settle(w, app)
+    assert w.worker.sim_frame == 0  # an opened scene shows its start
+    w.engine._ensure_sim()  # what a contact sheet does
+    assert len(w.engine.recorder.frames) == 5
+    w.close()
 
 
 def test_an_untouched_scene_closes_without_a_question(app, tmp_path, monkeypatch):

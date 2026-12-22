@@ -219,6 +219,7 @@ def drop_frames(engine, autosave: Path | None) -> None:
     except OSError:
         pass  # still open somewhere: a leftover file must not stop the app from closing
     shutil.rmtree(orc.with_suffix(".gas"), ignore_errors=True)
+    orc.with_suffix(".where").unlink(missing_ok=True)
 
 
 def kept_file(scene_path: Path, folder: Path) -> Path:
@@ -269,6 +270,7 @@ def keep_frames(engine, autosave: Path | None, scene_path: Path | None) -> bool:
         if not adopt_cache(orc.with_suffix(".json"), kept):
             return True  # could not be moved (another drive, a locked file): left where it is, never deleted
         kept.with_suffix(".where").write_text(os.path.abspath(scene_path), "utf-8")
+        orc.with_suffix(".where").unlink(missing_ok=True)
     except OSError:
         return True
     prune_kept(folder)
@@ -281,7 +283,10 @@ def restore_frames(engine, autosave: Path | None, scene_path: Path) -> dict:
     from the last checkpoint before the edit)."""
     from ..core.cache import CacheRecorder
 
-    kept = kept_file(scene_path, autosave.parent if autosave is not None else autosave_dir())
+    folder = autosave.parent if autosave is not None else autosave_dir()
+    for w in folder.glob("session-*.where"):
+        give_back(w)  # a crash left it under that session's name
+    kept = kept_file(scene_path, folder)
     if not kept.with_suffix(".orc").exists():
         return {}
     own = engine._bake_file()
@@ -290,12 +295,35 @@ def restore_frames(engine, autosave: Path | None, scene_path: Path) -> dict:
         _release(engine, own)
         if not adopt_cache(kept, own.with_suffix(".json")):
             return {}
+        own.with_suffix(".where").write_text(os.path.abspath(scene_path), "utf-8")
         if _first_change(own, engine.scene) is not None:
             return {}
         engine.recorder = CacheRecorder(own, resume=True)
     except _UNREADABLE:
         return {}
     return {"frames": len(engine.recorder.frames), "gas_frames": len(engine._baked_gas_frames())}
+
+
+def give_back(where: Path) -> bool:
+    """A session that had a saved scene's bake open died: put the bake back under the scene's name (``where`` is the
+    file ``restore_frames`` left beside it). False when it is not a dead session's, or no longer fits the scene."""
+    from ..scene.scene import Scene
+
+    try:
+        if pid_alive(int(where.stem.split("-", 1)[1])):
+            return False
+        scene = Path(where.read_text("utf-8"))
+        kept, orc = kept_file(scene, where.parent), where.with_suffix(".orc")
+        if kept.with_suffix(".orc").exists() or not orc.exists() or not scene.exists():
+            return False
+        if not json.loads(scene.read_text("utf-8")).get("compose") and _first_change(orc, Scene.load(scene)) == 0:
+            return False
+        if not adopt_cache(where, kept):
+            return False
+        where.replace(kept.with_suffix(".where"))
+    except (IndexError, *_UNREADABLE):
+        return False
+    return True
 
 
 def prune_kept(folder: Path) -> None:
@@ -321,6 +349,8 @@ def discard(left: Leftover) -> None:
     import shutil
 
     left.path.unlink(missing_ok=True)
+    give_back(left.path.with_suffix(".where"))  # a bake a saved scene uses is not part of what is discarded
+    left.path.with_suffix(".where").unlink(missing_ok=True)
     for f in cache_files(left.path):  # its bake cache too: it can be gigabytes
         if f.is_dir():
             shutil.rmtree(f, ignore_errors=True)

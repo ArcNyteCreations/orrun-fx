@@ -854,6 +854,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         except TypeError as e:
             raise CommandError(f"preset {preset!r} does not take those options: {e}") from None
         _check(V.validate_scene, scene)
+        if self.before_open is not None:
+            self.before_open()
         self._adopt(scene)
         self._checkpoint(f"new scene ({preset})" if preset else "new scene")
         self.scene = scene
@@ -2600,6 +2602,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             data, comp = self._compose_file(data, p, notes)
         scene = _check(scene_from_data, data, notes)
         gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
+        if self.before_open is not None:
+            self.before_open()
         self._adopt(scene)
         self._checkpoint(f"load {p.name}")
         self.scene = scene
@@ -2610,6 +2614,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         self._gens.update(gens)
         self._invalidate()
         out = self.describe_scene()
+        if self.after_open is not None:
+            out["baked"] = self.after_open()
         if comp is not None:
             out["layers"] = list(comp.layers)
         out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
@@ -2885,7 +2891,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_worker_env())
         self._bake_proc, self._bake_cancelled = proc, False
         err_tail: list[str] = []
-        threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True).start()
+        errs = threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True)
+        errs.start()
         for line in proc.stdout:
             try:
                 msg = json.loads(line)
@@ -2895,6 +2902,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             if "frame" in msg and "end" in msg:
                 progress.report(msg["frame"], msg["end"], f"baking frame {msg['frame']}")
         code = proc.wait()
+        errs.join(5.0)  # its last words, for the log
         self._bake_proc = None
         self.recorder = CacheRecorder(p, resume=True) if p.exists() else None
         self._resume_recording = self.recorder is not None
@@ -2916,6 +2924,11 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             return {"status": "failed", "error": last["error"], **out}
         tail = "".join(err_tail[-20:]).strip()
         return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    # The app's hooks around opening another scene (app/worker.py): put the open scene's bake away while its file is
+    # still named by scene_path, and bring back the new one's
+    before_open: Callable[[], None] | None = None
+    after_open: Callable[[], dict] | None = None
 
     def _bake_file(self) -> Path:
         """Where ``bake`` writes without a path. With autosave on (the app) it sits beside this session's recovery
