@@ -21,7 +21,6 @@ PARTS = 4  # calls per frame: bones move in a straight line within a call, so a 
 CONTACT_K = 4000.0  # [N/m]
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
 FLOOR_MU = 0.5  # friction of skin on a floor or a box
-DROP = 0.05  # [m] a floor the body starts on comes up from this far below it
 RAMP = 12  # frames to reach a first pose that is not the rest pose
 
 
@@ -60,6 +59,7 @@ class TissueSolver:
         self.nodes = self.model.x.copy()
         self.frame, self._started = 0, False
         self.boxes, self.boxes_was, self._size = self.first_boxes.copy(), self.first_boxes.copy(), 1.0
+        self._deep = 0.0
         self.chest_v = np.zeros((0, 3))  # the breasts' hold's speed at the last checkpoint
 
     def _open(self):
@@ -92,12 +92,12 @@ class TissueSolver:
         self.boxes = np.asarray(boxes, float).reshape(self.first_boxes.shape)
 
     def _shapes(self, w: float, size: float = 1.0) -> np.ndarray:
-        """The floor and the boxes ``w`` of the way through the frame, in the body's own frame. ``size`` 0..1 brings them in:
-        a floor from below and boxes from nothing, so a body that starts in touch with them is not hit."""
+        """The floor and the boxes ``w`` of the way through the frame, in the body's own frame. ``size`` 0..1 brings them in
+        when the shot starts in touch with them: the floor from the body's lowest point, boxes from nothing. At 0 they are away."""
         R, t = self._root[:3, :3], self._root[:3, 3]
         back, out = Rotation.from_matrix(R.T), []
         if self.floor is not None:
-            out.append(shape_record(S_PLANE, R.T @ (np.array([0.0, 0.0, self.floor - (1 - size) * DROP]) - t), back.as_quat(), mu=FLOOR_MU))
+            out.append(shape_record(S_PLANE, R.T @ (np.array([0.0, 0.0, self.floor - (1 - size) * self._deep - (10.0 if size == 0 else 0.0)]) - t), back.as_quat(), mu=FLOOR_MU))
         for a, b in zip(self.boxes_was, self.boxes, strict=True):
             qa = a[3:7] if a[3:7] @ b[3:7] >= 0 else -a[3:7]
             q = Rotation.from_quat((1 - w) * qa + w * b[3:7])
@@ -106,11 +106,10 @@ class TissueSolver:
         return np.array(out, np.float32).reshape(-1, SHAPE)
 
     def _touched(self, x) -> bool:
-        """Do the nodes ``x`` (body's own frame) reach into the floor or a box?"""
+        """Do the nodes ``x`` (body's own frame) reach into the floor or a box? Keeps how deep the floor is reached."""
         p = x @ self._root[:3, :3].T + self._root[:3, 3]
-        if self.floor is not None and p[:, 2].min() < self.floor:
-            return True
-        return any((np.abs(Rotation.from_quat(b[3:7]).inv().apply(p - b[:3])) < b[7:]).all(1).any() for b in self.boxes)
+        self._deep = 0.0 if self.floor is None else max(0.0, self.floor - float(p[:, 2].min()))
+        return self._deep > 0 or any((np.abs(Rotation.from_quat(b[3:7]).inv().apply(p - b[:3])) < b[7:]).all(1).any() for b in self.boxes)
 
     def close(self) -> None:
         if getattr(self, "core", None) is not None:
@@ -129,15 +128,18 @@ class TissueSolver:
             self._started = True
             leans = np.abs(self._root[:3, :3].T @ self.gravity - GRAVITY).max() > 0.2  # it lies or leans as a whole: gravity finds it another shape
             touched = self._touched(self.model.pose(np.linalg.inv(self._root) @ self.goal)[0])
-            far = leans or touched or np.abs(self.goal - self._root @ self.world).max() > 1e-6 or self.goal_effort.any()
+            goal = np.linalg.inv(self._root) @ self.goal
+            far = np.abs(goal - self.world).max() > 1e-6 or self.goal_effort.any()
             a, e = self.world, self.effort
+            self._size = 0.0
             for k in range(RAMP if far else 0):
-                w = (k + 1) / RAMP
-                w = w * w * (3 - 2 * w)
-                self._size = w
-                self._advance(c, bend(a, np.linalg.inv(self._root) @ self.goal, w, self.character.skeleton.parents), (1 - w) * e + w * self.goal_effort)
+                w = smoothstep((k + 1) / RAMP)
+                self._advance(c, bend(a, goal, w, self.character.skeleton.parents), (1 - w) * e + w * self.goal_effort)
+            for k in range(RAMP if touched else 0):  # once it is there: on its way an arm may cross the floor it lies on
+                self._size = smoothstep((k + 1) / RAMP)
+                self._advance(c, self.world, self.effort)
             self._size = 1.0
-            if far or self.model.grown:  # a muscle of another size: let the body take its new shape
+            if far or leans or touched or self.model.grown:  # let the body take its new shape
                 for _ in range(RAMP // 2):
                     self._advance(c, self.world, self.effort)
             old = self.x
@@ -224,6 +226,10 @@ class TissueSolver:
         J = self.model.J(self.nodes)
         return {"frame": self.frame, "particles": len(self.nodes), "pieces": len(self.model.tet), "inside_out": int((J <= 0).sum()),
                 "max_slide_m": 0.0, "kinetic_energy": 0.5 * float(self.model.m.mass @ (self.core.velocities().astype(float) ** 2).sum(1)) if self.core else 0.0}
+
+
+def smoothstep(w: float) -> float:
+    return w * w * (3 - 2 * w)
 
 
 def bend(a, b, w: float, parents) -> np.ndarray:
