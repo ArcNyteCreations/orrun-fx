@@ -98,6 +98,23 @@ def particle_estimate(fluid) -> int:
     return n
 
 
+RIGID_ENGINES = ("slang", "newton")
+HAIR_ENGINES = ("slang", "warp")
+
+
+def check_engine_settings(values: dict) -> None:
+    """The settings among ``values`` that are on or off, or name an engine (every on/off one, so a new one is checked
+    too)."""
+    from ..scene.scene import Settings
+
+    for f in fields(Settings):
+        if isinstance(f.default, bool) and f.name in values and not isinstance(values[f.name], bool):
+            raise ValueError(f"{f.name} is true or false")
+    for name, engines in (("rigid_engine", RIGID_ENGINES), ("hair_engine", HAIR_ENGINES)):
+        if name in values:
+            check_choice(values[name], engines, name.replace("_", " "))
+
+
 def validate_scene(scene, known: set | None = None) -> None:
     """Raise ValueError if anything in the scene is out of limits or malformed.
 
@@ -111,9 +128,7 @@ def validate_scene(scene, known: set | None = None) -> None:
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
     check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
-    for flag in ("repeatable", "sleep", "cloth_groups"):
-        if not isinstance(getattr(s, flag, False), bool):
-            raise ValueError(f"{flag} is true or false")
+    check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings
 
