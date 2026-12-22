@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Dust of breaking things in the gas (gas/dust.py): what cracks give is what the air gets."""
 
-import numpy as np
 import pytest
 
 pytest.importorskip("slangpy")

@@ -3,7 +3,8 @@
 // solver's state, so the step in which one did can be taken again with that body in parts.
 #include "rigid.slang"
 
-static const int HIT = 8;  // floats per hit: body, other geom, force [N], step, the place in the body's frame 3, 0
+static const int HIT = 8;  // floats per hit: body, other geom, force [N], step, the place in the body's frame 3,
+                          // the force a step feels over the peak
 static const int MOST_HITS = 512;
 
 float press(float* p, int k)  // h^2 N: number k of its points, 9 the force now, 14 a step earlier
@@ -52,6 +53,6 @@ void rb_crush(uint3 tid: SV_DispatchThreadID)
         o[2] = peak;
         o[3] = asfloat(now - 1);
         put3(o + 4, at / max(w, 1.0e-30));
-        o[7] = 0.0;
+        o[7] = f / max(peak, 1.0e-30);
     }
 }

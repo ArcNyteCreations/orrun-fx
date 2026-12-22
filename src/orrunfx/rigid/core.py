@@ -184,10 +184,11 @@ class RigidCore:
         """Seconds at which bodies are let go (nan: they do not wait; inf: they never move) and the velocity (N, 6) each
         then gets; seconds at which bonds let go (inf: only when they break)."""
         waits = ~np.isnan(body)
-        self.cue_body = np.where(waits, body, np.inf)
+        self.cue_body = np.full(self.nb, np.inf)  # bodies past the ones given (other objects) wait for nothing
+        self.cue_body[: len(body)][waits] = body[waits]
         self.held0[: len(body)] = np.where(waits, WAITS, self.held0[: len(body)])
         rows = np.zeros((self.nb, 7), np.float32)
-        rows[: len(body), 0], rows[: len(body), 1:] = self.cue_body, kick
+        rows[:, 0], rows[: len(body), 1:] = self.cue_body, kick
         self.write("cue_body", rows)
         b = np.full(self.b["cue_bond"].size // 4, np.inf, np.float32)
         b[: len(bond)] = bond

@@ -17,7 +17,7 @@ from . import fracture as F
 @dataclass(frozen=True)
 class Cut:
     """One piece broken again. ``at``: where, in the solid's rest position; ``first``: the body its first part became, the
-    others follow it. ``time``: when [s]."""
+    others follow it. ``time``: when [s]. ``glue``: what is left of the strength of its glue (Breaker._cut)."""
 
     breakable: int  # among the rigid solver's
     body: int
@@ -27,12 +27,13 @@ class Cut:
     at: tuple[float, float, float]
     seed: int
     time: float
+    glue: float = 1.0
 
     def row(self) -> list[float]:
-        return [self.breakable, self.body, self.first, self.parts, self.count, *self.at, self.seed, self.time]
+        return [self.breakable, self.body, self.first, self.parts, self.count, *self.at, self.seed, self.time, self.glue]
 
 
-COLUMNS = 10
+COLUMNS = 11
 
 
 def to_array(cuts: list[Cut]) -> np.ndarray:
@@ -41,7 +42,7 @@ def to_array(cuts: list[Cut]) -> np.ndarray:
 
 def from_array(a) -> list[Cut]:
     return [Cut(int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4]), (float(r[5]), float(r[6]), float(r[7])), int(r[8]),
-                float(r[9])) for r in np.asarray(a, np.float64).reshape(-1, COLUMNS)]
+                float(r[9]), float(r[10])) for r in np.asarray(a, np.float64).reshape(-1, COLUMNS)]
 
 
 def cut_piece(p: F.Piece, style: str, base: F.FractureSettings, at, parts: int, seed: int) -> F.Fracture:

@@ -41,6 +41,12 @@ def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     return v + q[3] * t + np.cross(q[:3], t)
 
 
+def weaker(b: Bond, f: float) -> Bond:
+    """A blow is over sooner than a step, and glue only feels the step's average of it. The glue of a piece that the
+    blow cracked gives as if it had felt the peak."""
+    return replace(b, tension=b.tension * f, compression=b.compression * f, shear=b.shear * f, torque=b.torque * f)
+
+
 def room_of(br, pieces: int) -> int:
     """Bodies a breakable may add."""
     return max(int(br.max_pieces) - pieces, 0) if br.max_pieces else 3 * pieces
@@ -185,6 +191,8 @@ class Breaker:
             b = self.bond_list[i]
             side = "a" if b.a == c.body else "b"
             out = np.asarray(b.normal, float) * (1.0 if side == "a" else -1.0)
+            if b.kind == KIND_GLUE and not b.group.startswith(REBAR):
+                b = weaker(b, c.glue)
             if b.kind != KIND_GLUE or b.area <= 0 or (0 <= broke(i) < step):  # a joint, or a crack already
                 got = [(near(np.asarray(b.point)), 1.0, np.asarray(b.point, float))]
             else:
@@ -220,7 +228,7 @@ class Breaker:
         for fc in fr.facets if br.glue else ():
             if self._bond_room() <= 0:
                 break
-            a, s = fc.area, br.strength
+            a, s = fc.area, br.strength * c.glue
             length = size / len(parts) ** (1 / 3)
             bond = Bond(c.first + fc.a, c.first + fc.b, fc.centre, fc.normal, tension=m.tensile * a * s, compression=m.compressive * a * s,
                         shear=m.shear * a * s, torque=m.tensile * a**1.5 / 6.0 * s, kind=KIND_GLUE, group=br.name,
@@ -325,7 +333,7 @@ class Breaker:
             parts = min(int(np.clip(2 + round(2.0 * float(r[2]) / float(limit[b])), 3, MOST_PARTS)), left)
             at = r[4:7].astype(float) + core.x0[b]
             c = C.Cut(k, int(b), len(core.bodies), parts, 0, (float(at[0]), float(at[1]), float(at[2])),
-                      int(self.solids[k][0].seed) * 7919 + len(self.cuts) + 1, step * h)
+                      int(self.solids[k][0].seed) * 7919 + len(self.cuts) + 1, step * h, min(1.0, float(r[7])))
             fr = self.tree.make(c, self.pieces[int(b)]) if parts >= 2 else None
             if fr is None or not 2 <= len(fr.pieces) <= left:
                 self.lost += 1

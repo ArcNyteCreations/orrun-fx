@@ -152,6 +152,22 @@ def test_active_from_holds_it_still_until_then():
     assert (r.core.read("x").reshape(-1, 3)[:5, 2] < x0.reshape(-1, 3)[:5, 2] - 1e-3).all()
 
 
+def test_what_waits_and_what_can_break_again_share_a_scene_that_sleeps():
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    s.settings.sleep = True
+    s.breakables.append(Breakable("b", (0, 0, 1.0), (0.2, 0.2, 0.2), pieces=5, anchored=False, active_from=3, breaks=1, max_pieces=40))
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    assert r.core.nb > 5 and len(r.core.cue_body) == r.core.nb  # room for the pieces it may break into
+    x0 = r.core.read("x").copy()
+    for _ in range(5):
+        r.step_many(1 / 1152, 48)
+        r.end_frame(1 / 24)
+    assert (r.core.read("x").reshape(-1, 3)[:5, 2] < x0.reshape(-1, 3)[:5, 2] - 1e-3).all()  # it was let go, not put to sleep
+
+
 def test_the_command_makes_a_ground_and_a_curve_that_steers_it():
     from orrunfx.core.commands import CommandError, Engine
 

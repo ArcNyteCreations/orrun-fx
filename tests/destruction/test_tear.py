@@ -120,6 +120,9 @@ def test_a_torn_sheet_resumes_from_a_checkpoint():
     two.step(1)
     a, b = (sim.solvers["metal"] for sim in (one, two))
     assert np.array_equal(a.positions("plate"), b.positions("plate")) and np.array_equal(a.triangles("plate"), b.triangles("plate"))
+    checkpoint.restore(one, *saved)  # put back in the same run, as motion blur's look ahead does
+    one.step(1)
+    assert np.array_equal(a.positions("plate"), b.positions("plate")) and np.array_equal(a.triangles("plate"), b.triangles("plate"))
 
 
 def test_the_drawn_sheet_is_closed_and_as_thick_as_it_is():

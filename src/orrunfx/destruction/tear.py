@@ -17,6 +17,8 @@ plain numpy, in a fixed order, so runs repeat."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import warp as wp
 from scipy.sparse import coo_matrix
@@ -70,7 +72,9 @@ class TearingSheets(CrumpleSheets):
         self.s_bend_yield = np.array([mid(ty / per, i) for i in range(n)])
         self.lost_fold, self.lost_work = np.zeros(n), np.zeros(n)  # what cut hinges had taken up
         self.topology = 0  # counts changes of the mesh; 0: as built
-        self._groups_of = 0
+        # what is worked out from the mesh, with the ``topology`` it was worked out for. In a type checkpoints don't walk
+        # into: a sim put back a frame must not take these for its own
+        self._made_for = SimpleNamespace(groups=0, frames=None)
         self._sides()
         self._home = {k: getattr(self, k) for k in ("ranges", "count", "faces", "edges", "quads", "v_sheet", "f_sheet", "made",
                                                     "e_col", "b_col", "fe", "qe", "count")}
@@ -98,7 +102,7 @@ class TearingSheets(CrumpleSheets):
     def _frames(self) -> tuple[np.ndarray, ...]:
         """Per triangle, on the sheet as it was made: two axes, the matrix that turns corners into stretch, its area and
         the matrix from the strain of its three sides to its strain tensor."""
-        got = getattr(self, "_frame", None)
+        got = self._made_for.frames
         if got is not None and got[0] == self.topology:
             return got[1]
         p = self.made[self.faces]
@@ -115,8 +119,8 @@ class TearingSheets(CrumpleSheets):
         u /= np.linalg.norm(u, axis=2, keepdims=True)
         c, s = np.einsum("fki,fi->fk", u, t1), np.einsum("fki,fi->fk", u, t2)
         rosette = np.linalg.inv(np.stack([c * c, 2 * c * s, s * s], 2))
-        self._frame = (self.topology, (t1, t2, inv, area, rosette))
-        return self._frame[1]
+        self._made_for.frames = (self.topology, (t1, t2, inv, area, rosette))
+        return self._made_for.frames[1]
 
     def stretch(self) -> tuple[np.ndarray, np.ndarray]:
         """Per triangle: its largest stretch as a share of what tears it (0 where nothing pulls it), and that pull's
@@ -148,14 +152,14 @@ class TearingSheets(CrumpleSheets):
             self.tear()
 
     def _groups(self) -> None:
-        if self._groups_of == self.topology:
+        if self._made_for.groups == self.topology:
             return
         for name, col in (("e_colours", self.e_col), ("b_colours", self.b_col)):
             order = np.argsort(col, kind="stable")
             cut = np.flatnonzero(np.diff(col[order])) + 1
             setattr(self, name, [wp.array(g.astype(np.int32), dtype=wp.int32, device=self.device)
                                  for g in np.split(order, cut) if len(g)])  # fmt: skip
-        self._groups_of = self.topology
+        self._made_for.groups = self.topology
 
     def tear(self) -> bool:
         """Split and open the sheets where they have to; True when the mesh changed."""
@@ -413,7 +417,7 @@ class TearingSheets(CrumpleSheets):
         for k, a in self._home_arrays.items():
             setattr(self, k, wp.array(a, dtype=self._home_types[k], device=self.device))
         if self.topology:
-            self.topology, self._groups_of, self._frame = 0, -1, None
+            self.topology, self._made_for = 0, SimpleNamespace(groups=-1, frames=None)
         self.lost_fold[:] = 0
         self.lost_work[:] = 0
         super().reset()
