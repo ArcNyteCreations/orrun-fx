@@ -249,3 +249,58 @@ ENTRY void gas_mix_walls(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         A.p[11 + a][n] = p / ((full ? vol : 0.0) + (fl ? vl : 0.0));
     }
 }
+
+// ---- impulses at points: cloth pushing the air (gas/coupling.py PointImpulses) -------------------------------------
+// Each point's impulse J [N s] goes into the faces around it with the trilinear weights `velocity` samples them with, as
+// a velocity change J w / (rho dx^3), summed in fixed point first. Faces in inactive tiles drop their share (the gas
+// solver activates the tiles round the cloth first).
+// p0 points, p1 impulses, p4 pmap, p5 sums (3 int64 per voxel; gas_push_mark: the marks), p6 tiles, p7..9 u v w;
+// s0 1 / (rho dx^3), s1 scale of the sums; i0 points, i2 tiles with sums
+
+ENTRY void gas_push_mark(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    int i = int(tid(gid, lt));
+    if (i >= A.i[0]) return;
+    float3 q = (load3(A.p[0], i) - origin(g)) * g.inv_dx;
+    int3 lo = int3(floor(q - 1.0)) >> 3, hi = int3(floor(q + 1.0)) >> 3;
+    for (int a = lo.x; a <= hi.x; a++)
+        for (int b = lo.y; b <= hi.y; b++)
+            for (int c = lo.z; c <= hi.z; c++)
+            {
+                int s = find_slot(g, int3(a, b, c));
+                if (s >= 0) ((Atomic<uint>*)A.p[5])[s].store(1u);
+            }
+}
+
+ENTRY void gas_push_add(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    int i = int(tid(gid, lt));
+    if (i >= A.i[0]) return;
+    float3 q = (load3(A.p[0], i) - origin(g)) * g.inv_dx;
+    float3 J = load3(A.p[1], i) * A.s[0];
+    for (int a = 0; a < 3; a++)
+    {
+        float3 y = q - offset_of(a);
+        float3 fl = floor(y);
+        float3 t = y - fl;
+        for (int c = 0; c < 8; c++)
+        {
+            int3 o = int3(c & 1, (c >> 1) & 1, (c >> 2) & 1);
+            int m = place(A, g, int3(fl) + o);
+            if (m < 0) continue;
+            float w = (o.x == 1 ? t.x : 1.0 - t.x) * (o.y == 1 ? t.y : 1.0 - t.y) * (o.z == 1 ? t.z : 1.0 - t.z);
+            atomic_add_fixed((Atomic<int64_t>*)A.p[5] + 3 * m + a, w * J[a], A.s[1]);
+        }
+    }
+}
+
+ENTRY void gas_push_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    int m, n;
+    int3 c;
+    if (!mixed_voxel(A, g, tid(gid, lt), m, n, c)) return;
+    for (int a = 0; a < 3; a++) A.p[7 + a][n] += from_fixed(((int64_t*)A.p[5])[3 * m + a], A.s[1]);
+}

@@ -1904,6 +1904,43 @@
    ]
   }
  },
+ "hair_sim@4": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "curl": 0.0,
+   "curl_direction": 0.0,
+   "damping": 1.0,
+   "drag": 2.0,
+   "friction": 0.3,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "iterations": 4,
+   "raise": 0.0,
+   "sleep": true,
+   "start": 0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "hair_solver@1": {
   "inputs": [
    "objects",
@@ -2519,6 +2556,9 @@
    "cloth_air": true,
    "cloth_sand": true,
    "cloth_water": true,
+   "hair_air": true,
+   "hair_cloth": true,
+   "hair_water": true,
    "handovers": 0,
    "sand_air": true,
    "sand_water": true,
