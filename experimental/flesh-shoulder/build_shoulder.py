@@ -117,11 +117,17 @@ def main(path, out, mm):
     pec = np.isin(muscle, idx("Sternocostal part of left pectoralis major", "Abdominal part of left pectoralis major", "Clavicular part of left pectoralis major"))
     socket = bone[SCAPULA] | np.isin(muscle, idx("Acromial part of left deltoid", "Clavicular part of left deltoid", "Spinal part of left deltoid"))
 
+    # the cuff muscles slide over the ball's smooth cap (its inner half) and hold on beside it
+    cuff = np.isin(muscle, idx("Left subscapularis", "Left supraspinatus", "Left infraspinatus muscle", "Left teres minor"))
+    head = parts["Left humerus"][0]
+    cap = bone[HUMERUS] & (cen[:, 2] > head[:, 2].max() - 45) & (cen[:, 0] < 170.0)
+
     def cut(i, j):
         pit = (arm[i] != arm[j]) & (np.maximum(cen[i, 2], cen[j, 2]) < PIT) & ~(pec[i] & pec[j])
         rib = (on_blade[i] != on_blade[j]) & (slide[i] & slide[j]) & ~(at_edge[i] | at_edge[j]) & ~(strap[i] | strap[j]) & ~(lining[i] | lining[j])
         top = np.minimum(cen[i, 2], cen[j, 2]) > 1285.0  # the ball: its bone against the socket, and the deltoid over it
         ball = top & ((bone[HUMERUS][i] & socket[j]) | (bone[HUMERUS][j] & socket[i]))
+        ball |= (cap[i] & cuff[j]) | (cap[j] & cuff[i])
         return pit | rib | ball, pit
 
     # a corner is shared by the cells round it that hold together there: one copy of the node for each such group
@@ -146,8 +152,10 @@ def main(path, out, mm):
     grid = (cells[:, None] + corners[None])
     x = np.zeros((node.max() + 1, 3))
     x[node.ravel()] = LO + mm * grid.reshape(-1, 3)
-    copies = np.bincount(np.unique(np.stack([key(grid).ravel(), node.ravel()], 1), axis=0)[:, 0])
-    print(n, "cells", len(x), "nodes", (copies > 1).sum(), "corners cut open", int(faces_cut), "faces cut")
+    node_corner = np.zeros(len(x), int)
+    node_corner[node.ravel()] = key(grid).ravel()
+    copies_of = np.bincount(node_corner)
+    print(n, "cells", len(x), "nodes", (copies_of > 1).sum(), "corners cut open", int(faces_cut), "faces cut")
 
     e, tets = np.eye(3, dtype=int), []
     at = lambda o: node[:, int(o @ [4, 2, 1])]  # noqa: E731
@@ -162,6 +170,12 @@ def main(path, out, mm):
     claim = np.zeros((len(x), 5), bool)
     for b, k in BONES.items():
         claim[:, k] |= near_bone(parts[b], x, 0.45 * mm)
+    # at a cut, the side that slides is not bolted to the bone it slides on: only the copy that has bone in it is held
+    split = copies_of[node_corner] > 1
+    for k in (TRUNK, CLAVICLE, SCAPULA, HUMERUS):
+        has = np.zeros(len(x), bool)
+        has[node[bone[k]].ravel()] = True
+        claim[:, k] &= has | ~split
     inner = np.ones(len(x), bool)
     np.logical_and.at(inner, node.ravel(), np.repeat(cage, 8))
     claim[:, TRUNK] |= inner

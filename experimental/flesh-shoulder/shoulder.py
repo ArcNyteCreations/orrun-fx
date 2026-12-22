@@ -35,7 +35,7 @@ class Shoulder(Arm):  # reuses J, report and carry
         self.names = [str(n) for n in d["names"]]
         h = hold[d["tet"]]
         live = (h == 0).any(1)
-        tri = self.outside(boundary(d["tet"][live]))
+        tri = self.outside(boundary(d["tet"]))
         # joint space: a piece held by two bones slides in life, so it is left out instead of being crushed between them
         live &= np.where(h > 0, h, 9).min(1) >= h.max(1)
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live], d["fill"][live].astype(np.float64)
@@ -67,14 +67,14 @@ class Shoulder(Arm):  # reuses J, report and carry
 
     def outside(self, tri):
         """The skin: the boundary without the inner sliding cuts (two sheets in one place), but with the armpit's."""
-        tri = tri[(self.hold[tri] == 0).any(1)]
         c = self.d["x"].astype(np.float64)[tri].mean(1)
         key = np.round(c / float(self.d["cell"]) * 6).astype(int)
         _, inv, k = np.unique(key, axis=0, return_inverse=True, return_counts=True)
         twice = k[inv.ravel()] > 1
         pit = (np.abs(c[:, 0] - self.d["side"]) < 1.01 * self.d["cell"]) & (c[:, 2] < self.d["pit"])
-        self.pit = (twice & pit)[~twice | pit]
-        return tri[~twice | pit]
+        keep = (~twice | pit) & (self.hold[tri] == 0).any(1)
+        self.pit = (twice & pit)[keep]
+        return tri[keep]
 
     def _weights(self, tet):
         """How much each bone carries each node: 1 on the bone, smooth in between (Laplace)."""

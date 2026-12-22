@@ -7,9 +7,8 @@ import sys
 from pathlib import Path
 
 BASE = {"FLESH_CONTACT_K": "4000", "FLESH_REST_MIN": "0.012", "FLESH_CASES": "side,front"}
-SWEEP = [{}, {"FLESH_BULK": "2e6"}, {"FLESH_BULK": "2e6", "FLESH_SKIN": "400"}, {"FLESH_BULK": "2e6", "FLESH_SKIN": "400", "FLESH_REST_MIN": "0.009"},
-         {"FLESH_BULK": "2e6", "FLESH_SKIN": "400", "FLESH_NEWTON": "4"}, {"FLESH_BULK": "2e6", "FLESH_SKIN": "400", "FLESH_CG": "100"},
-         {"FLESH_BULK": "2e6", "FLESH_SKIN": "400", "FLESH_SUB": "16"}, {"FLESH_BULK": "5e6", "FLESH_SKIN": "400", "FLESH_CG": "100"}]
+SWEEP = [{}, {"FLESH_BULK": "1e6"}, {"FLESH_BULK": "2e6"}, {"FLESH_BULK": "2e6", "FLESH_SKIN": "300"}, {"FLESH_BULK": "2e6", "FLESH_CG": "100"},
+         {"FLESH_BULK": "2e6", "FLESH_SUB": "16"}]
 
 for k in SWEEP:
     print("SWEEP " + json.dumps(k), flush=True)
