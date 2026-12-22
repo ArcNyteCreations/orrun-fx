@@ -337,7 +337,10 @@ class MatchPoints(QWidget):
         self.match_undo_btn, self.match_redo_btn = QPushButton("Undo"), QPushButton("Redo")
         self.match_undo_btn.clicked.connect(lambda: win.act_undo.trigger())
         self.match_redo_btn.clicked.connect(lambda: win.act_redo.trigger())
-        for x in (self.picker, self.new_btn, self.colour_btn, self.match_undo_btn, self.match_redo_btn):
+        self.match_save_btn = QPushButton("Save")
+        self.match_save_btn.setToolTip("Save the scene, its points included (Ctrl+S)")
+        self.match_save_btn.clicked.connect(lambda: win.act_save_quick.trigger())
+        for x in (self.picker, self.new_btn, self.colour_btn, self.match_undo_btn, self.match_redo_btn, self.match_save_btn):
             top.addWidget(x)
         top.addStretch(1)
         lay.addLayout(top)
@@ -402,7 +405,9 @@ class MatchPoints(QWidget):
         foot.addWidget(self.check_btn)
         foot.addWidget(self.move_btn)
         lay.addLayout(foot)
-        for keys, act in ((QKeySequence.StandardKey.Undo, win.act_undo), (QKeySequence.StandardKey.Redo, win.act_redo)):
+        # the main window's own keys do not reach a second window
+        for keys, act in ((QKeySequence.StandardKey.Undo, win.act_undo), (QKeySequence.StandardKey.Redo, win.act_redo),
+                          (QKeySequence.StandardKey.Save, win.act_save_quick)):
             QShortcut(QKeySequence(keys), self).activated.connect(act.trigger)
         self.reload()
 

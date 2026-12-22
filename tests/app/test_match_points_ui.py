@@ -160,6 +160,19 @@ def test_an_undo_while_dragging_and_a_file_that_comes_back(app, win, files):
     until(app, lambda: v.body is not None)
 
 
+def test_ctrl_s_in_this_window_saves_the_points(app, win, tmp_path):
+    out = tmp_path / "s.orrun"
+    win.send("save_scene", path=str(out))
+    until(app, lambda: not win.pending)
+    win.scene_path = str(out)
+    click(app, win, "a", B.places(**B.KEEP)["neck_notch"])
+    assert '"neck_notch"' not in out.read_text()
+    win.match_window.activateWindow()
+    app.processEvents()
+    QTest.keyClick(win.match_window.views["a"], Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    until(app, lambda: '"neck_notch"' in out.read_text(), 10)
+
+
 def test_a_script_that_moves_a_point_drops_the_old_check(app, win):
     mw = win.match_window
     mw.answer = {"passed": False, "worst_mm": 9.0, "limit_mm": 5.0, "points": []}
