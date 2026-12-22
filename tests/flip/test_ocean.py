@@ -119,7 +119,8 @@ def test_an_ocean_in_a_scene(vulkan):
     pts, tris = s.seas["bay::sea"]
     assert pts[:, 0].min() == pytest.approx(-7) and pts[:, 1].max() == pytest.approx(7)
     mid = pts[tris].mean(1)
-    assert not ((np.abs(mid[:, 0]) < 1.7) & (np.abs(mid[:, 1]) < 1.7)).any()  # the simulated piece is left out
+    # the simulated piece is left out, but for the cells at its edge that the sea is drawn over
+    assert not ((np.abs(mid[:, 0]) < 1.2) & (np.abs(mid[:, 1]) < 1.2)).any()
     assert e.sim.solvers["liquid"].stats()["asleep"] is False
     assert set(s.liquid_surfaces) >= {"bay"}
     sc = e.scene

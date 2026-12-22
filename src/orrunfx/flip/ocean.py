@@ -419,12 +419,14 @@ class OceanTank:
         """Points and triangles of the sea's surface now, ``extent`` metres round the tank and OVERLAP cells into it: a
         grid half a cell fine at the tank, coarser with distance, of about ``most`` points a side."""
         dx = self.core.dx
+        over = min(OVERLAP * dx, 0.25 * float((self.hi - self.lo)[:2].min()))
         axes = []
         for a in range(2):
-            i, o = self.lo[a] + OVERLAP * dx, self.hi[a] - OVERLAP * dx  # (whole steps, so the hole fits the tank)
+            i, o = self.lo[a] + over, self.hi[a] - over  # (whole steps, so the hole fits the tank)
             m = min(max(math.ceil(2.0 * (o - i) / dx), 1), most // 2)
-            n, first = max((most - m) // 2, 8), (o - i) / m
-            away = _growing(extent + OVERLAP * dx, first, n)
+            first = (o - i) / m
+            n = min(max((most - m) // 2, 8), math.ceil((extent + over) / first))
+            away = _growing(extent + over, first, n)
             axes.append((np.concatenate([(i - away)[:0:-1], np.linspace(i, o, m + 1), (o + away)[1:]]), n, m))
         (gx, nx, mx), (gy, ny, my) = axes
         xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
