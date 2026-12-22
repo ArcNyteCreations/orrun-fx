@@ -44,22 +44,22 @@ def test_a_river_falls_and_carries_a_crate(vulkan):
     crate = RigidBox("crate", position=(2, 0, 0.7), half_extents=(0.2,) * 3, density=400.0)
     full = LiquidBody("start", flow="lake", lo=(-4.7, -1.1, 1), hi=(-0.1, 1.1, 1.45), cell=DX, map_cell=2 * DX)
     s, liq = _sim(liquid_bodies=[_spring(), _pond(), full], animated_boxes=_channel(), rigid_boxes=[crate])
-    river, flows, most = liq.river, [], 0
-    for f in range(90):
+    river, flows = liq.river, []
+    for f in range(120):
         s.step()
         c = liq.c
-        most = max(most, liq.stats()["particles"])
-        if f >= 54:
+        if f >= 84:
             x, v, k = c.read("x"), c.read("v"), c.read("flag") < 2
             on = k & (np.abs(x[:, 0] + 0.6) < 0.4)
             mine = v[on, 0].sum() * DX**3 / 8 / 0.8
             xc, _ = river.flood.centres()
             m = river.now[np.abs(xc + 0.6) < 0.4]
             flows.append((mine, (m[..., 3] * m[..., 1]).sum(1).mean() * river.flood.dx))
-    print('FLOW', np.round(flows, 2).T.tolist(), most)
     full, wide = np.mean(flows, 0)
     assert full == pytest.approx(wide, rel=0.15)
-    assert most < 20_000  # (only what the channel holds: 15 m3 are 15 000)
+    o = liq.c.ocean
+    held = river.volume(o.tiles(), o.floor[o.on], o.size).sum()
+    assert liq.stats()["particles"] * DX**3 / 8 == pytest.approx(held, rel=0.2)  # (no more than the river has there)
     at = np.asarray(s.solvers["rigid"]._poses()[0])[0, :3]
     level = float(river.height(at[None, :2], 0.0)[0])
     assert at[0] > 2.3 and abs(at[1]) < 0.9

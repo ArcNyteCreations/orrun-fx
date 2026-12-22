@@ -14,10 +14,10 @@ import sys
 from orrunfx.flip.core import FlipCore
 from orrunfx.flip.ocean import Ocean
 from orrunfx.flip.patches import Patches, Sea
-side, dx, how = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+side, dx, how, mg = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3], sys.argv[4] == "grids"
 o = Ocean(wind=11, fetch=8000, shortest=8 * dx, seed=2)
 none = np.zeros((0, 3), np.float32)
-c = FlipCore(dx, none, none, origin=(0, 0, 0))
+c = FlipCore(dx, none, none, origin=(0, 0, 0), multigrid=mg)
 p = Patches(c, Sea(o, 0.0), reach=side / 2)
 need = p.need((-0.01, -0.01, -0.3), (0.01, 0.01, 0.3), (0, 0, 0))
 its = []
@@ -31,7 +31,7 @@ def drop():
     c._drop_recordings()
 
 def extra():
-    return dict(side=side, cell=dx, particles=int((c.read("flag") < 2).sum()), tiles=len(p.tiles()), missing=p.missing,
+    return dict(side=side, cell=dx, multigrid=mg, particles=int((c.read("flag") < 2).sum()), tiles=len(p.tiles()), missing=p.missing,
                 substeps=c.last_substeps, iterations=float(np.mean(its[-10:])), unconverged=int(c.unconverged))
 
 if how == "time":
@@ -51,8 +51,9 @@ def times() -> None:
     from orrunfx.coupling import together_gate_gpu as gate
     from orrunfx.coupling.together_profile_gpu import COUNT
 
-    for args in ((12, 0.25, "time"), (25, 0.25, "time"), (50, 0.25, "time"), (50, 0.25, "kernels"), (50, 0.25, "host"),
-                 (25, 0.125, "time")):
+    for args in ((12, 0.25, "time", "grids"), (12, 0.25, "time", "plain"), (25, 0.25, "time", "grids"),
+                 (50, 0.25, "time", "plain"), (50, 0.25, "time", "grids"), (50, 0.25, "kernels", "grids"),
+                 (50, 0.25, "host", "grids"), (25, 0.125, "time", "plain"), (25, 0.125, "time", "grids")):
         try:
             out = gate.run(COUNT + SEA, *args)
         except Exception as e:  # noqa: BLE001 - the next case still runs
@@ -68,7 +69,7 @@ def main() -> int:
         return 0
     from orrunfx.app import sims_shot_gpu
 
-    os.environ.setdefault("ORRUNFX_SHOT_ONLY", "ocean,far_sea")
+    os.environ.setdefault("ORRUNFX_SHOT_ONLY", "ocean,far_sea,river")
     return sims_shot_gpu.main()
 
 

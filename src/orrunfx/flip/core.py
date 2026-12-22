@@ -31,7 +31,9 @@ ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl
            "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
            "fl_p2g_sheet", "fl_sheet_water", "fls_mark", "fls_p2g", "fls_faces", "fls_g2p",
            "fl_load", "fl_clear_table", "fl_rearm", "fl_vis_fill", "fl_vis_w", "fl_vis_s", "fl_vis_init", "fl_vis_start",
-           "fl_vis_q", "fl_vis_x", "fl_vis_b", "fl_vis_d", "fl_vis_end", "fl_vis_wall", "fl_ten_blur", "fl_ten_n", "fl_ten_k", "fl_ten_skin")
+           "fl_vis_q", "fl_vis_x", "fl_vis_b", "fl_vis_d", "fl_vis_end", "fl_vis_wall", "fl_ten_blur", "fl_ten_n", "fl_ten_k", "fl_ten_skin",
+           "fm_claim", "fm_link", "fm_reset", "fm_none", "fm_clear", "fm_coarse", "fm_down", "fm_up", "fm_last", "fm_cells",
+           "fm_beta", "fm_x", "fm_check")
 SAVED = 16
 BOX, PART = 24, 24
 CHUNK = MAX_GROUPS_X * 64
@@ -39,14 +41,16 @@ ACC = 10
 LIQUID, SPRAY, DEAD = 0, 1, 2
 C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
 C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD, C_VITERS = 7, 12, 16, 20, 24, 28, 29, 30, 31
-C_GRID = 8
-N_COUNTS = 32
+C_GRID, C_EIGHTH = 8, 32
+MG_LAST, MG_NODE, MG_LINK = 5, 12, 18  # flip.slang: the coarsest grid of the pressure solve, floats and ints a node
+MG_ROUNDS = 40  # rounds a multigrid solve records (deep water takes under 20)
+N_COUNTS = 36
 MAX_RECORDINGS = 16  # by substeps a call: a splash runs through many, and recording one takes longer than running it
 SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26fQifi"
+INFO_FMT = "<36Q10iQ26fQifQi"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -74,13 +78,14 @@ class FlipCore:
     the world). ``flip``: share of FLIP in the PIC/FLIP blend. ``tol``: the pressure solve stops when no cell's
     volume changes by more than ``tol`` per substep. ``max_iter``: most CG iterations a substep records.
     ``viscosity`` [Pa s] (0: none, water slips along walls), ``tension`` [N/m] (0: none) and the ``contact_angle``
-    [degrees, through the liquid] its surface meets walls at.
+    [degrees, through the liquid] its surface meets walls at. ``multigrid``: the pressure solve corrects each round on
+    coarser grids too, so deep water takes a tenth of the rounds (the same answer to ``tol``, not to the bit).
     """
 
     def __init__(self, dx: float, x, v, density: float = 1000.0, gravity=(0, 0, -9.81), ground=None,
                  kill_z: float | None = None, flip: float = 0.9, tol: float = 1e-4, max_iter: int = 300,
                  cfl: float = 1.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None,
-                 viscosity: float = 0.0, tension: float = 0.0, contact_angle: float = 90.0):
+                 viscosity: float = 0.0, tension: float = 0.0, contact_angle: float = 90.0, multigrid: bool = False):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "flip.slang", ENTRIES)
@@ -101,6 +106,7 @@ class FlipCore:
         g = math.sqrt(sum(a * a for a in self.gravity)) or 9.81
         self.viscosity, self.tension = float(viscosity), float(tension)
         self.contact_angle = float(contact_angle)
+        self.multigrid = bool(multigrid)
         self.ten_passes = (0,)
         self.relax = 2.0 * math.sqrt(self.dx / g)  # s: packed cells spread back over this
         self.rho_dx3 = self.density * self.dx ** 3
@@ -201,6 +207,13 @@ class FlipCore:
                 b["vis"] = buffer(dev, 4 * VIS * 64 * cap)
             if self.tension > 0:
                 b["ten"] = buffer(dev, 4 * TEN * 64 * cap)
+            if self.multigrid:
+                for name, size in (("mg_node", 4 * MG_NODE * 12 * cap), ("mg_link", 4 * MG_LINK * 3 * cap),
+                                   ("mg_parent", 12 * cap), ("mg_keys", 8 * hcap), ("mg_vals", 4 * hcap), ("mg_count", 16)):
+                    b[name] = buffer(dev, size)
+                info = [b[k].device_address for k in ("mg_node", "mg_link", "mg_parent", "mg_keys", "mg_vals", "mg_count")]
+                b["mg_info"] = buffer(dev, 64)
+                b["mg_info"].copy_from_numpy(np.frombuffer(struct.pack("<8Q", *info, 0, 0), np.uint8).copy())
             for name in ("sed_acc", "sed_f"):
                 b.pop(name, None)  # made again, at this size, when there is material in the water
             self._drop_recordings()
@@ -234,7 +247,8 @@ class FlipCore:
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
                           self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
                           math.cos(wall), math.sin(wall),
-                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag, int(self.sheet_by_mass))
+                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag,
+                          self._addr(b.get("mg_info")), int(self.sheet_by_mass))
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -252,6 +266,8 @@ class FlipCore:
     def _clear_table(self) -> None:
         rec = self.rp.record()
         self._per_particle(rec, "fl_clear_table", 0.0, self._pool.hcap)
+        if self.multigrid:
+            self._per_particle(rec, "fm_clear", 0.0, self._pool.hcap)
         rec.end()
         rec.submit()
         rec.free()
@@ -437,6 +453,9 @@ class FlipCore:
         self._cells(rec, "fl_cells", h, C_GRID)
         self._cells(rec, "fl_sum", h, C_CGT)
         self._cells(rec, "fl_cg_init", h, C_ONE)
+        if self.multigrid:
+            self._record_multigrid(rec, h)
+            return
         for _ in range(self.max_iter):
             self._cells(rec, "fl_cg_q", h, C_CG)
             self._cells(rec, "fl_sum", h, C_CGT)
@@ -445,6 +464,38 @@ class FlipCore:
             self._cells(rec, "fl_sum", h, C_CGT)
             self._cells(rec, "fl_cg_b", h, C_ONE)
             self._cells(rec, "fl_cg_d", h, C_CG)
+        self._record_project(rec, h)
+
+    def _record_multigrid(self, rec, h: float) -> None:
+        """Conjugate gradients with a V-cycle over five coarser grids as the preconditioner (flip.slang fm_*)."""
+        def grid(kernel: str, n: int) -> None:
+            self._cells(rec, kernel, h, C_EIGHTH if n == 1 else C_CGT, n)
+
+        rec.dispatch(self.k["fm_none"], 1, self._push(h))
+        self._cells(rec, "fm_claim", h, C_CGT)
+        self._cells(rec, "fm_link", h, C_CGT)
+        for n in range(1, MG_LAST + 1):
+            grid("fm_coarse", n)
+        for r in range(min(self.max_iter, MG_ROUNDS)):
+            for n in range(1, MG_LAST + 1):
+                grid("fm_down", n)
+            grid("fm_up", MG_LAST)
+            grid("fm_last", MG_LAST)
+            for n in range(MG_LAST - 1, 0, -1):
+                grid("fm_up", n)
+            self._cells(rec, "fm_cells", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fm_beta", h, C_ONE, 1 if r == 0 else 0)
+            self._cells(rec, "fl_cg_d", h, C_CG)
+            self._cells(rec, "fl_cg_q", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_cg_a", h, C_ONE)
+            self._cells(rec, "fm_x", h, C_CG)
+            self._cells(rec, "fm_check", h, C_ONE)
+        self._cells(rec, "fm_reset", h, C_RESET)
+        self._record_project(rec, h)
+
+    def _record_project(self, rec, h: float) -> None:
         rec.dispatch(self.k["fl_cg_end"], 1, self._push(h))
         self._cells(rec, "fl_project", h, C_GRID)
         if self.n_box:
