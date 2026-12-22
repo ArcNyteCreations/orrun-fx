@@ -434,6 +434,7 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
                 replay.index = None
     if stores is None:
         stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field), replay))
+        s.gpu.settle()  # here, not in the next brush stroke
     if stack is not None:
         _DONE.insert(0, (s, stack, images, stores))
         del _DONE[_KEEP:]

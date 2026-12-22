@@ -458,10 +458,9 @@ def test_a_removed_layer_leaves_nothing_in_the_one_that_took_its_place():
 
 
 def test_an_image_put_in_and_taken_out_leaves_nothing_under_a_filter(tmp_path):
-    from PIL import Image
+    from orrunfx.terrain.images import write_png
 
-    f = tmp_path / "a.png"
-    Image.fromarray(np.random.default_rng(0).integers(0, 255, (64, 64, 3), np.uint8)).save(f)
+    f = write_png(tmp_path / "a.png", np.random.default_rng(0).integers(0, 255, (64, 64, 3), np.uint8))
     e, n = _scene()
     e.paint_add_filter("it", "blur", {"size": 0.003})
     e.paint_stroke("it", [[0.0, 0.0, 0.05]], 0.006, roughness=0.9)
@@ -474,3 +473,19 @@ def test_an_image_put_in_and_taken_out_leaves_nothing_under_a_filter(tmp_path):
     e.paint_stroke("it", [[0.02, 0.01, 0.05]], 0.006, roughness=0.1, layer=2)
     now, want = _as_new(e, n)
     assert np.abs(now - want).max() < 1.5 / 255
+
+
+def test_a_whole_cook_gives_its_gpu_memory_back_before_the_next_stroke(monkeypatch):
+    from orrunfx.paint import gpu as PG
+    from orrunfx.paint import node as PN
+
+    e, n = _scene()
+    PN._DONE.clear()
+    PN._SAMPLES.clear()
+    monkeypatch.setattr(PG, "KEEP_BYTES", 1 << 20)
+    left = []
+    settle = PG.PaintGpu.settle
+    monkeypatch.setattr(PG.PaintGpu, "settle", lambda self, most=0: (settle(self, most), left.append(self._made))[0])
+    e.set_node_param(n, "resolution", 72)  # not cooked before
+    e.field(n)
+    assert left[-1] == 0 and max(left) <= 1 << 20 and len(left) > 5

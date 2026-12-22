@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -13,14 +14,12 @@ import pytest
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.paint import library as L
+from orrunfx.terrain.images import write_png
 
 
 def _png(rgb) -> bytes:
-    from PIL import Image
-
-    b = io.BytesIO()
-    Image.fromarray(np.full((8, 8, 3), rgb, np.uint8)).save(b, "PNG")
-    return b.getvalue()
+    with tempfile.TemporaryDirectory() as d:
+        return write_png(Path(d) / "a.png", np.full((8, 8, 3), rgb, np.uint8)).read_bytes()
 
 
 MAPS = {"diff": _png((200, 30, 30)), "rough": _png((64, 64, 64)), "nor_gl": _png((128, 128, 255)), "disp": _png((128, 128, 128)),

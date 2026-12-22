@@ -14,6 +14,9 @@ ENTRIES = ("ps_surface", "ps_bakes", "ps_stack", "ps_dabs", "ps_project")
 _GPU = None
 
 
+KEEP_BYTES = 1 << 28  # buffers made between two ``settle``s
+
+
 class PaintGpu:
     """Kernels and buffers on one device; ``run(entry, n, fields)`` dispatches once and waits."""
 
@@ -23,6 +26,7 @@ class PaintGpu:
 
         self.dev = device.sim_device()
         self.rp = Replay(self.dev)
+        self._made = 0  # bytes of buffers made since ``settle``
         mod = self.dev.load_module(str(SHADER))
         self.k = {e: self.rp.kernel(mod, e) for e in ENTRIES}
 
@@ -30,8 +34,18 @@ class PaintGpu:
         from ..simkit.prims import buffer
 
         if data is not None:
-            return buffer(self.dev, 0, np.ascontiguousarray(data))
-        return buffer(self.dev, nbytes)
+            data = np.ascontiguousarray(data)
+        self.settle(KEEP_BYTES)
+        self._made += nbytes if data is None else data.nbytes
+        return buffer(self.dev, nbytes) if data is None else buffer(self.dev, 0, data)
+
+    def settle(self, most: int = 0) -> None:
+        """Give the memory of buffers nothing uses any more back now, when more than ``most`` bytes were made since the
+        last time. SlangPy keeps them until some later GPU step and then frees them all with Python's lock held: gigabytes
+        of a whole cook stopped the window for 0.6 s in the middle of a brush stroke."""
+        if self._made > most:
+            self.dev.wait()
+            self._made = 0
 
     def run(self, entry: str, n: int, bricks=None, bufs=(), ints=()) -> None:
         """Dispatch ``entry`` over ``n`` threads with paint.slang's push struct: the brick arrays (a SimBricks'
