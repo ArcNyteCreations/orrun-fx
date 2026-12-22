@@ -78,3 +78,10 @@ sims work together").
 Snow and clouds approved. Changed: rain is drawn as clear streaks with splashes and rings in puddles (real motion blur left
 it invisible); puddles on a flat floor are part of the wet floor instead of a plate of water with a rim; `darkness` for
 storm clouds (viewport within 20 % of a path-traced reference). `darkness` and `streaks` are looks, not physics.
+
+## Owner's look, round 2 (2026-12-22)
+Rain approved ("as good as the snow"). The storm "is one solid cloud that looks a little like smoke": researched and rebuilt.
+What it lacked against real storms (Stull ch. 14; Thunderscapes; Gayet et al. 2012): a cluster instead of one tower (now
+`trigger_count` 7), time and room for a flat ice top (40 min, 40 km), a wide flat underside, ice that looks unlike water
+(bigger crystals, soft streaks instead of billows), and rain (packed ice now falls as soft hail). A 500 m trial: ice top 966
+km2 and 13 mm of rain after 40 min, against 123 km2 and 1 mm at 20 min for the old preset.

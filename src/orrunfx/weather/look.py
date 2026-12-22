@@ -166,7 +166,7 @@ def refine_leaves(tiles: np.ndarray, dens: np.ndarray, detail: float, seed: int,
             if q is not None:
                 at_ = slice(8 * i, 8 * i + 8), slice(8 * j, 8 * j + 8), slice(8 * k, 8 * k + 8)
                 box[at_] = dens[q]
-                if falls is not None:
+                if falls is not None and soft is not None:
                     falls[at_] = soft[q]
         f = refine(box[inner], detail, b * side - APRON, seed, drift, level, None if falls is None else falls[inner], sky)[cut]
         leaves = f.reshape(fine, 8, fine, 8, fine, 8).transpose(0, 2, 4, 1, 3, 5)
@@ -225,7 +225,7 @@ def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1,
     wet = wet + (1.0 - wet) * rimed_share(T, rho * qp)  # soft hail stops as little light as rain
     flake = snow_radius(T)
     s = extinction(qc, qp * wet, qp * (1.0 - wet), rho, a * droplet + (1.0 - a) * max(ICE_RADIUS, droplet), flake) * SIMILARITY
-    falls = extinction(0.0, qp * wet, qp * (1.0 - wet), rho, droplet, flake) * SIMILARITY / np.maximum(s, 1e-12)
+    falls = extinction(np.zeros_like(qc), qp * wet, qp * (1.0 - wet), rho, droplet, flake) * SIMILARITY / np.maximum(s, 1e-12)
     s[(c[:, 2] < 0) | (c[:, 2] >= g.shape[2])] = 0.0  # (the sides are open: clouds sail on past the sky's box)
     s[s <= THIN] = 0.0
     d = s.reshape(-1, 8, 8, 8)

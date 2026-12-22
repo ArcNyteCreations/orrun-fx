@@ -9,7 +9,7 @@ Weather node wired into a Weather Solver, or with `create_weather(preset=...)`.
 | `after_rain` | Wet ground and puddles, nothing falling |
 | `snowfall`, `blizzard` | Falling snow that piles up (60 times faster than real time), drifting in the blizzard |
 | `fair` | Simulated small cumulus over sunny ground |
-| `storm` | A simulated thunderstorm 10 km tall, with the rain it drops |
+| `storm` | A simulated thunderstorm: a cluster of towers under one wide top of ice 12 km up, with the rain it drops |
 
 ## Clouds
 The air starts as a still, layered sky (`sky`) and only its *differences* from that sky are simulated, on the same
@@ -17,8 +17,13 @@ sparse grid as smoke: undisturbed air costs nothing. Rising air expands and cool
 the heat that sets free lifts it further. Cloud water gathers into rain, or snow where it is cold, which falls,
 evaporates under the cloud and lands on the ground.
 
-- **`cell` is the cost.** Halving it is 8 times the voxels and twice the steps. 100 m shows fair-weather clouds, 200 m a
+- **`cell` is the cost.** Halving it is 8 times the voxels and twice the steps. 100 m shows fair-weather clouds, 300 m a
   storm. `detail` cuts billows finer than the voxels into the cloud when it is drawn; it moves water by a few voxels at most, and only in the picture.
+- **A storm is a cluster.** `trigger_count` warm lumps start it: one big one and smaller ones round it, whose towers merge.
+  With 1 you get a lone tower. Its flat top of ice spreads after 30 to 40 minutes (`head_start`); with little
+  `wind_shear` it spreads all round, with much it is blown out to one side.
+- **Water billows, ice does not.** Cloud droplets are drawn crisp and lumpy, falling snow (which an anvil is made of) and
+  rain as soft streaks, and the underside of a cloud flat.
 - **`darkness`** makes thick cloud dark and leaves thin edges bright, as storm clouds look (0.6 in `storm`). It is a look:
   real water takes no light away, a real storm is dark because you stand under it or the sun is behind it.
 - **`head_start`** is simulated before the first frame, so a grown storm takes a while to appear.
@@ -62,10 +67,11 @@ Checked in `tests/weather` (the gates are in [plans/sims-weather.md](plans/sims-
 sits where the sky's moisture puts it, drops carry the asked rate, and clouds are as bright in Lit as in final renders within
 10 % (a thin, front-lit cloud comes out up to a quarter bright in Lit). Against the published rising-bubble tests (Bryan and
 Fritsch 2002; run with `python -m orrunfx.weather.benchmark`), the updraught is 10 % slow at 104 m voxels (1 % at 52 m) and the warm cap's peak 15 % cool (8 % at 52 m): peaks a few voxels
-wide are softened. There is no ice or hail apart from snow, no lightning, no Coriolis force and no sunlight heating.
+wide are softened. Ice is simple: cloud ice and snow, which falls as fast as rain where it is packed (soft hail). There is no lightning, no Coriolis force and no sunlight heating.
 
 ## Sources
-Lipps and Hemler 1982 (air whose density falls with height); Kessler 1969 (rain); Weisman and Klemp 1982, Siebesma et al.
+Lipps and Hemler 1982 (air whose density falls with height); Kessler 1969 (rain); Khairoutdinov and Randall 2003 (soft
+hail's share); Gayet et al. 2012 (ice crystal sizes in storms); Stull, *Practical Meteorology* ch. 14 (what a storm looks like); Weisman and Klemp 1982, Siebesma et al.
 2003 (skies); Thunderscapes, arXiv 2412.00703 (falling at fixed speeds); Marshall and Palmer 1948, Atlas et al. 1973,
 Gunn and Marshall 1958, Locatelli and Hobbs 1974 (drops and flakes); Fearing 2000 (snow cover); Lekner and Dorf 1988
 (wet surfaces). All reimplemented from the papers.
