@@ -56,6 +56,18 @@ if settings is not None:
         settings.load_profile("orrunfx")
 
 
+@pytest.fixture(scope="session")
+def vulkan():
+    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe)."""
+    pytest.importorskip("slangpy")
+    from orrunfx.simkit import device
+
+    try:
+        device.make_device()
+    except Exception as e:  # no Vulkan driver at all
+        pytest.skip(f"no Vulkan device: {e}")
+
+
 def pytest_addoption(parser):
     parser.addoption("--nightly", action="store_true", help="run heavy nightly tests (soak, huge scenes, agent)")
     parser.addoption("--gpu", action="store_true", help="run CUDA-only tests")
@@ -112,7 +124,8 @@ def pytest_terminal_summary(terminalreporter):
 
 
 _ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_pod_crash_gate.py",
-                       "test_modeling_modes.py", "test_sculpt_mode.py"}
+                       "test_modeling_modes.py", "test_sculpt_mode.py", "test_paint_mode.py", "test_scan_skin.py",
+                       "test_body_look.py", "test_rig_ui.py", "test_rig_mocap_ui.py"}
 
 # Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
 # deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.

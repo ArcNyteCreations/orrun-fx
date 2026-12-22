@@ -14,7 +14,7 @@ snapshot with ``python tests/agent/test_api_freeze.py --update`` so they are hel
 
 from __future__ import annotations
 
-API_VERSION = "1.6"  # major.minor; 1.4 adds the animation core and skeleton schema (anim_*, skel_*); 1.0 = the command set frozen for 0.1.0-rc.1; 1.1 adds code mode (run_script...); 1.2 adds set_keyframes_many, set_object_props and get_object_props; 1.3 adds cloth_plan; 1.5 adds NURBS (nurbs_*), sculpt_health, sculpt_remeasure, live cutters (field_cut_*) and bevel editing (field_bevel_at, _edit, _all); 1.6 adds the library (library_*)
+API_VERSION = "1.7"  # major.minor; 1.4 adds the animation core and skeleton schema (anim_*, skel_*); 1.0 = the command set frozen for 0.1.0-rc.1; 1.1 adds code mode (run_script...); 1.2 adds set_keyframes_many, set_object_props and get_object_props; 1.3 adds cloth_plan; 1.5 adds NURBS (nurbs_*), sculpt_health, sculpt_remeasure, live cutters (field_cut_*) and bevel editing (field_bevel_at, _edit, _all); 1.6 adds the library (library_*); 1.7 adds sim_report
 
 # command -> {"since": app version it was deprecated in, "use": what replaces it, "removed_in": app version}
 DEPRECATED: dict[str, dict[str, str]] = {

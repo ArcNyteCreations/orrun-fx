@@ -150,3 +150,31 @@ def test_shared_tokens_drive_the_cut():
 
 
 _ = (QPoint, QRect)
+
+
+def test_a_theme_switch_does_not_pass_the_app_filters(app):
+    """Issue 634: every style event of every widget went through two Python filters per window."""
+    from orrunfx.app.stage.glass import AppFilter
+
+    class Counter(AppFilter):
+        seen = 0
+
+        def eventFilter(self, obj, e):  # noqa: N802 - Qt's name
+            type(self).seen += 1
+            return False
+
+    w = QWidget()
+    for _ in range(20):
+        QPushButton("x", w)
+    app.installEventFilter(Counter(w))
+    w.show()
+    app.processEvents()
+    before = Counter.seen
+    assert before > 0
+    app.setProperty("orrunfx_theme", None)
+    T.apply_app_theme(app)
+    assert Counter.seen - before < 10  # the app's own property changes; it was hundreds
+    before = Counter.seen
+    w.resize(300, 200)
+    app.processEvents()
+    assert Counter.seen > before  # back on afterwards

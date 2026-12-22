@@ -762,16 +762,23 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             self.sim.scene = scene
         return result
 
+    @staticmethod
+    def _solver_ends(g: G.Graph) -> list[str]:
+        """Where a solver's state goes: the Sim Scene node when it reaches the Output, else the Output."""
+        ends = g.of_type("output")
+        return [n for n in g.of_type("sim_scene")
+                if any(e["from"] == n and e["to"] in ends for e in g.links)] or ends
+
     def _ensure_solver(self, g: G.Graph, kind: str) -> str:
         """The solver node of a kind, created and wired to the Output (and the tanks) when missing."""
         found = g.solver_node(kind)
         if found:
-            outs = g.of_type("output")
+            outs = self._solver_ends(g)
             if not any(e["from"] == found and e["out"] == "state" for e in g.links):
                 g.connect(found, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
             return found
         solver = g.add_node(f"{kind}_solver", g.unique_id(f"{kind}_solver"))
-        outs = g.of_type("output")
+        outs = self._solver_ends(g)
         g.connect(solver, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
         if kind in TANK_SOLVERS:
             for tank in g.of_type("tank"):
@@ -905,6 +912,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             raise CommandError("cloth_groups is true (a solver per contact group) or false (one solver for the scene)")
         if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
             raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
+        _check(V.check_engine_settings, values)
         self._checkpoint("change settings")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one
         for k, v in values.items():
@@ -1653,7 +1661,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         """Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
         the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
         and the smoke pushes back on rigid bodies (lagged). Characters: character -> fluid and character -> cloth
-        (one_way) keep water and clothes outside the skin; rigid -> character (lagged) lets boxes land and rest on it."""
+        (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
+        into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
         _check(V.check_choice, mode, V.COUPLING_MODES, "coupling mode")
         known = (*G.SOLVER_KINDS, *SCENE_SOLVERS)
         for k in (source, target):
@@ -1661,8 +1670,9 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 raise CommandError(f"unknown solver {k!r}; choose from {list(known)}")
         if source == target:
             raise CommandError("a solver cannot be coupled to itself")
-        if source == "character" and mode != "one_way":
-            raise CommandError("characters are not pushed back yet: couple character -> fluid or cloth with mode one_way")
+        if source == "character" and mode != "one_way" and not (target == "cloth" and mode == "lagged"):
+            raise CommandError("only cloth presses on characters: couple character -> cloth with mode lagged or one_way, "
+                               "character -> fluid with mode one_way")
         if target == "character" and (source != "rigid" or mode != "lagged"):
             raise CommandError("only rigid bodies land on characters: couple rigid -> character with mode lagged "
                                "(the skin pushes the boxes; for fluid or cloth use character -> fluid / cloth)")
@@ -2562,6 +2572,19 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                             "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
 
     @_guarded(mutates=False)
+    def sim_report(self) -> dict:
+        """Which sims act on each other in the built simulation: how often a frame they hand over, and per pair its
+        way of coupling, whether it goes both ways and the size of the last exchange. Switch a pair off, or set the
+        handover rate, on a Sim Scene node. ``scene``: every pair the scene's objects make, and whether it is on, also
+        before the sims are built (``built`` false: nothing exchanged yet)."""
+        from ..coupling import sim_scene
+
+        here = {"scene": sim_scene.pairs_in(self.scene)}
+        if self.sim is None:
+            return {"built": False, "handovers": 0, "pairs": [], **here}
+        return {"built": True, **sim_scene.report(self.sim), **here}
+
+    @_guarded(mutates=False)
     def describe_scene(self) -> dict:
         from ..scene import fileformat
 
@@ -3239,7 +3262,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:
@@ -3460,7 +3483,7 @@ for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/c
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",

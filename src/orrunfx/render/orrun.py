@@ -36,6 +36,7 @@ BOX_MATERIAL = "plastic"
 TANK_MATERIAL = "glass"
 CHARACTER_MATERIAL = "skin"
 WATER = "water"
+DEEP_WATER = "deep_water"
 NAME_LIMIT = 63  # Cryptomatte object names
 
 
@@ -499,11 +500,17 @@ def _mpm(b: _Builder) -> None:
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
-    from ..solvers.liquid import SPRAY
+    from ..solvers.liquid import FOAM, FOAM_COLOUR, SEA, body_of
 
+    seas = getattr(snap, "seas", None) or {}
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
-        if name.removesuffix(SPRAY) not in b.shot.hidden and store is not None:  # (a body's spray goes with it)
-            b.field(name, store, b.material(WATER))
+        if body_of(name) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
+            white = name.endswith(FOAM)
+            look = DEEP_WATER if name + SEA in seas else WATER  # (seen through, a tank in the sea is a block of glass)
+            b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(look))
+    for name, (pts, tris) in seas.items():
+        if body_of(name) not in b.shot.hidden:
+            b.mesh(name, pts, tris, b.material(DEEP_WATER))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
@@ -575,6 +582,10 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
+    from ..solvers.liquid import body_of
+
+    if any(body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
+        return  # (open sea: a floor at its still level would cut through the waves)
     from orrunrender.look import material_from_look
 
     b.sc.materials.append(material_from_look({**_as_dict(fl), "name": "floor"},

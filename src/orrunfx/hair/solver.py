@@ -2,7 +2,7 @@
 """Fibre solver (phase H2): guide fibres that bend like the material they are made of, hold their groom,
 never stretch, and rest on the body without jitter.
 
-One Warp thread runs one fibre, walking its points in order, so a fibre's constraints are solved
+One GPU thread runs one fibre, walking its points in order, so a fibre's constraints are solved
 root to tip in one pass (Gauss-Seidel along the fibre converges fast for chains) and 20k fibres fill a GPU.
 Per substep:
 
@@ -17,366 +17,28 @@ Per substep:
 Bending is a compliant XPBD constraint on the second difference of three points against the groomed
 shape's (expressed in a frame carried down the fibre), with compliance l^3 / (E I): the stiffness of
 a real rod of the fibre's radius and Young's modulus, so a straight fibre sags like Euler-Bernoulli
-says (the gate checks it). Bodies are signed distance grids that move rigidly; the anatomical rig's
+says (the gate checks it). The method runs on two engines: solver_slang.py (Vulkan, shaders/hair.slang) and
+solver_warp.py (where there is no Vulkan device, and the reference the tests compare with). Bodies are signed distance grids that move rigidly; the anatomical rig's
 deforming body query replaces them when it lands (docs/HAIR.md, H2 and coordination).
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import numpy as np
-import warp as wp
 
-from .contact import ContactParams, HairGrid
+from .contact import ContactParams
 from .kinds import KINDS
 from .strands import Strands
+
+log = logging.getLogger(__name__)
 
 GRAVITY = (0.0, 0.0, -9.81)
 AIR_DENSITY = 1.2  # kg/m^3
 AIR_VISCOSITY = 1.5e-5  # m^2/s, kinematic, at room temperature
 PLATE_CD = 1.2  # drag coefficient of a flat plate face-on (feather vanes, scales)
-
-
-@wp.func
-def _sdf_sample(sdf: wp.array3d(dtype=wp.float32), origin: wp.vec3, voxel: float, p: wp.vec3):
-    """Trilinear distance and its gradient (central differences of the trilinear field) at local point p."""
-    q = (p - origin) / voxel
-    nx = sdf.shape[0]
-    ny = sdf.shape[1]
-    nz = sdf.shape[2]
-    fx = wp.clamp(q[0], 0.0, float(nx - 1) - 1.0e-4)
-    fy = wp.clamp(q[1], 0.0, float(ny - 1) - 1.0e-4)
-    fz = wp.clamp(q[2], 0.0, float(nz - 1) - 1.0e-4)
-    i = int(fx)
-    j = int(fy)
-    k = int(fz)
-    i = wp.min(i, nx - 2)
-    j = wp.min(j, ny - 2)
-    k = wp.min(k, nz - 2)
-    tx = fx - float(i)
-    ty = fy - float(j)
-    tz = fz - float(k)
-    c000 = sdf[i, j, k]
-    c100 = sdf[i + 1, j, k]
-    c010 = sdf[i, j + 1, k]
-    c110 = sdf[i + 1, j + 1, k]
-    c001 = sdf[i, j, k + 1]
-    c101 = sdf[i + 1, j, k + 1]
-    c011 = sdf[i, j + 1, k + 1]
-    c111 = sdf[i + 1, j + 1, k + 1]
-    c00 = c000 + (c100 - c000) * tx
-    c10 = c010 + (c110 - c010) * tx
-    c01 = c001 + (c101 - c001) * tx
-    c11 = c011 + (c111 - c011) * tx
-    c0 = c00 + (c10 - c00) * ty
-    c1 = c01 + (c11 - c01) * ty
-    d = c0 + (c1 - c0) * tz
-    # analytic gradient of the trilinear cell
-    gx = ((c100 - c000) * (1.0 - ty) + (c110 - c010) * ty) * (1.0 - tz) + ((c101 - c001) * (1.0 - ty) + (c111 - c011) * ty) * tz
-    gy = ((c010 - c000) * (1.0 - tx) + (c110 - c100) * tx) * (1.0 - tz) + ((c011 - c001) * (1.0 - tx) + (c111 - c101) * tx) * tz
-    gz = c1 - c0
-    g = wp.vec3(gx, gy, gz) / voxel
-    # outside the grid: add the distance to the grid (keeps far points from reading the edge as the body)
-    out = wp.vec3(q[0] - fx, q[1] - fy, q[2] - fz) * voxel
-    return d + wp.length(out), g
-
-
-@wp.func
-def _frame_n(nprev: wp.vec3, c: wp.vec3):
-    n = nprev - wp.dot(nprev, c) * c
-    ln = wp.length(n)
-    if ln < 1.0e-8:
-        a = wp.vec3(1.0, 0.0, 0.0)
-        if wp.abs(c[0]) > 0.9:
-            a = wp.vec3(0.0, 1.0, 0.0)
-        n = wp.cross(c, a)
-        ln = wp.length(n)
-    return n / ln
-
-
-@wp.kernel
-def _substep(
-    x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), x_old: wp.array(dtype=wp.vec3),
-    corr: wp.array(dtype=wp.vec3), y: wp.array(dtype=wp.vec3), rhs: wp.array(dtype=wp.vec3),
-    a0: wp.array(dtype=float), a1: wp.array(dtype=float), a2: wp.array(dtype=float),
-    l1: wp.array(dtype=float), l2: wp.array(dtype=float), dg: wp.array(dtype=float),
-    x_rest: wp.array(dtype=wp.vec3), rest_len: wp.array(dtype=float), rest_b: wp.array(dtype=wp.vec3),
-    mass: wp.array(dtype=float), radius: wp.array(dtype=float), bend_k: wp.array(dtype=float),
-    hold_k: wp.array(dtype=float), root_rest_n: wp.array(dtype=wp.vec3),
-    root_pos: wp.array(dtype=wp.vec3), root_rot: wp.array(dtype=wp.quat),
-    root_rest_pos: wp.array(dtype=wp.vec3), root_rest_rot: wp.array(dtype=wp.quat),
-    n: int, dt: float, gravity: wp.vec3, wind: wp.vec3, drag: float, damping: float, iters: int, dftl: float,
-    stretch_k: float, contact_k: float,
-    sdf: wp.array3d(dtype=wp.float32), sdf_origin: wp.vec3, sdf_voxel: float, has_body: int,
-    body_pos: wp.vec3, body_rot: wp.quat, body_pos_old: wp.vec3, body_rot_old: wp.quat,
-    gap: float, friction: float,
-    wind_pt: wp.array(dtype=wp.vec3), has_wind_pt: int, air_k0: wp.array(dtype=float), air: float, nu: float,
-    vane: wp.array(dtype=float), rest_vn: wp.array(dtype=wp.vec3),
-    sleep_on: int, asleep: wp.array(dtype=wp.int32), quiet: wp.array(dtype=float), slept_pos: wp.array(dtype=wp.vec3),
-    slept_rot: wp.array(dtype=wp.quat), sleep_speed: float, quiet_time: float, wake_all: int,
-    slept_wind: wp.array(dtype=wp.vec3), wind_wake: float,
-):
-    s = wp.tid()
-    base = s * n
-    if sleep_on != 0 and asleep[s] != 0:
-        # a sleeping fibre stays exactly where it is until its follicle moves or the world around it changes
-        moved = wp.length(root_pos[s] - slept_pos[s]) > 1.0e-7 or wp.abs(wp.dot(root_rot[s], slept_rot[s])) < 1.0 - 1.0e-6
-        if has_wind_pt != 0 and not moved:  # the gas wind round it changed (a gust, a passing plume)
-            for i in range(n):
-                if wp.length(wind_pt[base + i] - slept_wind[base + i]) > wind_wake:
-                    moved = True
-        if wake_all == 0 and not moved:
-            return
-        asleep[s] = 0
-        quiet[s] = 0.0
-    R = root_rot[s] * wp.quat_inverse(root_rest_rot[s])
-    rp = root_pos[s]
-    rrp = root_rest_pos[s]
-    inv_body = wp.quat_inverse(body_rot)
-    idt2 = 1.0 / (dt * dt)
-    # The solve works around the fibre's own root (o), not the world origin: float32 positions of hair far from
-    # the origin (a creature across a town) would otherwise lose the sub-micrometre steps a substep makes.
-    o = x[base]
-    rpl = rp - o
-    bpl = body_pos - o
-    if air > 0.0 and vane[base + n - 1] > 0.0:
-        # a feather's vane (or a scale) faces the air: its normal now, carried down the fibre in the same frame
-        # as bending, kept in rhs until the solve needs it
-        nprev = wp.quat_rotate(R, root_rest_n[s])
-        for i in range(n):
-            p = base + i
-            c = wp.vec3(0.0)
-            if i == 0:
-                c = x[p + 1] - x[p]
-            elif i == n - 1:
-                c = x[p] - x[p - 1]
-            else:
-                c = x[p + 1] - x[p - 1]
-            c = wp.normalize(c)
-            nn = _frame_n(nprev, c)
-            r = rest_vn[p]
-            rhs[p] = wp.normalize(r[0] * c + r[1] * nn + r[2] * wp.cross(c, nn))
-            nprev = nn
-    for i in range(n):
-        p = base + i
-        x_old[p] = x[p]
-        corr[p] = wp.vec3(0.0)
-        if mass[p] == 0.0:  # clamped root points follow the follicle
-            x[p] = rpl + wp.quat_rotate(R, x_rest[p] - rrp)
-            y[p] = x[p]
-        else:
-            wa = wind
-            if has_wind_pt != 0:  # moving air sampled from a gas solver (hair/air.py)
-                wa = wind + wind_pt[p]
-            vi = v[p] + dt * (gravity + drag * (wa - v[p]))
-            if air > 0.0:
-                # real air drag on a thin cylinder: force per length 1/2 rho Cd d |u| u, Cd(Re) from White's fit
-                # 1 + 10 Re^(-2/3); taken implicitly, since thin hair in a gust is drag dominated (k dt >> 1)
-                # (the drag is taken at the speed after it, by two fixed-point passes, so a falling hair settles
-                # at exactly its terminal speed)
-                vr = vi - wa
-                sp = wp.length(vr)
-                for _pass in range(2):
-                    re = wp.max(sp * 2.0 * radius[p] / nu, 0.1)
-                    ka = air * air_k0[p] * (1.0 + 10.0 * wp.pow(re, -2.0 / 3.0)) * sp
-                    sp = wp.length(vr) / (1.0 + dt * ka)
-                vi = wa + vr / (1.0 + dt * ka)
-                if vane[p] > 0.0:
-                    # flat-plate drag on the vane, square to it: 1/2 rho Cd W |u_n| u_n, solved exactly
-                    # (the quadratic q |u'|^2 + |u'| = |u_n|)
-                    nv = rhs[p]
-                    un = wp.dot(vi - wa, nv)
-                    q = dt * air * vane[p]
-                    au = (wp.sqrt(1.0 + 4.0 * q * wp.abs(un)) - 1.0) / (2.0 * q)
-                    vi = vi - (un - wp.sign(un) * au) * nv
-            y[p] = (x[p] - o) + dt * vi
-            x[p] = y[p]
-    for it in range(iters):
-        # -- assemble one fibre's banded system (the same matrix for x, y and z)
-        for i in range(n):
-            p = base + i
-            mi = mass[p] * idt2
-            a0[p] = mi
-            a1[p] = 0.0
-            a2[p] = 0.0
-            rhs[p] = mi * y[p]
-            kh = hold_k[p]
-            if kh > 0.0:  # style hold toward the groomed place carried by the root
-                a0[p] = a0[p] + kh
-                rhs[p] = rhs[p] + kh * (rpl + wp.quat_rotate(R, x_rest[p] - rrp))
-        nprev = wp.quat_rotate(R, root_rest_n[s])
-        for i in range(1, n - 1):  # bending: stencil (1, -2, 1) toward the groomed second difference
-            p = base + i
-            c = wp.normalize(x[p + 1] - x[p - 1])
-            nn = _frame_n(nprev, c)
-            b = wp.cross(c, nn)
-            rb = rest_b[p]
-            t = rb[0] * c + rb[1] * nn + rb[2] * b
-            w = bend_k[p]
-            a0[p - 1] = a0[p - 1] + w
-            a0[p] = a0[p] + 4.0 * w
-            a0[p + 1] = a0[p + 1] + w
-            a1[p - 1] = a1[p - 1] - 2.0 * w
-            a1[p] = a1[p] - 2.0 * w
-            a2[p - 1] = a2[p - 1] + w
-            rhs[p - 1] = rhs[p - 1] + w * t
-            rhs[p] = rhs[p] - 2.0 * w * t
-            rhs[p + 1] = rhs[p + 1] + w * t
-            nprev = nn
-        for i in range(n - 1):  # stretch: each segment toward its rest length along its current direction
-            p = base + i
-            d = x[p + 1] - x[p]
-            L = wp.length(d)
-            dd = wp.vec3(0.0)
-            if L > 1.0e-12:
-                dd = d / L
-            w = stretch_k * (mass[p] + mass[p + 1] + 1.0e-12) * idt2
-            a0[p] = a0[p] + w
-            a0[p + 1] = a0[p + 1] + w
-            a1[p] = a1[p] - w
-            rhs[p] = rhs[p] - w * rest_len[p] * dd
-            rhs[p + 1] = rhs[p + 1] + w * rest_len[p] * dd
-        if has_body != 0:  # contact: a stiff pull to just outside the body
-            for i in range(n):
-                p = base + i
-                if mass[p] > 0.0:
-                    lp = wp.quat_rotate(inv_body, x[p] - bpl)
-                    dist, gr = _sdf_sample(sdf, sdf_origin, sdf_voxel, lp)
-                    m = radius[p] + gap
-                    gl = wp.length(gr)
-                    if dist < m and gl > 1.0e-6:
-                        w = contact_k * mass[p] * idt2
-                        a0[p] = a0[p] + w
-                        rhs[p] = rhs[p] + w * (x[p] + wp.quat_rotate(body_rot, gr / gl) * (m - dist))
-        # clamped points: identity rows, their couplings moved to the right-hand side
-        for i in range(n):
-            p = base + i
-            if mass[p] == 0.0:
-                if i >= 1:
-                    rhs[p - 1] = rhs[p - 1] - a1[p - 1] * x[p]
-                    a1[p - 1] = 0.0
-                if i >= 2:
-                    rhs[p - 2] = rhs[p - 2] - a2[p - 2] * x[p]
-                    a2[p - 2] = 0.0
-                if i + 1 < n:
-                    rhs[p + 1] = rhs[p + 1] - a1[p] * x[p]
-                    a1[p] = 0.0
-                if i + 2 < n:
-                    rhs[p + 2] = rhs[p + 2] - a2[p] * x[p]
-                    a2[p] = 0.0
-                a0[p] = 1.0
-                rhs[p] = x[p]
-        # banded L D L^T solve (bandwidth 2), root to tip and back
-        for i in range(n):
-            p = base + i
-            piv = a0[p]
-            if i >= 1:
-                piv = piv - l1[p - 1] * l1[p - 1] * dg[p - 1]
-            if i >= 2:
-                piv = piv - l2[p - 2] * l2[p - 2] * dg[p - 2]
-            dg[p] = piv
-            u = a1[p]
-            if i >= 1:
-                u = u - l2[p - 1] * l1[p - 1] * dg[p - 1]
-            l1[p] = u / piv
-            l2[p] = a2[p] / piv
-        for i in range(n):
-            p = base + i
-            z = rhs[p]
-            if i >= 1:
-                z = z - l1[p - 1] * rhs[p - 1]
-            if i >= 2:
-                z = z - l2[p - 2] * rhs[p - 2]
-            rhs[p] = z
-        for i in range(n):
-            p = base + i
-            rhs[p] = rhs[p] / dg[p]
-        for k in range(n):
-            i = n - 1 - k
-            p = base + i
-            z = rhs[p]
-            if i + 1 < n:
-                z = z - l1[p] * x[p + 1]
-            if i + 2 < n:
-                z = z - l2[p] * x[p + 2]
-            if mass[p] > 0.0:
-                x[p] = z
-    # contact, exactly: nothing ends inside the body
-    if has_body != 0:
-        for i in range(n):
-            p = base + i
-            if mass[p] > 0.0:
-                lp = wp.quat_rotate(inv_body, x[p] - bpl)
-                dist, gr = _sdf_sample(sdf, sdf_origin, sdf_voxel, lp)
-                m = radius[p] + gap
-                gl = wp.length(gr)
-                if dist < m and gl > 1.0e-6:
-                    x[p] = x[p] + wp.quat_rotate(body_rot, gr / gl) * (m - dist)
-    # exact lengths: follow the leader, root to tip
-    for i in range(n - 1):
-        p = base + i
-        if mass[p + 1] > 0.0:
-            d = x[p + 1] - x[p]
-            L = wp.length(d)
-            if L > 1.0e-12:
-                t = x[p] + d / L * rest_len[p]
-                corr[p + 1] = t - x[p + 1]
-                x[p + 1] = t
-    for i in range(n):
-        p = base + i
-        if mass[p] > 0.0:
-            vi = (x[p] - (x_old[p] - o)) / dt
-            if i + 1 < n:
-                vi = vi - dftl * corr[p + 1] / dt
-            vi = vi * wp.max(0.0, 1.0 - damping * dt)
-            if has_body != 0 and friction > 0.0:
-                lp = wp.quat_rotate(inv_body, x[p] - bpl)
-                dist, gr = _sdf_sample(sdf, sdf_origin, sdf_voxel, lp)
-                if dist < radius[p] + 2.0 * gap:
-                    gl = wp.length(gr)
-                    if gl > 1.0e-6:
-                        nw = wp.quat_rotate(body_rot, gr / gl)
-                        prev = (body_pos_old - o) + wp.quat_rotate(body_rot_old, lp)  # the body point's last place
-                        vb = (x[p] - prev) / dt
-                        rel = vi - vb
-                        vn = wp.dot(rel, nw)
-                        vt = rel - vn * nw
-                        vi = vb + wp.max(vn, 0.0) * nw + vt * (1.0 - friction)
-            v[p] = vi
-        else:
-            v[p] = (x[p] - (x_old[p] - o)) / dt
-        x[p] = x[p] + o
-    if sleep_on != 0:  # still for quiet_time (root included): fall asleep (docs/SPARSE_SOLVERS.md)
-        fastest = float(0.0)
-        for i in range(n):
-            fastest = wp.max(fastest, wp.length(v[base + i]))
-        if fastest < sleep_speed:
-            quiet[s] = quiet[s] + dt
-        else:
-            quiet[s] = 0.0
-        if quiet[s] >= quiet_time:
-            asleep[s] = 1
-            slept_pos[s] = root_pos[s]
-            slept_rot[s] = root_rot[s]
-            for i in range(n):
-                v[base + i] = wp.vec3(0.0)
-                if has_wind_pt != 0:
-                    slept_wind[base + i] = wind_pt[base + i]
-
-
-@wp.kernel
-def _wake_pushed(v: wp.array(dtype=wp.vec3), n: int, sleep_speed: float, asleep: wp.array(dtype=wp.int32),
-                 quiet: wp.array(dtype=float)):
-    """A sleeper that something outside the fibre solve set moving (hair touching hair, cloth over it) wakes."""
-    s = wp.tid()
-    if asleep[s] == 0:
-        return
-    for i in range(n):
-        if wp.length(v[s * n + i]) > sleep_speed:
-            asleep[s] = 0
-            quiet[s] = 0.0
-            return
 
 
 @dataclass
@@ -445,18 +107,70 @@ class FibreParams:
     quiet_time: float = 0.5  # s still before a fibre sleeps
 
 
+def engine_class(engine: str | None = None):
+    """The solver class of an engine: "slang" (the sims' Vulkan device), "warp", or None for the first that runs here."""
+    if engine is None:
+        engine = "slang" if _has_sim_device() else "warp"
+    if engine == "slang":
+        from .solver_slang import SlangFibreSolver
+
+        return SlangFibreSolver
+    if engine != "warp":
+        raise ValueError(f"hair engine must be 'slang' or 'warp', not {engine!r}")
+    from .solver_warp import WarpFibreSolver
+
+    return WarpFibreSolver
+
+
+def _has_sim_device() -> bool:
+    from ..simkit.device import sim_device
+
+    try:
+        sim_device()
+    except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
+        log.warning("no Vulkan device for the hair (%s); Warp takes it", exc)
+        return False
+    return True
+
+
 class FibreSolver:
     """Simulates fibres (a ``Strands`` with the same point count per fibre). Roots follow ``set_roots``;
-    the body follows ``set_body``."""
+    the body follows ``set_body``. This class holds what every engine shares; making one gives the solver of the
+    engine asked for (``engine_class``)."""
+
+    ckpt_borrowed = ("air_field", "liquid")  # the gas and the water of other solvers (core/checkpoint.py)
+
+    def __new__(cls, *args, engine: str | None = None, **kw):
+        return super().__new__(engine_class(engine) if cls is FibreSolver else cls)
+
+    # what an engine provides: arrays with numpy(), assign() and shape (width 0 = int32, 1 float, 3 vec3, 4 quat)
+    def _arr(self, data, width: int):
+        raise NotImplementedError
+
+    @staticmethod
+    def _device() -> str:
+        """The Warp device beside the solver (its own on the Warp engine; where fields from Warp solvers live)."""
+        import warp as wp
+
+        return "cuda" if wp.get_cuda_device_count() else "cpu"
+
+    def _zeros(self, count: int, width: int):
+        return self._arr(np.zeros((count, width) if width > 1 else count), width)
+
+    def _grid3(self, values):
+        raise NotImplementedError
+
+    def _make_grid(self, params, radius, seg):
+        raise NotImplementedError
 
     def __init__(self, strands: Strands, params: FibreParams | None = None, body: SdfGrid | None = None,
-                 device: str | None = None):
+                 device: str | None = None, engine: str | None = None):
         self.p = params or FibreParams()
         n = strands.uniform()
         if n is None or n < 3:
             raise ValueError("the fibre solver needs every fibre to have the same number of points (at least 3)")
         self.n, self.S = n, len(strands)
-        self.device = device or ("cuda" if wp.get_cuda_device_count() else "cpu")
+        self.device = device or self._device()
         P = strands.grid().astype(np.float64)
         seg = np.linalg.norm(P[:, 1:] - P[:, :-1], axis=2)  # (S, n-1)
         rad = strands.width.reshape(self.S, n).astype(np.float64)
@@ -484,39 +198,33 @@ class FibreSolver:
         n0 /= np.linalg.norm(n0, axis=1, keepdims=True)
         q0 = _quat_from_frame(t0, n0)
         rest_b = self._rest_bend(P, n0)
-        f = wp.float32
-        d = self.device
-        self.x = wp.array(P.reshape(-1, 3), dtype=wp.vec3, device=d)
-        self.v = wp.zeros(self.S * n, dtype=wp.vec3, device=d)
-        self._x_old = wp.zeros_like(self.v)
-        self._corr = wp.zeros_like(self.v)
-        self._y = wp.zeros_like(self.v)
-        self._rhs = wp.zeros_like(self.v)
-        self._bands = [wp.zeros(self.S * n, dtype=f, device=d) for _ in range(6)]  # a0 a1 a2 l1 l2 D
-        self.x_rest = wp.array(P.reshape(-1, 3), dtype=wp.vec3, device=d)
+        self.x = self._arr(P.reshape(-1, 3), 3)
+        self.v = self._zeros(self.S * n, 3)
+        self._x_old = self._zeros(self.S * n, 3)
+        self._corr = self._zeros(self.S * n, 3)
+        self._y = self._zeros(self.S * n, 3)
+        self._rhs = self._zeros(self.S * n, 3)
+        self.x_rest = self._arr(P.reshape(-1, 3), 3)
         rl = np.zeros((self.S, n))
         rl[:, :-1] = seg
-        self.rest_len = wp.array(rl.ravel(), dtype=f, device=d)
-        self.rest_b = wp.array(rest_b.reshape(-1, 3), dtype=wp.vec3, device=d)
-        self.mass = wp.array(mass.ravel(), dtype=f, device=d)
-        self.radius = wp.array(rad.ravel(), dtype=f, device=d)
-        self.bend_k = wp.array(bend.ravel(), dtype=f, device=d)
-        self.hold_k = wp.array(hold.ravel(), dtype=f, device=d)
-        self.root_rest_n = wp.array(n0, dtype=wp.vec3, device=d)
-        self.root_rest_pos = wp.array(P[:, 0], dtype=wp.vec3, device=d)
-        self.root_rest_rot = wp.array(q0, dtype=wp.quat, device=d)
-        self.root_pos = wp.array(P[:, 0], dtype=wp.vec3, device=d)
-        self.root_rot = wp.array(q0, dtype=wp.quat, device=d)
+        self.rest_len = self._arr(rl.ravel(), 1)
+        self.rest_b = self._arr(rest_b.reshape(-1, 3), 3)
+        self.mass = self._arr(mass.ravel(), 1)
+        self.radius = self._arr(rad.ravel(), 1)
+        self.bend_k = self._arr(bend.ravel(), 1)
+        self.hold_k = self._arr(hold.ravel(), 1)
+        self.root_rest_n = self._arr(n0, 3)
+        self.root_rest_pos = self._arr(P[:, 0], 3)
+        self.root_rest_rot = self._arr(q0, 4)
+        self.root_pos = self._arr(P[:, 0], 3)
+        self.root_rot = self._arr(q0, 4)
         self._root_q0 = q0
         self._P0 = P
         self._n0 = n0
         self._rest_P = P
         self._rest_N = strands.normal.reshape(self.S, n, 3).astype(np.float64)
         self.body = body
-        if body is not None:
-            self._sdf = wp.array(body.values, dtype=wp.float32, device=d)
-        else:
-            self._sdf = wp.zeros((2, 2, 2), dtype=wp.float32, device=d)
+        self._sdf = self._grid3(body.values if body is not None else np.zeros((2, 2, 2), np.float32))
         self.body_pos = np.zeros(3)
         self.body_rot = np.array([0.0, 0.0, 0.0, 1.0])
         self._body_old = (self.body_pos.copy(), self.body_rot.copy())
@@ -524,9 +232,9 @@ class FibreSolver:
         # real air drag: acceleration per unit relative speed and Cd is 2 rho_air / (pi rho_fibre d)
         self._dens = dens
         k0 = 2.0 * AIR_DENSITY / (np.pi * dens[:, None] * np.maximum(2.0 * rad, 1e-7))
-        self._air_k0 = wp.array(np.broadcast_to(k0, (self.S, n)).ravel(), dtype=f, device=d)
-        self._wind_pt = wp.zeros(self.S * n, dtype=wp.vec3, device=d)
-        self._slept_wind = wp.zeros(self.S * n, dtype=wp.vec3, device=d)
+        self._air_k0 = self._arr(np.broadcast_to(k0, (self.S, n)).ravel(), 1)
+        self._wind_pt = self._zeros(self.S * n, 3)
+        self._slept_wind = self._zeros(self.S * n, 3)
         # flat fibres (feather vanes, scales): plate drag per unit face-on speed squared, 1/2 rho Cd W len / mass
         from .usd import ribbon_scale
 
@@ -534,8 +242,8 @@ class FibreSolver:
                       for k in strands.kind]) * ribbon_scale(strands)
         vane = np.where(mass > 0, 0.5 * AIR_DENSITY * PLATE_CD * W[:, None] * vor / np.maximum(mass, 1e-30), 0.0)
         self._flat = W > 0
-        self._vane = wp.array(vane.ravel(), dtype=f, device=d)
-        self._rest_vn = wp.array(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), dtype=wp.vec3, device=d)
+        self._vane = self._arr(vane.ravel(), 1)
+        self._rest_vn = self._arr(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), 3)
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
@@ -543,13 +251,13 @@ class FibreSolver:
         self.wet = None  # per point wetness (hair/wet.Wet), made when water first comes
         self.dry_time = 1200.0  # s for wet hair to dry in air
         hc = self.p.hair_contact
-        self.grid = HairGrid(hc, self.mass, rad.ravel(), seg, d) if hc is not None and hc.on else None
+        self.grid = self._make_grid(hc, rad, seg) if hc is not None and hc.on else None
         if self.grid is not None:
             self.grid.measure(self.x)
-        self.asleep = wp.zeros(self.S, dtype=wp.int32, device=d)
-        self.quiet = wp.zeros(self.S, dtype=f, device=d)
-        self._slept_pos = wp.zeros(self.S, dtype=wp.vec3, device=d)
-        self._slept_rot = wp.zeros(self.S, dtype=wp.quat, device=d)
+        self.asleep = self._zeros(self.S, 0)
+        self.quiet = self._zeros(self.S, 1)
+        self._slept_pos = self._zeros(self.S, 3)
+        self._slept_rot = self._zeros(self.S, 4)
         self._world = None  # (gravity, wind) last stepped with
 
     @staticmethod
@@ -638,70 +346,13 @@ class FibreSolver:
         """Get wet in a particle liquid (``coupling.liquid.LiquidField``), or None out of it (wet hair dries)."""
         self.liquid = liquid
         if liquid is not None and self.wet is None:
-            from .wet import Wet
-
-            self.wet = Wet(self, self._dens, self._P0[:, 0], self.dry_time)
+            self.wet = self._make_wet()
         if self.wet is not None:
             self.wet.dry_time = float(self.dry_time)
 
     def step(self, dt: float) -> None:
         """Advance ``dt`` seconds in ``substeps`` substeps."""
-        p = self.p
-        h = dt / p.substeps
-        b = self.body
-        world = (tuple(p.gravity), tuple(p.wind), float(p.air))
-        wake_world = int(self._world is not None and world != self._world)
-        self._world = world
-        field = self.air_field
-        for _ in range(p.substeps):
-            sleep_on = (p.sleep and self.heat is None
-                        and self.wet is None)
-            body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
-                                                or not np.array_equal(self.body_rot, self._body_old[1])))
-            if field is not None:
-                from .air import sample_wind
-
-                sample_wind(field, self.x, self._wind_pt)
-                if getattr(field, "temperature", None) is not None:  # singeing (hair/heat.py)
-                    if self.heat is None:
-                        from .heat import Heat
-
-                        self.heat = Heat(self, self._dens)
-                    self.heat.step(field, self, h)
-            if self.wet is not None:  # wet hair (hair/wet.py): soak, buoyancy and drag under water, drying
-                self.wet.soak(self.liquid, self, h)
-            wp.launch(_substep, dim=self.S, device=self.device, inputs=[
-                self.x, self.v, self._x_old, self._corr, self._y, self._rhs, *self._bands,
-                self.x_rest, self.rest_len, self.rest_b, self.mass, self.radius, self.bend_k,
-                self.hold_k, self.root_rest_n, self.root_pos, self.root_rot, self.root_rest_pos,
-                self.root_rest_rot, self.n, float(h), wp.vec3(*p.gravity), wp.vec3(*p.wind), float(p.drag),
-                float(p.damping), int(p.iterations), float(p.dftl), float(p.stretch), float(p.contact), self._sdf,
-                wp.vec3(*(b.origin if b is not None else (0.0, 0.0, 0.0))), float(b.voxel if b is not None else 1.0),
-                int(b is not None), wp.vec3(*self.body_pos), wp.quat(*self.body_rot),
-                wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction),
-                self._wind_pt, int(field is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
-                self._rest_vn,
-                # sleepers wake on a changed gas wind (in the kernel) and when hair or cloth pushes them (below);
-                # no sleep while fibres singe (heat changes their rest shape)
-                int(sleep_on), self.asleep, self.quiet, self._slept_pos,
-                self._slept_rot, float(p.sleep_speed), float(p.quiet_time), int(wake_world or body_moved),
-                self._slept_wind, float(p.wind_wake)])
-            wake_world = 0
-            self._body_old = (self.body_pos.copy(), self.body_rot.copy())
-            if self.grid is not None:
-                self.grid.apply(self.x, self.v, h)
-            if self.cloth is not None:  # cloth over hair (hair/cloth_contact.py), after hair touching hair
-                self.cloth.apply(self.x, self._x_old, self.v, self.mass, self.radius, h)
-            if self.wet is not None:  # water bridges pull wet neighbours together
-                self.wet.clump(self, h)
-            if sleep_on and (self.grid is not None or self.cloth is not None):
-                wp.launch(_wake_pushed, self.S, [self.v, self.n, float(p.sleep_speed), self.asleep, self.quiet],
-                          device=self.device)
-        if self.heat is not None:
-            self.heat.shrivel(self)
-        if self.wet is not None:
-            self.wet.carry(self)
-        self.time += dt
+        raise NotImplementedError
 
     def sleeping(self) -> int:
         """How many fibres sleep now."""

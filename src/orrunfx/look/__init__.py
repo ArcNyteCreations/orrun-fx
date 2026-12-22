@@ -536,6 +536,9 @@ LIBRARY: dict[str, Material] = {
             # pure water, Pope and Fry 1997 (1/m at 610, 550, 450 nm): clear in a glass, blue-green when deep
             absorption=(0.26, 0.0565, 0.0092),
         ),
+        # the open sea from above: what light it sends back from below (a third of backscatter over absorption in clear
+        # sea water, Morel and Prieur 1977) under its mirror; nobody sees its floor or the edge of the simulated part
+        Material("deep_water", base_color=(0.002, 0.014, 0.035), roughness=0.03, ior=1.34),
         Material(
             "ice",
             base_color=(0.92, 0.96, 1.0),

@@ -1,7 +1,7 @@
 {
  "format": {
   "name": "orrun-scene",
-  "version": 23,
+  "version": 24,
   "app": "0.1.0-rc.1"
  },
  "settings": {
@@ -17,7 +17,10 @@
   "cloth_groups": true,
   "cloth_unified": true,
   "repeatable": false,
-  "sleep": true
+  "sleep": true,
+  "sims_together": true,
+  "rigid_engine": "slang",
+  "hair_engine": "slang"
  },
  "tank": null,
  "rigid_boxes": [],

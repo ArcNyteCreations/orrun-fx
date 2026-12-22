@@ -19,6 +19,7 @@ def test_setting_reaches_every_solver(repeatable):
     e = Engine()
     e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
     e.set_settings(repeatable=repeatable)
+    e.scene.settings.rigid_engine = "newton"  # the Warp solver; the Slang one repeats either way
     e.step(1)
     want = wp.DeterministicMode.RUN_TO_RUN if repeatable else wp.DeterministicMode.NOT_GUARANTEED
     assert determinism.is_repeatable() is repeatable and wp.config.deterministic == want
