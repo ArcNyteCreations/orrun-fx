@@ -278,6 +278,10 @@ class Simulation:
             from ..solvers.gas import default_rules as gas_rules
 
             rules += [CouplingRule.from_dict(r) for r in gas_rules(solvers, rules, gas_named)]
+        if "hair" in solvers:
+            from ..solvers.hair import default_rules as hair_rules
+
+            rules += [CouplingRule.from_dict(r) for r in hair_rules(solvers, rules)]
         rules = sim_scene.allowed(scene, rules)
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the

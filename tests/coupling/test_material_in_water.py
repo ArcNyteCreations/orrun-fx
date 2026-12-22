@@ -70,7 +70,8 @@ def wet_bed():
 def test_drag_keeps_momentum_and_joins_the_speeds():  # W1
     dx = 0.05
     xs = seed_box((0.2,) * 3, (0.4,) * 3, dx / 2, 1)
-    for max_iter, tol in ((0, 1e-5), (300, 2e-2)):  # the drag alone; with pressure (its free surface leaks a little)
+    # the drag alone; with pressure, whose free surface leaks a little (sheared water alone loses 0.16 % in two steps)
+    for max_iter, tol in ((0, 1e-5), (300, 1e-2)):
         s, ex = material("sand", xs, dx, v=(1.0, 0, 0), gravity=(0, 0, 0))
         xw = thin(seed_box((0,) * 3, (0.6,) * 3, dx / 2), 0.2, 0.4, ex.smats[0, 0])
         w = water(xw, dx, gravity=(0, 0, 0), max_iter=max_iter, flip=1.0 if max_iter == 0 else 0.9)
@@ -81,6 +82,13 @@ def test_drag_keeps_momentum_and_joins_the_speeds():  # W1
         given = (1.0 - vs) * len(xs) * s.mats[0, 3]
         assert 0.2 < vs < 0.7
         assert np.abs(momentum(s, w) - p0).max() < tol * given
+        if max_iter:  # and the water between the grains comes to move with them
+            for _ in range(10):
+                ex.step(s, w, 0.01)
+            vs, v0 = float(s.read("v")[:, 0].mean()), vs
+            inside = ((w.read("x") > 0.2) & (w.read("x") < 0.4)).all(1)
+            assert abs(vs - w.read("v")[inside, 0].mean()) < 0.06 and vs < v0
+            assert np.abs(momentum(s, w) - p0).max() < tol * (1.0 - vs) * len(xs) * s.mats[0, 3]
 
 
 def test_grains_settle_at_their_terminal_speed():  # W2
@@ -110,8 +118,9 @@ def test_a_bed_weighs_less_by_the_water_it_displaces_and_lies_still():  # W5, W6
     for _ in range(60):
         dry.run(H)
     displaced = s.n * s.mats[0, 4] * ex.smats[0, 0] * 1000.0 * G
-    want = -dry.box_impulses()[0, 2] / H - displaced  # (the walls carry some of either)
-    assert np.mean(load[-60:]) == pytest.approx(want, rel=0.1)
+    # the walls carry a share of the bed by friction (9 % dry), which goes with what the grains weigh: the same share wet
+    want = -dry.box_impulses()[0, 2] / H * (1.0 - displaced / (s.n * s.mats[0, 3] * G))
+    assert np.mean(load[-60:]) == pytest.approx(want, abs=0.1 * float(displaced))
     assert np.sqrt((s.read("v") ** 2).sum(1).mean()) < 0.02
 
 

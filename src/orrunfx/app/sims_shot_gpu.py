@@ -100,7 +100,8 @@ def main() -> int:
     if len(sys.argv) > 1:
         return shot(sys.argv[1])
     if not os.environ.get("ORRUNFX_SHOT_LOCAL"):
-        _apt()
+        if os.name != "nt":
+            _apt()
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT)], check=True)
     only = os.environ.get("ORRUNFX_SHOT_ONLY", "").split(",") if os.environ.get("ORRUNFX_SHOT_ONLY") else scenes(1.0)
     codes = [subprocess.run([sys.executable, __file__, n], env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},

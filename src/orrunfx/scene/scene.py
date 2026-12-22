@@ -51,6 +51,9 @@ class Settings:
     # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
     # XPBD on Warp). "newton" in files saved before format 22, whose shots were made with it.
     rigid_engine: str = "slang"
+    # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
+    # before format 22. A machine without a Vulkan device for the sims always takes "warp".
+    hair_engine: str = "slang"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False

@@ -87,7 +87,8 @@ struct Rigid
     float* bforce;   // 3
     float* peak;
     int* events;     // 4
-    int* counters;   // 0 events, 1 steps, 2 pairs asked for, 3 bodies left uncoloured (ever), 4 touching pairs
+    int* counters;   // 0 events, 1 steps, 2 pairs asked for, 3 bodies left uncoloured (ever), 4 touching pairs,
+                     // 5 colours in use lately
     Debris* debris;  // null: none
     int nb, ng, nbond, cap;
     float gx, gy, gz, margin;
@@ -95,6 +96,7 @@ struct Rigid
     float rho_max, max_spin, share, weight_g;
     int max_events, n_loop;
     float slip_rho, near;
+    int n_col, pad;  // colours the recording solves in turn; bodies of later ones go to LATE
 };
 
 struct Push { Rigid* s; float h; int par; int a; int b; };
@@ -767,7 +769,7 @@ void rb_colour(uint3 tid: SV_DispatchThreadID)
 int colour_of(Rigid* s, int i)
 {
     int c = s.col[pc.b * s.nb + i];
-    return c < 0 || c >= LATE ? LATE : c;
+    return c < 0 || c >= s.n_col ? LATE : c;
 }
 [shader("compute")][numthreads(32, 1, 1)]
 void rb_order_clear(uint3 tid: SV_DispatchThreadID) { if (tid.x <= uint(LATE)) pc.s.col_n[tid.x] = 0; }
@@ -778,6 +780,7 @@ void rb_order_count(uint3 tid: SV_DispatchThreadID)
     if (tid.x >= uint(s.nb) || !moves(s, int(tid.x))) return;
     int c = colour_of(s, int(tid.x));
     InterlockedAdd(s.col_n[c], 1);
+    InterlockedMax(s.counters[5], min(s.col[pc.b * s.nb + int(tid.x)] + 1, LATE));
     if (c == LATE) InterlockedAdd(s.counters[3], 1);
 }
 [shader("compute")][numthreads(1, 1, 1)]
@@ -1074,7 +1077,7 @@ void rb_end(uint3 tid: SV_DispatchThreadID)
 {
     Rigid* s = pc.s;
     int i = int(tid.x);
-    if (i == 0) s.counters[1]++;
+    if (i == 0 && ++s.counters[1] % 64 == 0) s.counters[5]--;  // forget a colour nobody uses any more, slowly
     if (i >= s.nb || !moves(s, i)) return;
     float3 d = ld3(s.xd, i), v = d / pc.h;
     // what rounding x drops is kept, or a rigid bond would feel each rounding as a jolt of a few newtons. In integers

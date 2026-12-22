@@ -594,7 +594,7 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     return out
 
 
-def _sim_cook(ctx, inputs, p, v2: bool):
+def _sim_cook(ctx, inputs, p, v2: bool, engine: str | None = "warp"):
     from .solver import FibreParams, FibreSolver, SdfGrid
 
     fib = _need(inputs, ctx, "fibres")
@@ -631,7 +631,7 @@ def _sim_cook(ctx, inputs, p, v2: bool):
             pad = 0.1 * size + 4 * vox
             grid = SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
             rest = body.P.copy()
-        state = _SimState(key, FibreSolver(st, params, body=grid), rest, start)
+        state = _SimState(key, FibreSolver(st, params, body=grid, engine=engine), rest, start)
         if v2:
             state.skin_n = _root_skin_normals(st, body, ctx)
         _SIM_CACHE[ctx.node_id] = state
@@ -736,6 +736,16 @@ def _hair_sim_v3(ctx, inputs, p):
     skips its solve until its root, the body, gravity or the wind moves (docs/SPARSE_SOLVERS.md). With hair
     contact on, fibres never sleep (a neighbour can push a sleeper). Versions 1 and 2 never sleep."""
     return _sim_cook(ctx, inputs, p, v2=True)
+
+
+@node("hair_sim", "Fibre Solver", "hair", "hair",
+      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=4,
+      upgrade=dict, params=_V3_PARAMS, defaults=_V3_DEFAULTS)
+def _hair_sim_v4(ctx, inputs, p):
+    """As version 3, on the sims' own GPU device (Vulkan) where there is one. The same method: fibres end within half a
+    millimetre of version 3's, but not on the same bits."""
+    return _sim_cook(ctx, inputs, p, v2=True, engine=None)
 
 
 @node("hair_scales", "Scale Layering", "hair", "hair",

@@ -18,7 +18,8 @@ static const float PACKED = 0.5;
 // p15 stats: int64 impulse given, uint fastest particle (float_key), uint packed voxels. gas_mix_mark: p5 the marks
 // s0 side of a particle's cube, s1 its volume, s2 dt, s3 share of the impulse the particles get, s4 air density,
 // s5 air viscosity, s6 scale of volumes, s7 scale of drag sums
-// i0 particles, i1 kind (0 MPM, 1 water), i2 tiles with sums
+// i0 particles, i1 kind (0 MPM, 1 water), i2 tiles with sums, i3 the source's place (stats: int64 2 + i3, its share of the
+// impulse)
 static const int REC = 4;  // grain density, 1 / grain size, particle mass, spare
 
 // material of particle i, or -1 when it is gone
@@ -191,6 +192,7 @@ ENTRY void gas_mix_g2p(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float3 v = load3(A.p[1], i);
     if (loose(A, g, i, x))
     {
+        float3 before = v;
         float3 q = (x - origin(g)) * g.inv_dx;
         float missing = 0.0;
         for (int a = 0; a < 3; a++)
@@ -214,6 +216,7 @@ ENTRY void gas_mix_g2p(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             float k = air_drag(length(vr), rec[0], rec[1], A.s[4], A.s[5]) * A.s[2] * A.s[3] * missing;
             v += vr * (k / (1.0 + k));
         }
+        atomic_add_fixed((Atomic<int64_t>*)A.p[15] + 2 + A.i[3], length(v - before) * A.p[3][REC * mat + 2], 4294967296.0);
         A.p[1][3 * i] = v.x; A.p[1][3 * i + 1] = v.y; A.p[1][3 * i + 2] = v.z;
     }
     atomic_max_f((Atomic<uint>*)A.p[15] + 2, length(v));

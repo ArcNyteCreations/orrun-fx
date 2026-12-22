@@ -63,18 +63,21 @@ def auto_domain(scene: Scene) -> MpmDomain:
     return MpmDomain("__mpm_domain", tuple(lo), tuple(hi))
 
 
-def tank_boxes(scene: Scene, mu: float, dx: float = 0.0) -> np.ndarray:
+def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True) -> np.ndarray:
     """The tank's floor and walls as static box records (feel nothing). ``dx``: the grid's cell. A wall that lies on a
     plane of grid nodes must hold those nodes, or the material stands a cell deep in it (rounding decided), and the
     walls reach down beside the floor, or that sunken layer creeps out under them and falls away: sand drained out of
-    a tank with its floor at 0."""
+    a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 22, whose sand must lie
+    as it was saved."""
     if scene.tank is None:
         return np.zeros((0, 24), np.float32)
     lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
-    lo, hi = lo + 1e-3 * dx, hi - 1e-3 * dx
+    if sealed:
+        lo, hi = lo + 1e-3 * dx, hi - 1e-3 * dx
     c, h = (lo + hi) / 2, (hi - lo) / 2
     floor = (c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL)
-    c[2], h[2] = c[2] - WALL, h[2] + WALL  # the walls stand beside the floor's 2 WALL, not on it
+    if sealed:
+        c[2], h[2] = c[2] - WALL, h[2] + WALL  # the walls stand beside the floor's 2 WALL, not on it
     walls = [floor,
              ((lo[0] - WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
              ((hi[0] + WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
@@ -162,7 +165,7 @@ class MpmSolver:
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
                             gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu,
                             kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks))
-        self.static_boxes = tank_boxes(scene, mu, dx)
+        self.static_boxes = tank_boxes(scene, mu, dx, sealed=self.in_fluids)
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
         self._box_src: list = []  # whose box each one is (None: the tank's)
         self.reset()

@@ -58,7 +58,7 @@ to it (`anchored`). Each bond locks position and rotation, solved together with 
 colour groups that share no bond or contact, so a colour is one kernel launch with no races, and a run gives the same
 result every time. Scenes with bonds take steps of at most 1/1152 s.
 
-Each bond keeps its Lagrange multiplier, so the force it carries is known. A test hangs two cubes and reads both weights and the lever-arm torque to within 3 %.
+Each bond keeps its Lagrange multiplier, so the force it carries is known. A test hangs two cubes and reads both weights to within 2 %, and one bond off centre and reads its lever-arm torque to within 2 %.
 A bond breaks when it is pulled apart past `tensile x area`, crushed past `compressive x area`, sheared past
 `shear x area` or bent past `tensile x area^1.5 / 6`. Loads spread through the network by themselves, so
 cracks run: the bonds near a hit break, their neighbours take the load, and the break travels until the

@@ -199,6 +199,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "cloth_water": ParamSpec("Cloth and water", toggle=True, help="Cloth in water"),
         "cloth_sand": ParamSpec("Cloth and sand", toggle=True, help="Cloth under and against sand and snow"),
         "cloth_air": ParamSpec("Cloth and air", toggle=True, help="Smoke, wind and blasts blow cloth; it stirs them"),
+        "hair_water": ParamSpec("Hair and water", toggle=True, help="Hair gets wet, floats and is carried by water"),
+        "hair_air": ParamSpec("Hair and air", toggle=True, help="Smoke, wind and blasts blow hair"),
+        "hair_cloth": ParamSpec("Hair and cloth", toggle=True, help="Cloth lies on hair and is held up by it"),
         "handovers": ParamSpec("Handovers", "per frame", 0, 240, 0, 48, 1, 0, integer=True,
                                help="The fewest times a frame the sims pass forces on; 0: automatic. More is stiffer "
                                     "and slower"),

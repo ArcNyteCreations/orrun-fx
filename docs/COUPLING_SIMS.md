@@ -9,7 +9,15 @@ clock (`coupling/scheduler.py`) and the pairs below are connected by default. A 
 | Sand, snow, mud, jelly and water | both ways, on the water's grid (below) | `coupling/sediment.py`, `flip.slang` `fls_*` |
 | Water, sand, snow, mud, jelly and smoke, fire, air | both ways, on the gas's grid (below) | `gas/mixture.py`, `gas_mix.slang` |
 | Rigid bodies, boxes and field parts in smoke | rigid both ways, the others stir it | `gas/coupling.py` |
+| Rigid bodies in water and in sand | both ways; animated boxes, field parts and characters only push | `solvers/liquid.py`, `solvers/mpm.py` |
 | Cloth in smoke and wind | both ways | `solvers/cloth_unified.py`, `gas/coupling.py` |
+| Cloth in water and against sand | both ways (in water as a porous sheet) | `solvers/liquid.py`, `solvers/mpm.py` |
+| Hair in smoke and wind | one way: it is blown | `hair/solver_slang.py` |
+| Hair in water | one way: it gets wet, floats and is carried; the water does not feel it | `hair/wet.py` |
+| Cloth on hair | both ways with a cloth solver that takes forces | `hair/cloth_contact.py` |
+
+Clothes pressing into a character's skin is not in the list: it changes which cloth solver runs, so a scene asks for it
+(below). Hair does not touch rigid bodies, sand or field parts; it rests on the body it grows from.
 
 ## Sim Scene
 A **Sim Scene** node between the solvers and the Output has a switch per pair and **Handovers**, the fewest times a
@@ -36,10 +44,10 @@ Two velocities on the same grid faces, one pressure (mixture theory: Gao et al. 
 ### Gates (`tests/coupling/test_material_in_water.py`)
 | Gate | Limit |
 |---|---|
-| Momentum kept (drag alone; with pressure) | 1e-5; 2 % of what was exchanged |
+| Momentum kept (drag alone; with pressure) | 1e-5; 1 % of what was exchanged (sheared water alone loses 0.16 % at its free surface) |
 | 0.5 mm grains settle at their terminal speed (7.8 cm/s) | 15 % |
 | Sand raises the water by its grain volume | 10 % |
-| A bed's load on the floor is its dry load less the water it displaces | 10 % |
+| A bed's load on the floor is its dry load less the water it displaces | 10 % of the displaced weight |
 | A bed under water lies still | 2 cm/s RMS |
 | A block at half the water's density floats half under; at twice, it sinks | 7 % of its height |
 | Runs repeat | bit for bit |
@@ -57,7 +65,7 @@ On the gas's own steps, in the tiles the gas has awake (`gas/mixture.py`; the si
 ### Gates (`tests/coupling/test_material_in_air.py`)
 | Gate | Limit |
 |---|---|
-| Momentum kept between grains and air | 0.1 % of what was exchanged |
+| Momentum kept between grains and air; between spray and air | 0.1 %; 1 % of what was exchanged |
 | 0.5 mm quartz falls through still air at 4 m/s | 10 % |
 | Wind moves loose sand, not the inside of a bed | 0 inside |
 | Smoke blown at a pool from 12 cm stays out | under 1 % (without the coupling: over 30 %) |

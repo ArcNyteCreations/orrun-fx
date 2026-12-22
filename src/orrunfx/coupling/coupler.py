@@ -6,7 +6,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from enum import Enum
+from types import SimpleNamespace
 
+import numpy as np
 import warp as wp
 
 from .interfaces import ColliderConsumer, ColliderProvider, ForceBatch, ForceEmitter, ForceReceiver
@@ -67,12 +69,19 @@ def _skin_rule(src, dst) -> bool:
     return hasattr(src, "press_skins") and bool(getattr(dst, "live_skins", None))
 
 
+def _total(vectors) -> float:
+    """The sum of the vectors' lengths."""
+    return 0.0 if vectors is None else float(np.linalg.norm(np.asarray(vectors, np.float64).reshape(-1, 3), axis=1).sum())
+
+
 class Coupler:
     def __init__(self, solvers: dict, rules: list[CouplingRule]):
         self.solvers = solvers
         self.rules = list(rules)
         self.time = 0.0  # s, where the handover stands (the scheduler sets it)
         self._sums: dict[str, ForceBatch] = {}  # per-source sum buffers, reused every sync step
+        # rule -> what cloth and its partner gave each other last (sim_scene.report; not a type checkpoints walk into)
+        self.last = SimpleNamespace(given={})
         self._one_way: set[CouplingRule] = set()  # two-way surface rules the source could not take forces for
         for r in self.rules:
             if r.mode is CouplingMode.STRONG:
@@ -113,12 +122,15 @@ class Coupler:
             # water: the cloth's drag impulse goes in as a force, then the flow at the cloth comes back, which the
             # cloth follows through an implicit drag in its own solve (solvers/liquid.py set_surface)
             if hasattr(src, "surface_impulses") and hasattr(dst, "set_surface_impulses"):
-                dst.set_surface_impulses(r.source, src.surface_impulses(r.target))
+                j = src.surface_impulses(r.target)
+                self.last.given[r] = {"impulse": _total(j)}
+                dst.set_surface_impulses(r.source, j)
             src.set_surface_flow(r.target, dst.surface_flow(r.source))
             return
         if not hasattr(dst, "surface_forces") or not hasattr(src, "set_surface_forces"):
             return
         forces = dst.surface_forces(r.source)
+        self.last.given[r] = {"force": _total(forces)}
         try:
             src.set_surface_forces(r.target, forces)
         except NotImplementedError as e:
@@ -150,6 +162,7 @@ class Coupler:
                 if hasattr(dst, "air_impulses") and hasattr(src, "set_air_impulses"):
                     got = dst.air_impulses(r.source)  # cloth pushing the air back (two-way, lagged one step)
                     if got is not None:
+                        self.last.given[r] = {"impulse": _total(got[1])}
                         src.set_air_impulses(r.target, *got)
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]

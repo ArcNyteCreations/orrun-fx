@@ -150,6 +150,14 @@ class Scheduler:
     def _run_frame(self) -> None:
         syncs = self.sync_steps * self.frame_splits()
         sync_dt = self.frame_dt / syncs
+        if len(self.stepped) == 1 and not self.timed and not self.coupler.rules and getattr(self.stepped[0], "joins_syncs", False):
+            # nobody to hand anything to: the same substeps, all in one call
+            s = self.stepped[0]
+            n = self.solver_steps(s, sync_dt)
+            s.step_many(sync_dt / n, n * syncs)
+            s.after_steps()
+            self._advance_clock()
+            return
         for _ in range(syncs):
             for s in self.timed:
                 s.advance_to(self.time)

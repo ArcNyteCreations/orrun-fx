@@ -35,7 +35,8 @@ def grain_record(m, spacing: float) -> tuple[float, float, float, float]:
 class Mixture:
     def __init__(self):
         # name -> how to read its particles; Vulkan handles, so not a type checkpoints walk into
-        self._in = SimpleNamespace(sources={}, bufs=None, live=False, stats=None)
+        self._in = SimpleNamespace(sources={}, bufs=None, live=False, stats=None,
+                                   shares={})  # name -> N s: what the air changed its loose material's momentum by last
         self.density = 1.2  # kg/m^3 of air
         self.impulse = 0.0  # N s the air and the material gave each other in the last step (sum of sizes)
         self.packed = 0  # voxels that were walls in the last step
@@ -53,6 +54,10 @@ class Mixture:
         side = 0.5 * c.dx
         rec = np.array([(c.density, 1.0 / (0.5 * c.dx), c.density * side**3, 0.0)], np.float32)
         self._in.sources[name] = SimpleNamespace(solver=solver, kind=1, tag="flag", side=side, rec=rec, buf=None)
+
+    def shares(self) -> dict:
+        """N s the air changed each source's loose material's momentum by in the last step."""
+        return self._in.shares
 
     def _still_air(self, on: bool) -> None:
         """Water's own drag on its spray: only in steps where the air's (below) does not run."""
@@ -75,7 +80,7 @@ class Mixture:
         # a larger cube holds more, at the material's density: only then is it as full as what it stands for
         s = (side, side**3, dt, share, self.density, AIR_VISCOSITY, 2.0**40 / g.dx**3,
              2.0**34 / (self.density * g.dx**3))
-        return p, s, (core.n, src.kind, b.n)
+        return p, s, (core.n, src.kind, b.n, src.place)
 
     def force(self, solver, pl, dt: float) -> None:
         """Drag between the air and loose material, and the sums ``walls`` reads. ``dt`` is how long the velocity
@@ -91,7 +96,8 @@ class Mixture:
             return
         self.density = air_density(solver.s.ambient)
         r.k.update(Kernels.get(r.rp, "gas_mix.slang", ENTRIES))
-        for s in srcs:
+        for k, s in enumerate(srcs):
+            s.place = k
             if s.buf is None:
                 s.buf = r.buffer(0, s.rec)
         marks = r.buffer(0, np.zeros(g.capacity, np.uint32))
@@ -113,7 +119,7 @@ class Mixture:
         st.bufs = SimpleNamespace(
             cap=cap, n=n, pmap=r.buffer(0, pmap), tiles=r.buffer(0, tiles),
             acc=r.buffer(8 * ACC * TILE_VOXELS * cap) if fresh else old.acc,
-            dv=r.buffer(12 * TILE_VOXELS * cap) if fresh else old.dv, stats=r.buffer(0, np.zeros(4, np.uint32)))
+            dv=r.buffer(12 * TILE_VOXELS * cap) if fresh else old.dv, stats=r.buffer(0, np.zeros(4 + 2 * len(srcs), np.uint32)))
         share = solver._fm_dt / dt if solver.flow_map else 1.0
         args = [(s, *self._args(solver, s, dt, share)) for s in srcs]
         _, p, sv, iv = args[0]
@@ -139,10 +145,12 @@ class Mixture:
 
         st = self._in
         if not st.live:
-            self.impulse, self.packed = 0.0, 0
+            self.impulse, self.packed, st.shares = 0.0, 0, {}
             return
         raw = st.bufs.stats.to_numpy()
         self.impulse = float(raw.view(np.int64)[0]) / IMPULSE_SCALE
+        st.shares = {n: float(raw.view(np.int64)[2 + s.place]) / IMPULSE_SCALE for n, s in st.sources.items()
+                       if s.solver.c.n}
         key, self.packed = int(raw.view(np.uint32)[2]), int(raw.view(np.uint32)[3])
         if key:
             speed = key_float(key)

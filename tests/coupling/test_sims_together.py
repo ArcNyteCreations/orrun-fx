@@ -59,11 +59,23 @@ def test_a_shot_from_before_keeps_its_solvers(vulkan):
     e.load_scene(str(SCENES / "format21-water-crate-air.orrun"))
     st, water = e.scene.settings, e.scene.liquid_bodies[0]
     assert (st.sims_together, st.rigid_engine) == (False, "newton")
+    assert st.hair_engine == "warp"
     assert (water.viscosity, water.tension, water.foam, water.ocean_wind) == (0, 0, 0, 0)
     e.step(2)
     assert type(e.sim.solvers["rigid"]).__name__ == "NewtonRigidSolver"
     assert e.sim.solvers["liquid"].foam is None and e.sim.solvers["liquid"].c.ocean is None
     assert not getattr(e.sim.solvers["gas"], "mixes", False)
+
+
+def test_sand_in_an_old_shot_lies_as_it_was_saved(vulkan):
+    """The tank's walls are sealed for the sand of new scenes only. The numbers are those of the version before format
+    22 (its positions after 12 frames were the same bit for bit when this was written)."""
+    e = load(False)
+    e.step(12)
+    x, w = (e.sim.solvers[k].c.read("x") for k in ("mpm", "liquid"))
+    assert np.allclose(x.mean(0), [0.30166, 0.18454, -0.00472], atol=1e-3)
+    assert np.allclose(x.std(0), [0.16438, 0.14911, 0.01294], atol=1e-3)
+    assert np.allclose(w.mean(0), [0.30131, 0.19975, 0.11842], atol=1e-3)
 
 
 def test_a_resumed_run_equals_a_straight_one(vulkan):
@@ -91,7 +103,8 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     e = Engine()
     e.set_tank([0, 0, 0], [0.8, 0.4, 0.8])
     e.create_object("liquid_body", "water", lo=[0, 0, 0], hi=[0.8, 0.4, 0.2], cell=0.05)
-    e.create_object("mpm_body", "sand", lo=[0.1, 0.1, 0.3], hi=[0.2, 0.3, 0.38])
+    e.create_object("mpm_body", "sand", lo=[0.2, 0.1, 0.34], hi=[0.4, 0.3, 0.42])  # half over the cloth, half past it
+    e.create_object("rigid_box", "brick", position=[0.26, 0.2, 0.48], half_extents=[0.04, 0.04, 0.04], density=1500.0)
     e.create_object("rigid_box", "crate", position=[0.6, 0.2, 0.3], half_extents=[0.05, 0.05, 0.05], density=500.0)
     e.create_object("gas_domain", "air", lo=[0, 0, 0], hi=[0.8, 0.4, 0.8], voxel_size=0.05)
     e.create_object("gas_source", "smoke", center=[0.4, 0.2, 0.35], size=[0.06, 0.06, 0.06], velocity=[0, 0, -1.0])
@@ -101,16 +114,15 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     for _ in range(12):
         e.step(4)
         for p in e.sim_report()["pairs"]:
-            size = sum(p["last"].values())
+            size = p["last"].get("force", 0.0) + p["last"].get("impulse", 0.0)
             seen[p["source"], p["target"]] = max(seen.get((p["source"], p["target"]), 0.0), size)
     assert not e.sim.unstable_solvers()
     want = {("mpm", "liquid"), ("mpm", "gas"), ("liquid", "gas"), ("rigid", "liquid"), ("rigid", "gas"),
             ("rigid", "mpm"), ("cloth", "liquid"), ("cloth", "mpm"), ("gas", "cloth")}
     assert want <= set(seen), want - set(seen)
-    met = {("mpm", "liquid"), ("mpm", "gas"), ("liquid", "gas"), ("rigid", "liquid"), ("rigid", "gas")}
-    assert all(seen[k] > 0 for k in met), seen
+    assert all(seen[k] > 0 for k in want), seen
     x = e.sim.solvers["cloth"].positions("sheet")
-    assert 0.1 < x[:, 2].mean() < 0.3  # on the water, not through it
+    assert 0.05 < x[:, 2].mean() < 0.3  # pressed under by the sand on it, but held off the floor
     z = e.sim.solvers["rigid"].body_transforms()[0][2]
     assert 0.12 < z < 0.28  # the crate floats
 
@@ -183,3 +195,52 @@ def test_a_water_may_be_called_a_sea():
 
     for name in ("North sea", "sea foam", "salt spray"):
         assert {body_of(name + s) for s in ("", SPRAY, FOAM, SEA)} == {name}
+
+
+def test_hair_meets_water_smoke_and_cloth_with_no_wiring():
+    from orrunfx.solvers.hair import default_rules
+
+    class Slang:
+        sim = None
+
+    class Hair:
+        together, solvers = True, {"mane": Slang()}  # noqa: RUF012
+
+    class Cloth:
+        surface = None
+
+    solvers = {"hair": Hair(), "gas": object(), "liquid": object(), "cloth": Cloth()}
+    assert {(r["source"], r["mode"]) for r in default_rules(solvers, [])} == {
+        ("gas", "field"), ("liquid", "field"), ("cloth", "lagged")}
+    Hair.together = False  # an older file
+    assert default_rules(solvers, []) == []
+
+
+def test_hair_gets_wet_in_the_simulated_water(vulkan):
+    """A tuft hanging into a pool: the ends under water soak it up and float, the roots above stay dry."""
+    from types import SimpleNamespace
+
+    from orrunfx.flip.core import FlipCore
+    from orrunfx.flip.gates import seed_box, tank_boxes
+    from orrunfx.hair.solver import FibreParams, FibreSolver
+    from orrunfx.hair.strands import Strands
+    from orrunfx.solvers.liquid import LiquidSolver
+
+    n, S, dx = 12, 9, 0.02
+    z = np.linspace(0.16, 0.04, n)
+    P = np.array([[[0.08 + 0.02 * (k % 3), 0.08 + 0.02 * (k // 3), h] for h in z] for k in range(S)], np.float32)
+    m = S * n
+    st = Strands(P.reshape(-1, 3), np.full(S, n, np.int32), np.full(m, 40e-6, np.float32),
+                 np.tile([1.0, 0.0, 0.0], (m, 1)).astype(np.float32), np.array(["hair"] * S, object),
+                 np.full((S, 3), -1, np.int64), np.zeros((S, 3), np.float32), np.arange(S))
+    x = seed_box((0, 0, 0), (0.2, 0.2, 0.1), dx / 2)
+    c = FlipCore(dx, x, np.zeros_like(x))
+    c.set_boxes(tank_boxes((0, 0, 0), (0.2, 0.2, 0.3)))
+    hair = FibreSolver(st, FibreParams(substeps=8, hold=0.2), device="cpu", engine="slang")
+    for _ in range(4):
+        c.run(1 / 48)
+        hair.set_liquid_field(LiquidSolver.liquid_field(SimpleNamespace(c=c)))
+        hair.step(1 / 48)
+    wet = hair.wet.wet.numpy().reshape(S, n)
+    assert (wet[:, z < 0.07] > 0.1).all() and (wet[:, z > 0.13] == 0).all()
+    assert np.isfinite(hair.points()).all()

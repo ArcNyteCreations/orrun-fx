@@ -19,6 +19,9 @@ PAIRS = {
     "cloth_water": (("cloth",), WATER),
     "cloth_sand": (("cloth",), ("mpm",)),
     "cloth_air": (("cloth",), ("gas",)),
+    "hair_water": (("hair",), WATER),
+    "hair_air": (("hair",), ("gas",)),
+    "hair_cloth": (("hair",), ("cloth",)),
 }
 MAX_HANDOVERS = 240
 
@@ -38,7 +41,7 @@ def present(scene) -> set[str]:
     """The solvers a scene's objects need."""
     has = {"mpm": scene.mpm_bodies, "liquid": scene.liquid_bodies, "fluid": scene.fluids, "gas": scene.gas_domains,
            "rigid": scene.rigid_boxes or scene.breakables, "anim": scene.animated_boxes, "field": scene.field_colliders,
-           "character": scene.characters, "cloth": scene.garments or scene.straps or scene.hardware}
+           "character": scene.characters, "cloth": scene.garments or scene.straps or scene.hardware, "hair": scene.hair}
     return {k for k, v in has.items() if v}
 
 
@@ -48,7 +51,7 @@ def pairs_in(scene) -> dict[str, bool]:
     here = present(scene)
     off = set((getattr(scene, "sim_scene", None) or {}).get("off", ()))
     if not getattr(scene.settings, "sims_together", False):  # an older file: what met only through these passed by
-        off |= {"sand_water", "sand_air", "water_air", "solids_air", "cloth_air"}
+        off |= {"sand_water", "sand_air", "water_air", "solids_air", "cloth_air", "hair_water", "hair_air", "hair_cloth"}
     return {k: k not in off for k, (a, b) in PAIRS.items() if here & set(a) and here & set(b)}
 
 
@@ -68,6 +71,8 @@ def exchange(coupler, rule) -> dict:
     src, dst = coupler.solvers[rule.source], coupler.solvers[rule.target]
     if rule.mode.value == "mixture":
         return dst.mixture_exchange(rule.source) if hasattr(dst, "mixture_exchange") else {}
+    if rule in coupler.last.given:
+        return dict(coupler.last.given[rule])
     if rule.mode.value == "lagged" and hasattr(dst, "reaction_forces") and hasattr(src, "apply_forces"):
         batch = dst.reaction_forces(rule.source)
         return {} if batch is None else {"force": _size(batch)}

@@ -242,14 +242,15 @@ def _character_channels(c: dict, fps: float) -> None:
 
 def _v21_to_v22(d: dict) -> dict:
     """Format 22: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
-    through each other; those keep doing so. Their rigid bodies stay on the solver the shot was made with
-    (``settings.rigid_engine``)."""
+    through each other; those keep doing so. Their rigid bodies and hair stay on the solvers the shot was made with
+    (``settings.rigid_engine``, ``settings.hair_engine``)."""
     st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
     if st is None:
         st = d["settings"] = {}
     if isinstance(st, dict):
         st.setdefault("sims_together", False)
         st.setdefault("rigid_engine", "newton")
+        st.setdefault("hair_engine", "warp")
     return d
 
 

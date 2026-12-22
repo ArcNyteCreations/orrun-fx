@@ -73,6 +73,31 @@ def test_drag_keeps_the_momentum_of_grains_and_air():
     assert s.c.read("v")[:, 0].max() < 5.0
 
 
+def test_drag_keeps_the_momentum_of_spray_and_air():
+    """A1 for water: its flying droplets feel the air and push it, its body does not."""
+    from orrunfx.flip.core import FlipCore
+
+    dx = 0.04
+    x = np.stack(np.meshgrid(*[np.arange(3) * 0.09 + 0.4] * 3, indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+    c = FlipCore(dx, x, np.tile(np.float32([6.0, 0, 0]), (len(x), 1)), gravity=(0, 0, 0))
+    c.bufs["flag"].copy_from_numpy(np.ones(len(x), np.uint32).view(np.uint8).copy())  # SPRAY
+    g, mix = air(0.04, 4)
+    mix.add_water("liquid", SimpleNamespace(c=c))
+
+    def momentum():
+        wind = np.array([g.grid.values(n).astype(np.float64).sum() for n in "uvw"]) * mix.density * g.grid.dx**3
+        return c.read("v").astype(np.float64).sum(0) * c.density * dx**3 / 8, wind
+
+    start = momentum()[0]
+    for _ in range(5):
+        exchange(g, mix, 1 / 48)
+    drops, wind = momentum()
+    given = np.linalg.norm(start - drops)
+    assert given > 0.005 * np.linalg.norm(start)
+    assert mix.shares()["liquid"] > 0
+    assert np.linalg.norm(drops + wind - start) < 1e-2 * given
+
+
 def test_a_grain_falls_at_its_terminal_speed():
     """Half-millimetre quartz falls through still air at about 4 m/s (a cloud thin enough not to pull the air along:
     here, where the gas is not simulated at all)."""

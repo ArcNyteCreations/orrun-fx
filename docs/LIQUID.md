@@ -48,7 +48,7 @@ bit and resumes from a checkpoint bit for bit.
 the air, foam at the surface (it rides the water and fades over **Foam lasts** seconds) or bubbles inside (they rise at
 0.25 m/s and do not fade until they reach the top), decided each step by the water round it. Slots are handed out by
 prefix sums, so it repeats bit for bit and resumes from a checkpoint. At most 200,000 at a time. It is drawn as white
-specks (`<name> foam`); hiding the water hides them.
+specks (`<name>::foam`); hiding the water hides them.
 
 ## Thick liquids and surface tension
 
@@ -90,8 +90,8 @@ specks (`<name> foam`); hiding the water hides them.
 The surface is Zhu and Bridson's particle surface built as bricks on the GPU (the MPM surface code), in two stores
 per water: the water itself from its water particles only, with a wide, well-smoothed kernel (4 spacings, Yu-Turk
 lambda 0.9, surface 1.2 spacings out so still water keeps its level within half a cell; MPM's 2 spacings left
-grain-sized lumps on moving water: FLIP's surface particles are noisier than a solid's), and the spray (`<name>
-spray`) as small droplets 0.2 cells across, so a splash reads as mist, not marbles. Hiding a water hides its spray.
+grain-sized lumps on moving water: FLIP's surface particles are noisier than a solid's), and the spray (`<name>::spray`)
+as small droplets 0.2 cells across, so a splash reads as mist, not marbles. Hiding a water hides its spray.
 Lit shows it glossy blue-green; film renders (F12) trace it as water (IOR 1.333) with Beer-Lambert absorption at
 pure water's measured coefficients (Pope and Fry 1997: 0.26, 0.057, 0.009 per metre at 610, 550, 450 nm): clear in a
 glass, blue-green when deep. (The live Rendered view shows it opaque until its film preview takes over.)
@@ -120,5 +120,5 @@ The maximum particle speed never reaches 1 % of sqrt(g h) at rest: FLIP keeps a 
 layer, so the still-water gate is on the RMS speed.
 
 4090 (`src/orrunfx/flip/gate_gpu.py`, slang-render target=obelisk gpu=4090): Lobovsky et al. 2014 wall pressures
-(sensor 1 within 20 %), 1 M particles under 40 ms a substep, and the look shots. Not met yet: the Kleefsman 2005
-obstacle case (its gauge data is not in the repo; it moves to L4 with ST-FLIP).
+(sensor 1 within 20 %), 1 M particles under 40 ms a substep, and the look shots. The Kleefsman 2005 obstacle case
+runs from `src/orrunfx/coupling/together_gate_gpu.py` (below).

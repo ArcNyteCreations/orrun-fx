@@ -293,6 +293,7 @@ class SlangRigidSolver:
             self.sleep.frames_asleep += self.core.nb
             return
         self.core.grow()
+        self.core.fit_colours()
         if self.sleep is not None:
             if self.sleep.end_frame(frame_dt) and self.debris is None and not self._frozen.any():
                 self._idle = self.core.read("force")[: 6 * self.core.nb].reshape(-1, 6)
@@ -300,9 +301,14 @@ class SlangRigidSolver:
             self.frozen_frames += int(self._frozen.sum())
 
     def step(self, dt: float) -> None:
+        self.step_many(dt, 1)
+
+    joins_syncs = True  # a frame's sync steps may come in one step_many when no other solver is there
+
+    def step_many(self, dt: float, n: int) -> None:
         self._mirrored = False
         if self._idle is None:  # with every body asleep and nothing new pushing, a step would change nothing
-            self.core.step(dt)
+            self.core.step(dt, n)
 
     def after_steps(self) -> None:
         """The boxes handed out follow the bodies to where the steps left them: whoever pushes back at the end of this

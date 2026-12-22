@@ -8,6 +8,7 @@ in any order are sorted before use, and bodies that touch are never solved at th
 
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,10 +22,11 @@ from .hull import Hull
 PAIR = 80  # floats per pair (rigid.slang)
 LATE = 24  # colours solved in turn
 COLOUR_ROUNDS = 10
+BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
             "broken broke_step load bforce peak events counters").split()  # fmt: skip
-INFO = struct.Struct(f"<{len(POINTERS) + 1}Q4i4f4f4f2i2f")
+INFO = struct.Struct(f"<{len(POINTERS) + 1}Q4i4f4f4f2i2f2i")
 PUSH = struct.Struct("<Qf3i")
 ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_count", "rb_pair_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
            "rb_adj_clear", "rb_adj_count", "rb_adj_fill", "rb_adj_sort", "rb_colour", "rb_order_clear", "rb_order_count",
@@ -89,6 +91,7 @@ class RigidCore:
         self.ckpt, self.ckpt_sizes = np.zeros(0, np.uint8), []
         self.debris = None  # rigid.debris.RigidDebris
         self.parity = 0
+        self.colours = LATE  # solved in turn, see fit_colours
         self._recs: dict = {}
         self.b: dict = {}
         self._upload(skip)
@@ -196,7 +199,7 @@ class RigidCore:
         g = self.gravity
         raw = INFO.pack(*[self.b[n].device_address for n in POINTERS], self.debris.info.device_address if self.debris is not None else 0, self.nb, self.ng, self.nbond, self.cap, *g, self.margin,
                         self.alpha, self.gamma, self.rho0, self.ramp, self.rho_max, self.max_spin, self.force_share,
-                        float(np.linalg.norm(g)) or 9.81, MAX_EVENTS if self.nbond else 0, self.n_loop, self.slip_rho, self.near)  # fmt: skip
+                        float(np.linalg.norm(g)) or 9.81, MAX_EVENTS if self.nbond else 0, self.n_loop, self.slip_rho, self.near, self.colours, 0)  # fmt: skip
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def touch(self) -> None:
@@ -207,14 +210,21 @@ class RigidCore:
         self._write_info()
 
     # -- stepping ---------------------------------------------------------------------------------------------------
-    def _recording(self, h: float):
-        key = (h, self.parity, self.iterations, self.break_rounds)
+    def _recording(self, h: float, steps: int = 1):
+        key = (h, self.parity, self.iterations, self.break_rounds, steps)
         rec = self._recs.get(key)
         if rec is not None:
             return rec
-        k, nb, ng, m, cap, par = self.k, self.nb, self.ng, self.nbond, self.cap, self.parity
-        address = self.info.device_address
         rec = self.rp.record()
+        for i in range(steps):
+            self._record_step(rec, h, self.parity ^ (i & 1))
+        rec.end()
+        self._recs[key] = rec
+        return rec
+
+    def _record_step(self, rec, h: float, par: int) -> None:
+        k, nb, ng, m, cap = self.k, self.nb, self.ng, self.nbond, self.cap
+        address = self.info.device_address
 
         def go(name: str, n: int, a: int = 0, b: int = 0, barrier: bool = True) -> None:
             rec.dispatch(k[name], n, PUSH.pack(address, h, par, a, b), barrier=barrier)
@@ -246,7 +256,7 @@ class RigidCore:
         # momentum than it can)
         for _ in range(self.break_rounds if m else 1):
             for _ in range(self.iterations):
-                for c in range(LATE + 1):
+                for c in (*range(self.colours), LATE):
                     rec.dispatch_indirect(k["rb_solve"], self.b["args"], 16 * c, PUSH.pack(address, h, par, c, 0))
                 rec.dispatch_indirect(k["rb_late"], self.b["args"], 16 * LATE, PUSH.pack(address, h, par, LATE, 0))
                 go("rb_dual_pair", cap, barrier=not m)
@@ -259,15 +269,23 @@ class RigidCore:
             go("rb_debris_place", 1)
             go("rb_debris_emit", m)
             go("rb_debris_move", max(self.debris.chunk_capacity, self.debris.dust_capacity))
-        rec.end()
-        self._recs[key] = rec
-        return rec
 
-    def step(self, dt: float) -> None:
-        if not self.nb:
-            return
-        self._recording(float(dt)).submit()
-        self.parity ^= 1
+    def step(self, dt: float, steps: int = 1) -> None:
+        """Advance ``steps`` substeps of ``dt``, several to a submit: many short ones leave the GPU's clock low."""
+        while self.nb and steps > 0:
+            n = min(steps, BATCH)
+            self._recording(float(dt), n).submit()
+            self.parity ^= n & 1
+            steps -= n
+
+    def fit_colours(self) -> None:
+        """Record only as many colours as the bodies used lately, with some to spare (once a frame): on a GPU an empty
+        dispatch costs as much as a small one. Bodies that need a later colour before the next frame are solved together."""
+        c = self.read("counters", np.int32)
+        want = min(LATE, 4 * math.ceil((max(int(c[5]), 0) + 2) / 4)) if c[1] else LATE
+        if want != self.colours:
+            self.colours = want
+            self.touch()
 
     def grow(self) -> bool:
         """More room for pairs when the last steps came close to filling it (once a frame). True if it grew."""
@@ -311,6 +329,7 @@ class RigidCore:
         if self.nbond:
             self.write("events", parts[-1], np.uint8)
         self.touch()
+        self.fit_colours()
 
     # -- state ------------------------------------------------------------------------------------------------------
     def read(self, name: str, dtype=np.float32) -> np.ndarray:
@@ -332,6 +351,7 @@ class RigidCore:
         for name in ("lo", "force", "vprev", "slept", "quiet", "held", "wake", "pair_at", "broken", "load", "bforce", "peak", "events", "counters"):
             self.write(name, np.zeros(0))
         self.parity = 0
+        self.fit_colours()
 
     def contacts(self) -> dict:
         """The last step's contact points: bodies ``a`` and ``b`` (-1: a fixed shape), the point in each one's own frame

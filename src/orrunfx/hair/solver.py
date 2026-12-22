@@ -138,6 +138,8 @@ class FibreSolver:
     the body follows ``set_body``. This class holds what every engine shares; making one gives the solver of the
     engine asked for (``engine_class``)."""
 
+    ckpt_borrowed = ("air_field", "liquid")  # the gas and the water of other solvers (core/checkpoint.py)
+
     def __new__(cls, *args, engine: str | None = None, **kw):
         return super().__new__(engine_class(engine) if cls is FibreSolver else cls)
 

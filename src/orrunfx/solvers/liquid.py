@@ -431,6 +431,13 @@ class LiquidSolver:
         j = getattr(t, "sheet_j", None)
         t.sheet_j = imp.copy() if j is None or j.shape != imp.shape else j + imp
 
+    def liquid_field(self):
+        """The water for hair to get wet in (rule liquid -> hair, mode "field")."""
+        from ..coupling.liquid import CoreLiquid
+
+        c = self.c
+        return CoreLiquid(c, float(c.dx), float(c.density * c.dx**3 / 8), float(c.density)) if c.n else None
+
     def surface_flow(self, source: str):
         """Two way with cloth: (water density, cell, share of the last step each cloth point sat in water, the
         water's velocity there); held between the water's steps. None: not this source, or not stepped yet."""

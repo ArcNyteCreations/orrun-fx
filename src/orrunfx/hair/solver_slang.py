@@ -46,7 +46,7 @@ class SimArray:
         self.shape = (a.size // self.width,)
         self.buf = SimpleNamespace(b=buffer(dev, a.nbytes, a if a.size else None))  # a type checkpoints do not walk
         self.dims: tuple = ()  # a grid's shape
-        self.keep, self.saved = keep, None
+        self.keep, self.saved = keep, np.zeros(0, self.dtype)  # (an array from the start: a restore fills arrays only)
 
     @property
     def address(self) -> int:
@@ -68,10 +68,10 @@ class SimArray:
         self.assign(np.zeros(self.shape[0] * self.width, self.dtype))
 
     def before_checkpoint(self) -> None:
-        self.saved = self.numpy() if self.keep else None
+        self.saved = self.numpy() if self.keep else self.saved
 
     def after_restore(self) -> None:
-        if self.saved is not None:
+        if self.saved.size:
             self.assign(self.saved)
 
 
@@ -263,13 +263,13 @@ class SlangFibreSolver(FibreSolver):
         self.sim.info.copy_from_numpy(np.frombuffer(INFO.pack(*ptr, *i, *(float(q) for q in f)), np.uint8).copy())
 
     # -- recordings -------------------------------------------------------------------------------------------------
-    def _recording(self, what: str, first: bool, sleep_on: bool):
+    def _recording(self, what: str, first: bool, sleep_on: bool, times: int = 1):
         c, w = self.cloth, self.wet
         g: Any = self.grid
         water: Any = self.liquid
         on = c is not None and c.mesh is not None
         lq: Any = self.sim.liquid if w is not None and self.liquid is not None else None
-        key = (what, first, sleep_on, id(c.mesh.bvh) if on else 0, w is not None, id(lq.grid) if lq is not None else 0,
+        key = (what, (first, times), sleep_on, id(c.mesh.bvh) if on else 0, w is not None, id(lq.grid) if lq is not None else 0,
                g is not None and g.p.volume > 0.0)
         rec = self.sim.recs.get(key)
         if rec is not None:
@@ -288,27 +288,28 @@ class SlangFibreSolver(FibreSolver):
             rec.end()
             self.sim.recs[key] = rec
             return rec
-        if w is not None:
-            if lq is not None and first:  # the water stands still between two of its own steps
-                lq.grid.record_build(rec, lq.x, lq.n, water.h)
-            go("hr_soak", n)
-        go("hr_fibre", self.S)
-        if g is not None:
-            g.record(go, rec)
-            if g.p.volume > 0.0:
-                go("hr_excess", n)
-            go("hr_gather", n)
-        if on:
-            go("hr_cloth_time", 1)
-            go("hr_cloth_move", c.nc)
-            c.mesh.bvh.record_refit(rec)
-            go("hr_cloth_push", n)
-        if w is not None:
-            w.near.grid.record_build(rec, self.x.buf.b, n, w.reach)
-            go("hr_clump", n)
-            go("hr_clump_add", n)
-        if sleep_on and (g is not None or on):
-            go("hr_wake", self.S)
+        for _ in range(times):
+            if w is not None:
+                if lq is not None and first:  # the water stands still between two of its own steps
+                    lq.grid.record_build(rec, lq.x, lq.n, water.h)
+                go("hr_soak", n)
+            go("hr_fibre", self.S)
+            if g is not None:
+                g.record(go, rec)
+                if g.p.volume > 0.0:
+                    go("hr_excess", n)
+                go("hr_gather", n)
+            if on:
+                go("hr_cloth_time", 1)
+                go("hr_cloth_move", c.nc)
+                c.mesh.bvh.record_refit(rec)
+                go("hr_cloth_push", n)
+            if w is not None:
+                w.near.grid.record_build(rec, self.x.buf.b, n, w.reach)
+                go("hr_clump", n)
+                go("hr_clump_add", n)
+            if sleep_on and (g is not None or on):
+                go("hr_wake", self.S)
         rec.end()
         self.sim.recs[key] = rec
         return rec
@@ -359,9 +360,15 @@ class SlangFibreSolver(FibreSolver):
         self.heat.char.assign(char.numpy())
 
     def _take_liquid(self) -> None:
-        """The liquid's particles now, on this device (the particle solver is on Warp)."""
+        """The liquid's particles now, on this device (the SPH solver is on Warp; the FLIP water is here already)."""
         liq: Any = self.liquid
         lq: Any = self.sim.liquid
+        core = getattr(liq, "core", None)
+        if core is not None:
+            x, v = core.bufs["x"], core.bufs["v"]
+            if lq is None or lq.n != core.n or lq.x is not x or lq.v is not v:
+                self.sim.liquid = SimpleNamespace(n=core.n, x=x, v=v, grid=HashGrid(self.sim.rp, 64, 64, 64, core.n))
+            return
         x, v = liq.x.numpy().astype(np.float32), liq.v.numpy().astype(np.float32)
         if lq is None or lq.n != len(x):
             dev = self.sim.dev
@@ -390,9 +397,12 @@ class SlangFibreSolver(FibreSolver):
                 self._sample_air(field, h)
             if k < 2 or field is not None:  # from the third substep on, nothing in it changes
                 self._write_info(h, wake or moved, sleep_on, field is not None)
-            self._recording("step", k == 0, sleep_on).submit()
+            rest = p.substeps - k if k >= 2 and field is None else 1  # the ones left are all alike: one submit
+            self._recording("step", k == 0, sleep_on, rest).submit()
             wake = False
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())
+            if rest > 1:
+                break
         if self.heat is not None:
             self.heat.shrivel(self)
         if self.wet is not None:

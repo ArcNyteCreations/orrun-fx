@@ -135,3 +135,30 @@ def test_a_rewound_hood_over_hair_runs_again_like_the_first_time():
         assert s.solvers["mane"].cloth.hits > 0
         runs.append(s.solvers["mane"].points().copy())
     assert np.array_equal(*runs)
+
+
+def test_hair_in_water_smoke_and_cloth_resumes_bit_for_bit():
+    """A resumed shot goes on as a straight one, the fibres and what they borrow from (the water, the smoke) alike."""
+    from test_hair_cloth import _hood
+
+    from orrunfx.core import checkpoint
+
+    def shot():
+        e = _hood(False)  # hair under a hood, nothing wired
+        e.scene.settings.cloth_backend = "auto"
+        e.create_object("liquid_body", "water", lo=[-0.15, -0.15, 0.85], hi=[0.15, 0.15, 0.95], cell=0.05)
+        e.create_object("gas_domain", "air", lo=[-0.4, -0.4, 0.6], hi=[0.4, 0.4, 1.4], voxel_size=0.1)
+        e.create_object("gas_source", "smoke", center=[0, 0, 0.8], size=[0.1, 0.1, 0.1])
+        e.build()
+        return e
+
+    a, b = shot(), shot()
+    a.step(3)
+    assert {r.source for r in a.sim.coupler.rules if r.target == "hair"} == {"gas", "liquid", "cloth"}
+    saved = checkpoint.snapshot(a.sim)
+    a.step(2)
+    checkpoint.resume(b.sim, *saved)
+    b.step(2)
+    for read in (lambda s: s["hair"].solvers["mane"].points(), lambda s: s["liquid"].c.read("x"),
+                 lambda s: s["cloth"].positions("hood")):
+        assert np.array_equal(read(a.sim.solvers), read(b.sim.solvers))

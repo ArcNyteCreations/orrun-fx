@@ -110,6 +110,11 @@ def test_glue_carries_the_weight_under_it():
     assert np.allclose(np.abs(f), [16 * G, 8 * G], rtol=0.02)
 
 
+def test_glue_off_centre_carries_the_lever_arms_torque():
+    f = run(hung(offset=0.03), 1.0).read("bforce")[:3]  # tension, shear, torque
+    assert np.allclose([f[0], f[2]], [16 * G, 16 * G * 0.03], rtol=0.02)
+
+
 def test_glue_too_weak_lets_go_and_the_pieces_fall_free():
     c = run(hung(strength=12 * G), 0.5)
     assert list(c.read("broken", np.int32)[:2]) == [1, 0]  # the upper one holds two cubes, the lower one

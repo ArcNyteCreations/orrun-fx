@@ -161,9 +161,9 @@ class GasDomainSolver:
         add(source, src)
 
     def mixture_exchange(self, source: str) -> dict:
-        """The last step's exchange with water and material (all of it: they share one pass)."""
+        """The last step's exchange with the source's loose material [N s], and the gas voxels all of them fill."""
         m = self.mixture
-        return {} if m is None else {"impulse": m.impulse, "walls": m.packed}
+        return {} if m is None else {"impulse": m.shares().get(source, 0.0), "walls": m.packed}
 
     def set_air_impulses(self, source: str, points, impulses) -> None:
         """Cloth ``source`` pushed the air: impulses [N s] at points, put in at the next gas step (lagged)."""
