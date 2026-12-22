@@ -729,16 +729,23 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self.sim.scene = scene
         return result
 
+    @staticmethod
+    def _solver_ends(g: G.Graph) -> list[str]:
+        """Where a solver's state goes: the Sim Scene node when it reaches the Output, else the Output."""
+        ends = g.of_type("output")
+        return [n for n in g.of_type("sim_scene")
+                if any(e["from"] == n and e["to"] in ends for e in g.links)] or ends
+
     def _ensure_solver(self, g: G.Graph, kind: str) -> str:
         """The solver node of a kind, created and wired to the Output (and the tanks) when missing."""
         found = g.solver_node(kind)
         if found:
-            outs = g.of_type("sim_scene") or g.of_type("output")
+            outs = self._solver_ends(g)
             if not any(e["from"] == found and e["out"] == "state" for e in g.links):
                 g.connect(found, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
             return found
         solver = g.add_node(f"{kind}_solver", g.unique_id(f"{kind}_solver"))
-        outs = g.of_type("sim_scene") or g.of_type("output")
+        outs = self._solver_ends(g)
         g.connect(solver, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
         if kind in TANK_SOLVERS:
             for tank in g.of_type("tank"):

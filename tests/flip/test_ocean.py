@@ -116,7 +116,7 @@ def test_an_ocean_in_a_scene(vulkan):
     e.create_object("rigid_box", "crate", position=[0, 0, 0.6], half_extents=[0.4, 0.4, 0.4], density=400.0)
     e.step(8)
     s = snapshot(e)
-    pts, tris = s.seas["bay sea"]
+    pts, tris = s.seas["bay::sea"]
     assert pts[:, 0].min() == pytest.approx(-7) and pts[:, 1].max() == pytest.approx(7)
     mid = pts[tris].mean(1)
     assert not ((np.abs(mid[:, 0]) < 1.7) & (np.abs(mid[:, 1]) < 1.7)).any()  # the simulated piece is left out

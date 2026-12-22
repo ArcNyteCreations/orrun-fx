@@ -52,10 +52,16 @@ class Mixture:
         c = solver.c
         side = 0.5 * c.dx
         rec = np.array([(c.density, 1.0 / (0.5 * c.dx), c.density * side**3, 0.0)], np.float32)
-        c.drag = 0.0
         self._in.sources[name] = SimpleNamespace(solver=solver, kind=1, tag="flag", side=side, rec=rec, buf=None)
 
+    def _still_air(self, on: bool) -> None:
+        """Water's own drag on its spray: only in steps where the air's (below) does not run."""
+        for s in self._in.sources.values():
+            if s.kind == 1:
+                s.solver.c.set_still_air(on)
+
     def reset(self) -> None:
+        self._still_air(True)
         self.impulse, self.packed = 0.0, 0
         self._in.live = False
 
@@ -80,6 +86,7 @@ class Mixture:
         st, g, r = self._in, solver.grid, solver.r
         st.live = False
         srcs = [s for s in st.sources.values() if s.solver.c.n]
+        self._still_air(True)
         if not srcs or not g.n_active:
             return
         self.density = air_density(solver.s.ambient)
@@ -118,6 +125,7 @@ class Mixture:
         for _, q, sq, iq in args:
             pl.add("gas_mix_g2p", iq[0], g.addr, p=q, s=sq, i=iq)
         st.live, st.wall = True, (p, sv, iv)
+        self._still_air(False)
 
     def walls(self, solver, pl) -> None:
         st = self._in

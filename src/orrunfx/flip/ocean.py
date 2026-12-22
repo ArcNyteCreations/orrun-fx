@@ -81,6 +81,9 @@ def group_speed(k, depth: float = 0.0):
     return 0.5 * w / k * (1.0 + 2.0 * kh / np.sinh(2.0 * kh))
 
 
+RIM = 3.0  # cells: how far the drawn sea's inner rim hangs down
+
+
 class _Patch:
     """The waves with wavenumbers in [k0, k1) on an ``n`` x ``n`` grid over ``size`` metres."""
 
@@ -420,7 +423,17 @@ class OceanTank:
         a = (i * len(gy) + j)[out]
         b, c, d = a + len(gy), a + len(gy) + 1, a + 1
         tris = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]).astype(np.int32)
-        return np.column_stack([xy, self.hi[2] + z]).astype(np.float32), tris
+        pts = np.column_stack([xy, self.hi[2] + z])
+        # the hole's rim hangs down: the simulated surface never meets the sheet to the millimetre, and the slit would
+        # show the sky under the sea
+        rim = np.concatenate([np.arange(nx, nx + mx) * len(gy) + ny, (nx + mx) * len(gy) + np.arange(ny, ny + my),
+                              np.arange(nx + mx, nx, -1) * len(gy) + ny + my, nx * len(gy) + np.arange(ny + my, ny, -1)])
+        m = len(rim)  # (points of its own, so the sea's shading does not bend towards it)
+        top, low = np.arange(m) + len(pts), np.arange(m) + len(pts) + m
+        pts = np.concatenate([pts, pts[rim], pts[rim] - (0.0, 0.0, RIM * dx)])
+        nxt, low_nxt = np.roll(top, -1), np.roll(low, -1)
+        tris = np.concatenate([tris, np.stack([top, nxt, low_nxt], 1), np.stack([top, low_nxt, low], 1)])
+        return pts.astype(np.float32), tris.astype(np.int32)
 
     @staticmethod
     def sampler(ocean: Ocean, t: float, deep: float, tables=None):

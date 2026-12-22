@@ -216,8 +216,10 @@ class SlangRigidSolver:
     def reset(self) -> None:
         self._mirrored = False
         self._idle = None  # the forces every body sleeps under, once all of them do (step has nothing to do then)
-        self._frozen = None
-        self._frozen_qd = None
+        n = self.core.nb  # (arrays from the start: a checkpoint of a frozen body thaws after a resume)
+        self._frozen = np.zeros(n, bool)
+        self._frozen_qd = np.zeros((n, 6), np.float32)
+        self._region_of = np.full(n, -1, np.int64)
         self.frozen_frames = 0
         self.core.reset()
         if self.debris is not None:
@@ -227,8 +229,7 @@ class SlangRigidSolver:
 
     # -- activity regions (core/activity.py) ------------------------------------------------------------
     def frozen_mask(self) -> np.ndarray:
-        f = getattr(self, "_frozen", None)
-        return f if f is not None else np.zeros(self.core.nb, bool)
+        return self._frozen
 
     def regions(self):
         """Busy islands (bodies moving together), for relevance. Sleeping bodies are not busy."""
@@ -276,8 +277,6 @@ class SlangRigidSolver:
             return
         v = self.core.read("v")[: 6 * n].reshape(n, 6)
         held = self.core.read("held", np.int32)[:n]
-        if self._frozen_qd is None:
-            self._frozen_qd = np.zeros_like(v)
         freeze, thaw = want & ~frozen, frozen & ~want
         self._frozen_qd[freeze] = v[freeze]
         v[freeze] = 0.0
@@ -295,9 +294,9 @@ class SlangRigidSolver:
             return
         self.core.grow()
         if self.sleep is not None:
-            if self.sleep.end_frame(frame_dt) and self.debris is None and self._frozen is None:
+            if self.sleep.end_frame(frame_dt) and self.debris is None and not self._frozen.any():
                 self._idle = self.core.read("force")[: 6 * self.core.nb].reshape(-1, 6)
-        if self._frozen is not None:
+        if self._frozen.any():
             self.frozen_frames += int(self._frozen.sum())
 
     def step(self, dt: float) -> None:
@@ -333,7 +332,7 @@ class SlangRigidSolver:
             out["debris"] = self.debris.counts()
         if self.sleep is not None:
             out["sleep"] = self.sleep.stats()
-        if self._frozen is not None:
+        if self._frozen.any() or self.frozen_frames:
             out["frozen"] = {"bodies": int(self._frozen.sum()), "body_frames": int(self.frozen_frames)}
         if self.joints:
             out["joints"] = {k: {"bonds": len(r), "broken": int(broken[r.start:r.stop].sum())} for k, r in self.joints.items()}

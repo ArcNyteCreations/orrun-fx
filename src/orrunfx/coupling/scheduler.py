@@ -59,6 +59,10 @@ class Scheduler:
                 raise ValueError(
                     f"solver {s.name!r}: substeps ({s.substeps}) must be a multiple of sync_steps ({self.sync_steps})"
                 )
+        for s in solvers.values():
+            tell = getattr(s, "set_splits", None)
+            if tell is not None:
+                tell(self.frame_splits())
         self.frame = 0
         self.time = 0.0
         self.graphs = bool(graphs) and self.can_graph()

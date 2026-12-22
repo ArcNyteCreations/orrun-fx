@@ -113,3 +113,73 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     assert 0.1 < x[:, 2].mean() < 0.3  # on the water, not through it
     z = e.sim.solvers["rigid"].body_transforms()[0][2]
     assert 0.12 < z < 0.28  # the crate floats
+
+
+def smoky(**source):
+    """A crate, a field part and foaming water in smoke, nothing wired."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("gas_domain", "air", lo=[-0.5, -0.5, 0], hi=[0.5, 0.5, 0.8], voxel_size=0.1)
+    e.create_object("gas_source", "smoke", center=[0, 0, 0.3], size=[0.1, 0.1, 0.1], **source)
+    return e
+
+
+def test_a_field_part_does_not_keep_the_crate_out_of_the_smoke():
+    from orrunfx.solvers.gas import default_rules
+
+    class Together:
+        together = True
+
+    class Rule:
+        source, target = "field", "gas"
+
+    solvers = {"gas": Together(), "rigid": object(), "field": object()}
+    assert [r["source"] for r in default_rules(solvers, [Rule()])] == ["rigid"]
+    assert default_rules(solvers, [Rule()], named=True) == []  # the scene says what goes into its gas
+
+
+def test_more_handovers_leave_the_gas_on_the_shots_clock(vulkan):
+    e = smoky(start=2)
+    e.create_object("rigid_box", "crate", position=[0.3, 0, 0.5], half_extents=[0.05, 0.05, 0.05])
+    e.scene.sim_scene = {"handovers": 60}
+    e.build()
+    e.step(4)
+    assert e.sim.scheduler.frame_splits() > 1
+    assert e.sim.solvers["gas"].frame == e.sim.scheduler.frame == 4
+
+
+def test_spray_falls_through_still_air_until_there_is_a_gas(vulkan):
+    e = smoky(start=3)
+    e.create_object("liquid_body", "water", lo=[-0.2, -0.2, 0], hi=[0.2, 0.2, 0.2], cell=0.05, foam=1.0)
+    e.step(1)
+    c = e.sim.solvers["liquid"].c
+    assert c.drag == c.still_drag > 0  # nothing simulates its air yet
+    e.step(5)
+    assert e.sim.solvers["gas"].gas.grid.n_active and c.drag == 0 < c.still_drag  # (fine foam spray keeps the latter)
+
+
+def test_water_frozen_off_screen_lets_go_of_the_sand(vulkan):
+    e = load(True)
+    e.step(8)
+    mpm, water = e.sim.solvers["mpm"].c, e.sim.solvers["liquid"]
+    assert mpm.pushed
+    water.frozen = True
+    water.step(1 / 24)
+    assert not mpm.pushed and not water.mixture[0].active
+
+
+def test_a_loose_sim_scene_node_swallows_no_solver():
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("sim_scene", "scene", {})
+    e.create_object("liquid_body", "water", lo=[0, 0, 0], hi=[0.2, 0.2, 0.2], cell=0.05)
+    assert [b.name for b in e.scene.liquid_bodies] == ["water"]
+
+
+def test_a_water_may_be_called_a_sea():
+    from orrunfx.solvers.liquid import FOAM, SEA, SPRAY, body_of
+
+    for name in ("North sea", "sea foam", "salt spray"):
+        assert {body_of(name + s) for s in ("", SPRAY, FOAM, SEA)} == {name}

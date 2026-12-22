@@ -46,6 +46,7 @@ class GasDomainSolver:
     def __init__(self, name: str = "gas"):
         self.name = name
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
+        self.splits = 1  # times the scheduler repeats them in a frame, when it says so (set_splits)
         self.max_dt = None
         self.gas: Any = None  # GasSolver (Warp) or vk.VkGasSolver (simkit): the same API
         self._colliders: dict[str, BoxColliders] = {}
@@ -213,7 +214,14 @@ class GasDomainSolver:
     def calls_per_frame(self) -> int:
         """How often the scheduler calls ``step`` in a frame when ``max_dt`` is not set."""
         frame_dt = 1.0 / self.fps
-        return self.substeps * max(1, math.ceil(frame_dt * MIN_SYNC_FPS - 1e-9))
+        return self.substeps * max(1, math.ceil(frame_dt * MIN_SYNC_FPS - 1e-9), self.splits)
+
+    def set_splits(self, n: int) -> None:
+        """How often the scheduler repeats a frame's handovers (a Sim Scene node can ask for more of them)."""
+        if n != self.splits:
+            self.splits = int(n)
+            if self.gas is not None and self._calls == 0:
+                self._plan_frame()
 
     def _plan_frame(self) -> None:
         """Steps for the coming frame from the fastest gas now (CFL). Planned at the end of the previous
@@ -554,14 +562,15 @@ class GasDomainSolver:
         return write_vdb(path, grids)
 
 
-def default_rules(solvers: dict, rules: list) -> list[dict]:
+def default_rules(solvers: dict, rules: list, named: bool = False) -> list[dict]:
     """Coupling the scene gets for its gas unless it names its own (files of format 22 and newer): bodies stir the
-    smoke and feel it, cloth blows in it and pushes it."""
+    smoke and feel it, cloth blows in it and pushes it. ``rules``: those there already, ``named``: the scene itself
+    says what goes into its gas."""
     if not getattr(solvers.get("gas"), "together", False):
         return []
     have = {(r.source, r.target) for r in rules}
     out = []
-    if not any(r.target == "gas" and r.mode.value != "mixture" for r in rules):
+    if not named:
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way")):
             if src in solvers and (src, "gas") not in have:
                 out.append({"source": src, "target": "gas", "mode": mode})

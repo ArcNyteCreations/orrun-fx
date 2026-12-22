@@ -2612,7 +2612,11 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, foam=1.0)
+        from ..solvers.liquid import ONE_WATER
+
+        # it joins the first water's solver, so it is the same water
+        same = {k: getattr(sc.liquid_bodies[0], k) for k in ONE_WATER} if n else {"foam": 1.0}
+        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, **same)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
         self._select_after = name

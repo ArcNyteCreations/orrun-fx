@@ -44,7 +44,7 @@ MAX_RECORDINGS = 4
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26fQ2i"
+INFO_FMT = "<36Q10iQ26fQif"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -105,7 +105,8 @@ class FlipCore:
         pmass = self.rho_dx3 / 8.0
         self.mscale = float(2.0 ** 30 / pmass)
         self.iscale = float(2.0 ** 28 / pmass)
-        self.drag = 3.0 / 8.0 * CD_DROP * RHO_AIR / self.density / (0.25 * self.dx)
+        self.still_drag = 3.0 / 8.0 * CD_DROP * RHO_AIR / self.density / (0.25 * self.dx)  # 1/m, a droplet in still air
+        self.drag = self.still_drag  # 0 while a gas solver gives the spray its drag (gas/mixture.py)
         self._x0 = (x.copy(), np.ascontiguousarray(v, np.float32).reshape(-1, 3).copy())
         n = max(self.n, 1)
         self.bufs = {name: buffer(self.dev, 4 * n * w) for name, w in (("x", 3), ("v", 3), ("C", 9), ("flag", 1),
@@ -204,7 +205,7 @@ class FlipCore:
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
                           self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
                           math.cos(wall), math.sin(wall),
-                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, 0)
+                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -340,6 +341,13 @@ class FlipCore:
     def sediment_dv(self) -> np.ndarray:
         """(n, 3) velocity the water gave each MPM particle in the last call, ``dv0`` included."""
         return self.bufs["sed_dv"].to_numpy().view(np.float32)[: 3 * self.n_sed].reshape(-1, 3).copy()
+
+    def set_still_air(self, on: bool) -> None:
+        """Whether spray feels still air here (off while a gas solver does its air). Fine foam spray always does."""
+        drag = self.still_drag if on else 0.0
+        if drag != self.drag:
+            self.drag = drag
+            self._write_info()
 
     def set_parts(self, bricks, parts: np.ndarray) -> None:
         parts = np.ascontiguousarray(parts, np.float32).reshape(-1, PART)

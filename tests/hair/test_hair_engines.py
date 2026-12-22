@@ -106,3 +106,32 @@ def test_the_same_in_water():
     a, b, diff = both(FibreParams(air=1.0), soak, frames=4)
     assert np.allclose(a.wet.wetness(a.S, a.n), b.wet.wetness(b.S, b.n), atol=1e-5) and a.wet.wetness(a.S, a.n).max() > 0.9
     assert diff < 1e-5  # out of the water clumps pull, and a push of 1e-7 m grows to a different clump
+
+
+def test_a_rewound_hood_over_hair_runs_again_like_the_first_time():
+    """A reset makes new fibre solvers: the cloth contact, made of the old ones' GPU buffers, is not carried over."""
+    from types import SimpleNamespace
+
+    from orrunfx.solvers.hair import HairSolver
+
+    s = HairSolver()
+    s.device, s.fps = "cpu", 24.0
+    s.objects = [SimpleNamespace(name="mane", substeps=1)]
+    p = FibreParams(hold=0.3)
+    s._grooms = {"mane": (tuft(), None)}
+    s.solvers = {"mane": FibreSolver(tuft(), p, device="cpu", engine="slang")}
+    P = tuft().grid().reshape(-1, 3)
+    lo, hi = P.min(0) - 0.05, P.max(0) + 0.05
+    z = lo[2] + 0.05 + 0.01  # a sheet across the free ends, rising
+    q = np.array([[lo[0], lo[1], z], [hi[0], lo[1], z], [hi[0], hi[1], z], [lo[0], hi[1], z]])
+    runs = []
+    for _ in range(2):
+        s.reset()
+        assert s.solvers["mane"].cloth is None
+        for f in range(3):
+            s.set_surface("cloth", (q + [0, 0, 0.1 * f / 24.0], np.tile([0, 0, 0.1], (4, 1)),
+                                    np.array([[0, 1, 2], [0, 2, 3]]), np.full(2, 1e-3)))
+            s.step(1.0 / 24.0)
+        assert s.solvers["mane"].cloth.hits > 0
+        runs.append(s.solvers["mane"].points().copy())
+    assert np.array_equal(*runs)

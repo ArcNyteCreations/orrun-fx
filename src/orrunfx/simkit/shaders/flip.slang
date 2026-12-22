@@ -158,7 +158,8 @@ struct FlipSim
     float sigma;         // m^3/s^2: surface tension / density
     float cos_wall, sin_wall;  // of the angle the surface meets a wall at, measured through the liquid
     OceanSim* ocean;     // open water round the tank, when has_ocean
-    int has_ocean, pad0;
+    int has_ocean;
+    float still_drag;    // 1/m: a droplet's drag in still air (``drag`` is 0 where a gas solver gives it)
 };
 
 extension FlipSim
@@ -1992,7 +1993,7 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     if (kind == 1)  // a fine droplet: falls through the air, which holds it back
     {
         float sp = length(v);
-        v = (v + dt * gravity(s)) / (1.0 + dt * s.drag * sp);
+        v = (v + dt * gravity(s)) / (1.0 + dt * s.still_drag * sp);
         life -= dt;
     }
     else

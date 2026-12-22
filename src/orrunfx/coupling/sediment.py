@@ -51,6 +51,13 @@ class Sediment:
         self.felt = self.exchanged = 0.0
         self.active = False
 
+    def release(self, mpm, water) -> None:
+        """Nothing is given in advance any more: the material left the water, or the water stands still off screen."""
+        if self.active:
+            water.set_sediment(None)
+            mpm.set_push(None)
+            self.reset()
+
     def material_ran(self, dt: float) -> None:
         self.felt += float(dt)
 
@@ -72,10 +79,7 @@ class Sediment:
         """Run the water ``h`` seconds with the material in it, and give the material what it got."""
         reach = 2.0 * mpm.dx + (mpm.max_speed + water.max_speed) * h
         if not self.near(mpm, water, reach):
-            if self.active:  # out of the water: nothing in advance any more
-                water.set_sediment(None)
-                mpm.set_push(None)
-                self.reset()
+            self.release(mpm, water)
             self.felt = 0.0
             return water.run(h)
         self.active = True

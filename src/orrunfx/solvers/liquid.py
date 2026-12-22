@@ -31,15 +31,19 @@ SLEEP_SPEED = 0.1  # of sqrt(g dx): an RMS speed under this counts as at rest
 SLEEP_AFTER = 1.0  # seconds at rest before the water sleeps
 SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities back)
 MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
-SPRAY = " spray"  # surface_stores' key of a body's spray droplets: its name and this
-FOAM = " foam"  # and of its foam and bubbles
-SEA = " sea"  # and of the open sea drawn round an ocean tank
+SPRAY = "::spray"  # surface_stores' key of a body's spray droplets: its name and this
+FOAM = "::foam"  # and of its foam and bubbles
+SEA = "::sea"  # and of the open sea drawn round an ocean tank
 FOAM_COLOUR = (0.86, 0.9, 0.92)
 SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
 SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
 SURFACE_RADIUS = 1.2  # spacings: the wide kernel's smoothing pulls the surface in; this keeps still water's level
 MAX_SURFACE_LEVELS = 8  # levels of a water's stores (the film reads 9 at most; spray across 10 m made 10)
 SPRAY_RADIUS = 0.4  # spacings: a droplet's radius (0.2 cells: millimetres at a 1 cm cell)
+
+
+# what every body of water in one Liquid Solver shares
+ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life")
 
 
 def body_of(name: str) -> str:
@@ -345,6 +349,8 @@ class LiquidSolver:
         self._t.dt = 0.0  # no new reaction forces unless the water steps now
         if self.asleep or self.frozen:
             self.slept_calls += 1
+            if self.frozen and self.mixture is not None:
+                self.mixture[0].release(self.mixture[1].c, self.c)
             if self.foam is not None and self.foam.n and not self.frozen:
                 self.foam.step(dt)  # still water, but its foam goes on fading
             return
@@ -630,7 +636,7 @@ def check_scene(scene: Scene) -> None:
         # every body is seeded at its solver's finest cell (build), not its own
         cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
         first = next(o for o in scene.liquid_bodies if o.solver == b.solver)
-        if any(getattr(b, k) != getattr(first, k) for k in ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life")):
+        if any(getattr(b, k) != getattr(first, k) for k in ONE_WATER):
             raise ValueError(f"water {b.name!r}: density, splash, thickness, surface tension, contact angle and foam "
                              f"must match {first.name!r} (one liquid solver "
                              "simulates one water; give other water its own Liquid Solver)")

@@ -153,11 +153,15 @@ class HairSolver:
         return self.missed
 
     def reset(self) -> None:
+        from ..hair.cloth_contact import WarpClothContact
+
         for h in self.objects:
             s = self.solvers[h.name]
             fibres, body = self._grooms[h.name][:2]
             self.solvers[h.name] = type(s)(fibres, s.p, body=body, device=self.device)
-            self.solvers[h.name].cloth = s.cloth
+            # Warp's cloth contact stands alone; the Slang one is made of the old solver's buffers, so the next
+            # handover makes a new one, as in a fresh build
+            self.solvers[h.name].cloth = s.cloth if isinstance(s.cloth, WarpClothContact) else None
         self._calls = 0
         self._acc = 0.0
         self._activity_reset()

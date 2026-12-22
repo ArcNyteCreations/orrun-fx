@@ -249,14 +249,16 @@ class Simulation:
             else:
                 s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
+        gas_named = any(r.target == "gas" and r.mode.value != "mixture" for r in rules)  # the scene's own say
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise
             for src, mode in (("rigid", "lagged"), ("anim", "one_way")):
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
         if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
-                r.source == "rigid" and r.target == "gas" for r in rules):
+                r.source == "rigid" and r.target == "gas" for r in rules) and (gas_named or not solvers["gas"].together):
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
+            # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
@@ -275,7 +277,7 @@ class Simulation:
         if "gas" in solvers:
             from ..solvers.gas import default_rules as gas_rules
 
-            rules += [CouplingRule.from_dict(r) for r in gas_rules(solvers, rules)]
+            rules += [CouplingRule.from_dict(r) for r in gas_rules(solvers, rules, gas_named)]
         rules = sim_scene.allowed(scene, rules)
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
