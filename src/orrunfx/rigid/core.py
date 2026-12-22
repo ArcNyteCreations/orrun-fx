@@ -424,7 +424,7 @@ class RigidCore:
         new = np.zeros((2, self.cap * PAIR), np.float32)
         new[:, : cap * PAIR] = old.reshape(2, cap * PAIR)
         self.write("pair", new)
-        self.write("pair_at", old_at)
+        self.write("pair_at", old_at, np.uint32)
         self.touch()
         return True
 

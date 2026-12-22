@@ -85,7 +85,7 @@ def wall(out: Path) -> dict:
     e.create_object("breakable", "wall", position=[0, 0, 1.25], half_extents=[1.6, 0.11, 1.25], material="concrete", pieces=140,
                     impact=[0.1, -0.11, 1.3], impact_focus=1.2, shards=1500, dust_cloud=1.0, breaks=2, max_pieces=900, bend=0.02,
                     rebar=0.28, rebar_size=0.014)  # fmt: skip
-    e.create_object("rigid_box", "ram", position=[0.1, -1.05, 1.3], half_extents=[0.32] * 3, density=7800, velocity=[0, 17, 0])
+    e.create_object("rigid_box", "ram", position=[0.1, -0.6, 1.3], half_extents=[0.16] * 3, density=7800, velocity=[0, 14, 0])
     e.apply_light_preset("golden_hour", subject="wall")
     return _clip(e, out, "wall", 48, {"eye": [-3.4, 4.6, 1.5], "target": [0.1, 0.5, 1.05], "fov": 36}, (3, 8, 20, 48))
 

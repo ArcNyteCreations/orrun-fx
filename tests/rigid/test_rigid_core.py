@@ -176,3 +176,24 @@ def test_the_tree_finds_the_same_pairs():
         pa, pb = (c.read("pair").reshape(2, c.cap, -1)[1 - c.parity, :n, :2].view(np.int32) for c in (a, b))
         assert n and np.array_equal(pa, pb)
         assert np.array_equal(a.read("x"), b.read("x")) and np.array_equal(a.read("v"), b.read("v"))
+
+
+def test_a_step_after_the_pair_list_grew_is_the_step_it_would_have_been():
+    """More room for contacts keeps the last step's: its offsets once came back as floats, and the next step read past
+    the end of the list (a lost device on a real GPU)."""
+    def pile(room):
+        bodies = [part((0.2 * i, 0.2 * j, 0.1 + 0.2 * k)) for i in range(3) for j in range(3) for k in range(2)]
+        return RigidCore(bodies, [Plane()], pairs=room)
+
+    large = pile(4096)
+    large.step(H, 4)
+    need = int(large.read("counters", np.int32)[2])
+    small = pile(need + 4)  # just enough, and near enough to full to grow
+    small.step(H, 4)
+    before = small.read("pair_at", np.uint32)
+    assert small.grow()
+    assert not large.grow()
+    assert np.array_equal(small.read("pair_at", np.uint32), before)
+    for c in (small, large):
+        c.step(H, 4)
+    assert all(np.array_equal(a, b) for a, b in zip(state(small), state(large), strict=True))

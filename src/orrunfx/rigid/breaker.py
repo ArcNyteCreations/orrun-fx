@@ -273,7 +273,7 @@ class Breaker:
         """Keep the solver's state, or bring the kept one back."""
         core = self.core
         live = [core.b[n] for n in (*SAVED, *(("bdata",) if core.yields else ()))] + [p.b[n] for p in self._pools() for n in p.SAVED]
-        key = tuple(int(b.device_address) for b in live)
+        key = tuple((int(b.device_address), int(b.size)) for b in live)
         kept = self._saves.get("key") == key
         if not kept:
             for r in self._saves.get("recs", ()):
