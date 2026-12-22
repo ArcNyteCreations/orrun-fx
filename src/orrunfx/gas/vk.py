@@ -22,7 +22,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from .settings import ADVECTION, BOX, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
-from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, level_span, limit_tiles, sealed_pockets, tile_keys
+from .tiles import (TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, level_span, limit_tiles, sealed_pockets,
+                    tile_keys, unique_tiles)
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
@@ -348,7 +349,7 @@ class VkPressure:
             shape = np.array(g.shape)
             dx = g.dx
             while self.multigrid and len(tiles) > 1 and level_span(tiles, shape) > 2 * TILE:
-                tiles = np.unique(tiles >> 1, axis=0)
+                tiles = unique_tiles(tiles >> 1).astype(tiles.dtype)
                 shape = (shape + 1) // 2
                 dx *= 2.0
                 want.append((tiles, shape.copy(), dx))
@@ -757,12 +758,12 @@ class VkGasSolver:
         gone = dropped_slots(g, wanted)
         if len(gone):
             mask = np.isin(g._active, gone)
-            for c in self.channels.values():
-                self.lost[c.name] += float(
-                    self._tile_values(5, [g[c.name]], g)[mask].astype(np.float64).sum()) * g.dx**3
+            sums = self._tile_table([(5, [g[c]]) for c in self.channels], g)[:, mask].astype(np.float64).sum(1)
+            for c, x in zip(self.channels, sums, strict=True):
+                self.lost[c] += float(x) * g.dx**3
         out = g.set_tiles(wanted)
         if g is not self.grid:  # the air reaches a tile further than the gas in it
-            under = np.unique(np.asarray(wanted, np.int64).reshape(-1, 3) >> 1, axis=0)
+            under = unique_tiles(np.asarray(wanted, np.int64).reshape(-1, 3) >> 1)
             self.grid.set_tiles(grow_tiles(self.grid, under, 1) if len(under) else np.zeros((0, 3), np.int32))
         return out
 

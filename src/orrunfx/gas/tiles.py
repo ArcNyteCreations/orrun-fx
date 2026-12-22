@@ -38,6 +38,38 @@ def key_tiles(k: np.ndarray) -> np.ndarray:
     k = np.asarray(k, np.int64).reshape(-1)
     return np.stack([(k >> 42) & KEY_MASK, (k >> 21) & KEY_MASK, k & KEY_MASK], 1) - KEY_BIAS
 
+
+
+def span(c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Lowest and highest of each column of ``(n, 3)`` (a column at a time: several times faster than ``min(0)``)."""
+    return np.array([c[:, a].min() for a in range(3)]), np.array([c[:, a].max() for a in range(3)])
+
+
+def unique_tiles(c: np.ndarray, grow: int = 0) -> np.ndarray:
+    """The tiles of ``c`` ``(n, 3)`` once each in key order (x-major), grown ``grow`` times by their 26 neighbours.
+    Marks them in the box they span; far-flung tiles, whose box would be mostly empty, are sorted by key instead."""
+    c = np.asarray(c, np.int64).reshape(-1, 3)
+    if not len(c):
+        return c
+    lo, hi = span(c)
+    lo = lo - grow
+    dim = hi + grow + 1 - lo
+    if float(dim[0]) * float(dim[1]) * float(dim[2]) > 65536 + 64 * len(c):
+        for _ in range(grow):
+            c = key_tiles(np.unique(tile_keys((c[:, None, :] + OFFSETS[None]).reshape(-1, 3))))
+        return key_tiles(np.unique(tile_keys(c)))
+    m = np.zeros(dim, bool)
+    q = c - lo
+    m[q[:, 0], q[:, 1], q[:, 2]] = True
+    for _ in range(grow):
+        for axis in range(3):
+            a = np.moveaxis(m, axis, 0)
+            was = a.copy()
+            a[1:] |= was[:-1]
+            a[:-1] |= was[1:]
+    return np.stack(np.unravel_index(np.flatnonzero(m), m.shape), 1) + lo
+
+
 # Device tile index. Hash: open addressing with linear probing, ``hcap`` entries of 4 ints (tile x, y, z, slot;
 # slot -1 = empty), load at most 1/2. Neighbour table: 27 ints per slot, the slots of the tiles at offsets
 # (dx, dy, dz) in -1..1 at position (dx + 1) * 9 + (dy + 1) * 3 + dz + 1 (13 = the tile itself), -1 where that
@@ -190,9 +222,14 @@ class HostTiles:
     def inside(self, c: np.ndarray) -> np.ndarray:
         """Which tiles ``(n, 3)`` lie on the gas side of every closed side."""
         c = np.asarray(c, np.int64).reshape(-1, 3)
-        ok_lo = (c >= 0) | ~self.closed_lo()[None]
-        ok_hi = (c < np.array(self.tiles_shape)[None]) | ~self.closed_hi()[None]
-        return (ok_lo & ok_hi).all(1)
+        ok = np.ones(len(c), bool)
+        lo, hi = self.closed_lo(), self.closed_hi()
+        for a in range(3):
+            if lo[a]:
+                ok &= c[:, a] >= 0
+            if hi[a]:
+                ok &= c[:, a] < self.tiles_shape[a]
+        return ok
 
     def active_tiles(self) -> np.ndarray:
         """Coordinates of the active tiles, in slot-list order."""
@@ -215,8 +252,18 @@ class HostTiles:
         bc = np.asarray(bc, np.int64).reshape(-1, 3)
         if not len(bc) or not self._top:
             return np.full(len(bc), -1, np.int32)
-        keys, inv = np.unique(tile_keys(bc), return_inverse=True)
         top = self._top
+        lo, hi = span(bc)
+        dim = hi + 1 - lo
+        if float(dim[0]) * float(dim[1]) * float(dim[2]) <= 4096:  # the usual case: a small box of blocks
+            table = np.full(dim, -1, np.int32)
+            for at, row in top.items():
+                q = np.array(at) - lo
+                if (q >= 0).all() and (q < dim).all():
+                    table[tuple(q)] = row
+            q = bc - lo
+            return table[q[:, 0], q[:, 1], q[:, 2]]
+        keys, inv = np.unique(tile_keys(bc), return_inverse=True)
         got = np.array([top.get(tuple(int(v) for v in t), -1) for t in key_tiles(keys)], np.int32)
         return got[inv.reshape(-1)]
 
@@ -325,7 +372,7 @@ class HostTiles:
             return np.zeros(0, np.int32)
         bc = c // BLOCK
         b = self._rows(bc)
-        new = np.unique(bc[b < 0], axis=0)
+        new = unique_tiles(bc[b < 0])
         for blk in new:  # one per newly touched block (128 voxels a side), not per tile
             k = self._block_free.pop() if self._block_free else len(self._leaf)
             if k == len(self._leaf):
@@ -360,7 +407,7 @@ class HostTiles:
         changed = np.concatenate([np.asarray(removed, np.int64).reshape(-1, 3), np.asarray(added, np.int64).reshape(-1, 3)])
         if not len(changed) or not n:
             return
-        near = np.unique((changed[:, None, :] + OFFSETS[None]).reshape(-1, 3), axis=0)
+        near = unique_tiles(changed, grow=1)
         slots = self.slots_of(near)
         keep = slots >= 0
         self._set_nbr_rows(slots[keep], near[keep])
@@ -555,10 +602,8 @@ def level_span(tiles: np.ndarray, shape) -> int:
 def grow_tiles(grid: HostTiles, busy: np.ndarray, pad: int) -> np.ndarray:
     """``busy`` tiles ``(n, 3)`` grown ``pad`` times by their 26 neighbours, never past a closed side; unique, in key
     order (x-major)."""
-    keys = np.unique(tile_keys(busy)) if len(busy) else np.zeros(0, np.int64)
-    for _ in range(pad):
-        c = key_tiles(keys)
-        c = (c[:, None, :] + OFFSETS[None]).reshape(-1, 3)
+    c = unique_tiles(busy)
+    for _ in range(pad):  # (one at a time: a closed side stops the growth round it too)
+        c = unique_tiles(c, grow=1)
         c = c[grid.inside(c)]
-        keys = np.unique(tile_keys(c))
-    return key_tiles(keys).astype(np.int32)
+    return c.astype(np.int32)
