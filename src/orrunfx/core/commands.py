@@ -2943,7 +2943,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         self.scene.save(scene_file)
         cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
                "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
-        if self.scene.gas_domains:  # the cache holds no gas: the bake writes each frame's VDB beside it
+        if self._gas_domain() is not None:  # the cache holds no gas: the bake writes each frame's VDB beside it
             gas_dir.mkdir(parents=True, exist_ok=True)
             cmd += ["--gas-dir", str(gas_dir)]
         if memory_limit_gb:
@@ -3001,6 +3001,12 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 continue
         return dict(sorted(out.items()))
 
+    def _gas_domain(self):
+        """The scene's gas domain, or the one made for the dust of what breaks (gas/dust.py), or None."""
+        from ..gas.dust import domain
+
+        return self.scene.gas_domains[0] if self.scene.gas_domains else domain(self.scene)
+
     @_guarded(mutates=False)
     def export_baked_gas(self, folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
         """Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
@@ -3011,7 +3017,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         _check(V.check_int, start, "start", 0, 10**6)
         _check(V.check_int, end, "end", 0, 10**6)
         _check(V.check_int, every, "every", 1, 10**4)
-        if not self.scene.gas_domains:
+        d = self._gas_domain()
+        if d is None:
             raise CommandError("the scene has no gas domain")
         baked = self._baked_gas_frames()
         if not baked:
@@ -3034,7 +3041,6 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 shutil.copyfile(baked[f], tmp)
                 tmp.replace(dst)
                 files.append({"frame": f, "file": dst.name})
-            d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
                         "fps": self.scene.settings.fps,

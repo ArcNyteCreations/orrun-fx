@@ -73,12 +73,15 @@ def _from_z(n) -> np.ndarray:
 
 
 class RigidCore:
+    ckpt_borrowed = ("bodies", "statics", "bonds", "breaker")  # built from the scene and the log of what broke again
+
     def __init__(self, bodies: list[Part], statics: list, bonds: Any = None, skip=(), gravity=(0.0, 0.0, -9.81), iterations: int = 8,
-                 pairs: int | None = None, device=None, tree: bool | None = None, room: int = 0, bond_room: int = 0):
+                 pairs: int | None = None, device=None, tree: bool | None = None, room: int = 0, bond_room: int = 0,
+                 yields: bool = False):
         """``bonds``: a ``rigid.bonds.BondTable`` or None. ``skip``: (body, other geom, bond) triples whose shapes
         do not collide, for good (bond -1) or while that bond holds. ``tree``: find pairs through a
         tree (None: from TREE_BODIES bodies on); the pairs are the same either way. ``room``, ``bond_room``: bodies and
-        bonds that may come later, when pieces break again (rigid.breaker)."""
+        bonds that may come later, when pieces break again (rigid.breaker); ``yields``: those may give before they break."""
         from ..simkit.vkreplay import Replay
 
         self.dev = device or simdev.sim_device()
@@ -91,7 +94,7 @@ class RigidCore:
         self.ng = self.nb + len(statics)
         self.nbond = (len(bonds) if bonds is not None else 0) + (int(bond_room) if bodies else 0)
         self.breaker: Any = None  # rigid.breaker.Breaker
-        self.yields = self.bonds is not None and bool(self.bonds.give[:, 0].any())  # bonds that change as they give (bdata)
+        self.yields = yields or (self.bonds is not None and bool(self.bonds.give[:, 0].any()))  # bonds that change as they give (bdata)
         self.cues: Any = None  # the kernels of rigid_cues.slang, once something waits (set_cues)
         self.iterations = int(iterations)
         self.break_rounds = 2
@@ -438,6 +441,7 @@ class RigidCore:
         raws.append(self.read("pair").reshape(2, -1)[last, : pairs * PAIR].copy().view(np.uint8))
         raws.append(self.read("events", np.int32)[: 4 * breaks].copy().view(np.uint8))
         if self.breaker is not None:
+            raws.append(np.array(sorted(self.breaker.keep), np.int64).view(np.uint8))
             raws.append(self.breaker.log().view(np.uint8).ravel())
         self.ckpt = np.concatenate(raws)
         self.ckpt_sizes = [int(r.nbytes) for r in raws]
@@ -448,7 +452,8 @@ class RigidCore:
         parts = np.split(np.ascontiguousarray(self.ckpt, np.uint8).ravel(), np.cumsum(self.ckpt_sizes)[:-1])
         if self.breaker is not None:  # the bodies and bonds the state is of
             log, of = parts.pop().copy().view(np.float64), dict(zip(self.state(), parts, strict=False))
-            self.breaker.follow(log, *(of[n].copy().view(np.int32) for n in ("broken", "broke_step")))
+            keep = parts.pop().copy().view(np.int64)
+            self.breaker.follow(log, keep, *(of[n].copy().view(np.int32) for n in ("broken", "broke_step")))
         if len(fetch(self.dev, self.b["pair"])) != 2 * self.cap * PAIR * 4:  # the saved run had grown its pair list
             self._pair_buffers()
         for name, raw in zip(self.state(), parts, strict=False):

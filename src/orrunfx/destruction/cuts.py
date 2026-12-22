@@ -149,6 +149,21 @@ class Tree:
                 mine[c.first + p.index] = (fr, p)
         return out
 
+    def wholes(self, bodies: np.ndarray, had: list[Cut], cuts: list[Cut]) -> np.ndarray:
+        """``bodies`` of a moment with the cuts ``had``, with the pieces that only ``cuts`` had cut whole again: each goes
+        with the middle of its parts, turned as the biggest of them (motion blur before a break)."""
+        out = np.array(bodies, float)
+        every = self.alive(had, ever=True)
+        for c in reversed(had[len(cuts):]):
+            mine = every[c.breakable]
+            kids = np.arange(c.first, c.first + c.count)
+            size = np.array([mine[b][1].volume for b in kids])
+            q = out[kids[np.argmax(size)], 3:]
+            d = np.array([mine[b][1].centre for b in kids]) - mine[c.body][1].centre
+            t = 2.0 * np.cross(q[:3], d)
+            at = out[kids, :3] - (d + q[3] * t + np.cross(q[:3], t))
+            out[c.body, :3], out[c.body, 3:] = (size[:, None] * at).sum(0) / size.sum(), q
+        return out
 
     def poses(self, bodies: np.ndarray, had: list[Cut], cuts: list[Cut]) -> np.ndarray:
         """``bodies`` of a moment with the cuts ``had``, with parts that came by later ``cuts`` put where they then were

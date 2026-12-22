@@ -104,7 +104,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
             st = O.strands_from_segments(segs, name=name)
             if st is not None:
                 shot.strands.append(st)
-    if engine is not None and getattr(engine.scene, "gas_domains", None):
+    if engine is not None and engine._gas_domain() is not None:
         try:
             baked = engine._baked_gas_frames()
         except Exception:  # noqa: BLE001 - no bake: the notes say so

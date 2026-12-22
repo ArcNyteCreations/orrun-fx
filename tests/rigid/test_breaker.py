@@ -6,6 +6,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from orrunfx.core import checkpoint
+from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Breakable, RigidBox, Scene
 from orrunfx.solvers.rigid_slang import SlangRigidSolver
 
@@ -168,3 +170,76 @@ def test_a_slug_goes_through_the_pane_it_used_to_bounce_off(breaks, through):
     if through:  # shattered where it was hit, not knocked out whole
         broken = r.glue.broken_mask()
         assert 0.1 * len(broken) < broken.sum() < 0.9 * len(broken)
+
+
+def test_a_cut_moves_nothing():
+    """B2: no corner of a piece moves over 0.1 mm as it is cut (a concrete slab, whose hulls weigh more than it does)."""
+    r = solver(scene())
+    b, c, seen, whole = r.breaker, r.core, [], r.breaker._cut
+
+    def cut(*args):
+        n = len(b.cuts)
+        before = c.read("x").reshape(-1, 3).astype(float), c.read("q").reshape(-1, 4).astype(float)
+        whole(*args)
+        x, q = c.read("x").reshape(-1, 3).astype(float), c.read("q").reshape(-1, 4).astype(float)
+        for k in b.cuts[n:]:
+            for i in range(k.first, k.first + k.count):
+                v = c.bodies[i].hull.verts + c.x0[i]
+                was = _placed(v - c.x0[k.body], before[0][k.body], before[1][k.body])
+                seen.append(np.abs(_placed(v - c.x0[i], x[i], q[i]) - was).max())
+
+    b._cut = cut
+    r.step_many(H, 60)
+    assert len(seen) > 4 and max(seen) < 1.0e-4
+
+
+def _placed(v, x, q):
+    t = 2.0 * np.cross(q[:3], v)
+    return x + v + q[3] * t + np.cross(q[:3], t)
+
+
+def test_parts_are_smaller_the_nearer_the_hit():
+    """B1, over the cuts of a few hits."""
+    near, far = [], []
+    for seed in range(4):
+        s = scene()
+        s.breakables[0].seed = seed
+        r = solver(s)
+        r.step_many(H, 24)
+        for k in r.breaker.cuts:
+            kids = [r.breaker.pieces[k.first + i] for i in range(k.count)]
+            d = np.array([np.linalg.norm(p.centre - np.array(k.at)) for p in kids])
+            size = np.array([p.volume for p in kids]) ** (1 / 3)
+            size /= size.mean()
+            o = np.argsort(d)
+            near += list(size[o[: len(o) // 2]])
+            far += list(size[o[-(len(o) // 2):]])
+    assert len(near) >= 12 and np.mean(near) < 0.95 * np.mean(far)
+
+
+def test_a_loose_solid_in_one_piece_breaks_like_any_other():
+    """Nothing is glued at the start: its shards, its dust and glue that gives are there once it breaks."""
+    s = scene(shards=4000.0, bend=0.01)
+    s.breakables[0].pieces = 1
+    one = Simulation(s)
+    a = one.solvers["rigid"]
+    assert a.core.yields and a.shards is not None
+    one.step(1)
+    assert a.breaker.cuts
+    saved = checkpoint.snapshot(one)
+    one.step(1)
+    assert a.shards.counts()["chunks"] > 10
+    two = Simulation(s)
+    b = two.solvers["rigid"]
+    checkpoint.restore(two, *saved)
+    two.step(1)
+    assert np.array_equal(a.core.read("x"), b.core.read("x")) and np.array_equal(a.core.read("bdata"), b.core.read("bdata"))
+
+
+def test_what_would_not_break_is_still_left_whole_after_a_resume():
+    one, two = Simulation(scene()), Simulation(scene())
+    a, b = one.solvers["rigid"], two.solvers["rigid"]
+    a.breaker.keep.add(0 if 0 in a.breaker.pieces else next(b for b in a.breaker.pieces if b not in a.breaker.dead))
+    checkpoint.restore(two, *checkpoint.snapshot(one))
+    assert b.breaker.keep == a.breaker.keep
+    assert all(b.breaker.crush()[i, 0] == 0 for i in b.breaker.keep)

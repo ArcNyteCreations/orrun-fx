@@ -63,7 +63,7 @@ def domain(scene):
     pts, size = np.concatenate(pts), max(sizes)
     lo, hi = pts.min(0), pts.max(0)
     pit = pit_of(scene)
-    floor = floor_height(scene) if pit is None else float(pit[0][2])
+    floor = floor_height(scene) if pit is None else pit.bottom
     lo, hi = lo - 1.5 * size, hi + 1.5 * size
     closed = ()
     if floor is not None and floor > lo[2]:

@@ -70,7 +70,7 @@ def pieces(out: Path) -> dict:
             e.step(1)
             row["frame_s"].append(round(time.perf_counter() - t, 2))
         st = e.get_scene_stats()["rigid"]
-        row |= {"pieces": st["breakables"]["tower"]["pieces"], "bonds_broken": st["breakables"]["tower"].get("bonds_broken")}
+        row |= {"pieces": st["breakables"]["tower"]["pieces"], "bonds_broken": st["breakables"]["tower"].get("broken")}
         core = e.sim.solvers["rigid"].core
         row["gpu_mb"] = round(sum(getattr(b, "size", 0) for b in core.b.values()) / 1e6)
         rep[str(n)] = row

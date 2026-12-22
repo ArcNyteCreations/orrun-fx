@@ -25,7 +25,7 @@ class BondTable:
         x = np.concatenate([np.asarray(x, float).reshape(-1, 3), np.zeros((1, 3))])  # -1: the world
         q = np.concatenate([np.asarray(q, float).reshape(-1, 4), [[0.0, 0.0, 0.0, 1.0]]])
         inv = q * np.array([-1.0, -1.0, -1.0, 1.0])
-        point, normal, axis = (np.array([getattr(b, k) for b in bonds], float) for k in ("point", "normal", "axis"))
+        point, normal, axis = (np.array([getattr(b, k) for b in bonds], float).reshape(-1, 3) for k in ("point", "normal", "axis"))
         qa, qb = inv[self.a], q[self.b]
         self.anchor_a = _rot(inv[self.a], point - x[self.a])
         self.anchor_b = _rot(inv[self.b], point - x[self.b])
@@ -33,9 +33,9 @@ class BondTable:
                                     qa[:, 3:] * qb[:, 3:] - (qa[:, :3] * qb[:, :3]).sum(1, keepdims=True)], 1)  # fmt: skip
         self.axis_a, self.axis_b = _rot(inv[self.a], axis), _rot(inv[self.b], axis)
         self.normal_a = _rot(inv[self.a], normal)
-        self.strength = np.array([[b.tension, b.compression, b.shear, b.torque] for b in bonds], float)
+        self.strength = np.array([[b.tension, b.compression, b.shear, b.torque] for b in bonds], float).reshape(-1, 4)
         self.area = np.array([b.area for b in bonds], float)
-        self.give = np.array([[b.give, 0.0, b.lever, b.softens] for b in bonds], float)
+        self.give = np.array([[b.give, 0.0, b.lever, b.softens] for b in bonds], float).reshape(-1, 4)
 
     def __len__(self) -> int:
         return len(self.bonds)

@@ -614,9 +614,8 @@ def _floor(b: _Builder) -> None:
 
     pit = pit_of(b.shot.scene) if getattr(b.shot.scene, "breakables", None) else None
     if pit is not None:  # ground of the scene's own lies there: the floor goes round it
-        (x0, y0, _), (x1, y1, _), _ = pit
-        v = np.concatenate([v, [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]])
-        f = np.array([t for i in range(4) for t in ((i, (i + 1) % 4, 4 + (i + 1) % 4), (i, 4 + (i + 1) % 4, 4 + i))])
+        xy, f = pit.rim(c, r)
+        v = np.column_stack([xy, np.full(len(xy), z)])
     b.sc.add_mesh("floor", v, f, len(b.sc.materials) - 1)
     # it is laid round what there is to see, so a frame on it may lie elsewhere: that is no motion of its own
     own = b.sc.own_motion = getattr(b.sc, "own_motion", {})
@@ -728,6 +727,8 @@ def _broken_as(scene, snap, now):
     out.cuts = b
     if len(cut) > len(had):
         out.bodies = cuts.tree_of(scene).poses(snap.bodies, had, cut)
+    elif len(had) > len(cut):  # a piece that is whole now is in parts a frame on: it goes where they go
+        out.bodies = cuts.tree_of(scene).wholes(snap.bodies, had, cut)
     return out
 
 

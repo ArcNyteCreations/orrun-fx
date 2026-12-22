@@ -70,6 +70,9 @@ def tank_statics(scene, mu: float = 0.5) -> list:
     return [Part(box(he), np.array(p, float), friction=mu) for p, he in walls]
 
 
+RIM = 120.0  # how far the floor round a pit goes [m]
+
+
 def ground_statics(scene) -> list:
     """``tank_statics``, with a pit under ground that a crack runs through (Breakable.fissure): the floor stays all
     round it."""
@@ -78,13 +81,12 @@ def ground_statics(scene) -> list:
     pit = pit_of(scene)
     if pit is None:
         return tank_statics(scene)
-    lo, hi, floor = pit
-    far, mid, h = 60.0, 0.5 * (floor + lo[2]), 0.5 * (floor - lo[2])
-    rim = [((lo[0] - far, 0.5 * (lo[1] + hi[1]), mid), (far, 0.5 * (hi[1] - lo[1]) + 2 * far, h)),
-           ((hi[0] + far, 0.5 * (lo[1] + hi[1]), mid), (far, 0.5 * (hi[1] - lo[1]) + 2 * far, h)),
-           ((0.5 * (lo[0] + hi[0]), lo[1] - far, mid), (0.5 * (hi[0] - lo[0]), far, h)),
-           ((0.5 * (lo[0] + hi[0]), hi[1] + far, mid), (0.5 * (hi[0] - lo[0]), far, h))]
-    return [Plane(point=(0.0, 0.0, float(lo[2]))), *(Part(box(he), np.array(p, float)) for p, he in rim)]
+    xy, tris = pit.rim(np.concatenate(pit.outlines).mean(0), RIM)
+    rim = []
+    for t in tris:  # each triangle of the floor that is left is a block down to the bottom
+        block = convex_hull(np.concatenate([np.column_stack([xy[t], np.full(3, z)]) for z in (pit.bottom, pit.floor)]))
+        rim.append(Part(block, block.com))
+    return [Plane(point=(0.0, 0.0, pit.bottom)), *rim]
 
 
 def _rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -93,6 +95,10 @@ def _rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
 
 
 class SlangRigidSolver:
+    # follows from the scene and the pieces that broke again, which the core puts back (rigid/breaker.py): there can be
+    # more of it in a checkpoint than in a fresh build
+    ckpt_borrowed = ("glue", "breaker", "_planes", "_fixed", "_com", "_half", "_radii", "_burn")
+
     def __init__(self, name: str = "rigid", substeps: int = 48, iterations: int = 8):
         self.name = name
         self.substeps = substeps
@@ -131,11 +137,16 @@ class SlangRigidSolver:
                 skip.append((i, j, -1))
         # the longest step: as the Newton solver's, half that where bonds can break (a blow has to travel through the
         # pieces before the next bond is tested, or too few bonds break)
-        self.max_dt = 1.0 / (24.0 * 24.0 * (2.0 if bonds else 1.0))
+        from ..rigid.breaker import BONDS_PER_BODY, Breaker, room_of
+
+        by_name = {b.name: b for b in scene.breakables}
+        again = [(by_name[bb.name], bb) for bb in self.breakables if by_name[bb.name].breaks > 0]
+        room = sum(room_of(br, len(bb.fracture.pieces)) for br, bb in again)
+        self.max_dt = 1.0 / (24.0 * 24.0 * (2.0 if bonds or room else 1.0))
         n = len(parts)
         mass = np.array([p.density * p.hull.volume for p in parts])
         table = None
-        if bonds:
+        if bonds or room:  # (pieces that break again bring bonds, also where there are none yet)
             table = BondTable(bonds, np.array([p.position for p in parts]), np.array([p.rotation for p in parts]),
                               solver_stiffness(bonds, 1.0 / mass, self.max_dt))
         self._gravity = tuple(float(g) for g in scene.settings.gravity)
@@ -143,12 +154,8 @@ class SlangRigidSolver:
         self._easy = table is None and n > 0 and bool(mass.max() <= LIKE_MASSES * mass.min())
         if self._easy:
             iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
-        from ..rigid.breaker import BONDS_PER_BODY, Breaker, room_of
-
-        by_name = {b.name: b for b in scene.breakables}
-        room = sum(room_of(by_name[bb.name], len(bb.fracture.pieces)) for bb in self.breakables if by_name[bb.name].breaks > 0)
         self.core = RigidCore(parts, ground_statics(scene), table, skip, self._gravity, iterations, room=room,
-                              bond_room=BONDS_PER_BODY * room)
+                              bond_room=BONDS_PER_BODY * room, yields=any(br.bend > 0 for br, _ in again))
         self._com = np.array(self._com, float).reshape(-1, 3)
         self._half = np.array(half, np.float32).reshape(-1, 3)
         self._fixed = (self._com, self._half, list(self._planes))  # of the bodies there are from the start
@@ -163,7 +170,7 @@ class SlangRigidSolver:
         self._pad()
         self._burn = self._burn_table(self.core.nb)
         self.sleep = SlangRigidSleep(self) if getattr(scene.settings, "sleep", False) and n else None
-        self.debris = self._make_debris(scene, len(bonds))
+        self.debris = self._make_debris(scene, table)
         self.shards = self._make_shards(scene, table)
         self.cracks = self._make_cracks(scene, table)
         if room:
@@ -354,29 +361,33 @@ class SlangRigidSolver:
         self.joints = {k: range(r.start + first_bond, r.stop + first_bond) for k, r in ranges.items()}
         return bonds
 
-    def _make_debris(self, scene: Scene, n_bonds: int):
+    def _make_debris(self, scene: Scene, table):
         """Debris chunks and dust thrown out where a breakable's bonds break (none for joints)."""
-        if not n_bonds or not self.breakables:
+        if table is None or not self.breakables:
             return None
         from ..destruction.build import floor_height
         from ..rigid.debris import RigidDebris
 
-        chunks, dust, size, kind = self._debris_rows(scene)
-        if not chunks.any() and not dust.any():
+        from ..rigid.build import debris_of
+
+        by_name = {b.name: b for b in scene.breakables}
+        if not any(any(debris_of(by_name[bb.name], bb)[:2]) for bb in self.breakables):
             return None
+        chunks, dust, size, kind = self._debris_rows(scene)
         return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
 
     def _debris_rows(self, scene: Scene):
-        from ..rigid.build import debris_table
+        from ..rigid.build import debris_of, debris_table
 
         n = self.core.nbond
         chunks, dust, size = debris_table(scene, self.breakables, n)
         kind = np.zeros(n, np.int32)
         for i, bb in enumerate(self.breakables):
             kind[bb.bonds.start:bb.bonds.stop] = i
+        by_name = {b.name: b for b in scene.breakables}
         for i, (bb, late) in enumerate(self._late_bonds()):
-            first = bb.bonds.start
-            chunks[late], dust[late], size[late], kind[late] = chunks[first], dust[first], 0.5 * size[first], i
+            c, d, r = debris_of(by_name[bb.name], bb)
+            chunks[late], dust[late], size[late], kind[late] = c, d, 0.5 * r, i
         return chunks, dust, size, kind
 
     def _make_cracks(self, scene: Scene, table):
@@ -406,7 +417,11 @@ class SlangRigidSolver:
         n, facet, kind = self._shard_rows(scene, table)
         # pieces that break again open about as much crack as there was
         more = 2.0 if self.core.nbond > len(table) else 1.0
-        return RigidShards(self.core, n, facet, kind, seed=scene.settings.seed, room=int(more * n.sum()))
+        by_name = {b.name: b for b in scene.breakables}
+        # or, of a solid in one piece, about the crack that takes its size apart into eight
+        whole = sum(by_name[bb.name].shards * 3.0 * bb.fracture.volume ** (2 / 3) for bb in self.breakables
+                    if by_name[bb.name].breaks > 0 and len(bb.fracture.pieces) == 1)
+        return RigidShards(self.core, n, facet, kind, seed=scene.settings.seed, room=int(more * n.sum() + whole))
 
     def _shard_rows(self, scene: Scene, table):
         from ..rigid.build import shard_table

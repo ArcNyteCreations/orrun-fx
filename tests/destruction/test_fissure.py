@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import numpy as np
@@ -203,3 +204,31 @@ def test_the_command_uses_the_ground_and_curve_there_are():
                 {"curve": c, "wide": 2}):
         with pytest.raises(CommandError):
             e.create_fissure(name="x", **bad)
+
+
+def test_the_floor_stays_between_and_beside_the_grounds_that_open():
+    """The pit is only under the slabs: crates between two of them, and by the side of a turned one, stay on the floor."""
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    for name, x, turn in (("a", -5.0, 45.0), ("b", 5.0, 0.0)):
+        path = json.dumps({"path": [[x - 0.5, 0, 0], [x + 0.5, 0, 0]], "start": 100})
+        s.breakables.append(Breakable(name, (x, 0, -0.2), (1.0, 1.0, 0.2), rotation=(0, 0, turn), pieces=1, fissure=path))
+    s.rigid_boxes += [RigidBox("mid", (0, 0, 0.21), (0.2, 0.2, 0.2)), RigidBox("beside", (-6.15, 1.15, 0.21), (0.2, 0.2, 0.2))]
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    r.step_many(1 / 1152, 480)
+    assert r.body_transforms()[:2, 2] == pytest.approx(0.2, abs=2e-3)
+
+
+def test_the_drawn_floor_leaves_out_just_the_slabs():
+    from orrunfx.destruction.build import pit_of
+
+    s = Scene()
+    for name, x in (("a", -5.0), ("b", 5.0)):
+        path = json.dumps({"path": [[x - 0.5, 0, 0], [x + 0.5, 0, 0]]})
+        s.breakables.append(Breakable(name, (x, 0, -0.2), (1.0, 1.5, 0.2), pieces=1, fissure=path))
+    xy, tri = pit_of(s).rim((0, 0), 50.0)
+    a, b = xy[tri[:, 1]] - xy[tri[:, 0]], xy[tri[:, 2]] - xy[tri[:, 0]]
+    area = 0.5 * (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+    assert (area > 0).all() and area.sum() == pytest.approx(100.0**2 - 2 * 6.0, rel=1e-9)

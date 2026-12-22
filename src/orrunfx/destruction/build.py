@@ -250,22 +250,51 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
     return out
 
 
-def pit_of(scene) -> tuple[np.ndarray, np.ndarray, float] | None:
-    """The hole in the floor under ground that a crack runs through: (lowest and highest corner, the floor's height)."""
+@dataclass
+class Pit:
+    """The hole in the floor under ground that a crack runs through: the outlines (N, 2) of what lies in it, seen from
+    above, its bottom and the floor's height."""
+
+    outlines: list[np.ndarray]
+    bottom: float
+    floor: float
+
+    def rim(self, centre, reach: float) -> tuple[np.ndarray, np.ndarray]:
+        """The floor round it, ``reach`` each way from ``centre``: points (N, 2) and triangles (M, 3), facing up."""
+        import manifold3d as m3
+
+        c = np.asarray(centre, float)[:2]
+        square = m3.CrossSection([c + reach * np.array(k, float) for k in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        left = square
+        for o in self.outlines:
+            left = left - m3.CrossSection([o])
+        loops = left.to_polygons()
+        return np.concatenate(loops), np.asarray(m3.triangulate(loops), np.int64).reshape(-1, 3)
+
+
+def _outline(p: np.ndarray) -> np.ndarray:
+    """The convex outline of points seen from above, counter-clockwise."""
+    from scipy.spatial import ConvexHull
+
+    return p[ConvexHull(p[:, :2]).vertices, :2]
+
+
+def pit_of(scene) -> Pit | None:
+    """The hole the scene's fissured ground lies in, or None."""
     if scene.tank is not None:
         return None
-    los, his = [], []
+    floor = floor_height(scene)
+    outlines, bottom = [], floor
     for br in scene.breakables:
         f = fissure.parse(br.fissure)
         if f is None or br.solver != "rigid":
             continue
         v, _ = world_mesh(br)
-        los.append(v.min(0) - [0.0, 0.0, f.pit])
-        his.append(v.max(0))
-    if not los:
-        return None
-    lo, hi, floor = np.min(los, 0), np.max(his, 0), floor_height(scene)
-    return (lo, hi, floor) if lo[2] < floor else None
+        low = float(v[:, 2].min()) - f.pit
+        if low < floor:
+            outlines.append(_outline(v))
+            bottom = min(bottom, low)
+    return Pit(outlines, bottom, floor) if outlines else None
 
 
 def floor_height(scene) -> float:

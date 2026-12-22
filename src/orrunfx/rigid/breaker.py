@@ -100,15 +100,18 @@ class Breaker:
     def log(self) -> np.ndarray:
         return np.array([[*c.row(), s] for c, s in zip(self.cuts, self.steps, strict=True)], np.float64).reshape(-1, WIDTH)
 
-    def follow(self, log: np.ndarray, broken=None, broke_step=None) -> None:
-        """Build what the solver had after these cuts (the state itself is the checkpoint's; ``broken`` and
-        ``broke_step`` are its, by bond)."""
+    def follow(self, log: np.ndarray, keep=(), broken=None, broke_step=None) -> None:
+        """Build what the solver had after these cuts, with the bodies ``keep`` left whole (the state itself is the
+        checkpoint's; ``broken`` and ``broke_step`` are its, by bond)."""
+        kept = {int(b) for b in keep}
         log = np.asarray(log, np.float64).reshape(-1, WIDTH)
         self._flags = (broken, broke_step)
         if np.array_equal(log, self.log()):
+            self.keep = kept
             self.arm()
             return
         self._start()
+        self.keep = kept
         self._built = np.zeros((0, 36), np.float32)
         self._flags = (broken, broke_step)
         for c, s in zip(C.from_array(log[:, : C.COLUMNS]), log[:, -1], strict=True):
@@ -120,7 +123,7 @@ class Breaker:
         out = np.zeros((self.core.nb, 2), np.float32)
         out[:, 1] = 1.0
         for b, p in self.pieces.items():
-            if b in self.dead:
+            if b in self.dead or b in self.keep:
                 continue
             k = self.owner[b]
             br, bb = self.solids[k]
@@ -345,9 +348,7 @@ class Breaker:
         if done:
             self._upload(core.read("bdata").reshape(-1, 36) if core.yields else None)
             self._take_over(done, shares, had)
-        crush = self.crush()
-        crush[[b for b in self.keep if b not in self.dead], 0] = 0.0
-        core.write("crush", crush)
+        self.arm()
 
     def _take_over(self, done: list[C.Cut], shares: list, had: int) -> None:
         """The parts go on where the pieces were, with their motion: momentum as it was, energy never more."""
@@ -363,12 +364,14 @@ class Breaker:
             p, kids = c.body, np.arange(c.first, c.first + c.count)
             m = core.mass[kids]
             r = np.array([_turn(q[p], core.x0[i].astype(float) - core.x0[p]) for i in kids])
-            r -= (m[:, None] * r).sum(0) / m.sum()  # hulls weigh a little differently from their whole: about one centre
+            # hulls weigh a little differently from their whole, so their middle isn't quite its: they stay where they
+            # are, and turn about their own middle, or they would drift
+            mid = r - (m[:, None] * r).sum(0) / m.sum()
             w = v[p, 3:]
             own = lambda i: core.inertia[i]  # noqa: E731
             wl = _turn(q[p] * np.array([-1.0, -1.0, -1.0, 1.0]), w)
             was = float(wl @ own(p) @ wl)
-            vr = np.cross(w, r)
+            vr = np.cross(w, mid)
             now = float((m * (vr**2).sum(1)).sum() + sum(wl @ own(i) @ wl for i in kids))
             s = min(1.0, np.sqrt(was / now)) if now > 0 else 1.0
             x[kids], q[kids], lo[kids] = x[p] + r, q[p], lo[p]

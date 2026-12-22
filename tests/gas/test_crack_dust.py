@@ -40,3 +40,14 @@ def test_no_dust_no_gas():
     e.create_object("breakable", "pane", position=[0, 0, 0.2], half_extents=[0.2, 0.01, 0.2], material="glass", pieces=6, dust_cloud=1.0)
     e.build()
     assert "gas" not in e.sim.solvers  # glass breaks clean
+
+
+def test_a_bake_keeps_dust_that_has_no_domain_of_its_own(tmp_path):
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("breakable", "b", position=[0, 0, 0.3], half_extents=[0.2, 0.2, 0.2], pieces=4, dust_cloud=1.0)
+    got = e.bake(1, path=str(tmp_path / "s.orc"))
+    assert got["status"] == "done" and got["gas_frames"] >= 1
+    out = e.export_baked_gas(str(tmp_path / "vdb"))
+    assert out["frames"] and (tmp_path / "vdb" / "pyro.json").exists()

@@ -136,3 +136,25 @@ def test_blur_knows_shards_and_what_broke_in_the_shutter(vulkan):
     old = goes(by["ram"])
     assert 0.1 < old < 2 * 14 / 24 * 1.1
     assert by["floor"].vertices_prev is None and by["floor"].vertices_next is None
+
+
+def test_a_piece_about_to_break_moves_as_its_parts_will(vulkan):
+    """Of the frame before a cut: the piece goes where the middle of its parts is a frame on, not where it broke."""
+    from orrunfx.core.snapshot import snapshot
+    from orrunfx.destruction import cuts
+
+    e = _hit_wall()
+    a = snapshot(e, full=True)
+    while True:
+        e.step(1)
+        b = snapshot(e, full=True)
+        if b.cuts is not None:
+            break
+        a = b
+    had, tree = cuts.from_array(b.cuts), cuts.tree_of(e.scene)
+    out = tree.wholes(b.bodies, had, [] if a.cuts is None else cuts.from_array(a.cuts))
+    for c in had:
+        if c.body < c.first and c.body in tree.owner:
+            kids = b.bodies[c.first : c.first + c.count, :3]
+            assert (out[c.body, :3] > kids.min(0) - 0.25).all() and (out[c.body, :3] < kids.max(0) + 0.25).all()
+            assert out[c.body, 1] > a.bodies[c.body, 1]  # pushed on the way the ram goes
