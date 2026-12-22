@@ -8,6 +8,7 @@ target=obelisk or moonhome.
 
 from __future__ import annotations
 
+import faulthandler
 import gc
 import json
 import os
@@ -188,6 +189,30 @@ class Sampler:
         self.stalls.clear()
 
 
+class Freezes:
+    """What every thread is in when the window's thread has not come round (``beat``) for 0.25 s. The watchdog is
+    faulthandler's own C thread, so it sees a call that keeps Python's lock, which no Python thread can."""
+
+    def __init__(self):
+        import tempfile
+
+        self.file = tempfile.TemporaryFile("w+")  # noqa: SIM115 - open as long as the watchdog may write
+
+    def beat(self) -> None:
+        faulthandler.dump_traceback_later(0.25, file=self.file)
+
+    def off(self) -> None:
+        faulthandler.cancel_dump_traceback_later()
+
+    def report(self) -> None:
+        self.off()
+        self.file.seek(0)
+        for x in self.file.read().splitlines()[:400]:
+            print(f"PAINT_FREEZE {x}", flush=True)
+        self.file.seek(0)
+        self.file.truncate()
+
+
 KEEP: list = []  # the windows, so that Python never takes one down (part() leaves the process at once)
 
 
@@ -240,11 +265,15 @@ def scripted() -> dict:
             if time.perf_counter() - t0 > 300:
                 raise RuntimeError(f"the live view never showed: {code[:80]}")
             a = time.perf_counter()
+            if freezes is not None:
+                freezes.beat()
             if sampler is not None:
                 sampler.beat = a
             B.app.processEvents()
             stop = max(stop, time.perf_counter() - a)
             time.sleep(0.001)
+        if freezes is not None:
+            freezes.off()
         answer.result()  # a script that failed raises here
         t1 = time.perf_counter()
         if sampler is not None:
@@ -262,6 +291,7 @@ def scripted() -> dict:
             parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
     sampler = Sampler() if PROFILE else None
+    freezes: Freezes | None = None  # on for the strokes only
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
     retiled: list = []  # the scripts whose painted tiles the renderer that was up took in place
     parts: list = []  # where each new renderer's time went
@@ -287,6 +317,7 @@ def scripted() -> dict:
         first = len(seconds)
         if sampler is not None:
             sampler.on = True
+        freezes = Freezes()
         for i in range(10):
             x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
             run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
@@ -294,6 +325,8 @@ def scripted() -> dict:
         if sampler is not None:
             print(f"PAINT_PROFILE detail {detail}", flush=True)
             sampler.report()
+        freezes.report()
+        freezes = None
         mine = [x[0] for x in seconds[first:]]
         rounds[detail] = {"stroke_s": round(float(np.median(mine)), 3), "worst_s": round(max(mine), 3),
                           "window_stop_s": max(a for a, _b in stops[first:])}
