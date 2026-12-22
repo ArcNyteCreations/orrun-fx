@@ -16,6 +16,7 @@ import math
 import os
 import sys
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,19 +46,53 @@ PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_l
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 112
 
 
+CACHE_SIZE = 1 << 30  # SlangPy's cap on the folder
+CACHE_FULL = CACHE_SIZE // 2  # a folder past this is left for a new one, well before SlangPy starts to evict (70 %)
+
+
 def shader_cache_dir() -> Path | None:
-    """Where compiled shaders are kept between runs (SlangPy's shader cache): ORRUN_SHADER_CACHE (a folder, or 0 for
-    none), else the user's cache folder. A changed shader compiles anew (the cache is keyed by its code)."""
+    """Where compiled shaders and pipelines are kept between runs (SlangPy's shader cache): ORRUN_SHADER_CACHE (a
+    folder, or 0 for none), else the user's cache folder.
+
+    SlangPy evicts by the time since the computer started, so after a restart a full cache throws out what was just
+    compiled and keeps what nobody uses: Rendered then compiled its programs again, a minute and a half with the window
+    stopped, at every start (2026-12-21). So a folder never gets full: the next one starts empty and older ones go."""
     env = os.environ.get("ORRUN_SHADER_CACHE")
-    if env == "0":
-        return None
     if env:
-        return Path(env)
+        return None if env == "0" else Path(env)
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "orrunrender" / "shaders"
+    root = base / "orrunrender"
+    if root not in _CACHE_DIRS:
+        _CACHE_DIRS[root] = _open_cache(root)
+    return _CACHE_DIRS[root]
+
+
+_CACHE_DIRS: dict[Path, Path] = {}  # chosen once a process: a folder that fills up meanwhile stays in use
+
+
+def _open_cache(root: Path) -> Path:
+    import shutil
+
+    found = sorted((int(p.name[9:]), p) for p in root.glob("programs-*") if p.name[9:].isdigit())
+    n, now = found[-1] if found else (1, root / "programs-1")
+    try:
+        full = sum(f.stat().st_size for f in now.rglob("*") if f.is_file()) > CACHE_FULL
+    except OSError:
+        full = False
+    if full:
+        now = root / f"programs-{n + 1}"
+        for _, p in found:
+            shutil.rmtree(p, ignore_errors=True)  # one another window has open stays until next time
+    return now
+
+
+def worker_env(**more: str) -> dict[str, str]:
+    """The environment for a process of ours that renders or compiles: it uses the folder this one does, and so never
+    moves on from (and removes) a folder that is in use here."""
+    return dict(os.environ, ORRUN_SHADER_CACHE=str(shader_cache_dir() or 0), **more)
 
 
 def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
@@ -65,6 +100,8 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None, lu
     ``luid``: the adapter to use (backend.pick() chooses it); None: the driver's default."""
     opts = spy.SlangCompilerOptions()
     opts.include_paths = [HERE]
+    if salt is None and os.environ.get("ORRUN_COLD_SALT"):  # the same for every process of a cold-start check
+        salt = int(os.environ["ORRUN_COLD_SALT"])
     if salt is not None:
         opts.defines = {"COLD_SALT": str(int(salt))}
     if os.environ.get("ORRUN_SHADER_MODEL"):  # e.g. sm_6_6 (diagnostics)
@@ -74,12 +111,64 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None, lu
         opts.dump_intermediates_prefix = os.environ["ORRUN_GPU_DUMP"]
     kw = {}
     if cache is not None:
-        kw["shader_cache_path"] = str(cache)
+        kw.update(shader_cache_path=str(cache), shader_cache_size=CACHE_SIZE)
     if luid:
         kw["adapter_luid"] = list(luid)
     debug = os.environ.get("ORRUN_GPU_DEBUG") == "1"  # driver validation layers (diagnostics)
     return spy.Device(type=DEVICE_TYPES[api], enable_debug_layers=debug, enable_hot_reload=False,
                       compiler_options=opts, **kw)
+
+
+def ntc_constants(dev, ntc_mode: int):
+    """The module exporting NTC_MODE for the neural texture tier's programs, or None for mode 0 (texel tiles)."""
+    if not ntc_mode:
+        return None
+    return dev.load_module_from_source(f"ntc_mode_{ntc_mode}", f"export static const int NTC_MODE = {ntc_mode};\n")
+
+
+def link_program(dev, modules: list, entries: list, ntc_mode: int = 0):
+    c = ntc_constants(dev, ntc_mode)
+    mods = list(modules) + ([c] if c is not None else [])
+    return dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
+
+
+def load_program(dev, file: str, entries: list, ntc_mode: int = 0):
+    """A program that reads tiles, with the neural tier's mode linked in (the renderer and warm.py: the same
+    program, so the caches hold for both)."""
+    if not ntc_mode:
+        return dev.load_program(file, entries)
+    return link_program(dev, [dev.load_module(file)], entries, ntc_mode)
+
+
+# the real-time view's files, in the order every device loads them. Slang's hash of a program, SlangPy's cache key,
+# depends on what was loaded before it: a window that loads pt.slang first misses what the helper (warm.py) kept, and
+# translates the path tracer again, 5 s with the window stopped on the owner's PC (2026-12-21)
+VIEW_FILES = ("rt.slang", "rt_update.slang", "pt.slang", "post.slang")
+
+_KERNELS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # device -> {what: (program, kernel)}
+
+
+def device_kernels(dev) -> dict:
+    """The compute kernels kept for ``dev`` until it closes."""
+    made = _KERNELS.get(dev)
+    if made is None:
+        made = _KERNELS[dev] = {}
+        dev.register_device_close_callback(lambda _dev, made=made: made.clear())  # a program keeps its device alive
+    return made
+
+
+def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0):
+    """(program, compute kernel) of ``load_program``, made once a device: a second renderer on it (a changed light or
+    shot in the app's Rendered view) binds the pipeline the first one made. A kernel of its own would have the driver
+    compile it again, a minute for the path tracer, with the window stopped."""
+    made = device_kernels(dev)
+    if VIEW_FILES not in made:
+        made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
+    key = (file, tuple(entries), int(ntc_mode))
+    if key not in made:
+        prog = load_program(dev, file, list(entries), ntc_mode)
+        made[key] = (prog, dev.create_compute_kernel(prog))
+    return made[key]
 
 
 def _build(device, desc, kind):
@@ -587,9 +676,7 @@ class SlangRenderer:
         sun = scene.with_lamp_geometry().sun
         self.sun = sun
         t0 = time.perf_counter()
-        prog = self._program()
-        # film v2: a film program built for the ray-tracing pipeline only (FilmRenderer._rg) has no compute kernel
-        self.kernel = None if getattr(self, "_rg", None) is not None else dev.create_compute_kernel(prog)
+        prog, self.kernel = self._main_kernel()
         self.timings["compile_s"] = time.perf_counter() - t0
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
@@ -700,27 +787,24 @@ class SlangRenderer:
         self.blases = blases
         self.keep += blases + [il]
 
-    def _program(self):
-        return self.load_program("pt.slang", ["pt_main"])
+    def _main_kernel(self) -> tuple:
+        """(program, compute kernel) this renderer draws with."""
+        return self.shared_kernel("pt.slang", ["pt_main"])
 
     # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
     def ntc_constants(self):
         """The module exporting this renderer's NTC_MODE, or None when no store is neural."""
-        if not self.ntc_mode:
-            return None
-        return self.dev.load_module_from_source(f"ntc_mode_{self.ntc_mode}",
-                                                f"export static const int NTC_MODE = {self.ntc_mode};\n")
+        return ntc_constants(self.dev, self.ntc_mode)
 
     def link(self, modules: list, entries: list):
         """link_program over ``modules`` (entry points named in the first) with the neural tier's mode."""
-        c = self.ntc_constants()
-        mods = list(modules) + ([c] if c is not None else [])
-        return self.dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
+        return link_program(self.dev, modules, entries, self.ntc_mode)
 
     def load_program(self, file: str, entries: list):
-        if not self.ntc_mode:
-            return self.dev.load_program(file, entries)
-        return self.link([self.dev.load_module(file)], entries)
+        return load_program(self.dev, file, entries, self.ntc_mode)
+
+    def shared_kernel(self, file: str, entries: list):
+        return shared_kernel(self.dev, file, entries, self.ntc_mode)
 
     def _ntc_pick(self, scene, textures: str, budget, settings, log) -> tuple[dict, list]:
         """{id(store): NtcModel} for the stores that go neural, and the stores auto wanted neural but found no cached

@@ -212,6 +212,7 @@ class FinalRender(QObject):
         self.notes = sorted(notes)
         self.spp = settings.spp
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
+                                     env=O.worker_env(),
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      encoding="utf-8", errors="replace")  # native code writes here too
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()

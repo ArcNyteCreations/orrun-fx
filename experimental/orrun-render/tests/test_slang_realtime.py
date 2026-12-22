@@ -200,6 +200,62 @@ def test_still_view_converges_to_the_full_paths():
     assert info.moving and vp.image8().shape == (24, 32, 3)
 
 
+def test_a_still_flat_face_shows_no_specks():
+    """The owner, 2026-12-21: a plain box looked rough close up. The first full paths of a still view were shown raw,
+    one or two bright specks a few pixels apart; they are filtered until enough have gathered."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Lamp, Material, Scene, Sky
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc = Scene()  # the studio light on the default plastic, as the box was
+    sc.camera = Camera(position=(0.0, -1.2, 1.0), target=(0.0, 0.0, 1.0), up=(0.0, 0.0, 1.0), fov_deg=9.0,
+                       width=64, height=48)
+    sc.materials = [Material(albedo=(0.32, 0.32, 0.34), bsdf=Principled(roughness=0.35))]
+    sc.sky = Sky(zenith=(0.13, 0.14, 0.16), horizon=(0.34, 0.345, 0.355), ground=(0.07, 0.07, 0.072))
+    sc.lamps = [Lamp(kind="sun", power=3.2, rotation=(0.9224, 0.2989, 0.2445, 0.0), angle=0.035)]
+    face = np.array([[-0.2, 0, 0], [0.2, 0, 0], [0.2, 0, 1.8], [-0.2, 0, 1.8]], float)
+    sc.add_mesh("face", face, np.array([[0, 1, 2], [0, 2, 3]]), 0)
+    floor = np.array([[-20, -20, 0], [20, -20, 0], [20, 20, 0], [-20, 20, 0]], float)
+    sc.add_mesh("floor", floor, np.array([[0, 1, 2], [0, 2, 3]]), 0)
+    vp = SlangViewport(sc, api="vulkan", warm=2)
+    vp.frame()
+    for _ in range(12):
+        vp.frame()
+    g = vp.linear().mean(-1)
+    near = (g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]) / 4
+    assert g.mean() > 0.0 and (g[1:-1, 1:-1] - near).std() < 0.02 * g.mean()
+
+
+def test_the_warmer_knows_every_program_a_view_makes(monkeypatch):
+    """warm.PROGRAMS is what a helper process compiles before the app's window binds it: a program left out would
+    be compiled on the window's thread, which stops answering meanwhile (2026-12-21)."""
+    from orrunrender.bench.scenes import live_lights
+    from orrunrender.slang import make_device, warm
+    from orrunrender.slang.viewport import SlangViewport
+
+    made: list = []
+    real = spy.Device.create_compute_kernel
+
+    def note(self, program, *a, **k):
+        made.append(sorted(e.name for e in program.layout.entry_points))
+        return real(self, program, *a, **k)
+
+    monkeypatch.setattr(spy.Device, "create_compute_kernel", note)
+    sc = live_lights(16)  # a field, meshes and lamps: ReSTIR's program too
+    dev = make_device("vulkan")  # its own: a device keeps its kernels, so a shared one may have them all
+    vp = SlangViewport(sc, device=dev, warm=0)
+    vp.close()
+    assert {e for es in made for e in es} == {e for _, e, _ in warm.PROGRAMS}
+    made.clear()
+    again = SlangViewport(live_lights(16), device=dev, warm=0)  # a changed light or shot: a new renderer
+    again.close()
+    assert not made, "a second view compiles nothing: the driver would stop the window for a minute"
+    assert again.r.kernel is vp.r.kernel
+    del vp, again
+    dev.close()
+    assert not warm.wants_neural(sc) and not warm.wants_neural(sc, "neural"), "no textures: nothing can go neural"
+
+
 def test_budget_steps_cache_rays_down():
     from orrunrender.slang.viewport import RAYS_STEPS, SlangViewport
 
