@@ -206,10 +206,11 @@ class LiveField:
     """What the viewport traces for a field node: the brick store, its packed textures and bounds, and the field
     itself (shape names for picking, the modeling tools' exact reads)."""
 
-    __slots__ = ("field", "fine", "hi", "lip", "lo", "node", "packed", "store")
+    __slots__ = ("field", "fine", "finer", "hi", "lip", "lo", "node", "packed", "store")
 
     def __init__(self, node: str, field, store, packed: dict, fine: bool):
         self.node, self.field, self.store, self.packed, self.fine = node, field, store, packed, fine
+        self.finer = None  # of a quick picture of the paint: gives the one with the fine paint (cooks it when it must)
         self.lip = packed["lip"]
         lo, hi = store.bounds()
         pad = 2.0 * store.cell

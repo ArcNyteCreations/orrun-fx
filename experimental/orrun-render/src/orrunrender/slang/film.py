@@ -18,7 +18,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
+from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
@@ -533,6 +533,10 @@ class FilmRenderer(SlangRenderer):
                     pad[:, :min(vals.shape[1], 3)] = vals[:, :3]
                     f3.append(pad)
                     n3 += len(vals)
+                    if self.room and ch.r > QUICK_R and name not in G.RECIPE_CH and name not in ("skin_epi", "skin_derm"):
+                        self._room_at.setdefault(si, {})[name] = n3
+                        f3.append(np.zeros((lv.ntiles * QUICK_R**2, 3)))
+                        n3 += len(f3[-1])
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))
             self._tile_at[si].update({c: (rs[k], t0s[k]) for k, c in enumerate(G.FCHANNELS) if rs[k]})  # retile()
@@ -552,6 +556,7 @@ class FilmRenderer(SlangRenderer):
             fr = np.array([st_r[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             ft = np.array([st_t0[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             a["g_f_r"], a["g_f_t0"] = fr.ravel(), ft.ravel()
+            self._fr6 = fr.copy(), ft.copy()
             a["g_inst_sg"] = np.array([st_sg[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             for f in scene.fields:
                 if f.bricks.channels.keys() & set(G.RECIPE_CH):
