@@ -10,7 +10,7 @@ import numpy as np
 
 NAMES = ("Left breast", "Right breast")
 LIMITS = {"size": (0.7, 1.3), "firmness": (0.4, 4.0), "support": (0.0, 1.0), "bounce": (0.0, 1.3)}
-USUAL = {"size": 1.0, "firmness": 1.0, "support": 0.0, "bounce": 1.0}
+USUAL = {"size": 1.0, "firmness": 1.0, "support": 0.0, "bounce": 1.0}  # a part that says nothing
 LARGEST = 1.1e-3  # [m^3] a breast is never made larger than this
 TISSUE = 250.0  # [Pa] shear stiffness
 VOLUME = 2.0e4  # [Pa] how strongly volume is kept: soft pieces kept harder than this lock up and stop swinging
@@ -20,19 +20,6 @@ LOSS = 0.15  # share of critical damping at the swing below
 SWING = 25.0  # [rad/s]
 TRAVEL = (0.035, 0.010)  # [m] where the ligaments go tight: bare, and in firm support
 GRAVITY = np.array([0.0, 0.0, -9.81])
-
-
-def part_of(name: str, values: dict) -> dict:
-    """A part's own settings, checked."""
-    if name not in NAMES:
-        raise ValueError(f"no part named {name!r} has settings of its own (there are {', '.join(NAMES)})")
-    for k, v in values.items():
-        if k not in LIMITS:
-            raise ValueError(f"{name} has no setting {k!r} (it has {', '.join(LIMITS)})")
-        lo, hi = LIMITS[k]
-        if not lo <= v <= hi:
-            raise ValueError(f"{name}: {k} must be between {lo:g} and {hi:g}, not {v!r}")
-    return {k: float(v) for k, v in values.items()}
 
 
 class Bust:

@@ -87,7 +87,7 @@ class TissueSolver:
                 w = (k + 1) / RAMP
                 w = w * w * (3 - 2 * w)
                 self._advance(c, blend(a, np.linalg.inv(self._root) @ self.goal, w), (1 - w) * e + w * self.goal_effort)
-            if far:
+            if far or self.model.grown:  # a muscle of another size: let the body take its new shape
                 for _ in range(RAMP // 2):
                     self._advance(c, self.world, self.effort)
             old = self.x

@@ -903,8 +903,16 @@ def a_benches(r, w):
                 r.choice(list(p.layers.values())).click()
             elif k < 0.8:
                 p.sliders[r.choice(list(p.sliders))].setValue(r.randint(0, 100))
-            elif k < 0.9:
+            elif k < 0.85:
                 r.choice([p.draft_btn, p.final_btn]).click()
+            elif k < 0.95:  # one muscle or breast: pick it, move one of its sliders, or put it back
+                p.pick(r.choice([None, "Left breast", "Left gluteus maximus"]))
+                shown = [s for row in p.part_rows.values() for s in row[1:2] if s.isVisible()]
+                if shown:
+                    r.choice(shown).setValue(r.randint(0, 100))
+                p.both.click()
+                if p.usual_btn.isEnabled() and r.random() < 0.3:
+                    p.usual_btn.click()
             else:
                 p.remove_btn.click()
     elif op == "group":

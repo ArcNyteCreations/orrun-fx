@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core import progress
 
-FLESH_COMMANDS = ("flesh_info", "flesh_setup", "flesh_set", "flesh_test", "flesh_remove")
+FLESH_COMMANDS = ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove")
 SETUP_STEPS = 10  # the words flesh/fit.py and flesh/tissue.py say on the way
 FLESH_READS = ("flesh_info", "flesh_test")
 QUALITY = {"draft": 0.012, "final": 0.008}  # [m] size of a piece of tissue
@@ -183,6 +183,26 @@ class FleshCommands:
             raise _err(str(e)) from None
         self._flesh_put(name, "tissue", new)
         return self.flesh_info(name)
+
+    def flesh_part(self, name: str, part: str, values: dict | None = None, both: bool = True) -> dict[str, Any]:
+        """Settings of one muscle or breast, on top of the whole body's. ``values``: size, firmness and strength of a muscle;
+        size, firmness, support and bounce of a breast (1 is as measured, support 0 is bare); None puts it back to usual.
+        ``both``: the same part on the other side too. One undo step. Returns the part's settings, their limits and usual."""
+        from . import parts
+
+        c = self._flesh_character(name)
+        if c.tier != "tissue":
+            raise _err(f"set up the flesh of {name} first (flesh_setup)")
+        own = {k: dict(v) for k, v in c.flesh.get("parts", {}).items()}
+        for p in dict.fromkeys([part, parts.other_side(part)] if both else [part]):
+            own[p] = {**own.get(p, {}), **values} if values is not None else {}
+        try:
+            own = parts.checked(own)
+        except (TypeError, ValueError, AttributeError) as e:
+            raise _err(str(e)) from None
+        flesh = {k: v for k, v in c.flesh.items() if k != "parts"}
+        self._flesh_put(name, "tissue", {**flesh, "parts": own} if own else flesh)
+        return {"name": name, "part": part, "values": {**parts.usual(part), **own.get(part, {})}, "limits": parts.limits(part), "usual": parts.usual(part)}
 
     def flesh_test(self, name: str, moves: list | None = None, frames: int = 12) -> dict[str, Any]:
         """Play the test poses on a character's flesh (side, front, down, elbow, squat, or some of them) and measure them.

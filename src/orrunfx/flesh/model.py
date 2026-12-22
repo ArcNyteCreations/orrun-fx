@@ -9,7 +9,8 @@ from dataclasses import asdict, dataclass, field
 import numpy as np
 
 from ..solid.model import SolidModel
-from .bust import Bust, part_of
+from .bust import Bust
+from .parts import MUSCLE_USUAL, checked
 from .pose import BonePose, carried
 from .shapes import PARTS
 from .tissue import EDGE
@@ -37,7 +38,7 @@ class TissueSettings:
     substeps: int = 8  # per frame
     newton: int = 2
     cg: int = 50
-    parts: dict = field(default_factory=dict)  # name of a breast -> its own settings (bust.LIMITS), where not the usual ones
+    parts: dict = field(default_factory=dict)  # name of a muscle or breast -> its own settings (parts.py), where not the usual ones
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -50,7 +51,7 @@ class TissueSettings:
         for k, (lo, hi) in limits.items():
             if not lo <= getattr(s, k) <= hi:
                 raise ValueError(f"flesh setting {k} must be between {lo:g} and {hi:g}, not {getattr(s, k)!r}")
-        s.parts = {k: part_of(k, v) for k, v in s.parts.items()}
+        s.parts = checked(s.parts)
         return s
 
 
@@ -89,7 +90,8 @@ class TissueModel:
         live = ~held & (np.where(h > 0, h, 999).min(1) >= h.max(1))
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live].astype(int), d["fill"][live].astype(np.float64)
         self.bust = Bust(d, live, self, s.parts) if "breast" in d and np.any(d["breast"]) else None
-        soft, keep, damping = s.fat + fill * (s.muscle - s.fat), s.volume, 0.0
+        firm, strong, grow = self._own(s.parts)
+        soft, keep, damping = s.fat + fill * (firm * s.muscle - s.fat), s.volume, 0.0
         if self.bust:
             self.x = x = self.bust.sized
             soft, keep, damping = self.bust.soften(soft, s.volume)
@@ -99,7 +101,8 @@ class TissueModel:
         w = np.nonzero((self.muscle >= 0) & (np.linalg.norm(fibre, axis=1) > 0.5))[0]
         a = d["along"][live][w].astype(np.float64)
         belly = _smooth((np.minimum(a, 1 - a) - BELLY[0]) / (BELLY[1] - BELLY[0]))
-        m.set_fibres(w, fibre[w], self.muscle[w], PULL * s.strength * belly * fill[w], SHORTEST, s.passive * fill[w])
+        m.set_fibres(w, fibre[w], self.muscle[w], PULL * s.strength * strong[w] * belly * fill[w], SHORTEST, s.passive * firm[w] * fill[w])
+        self._grow(m, fibre, grow)
         m.tet_f = m.tet_f.astype(np.float32)
         self.groups = int(self.muscle[w].max()) + 1 if len(w) else 1
         m.mass[self.hold > 0] = 0.0
@@ -115,6 +118,23 @@ class TissueModel:
             self.bust.hang(m, self.tri)
         self.bones = BonePose(shapes, joints, bind, {k[5:]: d[k] for k in d if k.startswith("ball ")})
         self._solid(shapes)
+
+    def _own(self, parts: dict):
+        """Per piece: its muscle's own firmness, strength and size."""
+        of = np.array([[{**MUSCLE_USUAL, **parts.get(n, {})}[k] for k in ("firmness", "strength", "size")] for n in self.names] + [[1.0] * 3])
+        return of[self.muscle].T  # -1, no muscle: the last row
+
+    def _grow(self, m, fibre, grow) -> None:
+        """Muscles made thicker or thinner: their pieces want another size across the fibre, and push the fat and skin out."""
+        w = np.nonzero(grow != 1.0)[0]
+        self.grown = bool(len(w))
+        if not len(w):
+            return
+        d, g = fibre[w], grow[w][:, None, None]
+        dd = np.einsum("ta,tb->tab", d, d)  # no fibre: it grows every way
+        back = (np.eye(3) - dd) / g + dd
+        m.tet_p[w, :9] = (m.tet_p[w, :9].reshape(-1, 3, 3).astype(float) @ back).reshape(-1, 9)
+        m.tet_p[w, 9] /= np.linalg.det(back)
 
     def _solid(self, shapes) -> None:
         """Long bones whose round end lies among the tissue: solid to it, so muscles slide over them instead of sinking in."""

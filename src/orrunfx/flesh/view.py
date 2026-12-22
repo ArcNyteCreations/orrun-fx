@@ -82,6 +82,31 @@ class Anatomy:
         self.names |= {"fat": ["Body fat"], "breasts": [f"{q.side.title()} breast" for q in self.breasts]}
         self.of |= {"fat": np.zeros(n, int), "breasts": near.argmax(0) if len(near) else np.zeros(n, int)}
 
+    def grow(self, parts: dict) -> None:
+        """Muscles drawn as thick as their own size makes them."""
+        self.thick = np.array([parts.get(n, {}).get("size", 1.0) for n in self.names["muscles"]])
+        if not hasattr(self, "across"):
+            p, of = self.rest["muscles"], self.of["muscles"]
+            self.usual, self.across = p, np.zeros_like(p)
+            for i in range(len(self.names["muscles"])):  # from its long axis outwards
+                w = of == i
+                v = p[w] - p[w].mean(0)
+                a = np.linalg.eigh(v.T @ v)[1][:, 2]
+                self.across[w] = v - np.outer(v @ a, a)
+        self.rest["muscles"] = self.usual + (self.thick[self.of["muscles"]] - 1)[:, None] * self.across
+
+    def part_at(self, layer: str, tri: int) -> str | None:
+        """The muscle or breast a layer's triangle is of; None for bone and body fat."""
+        return self.names[layer][self.of[layer][self.tris[layer][tri][0]]] if layer in ("muscles", "breasts") else None
+
+    def part_tris(self, name: str) -> tuple[str, np.ndarray, np.ndarray] | None:
+        """(its layer, its triangles, the layer's others)."""
+        for k in ("muscles", "breasts"):
+            if name in self.names[k]:
+                own = self.of[k][self.tris[k][:, 0]] == self.names[k].index(name)
+                return (k, self.tris[k][own], self.tris[k][~own]) if own.any() else None
+        return None
+
     def _normals(self, p) -> np.ndarray:
         f = self.faces
         fn = np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]])
@@ -121,6 +146,7 @@ def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("
             return None
         held.clear()
         a = held[key] = Anatomy(ch, c.package)
+    a.grow(c.flesh.get("parts", {}) if c.tier == "tissue" else {})
     world = world_from_spec(ch, pose_at(c, t))
     root = root_at(c, t)
     if root is not None:

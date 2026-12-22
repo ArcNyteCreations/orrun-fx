@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -20,8 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..flesh.bust import NAMES as BREASTS
 from ..flesh.check import MOVES
 from ..flesh.commands import FLESH_COMMANDS, SLIDERS
+from ..flesh.parts import OWN, limits, other_side, usual
 
 STEPS = 100  # of a slider
 
@@ -31,7 +34,11 @@ def _head(text: str) -> QLabel:
     h.setObjectName("sectionHead")
     return h
 
+
 UNDER_SKIN = ("fat", "breasts", "muscles", "bones")  # the layers, from the outside in
+PART_WORDS = {"size": ("Size", "Smaller to larger"), "firmness": ("Firmness", "Soft to firm"),
+              "strength": ("Flex strength", "How hard this muscle tightens"),
+              "support": ("Support", "Bare to a firm bra"), "bounce": ("Bounce", "None to a little more than natural; 1 is natural")}
 
 
 class FleshPanel(QWidget):
@@ -47,6 +54,8 @@ class FleshPanel(QWidget):
         self._loading = False
         self._held: dict = {}
         self._framed: str | None = None
+        self.part: str | None = None  # the muscle or breast being edited
+        window.viewport.on_flesh = self.clicked
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         page = QWidget()
@@ -65,6 +74,7 @@ class FleshPanel(QWidget):
         self._setup_rows(lay)
         self._layer_rows(lay)
         self._feel_rows(lay)
+        self._part_rows(lay)
         self._test_rows(lay)
         lay.addStretch(1)
         self.reload()
@@ -97,19 +107,19 @@ class FleshPanel(QWidget):
     def _layer_rows(self, lay) -> None:
         self.layers_head = _head("Layers")
         lay.addWidget(self.layers_head)
-        row = QHBoxLayout()
+        row = QGridLayout()
+        row.setColumnStretch(3, 1)
         self.layers: dict[str, QCheckBox] = {}
-        for k, label, tip in (("skin", "Skin", "The character's own skin, the final surface"),
+        for i, (k, label, tip) in enumerate((("skin", "Skin", "The character's own skin, the final surface"),
                               ("fat", "Fat", "The fat under the skin"),
                               ("breasts", "Breasts", "The breast tissue alone, on the chest muscles"),
                               ("muscles", "Muscles", "The fitted muscles, as the bones carry them"),
-                              ("bones", "Bones", "The fitted bones, where the rig puts them")):
+                              ("bones", "Bones", "The fitted bones, where the rig puts them"))):
             b = self.layers[k] = QCheckBox(label)
             b.setChecked(k == "skin")
             b.setToolTip(tip)
             b.toggled.connect(self.show_layers)
-            row.addWidget(b)
-        row.addStretch(1)
+            row.addWidget(b, i // 3, i % 3)
         lay.addLayout(row)
 
     def _feel_rows(self, lay) -> None:
@@ -134,6 +144,62 @@ class FleshPanel(QWidget):
             grid.addWidget(s, i, 1)
             grid.addWidget(v, i, 2)
         lay.addLayout(grid)
+
+    def _part_rows(self, lay) -> None:
+        lay.addWidget(_head("One part"))
+        self.part_box = QComboBox()
+        self.part_box.addItems(["Click a muscle or breast, or pick one", *BREASTS, *sorted(OWN)])
+        self.part_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.part_box.setMinimumContentsLength(16)
+        self.part_box.setToolTip("Settings for one muscle or breast only. With the skin off, click it in the view")
+        self.part_box.activated.connect(lambda i: self.pick(self.part_box.itemText(i) if i else None))
+        lay.addWidget(self.part_box)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(1, 1)
+        self.part_rows: dict[str, tuple[QLabel, QSlider, QLabel]] = {}
+        for i, (k, (label, tip)) in enumerate(PART_WORDS.items()):
+            s = QSlider(Qt.Orientation.Horizontal)
+            s.setRange(0, STEPS)
+            s.setToolTip(tip)
+            s.setAccessibleName(f"Part {label.lower()}")
+            v = QLabel()
+            v.setMinimumWidth(36)
+            v.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            s.valueChanged.connect(lambda _x, k=k: self._part_slid(k))
+            s.sliderReleased.connect(lambda k=k: self._set_part(k))
+            self.part_rows[k] = (QLabel(label), s, v)
+            for c, w in enumerate(self.part_rows[k]):
+                grid.addWidget(w, i, c)
+        lay.addLayout(grid)
+        row = QHBoxLayout()
+        self.both = QCheckBox("Left and right together")
+        self.both.setChecked(True)
+        self.usual_btn = QPushButton("Back to usual")
+        self.usual_btn.setToolTip("This part follows the whole-body settings again")
+        self.usual_btn.clicked.connect(lambda: self._send("flesh_part", part=self.part, values=None, both=self.both.isChecked()))
+        row.addWidget(self.both, 1)
+        row.addWidget(self.usual_btn)
+        lay.addLayout(row)
+
+    def _show_part(self, idle: bool, on: bool) -> None:
+        self.part_box.setEnabled(on)
+        self.part_box.setCurrentText(self.part) if self.part else self.part_box.setCurrentIndex(0)
+        lim = limits(self.part) if self.part else {}
+        own = self.info.get("settings", {}).get("parts", {}).get(self.part, {}) if self.part else {}
+        for k, row in self.part_rows.items():
+            for w in row:
+                w.setVisible(k in lim)
+            if k in lim:
+                lo, hi = lim[k]
+                x = own.get(k, usual(self.part)[k])
+                row[1].setEnabled(idle and on)
+                row[1].setValue(round(STEPS * (x - lo) / (hi - lo)))
+                row[2].setText(f"{x:.2f}")
+        self.both.setVisible(bool(lim))
+        self.usual_btn.setVisible(bool(lim))
+        self.usual_btn.setEnabled(idle and on and bool(own))
 
     def _test_rows(self, lay) -> None:
         lay.addWidget(_head("Test poses"))
@@ -232,6 +298,7 @@ class FleshPanel(QWidget):
                 fix.setVisible(bool(found))
                 fix.setEnabled(idle and on)
                 fix.setToolTip(". ".join(f["fix"] for f in found))
+            self._show_part(idle, on)
             self.test_btn.setEnabled(idle and on)
             self.bake_btn.setEnabled(idle and on)
         finally:
@@ -278,6 +345,52 @@ class FleshPanel(QWidget):
         if abs(t - self.info.get("sliders", {}).get(k, -1)) > 0.004:
             self._send("flesh_set", sliders={k: t})
 
+    def _part_value(self, k: str) -> float:
+        lo, hi = limits(self.part)[k]
+        x = lo + (hi - lo) * self.part_rows[k][1].value() / STEPS
+        like = usual(self.part)[k]
+        return like if abs(x - like) < 0.6 * (hi - lo) / STEPS else round(x, 3)  # the usual value can be hit again
+
+    def _part_slid(self, k: str) -> None:
+        if self._loading or self.part is None:
+            return
+        self.part_rows[k][2].setText(f"{self._part_value(k):.2f}")
+        if not self.part_rows[k][1].isSliderDown():
+            self._set_part(k)
+
+    def _set_part(self, k: str) -> None:
+        x = self._part_value(k)
+        own = self.info.get("settings", {}).get("parts", {})
+        for n in (self.part, other_side(self.part)) if self.both.isChecked() else (self.part,):
+            if abs(own.get(n, {}).get(k, usual(n)[k]) - x) > 1e-6:
+                self._send("flesh_part", part=self.part, values={k: x}, both=self.both.isChecked())
+                return
+
+    def pick(self, part: str | None) -> None:
+        """Edit this muscle or breast, and light it up."""
+        self.part = part
+        if part is not None and self.info.get("fitted"):
+            layer = "breasts" if part in BREASTS else "muscles"
+            for k, want in ((layer, True), ("skin", False), ("fat", False)):
+                if self.layers[k].isChecked() != want:
+                    self.layers[k].setChecked(want)
+        self._show()
+
+    def clicked(self, o, d) -> bool:
+        """A click in the view with the skin off: the part under it, or none."""
+        a = next(iter(self._held.values()), None)
+        layers = self.win.viewport.flesh_layers.get(self.name, {})
+        if a is None or layers.get("skin", True) or not self.info.get("on"):
+            return False
+        from .picking import ray_triangle_hit
+
+        hits = [(*h, k) for k in UNDER_SKIN if k in layers and (k != "fat" or "breasts" not in layers) and (h := ray_triangle_hit(o, d, *layers[k]))]
+        part = a.part_at(min(hits)[2], min(hits)[1]) if hits else None
+        if part is None:
+            return False
+        self.pick(part)
+        return True
+
     def test(self, moves: list | None) -> None:
         self._send("flesh_test", "Playing the test poses…", moves=moves)
 
@@ -315,6 +428,9 @@ class FleshPanel(QWidget):
             if got is not None:
                 a, pts = got
                 view.flesh_layers = {self.name: {"skin": "skin" in on, **{k: (pts[k], a.tris[k]) for k in UNDER_SKIN if k in on}}}
+                lit = a.part_tris(self.part) if self.part else None
+                if lit is not None:
+                    view.flesh_layers[self.name]["part"] = lit
                 shown = view.characters().get(self.name, {}).get("mesh") if view.snapshot is not None else None
                 if not shown and self.name != self._framed and len(view.flesh_layers[self.name]) > 1:
                     self._framed = self.name  # nothing cooked, so nothing to look at yet: bring the body into the shot, once

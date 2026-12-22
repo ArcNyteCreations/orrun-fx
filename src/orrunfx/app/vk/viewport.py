@@ -583,13 +583,20 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                          shrink=VM.WIRE_POINT if mode == "wire" else 1.0)
 
     def _draw_flesh(self) -> None:
-        """Muscles and bones of the characters the Flesh panel looks into, where the rig and the pose put them."""
+        """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
         for name, layers in self.flesh_layers.items():
+            lit = layers.get("part", (None, None, None))
             for k in ("bones", "muscles", "breasts", "fat"):
-                if name not in self.hidden and k in layers:
-                    pts, tris = layers[k]
-                    self._mesh(pts, self._vertex_normals(f"flesh:{k}:{name}", pts, tris), tris, base=_rgb(f"flesh.{k}"),
+                if name in self.hidden or k not in layers:
+                    continue
+                pts, tris = layers[k]
+                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb(f"flesh.{k}")
+                if k == lit[0]:
+                    self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
                                **self._film_material("clay"))
+                    tris = lit[2]
+                if len(tris):
+                    self._mesh(pts, nrm, tris, base=base, **self._film_material("clay"))
 
     def _draw_ghosts(self) -> None:
         ghosts = getattr(self, "live_ghosts", None)
