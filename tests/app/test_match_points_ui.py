@@ -2,7 +2,6 @@
 """File > Match Points in the real window: clicks, drags, undo, save and load, check and move (docs/plans/match-points.md)."""
 
 import os
-import time
 
 import numpy as np
 import pytest
@@ -10,6 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 import orrunfx_match_bodies as B  # noqa: E402
+from orrunfx_testing import wait_until  # noqa: E402
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -30,11 +30,7 @@ def files(tmp_path_factory):
 
 
 def until(app, ok, seconds=60.0):
-    end = time.monotonic() + seconds
-    while not ok():
-        assert time.monotonic() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.002)
+    wait_until(ok, seconds, pump=app.processEvents)
 
 
 @pytest.fixture

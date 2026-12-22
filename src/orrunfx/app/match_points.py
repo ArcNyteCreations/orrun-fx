@@ -40,7 +40,7 @@ SIDE_NAMES = {"a": "Body that stays", "b": "Source body"}
 CLICK_SLOP = 4  # px a press may move and still be a click
 DOT = 9  # px, a dot's radius
 COARSE = 4  # one ray per this many pixels while the view moves
-ANCHOR_COLOUR, CHECK_COLOUR = "#38c6d9", "#f2b13c"
+DOT_TOKENS = {PT.ANCHOR: "state.cooking", PT.CHECK: "state.warning"}
 VIEWS = {"Front": (0.0, 0.0), "Left": (90.0, 0.0), "Right": (-90.0, 0.0), "Below": (0.0, -50.0)}
 
 
@@ -209,7 +209,7 @@ class BodyView(QWidget):
             if name == self._drag and self._drag_at is not None:
                 at = self._drag_at
             c = QPointF(*self.pixel(at))
-            colour = QColor(ANCHOR_COLOUR if role == PT.ANCHOR else CHECK_COLOUR)
+            colour = QColor(TOKENS[DOT_TOKENS[role]])
             if self.hidden(at):
                 colour.setAlpha(70)
             p.setPen(QPen(QColor("white") if name == self.active else colour, 2))
@@ -344,7 +344,7 @@ class MatchPoints(QWidget):
 
         self.prompt = QLabel()
         self.prompt.setWordWrap(True)
-        self.prompt.setStyleSheet(f"font-size: 16px; color: {TOKENS['text.hi']}; padding: 6px 0;")
+        self.prompt.setStyleSheet(f"font-size: 15px; color: {TOKENS['text.hi']}; padding: 6px 0;")
         lay.addWidget(self.prompt)
 
         mid = QHBoxLayout()

@@ -84,6 +84,17 @@ def test_doubts_point_at_a_misplaced_or_swapped_point(pair):
     assert any("swapped" in d["why"] and d["side"] == "b" for d in PT.doubts(every))
 
 
+def test_a_very_dense_body_is_not_refused_for_its_own_triangles():
+    """A 33-million-triangle sculpt starts above the splitting limit; only what splitting adds counts."""
+    V, F = B.torso(0.02, **B.KEEP)
+    go = np.ones(len(F), bool)
+    h = float(np.percentile(S.edge_lengths(V, F), 99))
+    _, _, G, *_ = S.split_long(V, np.arange(len(V)), F, go, h, limit=len(F) // 2)
+    assert len(G) > len(F)
+    with pytest.raises(ValueError, match="would need over"):
+        S.split_long(V, np.arange(len(V)), F, go, h / 20, limit=len(F) // 2)
+
+
 def test_too_few_anchors_is_refused(pair):
     a, b, m, _ = pair
     _, pa, pb = PT.pairs(m, PT.ANCHOR)

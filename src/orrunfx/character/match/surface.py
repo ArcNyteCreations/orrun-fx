@@ -46,6 +46,7 @@ def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray, 
     their numbers and order (outside triangles first)."""
     P, W, VT = P.copy(), W.copy(), None if VT is None else VT.copy()
     out, F = F[~region], F[region]
+    given = len(F)
     FTo, FT = (None, None) if FT is None else (FT[~region], FT[region])
     Mo, M = (None, None) if M is None else (M[~region], M[region])
     big = int(W.max()) + 1
@@ -67,8 +68,8 @@ def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray, 
         mark &= ~np.isin(ew[:, 0] * span + ew[:, 1], rim)
         if not mark.any():
             break
-        if len(F) + 2 * int(mark.sum()) > limit:
-            raise ValueError(f"the region would need over {limit:,} triangles; use a coarser detail size")
+        if len(F) + 2 * int(mark.sum()) > limit + given:  # a dense scan may well start above the limit
+            raise ValueError(f"the region would need over {limit + given:,} triangles; use a coarser detail size")
         new_w = np.full(len(ew), -1, np.int64)
         new_w[mark] = big + np.arange(int(mark.sum()))
         big += int(mark.sum())
