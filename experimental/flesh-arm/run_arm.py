@@ -20,6 +20,7 @@ from orrunfx.solid.core import SolidCore  # noqa: E402
 ENV = os.environ.get
 OUT = Path(ENV("FLESH_OUT", str(HERE.parents[1] / "slang-out")))
 FULL = np.radians(110.0)
+PARTS = 4  # calls per frame; the substeps are shared between them
 
 
 def say(**k):
@@ -37,17 +38,17 @@ def play(arm, pose, act, frames, sub, newton, cg, watch=()):
     prev, ms, keep, gpu = pose(0), [], {}, []
     for f in range(frames):
         t = time.perf_counter()
-        nxt = pose(f + 1)
-        for a in range(1):
-            c.set_activation(arm.activation(act(f + 0.5)))
+        for a in range(PARTS):  # bones move in a straight line within one call, so a frame is cut into smooth pieces
+            nxt = pose(f + (a + 1) / PARTS)
+            c.set_activation(arm.activation(act(f + (a + 0.5) / PARTS)))
             c.set_kinematic(prev, nxt)
-            c.step(1 / FPS, sub)
+            c.step(1 / FPS / PARTS, sub // PARTS)
+            prev = nxt
         x = c.positions()
         ms.append(1e3 * (time.perf_counter() - t))
         rec = next(iter(c._recs.values()), None)
         if rec is not None:
-            gpu.append(rec.gpu_ms())
-        prev = nxt
+            gpu.append(PARTS * rec.gpu_ms())
         if not np.isfinite(x).all():
             say(error="not finite", frame=f)
             break
@@ -83,15 +84,18 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
             say(case=case, girth_mm=round(1e3 * arm.girth(x), 1), pct=round(100 * (arm.girth(x) / arm.girth(arm.x) - 1), 1))
         elif case == "swing":  # 90 degrees at the shoulder in a quarter second, stop dead, then settle
             def pose(t):
-                return arm.posed(0.35, np.radians(90) * smooth(t / 6))
+                return arm.posed(0.0, np.radians(90) * smooth(t / 6))
 
             marks = tuple(range(1, 13))
             _, a, tm = play(arm, pose, lambda t: 0.0, 12, sub, newton, cg, marks)
-            _, b, tm4 = play(arm, pose, lambda t: 0.0, 12, sub, newton * 2, cg * 2, marks)
-            far = {f: 1e3 * np.linalg.norm(a[f] - b[f], axis=1) for f in a if f in b}
-            lag = {f: 1e3 * np.linalg.norm(b[f] - pose(f), axis=1).max() for f in b}
-            say(case=case, **tm, ms_frame_4x=tm4["ms_frame"], worst_mm=round(max(v.max() for v in far.values()), 2),
-                mean_mm=round(max(v.mean() for v in far.values()), 3), real_jiggle_mm=round(max(lag.values()), 1), **arm.report(a[max(a)]))
+            far = {}
+            for name, kw in (("effort_4x", (sub, 2 * newton, 2 * cg)), ("substeps_4x", (4 * sub, newton, cg))):
+                _, b, tb = play(arm, pose, lambda t: 0.0, 12, *kw, marks)
+                d = [1e3 * np.linalg.norm(a[f] - b[f], axis=1) for f in a if f in b]
+                lag = max(1e3 * np.linalg.norm(b[f] - pose(f), axis=1).max() for f in b)
+                far[name] = {"worst_mm": round(max(v.max() for v in d), 2), "mean_mm": round(max(v.mean() for v in d), 3), "jiggle_mm": round(lag, 1), **tb}
+            lag = max(1e3 * np.linalg.norm(a[f] - pose(f), axis=1).max() for f in a)
+            say(case=case, **tm, jiggle_mm=round(lag, 1), worst_inside_out=max(int((arm.J(v) <= 0).sum()) for v in a.values()), **far, **arm.report(a[max(a)]))
             np.savez_compressed(OUT / f"flesh-swing{tag}.npz", **{f"f{k}": v.astype(np.float32) for k, v in a.items()})
         elif case == "reference":  # the separate solver, same steps, no contact
             from reference import Reference
@@ -117,14 +121,8 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
 if __name__ == "__main__":
     if ENV("FLESH_CASES"):
         run()
-    else:  # the GPU run: contact settings on the relaxed bend first, then the cases with each
-        run("arm-8.npz", "bend,relaxed,reference", tag="-coarse")
-        for tag, env in (("", {}), ("-redetect", {"FLESH_REDETECT": "1"}), 
-                         ("-sub24", {"FLESH_SUB": "24"}), ("-newton4", {"FLESH_NEWTON": "4"})):
-            os.environ.update(env)
-            run(cases="bend,relaxed", tag=tag)
-            for k in env:
-                del os.environ[k]
-        run(cases="swing", tag="-swing")
-        os.environ["FLESH_SUB"] = "24"
-        run(cases="swing", tag="-swing24")
+    else:  # the GPU run
+        run("arm-8.npz", "swing", tag="-coarse")
+        run()
+        os.environ["FLESH_SUB"] = "16"
+        run(cases="swing", tag="-swing16")

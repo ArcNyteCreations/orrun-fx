@@ -42,3 +42,9 @@ bodies, the FLESH bench, the scene format. Pictures are of the atlas arm only.
   20 mm at rest (`rest_min`), and the contact push is softer (1000 N/m, was 10 000). Inside out at full bend is then the
   same as with contact off (32 of 175,032 pieces, all at the joint). Cost: skin within that distance can overlap a
   little; 56 skin crossings are left at full bend. Finding contacts again each Newton step is now off by default.
+- The first GPU swing (run 51031160177) failed P1 and P5 because of the test, not the solver: the arm starts straight,
+  but the swing's first pose was bent by 20 degrees, so the bones jumped there in one step. The swing now starts from the
+  rest pose. Bones also move along a curve within a frame (4 pieces) instead of one straight line.
+- P5 is reported two ways, because "4x the effort" can mean more solving per substep or more substeps.
+- Tried for the pinched crease and the sharp elbow tip: `rest_min` 10 mm (no change) and a skin of 300 N/m (rounder
+  elbow, but a worse crease and volume -0.58 %). Neither kept; skin that slides over bone is the likely fix.
