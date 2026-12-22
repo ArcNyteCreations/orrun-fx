@@ -1155,6 +1155,13 @@ def a_weather(r, w):
     w.add_weather(r.choice(["rain", "downpour", "snowfall", "blizzard", "after_rain"]))
 
 
+def a_effect(r, w):
+    """Add a ready energy effect (a subnet of nodes): force field, portal, beam, lightning, shockwave, spell, black hole."""
+    from orrunfx.core.effect_presets import EFFECTS
+
+    w.add_effect(r.choice(list(EFFECTS)))
+
+
 def a_flags(r, w):
     """Toggle display, bypass and template flags by strip, hotkey and command, then scrub, as a TD would."""
     nodes = list(w.engine.scene.graph["nodes"])
@@ -2114,7 +2121,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_weather, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_weather, 1), (a_effect, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))

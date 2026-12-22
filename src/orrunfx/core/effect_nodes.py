@@ -260,7 +260,7 @@ def _glow_look(ctx, inputs, p):
     size[m] *= (1.0 - float(p["shrink"]) * u)[m]
     glow = np.array(g.read("point", "glow"), float) if g.has_attrib("point", "glow") else np.zeros((n, 3))
     glow[m] = (c * (float(p["strength"]) * fade)[:, None])[m]
-    if not (size > 0.0).any():
+    if n and not (size > 0.0).any():
         raise GraphError(f"node {ctx.node_id!r}: the points have no pscale; set a Thickness")
     cd = np.array(g.read("point", "Cd"), float) if g.has_attrib("point", "Cd") else np.full((n, 3), 0.8)
     cd[m] = np.asarray(p["body"], float)
@@ -312,6 +312,19 @@ def _gas_node_glow(ctx, inputs, p):
     g = g.copy()
     g.set_attrib("detail", "gas_glow", [json.dumps(glow_settings(p), sort_keys=True)], type="string")
     return {"geometry": g}
+
+
+@node("effect_timing", "Effect Timing", "effects", "geometry", outputs=[GEO_OUT],
+      params={"size": ParamSpec("Size", "m", 0.0, 1e6, 0.0, 20.0, 0.05, 2, help="How far it gets"),
+              "start": ParamSpec("Start frame", "", -1e6, 1e6, 0.0, 240.0, 1.0, 1, help="When it goes off"),
+              "duration": ParamSpec("Duration", "s", 0.01, 1e5, 0.1, 5.0, 0.05, 2, help="How long it lasts"),
+              "strength": ParamSpec("Strength", "", 0.0, 1e4, 0.0, 5.0, 0.05, 2, help="How bright and strong")},
+      defaults={"size": 3.0, "start": 10.0, "duration": 0.8, "strength": 1.0},
+      summary="{size} from frame {start}, over {duration}")  # fmt: skip
+def _effect_timing(ctx, inputs, p):
+    """Holds the settings of an effect that happens once. Other nodes read them with expressions: ch("timing.size"). It
+    makes nothing itself."""
+    return {"geometry": Geometry()}
 
 
 @node("effect_output", "Effect Output", "effects", "output", inputs=[GEO_IN], outputs=[GEO_OUT],

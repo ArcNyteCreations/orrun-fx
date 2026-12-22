@@ -1,5 +1,5 @@
 {
- "api": "1.4",
+ "api": "1.5",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1165,6 +1165,12 @@
    "spacing": "optional",
    "tier": "optional"
   },
+  "create_effect": {
+   "kind": "required",
+   "name": "optional",
+   "position": "optional",
+   "size": "optional"
+  },
   "create_node": {
    "name": "optional",
    "params": "optional",
@@ -1875,6 +1881,7 @@
   },
   "list_assets": {},
   "list_bricks": {},
+  "list_effects": {},
   "list_fastener_styles": {},
   "list_joints": {},
   "list_light_presets": {
