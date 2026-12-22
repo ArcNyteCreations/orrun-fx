@@ -20,7 +20,7 @@ from ..simkit.prims import Kernels, Mesh, buffer
 from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
-ENTRIES = ("sd_begin", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
+ENTRIES = ("sd_begin", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
            "nt_trial", "nt_energy", "nt_tri")
 
@@ -98,6 +98,7 @@ class SolidCore:
         self.gravity_on = 1.0
         self.friction_scale = 1.0
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
+        self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self._recs: dict = {}
         self._dirty = True
         self.ckpt = np.zeros(0, np.uint8)  # the GPU buffers at the last checkpoint (before_checkpoint)
@@ -359,7 +360,7 @@ class SolidCore:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
 
     def _recording(self, substeps: int, h: float):
-        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, bool(self.cmesh is not None and not self._cmesh_built),
+        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
         if rec is not None:
@@ -383,14 +384,13 @@ class SolidCore:
                     self.smesh.record_refit(rec)
                 else:
                     self.smesh.record_build(rec, self.b["xd" if self.carry else "xs"], self.b["smesh_tri"], nt)
-            big = max(n, nt, ne, 1)
-            rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
-            rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
-            if self.smesh is not None and ne:
-                rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
-            rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
+            self._record_detect(rec, h, s, n, nt, ne)
             if self.mode == "newton":
                 for it in range(self.newton_steps):
+                    if it and self.redetect and self.carry and self.smesh is not None:
+                        rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n))
+                        self.smesh.record_refit(rec)
+                        self._record_detect(rec, h, s, n, nt, ne)
                     self._record_newton(rec, h, s, n)
                     if nsp + npin:
                         rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
@@ -407,6 +407,14 @@ class SolidCore:
         rec.end()
         self._recs[key] = rec
         return rec, key
+
+    def _record_detect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
+        big = max(n, nt, ne, 1)
+        rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
+        rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
+        if self.smesh is not None and ne:
+            rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
+        rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
 
     def _record_newton(self, rec, h: float, s: int, n: int) -> None:
         """One Gauss-Newton step: gradient + block preconditioner, ``cg_iterations`` of PCG, truncated update."""
@@ -447,7 +455,7 @@ class SolidCore:
             self._dirty = False
         rec, key = self._recording(substeps, h)
         rec.submit()
-        first = key[7] or key[8]
+        first = key[-2] or key[-1]
         if first:  # BVHs built: later calls refit
             if self.cmesh is not None:
                 self._cmesh_built = True

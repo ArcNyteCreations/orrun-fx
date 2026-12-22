@@ -11,6 +11,7 @@ FAT, MUSCLE = 2.0e3, 8.0e3  # shear stiffness [Pa]
 BULK = 5.0e5  # Lame lambda [Pa]: how strongly volume is kept
 PULL = 1.5e5  # active stiffness [Pa]; full activation at rest length pulls 0.4 x this = 60 kPa
 SHORTEST = 0.6
+BELLY = (0.12, 0.35)  # along a muscle, from each end: no pull before the first, full pull after the second (tendon ends)
 PASSIVE = 3.0e4
 FLEXORS = (0, 1, 2, 6)  # biceps x2, brachialis, brachioradialis
 JOINT = 0.012  # bone nodes this close to the hinge line are let go: the joint space is soft
@@ -36,7 +37,9 @@ class Arm:
         m = SolidModel(np.zeros((0, 3)), np.zeros(0))
         m.add_tets(x, self.tet, 1050.0, FAT + fill * (MUSCLE - FAT), bulk)
         w = np.nonzero(self.muscle >= 0)[0]
-        m.set_fibres(w, d["fibre"][live][w], self.muscle[w], pull * fill[w], SHORTEST, PASSIVE * fill[w])
+        s = d["along"][live][w].astype(np.float64)
+        belly = smooth((np.minimum(s, 1 - s) - BELLY[0]) / (BELLY[1] - BELLY[0]))
+        m.set_fibres(w, d["fibre"][live][w], self.muscle[w], pull * belly * fill[w], SHORTEST, PASSIVE * fill[w])
         m.tet_f = m.tet_f.astype(np.float32)
         m.mass[hold > 0] = 0.0
         m.gravity = (0.0, 0.0, 0.0)  # the scanned shape already hangs under gravity
@@ -87,7 +90,7 @@ class Arm:
         return {"volume_pct": round(100 * (np.average(J, weights=vol) - 1), 3), "inside_out_pct": round(100 * float((J <= 0).mean()), 3),
                 "muscle_volume_pct": mus}
 
-    def girth(self, x, z=1.115):
+    def girth(self, x, z=1.14):
         """Length of tape round the upper arm at height ``z`` [m] of the unbent upper arm (convex hull of the skin
         cut there)."""
         from scipy.spatial import ConvexHull

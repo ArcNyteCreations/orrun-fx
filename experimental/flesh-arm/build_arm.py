@@ -23,8 +23,8 @@ MUSCLES = ["Long head of left biceps brachii", "Short head of left biceps brachi
            "Left flexor carpi radialis", "Left palmaris longus", "Left flexor digitorum superficialis",
            "Left flexor digitorum profundus", "Humeral head of left flexor carpi ulnaris", "Ulnar head of left flexor carpi ulnaris",
            "Left supinator", "Left anconeus", "Left flexor pollicis longus", "Left abductor pollicis longus"]
-LO, HI = np.array([95.0, -215.0, 825.0]), np.array([335.0, 45.0, 1185.0])  # mm: from the armpit to above the wrist
-SIDE = ([825.0, 950.0, 1040.0, 1130.0, 1185.0], [165.0, 165.0, 156.0, 157.0, 157.0])  # z -> x between trunk and arm [mm]
+LO, HI = np.array([95.0, -215.0, 825.0]), np.array([335.0, 45.0, 1290.0])  # mm: from the shoulder to above the wrist
+SIDE = ([825.0, 950.0, 1040.0, 1130.0, 1235.0, 1290.0], [165.0, 165.0, 156.0, 157.0, 157.0, 140.0])  # z -> x between trunk and arm [mm]
 
 
 def load(path):
@@ -69,7 +69,8 @@ def inside(mesh, pts):
 
 
 def fibres(mesh, pts):
-    """Direction along the muscle: the tangent of its centre line (slice centres along its long axis)."""
+    """Direction along the muscle (the tangent of its centre line: slice centres along its long axis) and how far
+    along it each point is, 0..1. Right for the arm's long muscles, not for fans (chest, shoulder)."""
     v = trimesh.Trimesh(*mesh, process=False).sample(20000, seed=0)
     c = v.mean(0)
     axis = np.linalg.svd(v - c, full_matrices=False)[2][0]
@@ -81,7 +82,7 @@ def fibres(mesh, pts):
     tan /= np.linalg.norm(tan, axis=1)[:, None]
     s = (pts - c) @ axis
     d = np.stack([np.interp(s, (mid - c) @ axis, tan[:, k]) for k in range(3)], 1)
-    return d / np.linalg.norm(d, axis=1)[:, None]
+    return d / np.linalg.norm(d, axis=1)[:, None], np.clip((s - edges[0]) / (edges[-1] - edges[0]), 0, 1)
 
 
 def surface(mesh, faces):
@@ -142,23 +143,24 @@ def main(path, out, mm):
     muscle = np.where(votes.max(1) > 0, votes.argmax(1), -1)
     fill = np.minimum(votes.sum(1) / 5.0, 1.0)
     cen = x[tets].mean(1)
-    fib = np.zeros((len(tets), 3))
+    fib, along = np.zeros((len(tets), 3)), np.zeros(len(tets))
     for i, m in enumerate(MUSCLES):
         w = muscle == i
         if w.any():
-            fib[w] = fibres(parts[m], cen[w])
+            fib[w], along[w] = fibres(parts[m], cen[w])
     # nodes held by the bones: 0 free, 1 humerus, 2 forearm; the cut ends follow their bone
     hold = np.zeros(len(x), np.int32)
     hold[inside(parts[BONES[1]], x) | inside(parts[BONES[2]], x)] = 2
     hold[inside(parts[BONES[0]], x)] = 1
     hold[x[:, 2] >= HI[2] - 1.01 * mm - (HI[2] - LO[2]) % mm] = 1
     hold[x[:, 2] <= LO[2] + 1.01 * mm] = 2
+    hold[(x[:, 2] > 1165) & (x[:, 0] < np.interp(x[:, 2], *SIDE) + 1.01 * mm)] = 1  # cut from the trunk here
     # elbow: axis through the widest direction of the humerus' lower end, across the arm
     end = hum[hum[:, 2] < hum[:, 2].min() + 25]
     ax = np.linalg.svd(end - end.mean(0), full_matrices=False)[2][0]
     ax *= np.sign(ax[0])
     centre = end[end[:, 2] < hum[:, 2].min() + 16].mean(0)
-    data = dict(x=x * 1e-3, tet=tets.astype(np.int32), muscle=muscle.astype(np.int16), fill=fill, fibre=fib, hold=hold,
+    data = dict(x=x * 1e-3, tet=tets.astype(np.int32), muscle=muscle.astype(np.int16), fill=fill, fibre=fib, along=along, hold=hold,
                 axis=ax, centre=centre * 1e-3, names=np.array(MUSCLES), cell=mm * 1e-3)
     for name, key, faces in [(SKIN, "skin", 30000), *[(m, f"m{i}", 2500) for i, m in enumerate(MUSCLES)], *[(b, f"b{i}", 4000) for i, b in enumerate(BONES)]]:
         v, f = surface(parts[name], faces)

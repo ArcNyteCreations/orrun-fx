@@ -776,6 +776,14 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
     st(s.xc2, v, init);
 }
 
+// contact looked for again round where the solve has got to (SolidCore.redetect): new bounds from here on
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_recentre(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v < pc.count) st(pc.s.xd, v, ld(pc.s.x, v));
+}
+
 // contact lists of vertex v (as a point) and its bound; resets the per-triangle and per-edge counts first
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_reset_lists(uint3 tid: SV_DispatchThreadID)

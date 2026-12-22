@@ -31,6 +31,8 @@ def play(arm, pose, act, frames, sub, newton, cg, watch=()):
     c = SolidCore(arm.m)
     c.newton_steps, c.cg_iterations = newton, cg
     c.carry = True
+    c.redetect = ENV("FLESH_REDETECT", "1") == "1"
+    c.contact_k = float(ENV("FLESH_CONTACT_K", "1e4"))  # [N/m]
     prev, ms, keep, gpu = pose(0), [], {}, []
     for f in range(frames):
         t = time.perf_counter()
@@ -77,7 +79,7 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
             x, _, tm = play(arm, bend, lambda t: on * smooth(t / move), frames, sub, newton, cg)
             np.savez_compressed(OUT / f"flesh-{case}{tag}.npz", x=x.astype(np.float32))
             say(case=case, **tm, **arm.report(x))
-            say(case=case, girth_mm=round(1e3 * arm.girth(x), 1))
+            say(case=case, girth_mm=round(1e3 * arm.girth(x), 1), pct=round(100 * (arm.girth(x) / arm.girth(arm.x) - 1), 1))
         elif case == "swing":  # 90 degrees at the shoulder in a quarter second, stop dead, then settle
             def pose(t):
                 return arm.posed(0.35, np.radians(90) * smooth(t / 6))
@@ -89,7 +91,7 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
             lag = {f: 1e3 * np.linalg.norm(b[f] - pose(f), axis=1).max() for f in b}
             say(case=case, **tm, ms_frame_4x=tm4["ms_frame"], worst_mm=round(max(v.max() for v in far.values()), 2),
                 mean_mm=round(max(v.mean() for v in far.values()), 3), real_jiggle_mm=round(max(lag.values()), 1), **arm.report(a[max(a)]))
-            np.savez_compressed(OUT / "flesh-swing.npz", **{f"f{k}": v.astype(np.float32) for k, v in a.items()})
+            np.savez_compressed(OUT / f"flesh-swing{tag}.npz", **{f"f{k}": v.astype(np.float32) for k, v in a.items()})
         elif case == "reference":  # the separate solver, same steps, no contact
             from reference import Reference
 
@@ -114,7 +116,14 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
 if __name__ == "__main__":
     if ENV("FLESH_CASES"):
         run()
-    else:  # the GPU run
-        run()
-        run(cases="bend", pull=3.0e5, tag="-strong")
-        run("arm-8.npz", "bend,reference", tag="-coarse")
+    else:  # the GPU run: contact settings on the relaxed bend first, then the cases with each
+        run("arm-8.npz", "bend,relaxed,reference", tag="-coarse")
+        for tag, env in (("-plain", {"FLESH_REDETECT": "0"}), ("-redetect", {}), ("-soft", {"FLESH_CONTACT_K": "1000"}),
+                         ("-sub24", {"FLESH_SUB": "24"}), ("-newton4", {"FLESH_NEWTON": "4"})):
+            os.environ.update(env)
+            run(cases="bend,relaxed", tag=tag)
+            for k in env:
+                del os.environ[k]
+        run(cases="swing", tag="-swing")
+        os.environ["FLESH_SUB"] = "24"
+        run(cases="swing", tag="-swing24")

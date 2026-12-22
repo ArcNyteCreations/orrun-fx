@@ -29,3 +29,11 @@ bodies, the FLESH bench, the scene format. Pictures are of the atlas arm only.
 | P4 | Right answer: same case as the second solver | mean 0.5 mm, worst 2 mm |
 | P5 | Drag (the Otis complaint): fast swing against a run with 4x the effort | worst 5 mm |
 | P6 | Speed on the RTX 4080 at a 5 mm grid | at most 1 s a frame for the arm; the full-body figure is an estimate from it |
+
+## Changes after the first runs
+
+- The first arm was cut through the middle of the biceps; it now goes up to the shoulder, and girth is read at 1.14 m
+  (was 1.115 m). The marks did not change.
+- A whole muscle pulling evenly between two fixed ends cannot get thicker (its volume and length are both fixed): in the
+  first version flexing made the arm thinner. Pull now fades out towards both ends, which stand in for tendon.
+- Contact in the elbow crease: contact is looked for where the bones carry the skin, and again before each Newton step.
