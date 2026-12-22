@@ -25,7 +25,8 @@ import numpy as np
 
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
-                "create_character_batch", "reroll_character", "promote_character", "publish_character")  # fmt: skip
+                "create_character_batch", "reroll_character", "promote_character", "publish_character",
+                "import_body")  # fmt: skip
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 TIERS = ("hero", "background", "crowd", "far")
 OUTPUTS = ("mesh", "surfels")
@@ -195,6 +196,34 @@ class CreatorCommands:
                            position=list(position or [0.0, 0.0, 0.0]))
         self._creator_label(f"new character {name}")
         return self._creator_state(name, g)
+
+    def import_body(self, path: str, name: str = "", height_m: float = 0.0, up: str = "auto", tier: str = "background",
+                    position: list | None = None) -> dict[str, Any]:  # fmt: skip
+        """Make a posable character from a finished body mesh (OBJ, glTF/GLB or USD) that has no skeleton. Its shape
+        is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
+        and its skin gets weights, fingers included. The body must stand in an A-pose or T-pose with open hands,
+        fingers apart, and hands and arms clear of the body. height_m: the person's height in metres (0: the file's own
+        size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,
+        hand_fit_p90_mm). About 20 s. One undo step."""
+        from splatchar.bodyrig import NotABody
+
+        from .import_body import import_package
+
+        if tier not in TIERS:
+            raise _err(f"tier must be one of {TIERS}")
+        name = name or Path(path).stem
+        if name in self.scene.object_names():
+            raise _err(f"object {name!r} already exists")
+        try:
+            package, report = import_package(path, name, characters_dir(), up, float(height_m))
+        except NotABody as e:
+            raise _err(f"{Path(path).name}: {e}") from None
+        except (ValueError, OSError) as e:
+            raise _err(f"{Path(path).name}: {e}") from None
+        self.create_object("character", name, package=package, tier=tier, output="mesh",
+                           position=list(position or [0.0, 0.0, 0.0]))  # fmt: skip
+        self._creator_label(f"import body {name}")
+        return {"name": name, "package": package, **report}
 
     def set_character_sliders(self, name: str, values: dict, final: bool = True) -> dict[str, Any]:
         """Move sliders ({id: SDs}); the rest hold (height scales the body as the population does; torso and leg

@@ -164,7 +164,8 @@ PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "lis
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
-                "create_character_batch", "reroll_character", "promote_character", "publish_character")
+                "create_character_batch", "reroll_character", "promote_character", "publish_character",
+                "import_body")
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 # Stage: panels with no drawer that a workspace opens beside the shot (the rest: Window menu)
 STAGE_PANELS = {"Character": ("Character", "Create"), "Poly": ("Character",), "Splat": ("Character",)}
@@ -734,6 +735,9 @@ class MainWindow(QMainWindow):
         self.act_import_scan = A("Import Scanned Skin…", lambda: self.import_scan_skin(), None, "import",
                                  tip="A scan (OBJ or glTF) in as a field whose colour map is fitted to melanin, "
                                      "blood, hair and roughness maps, so its skin can be tanned, flushed or aged")
+        self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
+                                 tip="A finished body mesh (OBJ, glTF or USD) in as a posable character: its shape "
+                                     "stays as it is, our skeleton and skin weights are fitted to it")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, then use it as Poly or Splat")
         self.act_new_character.setEnabled(self.can_create)
@@ -949,7 +953,8 @@ class MainWindow(QMainWindow):
         self.export_menu = EX.build_menu(self, self)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
-                                       self.act_import_character, self.act_import_prop, self.act_import_scan, None, self.act_quit])
+                                       self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
+                                       None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
@@ -4120,6 +4125,21 @@ class MainWindow(QMainWindow):
             name, options = dlg.values()
         self.send("new_character", name=name, **options)
 
+    def import_body(self, path: str | None = None) -> None:
+        """Import a finished body mesh as a posable character (asks for the file when path is None)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Body", "",
+                                                  "Body meshes (*.obj *.gltf *.glb *.usd *.usda *.usdc)")
+        if path:
+            from pathlib import Path as _P
+
+            taken, stem, n = set(self.engine.scene.object_names()), _P(path).stem, 2
+            name = stem
+            while name in taken:
+                name, n = f"{stem}{n}", n + 1
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton to its shape (about 20 seconds)", 8000)
+            self.send("import_body", path=path, name=name)
+
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
         """Slider moves from the Create area. While dragging, moves are sent at most once a frame with
         final=False (the solver shows the shape, no undo step); the release sends final=True (one undo step)."""
@@ -4384,6 +4404,8 @@ class MainWindow(QMainWindow):
                     hint=tip) for key, _, label, tip in WS.SHOW_MODES if key != self.character_show]
         e.append(Entry("Import character…", "File", self.import_character, "Ctrl+I",
                        hint="A character package: both the Poly and the Splat output come from its body"))
+        e.append(Entry("Import body…", "File", lambda: self.import_body(),
+                       hint="A finished body mesh as a posable character, its shape unchanged"))
         e.append(Entry("New character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
                        hint="Make a character from the base body and shape it in the Character workspace"
                        if self.can_create else "Arrives with the shared character core"))
@@ -4784,6 +4806,8 @@ class MainWindow(QMainWindow):
         elif name == "new_character" and character:
             self.create_name = character
             self.notice(f"Made {character}: shape it in the Create area")
+        elif name == "import_body" and character:
+            self.notice(f"Imported {character}: pose it in Animate or the Character workspace")
         elif name in ("promote_character", "publish_character") and isinstance(result, dict):
             self.notice(f"Published {character or ''} to {result.get('package', result.get('path', ''))}".strip())
         self._refresh_scene()
@@ -8219,12 +8243,27 @@ class MainWindow(QMainWindow):
             older.path.rename(older.path.with_name(older.path.stem.replace("session-", "old-") + ".json"))
         return choice
 
+    def recovery_at_start(self, scene_given: bool, folder=None, ask=None) -> str:
+        """``offer_recovery`` at the app's start. A window opened on a scene shows that scene: a question would wait in
+        front of it, and its Recover would replace what was asked for. It only says that a copy is kept ("kept"); the
+        next start without a scene offers it."""
+        if not scene_given:
+            return self.offer_recovery(folder, ask)
+        from . import recovery as R
+
+        found = R.leftovers(Path(folder) if folder else None)
+        if found:
+            self.notice(f"Orrun FX closed unexpectedly last time. Its scene is kept ({found[0].describe()}): start "
+                        "the app without a file to recover it.", 12000)
+        return "kept" if found else "none"
+
     def _ask_recovery(self, text: str) -> str:
         box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
         rec = box.addButton("Recover", QMessageBox.AcceptRole)
         dis = box.addButton("Discard", QMessageBox.DestructiveRole)
         box.addButton("Decide Later", QMessageBox.RejectRole)
         box.setDefaultButton(rec)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint)  # it holds the window until answered: never behind another app
         box.exec()
         return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
 

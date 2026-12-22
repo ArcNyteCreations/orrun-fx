@@ -149,7 +149,9 @@ _KERNELS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # device -> {
 
 
 def device_kernels(dev) -> dict:
-    """The compute kernels kept for ``dev`` until it closes."""
+    """The compute kernels kept for ``dev`` until it closes. Never drop one earlier: SlangPy 0.43.1 can crash in a
+    later ``create_shader_object`` once a program was freed on a device that lives on (access violation in ``rt_off``
+    when the view made its second renderer)."""
     made = _KERNELS.get(dev)
     if made is None:
         made = _KERNELS[dev] = {}
