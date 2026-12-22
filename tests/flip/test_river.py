@@ -127,3 +127,24 @@ def test_a_wedge_is_ground_by_its_slope(vulkan):
     slope = np.array([[0.6, 0.0, 0.8, 0.0]])  # a 1 m box cut from its upper side at -x down to +x
     d = _box_sdf((0.5, 0.5, 0.5), slope)(np.array([[0.4, 0.0, 0.4], [-0.3, 0.0, 0.0], [0.0, 0.0, 0.1]]))
     assert d[0] > 0.0 > d[1] and d[2] == pytest.approx(0.08)
+
+
+def test_a_river_from_the_app_saves_and_draws(vulkan, tmp_path):
+    """The app's Add > River, twice (one river), saved and loaded; drawn under its own name, not as open sea."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.snapshot import snapshot
+    from orrunfx.solvers.liquid import RIVER, body_of
+
+    e = Engine()
+    for k in range(2):
+        e.create_object("liquid_body", f"river{k}", lo=[3.0 * k - 0.5, -0.5, 0.0], hi=[3.0 * k + 0.5, 0.5, 0.2], cell=0.1,
+                        flow="spring", flow_rate=1.0, foam=1.0)
+    path = tmp_path / "river.orrun"
+    e.scene.save(path)
+    assert Scene.load(path).liquid_bodies == e.scene.liquid_bodies
+    e.step(12)
+    seas = snapshot(e).seas
+    assert set(seas) == {"river0" + RIVER} and body_of("river0" + RIVER) == "river0"
+    pts, tris = seas["river0" + RIVER]
+    assert len(tris) and np.isfinite(pts).all() and pts[:, 0].max() > 3.0
+    assert e.sim.solvers["liquid"].river.flood.volume() == pytest.approx(1.0, rel=0.05)  # two springs, half a second

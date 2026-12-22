@@ -59,7 +59,8 @@ Lavapipe unless marked. "Existing gates" are tests/flip and tests/coupling as th
 - **R2** Dam break on a dry bed against Ritter: L1 depth error under 2 % of the dam's depth at 200 cells.
 - **R3** Thacker's planar slosh in a bowl for 3 periods: L1 error under 5 % of the depth at the middle.
 - **R4** Volume: springs + rain - drains - outflow equals what is stored to 1e-4.
-- **R5** A published flood case with measured or agreed data, if it can be fetched.
+- **R5** A published flood case with measured or agreed data, if it can be fetched. (It could not: the one found, the
+  Environment Agency's test 5 in Zenodo 5047565, holds other solvers' results without the ground they ran on.)
 - **R6** A river over a step gets full water at the drop by itself; a crate in it floats downstream; the flow through the
   patch is within 15 % of the river's.
 - **M1** The multigrid solve gives the same result as the old one to the solver's tolerance, in at most half the rounds
