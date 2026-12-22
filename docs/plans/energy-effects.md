@@ -72,4 +72,9 @@ primitives (Blender export keeps what it had).
 
 ## Status and results
 
-(filled in as the work goes)
+- **Beside Cycles** (acceptance 5; `experimental/orrun-render/tools/slang/effects_vs_cycles.py`, Blender 5.3.1, 160 x 90, ours 32
+  samples, Cycles 256): beam, whole picture 1.004 and lit surfaces 0.998 of Cycles; spark burst 1.019 and 1.021.
+- **One of each** (2): `tests/render/test_effects.py` (headless) and `tests/app/test_final_render.py` (the app's shot builder).
+- **GPU and CPU point code** (6): agree to 1e-6 relative on every node (`tests/core/test_effect_nodes.py`).
+- **Found on the way:** the cook scheduler queued a node twice when its only uncooked input was cached, so a node after it
+  could start before its inputs (`core/evaluator.py`, fixed, test added).

@@ -110,3 +110,33 @@ def test_effects_draw_beside_simulated_things_and_the_displayed_node(engine):
     engine.build()
     sc, _ = scene_of(engine)
     assert any(m.name == "crate" for m in sc.meshes) and len(sc.glows) == 1
+
+
+def test_smoke_node_gas_hair_and_grains_reach_the_same_picture(engine, monkeypatch):
+    """The rest of the gate: simulated smoke beside gas built with nodes, simulated hair, and loose grains of sand."""
+    from orrunfx.core import snapshot as S
+
+    engine.create_pyro(preset="smoke_column", name="smoke", scale=0.1, detail=0.5)
+    engine.create_node("gas_volume", "air", {"size": [0.8, 0.8, 0.8], "voxel": 0.05})
+    wire_tail = (("gas_emit", "puff", {"center": [0.0, 0.0, 0.4], "size": [0.3, 0.3, 0.3]}), ("gas_node_glow", "aura", {"strength": 3.0}))
+    prev = "air"
+    for kind, name, params in wire_tail:
+        engine.create_node(kind, name, params)
+        engine.connect(prev, "geometry", name, "geometry")
+        prev = name
+    engine.create_node("effect_output", "shown")
+    engine.connect(prev, "geometry", "shown", "geometry")
+    engine.step(2)
+    real = S.snapshot
+
+    def with_more(*a, **k):
+        snap = real(*a, **k)
+        segs = np.array([[0, 0, 0], [0, 0, 0.1], [0, 0, 0.1], [0, 0, 0.2]], np.float32)
+        snap.hair = {"mane": (segs, np.ones((2, 3), np.float32))}
+        snap.mpm_grains = {"dune": (np.random.default_rng(0).random((50, 3)).astype(np.float32), np.zeros(50, np.float32), 0.002)}
+        return snap
+
+    monkeypatch.setattr(S, "snapshot", with_more)
+    sc, notes = scene_of(engine)
+    assert len(sc.volumes) == 2, notes
+    assert [s.name for s in sc.strands] == ["mane"] and "dune.grains" in {g.name for g in sc.glows}
