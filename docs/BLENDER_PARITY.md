@@ -297,7 +297,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Hair BSDF, toon, glass, translucent, refraction as separate BSDFs | Partial | Principled covers glass and translucency. Hair BSDF in the renderer is "next" (`FEATURE_PARITY.md`). |
 | Material settings (blend mode, backface culling, shadow mode, pass index, viewport display) | Missing | Home: Materials tray. |
 | Texture painting | Have | Paint on bricks (`PAINT_ON_BRICKS.md`), layers, masks, smart materials. Paint verb "not ready yet" in Stage. |
-| Material preview, asset thumbnails | Unverified | |
+| Material preview, asset thumbnails | Partial | The Library's pictures (`LIBRARY.md`); saved things keep the view at saving. |
 
 ### 3.6 World, render, output, view layer and scene
 
@@ -434,7 +434,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Text editor | Not planned | Script and edit through MCP and the agent panel. Python console: Unverified. |
 | Video sequencer | Undecided | |
 | File browser | Partial | File dialogs. |
-| Asset browser and asset libraries | Partial | Assets (`ASSETS.md`), presets, `install_asset`. Shared browser panel planned (`docs/plans/asset-browser.md`). |
+| Asset browser and asset libraries | Have | The Library (`LIBRARY.md`): drag in, save with versions, tags, bundles, shared folders. Node assets: `ASSETS.md`. |
 | Preferences | Have | `prefs.py`, `PREFERENCES.md`, remappable keymap. |
 | Info log, status bar, statistics | Partial | Activity and agent panels, cook state in the bottom arm. |
 | Undo history | Have | `get_history`, undo, redo. |

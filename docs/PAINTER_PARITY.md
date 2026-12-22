@@ -62,7 +62,7 @@ export, where the field is remeshed and baked.
 | Smart materials | **Built**: 20 built-ins (splatchar's 10 plus gold, copper patina, chrome, painted plastic, rubber, leather, varnished wood, concrete, chipped paint, glazed ceramic) |
 | User shelf | **Built**: `paint_save_smart` writes JSON to `~/.orrunfx/paint/shelf` (`ORRUNFX_PAINT_SHELF`); the Add menu lists them |
 | Import PBR texture sets (ambientCG, Poly Haven) | **Built**: `paint_material_folder` reads a folder of maps (colour, roughness, metal, normal, height) as a triplanar fill |
-| Asset library | **Built**: search Poly Haven and ambientCG (CC0) and add a material in one step (`paint_library_search`, `paint_library_add`, Add > Free Materials); each lands as a fill layer node with an image node a map. Downloaded only when added, then kept |
+| Asset library | **Built**: search Poly Haven and ambientCG (CC0) and add a material in one step (`paint_library_search`, `paint_library_add`, Add > Free Materials, which opens the [Library](LIBRARY.md)); each lands as a fill layer node with an image node a map. Downloaded only when added, then kept |
 | .sbsar, Substance Source | **Skip** (paid, closed formats) |
 
 ## 4. Brushes and tools

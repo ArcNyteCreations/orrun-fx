@@ -111,7 +111,11 @@ def check(data: dict) -> None:
 
 
 def forget_node(data: dict, node_id: str) -> None:
-    """A deleted node leaves every box it was in (copy on write)."""
+    """A deleted node leaves every box it was in, and its library note goes with it (copy on write)."""
+    if node_id in (data.get("library") or ()):
+        data["library"] = {k: v for k, v in data["library"].items() if k != node_id}
+        if not data["library"]:
+            data.pop("library")
     if any(node_id in b["nodes"] for b in data.get("boxes", ())):
         data["boxes"] = [{**b, "nodes": [k for k in b["nodes"] if k != node_id]} if node_id in b["nodes"] else b
                          for b in data["boxes"]]

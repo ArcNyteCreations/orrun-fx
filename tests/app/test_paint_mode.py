@@ -116,10 +116,10 @@ def test_layer_menu_filters_and_the_node_behind_a_layer(tools):
     assert tools["node_menu"], "the paint nodes are in the node editor's Add menu"
 
 
-def test_free_materials_window(tools):
-    name, says = tools["library"]
-    assert name == "Oak" and says == "1 material. ambientCG could not be reached."
-    assert tools["library_add"] == {"source": "polyhaven", "material": "oak", "resolution": "2k"}
+def test_free_materials_open_the_library(tools):
+    is_open, kind, says = tools["library"]
+    assert is_open and kind == "material" and says.endswith("ambientCG could not be reached")
+    assert tools["library_add"] == {"node": "crate_paint", "source": "polyhaven", "material": "oak", "resolution": "2k"}
 
 
 def test_the_new_tools_never_cook_on_the_mouse(tools):

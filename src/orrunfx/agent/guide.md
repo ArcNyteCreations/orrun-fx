@@ -256,6 +256,20 @@ list_assets()
 The asset node replaces the nodes, wired the same way; its parameters are the promoted ones. Package again
 under the same name to make version 2 (old nodes keep version 1 until `upgrade_node`).
 
+### Reuse things: the library
+
+```
+create_object(kind="rigid_box", name="old_crate", position=[3.0, 0.0, 0.25], half_extents=[0.25, 0.25, 0.25])
+library_save(name="Old crate", kind="object", objects=["old_crate"], tags=["prop", "wood"])
+library_search(words="crate", kind="object")
+library_place(ref="light:golden_hour")
+library_uses()
+```
+
+Look here before building something from scratch; `online=True` also searches the free materials. `library_place` is one undo step and says what it made.
+Saving under a used name makes version 2; copies already in scenes keep theirs. Respect `look_only` items:
+they are references and cannot be placed.
+
 ### Change how two solvers interact
 
 ```
