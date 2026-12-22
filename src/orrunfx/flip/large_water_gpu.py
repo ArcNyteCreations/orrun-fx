@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Large-scale water on a hardware GPU (docs/plans/large-water.md M2, S1; slang-render's cmd input, target=moonhome,
+app=true): how long a frame of open sea takes by the size of its patch, where that time goes, and the look shots.
+Prints SEA lines (JSON) and the shots of app/sims_shot_gpu.py. ``ORRUNFX_SEA_ONLY``: "time" or "shots"."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+SEA = r"""
+import sys
+from orrunfx.flip.core import FlipCore
+from orrunfx.flip.ocean import Ocean
+from orrunfx.flip.patches import Patches, Sea
+side, dx, how = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+o = Ocean(wind=11, fetch=8000, shortest=8 * dx, seed=2)
+none = np.zeros((0, 3), np.float32)
+c = FlipCore(dx, none, none, origin=(0, 0, 0))
+p = Patches(c, Sea(o, 0.0), reach=side / 2)
+need = p.need((-0.01, -0.01, -0.3), (0.01, 0.01, 0.3), (0, 0, 0))
+its = []
+
+def step():
+    p.aim([need], 1 / 24)
+    c.run(1 / 24)
+    its.append(c.last_iters)
+
+def drop():
+    c._drop_recordings()
+
+def extra():
+    return dict(side=side, cell=dx, particles=int((c.read("flag") < 2).sum()), tiles=len(p.tiles()), missing=p.missing,
+                substeps=c.last_substeps, iterations=float(np.mean(its[-10:])), unconverged=int(c.unconverged))
+
+if how == "time":
+    profile(step, 12, 10, extra)
+elif how == "kernels":
+    for _ in range(12):
+        step()
+    say(**by_kernel(drop, step))
+else:
+    for _ in range(12):
+        step()
+    say(**host(step))
+"""
+
+
+def times() -> None:
+    from orrunfx.coupling import together_gate_gpu as gate
+    from orrunfx.coupling.together_profile_gpu import COUNT
+
+    for args in ((12, 0.25, "time"), (25, 0.25, "time"), (50, 0.25, "time"), (50, 0.25, "kernels"), (50, 0.25, "host"),
+                 (25, 0.125, "time")):
+        try:
+            out = gate.run(COUNT + SEA, *args)
+        except Exception as e:  # noqa: BLE001 - the next case still runs
+            out = {"error": f"{type(e).__name__}: {e}"}
+        print("SEA", *args, json.dumps(out), flush=True)
+
+
+def main() -> int:
+    only = os.environ.get("ORRUNFX_SEA_ONLY", "")
+    if only != "shots":
+        times()
+    if only == "time":
+        return 0
+    from orrunfx.app import sims_shot_gpu
+
+    os.environ.setdefault("ORRUNFX_SHOT_ONLY", "ocean,far_sea")
+    return sims_shot_gpu.main()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

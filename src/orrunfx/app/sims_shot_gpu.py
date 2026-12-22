@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Real-app look shots of the liquids and couplings of docs/plans/sims-together.md on a hardware GPU (slang-render's
 cmd input, target=moonhome; app side, as it opens the main window): honey poured on a slab, a dam break with foam, a
-crate in open sea, sand poured into water. Each is cooked in the app and shot in Lit and as the final render, printed
+crate in open sea, a gale's sea with whitecaps, sand poured into water. Each is cooked in the app and shot in Lit and as the final render, printed
 as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>", liquid_shot_gpu.py). ``ORRUNFX_SHOT_ONLY``: names,
 comma separated; ``ORRUNFX_SHOT_COARSE``: cell sizes times this (local tries on lavapipe)."""
 
@@ -34,6 +34,12 @@ def scenes(k: float) -> dict:
                                         ocean_extent=60.0)),
             ("rigid_box", "crate", dict(position=[0, 0, 1.6], half_extents=[0.7, 0.7, 0.7], density=450.0))],
             ((0, 0, 0), 17.0, 14.0), (24, 60)),
+        "far_sea": (None, [
+            ("liquid_body", "sea", dict(lo=[-6, -6, -2.5], hi=[6, 6, 0], cell=0.25 * k, foam=1.0, foam_life=8.0,
+                                        density=1025.0, ground=False, ocean_wind=14.0, ocean_fetch=60.0,
+                                        ocean_extent=400.0)),
+            ("rigid_box", "crate", dict(position=[0, 0, 1.0], half_extents=[1.5, 1.0, 0.8], density=400.0))],
+            ((0, 0, 0), 45.0, 9.0), (36,)),
         "sand": (((0, 0, 0), (0.9, 0.5, 0.7)), [
             ("liquid_body", "water", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.25], cell=0.0125 * k)),
             ("mpm_domain", "box", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.9], cell=0.0125 * k)),
