@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Make the pictures of the built-in presets the Library shows (``src/orrunfx/library/pictures/<kind>/<key>.jpg``).
+"""Make the pictures of the built-in presets the Library shows (``src/orrunfx/library/pictures/<prefix>/<key>.jpg``).
 
     python scripts/library_pictures.py [light:portrait effect: ...]
 
-Every picture is the real app's own view of the preset put in a scene by the command a person's click sends, drawn
-off screen (a GPU, or Mesa's lavapipe on the CPU: a few minutes per kind). Without arguments, every preset that has no
-picture yet; ``effect:`` makes a whole kind again. Run it after adding a preset; tests/library checks that none is
-missing.
+Every picture is a small final render (``render_final``) of the preset put in a scene by the command a person's click
+sends. It wants a GPU. Without arguments, every preset that has no picture yet; ``effect:`` makes a whole kind again. Run
+it after adding a preset; tests/library checks that none is missing. ORRUNFX_PICTURE_SPP=4 makes quick rough ones.
 """
 
 from __future__ import annotations
@@ -18,171 +17,135 @@ import sys
 import tempfile
 import time
 import traceback
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.update(ORRUNFX_VIEWPORT="vulkan", ORRUNFX_UI_GEO_SYNC="1", ORRUNFX_SIM_PROCESS="0",
-                  ORRUNFX_LIBRARY_DIR=tempfile.mkdtemp(prefix="orrun-pictures-"))  # never the person's own library
+TMP = Path(tempfile.mkdtemp(prefix="orrun-pictures-"))
+os.environ["ORRUNFX_LIBRARY_DIR"] = str(TMP / "library")  # never the person's own
 
-import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
 
-app = QApplication.instance() or QApplication([])
-
-from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx.library import sources as SRC  # noqa: E402
 
 W, H = 480, 320
-PASSES = int(os.environ.get("ORRUNFX_PICTURE_PASSES", "48"))  # samples a pixel for the Rendered pictures
+SPP = int(os.environ.get("ORRUNFX_PICTURE_SPP", "128"))
+SMOKE = ("smoke_column", "smoke_trail", "dust_puff", "steam_vent")  # seen by daylight; fire and spells by night
+FRAMES = {"explosion": 20, "spell_burst": 14, "dust_puff": 18, "candle": 30, "torch": 36, "thruster": 24}
 
 
-class Studio:
-    def __init__(self):
-        self.w = MainWindow(layout="stage")
-        self.failed: list[str] = []
-        self.w.worker.failed.connect(lambda message, *_a: self.failed.append(str(message)))
-        self.w.autocook_btn.setChecked(False)
-        self.w.resize(1280, 800)
-        self.w.show()
-        self.pump()
+def shape(e: Engine, kind: str, name: str, **params) -> str:
+    e.create_node(kind, name, params=params)
+    return name
 
-    def pump(self, seconds: float = 0.0) -> None:
-        end = time.monotonic() + seconds
-        while True:
-            app.processEvents()
-            if self.w.pending == 0 and time.monotonic() >= end:
-                break
-            time.sleep(0.005)
-        if self.failed:
-            why, self.failed = "; ".join(self.failed), []
-            raise RuntimeError(why)
 
-    def send(self, command: str, **args) -> None:
-        self.w.send_args(command, args)
-        self.pump()
-
-    def look(self, lo, hi, yaw: float, pitch: float, zoom: float = 1.0) -> None:
-        cam = self.w.viewport.camera
-        cam.yaw, cam.pitch = math.radians(yaw), math.radians(pitch)
-        cam.frame(np.asarray(lo, float), np.asarray(hi, float))
-        cam.distance *= zoom
-
-    def picture(self, shading: str) -> QImage:
-        vp = self.w.viewport
-        shading = os.environ.get("ORRUNFX_PICTURE_VIEW") or shading  # "lit": a quick check of the framing on a CPU
-        self.w.set_shading(shading)
-        self.pump(0.1)
-        img = vp.render_to_image(2 * W, 2 * H) if shading != "rendered" else None
-        for _ in range(PASSES if img is None else 0):
-            img = vp.render_to_image(W, H)
-            app.processEvents()
-        assert img is not None
-        return img.convertToFormat(QImage.Format.Format_RGB888).scaled(
-            W, H, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-
-    # -- things to look at -------------------------------------------------------------------------------------------
-    def shape(self, kind: str, name: str, **params) -> str:
-        self.send("create_node", type=kind, name=name, params=params)
-        return name
-
-    def join(self, name: str, a: str, bs: list[str], **params) -> str:
-        self.send("create_node", type="field_boolean", name=name, params=params)
-        self.send("connect", source=a, output="field", target=name, input="a")
+def join(e: Engine, name: str, a: str, bs: list[str], **params) -> str:
+    def change(g):  # a boolean refuses to stand without its shapes: wired in the same step
+        g.add_node("field_boolean", name, params)
+        g.connect(a, "field", name, "a")
         for b in bs:
-            self.send("connect", source=b, output="field", target=name, input="b")
-        return name
+            g.connect(b, "field", name, "b")
 
-    def still_life(self) -> None:
-        """The plaster forms of a drawing class: a ball, a cone and a block. They show key, fill, rim and shadow."""
-        ball = self.shape("field_sphere", "ball", radius=0.3, center=[-0.12, -0.28, 0.3])
-        cone = self.shape("field_cone", "cone", bottom_radius=0.27, top_radius=0.0, height=1.0, center=[0.42, 0.18, 0.5])
-        block = self.shape("field_box", "block", size=[0.5, 0.5, 0.72], center=[-0.42, 0.3, 0.36],
-                           corner_radius=0.015, rotation=[0, 0, 24])
-        self.join("forms", ball, [cone, block], mode="union")
-        self.shape("field_material", "plaster", material="plasterboard")
-        self.send("connect", source="forms", output="field", target="plaster", input="field")
-        self.send("set_node_flag", node="plaster", flag="display")
+    e._edit(f"join {name}", change)
+    return name
 
 
-def light(s: Studio, key: str) -> QImage:
-    s.send("new_scene")
-    s.still_life()
-    s.look([-0.7, -0.55, 0.0], [0.7, 0.55, 1.0], 98.0, 11.0, 0.62)  # the rig is set from where the camera is
-    s.w.light_preset(key)
-    s.pump()
-    return s.picture("rendered")
+def look(e: Engine, target, distance: float, yaw: float, pitch: float, fov: float = 30.0) -> list[float]:
+    """Put the shot camera ``distance`` from ``target``, seen from ``yaw`` (0 = the front, -Y) and ``pitch`` degrees up."""
+    y, p = math.radians(yaw), math.radians(pitch)
+    eye = [target[0] + distance * math.cos(p) * math.sin(y), target[1] - distance * math.cos(p) * math.cos(y),
+           target[2] + distance * math.sin(p)]
+    e.set_render_settings(camera={"eye": eye, "target": list(target), "fov": fov})
+    return eye
 
 
-def smart(s: Studio, key: str) -> QImage:
+def light(e: Engine, key: str) -> None:
+    """The plaster forms of a drawing class, a ball, a cone and a block: they show key, fill, rim and shadow."""
+    ball = shape(e, "field_sphere", "ball", radius=0.3, center=[-0.12, -0.28, 0.3])
+    cone = shape(e, "field_cone", "cone", bottom_radius=0.27, top_radius=0.0, height=1.0, center=[0.42, 0.18, 0.5])
+    block = shape(e, "field_box", "block", size=[0.5, 0.5, 0.72], center=[-0.42, 0.3, 0.36], corner_radius=0.015,
+                  rotation=[0, 0, 24])
+    e.set_node_flag(join(e, "forms", ball, [cone, block], mode="union"), "display")
+    look(e, [0.0, 0.0, 0.44], 3.1, 8.0, 10.0)
+    e.library_place(f"light:{key}")
+
+
+def smart(e: Engine, key: str) -> None:
     """A machined block with a bore and bolts: edges for wear, corners for dirt."""
-    s.send("new_scene")
-    base = s.shape("field_box", "base", size=[0.34, 0.24, 0.03], center=[0, 0, 0.015], corner_radius=0.005)
-    body = s.shape("field_box", "body", size=[0.22, 0.16, 0.13], center=[0, 0, 0.085], corner_radius=0.014)
-    boss = s.shape("field_cylinder", "boss", radius=0.06, height=0.05, edge_radius=0.004, center=[0, 0, 0.17])
-    bolts = [s.shape("field_cylinder", f"bolt{i}", radius=0.013, height=0.016, edge_radius=0.002, center=[x, y, 0.036])
+    base = shape(e, "field_box", "base", size=[0.34, 0.24, 0.03], center=[0, 0, 0.015], corner_radius=0.005)
+    body = shape(e, "field_box", "body", size=[0.22, 0.16, 0.13], center=[0, 0, 0.085], corner_radius=0.014)
+    boss = shape(e, "field_cylinder", "boss", radius=0.06, height=0.05, edge_radius=0.004, center=[0, 0, 0.17])
+    bolts = [shape(e, "field_cylinder", f"bolt{i}", radius=0.013, height=0.016, edge_radius=0.002, center=[x, y, 0.036])
              for i, (x, y) in enumerate([(-0.142, -0.092), (0.142, -0.092), (-0.142, 0.092), (0.142, 0.092)])]
-    s.join("casting", base, [body, boss, *bolts], mode="union", seam="round", radius=0.006)
-    bore = s.shape("field_cylinder", "bore", radius=0.036, height=0.09, center=[0, 0, 0.19])
-    s.join("housing", "casting", [bore], mode="subtract")
-    s.send("set_node_flag", node="housing", flag="display")
-    s.send("paint_smart_material", node="housing", name=key, folder=True)
-    s.look([-0.15, -0.11, 0.0], [0.15, 0.11, 0.19], 298.0, 26.0, 0.85)
-    s.w.light_preset("product")
-    s.pump()
-    return s.picture("rendered")
+    join(e, "casting", base, [body, boss, *bolts], mode="union", seam="round", radius=0.006)
+    bore = shape(e, "field_cylinder", "bore", radius=0.036, height=0.09, center=[0, 0, 0.19])
+    e.set_node_flag(join(e, "housing", "casting", [bore], mode="subtract"), "display")
+    e.library_place(f"smart:{key}", target="housing")
+    look(e, [0.0, 0.0, 0.085], 0.72, 28.0, 26.0)
+    e.apply_light_preset("product")
 
 
-def effect(s: Studio, key: str) -> QImage:
+def effect(e: Engine, key: str) -> None:
     from orrunfx.gas.presets import describe
 
-    x, y, z = next(d["size_m"] for d in describe() if d["name"] == key)
-    s.send("new_scene")
-    s.send("library_place", ref=f"effect:{key}", position=[0.0, 0.0, 0.0])
-    s.send("step", frames={"explosion": 22, "spell_burst": 16, "dust_puff": 20, "candle": 40}.get(key, 70))
-    s.look([-0.3 * x, -0.3 * y, 0.0], [0.3 * x, 0.3 * y, 0.7 * z], 285.0, 8.0, 0.9)
-    return s.picture("rendered")
+    x, _y, z = next(d["size_m"] for d in describe() if d["name"] == key)
+    e.create_pyro(key, key, detail=0.5)  # half the preset's detail: more than a small picture shows
+    look(e, [0.0, 0.0, 0.4 * z], 1.7 * max(x, z), 20.0, 6.0)
+    e.apply_light_preset("overcast" if key in SMOKE else "moonlit", lo=[-0.2 * x, -0.2 * x, 0.0], hi=[0.2 * x, 0.2 * x, 0.6 * z])
+    e.step(FRAMES.get(key, 48))
 
 
-def terrain(s: Studio, key: str) -> QImage:
-    s.send("new_scene")
-    s.send("library_place", ref=f"terrain:{key}")
-    s.w.light_preset("golden_hour")
-    s.pump()
-    s.w.frame_all()
-    return s.picture("rendered")
+def terrain(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.library_place(f"terrain:{key}")
+    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
+    size, mid = float(max(hi[:2] - lo[:2])), 0.5 * (lo + hi)
+    look(e, mid.tolist(), 1.55 * size, 32.0, 24.0)
+    e.apply_light_preset("golden_hour")
 
 
-def start(s: Studio, key: str) -> QImage:
-    s.w.load_preset(key)
-    s.pump()
-    s.send("step", frames=30)
-    return s.picture("lit")
+def start(e: Engine, key: str) -> None:
+    e.library_place(f"start:{key}")
+    e.step(30)
 
 
-MAKE = {"light": light, "smart": smart, "effect": effect, "terrain": terrain, "start": start}
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect}  # the quick ones first
+
+
+def picture(ref: str, out: Path) -> None:
+    prefix, _, key = ref.partition(":")
+    e = Engine()
+    MAKE[prefix](e, key)
+    png = e.render_final(output=str(TMP / f"{prefix}-{key}.png"), spp=SPP, width=2 * W, height=2 * H)["image"]
+    img = QImage(str(png)).convertToFormat(QImage.Format.Format_RGB888).scaled(
+        W, H, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if img.isNull() or not img.save(str(out), "JPG", 88):
+        raise RuntimeError(f"no picture at {png}")
 
 
 def main(want: list[str]) -> int:
-    rows = [r["ref"] for r in SRC.find() if r["ref"].partition(":")[0] in MAKE]
+    rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
     if want:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
     else:
         rows = [r for r in rows if not SRC.lookup(r)["picture"]]
-    s, bad = Studio(), 0
+    bad = 0
     for ref in rows:
         t0 = time.monotonic()
-        prefix, _, key = ref.partition(":")
-        out = SRC.PICTURES / prefix / f"{key}.jpg"
-        out.parent.mkdir(parents=True, exist_ok=True)
+        out = SRC.PICTURES / ref.replace(":", "/", 1)
+        out = out.with_name(out.name + ".jpg")
         try:
-            ok = MAKE[prefix](s, key).save(str(out), "JPG", 86)
+            picture(ref, out)
         except Exception:  # noqa: BLE001 - said, and the others are still made
             traceback.print_exc()
-            ok, bad = False, bad + 1
-        if ok and os.environ.get("GITHUB_ACTIONS"):  # made on a PC runner: the job log carries the picture out
-            sys.stdout.write(f"VK_SHOT {prefix}/{key}.jpg {base64.b64encode(out.read_bytes()).decode()}\n")
-        sys.stdout.write(f"{ref}: {'saved' if ok else 'NOT SAVED'} in {time.monotonic() - t0:.0f} s\n")
+            bad += 1
+            continue
+        if os.environ.get("GITHUB_ACTIONS"):  # made on a PC runner: the job log carries the picture out
+            sys.stdout.write(f"VK_SHOT {out.parent.name}/{out.name} {base64.b64encode(out.read_bytes()).decode()}\n")
+        sys.stdout.write(f"{ref}: saved in {time.monotonic() - t0:.0f} s\n")
         sys.stdout.flush()
     return 1 if bad else 0
 
@@ -190,4 +153,4 @@ def main(want: list[str]) -> int:
 if __name__ == "__main__":
     code = main(sys.argv[1:])
     sys.stdout.flush()
-    os._exit(code)  # the window's workers are not waited for
+    os._exit(code)  # the GPU's worker threads are not waited for
