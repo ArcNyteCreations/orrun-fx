@@ -92,8 +92,12 @@ class Shoulder(Arm):  # reuses J, report and carry
     def bones(self, raise_=0.0, axis=(0.0, 1.0, 0.0), roll=0.0):
         """Rotation and shift of trunk, clavicle, scapula, humerus with the arm raised by ``raise_`` [rad]."""
         d, a = self.d, np.asarray(axis, float)
-        Rc = rot(a, -0.2 * raise_)
-        Rs = rot(a, -raise_ / 3)
+        # whichever way the arm goes up, the blade turns in its own plane (its tip swings out round the ribs) and the
+        # collarbone lifts; turning the blade about the arm's axis drives its tip into the ribs in a forward raise
+        Rc = rot(np.array([0.0, 1.0, 0.0]), -0.2 * raise_)
+        blade = d["b1_v"][d["b1_v"][:, 2] < d["b1_v"][:, 2].min() + 0.09].astype(float)
+        flat = np.linalg.svd(blade - blade.mean(0), full_matrices=False)[2][2]
+        Rs = rot(flat * np.sign(flat[1]), -raise_ / 3)
         long = np.array([0.35, 0.0, -0.94])
         Rh = rot(a, -raise_) @ rot(long / np.linalg.norm(long), roll)
         sc, ac, ball = (d[k].astype(float) for k in ("sterno", "acromio", "ball"))

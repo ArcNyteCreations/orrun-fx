@@ -113,12 +113,13 @@ def main(path, out, mm):
     strap = np.isin(muscle, idx("Left rhomboid major", "Left rhomboid minor", "Left levator scapulae", "Ascending part of left trapezius",
                                 "Transverse part of left trapezius", "Descending part of left trapezius"))
     arm = cen[:, 0] > SIDE
+    lining = (np.abs(cen[:, 0] - SIDE) < 2.1 * mm) & (cen[:, 2] < PIT + 2.1 * mm)  # skin of the armpit: no sliding cut may reach it
     pec = np.isin(muscle, idx("Sternocostal part of left pectoralis major", "Abdominal part of left pectoralis major", "Clavicular part of left pectoralis major"))
     socket = bone[SCAPULA] | np.isin(muscle, idx("Acromial part of left deltoid", "Clavicular part of left deltoid", "Spinal part of left deltoid"))
 
     def cut(i, j):
         pit = (arm[i] != arm[j]) & (np.maximum(cen[i, 2], cen[j, 2]) < PIT) & ~(pec[i] & pec[j])
-        rib = (on_blade[i] != on_blade[j]) & (slide[i] & slide[j]) & ~(at_edge[i] | at_edge[j]) & ~(strap[i] | strap[j])
+        rib = (on_blade[i] != on_blade[j]) & (slide[i] & slide[j]) & ~(at_edge[i] | at_edge[j]) & ~(strap[i] | strap[j]) & ~(lining[i] | lining[j])
         top = np.minimum(cen[i, 2], cen[j, 2]) > 1285.0  # the ball: its bone against the socket, and the deltoid over it
         ball = top & ((bone[HUMERUS][i] & socket[j]) | (bone[HUMERUS][j] & socket[i]))
         return pit | rib | ball, pit

@@ -50,6 +50,7 @@ def main():
 
 
 if __name__ == "__main__":
+    os.environ.setdefault("FLESH_CONTACT_K", "4000")  # the chest and arm press harder than the elbow's crease
     if not ENV("FLESH_CASES"):  # the GPU run
         os.environ["FLESH_LOG"] = "1"
     main()
