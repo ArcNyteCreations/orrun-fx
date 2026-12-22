@@ -89,3 +89,29 @@ App checks run by code mode only while the owner is on the PC; mouse checks run 
   test and fall back to a new renderer.
 - **Smudge and clone replay** can get slow with many operations. Measure at 500 operations and cache per layer.
 - **Size.** This is about 12 to 16 agent days, a rough guess from the last phase's estimate. The owner said yes to all five items.
+
+## As built (2026-12-22)
+
+All five items are in one PR, "Painter phase 2".
+
+- **Everything is a node.** Layers, folders, filters, paths, masks, generators and textures are nodes with the wire types
+  `layers`, `mask` and `texture` (`core/paint_layer_nodes.py`). `paint/graph.py` turns nodes into layer data and back, and
+  keeps the nodes that still fit, so the Paint box and the `paint_*` commands edit the same nodes the editor shows.
+  Field Paint is at version 2; version 1 cooks as before, and `paint_to_nodes` turns it into nodes.
+- **Strokes.** A stroke cooks only the tiles it reaches (`paint/node.py`, `changed_strokes`), and Rendered takes those tiles
+  in place (`SlangRenderer.retile`). What each layer's strokes had made is kept between cooks (`paint/replay.py`), and
+  moves with its layer when the stack changes.
+- **Tools.** Smudge, soften and clone are recorded strokes played back over the paint under them (`paint/pickup.py`). A path
+  stays a path: brushes refuse to paint into its layer. Region fills on a Character Body are found in its rest pose.
+- **Filters.** Blur, sharpen, warp, levels, hue and saturation, on layers and on masks (`paint/filters.py`).
+- **Library.** Poly Haven and ambientCG (`paint/library.py`), nothing fetched before a search or a pick.
+
+Where a gate is measured otherwise than written above:
+
+- L1 and L3 are timed by an agent's script (code mode), from the start of the script to the Rendered picture, not from the
+  mouse up. `tests/app/paint_mode_shots.py` fails its run when they are missed.
+- N3 also compares 4096 texels with ones written by main's code before this phase
+  (`tests/data/scenes/format21-field-paint-v1.texels.npz`).
+
+A fresh-subagent check found 6 bugs and several weak gates, and a code review 9 more bugs. All 15 are fixed.
+Not built: what "Out of scope" lists, and dragging a path's points on a Character Body in the view.

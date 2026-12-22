@@ -6,12 +6,14 @@ where it crosses it; the box puts the layer in a folder with a Dirt generator; T
 the start. Runs tests/app/paint_bench.py in its own process, and
 tests/app/paint_tools_bench.py for the later tools (docs/plans/painter-2.md)."""
 
+import contextlib
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
@@ -171,3 +173,30 @@ def test_the_active_layer_stays_the_same_layer_when_paths_shift():
     assert see(m, [b, a]) == "0"
     assert see(m, [a, {"kind": "folder", "name": "F", "layers": [{**b, "opacity": 0.5}]}]) == "1.0"
     assert see(m, [a]) is None
+
+
+def test_two_layers_of_one_name_are_told_apart_by_their_nodes():
+    from orrunfx.app.paint_mode import layer_key
+
+    a = {"kind": "paint", "name": "Path", "path": True, "strokes": [{"path": {}}], "node": "path1"}
+    b = {**a, "node": "path2"}
+    assert layer_key([{"kind": "fill"}, a, b], "1") == layer_key([a, b], "0") != layer_key([a, b], "1")
+
+
+def test_another_object_gets_none_of_the_last_ones_clicks():
+    from types import SimpleNamespace
+
+    from orrunfx.app.paint_mode import PaintMode
+
+    pm = PaintMode.__new__(PaintMode)
+    pm.node, pm.path, pm.source, pm.last = "a", [np.zeros(3)], np.zeros(3), np.zeros(3)
+    pm.active, pm.layer = True, None
+    pm.win = SimpleNamespace(engine=SimpleNamespace(paint_layers=lambda _n: {"node": None, "layers": []}))
+    pm.shown = lambda: "a"
+    with contextlib.suppress(AttributeError):  # the rest of a refresh needs the window
+        pm.refresh()
+    assert len(pm.path) == 1 and pm.source is not None
+    pm.shown = lambda: "b"
+    with contextlib.suppress(AttributeError):
+        pm.refresh()
+    assert (pm.node, pm.path, pm.source, pm.last) == ("b", [], None, None)
