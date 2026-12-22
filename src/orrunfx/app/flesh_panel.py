@@ -44,6 +44,7 @@ class FleshPanel(QWidget):
         self.busy = ""  # the command being worked on
         self._loading = False
         self._held: dict = {}
+        self._framed: str | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         page = QWidget()
@@ -308,6 +309,11 @@ class FleshPanel(QWidget):
             if got is not None:
                 a, pts = got
                 view.flesh_layers = {self.name: {"skin": "skin" in on, **{k: (pts[k], a.tris[k]) for k in ("muscles", "bones") if k in on}}}
+                shown = view.characters().get(self.name, {}).get("mesh") if view.snapshot is not None else None
+                if not shown and self.name != self._framed and len(view.flesh_layers[self.name]) > 1:
+                    self._framed = self.name  # nothing cooked, so nothing to look at yet: bring the body into the shot, once
+                    b = pts["bones"]
+                    view.camera.frame(b.min(0), b.max(0))
         view.update()
 
     def hideEvent(self, e):
