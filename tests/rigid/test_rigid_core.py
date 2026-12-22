@@ -161,3 +161,18 @@ def test_the_solvers_import_neither_newton_nor_warp_kernels():
             "print(bad)\nsys.exit(bool(bad))")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr[-800:]
+
+
+def test_the_tree_finds_the_same_pairs():
+    """S1 of docs/plans/destruction-film.md: a falling heap ends bit for bit the same with either broad phase."""
+    rng = np.random.default_rng(5)
+    bodies = [part(p, half=rng.uniform(0.04, 0.12, 3), velocity=tuple(rng.normal(size=3))) for p in rng.uniform(-0.8, 0.8, (90, 3)) + (0, 0, 1)]
+    slab = [Plane(), part((0, 0, 0.1), half=(0.5, 0.5, 0.1))]
+    a, b = (RigidCore(bodies, slab, tree=t) for t in (False, True))
+    for _ in range(10):
+        a.step(H, 24)
+        b.step(H, 24)
+        n = int(a.read("pair_at", np.uint32).reshape(2, -1)[1 - a.parity, -1])
+        pa, pb = (c.read("pair").reshape(2, c.cap, -1)[1 - c.parity, :n, :2].view(np.int32) for c in (a, b))
+        assert n and np.array_equal(pa, pb)
+        assert np.array_equal(a.read("x"), b.read("x")) and np.array_equal(a.read("v"), b.read("v"))

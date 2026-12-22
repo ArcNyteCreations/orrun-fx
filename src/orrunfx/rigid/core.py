@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from ..simkit import device as simdev
-from ..simkit.prims import Kernels, Scan, buffer
+from ..simkit.prims import Bvh, Kernels, Scan, buffer
 from ..simkit.readback import fetch
 from .hull import Hull
 
@@ -24,13 +24,14 @@ PAIR = 80  # floats per pair (rigid.slang)
 LATE = 24  # colours solved in turn
 COLOUR_ROUNDS = 10
 SWEEP_BODIES = 64  # up to this many are solved by one group of threads (rb_sweep), more by a dispatch per colour
+TREE_BODIES = 512  # from this many on, pairs come from a bounding volume hierarchy, not from testing all
 BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
-            "broken broke_step load bforce peak events pair_mask counters").split()  # fmt: skip
-INFO = struct.Struct(f"<{len(POINTERS) + 1}Q4i4f4f4f2i2f2i")
+            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters").split()  # fmt: skip
+INFO = struct.Struct(f"<{len(POINTERS) + 2}Q4i4f4f4f2i2f2i")
 PUSH = struct.Struct("<Qf3i")
-ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
+ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_tree_count", "rb_tree_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
            "rb_adj_clear", "rb_adj_count", "rb_adj_fill", "rb_adj_sort", "rb_colour", "rb_order_clear", "rb_order_count",
            "rb_order_args", "rb_order_fill", "rb_sweep", "rb_solve", "rb_late", "rb_dual_pair", "rb_dual_bond", "rb_break", "rb_end",
            "rb_debris_place", "rb_debris_emit", "rb_debris_move")
@@ -70,9 +71,10 @@ def _from_z(n) -> np.ndarray:
 
 class RigidCore:
     def __init__(self, bodies: list[Part], statics: list, bonds: Any = None, skip=(), gravity=(0.0, 0.0, -9.81), iterations: int = 8,
-                 pairs: int | None = None, device=None):
+                 pairs: int | None = None, device=None, tree: bool | None = None):
         """``bonds``: a ``rigid.bonds.BondTable`` or None. ``skip``: (body, other geom, bond) triples whose shapes
-        do not collide, for good (bond -1) or while that bond holds."""
+        do not collide, for good (bond -1) or while that bond holds. ``tree``: find pairs through a
+        tree (None: from TREE_BODIES bodies on); the pairs are the same either way."""
         from ..simkit.vkreplay import Replay
 
         self.dev = device or simdev.sim_device()
@@ -92,6 +94,8 @@ class RigidCore:
         self.cap = int(pairs or max(64, 16 * self.nb + 4 * len(statics)))
         self.ckpt, self.ckpt_sizes = np.zeros(0, np.uint8), []
         self.debris = None  # rigid.debris.RigidDebris
+        self.tree = self.nb >= TREE_BODIES if tree is None else bool(tree) and self.nb > 0
+        self.bvh: Any = None  # simkit.prims.Bvh over the bodies' boxes, see want_bvh
         self.parity = 0
         self.sweeps = self.nb <= SWEEP_BODIES
         self.any_asleep = False  # (kept by write): the kernels that wake bodies are left out while nobody sleeps
@@ -99,6 +103,8 @@ class RigidCore:
         self._recs: dict = {}
         self.b: dict = {}
         self._upload(skip)
+        if self.tree:
+            self.bvh = Bvh(self.rp, self.nb)
         self.info = buffer(self.dev, INFO.size)
         self._write_info()
 
@@ -191,7 +197,9 @@ class RigidCore:
         for name, w in (("load", 1), ("bforce", 3), ("peak", 1)):
             self._buf(name, np.zeros(max(m, 1) * w), np.float32)
         self._buf("events", np.zeros(4 * (MAX_EVENTS if m else 1)), np.int32)
-        self._buf("pair_mask", np.zeros(nb * ((ng + 31) // 32)), np.uint32)
+        self._buf("pair_mask", np.zeros(0 if self.tree else nb * ((ng + 31) // 32)), np.uint32)
+        self._buf("bvh_lo", np.zeros(3 * nb), np.float32)
+        self._buf("bvh_hi", np.zeros(3 * nb), np.float32)
         self._buf("counters", np.zeros(8), np.int32)
         self.scan = Scan(self.rp, nb + 1)
 
@@ -202,10 +210,17 @@ class RigidCore:
 
     def _write_info(self) -> None:
         g = self.gravity
-        raw = INFO.pack(*[self.b[n].device_address for n in POINTERS], self.debris.info.device_address if self.debris is not None else 0, self.nb, self.ng, self.nbond, self.cap, *g, self.margin,
+        raw = INFO.pack(*[self.b[n].device_address for n in POINTERS], self.debris.info.device_address if self.debris is not None else 0,
+                        self.bvh.info.device_address if self.bvh is not None else 0, self.nb, self.ng, self.nbond, self.cap, *g, self.margin,
                         self.alpha, self.gamma, self.rho0, self.ramp, self.rho_max, self.max_spin, self.force_share,
                         float(np.linalg.norm(g)) or 9.81, MAX_EVENTS if self.nbond else 0, self.n_loop, self.slip_rho, self.near, self.colours, 0)  # fmt: skip
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+
+    def want_bvh(self) -> None:
+        """Build the tree of the bodies' boxes each step even when the pairs do not need it (debris asks it)."""
+        if self.bvh is None and self.nb:
+            self.bvh = Bvh(self.rp, self.nb)
+            self.touch()
 
     def touch(self) -> None:
         """Settings changed (or buffers were replaced): write them before the next step."""
@@ -235,12 +250,17 @@ class RigidCore:
             rec.dispatch(k[name], n, PUSH.pack(address, h, par, a, b), barrier=barrier)
 
         go("rb_aabb", ng)
+        if self.bvh is not None:
+            self.bvh.record_build(rec, self.b["bvh_lo"], self.b["bvh_hi"], nb)
         if self.any_asleep:
             go("rb_alert", nb)
-        go("rb_pair_mask", nb * ((ng + 31) // 32))
-        go("rb_pair_count", nb + 1)
+        if self.tree:
+            go("rb_tree_count", nb + 1)
+        else:
+            go("rb_pair_mask", nb * ((ng + 31) // 32))
+            go("rb_pair_count", nb + 1)
         self.scan.record(rec, self.b["pair_n"], self.b["pair_n"], nb + 1)
-        go("rb_pair_write", nb + 1)
+        go("rb_tree_write" if self.tree else "rb_pair_write", nb + 1)
         go("rb_collide", cap)
         if self.any_asleep:
             go("rb_wake_mark", max(cap, nb))

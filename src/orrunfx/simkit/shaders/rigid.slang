@@ -4,12 +4,15 @@
 //     contact and bond it has, body colours in turn; multipliers carry the hard part and warm start the next step;
 //   * separating axes with the Gauss-map edge test (Gregorius 2013), then clipping one face against the other.
 //
-// One substep: rb_aabb, rb_pair_mask/count/scan/write (broad phase, sorted pairs), rb_collide (manifolds, matched to
+// One substep: rb_aabb, rb_pair_mask/count/scan/write (broad phase, sorted pairs; many bodies: rb_tree_* over a
+// bounding volume hierarchy, the same pairs in the same order), rb_collide (manifolds, matched to
 // the last step's), rb_wake_*, rb_predict, rb_adj_* (pairs by body), rb_colour*, then per iteration one rb_solve per
 // colour and rb_dual_* (small scenes: rb_sweep does all of them); rb_break (bond strength), rb_end (velocities).
 //
 // Units: forces are kept as h^2 F (kg m) and stiffness as h^2 k (kg), so every number in the 6x6 system is of the
 // size of the bodies' masses whatever the step. Body frames sit at the centre of mass.
+
+import bvh;
 
 static const int MAXP = 40;    // corners of a clipped face
 static const int PT = 16;      // floats per contact point: rA 3, rB 3, C0 3 (n, t1, t2), lam 3, rho, stick, lam_n a step earlier, pad
@@ -92,9 +95,12 @@ struct Rigid
     float* peak;
     int* events;     // 4
     uint* pair_mask; // per body: a bit per geom
+    float* bvh_lo;   // 3 per body: aabb again, as the tree's builder reads boxes
+    float* bvh_hi;
     int* counters;   // 0 events, 1 steps, 2 pairs asked for, 3 bodies left uncoloured (ever), 4 touching pairs,
                      // 5 colours in use lately
     Debris* debris;  // null: none
+    Bvh* bvh;        // over the bodies' boxes; null: none is built
     int nb, ng, nbond, cap;
     float gx, gy, gz, margin;
     float alpha, gamma, rho0, ramp;
@@ -184,6 +190,7 @@ void rb_aabb(uint3 tid: SV_DispatchThreadID)
     float3 lo = min(c, c + sweep) - e, hi = max(c, c + sweep) + e;
     put3(s.aabb + 6 * i, lo);
     put3(s.aabb + 6 * i + 3, hi);
+    if (i < s.nb && s.bvh != nullptr) { st3(s.bvh_lo, i, lo); st3(s.bvh_hi, i, hi); }
 }
 
 bool alert(Rigid* s, int i) { return (s.held[i] & 1) != 0 && (s.wake[s.island[i]] & 2) != 0; }
@@ -221,6 +228,15 @@ void rb_alert(uint3 tid: SV_DispatchThreadID)
     int i = int(tid.x);
     if (i >= s.nb || (s.held[i] & 1) == 0) return;
     float* a = s.aabb + 6 * i;
+    if (s.bvh != nullptr)
+    {
+        BvhQuery q = bvh_query_aabb(*s.bvh, at3(a), at3(a + 3));
+        int k;
+        bool near = false;
+        while (!near && q.next(k)) near = moves(s, k);
+        if (near) InterlockedOr(s.wake[s.island[i]], 2);
+        return;
+    }
     for (int j = 0; j < s.nb; ++j)
     {
         float* b = s.aabb + 6 * j;
@@ -254,6 +270,55 @@ void rb_pair_count(uint3 tid: SV_DispatchThreadID)
     if (i < s.nb)
         for (int w = (i + 1) / 32; w < words; ++w) n += countbits(s.pair_mask[i * words + w]);
     s.pair_n[i] = n;
+}
+
+// the same pairs from the tree: bodies through it, the few fixed shapes one by one
+[shader("compute")][numthreads(16, 1, 1)]
+void rb_tree_count(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    int i = int(tid.x);
+    if (i > s.nb) return;
+    uint n = 0;
+    if (i < s.nb)
+    {
+        BvhQuery q = bvh_query_aabb(*s.bvh, at3(s.aabb + 6 * i), at3(s.aabb + 6 * i + 3));
+        int j;
+        while (q.next(j)) if (j > i && wanted(s, i, j)) ++n;
+        for (j = s.nb; j < s.ng; ++j) if (wanted(s, i, j)) ++n;
+    }
+    s.pair_n[i] = n;
+}
+[shader("compute")][numthreads(16, 1, 1)]
+void rb_tree_write(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    int i = int(tid.x);
+    if (i > s.nb) return;
+    uint* at = s.pair_at + pc.par * (s.nb + 1);
+    uint k = s.pair_n[i];
+    at[i] = min(k, uint(s.cap));
+    if (i == s.nb)
+    {
+        s.counters[2] = max(s.counters[2], int(k));
+        return;
+    }
+    int room = int(min(s.pair_n[i + 1], uint(s.cap))) - int(k), n = 0;
+    if (room <= 0) return;
+    int* p = (int*)(s.pair + (pc.par * s.cap + int(k)) * PAIR);
+    BvhQuery q = bvh_query_aabb(*s.bvh, at3(s.aabb + 6 * i), at3(s.aabb + 6 * i + 3));
+    int j;
+    while (q.next(j)) if (j > i && n < room && wanted(s, i, j)) p[PAIR * n++ + 1] = j;
+    // the tree gives them in any order: sort (Shell's, in place)
+    for (int g = n / 2; g > 0; g /= 2)
+        for (int a = g; a < n; ++a)
+        {
+            int v = p[PAIR * a + 1], b = a;
+            for (; b >= g && p[PAIR * (b - g) + 1] > v; b -= g) p[PAIR * b + 1] = p[PAIR * (b - g) + 1];
+            p[PAIR * b + 1] = v;
+        }
+    for (j = s.nb; j < s.ng; ++j) if (n < room && wanted(s, i, j)) p[PAIR * n++ + 1] = j;
+    for (int c = 0; c < n; ++c) p[PAIR * c] = i;
 }
 
 // pair_n holds the scan of itself now
