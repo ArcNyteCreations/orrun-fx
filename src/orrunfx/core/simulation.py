@@ -256,7 +256,7 @@ class Simulation:
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
         if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
-                r.source == "rigid" and r.target == "gas" for r in rules) and (gas_named or not solvers["gas"].together):
+                r.source == "rigid" and r.target == "gas" for r in rules) and (gas_named or not getattr(solvers["gas"], "together", False)):
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
             # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))

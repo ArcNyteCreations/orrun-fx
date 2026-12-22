@@ -81,6 +81,7 @@ def group_speed(k, depth: float = 0.0):
     return 0.5 * w / k * (1.0 + 2.0 * kh / np.sinh(2.0 * kh))
 
 
+OVERLAP = 3  # cells the drawn sea reaches into the tank: at its edge the particles' surface rounds down
 RIM = 3.0  # cells: how far the drawn sea's inner rim hangs down
 
 
@@ -302,6 +303,19 @@ def layer_cells(lo, hi, dx: float, origin, wave: float) -> np.ndarray:
     return c[~inside]
 
 
+def _growing(length: float, first: float, n: int) -> np.ndarray:
+    """0 .. ``length`` in ``n`` steps, each longer than the last by one factor, the first about ``first`` long."""
+    if n * first >= length:
+        return np.linspace(0.0, length, n + 1)
+    lo, hi = 1.0, 2.0
+    for _ in range(60):  # sum of a geometric series = length
+        q = 0.5 * (lo + hi)
+        total = first * (q**n - 1.0) / (q - 1.0) if q > 1.0 + 1e-12 else first * n
+        lo, hi = (q, hi) if total < length else (lo, q)
+    at = np.concatenate([[0.0], np.cumsum(first * hi ** np.arange(n))])
+    return at * (length / at[-1])
+
+
 class OceanTank:
     """Joins ``core`` (particles from seed_tank, ``water`` of them wet) to ``ocean`` round the tank ``lo`` .. ``hi``.
     ``ease``: share of the tank's smaller side, at each side, over which its water is eased to the ocean's."""
@@ -401,20 +415,17 @@ class OceanTank:
         self.time += dt
         self.calls += 1
 
-    def sheet(self, extent: float, most: int = 400) -> tuple[np.ndarray, np.ndarray]:
-        """Points and triangles of the sea's surface now, ``extent`` metres round the tank and a cell into it: a grid
-        finer than its waves, up to ``most`` points a side."""
+    def sheet(self, extent: float, most: int = 560) -> tuple[np.ndarray, np.ndarray]:
+        """Points and triangles of the sea's surface now, ``extent`` metres round the tank and OVERLAP cells into it: a
+        grid half a cell fine at the tank, coarser with distance, of about ``most`` points a side."""
         dx = self.core.dx
-        lo, hi = self.lo[:2] - extent, self.hi[:2] + extent
-        want = 2.0 * math.pi / self.ocean.k_max / 6.0
-        step = max(want, float(np.max(hi - lo)) / most)
-        # whole steps away from the tank's own edges, so the hole fits it
         axes = []
         for a in range(2):
-            i, o = self.lo[a] + dx, self.hi[a] - dx
-            m, n = max(math.ceil((o - i) / step), 1), max(math.ceil((extent + dx) / step), 1)
-            axes.append((np.concatenate([np.linspace(lo[a], i, n + 1)[:-1], np.linspace(i, o, m + 1),
-                                         np.linspace(o, hi[a], n + 1)[1:]]), n, m))
+            i, o = self.lo[a] + OVERLAP * dx, self.hi[a] - OVERLAP * dx  # (whole steps, so the hole fits the tank)
+            m = min(max(math.ceil(2.0 * (o - i) / dx), 1), most // 2)
+            n, first = max((most - m) // 2, 8), (o - i) / m
+            away = _growing(extent + OVERLAP * dx, first, n)
+            axes.append((np.concatenate([(i - away)[:0:-1], np.linspace(i, o, m + 1), (o + away)[1:]]), n, m))
         (gx, nx, mx), (gy, ny, my) = axes
         xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
         z = self.sampler(self.ocean, self.time, self.deep)(xy, True)
