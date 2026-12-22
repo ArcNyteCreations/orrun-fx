@@ -111,8 +111,8 @@ class FlipCore:
         self.drag = self.still_drag  # 0 while a gas solver gives the spray its drag (gas/mixture.py)
         self._x0 = (x.copy(), np.ascontiguousarray(v, np.float32).reshape(-1, 3).copy())
         n = max(self.n, 1)
-        self.bufs = {name: buffer(self.dev, 4 * n * w) for name, w in (("x", 3), ("v", 3), ("C", 9), ("flag", 1),
-                                                                       ("saved", SAVED))}
+        self.bufs = {}
+        self._alloc_particles(n)
         self.bufs["counts"] = buffer(self.dev, 4 * N_COUNTS)
         self.bufs["sums"] = buffer(self.dev, 32)
         self.bufs["scal"] = buffer(self.dev, 16)
@@ -130,7 +130,8 @@ class FlipCore:
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
         self._sed_solid = False
-        self.ocean = None  # flip/ocean.py's OceanTank: open water round this one
+        self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
+        self._idle = -1
         self.box_speed = 0.0
         self._mesh_speed = 0.0
         self._recs: dict = {}
@@ -146,12 +147,37 @@ class FlipCore:
         self.reset()
 
     # -- state ------------------------------------------------------------------------------------------------------
+    def _alloc_particles(self, n: int) -> None:
+        for name, w in (("x", 3), ("v", 3), ("C", 9), ("flag", 1), ("saved", SAVED)):
+            self.bufs[name] = buffer(self.dev, 4 * max(n, 1) * w)
+
+    def grow(self, n: int) -> None:
+        """Room for ``n`` particles (never fewer than now); the new ones are out of the water until they are used."""
+        n = int(n)
+        if n <= self.n:
+            return
+        old = {name: self.read(name) for name, _ in STATE} if self.n else {}
+        self._alloc_particles(n)
+        had, self.n = self.n, n
+        for name, w in STATE:
+            full = np.full((n, w), DEAD, np.uint32) if name == "flag" else np.zeros((n, w), np.float32)
+            if had:
+                full[:had] = old[name].reshape(had, w)
+            self.write(name, full)
+        self._drop_recordings()
+        self._write_info()
+
     def reset(self) -> None:
         x, v = self._x0
-        for name, arr in (("x", x), ("v", v), ("C", np.zeros((self.n, 9), np.float32)),
-                          ("flag", np.zeros((self.n, 1), np.uint32))):
+        if len(x) != self.n:  # it has grown since (``grow``): the rest are spare
+            self.write("flag", np.full(self.n, DEAD, np.uint32))
+        for name, arr in (("x", x), ("v", v), ("C", np.zeros((len(x), 9), np.float32)),
+                          ("flag", np.zeros((len(x), 1), np.uint32))):
             if len(arr):
-                self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).view(np.uint8).ravel())
+                part = np.ascontiguousarray(arr)
+                if len(x) != self.n:
+                    part = np.concatenate([part, self.read(name).reshape(self.n, -1)[len(x):]])
+                self.bufs[name].copy_from_numpy(part.view(np.uint8).ravel())
         self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
         want = len(blocks_of(x, self.origin, self.dx))
         self._alloc_pool(max(self.cap, 2 * want + 64))
@@ -473,6 +499,19 @@ class FlipCore:
         self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet, 3 * self.n_sed))
         return self._keep("start", rec)
 
+    def _walls_now(self) -> None:
+        """The colliders' trees, built ahead of the call's own start (water is filled in round them)."""
+        rec = self.rp.record()
+        if self.n_box:
+            assert self.box_bvh is not None
+            self.box_bvh.record_build(rec, self.bufs["box_lo"], self.bufs["box_hi"], self.n_box)
+        if self.n_tris:
+            assert self.mesh is not None
+            self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
+        rec.end()
+        rec.submit()
+        rec.free()
+
     def _recording(self, k: int, h: float):
         """``k`` substeps of ``h`` seconds."""
         rec = self._recs.get((k, h))
@@ -517,10 +556,17 @@ class FlipCore:
 
     def run(self, dt: float) -> int:
         """Advance ``dt`` seconds; returns the substeps taken."""
+        if self.ocean is not None and not self.ocean.begin(dt):  # nothing in the sea: no water to simulate
+            self.last_substeps = self.last_iters = self.spray = 0
+            self.max_speed = 0.0
+            if self.n_box and self._idle != self.n_box:  # what the water last did to them is over
+                self.bufs["box_imp"].copy_from_numpy(np.zeros(self.bufs["box_imp"].size, np.uint8))
+            self._idle = self.n_box
+            self.ocean.end(dt)
+            return 0
         if self.n == 0:
             return 0
-        if self.ocean is not None:
-            self.ocean.begin(dt)
+        self._idle = -1
         k = self.substeps_for(dt)
         if self.n_sheet and self.sheet_scale != 1.0 / k:
             self.sheet_scale = 1.0 / k
@@ -617,6 +663,8 @@ class FlipCore:
         self.ckpt = {name: self.read(name) for name, _ in STATE}
 
     def after_restore(self) -> None:
+        if 4 * self.n > self.bufs["flag"].size:  # saved by a run whose water had grown
+            self._alloc_particles(self.n)
         for name, _ in STATE:
             self.write(name, self.ckpt[name])
         self._drop_recordings()

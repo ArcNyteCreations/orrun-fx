@@ -34,15 +34,21 @@ class Foam:
             raise ValueError("foam: amount cannot be negative and its life must be more than 0")
         dev, rp = core.dev, core.rp
         self.k = Kernels.get(rp, "flip.slang", ENTRIES)
-        n = max(core.n, 1)
         self.bufs = {"a": buffer(dev, 4 * WIDTH * self.cap), "b": buffer(dev, 4 * WIDTH * self.cap)}
-        for name, m in (("keep", self.cap), ("keep_sum", self.cap), ("born", n), ("born_sum", n), ("count", 8)):
+        for name, m in (("keep", self.cap), ("keep_sum", self.cap), ("count", 8)):
             self.bufs[name] = buffer(dev, 4 * m)
         core.bufs["foam_info"] = buffer(dev, 128)  # (the water's own info block points at it)
         core._write_info()
-        self.scan_keep, self.scan_born = Scan(rp, self.cap), Scan(rp, n)
+        self.scan_keep = Scan(rp, self.cap)
+        self._fit(max(core.n, 1))
         self.ckpt = np.zeros((0, WIDTH), np.float32)
         self.reset()
+
+    def _fit(self, n: int) -> None:
+        """Room for what ``n`` water particles make."""
+        for name in ("born", "born_sum"):
+            self.bufs[name] = buffer(self.core.dev, 4 * n)
+        self.scan_born, self.room = Scan(self.core.rp, n), n
 
     def reset(self) -> None:
         self.calls = 0
@@ -70,6 +76,8 @@ class Foam:
         c = self.core
         if c.n == 0:
             return
+        if c.n > self.room:  # (open water makes room for more as its patches grow)
+            self._fit(c.n)
         self._write_info()
         rec = c.rp.record()
 

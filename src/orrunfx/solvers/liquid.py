@@ -18,6 +18,7 @@ force batches handed back.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -93,6 +94,23 @@ class _Handover:
         self.surface_stores: dict = {}
         self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
         self.field_version = None
+        self.shores = SimpleNamespace(by={})  # (not checkpointed) per big field part in open water: (what it was made from, the water it asks for)
+
+
+SHORE = 6.0  # tiles: a field part wider than this gets full water along its shore only, not all over
+
+
+def _turn(q, v) -> np.ndarray:
+    """``v`` (m, 3) turned by the quaternions ``q`` (m, 4; x, y, z, w)."""
+    q, v = np.asarray(q, np.float64), np.asarray(v, np.float64)
+    u = q[:, :3]
+    return v + 2.0 * np.cross(u, np.cross(u, v) + q[:, 3:4] * v)
+
+
+def _half_sizes(q, h) -> np.ndarray:
+    """Half the size of the upright boxes round boxes of half extents ``h`` turned by ``q``."""
+    h = np.asarray(h, np.float64)
+    return sum(np.abs(_turn(q, np.eye(3)[a] * h[:, a : a + 1])) for a in range(3))
 
 
 def seed_body(b: LiquidBody, spacing: float) -> np.ndarray:
@@ -156,7 +174,8 @@ class LiquidSolver:
         n0 = 0
         sea = ocean_of(self.bodies[0], dx) if self.bodies else None  # (one body then: check_scene)
         wet = 0
-        for b in self.bodies:
+        self.open = sea is not None and bool(getattr(scene.settings, "open_water", False))  # patches place themselves
+        for b in self.bodies if not self.open else ():
             if sea is not None:
                 from ..flip.ocean import seed_tank
 
@@ -176,14 +195,20 @@ class LiquidSolver:
         kill = min((float(b.kill_height) for b in self.bodies), default=-100.0)
         self.core = FlipCore(dx, x, v, density=float(first.density), gravity=scene.settings.gravity, ground=ground,
                              kill_z=kill, flip=float(first.flip), viscosity=float(first.viscosity),
-                             tension=float(first.tension), contact_angle=float(first.contact_angle))
+                             tension=float(first.tension), contact_angle=float(first.contact_angle),
+                             origin=(0.0, 0.0, float(first.hi[2])) if self.open else None)
         self.core.sheet_by_mass = bool(getattr(scene.settings, "sims_together", False))  # (older files keep their results)
-        if sea is not None:
+        if self.open:
+            from ..flip.patches import Patches, Sea
+
+            Patches(self.core, Sea(sea, float(first.hi[2])), reach=float(first.ocean_reach))
+            self.ranges = {first.name: (0, None)}
+        elif sea is not None:
             from ..flip.ocean import OceanTank
 
             OceanTank(self.core, sea, first.lo, first.hi, wet)
         self.foam = None
-        if first.foam > 0 and len(x):
+        if first.foam > 0 and (len(x) or self.open):
             from ..flip.foam import Foam
 
             self.foam = Foam(self.core, amount=float(first.foam), life=float(first.foam_life))
@@ -329,6 +354,54 @@ class LiquidSolver:
         self.mixture = (exchange, mpm)
         mpm.set_fluid_listener(exchange)
 
+    def _needs(self) -> list:
+        """The water every thing in or near the open water asks for (flip/patches.py)."""
+        t, patches = self._t, self.c.ocean
+        out = []
+        for b, _ in t.boxes.values():
+            if len(b):
+                r = _half_sizes(b[:, 3:7], b[:, 7:10])
+                out += [patches.need(c - h, c + h, v) for c, h, v in zip(b[:, :3], r, b[:, 10:13], strict=True)]
+        for pts, _, vel, _ in t.meshes.values():
+            if len(pts):
+                out.append(patches.need(pts.min(0), pts.max(0), vel.mean(0)))
+        if t.sheet is not None and len(t.sheet[1]):
+            out.append(patches.need(t.sheet[1].min(0), t.sheet[1].max(0), np.zeros(3)))
+        if self.mixture is not None:  # sand, snow, mud or jelly poured in
+            box = self.mixture[1].c.block_bounds()
+            if box is not None:
+                out.append(patches.need(box[0], box[1], (0.0, 0.0, -self.mixture[1].c.max_speed)))
+        f = t.fields
+        if f is not None and f.count:
+            q, qd = f.transform.numpy(), f.velocity.numpy()
+            lo, hi = f.lower.numpy(), f.upper.numpy()
+            r = _half_sizes(q[:, 3:7], 0.5 * (hi - lo))
+            c = q[:, :3] + _turn(q[:, 3:7], 0.5 * (hi + lo))
+            for k in range(f.count):
+                big = float(2 * r[k, :2].max()) > SHORE * patches.size
+                got = self._shore(f, k, q[k], c[k] - r[k], c[k] + r[k]) if big else [patches.need(c[k] - r[k], c[k] + r[k], qd[k, :3])]
+                out += got
+        return [n for n in out if n is not None]
+
+    def _shore(self, f, k: int, at, lo, hi) -> list:
+        """A big field part (an island, a cliff) asks for water only where its side meets the surface."""
+        from ..flip.patches import Need
+
+        t, patches = self._t, self.c.ocean
+        key = (f.version, at.tobytes())
+        kept = t.shores.by.get(k)
+        if kept is None or kept[0] != key:
+            s, T = patches.source, patches.size
+            a, b = np.floor(lo[:2] / T).astype(int), np.ceil(hi[:2] / T).astype(int)
+            g = np.stack(np.meshgrid(np.arange(a[0], b[0]), np.arange(a[1], b[1]), indexing="ij"), -1).reshape(-1, 2)
+            store = f.bricks()[k]
+            p = np.column_stack([(g + 0.5) * T, np.full(len(g), s.level)])
+            d = np.abs(np.asarray(store.sample_sdf(_turn(np.tile([-at[3], -at[4], -at[5], at[6]], (len(p), 1)), p - at[:3])), np.float64))
+            floor = max(s.level - s.base(self.c.dx), s.lowest())
+            kept = (key, [Need(tuple(i * T), tuple((i + 1) * T), floor, tuple(i * T), tuple((i + 1) * T - 1e-6)) for i in g[d < 1.5 * T]])
+            t.shores.by[k] = kept
+        return kept[1]
+
     def _due(self) -> float:
         """Time the water may go before its next step: what keeps it under a cell of motion per step (its own
         speed, a falling start, a moving collider), at most MAX_HOLD so lagged forces stay fresh."""
@@ -368,6 +441,8 @@ class LiquidSolver:
             j = j if j is not None and len(j) == len(pts) else np.zeros((len(pts), 3))
             self.c.set_sheet(pts, j)  # every step, so an impulse is spent once
             self._t.sheet_j = None
+        if self.open:
+            self.c.ocean.aim(self._needs(), h)
         if self.mixture is not None:
             exchange, mpm = self.mixture
             exchange.step(mpm.c, self.c, h)
@@ -493,8 +568,8 @@ class LiquidSolver:
         if self.c.n and self.bodies:
             x, f = self.c.read("x"), self.c.read("flag")
             name = self.bodies[0].name
-            if self.c.ocean is not None:  # the layer round the tank is the sea's, which draws itself there
-                own = ((x >= self.c.ocean.lo) & (x <= self.c.ocean.hi))[:, :2].all(1)
+            if self.c.ocean is not None:  # (what the sea's floor holds under a patch is no surface)
+                own = self._drawn(x) & (f != 2)
                 x, f = x[own], f[own]
             for key, kind, attr in ((name, 0, "surface_maker"), (name + SPRAY, 1, "spray_maker")):
                 pts = x[f == kind]
@@ -517,9 +592,9 @@ class LiquidSolver:
 
         def top(xy, z):
             """Where the drawn water's surface crosses above ``xy``, within 3 cells of ``z`` (nan: nowhere)."""
-            if store is None:  # no water left in the tank
+            if store is None or not len(xy):  # no water left in the patch
                 return np.full(len(xy), np.nan)
-            up = np.linspace(3.0, -3.0, 49) * self.c.dx  # from above: the first water met
+            up = np.linspace(3.0, -3.0, 25) * self.c.dx  # from above: the first water met
             p = np.concatenate([np.column_stack([xy, z + q]) for q in up])
             d = np.asarray(store.sample_sdf(p), np.float64).reshape(len(up), -1)
             k = np.argmax(d < 0.0, 0)
@@ -528,7 +603,21 @@ class LiquidSolver:
             at = up[np.maximum(k - 1, 0)] + (up[k] - up[np.maximum(k - 1, 0)]) * a / np.where(a - b > 0, a - b, 1.0)
             return np.where((k > 0) & (b < 0.0), z + at, np.nan)
 
-        return {name + SEA: tank.sheet(float(self.bodies[0].ocean_extent), top=top)}
+        b = self.bodies[0]
+        if self.open:
+            s = tank.sheet(float(b.ocean_extent), b.lo, b.hi, top=top)
+        else:
+            s = tank.sheet(float(b.ocean_extent), top=top)
+        return {name + SEA: (s.points, s.triangles)}
+
+    def _drawn(self, x: np.ndarray) -> np.ndarray:
+        """Which particles the simulated water's surface is drawn from: those of the patch and the layer round it (so
+        that the surface goes on level past the patch's sides)."""
+        o = self.c.ocean
+        if not self.open:
+            pad = 2.0 * self.c.dx
+            return ((x[:, :2] >= o.lo[:2] - pad) & (x[:, :2] <= o.hi[:2] + pad)).all(1)
+        return np.ones(len(x), bool)
 
     def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool, cap: int = 0):
         from ..mpm.surface import ParticleSurface
@@ -561,7 +650,7 @@ class LiquidSolver:
         if name is None:
             return x
         a, b = self.ranges[name]
-        return x[a:b]
+        return x[a:b]  # (b None: open water's, all of them)
 
     def velocities(self, name: str | None = None) -> np.ndarray:
         v = self.c.read("v")

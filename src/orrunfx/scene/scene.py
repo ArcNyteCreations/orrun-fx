@@ -54,6 +54,9 @@ class Settings:
     # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
     # before format 24. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"
+    # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
+    # False in files saved before format 25: there the Water's box is the piece of sea simulated, as saved.
+    open_water: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -889,6 +892,7 @@ class LiquidBody:
     ocean_direction: float = 0.0
     ocean_depth: float = 0.0
     ocean_extent: float = 50.0
+    ocean_reach: float = 0.0
 
 
 @dataclass

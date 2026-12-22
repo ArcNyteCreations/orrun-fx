@@ -106,7 +106,21 @@ struct OceanSim
     float ease_width, ease_rate;       // near the sides the tank's water is eased towards the ocean's
     float inflow;                      // m/s through every side (and the floor, when floor_open): keeps the tank's volume
     int floor_open;
+    // Patches that place themselves (flip/patches.py): ``tiled`` 1. The simulated water is then the active ones of
+    // ``tnx`` x ``tny`` tiles from tile (tx, ty) on, each ``tile`` metres wide, and not the box lx .. hy.
+    int tiled;
+    float* tiles;    // TILE per tile: floor (over 1e29: not active), its patch, how far it is eased to the water round
+                     // it, 1 where its level is counted (nothing solid in it)
+    uint* have;      // per patch: particles in its counted tiles
+    float* flow;     // per patch: the inflow through its sides (and floors)
+    float* map;      // height map (rivers), MAP per cell: surface, u, v, depth; 0: the wave tables
+    float* mapw;     // per cell: the surface's own vertical speed
+    int tx, ty, tnx, tny;
+    float tile, mx, my, mcell;     // the height map's corner and cell
+    int mnx, mny, use_map;
+    int capacity;                  // places there is room for (the scan's length)
 };
+static const int TILE = 4, MAP = 4;
 
 struct FlipSim
 {
@@ -409,11 +423,14 @@ struct OceanAt
 {
     int4 at[3];    // each patch's four table cells
     float2 f[3];
+    float2 p;
 };
 
 OceanAt ocean_at(OceanSim o, float2 p)
 {
     OceanAt r = {};
+    r.p = p;
+    if (o.tiled != 0 && o.use_map != 0) return r;
     float size[3] = { o.s0, o.s1, o.s2 };
     for (int c = 0; c < o.patches; c++)
     {
@@ -430,9 +447,43 @@ OceanAt ocean_at(OceanSim o, float2 p)
 
 float4 ocean_w(float2 f) { return float4((1.0 - f.x) * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * (1.0 - f.y), f.x * f.y); }
 
+// the four height map cells round p and their weights
+void map_at(OceanSim o, float2 p, out int4 at, out float4 w)
+{
+    float2 q = (p - float2(o.mx, o.my)) / o.mcell - 0.5;
+    q = clamp(q, float2(0.0), float2(float(o.mnx - 1), float(o.mny - 1)));
+    int2 i = min(int2(q), int2(o.mnx - 2, o.mny - 2));
+    float2 f = q - float2(i);
+    at = int4(i.x * o.mny + i.y, i.x * o.mny + i.y + 1, (i.x + 1) * o.mny + i.y, (i.x + 1) * o.mny + i.y + 1);
+    w = float4((1.0 - f.x) * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * (1.0 - f.y), f.x * f.y);
+}
+
+// the height map's water there: surface (of its wet cells only), velocity, depth
+float4 map_read(OceanSim o, float2 p, out float rise)
+{
+    int4 at; float4 w;
+    map_at(o, p, at, w);
+    float4 r = float4(0.0);
+    float wet = 0.0;
+    rise = 0.0;
+    for (int e = 0; e < 4; e++)
+    {
+        float* m = o.map + MAP * at[e];
+        if (!(m[3] > 0.0)) continue;
+        r += w[e] * float4(m[0], m[1], m[2], 0.0);
+        r.w += w[e] * m[3];
+        rise += w[e] * o.mapw[at[e]];
+        wet += w[e];
+    }
+    if (!(wet > 1.0e-6)) return float4(-1.0e30, 0.0, 0.0, 0.0);
+    rise /= wet;
+    return float4(r.xyz / wet, r.w);
+}
+
 // height of the ocean's surface (a z, still water's included)
 float ocean_top(OceanSim o, OceanAt q)
 {
+    if (o.tiled != 0 && o.use_map != 0) { float up; return map_read(o, q.p, up).x; }
     float h = o.still;
     for (int c = 0; c < o.patches; c++)
     {
@@ -445,6 +496,14 @@ float ocean_top(OceanSim o, OceanAt q)
 // the ocean's velocity at p (over the surface: the surface's)
 float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
 {
+    if (o.tiled != 0 && o.use_map != 0)
+    {
+        // the height map's flow is the same all the way down; up and down it goes from the bed's slope (no flow through
+        // it is up to the bed itself, a collider) to the surface's own speed
+        float up;
+        float4 m = map_read(o, q.p, up);
+        return float3(m.y, m.z, up * clamp(1.0 - (top - p.z) / max(m.w, 1.0e-6), 0.0, 1.0));
+    }
     float d = max(top - p.z, 0.0);
     if (o.depth > 0.0) d *= o.depth / max(o.depth + top - o.still, 0.1 * o.depth);
     float l = sqrt(min(d / o.deep, 1.0)) * float(o.levels - 1);
@@ -466,8 +525,46 @@ float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
     return v;
 }
 
+// the tile p is in, or -1 outside the window
+int tile_of(OceanSim o, float2 p)
+{
+    int2 t = int2(floor(p / o.tile)) - int2(o.tx, o.ty);
+    if (any(t < 0) || t.x >= o.tnx || t.y >= o.tny) return -1;
+    return t.x * o.tny + t.y;
+}
+bool tile_on(OceanSim o, int t) { return t >= 0 && o.tiles[TILE * t] < 1.0e29; }
+
+// how far inside the simulated tiles p is: metres to the nearest tile that is not, at most one tile; under 0: outside
+float tiles_inside(OceanSim o, float2 p)
+{
+    float2 q = p / o.tile;
+    int2 b = int2(floor(q));
+    int2 t = b - int2(o.tx, o.ty);
+    if (any(t < 0) || t.x >= o.tnx || t.y >= o.tny || !tile_on(o, t.x * o.tny + t.y)) return -1.0;
+    float2 f = q - float2(b);
+    float best = 1.0;
+    for (int i = -1; i <= 1; i++)
+        for (int j = -1; j <= 1; j++)
+        {
+            if (i == 0 && j == 0) continue;
+            int2 n = t + int2(i, j);
+            bool on = all(n >= 0) && n.x < o.tnx && n.y < o.tny && tile_on(o, n.x * o.tny + n.y);
+            if (on) continue;
+            float dx_ = i == 0 ? 0.0 : (i > 0 ? 1.0 - f.x : f.x);
+            float dy_ = j == 0 ? 0.0 : (j > 0 ? 1.0 - f.y : f.y);
+            best = min(best, sqrt(dx_ * dx_ + dy_ * dy_));
+        }
+    return best * o.tile;
+}
+
 bool outside_tank(OceanSim o, float3 p, float pad)
 {
+    if (o.tiled != 0)
+    {
+        int t = tile_of(o, p.xy);
+        if (!tile_on(o, t) || p.z < o.tiles[TILE * t] + pad) return true;
+        return pad > 0.0 && tiles_inside(o, p.xy) < pad;
+    }
     return p.x < o.lx + pad || p.x > o.hx - pad || p.y < o.ly + pad || p.y > o.hy - pad || p.z < o.lz + pad;
 }
 
@@ -475,6 +572,24 @@ bool outside_tank(OceanSim o, float3 p, float pad)
 float3 ocean_inflow(OceanSim o, float3 p)
 {
     float3 v = float3(0.0);
+    if (o.tiled != 0)
+    {
+        int t = tile_of(o, p.xy);
+        if (tile_on(o, t))  // under its floor
+        {
+            if (o.floor_open != 0 && p.z < o.tiles[TILE * t]) v.z = o.flow[int(o.tiles[TILE * t + 1])];
+            return v;
+        }
+        for (int a = 0; a < 2; a++)  // towards the active tile beside it
+            for (int e = -1; e <= 1; e += 2)
+            {
+                float2 q = p.xy;
+                q[a] += float(e) * 0.4 * o.tile;
+                int k = tile_of(o, q);
+                if (tile_on(o, k)) v[a] += float(e) * o.flow[int(o.tiles[TILE * k + 1])];
+            }
+        return v;
+    }
     if (p.z < o.lz) { v.z = o.floor_open != 0 ? o.inflow : 0.0; return v; }
     v.x = p.x < o.lx ? o.inflow : (p.x > o.hx ? -o.inflow : 0.0);
     v.y = p.y < o.ly ? o.inflow : (p.y > o.hy ? -o.inflow : 0.0);
@@ -1865,8 +1980,13 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         if (s.has_ocean != 0)
         {
             OceanSim o = *s.ocean;
-            float in_ = min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
+            float in_ = o.tiled != 0 ? tiles_inside(o, x.xy) : min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
             float w = 1.0 - in_ / o.ease_width;
+            if (o.tiled != 0)
+            {
+                int k = tile_of(o, x.xy);
+                if (k >= 0) w = max(w, o.tiles[TILE * k + 2]);
+            }
             if (w > 0.0)
             {
                 OceanAt q = ocean_at(o, x.xy);
@@ -2111,6 +2231,20 @@ void fo_spare(uint3 t: SV_DispatchThreadID)
     s.ocean->spare[i] = s.flag[i] == DEAD ? 1u : 0u;
 }
 
+// how many particles each patch's counted tiles hold (the host zeroes them first)
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_have(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    OceanSim o = *s.ocean;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || s.flag[i] == DEAD) return;
+    float3 x = ld3(s.x, i);
+    if (outside_tank(o, x, 0.0)) return;
+    float* k = o.tiles + TILE * tile_of(o, x.xy);
+    if (k[3] > 0.5) ((Atomic<uint>*)(o.have + int(k[1]))).add(1u);
+}
+
 float3 place_at(FlipSim s, OceanSim o, int j)
 {
     int c = j >> 3;
@@ -2126,9 +2260,11 @@ void fo_want(uint3 t: SV_DispatchThreadID)
     FlipSim s = *pc.s;
     OceanSim o = *s.ocean;
     int j = int(t.x) + pc.off;
+    if (o.tiled != 0 && j < o.capacity) o.want[j] = 0u;
     if (j >= o.places) return;
     float3 p = place_at(s, o, j);
     o.want[j] = p.z < ocean_top(o, ocean_at(o, p.xy)) ? 1u : 0u;
+    if (o.tiled != 0 && o.want[j] != 0u && solid_at(s, p, 0.0, true).hit) o.want[j] = 0u;
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -2146,7 +2282,8 @@ void fo_fill(uint3 t: SV_DispatchThreadID)
     OceanSim o = *s.ocean;
     int i = int(t.x) + pc.off;
     if (i >= s.n) return;
-    uint total = o.want_sum[o.places - 1] + o.want[o.places - 1];
+    int last = (o.tiled != 0 ? o.capacity : o.places) - 1;
+    uint total = o.want_sum[last] + o.want[last];
     if (i == 0)
     {
         uint have = o.spare_sum[s.n - 1] + o.spare[s.n - 1];

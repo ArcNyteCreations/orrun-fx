@@ -81,12 +81,6 @@ def group_speed(k, depth: float = 0.0):
     return 0.5 * w / k * (1.0 + 2.0 * kh / np.sinh(2.0 * kh))
 
 
-OVERLAP = 3  # cells the drawn sea reaches into the tank: at its edge the particles' surface rounds down
-RING = 1.5  # cells inside the tank's sides where its drawn surface is measured (nearer them it rounds down)
-DIVE = 0.6  # cells the drawn sea goes under the tank's surface by the inner end of the overlap
-EASE = 10.0  # cells round the tank over which the drawn sea comes to the tank's height
-RIM = 3.0  # cells: how far the drawn sea's inner rim hangs down
-
 
 class _Patch:
     """The waves with wavenumbers in [k0, k1) on an ``n`` x ``n`` grid over ``size`` metres."""
@@ -306,19 +300,6 @@ def layer_cells(lo, hi, dx: float, origin, wave: float) -> np.ndarray:
     return c[~inside]
 
 
-def _growing(length: float, first: float, n: int) -> np.ndarray:
-    """0 .. ``length`` in ``n`` steps, each longer than the last by one factor, the first about ``first`` long."""
-    if n * first >= length:
-        return np.linspace(0.0, length, n + 1)
-    lo, hi = 1.0, 2.0
-    for _ in range(60):  # sum of a geometric series = length
-        q = 0.5 * (lo + hi)
-        total = first * (q**n - 1.0) / (q - 1.0) if q > 1.0 + 1e-12 else first * n
-        lo, hi = (q, hi) if total < length else (lo, q)
-    at = np.concatenate([[0.0], np.cumsum(first * hi ** np.arange(n))])
-    return at * (length / at[-1])
-
-
 class OceanTank:
     """Joins ``core`` (particles from seed_tank, ``water`` of them wet) to ``ocean`` round the tank ``lo`` .. ``hi``.
     ``ease``: share of the tank's smaller side, at each side, over which its water is eased to the ocean's."""
@@ -375,11 +356,11 @@ class OceanTank:
         raw = struct.pack("<9Q4i14fi", *[b[k].device_address for k in (
             "eta", "vel", "spare", "spare_sum", "want", "want_sum", "place", "cells", "count")],
             o.n, len(o.patches), LEVELS, self.places, *sizes, *self.lo, *self.hi[:2], float(self.hi[2]), self.deep,
-            o.depth, self.width, self.rate, float(inflow), int(self.floor_open))
+            o.depth, self.width, self.rate, float(inflow), int(self.floor_open)).ljust(256, b"\0")  # (tiled: 0)
         self.core.bufs["ocean_info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
-    def begin(self, dt: float) -> None:
-        """The ocean's height and velocity at the middle of the next ``dt`` seconds."""
+    def begin(self, dt: float) -> bool:
+        """The ocean's height and velocity at the middle of the next ``dt`` seconds. True: there is water to step."""
         tables = self.ocean.tables(self.time + 0.5 * dt, self.deep)
         self.bufs["eta"].copy_from_numpy(np.stack([a for a, _ in tables]).view(np.uint8).ravel())
         vel = np.stack([v for _, v in tables])
@@ -391,6 +372,7 @@ class OceanTank:
         self._write_info(inflow)
         self.speed = abs(inflow) + float(sum(np.sqrt((v[0] ** 2).sum(-1)).max() for v in vel))
         self.rewind()
+        return True
 
     def rewind(self) -> None:
         self.bufs["count"].copy_from_numpy(np.array([self.calls * 4096, 0, 0, 0], np.uint32).view(np.uint8))
@@ -418,68 +400,20 @@ class OceanTank:
         self.time += dt
         self.calls += 1
 
-    def _edge_gap(self, xy, inside, top, sea) -> np.ndarray:
-        """How far the tank's drawn surface stands over the sea it stands for, for each of ``xy``: measured with ``top``
-        (``sea``: the sea's heights) in a ring just inside the tank's sides, a little smoothed, and taken from the ring's nearest place."""
-        dx = self.core.dx
-        n = [max(int(round(float(self.hi[a] - self.lo[a]) / dx)), 8) for a in range(2)]
-        gaps = []  # x low, x high, y low, y high side
-        for a in range(2):
-            t = np.linspace(self.lo[1 - a] + RING * dx, self.hi[1 - a] - RING * dx, n[1 - a])
-            for wall in (self.lo[a] + RING * dx, self.hi[a] - RING * dx):
-                p = np.empty((len(t), 2))
-                p[:, a], p[:, 1 - a] = wall, t
-                z = self.hi[2] + sea(p, True)
-                g = top(p, z) - z
-                ok = np.isfinite(g)
-                g = np.interp(t, t[ok], g[ok]) if ok.any() else np.zeros(len(t))
-                g = np.convolve(np.pad(g, 2, mode="edge"), np.full(5, 0.2), mode="valid")
-                gaps.append(np.interp(xy[:, 1 - a], t, g))
-        d = np.maximum(inside, 0.0)  # by how near each side is to the tank's nearest place, so that the corners blend
-        w = 1.0 / (d + 0.25 * dx) ** 2
-        return (np.stack(gaps, 1) * w).sum(1) / w.sum(1)
+    def cell_mask(self) -> tuple[np.ndarray, np.ndarray]:
+        """(first cell, mask of the cell columns that are simulated)."""
+        a, b = (np.round(v[:2] / self.core.dx).astype(np.int64) for v in (self.lo, self.hi))
+        return a, np.ones(tuple(b - a), bool)
 
-    def sheet(self, extent: float, most: int = 560, top=None) -> tuple[np.ndarray, np.ndarray]:
-        """Points and triangles of the sea's surface now, ``extent`` metres round the tank and OVERLAP cells into it: a
-        grid half a cell fine at the tank, coarser with distance, of about ``most`` points a side. ``top(xy, z)``: the
-        height of the tank's drawn surface near ``z`` (nan: none there), which the sea then comes to at the tank."""
-        dx = self.core.dx
-        over = min(OVERLAP * dx, 0.25 * float((self.hi - self.lo)[:2].min()))
-        axes = []
-        for a in range(2):
-            i, o = self.lo[a] + over, self.hi[a] - over  # (whole steps, so the hole fits the tank)
-            m = min(max(math.ceil(2.0 * (o - i) / dx), 1), most // 2)
-            first = (o - i) / m
-            n = min(max((most - m) // 2, 8), math.ceil((extent + over) / first))
-            away = _growing(extent + over, first, n)
-            axes.append((np.concatenate([(i - away)[:0:-1], np.linspace(i, o, m + 1), (o + away)[1:]]), n, m))
-        (gx, nx, mx), (gy, ny, my) = axes
-        xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
+    def sheet(self, extent: float, most: int = 560, top=None):
+        """The sea's surface now, ``extent`` metres round the tank (flip/sheet.py). ``top(xy, z)``: the height of the
+        tank's drawn surface near ``z`` (nan: none there)."""
+        from .sheet import build
+
         sea = self.sampler(self.ocean, self.time, self.deep)
-        z = sea(xy, True)
-        # it comes to the tank's drawn surface outside, and dives under it over the overlap: no lip where they meet
-        inside = np.stack([xy[:, 0] - self.lo[0], self.hi[0] - xy[:, 0], xy[:, 1] - self.lo[1], self.hi[1] - xy[:, 1]], 1)
-        q = np.clip(1.0 - np.hypot(*np.maximum(-np.minimum(inside[:, ::2], inside[:, 1::2]), 0.0).T) / (EASE * dx), 0.0, 1.0)
-        near = q > 0.0
-        if top is not None:
-            z[near] += (q * q * (3.0 - 2.0 * q))[near] * self._edge_gap(xy[near], inside[near], top, sea)
-        z = z - DIVE * dx * np.clip(inside.min(1) / over, 0.0, 1.0)
-        i, j = (g.ravel() for g in np.meshgrid(np.arange(len(gx) - 1), np.arange(len(gy) - 1), indexing="ij"))
-        out = ~((i >= nx) & (i < nx + mx) & (j >= ny) & (j < ny + my))
-        a = (i * len(gy) + j)[out]
-        b, c, d = a + len(gy), a + len(gy) + 1, a + 1
-        tris = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]).astype(np.int32)
-        pts = np.column_stack([xy, self.hi[2] + z])
-        # the hole's rim hangs down: the simulated surface never meets the sheet to the millimetre, and the slit would
-        # show the sky under the sea
-        rim = np.concatenate([np.arange(nx, nx + mx) * len(gy) + ny, (nx + mx) * len(gy) + np.arange(ny, ny + my),
-                              np.arange(nx + mx, nx, -1) * len(gy) + ny + my, nx * len(gy) + np.arange(ny + my, ny, -1)])
-        m = len(rim)  # (points of its own, so the sea's shading does not bend towards it)
-        top, low = np.arange(m) + len(pts), np.arange(m) + len(pts) + m
-        pts = np.concatenate([pts, pts[rim], pts[rim] - (0.0, 0.0, RIM * dx)])
-        nxt, low_nxt = np.roll(top, -1), np.roll(low, -1)
-        tris = np.concatenate([tris, np.stack([top, nxt, low_nxt], 1), np.stack([top, low_nxt, low], 1)])
-        return pts.astype(np.float32), tris.astype(np.int32)
+        first, mask = self.cell_mask()
+        return build(lambda xy: self.hi[2] + sea(xy, True), self.core.dx, self.lo[:2] - extent, self.hi[:2] + extent,
+                     first, mask, top, most)
 
     @staticmethod
     def sampler(ocean: Ocean, t: float, deep: float, tables=None):
