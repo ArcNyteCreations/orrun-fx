@@ -389,9 +389,14 @@ class VkPressure:
         self._lv.levels, self._lv.key = [], None
 
     def _smooth(self, pl, grid, kind, x, b, tmp, count: int) -> None:
+        """``count`` Jacobi sweeps on ``x``, back and forth between it and ``tmp`` (copying back after each sweep
+        cost as much as the sweep)."""
+        a, o = x, tmp
         for _ in range(count):
-            pl.add("pg_jacobi", grid.threads, grid.addr, p=(kind, x, b, tmp), s=(self.omega,), guard=True)
-            pl.add("gas_copy", grid.threads, grid.addr, p=(tmp, x), guard=True)
+            pl.add("pg_jacobi", grid.threads, grid.addr, p=(kind, a, b, o), s=(self.omega,), guard=True)
+            a, o = o, a
+        if a is not x:
+            pl.add("gas_copy", grid.threads, grid.addr, p=(a, x), guard=True)
 
     def _precondition(self, pl, r, z, kind) -> None:
         g = self.grid
@@ -971,16 +976,20 @@ class VkGasSolver:
         for axis, name in enumerate(("u", "v", "w")):
             self._advect_field(pl, name, axis, dt, False, g[name + "2"])
 
+    def _swap(self, a: str, b: str) -> None:
+        """Field ``a`` was just written into scratch ``b``: trade buffers instead of copying back."""
+        f = self.grid.fields
+        f[a], f[b] = f[b], f[a]
+
     def _advect_scalars_flux(self, pl: Plan, sub: int, dt: float) -> None:
         g = self.grid
         h = dt / sub
-        tmp = g["tmp_c"]
         u, v, w = g["u"], g["v"], g["w"]
         for c in self.channels.values():
-            f = g[c.name]
             for _ in range(sub):
-                pl.add("gas_advect_flux", g.threads, g.addr, p=(u, v, w, f, tmp), s=(h,), i=(int(c.nonneg),))
-                pl.add("gas_copy", g.threads, g.addr, p=(tmp, f))
+                pl.add("gas_advect_flux", g.threads, g.addr, p=(u, v, w, g[c.name], g["tmp_c"]), s=(h,),
+                       i=(int(c.nonneg),))
+                self._swap(c.name, "tmp_c")
         self.last_flux_substeps = sub
 
     def _forces(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
@@ -1037,14 +1046,14 @@ class VkGasSolver:
         for axis, name in enumerate(("u", "v", "w")):
             for _ in range(sub):
                 pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
-                pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[name]))
+                self._swap(name, "tmp_a")
         ks = sdt / (g.dx * g.dx)
         for c in self.channels.values():
             if not c.diffuses:
                 continue
             for _ in range(sub):
                 pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(ks, inv_pr), i=(3,))
-                pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[c.name]))
+                self._swap(c.name, "tmp_a")
 
     def _walls(self, pl: Plan) -> None:
         g, n = self.grid, self.grid.threads

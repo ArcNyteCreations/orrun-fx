@@ -32,6 +32,8 @@ import numpy as np
 from . import spectral as sp
 
 SIGMA_SB = 5.670373e-8 * 1.0e-6 / math.pi  # Cycles' blackbody intensity scale (Stefan-Boltzmann / pi, 1e-6)
+SOOT_K = 8.75  # 1/m that glowing soot absorbs per part per million (6 pi E(m) / wavelength at 560 nm, E(m) = 0.26)
+SOOT_WHITE_K = 1800.0  # an opaque sheet of soot this hot has radiance ``Volume.blackbody`` (soot fires)
 BB_STEP = 20.0  # kelvin per row of the blackbody table
 BB_ROWS = 2501  # 0 .. 50 000 K
 BB_MIN_K = 400.0  # cooler voxels do not glow here (sigma T^4 at 400 K is 1/40 of 1000 K, and nearly all infrared)
@@ -76,6 +78,9 @@ class Volume:
     blackbody_tint: tuple = (1.0, 1.0, 1.0)
     temperature: float = 1000.0
     temperature_scale: float = 1.0
+    # a fire that burned with oxygen: ``flame`` is soot in parts per million. It absorbs SOOT_K per metre and ppm and
+    # glows by Planck's law at its temperature (Kirchhoff), ``blackbody`` times an opaque sheet's light at SOOT_WHITE_K
+    soot: bool = False
     name: str = ""
     meta: dict = field(default_factory=dict)
 
@@ -101,14 +106,20 @@ GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
              "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
 
 
+FIRE_EXPOSURE = 40.0  # radiance of opaque 1800 K soot in the pyro look: the one exposure every fire shares
+
+
 def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot",
-                brightness: float = 1.0) -> Volume:
+                brightness: float = 1.0, fire: str = "flame") -> Volume:
     """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
-    flame times ``brightness``, the Gas Domain's) over a gas cache's grids (``read_vdb`` output)."""
+    flame times ``brightness``, the Gas Domain's) over a gas cache's grids (``read_vdb`` output). ``fire`` "soot": the
+    flame grid is soot in ppm and glows by Planck's law (Gas Domain ``combustion`` "oxygen")."""
+    soot = fire == "soot"
     color, absorption = GAS_LOOKS[look]
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
                   color=color, absorption_color=absorption, anisotropy=0.3,
-                  blackbody=flame * brightness if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
+                  blackbody=(FIRE_EXPOSURE if soot else flame) * brightness if "flame" in grids else 0.0,
+                  temperature=float(ambient), soot=soot, name="pyro")
 
 
 def _bb_table() -> np.ndarray:
@@ -170,6 +181,10 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     dscale = float(vol.density_scale) * float(unit_scale)
     lmax = np.zeros(tuple(dim[::-1]), np.float32)
     lmax[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(dens).max(1)
+    if vol.soot and vol.flame is not None:  # soot absorbs too: the bound covers smoke and soot together
+        lsoot = np.zeros_like(lmax)
+        lsoot[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(flame).max(1)
+        lmax += lsoot * (SOOT_K * float(unit_scale) / (dscale * cmax)) if dscale > 0 else 0.0
     emits = np.zeros(tuple(dim[::-1]), bool)
     if vol.blackbody > 0:
         f = flame.max(1) if vol.flame is not None else np.ones(rows, np.float32)
@@ -201,6 +216,7 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     t.temp = temp.reshape(-1)
     t.flame = flame.reshape(-1)
     t.has_t = int(vol.temperature_grid is not None)
+    t.soot = int(vol.soot and vol.flame is not None)
     t.has_f = int(vol.flame is not None)
     t.dscale = dscale
     t.col = tuple(map(float, col))

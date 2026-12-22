@@ -656,7 +656,7 @@ class FilmRenderer(SlangRenderer):
         if t.n:
             v["org"] = (*t.org, t.inv_vs)
             v["lo"] = (*t.lo, 1)
-            v["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1))
+            v["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1) | (t.soot << 2))
             v["col"] = (*t.col, t.g)
             v["kab"] = (*t.kab, t.bb)
             v["col_c"] = (*t.col_c, t.dscale)

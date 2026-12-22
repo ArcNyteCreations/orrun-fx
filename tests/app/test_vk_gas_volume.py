@@ -231,3 +231,33 @@ def test_flame_brightness_scales_the_glow_in_the_viewport_and_finals():
                                   sc=SimpleNamespace(volumes=[], add_volume=added.append))
         orrun._gas(builder)  # what a final render draws
         assert added[0].blackbody == pytest.approx(6.0 * brightness)
+
+
+def _soot_slab(kelvin: float, ppm: float):
+    vol = _slab(0.0)
+    shape = vol["density"].shape
+    return {**vol, "temperature": np.full(shape, kelvin - 293.15, np.float32), "flame": np.full(shape, ppm, np.float32),
+            "fire": "soot"}
+
+
+def _opaque_share(ppm: float) -> float:
+    from orrunrender.volume import SOOT_K
+
+    return 1.0 - np.exp(-SOOT_K * ppm * 31.5 * 0.02)
+
+
+@pytest.mark.parametrize("kelvin", [1480.0, 1850.0])
+def test_soot_glows_by_plancks_law_and_hides_what_is_behind_it(kelvin):
+    """A fire that burned with oxygen: a sheet of soot shines its opacity times a black body's visible light (its
+    luminance from the CIE curve), and takes the same share off the background."""
+    from orrunrender import spectral as sp
+    from orrunrender.volume import FIRE_EXPOSURE
+
+    spy, dev = _device()
+    ppm = 0.1
+    vol = _soot_slab(kelvin, ppm)
+    dark = _march(spy, dev, vol, background=0.0)[0][14:18, 14:18].reshape(-1, 3).mean(0)
+    lit = _march(spy, dev, vol, background=1.0)[0][14:18, 14:18].reshape(-1, 3).mean(0)
+    want = FIRE_EXPOSURE * sp.blackbody_norm(1800.0) / sp.blackbody_norm(kelvin) * _opaque_share(ppm)
+    assert float(dark @ (0.2126, 0.7152, 0.0722)) == pytest.approx(want, rel=0.05)
+    np.testing.assert_allclose(lit - dark, 1.0 - _opaque_share(ppm), atol=0.02 + 2e-3 * want)

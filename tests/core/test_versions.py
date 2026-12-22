@@ -17,6 +17,7 @@ CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun
 OUTDATED = {"format21-field-paint-v1.orrun": ["crate_paint"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
             "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
+            "format19-open-smoke-and-sand.orrun": ["air"],
             "format10-mpm-snow-v1.orrun": ["snowball"], "format22-pyro-preset-v3.orrun": ["candle"]}
 
 

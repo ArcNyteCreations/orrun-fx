@@ -92,7 +92,7 @@ struct VolInfo
 {
     float4 org;       // xyz: centre of voxel (0, 0, 0); w: 1 / voxel size
     int4 lo;          // leaf index of the leaf grid's cell (0, 0, 0); w: 1 = there is a volume
-    int4 dim;         // w: has_t | has_f << 1
+    int4 dim;         // w: has_t | has_f << 1 | soot fire << 2 (volume.py Volume.soot)
     float4 col;       // linear RGB scattering colour; w: anisotropy g
     float4 kab;       // max(1 - sqrt(absorption colour), 0); w: blackbody input
     float4 col_c;     // sigmoid spectra (spectral) of colour, w: density x unit scale

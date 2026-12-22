@@ -70,7 +70,11 @@ LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
          "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
 
 
-def pyro_material(ambient: float, density: float, flame: float, look: str = "soot") -> bpy.types.Material:
+# soot fires, as orrunrender.volume: SOOT_K, SOOT_WHITE_K, FIRE_EXPOSURE; LUM_K = c2 / 560 nm
+SOOT_K, SOOT_WHITE_K, FIRE_EXPOSURE, LUM_K = 8.75, 1800.0, 40.0, 25690.0
+
+
+def pyro_material(ambient: float, density: float, flame: float, look: str = "soot", soot: bool = False) -> bpy.types.Material:
     m = bpy.data.materials.new("Pyro")
     m.use_nodes = True
     nt = m.node_tree
@@ -99,6 +103,34 @@ def pyro_material(ambient: float, density: float, flame: float, look: str = "soo
         n.inputs[1].default_value = b
         return n.outputs[0]
 
+    if soot:
+        # burned with oxygen: the flame grid is soot in ppm. It absorbs SOOT_K a metre and ppm and glows that much times
+        # Planck's light at its temperature (orrunrender.volume.Volume.soot, here by Wien's law): an Emission and an
+        # Absorption beside the smoke
+        nt.links.new(math("MULTIPLY", attr("density"), density), vol.inputs["Density"])
+        kelvin = math("ADD", attr("temperature"), ambient)
+        inv = math("POWER", math("MAXIMUM", kelvin, 300.0), -1.0)
+        light = math("EXPONENT", math("MULTIPLY", math("SUBTRACT", inv, 1.0 / SOOT_WHITE_K), -LUM_K), 0.0)
+        k = math("MULTIPLY", attr("flame"), SOOT_K)
+        bb = nt.nodes.new("ShaderNodeBlackbody")
+        nt.links.new(math("POWER", math("SUBTRACT", inv, 3.9e-5), -1.0), bb.inputs["Temperature"])
+        em = nt.nodes.new("ShaderNodeEmission")
+        nt.links.new(bb.outputs["Color"], em.inputs["Color"])
+        s = nt.nodes.new("ShaderNodeMath")
+        s.operation = "MULTIPLY"
+        nt.links.new(math("MULTIPLY", light, flame), s.inputs[0])
+        nt.links.new(k, s.inputs[1])
+        nt.links.new(s.outputs[0], em.inputs["Strength"])
+        ab = nt.nodes.new("ShaderNodeVolumeAbsorption")
+        ab.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+        nt.links.new(k, ab.inputs["Density"])
+        a1, a2 = nt.nodes.new("ShaderNodeAddShader"), nt.nodes.new("ShaderNodeAddShader")
+        nt.links.new(vol.outputs[0], a1.inputs[0])
+        nt.links.new(em.outputs[0], a1.inputs[1])
+        nt.links.new(a1.outputs[0], a2.inputs[0])
+        nt.links.new(ab.outputs[0], a2.inputs[1])
+        nt.links.new(a2.outputs[0], out.inputs["Volume"])
+        return m
     nt.links.new(math("MULTIPLY", attr("density"), density), vol.inputs["Density"])
     nt.links.new(math("MULTIPLY", attr("flame"), flame), vol.inputs["Blackbody Intensity"])
     nt.links.new(math("ADD", attr("temperature"), ambient), vol.inputs["Temperature"])
@@ -199,8 +231,10 @@ def build(a: argparse.Namespace) -> dict:
         raise RuntimeError(f"none of the frames {a.frames!r} were written; the folder has {sorted(files)}")
     vol = bpy.data.volumes.new("Pyro")
     vol.filepath = files[frames[0]]
+    soot = man.get("fire") == "soot"
+    glow = a.flame * FIRE_EXPOSURE / 6.0 if soot else a.flame  # --flame 6 is the look's own
     vol.materials.append(pyro_material(float(man["ambient"]), a.density,
-                                       a.flame * float(man.get("flame_brightness", 1.0)), man.get("look", "soot")))
+                                       glow * float(man.get("flame_brightness", 1.0)), man.get("look", "soot"), soot))
     obj = bpy.data.objects.new("Pyro", vol)
     scn.collection.objects.link(obj)
     studio(man["lo"], man["hi"], a.key)

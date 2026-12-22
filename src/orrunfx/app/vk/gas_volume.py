@@ -52,6 +52,12 @@ def ground_radiance(floor_rgb, key_col, key_dir, sky):
     return tuple(map(float, g)), share
 
 
+def _fire_exposure() -> float:
+    from orrunrender.volume import FIRE_EXPOSURE
+
+    return FIRE_EXPOSURE
+
+
 def _bb_table() -> np.ndarray:
     from .rendered import blackbody_table
 
@@ -137,11 +143,13 @@ class GasVolumePass:
             light=dev.create_buffer(size=n * 512 * 16, struct_size=16, usage=U.shader_resource | U.unordered_access),
             glow=dev.create_buffer(size=n * 512 * 16, struct_size=16, usage=U.shader_resource | U.unordered_access),
             bb=sbuf(_bb_table(), np.float32))
+        soot = vol.get("fire") == "soot" and vol.get("flame") is not None
         self.info = SimpleNamespace(
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
             ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
-            flame=FLAME_SCALE * float(vol.get("flame_brightness", 1.0)),
-            flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0))
+            flame=(_fire_exposure() if soot else FLAME_SCALE) * float(vol.get("flame_brightness", 1.0)),
+            flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0)
+            | (4 if soot else 0))
         self._vol = vol
         self._light_key = None
 

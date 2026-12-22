@@ -748,11 +748,20 @@ class GasDomain:
     # how brightly flames glow, times the look's own. A flame's glow adds up through its depth, so one a centimetre
     # thick is far dimmer than a bonfire at the same heat; real small flames are not (docs/PYRO.md "Small flames")
     flame_brightness: float = 1.0
+    # how fuel burns: "simple" (anywhere hot enough, for as long as there is fuel: fires before Gas Domain version 4)
+    # or "oxygen" (only where it meets air, until the air is used up: thin sheets round a dark core, soot that glows by
+    # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen"). Simkit engine only.
+    combustion: str = "simple"
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
     # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.
     velocity_advection: str = "maccormack"
     solver: str = "gas"
+
+    @property
+    def fire(self) -> str:
+        """What the flame channel holds, for whoever draws it: "soot" (ppm, glows by Planck's law) or "flame"."""
+        return "soot" if self.combustion == "oxygen" and self.engine == "simkit" else "flame"
 
 
 @dataclass
@@ -783,6 +792,7 @@ class GasSource:
     attach_to: str = ""
     # heat poured in evenly over the shape [kW] (a fire's or heater's heat release rate), on top of ``temperature``
     heat_release: float = 0.0
+    fire_power: float = 0.0  # kW: gives off the fuel for a fire this strong (a candle 0.07, a campfire 50 to 100)
     # horizontal swirl at the source, as a fraction of its speed (push, else sqrt(g D*) of its heat release):
     # breaks the column into a turbulent plume (0.1-0.2 is typical of real fires)
     inflow_turbulence: float = 0.0

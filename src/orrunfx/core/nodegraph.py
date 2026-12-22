@@ -49,7 +49,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence"),
+                "gas_source": ("heat_release", "inflow_turbulence", "fire_power"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "gas_domain": ("pad", "max_tiles", "flame_brightness"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
@@ -568,7 +568,7 @@ _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")
 # Measured flame temperatures of fires are 1300-1500 K (McCaffrey 1979; the 2200 K before is a premixed flame's)
 SOOT_PRESETS = {"wreckage_fire": "soot", "thruster": "soot", "explosion": "soot"}  # fuel-rich: black smoke
 FLAME_RISE = 1200.0  # K above ambient, new nodes from Gas Domain v3 / Pyro Preset v3
-_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look")},  # v1
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look", "combustion")},  # v1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
@@ -611,6 +611,24 @@ def _gas_domain_v3(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Runs on the
     sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU), with Deardorff subgrid turbulence, so
     hot plumes mix and spread as measured ones do (version 2's rose as unmixed columns)."""
+    return _gas_domain(ctx, inputs, p, engine="simkit")
+
+
+AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates (Gas Domain v4)
+
+
+@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=4,
+      upgrade=lambda p: {**p, "combustion": "simple"},
+      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
+              "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"],
+              "combustion": P.SPECS["gas_domain"]["combustion"]},
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
+                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "expansion": 1.0,
+                "soot": 0.2, "cooling": 0.2})
+def _gas_domain_v4(ctx, inputs, p):
+    """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
+    air and stops when the air runs out, and the soot glows by its real temperature (version 3 burned fuel anywhere it
+    was hot). Runs on the sims' Vulkan device, any GPU."""
     return _gas_domain(ctx, inputs, p, engine="simkit")
 
 

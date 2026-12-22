@@ -27,6 +27,7 @@ from ..gas.sources import BOX, SPHERE
 from ..scene.scene import GasDomain, GasSource, Scene
 
 ENGINES = ("simkit", "warp")
+COMBUSTION = ("simple", "oxygen")
 
 MIN_SYNC_FPS = 24.0
 
@@ -79,9 +80,12 @@ class GasDomainSolver:
         if dom.velocity_advection not in VELOCITY_ADVECTION:
             raise ValueError(f"gas domain {dom.name!r}: velocity_advection must be one of "
                              f"{', '.join(VELOCITY_ADVECTION)}")
+        if dom.combustion not in COMBUSTION:
+            raise ValueError(f"gas domain {dom.name!r}: combustion must be one of {', '.join(COMBUSTION)}")
+        self.oxygen = False  # burning with oxygen (gas/vk.py VkOxygenCombustion): set below once the engine is known
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
-        self.burns = any(s.fuel > 0.0 for s in self.scene_sources)
+        self.burns = any(s.fuel > 0.0 or s.fire_power > 0.0 for s in self.scene_sources)
         if dom.engine not in ENGINES:
             raise ValueError(f"gas domain {dom.name!r}: engine must be one of {', '.join(ENGINES)}")
         self.vk = dom.engine == "simkit"
@@ -92,7 +96,8 @@ class GasDomainSolver:
             # turbulence source still needs simkit, so it refuses below
             self.vk = False
             lost = [what for what, on in (("subgrid turbulence", st.subgrid != "none"),
-                                          ("flow-map air motion", st.velocity_advection != "maccormack")) if on]
+                                          ("flow-map air motion", st.velocity_advection != "maccormack"),
+                                          ("burning with oxygen", self.burns and dom.combustion == "oxygen")) if on]
             if lost:
                 st = replace(st, subgrid="none", velocity_advection="maccormack")
                 self.note = (f"gas domain {dom.name!r}: no Vulkan device, so it runs on the Warp engine without "
@@ -111,12 +116,22 @@ class GasDomainSolver:
         if _flammable(scene):
             self.burns = True
             self.burner = (vk.VkBurning if self.vk else BurningSolids)(heat=dom.heat, ambient=dom.ambient)
-        if self.burns:
+        self.oxygen = self.vk and self.burns and dom.combustion == "oxygen"
+        if self.oxygen:
+            st = replace(st, molecular=True)
+            channels = [channels[0], replace(channels[1], intensive=True), Channel("fuel", intensive=True),
+                        Channel("flame", diffuses=False), Channel("burnt", intensive=True)]
+        elif self.burns:
             channels += [Channel("fuel"), Channel("flame", decay=flame_decay(dom.flame_lifetime))]
         self.gas = vk.VkGasSolver(st, channels) if self.vk else GasSolver(st, channels, device=device)
         if self.burner is not None:
             self.gas.reactions.append(self.burner)  # its fuel burns in the same step
-        if self.burns:
+        if self.oxygen:
+            self.gas.fuel_heat = dom.heat
+            self.gas.reactions.append(vk.VkOxygenCombustion(ignition=dom.ignition, heat=dom.heat, soot=dom.soot,
+                                                            max_temperature=dom.max_temperature,
+                                                            expansion=dom.expansion))
+        elif self.burns:
             self.gas.reactions.append((vk.VkCombustion if self.vk else Combustion)(
                 ignition=dom.ignition, burn_rate=dom.burn_rate, heat=dom.heat, max_temperature=dom.max_temperature,
                 soot=dom.soot, expansion=dom.expansion))
@@ -156,7 +171,10 @@ class GasDomainSolver:
             size = (s.size[0],) * 3 if s.shape == "sphere" else tuple(s.size)
             out.append(Source(shape=SPHERE if s.shape == "sphere" else BOX,
                               transform=(*s.center, 0.0, 0.0, 0.0, 1.0), size=size, attach=s.attach_to,
-                              values={"density": s.density, "temperature": s.temperature, "fuel": s.fuel},
+                              values={"density": s.density, "temperature": s.temperature,
+                                      # without oxygen burning (no Vulkan) a fire of so many kW is just fuel
+                                      "fuel": s.fuel if self.oxygen or s.fire_power <= 0.0 else max(s.fuel, 1.0)},
+                              fire_power=s.fire_power if self.oxygen else 0.0,
                               velocity=tuple(s.velocity), mode=0 if s.mode == "max" else 1, noise=s.noise,
                               noise_size=s.noise_size, active=active, seed=self.gas.s.seed * 7919 + i,
                               heat_release=s.heat_release, inflow_turbulence=s.inflow_turbulence))
@@ -491,6 +509,7 @@ class GasDomainSolver:
         out = {"tiles": g.active_tiles()[live].astype(np.int32), "voxel_size": float(g.dx),
                "translation": tuple(float(v) for v in g.origin + 0.5 * g.dx), "ambient": float(self.domain.ambient),
                "look": self.domain.look, "flame_brightness": float(self.domain.flame_brightness),
+               "fire": "soot" if self.oxygen else "flame",
                "density": dens[live].astype(np.float16)}
         if temp is not None:
             out["temperature"] = temp[live].astype(np.float16)
@@ -521,6 +540,7 @@ class GasDomainSolver:
         grids = grids_from_tilegrid(self.gas.grid, names)
         for gr in grids:
             gr.metadata["orrunfx_ambient"] = float(self.domain.ambient)
+            gr.metadata["orrunfx_fire"] = "soot" if self.oxygen else "flame"
         return write_vdb(path, grids)
 
 

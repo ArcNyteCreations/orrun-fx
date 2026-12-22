@@ -264,6 +264,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "flame_brightness": ParamSpec("Flame brightness", "×", 0.0, 10_000.0, 0.0, 400.0, 0.5, 2,
                                       help="How brightly the fire glows; it moves the same. Thin flames, "
                                            "such as a candle's, need more to show beside other lights"),
+        "combustion": ParamSpec("Burning", choices=("oxygen", "simple"),
+                                help="oxygen: fuel burns only where it meets air, as real fire does, with soot that "
+                                     "glows by its temperature; simple: fuel burns wherever it is hot (older shots)"),
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),
@@ -296,6 +299,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                   help="Heat it pours in, as a fire's heat release rate (a campfire is about 50 kW). The "
                                        "plume is resolved when the voxel is below a fifth of D* = 0.06 Q^0.4 m "
                                        "(Q in kW): 2.5 cm for 6 kW, 6 cm for 50 kW"),
+        "fire_power": ParamSpec("Fire power", "kW", 0.0, 1.0e7, 0.0, 500.0, 1.0, 2,
+                                help="How strong a fire it feeds: a candle 0.07, a torch 5, a campfire 60, a burning "
+                                     "car 3000. It gives off the fuel for it; Heat lights it"),
         "inflow_turbulence": ParamSpec("Inflow turbulence", "", 0.0, 2.0, 0.0, 0.5, 0.01, 2,
                                        help="Swirl at the source as a fraction of its speed; 0.3 matches measured "
                                             "plumes (Shabbir & George)"),
