@@ -117,7 +117,7 @@ class CacheRecorder:
         f = {"frame": sim.frame}
         if "rigid" in sim.solvers:
             f["bodies"] = sim.solvers["rigid"].body_transforms().copy()
-            from .snapshot import cuts_of, rubble
+            from ..destruction.cuts import cuts_of, rubble
 
             cuts = cuts_of(sim.solvers["rigid"])
             if cuts is not None:

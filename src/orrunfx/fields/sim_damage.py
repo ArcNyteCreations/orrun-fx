@@ -65,7 +65,7 @@ def damage_from_sim(scene, parts: dict[str, str], seconds: float, field_of=None)
     where a bullet leaves the wall); without it bullets make blind holes."""
     from ..audio.modal.bridge import MotionSettings, events_from_motion, mass_of
     from ..core.simulation import Simulation
-    from ..core.snapshot import cuts_of
+    from ..destruction.cuts import cuts_of
     from ..destruction.build import break_up, material_of
     from ..destruction.materials import structural
     from ..destruction.sound import bake

@@ -78,7 +78,7 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
     """Simulate ``scene`` (a private copy) for ``seconds`` and render the sound of everything that breaks,
     falls and hits: stems per sounding piece, mix, events and report (see audio/modal/render.py)."""
     from ..core.simulation import Simulation
-    from ..core.snapshot import cuts_of
+    from .cuts import cuts_of
 
     sim = Simulation(scene)
     r = sim.solvers.get("rigid")

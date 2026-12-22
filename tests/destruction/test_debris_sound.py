@@ -97,7 +97,7 @@ def test_a_breaking_wall_makes_sound_from_its_pieces(tmp_path):
 
 def test_chunks_of_the_warp_pool_know_what_they_came_off():
     from orrunfx.core.simulation import Simulation
-    from orrunfx.core.snapshot import rubble
+    from orrunfx.destruction.cuts import rubble
     from orrunfx.scene.scene import Breakable, RigidBox, Scene
 
     s = Scene()

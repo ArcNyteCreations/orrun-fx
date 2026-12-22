@@ -197,3 +197,28 @@ def tree_of(scene) -> Any:
             _TREES.pop(next(iter(_TREES)))
         _TREES[key] = Tree(brk, first)
     return _TREES[key]
+
+
+def rubble(rigid) -> tuple[dict, np.ndarray, np.ndarray] | None:
+    """Everything small a rigid solver's cracks threw out: (chunks as ``Snapshot.chunks``, dust points, their ages), or
+    None when it throws nothing."""
+    pools = [d for d in (getattr(rigid, "debris", None), getattr(rigid, "shards", None)) if d is not None]
+    if not pools:
+        return None
+    parts, base = [], 0
+    for d in pools:
+        x, r, v = d.chunks()
+        n = len(x)
+        q, kind = d.turns() if hasattr(d, "turns") else (np.tile(np.array([0, 0, 0, 1], np.float32), (n, 1)), np.zeros(n, np.int32))
+        ids = d.ids() if hasattr(d, "ids") else np.arange(n)
+        parts.append({"x": x, "r": r, "v": v, "q": q, "kind": kind, "id": ids + base})
+        base += 1 << 24
+    dust = [d.dust() for d in pools]
+    return ({k: np.concatenate([p[k] for p in parts]) for k in parts[0]}, np.concatenate([d[0] for d in dust]),
+            np.concatenate([d[1] for d in dust]))
+
+
+def cuts_of(rigid) -> np.ndarray | None:
+    """The pieces of a rigid solver that broke again so far, as numbers (``to_array``); None: none did."""
+    br = getattr(rigid, "breaker", None)
+    return to_array(br.cuts) if br is not None and br.cuts else None
