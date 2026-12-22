@@ -327,6 +327,29 @@ void blend(uint3 tid: SV_DispatchThreadID)
     PR.out[pix] = float4(PR.accum[pix].xyz * g_pass.wa + PR.u_sum[pix].xyz * g_pass.wb, 0.0);
 }
 
+// FR5 still view while it has few full paths: the same blend as the denoiser's input (light without albedo) ...
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void still_demod(uint3 tid: SV_DispatchThreadID)
+{
+    if (int(tid.x) >= PR.width || int(tid.y) >= PR.height) return;
+    int pix = int(tid.y) * PR.width + int(tid.x);
+    float3 c = PR.accum[pix].xyz * g_pass.wa + PR.u_sum[pix].xyz * g_pass.wb;
+    PR.dem[pix] = float4(demod(c, PR.o_alb[pix].xyz), 0.0);
+}
+
+// ... and out = the denoised light (src) with its albedo x (1 - gain) + the blend itself x gain
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void still_mix(uint3 tid: SV_DispatchThreadID)
+{
+    if (int(tid.x) >= PR.width || int(tid.y) >= PR.height) return;
+    int pix = int(tid.y) * PR.width + int(tid.x);
+    float3 c = PR.accum[pix].xyz * g_pass.wa + PR.u_sum[pix].xyz * g_pass.wb;
+    float3 d = buf_read(g_pass.src, pix).xyz * (PR.o_alb[pix].xyz + ALB_EPS);
+    PR.out[pix] = float4(lerp(d, c, g_pass.gain), 0.0);
+}
+
 // --- display: AgX (Troy Sobotka's design, Wrensch's analytic fit), as display.py ---------------------------------
 float contrast1(float x)
 {

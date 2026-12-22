@@ -401,6 +401,24 @@ def _snap_rest(shape: np.ndarray, arms: np.ndarray) -> tuple[np.ndarray, np.ndar
     return rest0, rest1
 
 
+def _first_free(raw: np.ndarray, want: np.ndarray, cand: np.ndarray, ids: np.ndarray) -> np.ndarray:
+    """For each row of ``want`` in turn, the first of its candidates ``cand`` (rows of ``raw``, nearest first) that
+    sits at the same place (``np.allclose``, atol 1e-6) and that no earlier row took. ``ids`` names the rows in the
+    error."""
+    near = (np.abs(raw[cand] - want[:, None]) <= 1e-6 + 1e-5 * np.abs(want[:, None])).all(axis=2)
+    out = np.where(near.any(axis=1), cand[np.arange(len(cand)), near.argmax(axis=1)], -1)
+    if (out >= 0).all() and len(np.unique(out)) == len(out):
+        return out  # nobody wants another's vertex
+    used = np.zeros(len(raw), bool)  # vertices on top of each other (seams): handed out in order
+    for i, (row, ok) in enumerate(zip(cand.tolist(), near.tolist(), strict=True)):
+        pick = next((c for c, k in zip(row, ok, strict=True) if k and not used[c]), None)
+        if pick is None:
+            raise RuntimeError(f"vertex {ids[i]} not found in ZOZO's output")
+        out[i] = pick
+        used[pick] = True
+    return out
+
+
 class ZozoClothSolver:
     """Same objects and data-out API as ``ClothSolver``, solved by ZOZO."""
 
@@ -661,13 +679,7 @@ class ZozoClothSolver:
         k = min(8, len(raw))
         _, cand = tree.query(mine[dyn], k=k)
         cand = cand.reshape(len(dyn), k)
-        used = np.zeros(len(raw), bool)
-        for i, row in zip(dyn, cand, strict=True):
-            free = [c for c in row if not used[c] and np.allclose(raw[c], mine[i], atol=1e-6)]
-            if not free:
-                raise RuntimeError(f"vertex {i} not found in ZOZO's output")
-            perm[i] = free[0]
-            used[free[0]] = True
+        perm[dyn] = _first_free(raw, mine[dyn], cand, dyn)
         self._perm = perm
 
     def _floor_drop(self, z_floor: float) -> float:

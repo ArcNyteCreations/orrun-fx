@@ -81,6 +81,21 @@ calls = {
     "tile_dilate shapes": lambda: c.tile_dilate(np.zeros((2, 4, 4, 3), np.float32), np.zeros((2, 4, 3), bool)),
     "bc7_decode other mode": lambda: c.bc7_decode(np.zeros((1, 16), np.uint8)),
     "bc4_encode shape": lambda: c.bc4_encode(np.zeros((2, 15), np.float32)),
+    "winding_inside face out of range": lambda: c.winding_inside(np.zeros((1, 3)), np.zeros((3, 3)),
+                                                                 np.array([[0, 1, 3]])),
+    "voxel_fill negative face": lambda: c.voxel_fill(np.zeros((3, 3)), np.array([[0, 1, -1]]), [0.0] * 3, [1.0] * 3,
+                                                     [1, 1, 1]),
+    "voxel_fill huge grid": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]]), [0.0] * 3, [1.0] * 3, [2**40, 1, 1]),
+    "voxel_fill grid overflows": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]]), [0.0] * 3, [1.0] * 3,
+                                                      [2**40, 2**40, 1]),
+    "voxel_fill flat cells": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]]), [0.0] * 3, [1.0, 0.0, 1.0],
+                                                  [1, 1, 1]),
+    "quad_positions neighbour out of range": lambda: c.quad_positions(
+        *(np.zeros((1, 3)) for _ in range(4)), np.ones(1), np.zeros(1, np.uint8), np.array([0, 1]), np.array([5]),
+        np.ones(1), np.array([0]), np.array([0, 1]), 1),
+    "quad_positions falling offsets": lambda: c.quad_positions(
+        *(np.zeros((2, 3)) for _ in range(4)), np.ones(2), np.zeros(2, np.uint8), np.array([0, 2, 1]), np.array([1]),
+        np.ones(1), np.array([0, 1]), np.array([0, 2]), 1),
 }
 for name, call in calls.items():
     try:
@@ -97,7 +112,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 19, r.stdout
+    assert len(lines) == 26, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

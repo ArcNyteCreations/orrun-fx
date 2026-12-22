@@ -29,6 +29,8 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
+from ..core.tri_edges import edges_and_quads
+
 
 @dataclass
 class SheetMaterial:
@@ -458,34 +460,24 @@ def plate_mesh(width: float, height: float, resolution: float) -> tuple[np.ndarr
 def edges_and_hinges(f: np.ndarray):
     """Unique edges (E, 2) and, for every inner edge, the hinge quad (x0, x1, x2, x3): its two ends and the
     opposite corners of its two triangles."""
-    opp: dict[tuple[int, int], list[int]] = {}
-    for tri in f:
-        for k in range(3):
-            a, b, c = int(tri[k]), int(tri[(k + 1) % 3]), int(tri[(k + 2) % 3])
-            opp.setdefault((min(a, b), max(a, b)), []).append((a, b, c))
-    edges = np.array(list(opp.keys()), np.int64)
-    quads = []
-    for (_a, _b), sides in opp.items():
-        if len(sides) == 2:
-            (a, b, c), (_, _, d) = sides
-            quads.append((a, b, c, d))  # triangle (a, b, c) and its neighbour with corner d
-    return edges, np.array(quads, np.int64).reshape(-1, 4)
+    return edges_and_quads(f)  # triangle (a, b, c) and its neighbour with corner d
 
 
 def colour(pairs: np.ndarray, n_vertices: int) -> list[np.ndarray]:
     """Greedy colouring of constraints (rows of vertex ids) so that no two of one colour share a vertex."""
+    rows = np.asarray(pairs).tolist()
+    taken = [0] * n_vertices  # per vertex, the colours that already touch it, as bits
     groups: list[list[int]] = []
-    used: list[set[int]] = []
-    for i, row in enumerate(pairs):
-        s = {int(v) for v in row}
-        for g, u in zip(groups, used, strict=True):
-            if not (s & u):
-                g.append(i)
-                u |= s
-                break
-        else:
-            groups.append([i])
-            used.append(set(s))
+    for i, row in enumerate(rows):
+        busy = 0
+        for v in row:
+            busy |= taken[v]
+        g = (~busy & (busy + 1)).bit_length() - 1  # the first colour none of them has
+        if g == len(groups):
+            groups.append([])
+        groups[g].append(i)
+        for v in row:
+            taken[v] |= 1 << g
     return [np.array(g, np.int32) for g in groups]
 
 

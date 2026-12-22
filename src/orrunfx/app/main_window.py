@@ -245,7 +245,7 @@ PANELS = {
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
                    ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
                              "expansion")),
-                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps"))),
+                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps", "pad", "max_tiles"))),
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
@@ -3035,6 +3035,7 @@ class MainWindow(QMainWindow):
         from .errors import Toast
 
         self.stop()
+        self._resim = None  # an edit's rebuild that died: its old frames never come back on a later frame
         if self.cooking is not None:
             self._end_cook()
         if resumed >= 0:
@@ -3417,6 +3418,7 @@ class MainWindow(QMainWindow):
     def _clear_cache(self) -> None:
         self.frames.clear()
         self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
+        self._resim = None
         self._baked_frames = 0
         self._baked_gas = 0
         self.slider.cached_to = 0
@@ -3511,16 +3513,18 @@ class MainWindow(QMainWindow):
             self.stop()
 
     def _scene_changed(self, target: int) -> None:
-        """The scene was edited: rebuild, then re-cook up to target if auto-cook is on."""
+        """The scene was edited: rebuild, then re-cook up to target if auto-cook is on. The frames before the first
+        one the edit changes stay: the play process carries on from the newest checkpoint before it
+        (core/simcache.py), and the rebuilt sim's first frame says which one (``_on_frame`` drops the rest)."""
+        kept = dict(self.frames)
         self._clear_cache()
         here = self.slider.value()
         # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
         # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
         if not (self.auto_cook and target > 0) and here > 0:
             self._keep_playhead = here
+        self._resim = {"frames": kept, "cook": target if self.auto_cook and target > 0 else None}
         self.send("build")
-        if self.auto_cook and target > 0:
-            self.cook_to(target)
 
     # -- view controls ------------------------------------------------------------------------
     def toggle_repeatable(self) -> None:
@@ -3578,6 +3582,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
+        self._show_light()
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -3703,6 +3708,7 @@ class MainWindow(QMainWindow):
         """Heatmap's quantity and Color's grouping, beside Solid Options in the Z menu and View > Shading."""
         from . import view_modes as VM
 
+        self._fill_light_menu(m.addMenu(icon("radiobut_on"), "Lighting Presets"))
         self._fill_heat_menu(m.addMenu(icon("mod_vertex_weight"), "Heatmap Options"))
         cm = m.addMenu(icon("color"), "Color Options")
         cm.setToolTipsVisible(True)
@@ -3744,6 +3750,73 @@ class MainWindow(QMainWindow):
         stage = getattr(self, "stage", None)
         if stage is not None:
             stage.set_view_modes(shadings(), self.viewport.shading)
+
+    # -- the shot's light, from the view that shows it (look/lighting.py) ----------------------------------------
+    LIGHT_VIEWS = ("lit", "rendered")  # the view modes lit by the scene's lighting
+
+    def light_menu(self) -> QMenu:
+        m = QMenu(self)
+        self._fill_light_menu(m)
+        return m
+
+    def _fill_light_menu(self, m: QMenu) -> None:
+        """The portrait light, then every lighting preset by group (the Light tool's own list), the one in use ticked."""
+        from ..look import lighting as LT
+
+        now = (self.engine.scene.lighting or {}).get("preset", LT.STUDIO)
+
+        def add(menu: QMenu, name: str, label: str, tip: str) -> None:
+            a = menu.addAction(label, lambda n=name: self.light_preset(n))
+            a.setCheckable(True)
+            a.setChecked(now == name)
+            a.setToolTip(tip)
+
+        m.setToolTipsVisible(True)
+        portrait = LT.PRESETS["portrait"]  # one click: what a look at a person needs
+        add(m, portrait.name, portrait.label, portrait.about)
+        m.addSeparator()
+        for group in LT.GROUPS:
+            gm = m.addMenu(group)
+            gm.setToolTipsVisible(True)
+            for p in LT.presets(group):
+                add(gm, p.name, p.label, p.about)
+        m.addSeparator()
+        add(m, LT.STUDIO, "Default studio", "The viewport's plain light: one sun and a grey sky")
+        if getattr(self, "stage", None) is not None:
+            m.addAction(icon("options"), "Edit Lights...", lambda: self._stage_verb("Light")).setToolTip(
+                "The Light tool: lamps, sky, fog and exposure")
+
+    def light_preset(self, name: str, set_view: bool = True) -> None:
+        """Light the shot with a preset, around the selected object (else, or when it has no place in the scene, such as
+        a graph node, the whole scene), facing the camera: the shot camera, or this view's when there is none, so its sweep never stands between the view and the subject.
+        A view that doesn't show the shot's light changes to Lit."""
+        args: dict = {"name": name, "set_view": set_view}
+        if isinstance(self.selected, str) and self.selected and self._in_scene_map(self.selected):
+            args["subject"] = self.selected
+        if not getattr(self.engine.scene.render, "camera", None):
+            args["eye"] = [float(x) for x in self.viewport.camera.eye()]
+        self.send_args("apply_light_preset", args)
+        if self.viewport.shading not in self.LIGHT_VIEWS:
+            self.set_shading("lit")
+
+    def _in_scene_map(self, name: str) -> bool:
+        try:
+            return any(p.name == name for p in self.engine._map_proxies())  # noqa: SLF001
+        except Exception:  # noqa: BLE001 - a scene mid-change: light all of it
+            return False
+
+    def _show_light(self) -> None:
+        """The bottom arm's lighting button follows the view mode and the scene's lighting."""
+        stage = getattr(self, "stage", None)
+        if stage is None:
+            return
+        from ..look import lighting as LT
+
+        look = self.engine.scene.lighting
+        name = (look or {}).get("preset", "")
+        p = LT.PRESETS.get(name)
+        label = p.label if p is not None else "Default studio" if not look or name == LT.STUDIO else "Custom light"
+        stage.set_light(label, self.viewport.shading in self.LIGHT_VIEWS)
 
     def _show_heat_scale(self) -> None:
         """The bottom arm's Heatmap scale follows the mode and the frame's numbers."""
@@ -4588,6 +4661,7 @@ class MainWindow(QMainWindow):
             if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
+                self._show_light()
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -4771,6 +4845,8 @@ class MainWindow(QMainWindow):
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
+        if message.startswith("build:"):
+            self._resim = None  # the rebuilt sim was refused: none of the old frames come back
         self.stop()
         if self.cooking is not None:
             self._end_cook()
@@ -4779,12 +4855,31 @@ class MainWindow(QMainWindow):
         self._refresh_scene()  # a refused command changes nothing, but never let the views drift from the engine
 
     def _on_frame(self, snap: Snapshot) -> None:
+        resim = getattr(self, "_resim", None)
+        hold = None
+        if resim is not None:  # the first frame of a sim rebuilt after an edit: it carries on from snap.frame
+            self._resim = None
+            if getattr(self.worker, "kept_play", None) is not None:  # only frames of the run play.orc carried on
+                for f, old in resim["frames"].items():
+                    if f < snap.frame:
+                        self.frames[f] = old
+            if snap.frame > 0:
+                hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
+        if hold is not None and self.cooking is None and not self.play_timer.isActive():
+            # an edit never moves the playhead: show the kept frame there, or the newest one before it
+            shown = self.frames.get(hold) or self.frames[max(f for f in self.frames if f <= max(hold, snap.frame))]
+            self.slider.update()
+            self._show(shown)
+            self.frame_label.setText(f"F {hold:03d}")
+            self.time_label.setText(f"{hold / (self.engine.scene.settings.fps or 24.0):.2f} s")
+            self._time_changed(hold)
+            return
         # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
         if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
             self._keep_playhead = None
@@ -4808,6 +4903,8 @@ class MainWindow(QMainWindow):
             self.cook_label.setText(f"Cooking {snap.frame} / {self.cooking['target']}")
             self._show_cook_badge(f"Live preview · cooking {snap.frame} / {self.cooking['target']}")
         self._show(snap)
+        if resim is not None and resim["cook"] is not None:
+            self.cook_to(resim["cook"])
 
     def _on_preview(self, snap: Snapshot) -> None:
         """The scene was edited and is not simulated: draw where everything starts (a garment fresh from the
@@ -7308,10 +7405,12 @@ class MainWindow(QMainWindow):
             self._jobs_timer.timeout.connect(self._sync_jobs)
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.on_heat = lambda: self.heat_menu().popup(QCursor.pos())  # Heatmap's scale: pick the quantity
+            self.stage.on_light = lambda: self.light_menu().popup(QCursor.pos())  # Lit, Rendered: a lighting preset
             from . import view_modes as VM
 
             VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
+            self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")

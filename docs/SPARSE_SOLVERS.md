@@ -174,9 +174,12 @@ small boxes. Same pockets (test compares with the one-box labeller). Host time, 
 (CPU, scipy): 10 tiles (8 m) apart 162 -> 42 ms, 125 tiles (100 m) 46 -> 11 ms, 500 tiles (400 m) 154 -> 14 ms. A
 group that is itself long and thin still gets a big box.
 
-The device map upload and the coarse-level rebuild that P0 left are gone with B2a (above). Left for B2b: the
-host's coarse block map is still dense over the domain (2 MB per km³ at 10 cm; a 10 km world needs a third
-level), and the domain box itself.
+The device map upload and the coarse-level rebuild that P0 left are gone with B2a (above). B2b (Dec 21) removed
+the rest: the host's block map is a dict of the blocks that hold tiles, tile coordinates are signed and unbounded
+(keys of 21 bits a side), and only closed sides are walls (gas.slang `beyond`, its Warp twin the same). The
+multigrid level count follows the larger of the nominal box and the tiles' own extent, so a box-sized scene keeps
+the levels it had. Gates in tests/gas/test_open_domain.py; an open domain whose smoke stays inside the old box
+gives the old boxed result bit for bit on both engines (index_gate scenes run on main and the branch).
 
 ## SPH colliders
 

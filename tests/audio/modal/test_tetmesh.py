@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from orrunfx.audio.modal import tetmesh
+from orrunfx.core import native
 
 
 def _closed(surface):
@@ -95,3 +96,38 @@ def test_voxelize_rejects_bad_meshes():
         tetmesh.voxelize([[np.nan, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], 0.1)
     with pytest.raises(ValueError):
         tetmesh.voxelize(np.zeros((3, 3)), np.zeros((0, 3), int), 0.1)  # no faces
+
+
+def _ball(n=14):
+    th, ph = np.meshgrid(np.linspace(0, np.pi, n + 1)[1:-1], np.arange(2 * n) * np.pi / n, indexing="ij")
+    v = np.stack([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)], -1).reshape(-1, 3)
+    m, k = 2 * n, len(v)
+    f = [[i * m + j, (i + 1) * m + j, i * m + (j + 1) % m] for i in range(n - 2) for j in range(m)]
+    f += [[i * m + (j + 1) % m, (i + 1) * m + j, (i + 1) * m + (j + 1) % m] for i in range(n - 2) for j in range(m)]
+    f += [[k, j, (j + 1) % m] for j in range(m)] + [[k + 1, k - m + (j + 1) % m, k - m + j] for j in range(m)]
+    return np.concatenate([v, [[0, 0, 1], [0, 0, -1]]]), np.array(f)
+
+
+@pytest.mark.skipif(not native.has("voxel_fill"), reason="orrunfx_core (compiled core) not installed")
+def test_compiled_fill_gives_the_same_cells():
+    v, f = _ball()
+    box = tetmesh.box((0.5, 0.3, 0.2), cells=(5, 4, 3))  # walls along the grid
+    turned = v @ np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))[0]
+    two = np.concatenate([v, v * 0.5]), np.concatenate([f, f[:, ::-1] + len(v)])  # a hollow ball
+    for V, F in ((v, f), (turned * [1.0, 0.2, 3.0], f), two, (box.vertices, box.surface.astype(np.int64))):
+        lo, hi = V.min(0), V.max(0)
+        for n in ([1, 1, 1], [9, 12, 7], [40, 31, 38]):
+            h = (hi - lo) / n
+            a = tetmesh.inside_cells(V, F, lo, h, np.array(n), use_native=False)
+            b = tetmesh.inside_cells(V, F, lo, h, np.array(n), use_native=True)
+            assert a.dtype == b.dtype and np.array_equal(a, b)
+    m = tetmesh.voxelize(v, f, 0.08)
+    assert m.volume == pytest.approx(4 / 3 * np.pi, rel=0.03)
+    assert _closed(m.surface)
+
+
+def test_unique_rows_is_numpys():
+    a = np.random.default_rng(0).integers(-4, 5, (500, 3))
+    for rows in (a, a * (1 << 40)):  # the second does not fit in one integer
+        for got, want in zip(tetmesh._unique_rows(rows), np.unique(rows, axis=0, return_inverse=True), strict=True):
+            assert np.array_equal(got, want.reshape(got.shape))

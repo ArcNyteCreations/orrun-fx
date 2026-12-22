@@ -26,14 +26,16 @@ from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("mpm_reset", "mpm_mark", "mpm_args", "mpm_p2g", "mpm_grid", "mpm_g2p", "mpm_save", "mpm_load",
            "mpm_clear_table")
-SAVED = 26
+SAVED = 27
 BOX, PART = 24, 24
 CHUNK = MAX_GROUPS_X * 64  # most threads one dispatch may have (64 per group)
 CFL_WAVE = 0.3  # cells an elastic wave may cross per substep
 CFL_MOVE = 0.3  # cells a particle may move per substep (the stencil is marked at the substep's start)
 NONE = 0xFFFFFFFF
 C_OVERFLOW, C_ACTIVE, C_SPEED, C_STIFF = 1, 0, 4, 5
-MAX_TABLE = 1 << 28  # domain blocks (1 GB of table): past it the domain is refused with how to cut it
+MAX_BLOCKS = 1_000_000  # default budget of grid blocks (64 nodes, ~3 KB each with the hash): past it, an error
+KEY_RANGE = 1 << 20  # block coordinates reach +-2^20 blocks from the origin on each axis
+GONE = 0x80000000  # mat bit of a particle that left the grid (fell past kill_z)
 MAX_RECORDINGS = 8
 
 
@@ -57,31 +59,27 @@ def blocks_of(x: np.ndarray, origin, dx: float) -> np.ndarray:
 
 
 class MpmCore:
-    """Particles on a sparse grid of ``nb`` blocks (4^3 nodes of ``dx``) from ``origin``.
+    """Particles on a sparse grid of blocks (4^3 nodes of ``dx``) placed from ``origin``, with no box: a hash of the
+    blocks the particles touch, wherever they are. ``kill_z``: particles that fall below it leave the grid (see
+    ``gone``); ``max_blocks``: the most blocks the grid may grow to (an error names it past that).
 
     ``mats``: (M, 16) material records (materials.record); ``x``, ``v``: (n, 3); ``mat``: (n,) material slots;
     ``plast``: (n, 2) plastic state at the start. ``wave``: (M,) wave speed of each material at rest (m/s),
     ``hardens``: (M,) whether its stiffness grows (snow: the wave speed scales with the square root).
     """
 
-    def __init__(self, origin, dx: float, nb, mats, x, v, mat, plast, wave, hardens=None, gravity=(0, 0, -9.81),
-                 ground=None, ground_mu: float = 0.5, wall_mu: float = 0.3, hi=None, dev=None):
+    def __init__(self, origin, dx: float, mats, x, v, mat, plast, wave, hardens=None, gravity=(0, 0, -9.81),
+                 ground=None, ground_mu: float = 0.5, wall_mu: float = 0.3, kill_z: float = -1.0e30,
+                 max_blocks: int = MAX_BLOCKS, dev=None):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "mpm.slang", ENTRIES)
         self.origin = np.asarray(origin, np.float64).reshape(3)
         self.dx = float(dx)
-        self.nb = np.asarray(nb, np.int64).reshape(3)
-        # walls: nodes below origin + 3 dx, and nodes past ``hi`` (default: the last 3 nodes of the grid)
-        top = self.nb * 4 - 3
-        if hi is not None:
-            top = np.minimum(np.floor((np.asarray(hi, np.float64) - self.origin) / dx + 1e-4).astype(np.int64) + 1, top)
-        self.wall_hi = top
-        if (self.nb < 1).any() or (self.nb > [2047, 2047, 1023]).any():
-            raise ValueError(f"MPM domain of {tuple(self.nb * 4)} cells: at most 8188 x 8188 x 4092 (use bigger cells)")
-        if int(np.prod(self.nb)) > MAX_TABLE:
-            raise ValueError(f"MPM domain of {int(np.prod(self.nb)) * 64:,} cells is too big; use bigger cells "
-                             "or a smaller domain")
+        self.kill_z = float(kill_z)
+        self.max_blocks = int(max_blocks)
+        if self.max_blocks < 1:
+            raise ValueError("max_blocks must be at least 1")
         self.gravity = tuple(float(g) for g in gravity)
         self.ground = ground  # z of the ground, or None (a tank's floor is a box)
         self.ground_mu, self.wall_mu = float(ground_mu), float(wall_mu)
@@ -102,7 +100,6 @@ class MpmCore:
                                                                   ("plast", 2), ("mat", 1), ("saved", SAVED),
                                                                   ("x0", 3))}
         self.bufs["mats"] = buffer(dev, 0, self.mats)
-        self.bufs["table"] = buffer(dev, 4 * int(np.prod(self.nb)))
         self.bufs["counts"] = buffer(dev, 64)
         self._dummy = buffer(dev, 4096)
         # colliders (sized on first use)
@@ -119,9 +116,10 @@ class MpmCore:
         self._recs: dict = {}
         self._mesh_built = False
         self.cap = 0
-        self._pool = SimpleNamespace(cap=0, box=0)  # what is allocated: not walked by checkpoints, unlike cap
+        self._pool = SimpleNamespace(cap=0, box=0, hcap=0)  # what is allocated: not walked by checkpoints, unlike cap
         # the particles' state in numpy for checkpoints (core/checkpoint.py): filled by before_checkpoint
-        self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
+        self.ckpt: dict[str, np.ndarray] = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
+        self.ckpt["mat"] = np.ascontiguousarray(mat, np.uint32).reshape(-1).copy()  # GONE bits
         self.substeps_run = 0
         self.calls = 0
         self.grows = 0
@@ -134,6 +132,10 @@ class MpmCore:
     def reset(self) -> None:
         x, v, mat, plast = self._x0
         n = max(self.n, 1)
+        far = np.abs(np.floor((x - self.origin) / (4 * self.dx))) >= KEY_RANGE - 2 if len(x) else np.zeros(0, bool)
+        if far.any():
+            raise ValueError(f"MPM particles more than {KEY_RANGE - 2:,} grid blocks from the domain's origin "
+                             "(use bigger cells or move the domain)")
         F = np.tile(np.eye(3, dtype=np.float32).reshape(1, 9), (n, 1))
         for name, arr in (("x", x), ("x0", x), ("v", v), ("mat", mat), ("plast", plast), ("F", F[: self.n]),
                           ("C", np.zeros((self.n, 9), np.float32))):
@@ -146,11 +148,15 @@ class MpmCore:
         self._clear_table()
 
     def _alloc_pool(self, cap: int) -> None:
-        cap = int(min(cap, int(np.prod(self.nb))))
+        cap = int(min(cap, self.max_blocks))
         self.cap = cap
         if cap != self._pool.cap:
             self._pool.cap = cap
-            self.bufs["blocks"] = buffer(self.dev, 4 * cap)
+            self._pool.hcap = 1 << max(7, (2 * cap - 1).bit_length())  # power of two, at least twice the pool
+            self.bufs["blocks"] = buffer(self.dev, 8 * cap)
+            self.bufs["bentry"] = buffer(self.dev, 4 * cap)
+            self.bufs["hkey"] = buffer(self.dev, 8 * self._pool.hcap)
+            self.bufs["hslot"] = buffer(self.dev, 4 * self._pool.hcap)
             self.bufs["acc"] = buffer(self.dev, 8 * 4 * 64 * cap)
             self.bufs["gv"] = buffer(self.dev, 4 * 4 * 64 * cap)
             self._drop_recordings()
@@ -167,19 +173,20 @@ class MpmCore:
 
     def _write_info(self) -> None:
         b = self.bufs
-        ptrs = [b["x"], b["v"], b["C"], b["F"], b["plast"], b["mat"], b["mats"], b["table"], b["blocks"],
+        ptrs = [b["x"], b["v"], b["C"], b["F"], b["plast"], b["mat"], b["mats"], b["hkey"], b["hslot"], b["bentry"],
+                b["blocks"],
                 b["counts"], b["acc"], b["gv"], b.get("boxes"), b.get("planes"), b.get("box_imp"),
                 self.box_bvh.info if self.box_bvh is not None else None,
                 self.bricks.info if self.bricks is not None else None, b.get("parts"),
                 self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
                 b.get("mesh_imp")]
         g = self.ground
-        raw = struct.pack("<23Q14i8f8f", *[self._addr(p) for p in ptrs], self.n, self.cap,
-                          *[int(v) for v in self.nb], self.n_box, self.n_parts, 1 if self.n_tris else 0,
-                          self.feel_from, self.n_verts, *[int(v) for v in self.wall_hi], 0, *[float(v) for v in self.origin],
-                          self.dx, 1.0 / self.dx, *self.gravity, self.mscale, self.iscale,
-                          float(g) if g is not None else 0.0, self.ground_mu, self.wall_mu, self.mesh_thick,
-                          self.mesh_mu, 1.0 if g is not None else 0.0)
+        raw = struct.pack("<25Q8i8f8f4f", *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
+                          self.n_box, self.n_parts, 1 if self.n_tris else 0, self.feel_from, self.n_verts,
+                          *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity, self.mscale,
+                          self.iscale, float(g) if g is not None else 0.0, self.ground_mu, self.wall_mu,
+                          self.mesh_thick, self.mesh_mu, 1.0 if g is not None else 0.0,
+                          max(self.kill_z, -3.0e38), 0.0, 0.0, 0.0)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -196,7 +203,7 @@ class MpmCore:
 
     def _clear_table(self) -> None:
         rec = self.rp.record()
-        self._per_particle(rec, "mpm_clear_table", 0.0, int(np.prod(self.nb)))
+        self._per_particle(rec, "mpm_clear_table", 0.0, self._pool.hcap)
         rec.end()
         rec.submit()
         self.bufs["counts"].copy_from_numpy(np.zeros(16, np.uint32).view(np.uint8))
@@ -366,7 +373,12 @@ class MpmCore:
             if not c[C_OVERFLOW]:
                 break
             self._undo_call()
+            if self.cap >= self.max_blocks:
+                raise RuntimeError(f"MPM: the material needs more than max_blocks = {self.max_blocks:,} grid blocks "
+                                   f"(~{self.max_blocks * 3 // 1024:,} MB); raise max_blocks on the MPM Domain or "
+                                   "use bigger cells. The particles are as they were before this frame.")
             self._alloc_pool(2 * self.cap)
+            self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)
             self.grows += 1
         self.max_speed = key_float(c[C_SPEED])
         self.max_stiff = key_float(c[C_STIFF]) if c[C_STIFF] else 1.0
@@ -395,15 +407,26 @@ class MpmCore:
     def before_checkpoint(self) -> None:
         """Copy the particles' state into numpy arrays, which the checkpoint keeps."""
         self.ckpt = {name: self.read(name) for name, _ in STATE}
+        self.ckpt["mat"] = self.read_mat()
 
     def after_restore(self) -> None:
         """Write the restored state back to the GPU, with the block pool the checkpoint had."""
         for name, _ in STATE:
             self.write(name, self.ckpt[name])
+        if self.n:
+            self.bufs["mat"].copy_from_numpy(np.ascontiguousarray(self.ckpt["mat"], np.uint32).view(np.uint8).ravel())
         self._drop_recordings()
         self._mesh_built = False  # its tree is built again on this device by the next call
         self._alloc_pool(self.cap)
         self._clear_table()
+
+    def read_mat(self) -> np.ndarray:
+        """Material slot of each particle, with the GONE bit of those that left the grid."""
+        return self.bufs["mat"].to_numpy().view(np.uint32)[: self.n].copy()
+
+    def gone(self) -> np.ndarray:
+        """Which particles left the grid (fell past ``kill_z``): they stay where they crossed it, still."""
+        return (self.read_mat() & GONE) != 0
 
     def active_blocks(self) -> int:
         return int(min(self.bufs["counts"].to_numpy().view(np.uint32)[2], self.cap))
@@ -411,6 +434,30 @@ class MpmCore:
     def close(self) -> None:
         self._recs.clear()
         self.rp.close()
+
+
+def wall_boxes(lo, hi, mu: float, thick: float = 0.1, top: bool = True) -> np.ndarray:
+    """Static box records (``set_boxes``) walling in ``lo``..``hi`` from outside: floor, four sides and (``top``) a
+    lid, ``thick`` thick, friction ``mu``. The grid has no walls of its own; a tank, a test rig or a container that
+    should hold the material gives it these."""
+    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+    c, h, t = (lo + hi) / 2, (hi - lo) / 2, float(thick)
+    walls = []
+    for ax in range(3):
+        if ax == 2 and not top:
+            sides = (-1,)
+        else:
+            sides = (-1, 1)
+        for sgn in sides:
+            p = c.copy()
+            p[ax] = (lo[ax] - t) if sgn < 0 else (hi[ax] + t)
+            e = h + 2 * t
+            e[ax] = t
+            walls.append((p, e))
+    out = np.zeros((len(walls), 24), np.float32)
+    for i, (p, e) in enumerate(walls):
+        out[i, 0:3], out[i, 6], out[i, 7:10], out[i, 16] = p, 1.0, e, mu
+    return out
 
 
 def box_bounds(boxes: np.ndarray, planes: np.ndarray, pad: float) -> tuple[np.ndarray, np.ndarray]:

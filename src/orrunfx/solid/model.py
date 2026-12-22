@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.tri_edges import paired_sides
+
 K_TRI, K_HINGE, K_TET, K_SPRING = 0, 1, 2, 3
 S_PLANE, S_BOX, S_SPHERE, S_CAPSULE, S_FIELD = 0, 1, 2, 3, 4
 SHAPE = 24
@@ -87,22 +89,20 @@ class SolidModel:
         x = np.asarray(x, np.float64).reshape(-1, 3)
         rest = x if rest_x is None else np.asarray(rest_x, np.float64).reshape(-1, 3)
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
-        mass = np.zeros(len(x))
-        tp = []
-        for a, b, c in tris:
-            e1, e2 = rest[b] - rest[a], rest[c] - rest[a]
-            nrm = np.cross(e1, e2)
-            area = 0.5 * np.linalg.norm(nrm)
-            # 2D rest frame in the triangle's plane
-            u = e1 / np.linalg.norm(e1)
-            w = np.cross(nrm / np.linalg.norm(nrm), u)
-            Dm = np.array([[e1 @ u, e2 @ u], [e1 @ w, e2 @ w]])
-            Di = np.linalg.inv(Dm)
-            tp.append([Di[0, 0], Di[0, 1], Di[1, 0], Di[1, 1], area, mu, lam, damping])
-            mass[[a, b, c]] += density * area / 3.0
+        e1, e2 = rest[tris[:, 1]] - rest[tris[:, 0]], rest[tris[:, 2]] - rest[tris[:, 0]]
+        nrm = np.cross(e1, e2)
+        twice = _length(nrm)
+        area = 0.5 * twice
+        # 2D rest frame in the triangle's plane
+        u = e1 / _length(e1)[:, None]
+        w = np.cross(nrm / twice[:, None], u)
+        Dm = np.stack([_dot(e1, u), _dot(e2, u), _dot(e1, w), _dot(e2, w)], 1).reshape(-1, 2, 2)
+        Di = np.linalg.inv(Dm).reshape(-1, 4)
+        tp = np.concatenate([Di, area[:, None], np.broadcast_to([mu, lam, damping], (len(tris), 3))], 1)
+        mass = np.bincount(tris.ravel(), np.repeat(density * area / 3.0, 3), len(x))
         start = self.add_vertices(x, mass)
         self.tri = np.concatenate([self.tri, (tris + start).astype(np.int32)])
-        self.tri_p = np.concatenate([self.tri_p, np.asarray(tp, np.float32).reshape(-1, 8)])
+        self.tri_p = np.concatenate([self.tri_p, tp.astype(np.float32)])
         h, hp = hinges_of(tris, rest, 0.0, bend_damping)
         if len(h) and quadratic:
             hq = quadratic_bending(h, rest, bend, bend_damping)
@@ -114,14 +114,13 @@ class SolidModel:
             # discrete shells (Grinspun 2003): energy 0.5 c D L^2 / (A1 + A2) angle^2 per hinge. c = DIHEDRAL_C is
             # calibrated against the elastica on our strip/panel meshes (as ZOZO's BEND_SCALE is): the textbook 3
             # double counts curvature on the diagonals of the structured meshes our patterns use
-            area = {}
-            for t in tris:
-                a = 0.5 * np.linalg.norm(np.cross(rest[t[1]] - rest[t[0]], rest[t[2]] - rest[t[0]]))
-                for i in range(3):
-                    k = (min(t[i], t[(i + 1) % 3]), max(t[i], t[(i + 1) % 3]))
-                    area[k] = area.get(k, 0.0) + a
-            for r, (o0, o1, a, b) in enumerate(h):
-                hp[r, 2] = DIHEDRAL_C * bend * hp[r, 1] / max(area[(min(a, b), max(a, b))], 1e-20)
+            n = len(rest)
+            edge = np.sort(np.stack([tris, tris[:, [1, 2, 0]]], 2).reshape(-1, 2), 1)
+            keys, owner = np.unique(edge[:, 0] * n + edge[:, 1], return_inverse=True)
+            both = np.bincount(owner, np.repeat(area, 3))  # the area of the faces round each edge
+            he = np.sort(h[:, 2:], 1)
+            both = both[np.searchsorted(keys, he[:, 0] * n + he[:, 1])]
+            hp[:, 2] = DIHEDRAL_C * bend * hp[:, 1].astype(np.float64) / np.maximum(both, 1e-20)
             self.hinge = np.concatenate([self.hinge, (h + start).astype(np.int32)])
             self.hinge_p = np.concatenate([self.hinge_p, hp])
             self.hinge_q = np.concatenate([self.hinge_q, np.zeros((len(h), 6), np.float32)])
@@ -169,52 +168,52 @@ DIHEDRAL_C = float(__import__('os').environ.get('ORRUNFX_DIHEDRAL_C', '1.5'))
 def hinges_of(tris: np.ndarray, x: np.ndarray, bend: float, damping: float = 0.0):
     """Interior edges as (opposite 0, opposite 1, edge start, edge end) with rest angle and length (Newton's
     edge layout)."""
-    seen: dict[tuple, tuple] = {}
-    out, prm = [], []
-    for t in tris:
-        for k in range(3):
-            a, b, o = int(t[k]), int(t[(k + 1) % 3]), int(t[(k + 2) % 3])
-            key = (min(a, b), max(a, b))
-            if key in seen:
-                o0, a0, b0 = seen.pop(key)
-                h = [o0, o, a0, b0]
-                out.append(h)
-                prm.append([_angle(x, h), float(np.linalg.norm(x[b0] - x[a0])), bend, damping])
-            else:
-                seen[key] = (o, a, b)
-    return np.asarray(out, np.int64).reshape(-1, 4), np.asarray(prm, np.float32).reshape(-1, 4)
+    one, two = paired_sides(tris)
+    h = np.stack([one[:, 2], two[:, 2], one[:, 0], one[:, 1]], 1)
+    prm = np.empty((len(h), 4), np.float32)
+    prm[:, 0] = _angles(x, h)
+    prm[:, 1] = _length(np.asarray(x[h[:, 3]] - x[h[:, 2]], np.float64))
+    prm[:, 2], prm[:, 3] = bend, damping
+    return h, prm
 
 
 def quadratic_bending(h: np.ndarray, x: np.ndarray, bend: float, beta: float = 0.0) -> np.ndarray:
     """Per hinge (o0, o1, a, b): cotangent weights K (hinge order), c = D / (A0 + A1), beta. Energy
     0.5 c |sum K_i x_i|^2 sums to 0.5 D integral of curvature^2 (checked on cylinders: 0.98-1.0 of it)."""
-    out = np.zeros((len(h), 6), np.float32)
+    h = np.asarray(h, np.int64).reshape(-1, 4)
     x = np.asarray(x, np.float64)
 
     def cot(u, w):
-        return float(np.dot(u, w) / max(np.linalg.norm(np.cross(u, w)), 1e-30))
+        return _dot(u, w) / np.maximum(_length(np.cross(u, w)), 1e-30)
 
-    for r, (o0, o1, a, b) in enumerate(h):
-        p0, p1, p2, p3 = x[a], x[b], x[o0], x[o1]
-        e0, e1, e2, e3, e4 = p1 - p0, p2 - p0, p3 - p0, p2 - p1, p3 - p1
-        c01, c02, c03, c04 = cot(e0, e1), cot(e0, e2), cot(-e0, e3), cot(-e0, e4)
-        area = 0.5 * (np.linalg.norm(np.cross(e0, e1)) + np.linalg.norm(np.cross(e0, e2)))
-        # hinge order: o0, o1, a, b
-        out[r, :4] = (-c01 - c03, -c02 - c04, c03 + c04, c01 + c02)
-        out[r, 4] = bend / max(area, 1e-20)
-        out[r, 5] = beta
+    p2, p3, p0, p1 = (x[h[:, k]] for k in range(4))  # hinge order: o0, o1, a, b
+    e0, e1, e2, e3, e4 = p1 - p0, p2 - p0, p3 - p0, p2 - p1, p3 - p1
+    c01, c02, c03, c04 = cot(e0, e1), cot(e0, e2), cot(-e0, e3), cot(-e0, e4)
+    area = 0.5 * (_length(np.cross(e0, e1)) + _length(np.cross(e0, e2)))
+    out = np.empty((len(h), 6), np.float32)
+    out[:, 0], out[:, 1], out[:, 2], out[:, 3] = -c01 - c03, -c02 - c04, c03 + c04, c01 + c02
+    out[:, 4] = bend / np.maximum(area, 1e-20)
+    out[:, 5] = beta
     return out
 
 
-def _angle(x, h) -> float:
-    x0, x1, x2, x3 = (np.asarray(x[i], np.float64) for i in h)
+def _dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return np.einsum("ij,ij->i", a, b)
+
+
+def _length(a: np.ndarray) -> np.ndarray:
+    return np.sqrt(_dot(a, a))
+
+
+def _angles(x, h) -> np.ndarray:
+    """The dihedral angle of every hinge (rows as ``hinges_of`` gives them); 0 where a face or the edge is flat."""
+    x0, x1, x2, x3 = (np.asarray(x[h[:, k]], np.float64) for k in range(4))
     e = x3 - x2
     n1, n2 = np.cross(x2 - x0, x3 - x0), np.cross(x3 - x1, x2 - x1)
-    l1, l2, el = np.linalg.norm(n1), np.linalg.norm(n2), np.linalg.norm(e)
-    if el < 1e-12 or l1 < 1e-20 or l2 < 1e-20:
-        return 0.0
-    a, b = n1 / l1, n2 / l2
-    return float(np.arctan2(np.dot(np.cross(a, b), e / el), np.dot(a, b)))
+    l1, l2, el = _length(n1), _length(n2), _length(e)
+    ok = ~((el < 1e-12) | (l1 < 1e-20) | (l2 < 1e-20))
+    a, b, e = (v / np.where(ok, l, 1.0)[:, None] for v, l in ((n1, l1), (n2, l2), (e, el)))
+    return np.where(ok, np.arctan2(_dot(np.cross(a, b), e), _dot(a, b)), 0.0)
 
 
 def grid_cloth(nx: int, ny: int, size_x: float, size_y: float, origin=(0, 0, 0), axis: str = "xy"):
@@ -267,7 +266,9 @@ def edges_of(tri: np.ndarray, n: int):
     if not len(tri):
         return np.zeros((0, 2), np.int32), np.zeros(n + 1, np.int32), np.zeros(1, np.int32)
     e = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
-    e = np.unique(np.sort(e, 1), axis=0).astype(np.int32)
+    e = np.sort(e, 1).astype(np.int64)
+    key = np.unique(e[:, 0] * n + e[:, 1])
+    e = np.stack([key // n, key % n], 1).astype(np.int32)
     v = np.concatenate([e[:, 0], e[:, 1]])
     ids = np.concatenate([np.arange(len(e)), np.arange(len(e))])
     order = np.lexsort((ids, v))
@@ -292,23 +293,24 @@ def colour(m: SolidModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
                 pairs.append(p)
     n = m.n
     if pairs:
+        # each vertex's neighbours with a lower id (the ones coloured before it)
         p = np.concatenate(pairs).astype(np.int64)
-        p = np.concatenate([p, p[:, ::-1]])
-        p = np.unique(p, axis=0)
-        ptr = np.searchsorted(p[:, 0], np.arange(n + 1))
-        nb = p[:, 1]
+        key = np.sort(np.maximum(p[:, 0], p[:, 1]) * n + np.minimum(p[:, 0], p[:, 1]))
+        key = key[np.r_[True, key[1:] != key[:-1]]]
+        ptr = np.searchsorted(key, np.arange(n + 1) * n)
+        nb = key % n
     else:
         ptr, nb = np.zeros(n + 1, np.int64), np.zeros(0, np.int64)
-    col = np.full(n, -1, np.int64)
     free = m.mass > 0
+    at, near, solved = ptr.tolist(), nb.tolist(), free.tolist()
+    bit = [0] * n  # each vertex's colour as one bit (0 = none yet)
     for v in range(n):
-        if not free[v]:
-            continue
-        used = set(col[nb[ptr[v]:ptr[v + 1]]].tolist())
-        c = 0
-        while c in used:
-            c += 1
-        col[v] = c
+        if solved[v]:
+            used = 0
+            for w in near[at[v]:at[v + 1]]:
+                used |= bit[w]
+            bit[v] = ~used & (used + 1)  # the first colour no neighbour has
+    col = np.fromiter((b.bit_length() - 1 for b in bit), np.int64, n)
     ids = np.nonzero(col >= 0)[0]
     order = ids[np.argsort(col[ids], kind="stable")]
     ncol = int(np.max(col)) + 1 if len(ids) else 0

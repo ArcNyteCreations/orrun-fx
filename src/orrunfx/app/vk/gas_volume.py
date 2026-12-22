@@ -11,6 +11,7 @@ Lit's linear HDR or over the flat views' sRGB frame. The look is the Principled 
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import numpy as np
@@ -23,6 +24,8 @@ FLAME_SCALE = 6.0
 STEP_VOXELS = 0.75  # march step; software Vulkan (lavapipe) takes whole voxels
 GAS_COLOR_FLAT = 1.6  # the flat views have no exposure: key and sky as plain lights of this strength
 FLOOR_ALBEDO = 0.5  # the flat views' floor, for the light it bounces up into the smoke
+
+log = logging.getLogger(__name__)
 
 
 def look_colours(name: str):
@@ -53,6 +56,24 @@ def _bb_table() -> np.ndarray:
     from .rendered import blackbody_table
 
     return blackbody_table()
+
+
+LEAF_CAP = 1 << 24  # entries in the viewport's dense leaf table (64 MB); open smoke can spread past any box
+
+
+def leaf_window(tiles: np.ndarray, cap: int = LEAF_CAP) -> np.ndarray:
+    """Indices of the tiles the viewport draws: all of them while their bounding box fits ``cap`` table
+    entries, else those in the largest cube around their median tile that does (smoke far from the main
+    body is then left out of the viewport only; bakes and renders keep every tile)."""
+    t = np.asarray(tiles, np.int64).reshape(-1, 3)
+    if len(t) == 0 or int(np.prod(t.max(0) + 1 - t.min(0))) <= cap:
+        return np.arange(len(t))
+    half = max(int(round(cap ** (1 / 3))) // 2 - 1, 0)
+    mid = np.median(t, 0).astype(np.int64)
+    keep = np.flatnonzero(np.all(np.abs(t - mid) <= half, 1))
+    log.warning("gas viewport: smoke spreads over %s tiles; drawing the %d of %d tiles around its middle",
+                (t.max(0) + 1 - t.min(0)).tolist(), len(keep), len(t))
+    return keep
 
 
 def leaf_table(tiles: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -91,19 +112,25 @@ class GasVolumePass:
             return
         U = spy.BufferUsage
         dev = self.dev
-        n = len(vol["tiles"])
-        leaf, lo, dim = leaf_table(vol["tiles"])
+        all_tiles = np.asarray(vol["tiles"]).reshape(-1, 3)
+        keep = leaf_window(all_tiles)
+        whole = len(keep) == len(all_tiles)
+        tiles = all_tiles if whole else all_tiles[keep]
+        n = len(tiles)
+        leaf, lo, dim = leaf_table(tiles)
 
         def rows(name):
             a = vol.get(name)
-            return (np.zeros(512, np.float32) if a is None
-                    else np.ascontiguousarray(np.asarray(a, np.float32).reshape(-1)))
+            if a is None:
+                return np.zeros(512, np.float32)
+            a = np.asarray(a, np.float32).reshape(len(all_tiles), -1)
+            return np.ascontiguousarray((a if whole else a[keep]).reshape(-1))
 
         def sbuf(a, dtype):
             return dev.create_buffer(data=np.ascontiguousarray(a, dtype), usage=U.shader_resource)
 
         tiles4 = np.zeros((n, 4), np.int32)
-        tiles4[:, :3] = vol["tiles"]
+        tiles4[:, :3] = tiles
         self.buf = SimpleNamespace(
             leaf=sbuf(leaf, np.int32), tiles=sbuf(tiles4, np.int32), dens=sbuf(rows("density"), np.float32),
             temp=sbuf(rows("temperature"), np.float32), flame=sbuf(rows("flame"), np.float32),
