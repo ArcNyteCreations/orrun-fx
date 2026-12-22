@@ -85,6 +85,7 @@ from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
+from ..weather.presets import WEATHER_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -260,6 +261,16 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
+    "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
+                               "lightning", "lightning_power")),
+                ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
+                ("Ground", ("ground", "surface", "ground_center", "ground_size", "ground_cell", "hollows", "start_wet",
+                            "start_snow")),
+                ("Clouds", ("clouds", "sky", "warmer", "humidity", "head_start", "time_scale", "droplet_size", "detail", "darkness")),
+                ("Air", ("lo", "hi", "cell", "wind_shear", "altitude", "land", "ground_heat", "ground_moisture",
+                         "patch_size", "patchiness", "lift")),
+                ("Storm", ("trigger_warm", "trigger_radius", "trigger_height", "trigger_count")),
+                ("Detail", ("seed", "max_tiles", "cfl", "max_steps"))),
     "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
@@ -273,6 +284,7 @@ EDIT_FIELDS = {
     "gas_domain": ("voxel_size", "buoyancy", "vorticity"),
     "gas_source": ("center", "temperature", "fuel"),
     "metal_sheet": ("position", "thickness"),
+    "weather": ("fall_rate", "wind", "humidity"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -424,7 +436,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -809,6 +821,14 @@ class MainWindow(QMainWindow):
                          ("jelly", "A soft elastic body that springs back")):
             a = self.add_mpm_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_mpm(k))
             a.setToolTip(tip)
+        self.add_weather_menu = QMenu("Weather")
+        self.add_weather_menu.setIcon(icon("matfluid"))
+        for key, pre in WEATHER_PRESETS.items():
+            a = self.add_weather_menu.addAction(pre.label, lambda k=key: self.add_weather(k))
+            a.setToolTip(pre.help)
+            if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
+                a.setEnabled(False)
+                a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
@@ -818,7 +838,7 @@ class MainWindow(QMainWindow):
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -2498,6 +2518,23 @@ class MainWindow(QMainWindow):
         self.send("create_pyro", preset=preset, name=name, scale=scale, detail=detail)
         if self.engine.scene.rigid_boxes and not any(r["target"] == "gas" for r in self.engine.scene.coupling):
             self.send("set_coupling", source="rigid", target="gas", mode="lagged")
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_weather(self, preset: str) -> None:
+        """Give the scene weather: on the field model shown in the viewport (a terrain, a set), else on flat ground."""
+        scene = self.engine.scene
+        if scene.weathers:
+            self.notice("The scene already has weather; change it in its properties")
+            return
+        surface = scene.graph.get("display") or ""
+        if surface and self.engine.field(surface) is None:
+            surface = ""
+        name = self._new_name("weather")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_weather", preset=preset, name=name, surface=surface)
         self._select_after = name
         self._scene_changed(target)
 
@@ -4457,6 +4494,8 @@ class MainWindow(QMainWindow):
             Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
             *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
+            *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
+              for k, p in WEATHER_PRESETS.items()],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
@@ -4805,7 +4844,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro"):
+        if name in ("create_object", "create_pyro", "create_weather"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -4827,7 +4866,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure",
-                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -4849,7 +4888,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "create_weather", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -5253,6 +5292,8 @@ class MainWindow(QMainWindow):
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if getattr(scene, "liquid_bodies", None):
             group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
+        if getattr(scene, "weathers", None):
+            group("Weather", [w.name for w in scene.weathers], "anim", "matfluid", "clouds, rain, snow and wet ground")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")

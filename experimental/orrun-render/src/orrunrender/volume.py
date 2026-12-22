@@ -42,12 +42,14 @@ MAX_COLLISIONS = 200000
 class Grid:
     """One sparse grid: leaf coordinates ``tiles`` (n, 3) (voxel = tile * 8 + local), ``blocks`` (n, 8, 8, 8)
     indexed [x, y, z]; voxel (i, j, k) has its centre at ``translation + (i, j, k) * voxel_size`` (OpenVDB,
-    as ``orrunfx.gas.vdb`` writes and reads)."""
+    as ``orrunfx.gas.vdb`` writes and reads). ``copies`` = (m leaf coordinates, the block each shows again): blocks
+    that repeat all over a sky are held once."""
 
     tiles: np.ndarray
     blocks: np.ndarray
     voxel_size: float
     translation: tuple = (0.0, 0.0, 0.0)
+    copies: tuple | None = None
 
     @staticmethod
     def of(g) -> "Grid":
@@ -78,6 +80,7 @@ class Volume:
     temperature_scale: float = 1.0
     name: str = ""
     meta: dict = field(default_factory=dict)
+    look: str = ""  # the GAS_LOOKS name it was made with
 
     def __post_init__(self):
         self.density = Grid.of(self.density)
@@ -99,16 +102,22 @@ class Volume:
 # steam, albedo ~0.92, with Houdini Pyro's suggested warm absorption tint (sidefx.com/docs/houdini/pyro/shading).
 GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
              "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30)),
-             "dust": ((0.74, 0.70, 0.64), (0.36, 0.31, 0.26))}
+             "dust": ((0.74, 0.70, 0.64), (0.36, 0.31, 0.26)),
+             "cloud": ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0))}  # water droplets: all of the light is scattered
+# a look whose density grid is not smoke: (extinction per unit density [1/m], anisotropy)
+LOOK_MEDIUM = {"cloud": (1.0, 0.6)}  # weather/look.py: the grid is the extinction itself
+WHITE_LOOKS = ("cloud", "haze")  # media that absorb nothing ("haze": falling rain and snow, as fog)
+CLOUD_BOUNCES = 1024  # nothing is absorbed: a path scatters until it leaves (some 20 times on average, a few 500)
 
 
 def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot") -> Volume:
     """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
     flame) over a gas cache's grids (``read_vdb`` output)."""
     color, absorption = GAS_LOOKS[look]
+    density, anisotropy = LOOK_MEDIUM.get(look, (density, 0.3))
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
-                  color=color, absorption_color=absorption, anisotropy=0.3,
-                  blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
+                  color=color, absorption_color=absorption, anisotropy=anisotropy,
+                  blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro", look=look)
 
 
 def _bb_table() -> np.ndarray:
@@ -154,13 +163,17 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     temp = _leaf_rows(vol.temperature_grid, keys, rows) if vol.temperature_grid is not None else np.zeros((1, 512), np.float32)
     flame = _leaf_rows(vol.flame, keys, rows) if vol.flame is not None else np.zeros((1, 512), np.float32)
     tl = np.array(list(keys.keys()), np.int64)
+    rows_of = np.array(list(keys.values()), np.int32)
+    if vol.density.copies is not None:
+        at, what = (np.asarray(a, np.int64) for a in vol.density.copies)
+        own = np.array([keys[tuple(t)] for t in np.asarray(vol.density.tiles, np.int64)], np.int32)
+        tl, rows_of = np.concatenate([tl, at.reshape(-1, 3)]), np.concatenate([rows_of, own[what]])
     lo = tl.min(0) - 1
     dim = tl.max(0) + 2 - lo
     if int(np.prod(dim)) > 64_000_000:
         raise ValueError(f"volume {vol.name!r}: leaf grid {tuple(dim)} is too large")
     leaf = -np.ones(tuple(dim[::-1]), np.int32)  # [z][y][x]
     idx = tl - lo
-    rows_of = np.array(list(keys.values()), np.int32)
     leaf[idx[:, 2], idx[:, 1], idx[:, 0]] = rows_of
     col = np.clip(np.asarray(vol.color, np.float64), 0.0, None)
     ac = np.clip(np.asarray(vol.absorption_color, np.float64), 0.0, None)
@@ -169,7 +182,7 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     cmax = max(1.0, float(col.max()))
     dscale = float(vol.density_scale) * float(unit_scale)
     lmax = np.zeros(tuple(dim[::-1]), np.float32)
-    lmax[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(dens).max(1)
+    lmax[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(dens).max(1)[rows_of]
     emits = np.zeros(tuple(dim[::-1]), bool)
     if vol.blackbody > 0:
         f = flame.max(1) if vol.flame is not None else np.ones(rows, np.float32)

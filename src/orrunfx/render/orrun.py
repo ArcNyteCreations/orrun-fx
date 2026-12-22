@@ -32,6 +32,8 @@ from typing import Any
 import numpy as np
 
 FLOOR_REACH = 50.0  # the floor's half size, metres past the scene's middle (it reads as endless)
+FLASH_CLAMP = 8.0  # times white: the most one path brings by a detour while lightning is alight
+SKY_REACH = 400_000.0  # and under clouds, which go on to the horizon
 BOX_MATERIAL = "plastic"
 TANK_MATERIAL = "glass"
 CHARACTER_MATERIAL = "skin"
@@ -87,6 +89,8 @@ class Shot:
     gas_grids: dict | None = None  # or the same grids in memory (read_vdb's layout)
     # or the solver's gas as it is now (solvers.gas.GasDomainSolver.volume, also Snapshot.gas_volume)
     gas_volume: dict | None = None
+    cloud_volume: dict | None = None  # simulated clouds, in the same layout (Snapshot.cloud_volume)
+    falling: bool = True  # draw the rain and snow in the air
     ground: float | None = 0.0  # the floor's height (None: no floor even when the Look has one)
     frame: int = 0
     strands: list = field(default_factory=list)  # orrunrender Strands of displayed hair (a groom node)
@@ -171,6 +175,7 @@ class _Builder:
         self.mats: dict[tuple, int] = {}
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
+        self.aspect = self.width / max(self.height, 1)
         self.lo = np.full(3, np.inf)
         self.hi = np.full(3, -np.inf)
 
@@ -495,11 +500,13 @@ def _linear(srgb) -> tuple:
 
 
 def _mpm(b: _Builder) -> None:
+    from ..solvers.weather import owner
+
     snap = b.shot.snap
     surf = getattr(snap, "mpm_surfaces", None) or {}
     looks = getattr(snap, "mpm", None) or {}
     for name, store in surf.items():
-        if name in b.shot.hidden or store is None:
+        if name in b.shot.hidden or store is None or owner(name) in b.shot.hidden:
             continue
         rec = looks.get(name)
         rgb, rough = ((0.7, 0.6, 0.45), 0.5) if rec is None or len(rec) < 5 else (tuple(rec[2]), float(rec[4]))
@@ -512,10 +519,11 @@ def _mpm(b: _Builder) -> None:
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
     from ..solvers.liquid import FOAM, FOAM_COLOUR, SEA, body_of
+    from ..solvers.weather import owner
 
     seas = getattr(snap, "seas", None) or {}
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
-        if body_of(name) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
+        if owner(body_of(name)) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
             white = name.endswith(FOAM)
             look = DEEP_WATER if name + SEA in seas else WATER  # (seen through, a tank in the sea is a block of glass)
             b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(look))
@@ -551,7 +559,7 @@ def volume_grids(vol: dict) -> dict:
         if vol.get(name) is not None:
             blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
             out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
-                             tuple(vol["translation"]))
+                             tuple(vol["translation"]), vol.get("copies"))
     return out
 
 
@@ -593,6 +601,141 @@ def _gas(b: _Builder) -> None:
         b._grow([d.lo, d.hi])
 
 
+DROP_SHUTTER = 1.0 / 250.0  # [s] snowflakes smear over this when motion blur is off
+RAIN_STREAK = 1.0 / 100.0  # [s] a raindrop is drawn as the streak it falls in this time (or the shot's shutter)
+HAZE_REACH = 600.0  # [m] the falling drops' haze is drawn this far round the camera
+FLAKE = (0.93, 0.94, 0.96)
+
+
+def _camera_of(b: _Builder) -> ShotCamera:
+    if b.shot.camera is not None:
+        return b.shot.camera
+    lo, hi = (b.lo, b.hi) if np.isfinite(b.lo).all() else (np.full(3, -1.0), np.full(3, 1.0))
+    return frame_camera(lo, hi, b.aspect)
+
+
+def _floor_reach(b: _Builder) -> float:
+    return SKY_REACH if b.shot.cloud_volume is not None else FLOOR_REACH
+
+
+def _round_a_square(x0, y0, x1, y1, r: float, z: float):
+    """(vertices, triangles) of level ground at least ``r`` wide on every side of a square, which itself stays open. It is
+    laid in rings of squares half as wide as what they go round: on one triangle from here to the horizon a hit is known only to
+    centimetres, and the ground would shade itself."""
+    v: list = []
+    done = 0.0
+    while done < r:
+        w = 0.5 * max(x1 - x0, y1 - y0)
+        x, y = ([lo - w, *np.linspace(lo, hi, 3), hi + w] for lo, hi in ((x0, x1), (y0, y1)))
+        for i in range(4):
+            for j in range(4):
+                if i in (0, 3) or j in (0, 3):
+                    v += [[x[i], y[j], z], [x[i + 1], y[j], z], [x[i + 1], y[j + 1], z], [x[i], y[j + 1], z]]
+        x0, y0, x1, y1, done = x[0], y[0], x[-1], y[-1], done + w
+    return np.array(v), np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(len(v) // 4)])
+
+
+def _weather(b: _Builder) -> None:
+    """Weather (docs/WEATHER.md): clouds as the scene's volume (else the haze of the falling drops), the drops and
+    flakes round the camera as shapes that carry their speed for motion blur, wet surfaces, and the snow that goes on
+    past the simulated patch of a flat floor."""
+    w = getattr(b.shot.snap, "weather", None)
+    if w is None or w["name"] in b.shot.hidden:
+        return
+    from orrunrender.scene import WetMap
+    from orrunrender.volume import pyro_volume
+
+    from ..weather import falling as FL
+    from ..weather.ground import wet_outside
+
+    if "wet" in w and float(w["wet"].max()) > 0.0:
+        b.sc.wet = WetMap(w["height"], w["wet"], tuple(w["lo_xy"]), w["cell"], wet_outside(w), w["time"], w["rain"])
+    if w.get("snow_out", 0.0) > 0.0 and b.shot.ground is not None:
+        c1, _, rough, _ = w["snow_look"]
+        n = w["height"].shape[0] * w["cell"]
+        (x0, y0), r, z = w["lo_xy"], _floor_reach(b), float(w["height"][0, 0]) + 0.98 * w["snow_out"]
+        k = 2.0 * w["cell"]  # tucked in under the rim of the simulated snow: no crack between them
+        x1, y1, x0, y0 = x0 + n - k, y0 + n - k, x0 + k, y0 + k
+        v, t = _round_a_square(x0, y0, x1, y1, r, z)
+        b.sc.add_mesh(f"{w['name']}.snow beyond"[:NAME_LIMIT], v, t,
+                      b.material("stone", colour=tuple(c1), roughness=float(rough)))  # (not part of the framing)
+    smoke = (any(d.name not in b.shot.hidden for d in getattr(b.shot.scene, "gas_domains", ()))
+             and any(g is not None for g in (b.shot.gas_volume, b.shot.gas_grids, b.shot.gas_vdb)))
+    if b.shot.cloud_volume is not None:
+        if smoke:
+            b.notes.append("clouds left out: the smoke is the scene's one volume")
+        else:
+            if b.sc.volumes:
+                b.sc.volumes.clear()
+                b.notes.append("fog left out: the clouds are the scene's one volume")
+            clouds = pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud")
+            clouds.color = (1.0 - float(b.shot.cloud_volume.get("dark", 0.0)),) * 3
+            b.sc.add_volume(clouds)
+    _lightning(b, w)
+    if not b.shot.falling or w["rain"] + w["snow"] <= 0.0:
+        return
+    cam = _camera_of(b)
+    eye = np.asarray(cam.eye, float)
+    if b.shot.cloud_volume is None and not smoke and not b.sc.volumes:
+        from orrunrender.fog import KOSCHMIEDER, fog_volume
+
+        thick = FL.haze(w)
+        far = np.full(3, min(HAZE_REACH, 6.0 / thick))
+        fog = fog_volume(eye - far, eye + far, KOSCHMIEDER / thick, color=(1.0, 1.0, 1.0), anisotropy=0.6)
+        fog.look = "haze"
+        b.sc.add_volume(fog)
+    fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+    for d in FL.in_sight(w, eye, np.asarray(cam.target, float) - eye, FL.view_cone(cam.fov, b.aspect),
+                         bold=w.get("streaks", 1.0)):
+        rain = d.kind == "rain"
+        pts, tris, vel = FL.mesh(d, w["seed"], max(RAIN_STREAK, b.sc.shutter / fps) if rain else 0.0)
+        if not len(tris):
+            continue
+        mat = b.material(WATER) if rain else b.material("stone", colour=FLAKE, roughness=0.9)
+        # (the frame in its name: its motion is its own, never paired with another frame's drops)
+        m = b.sc.add_mesh(f"{w['name']}.{d.kind} {b.shot.frame}"[:NAME_LIMIT], pts, tris, mat)
+        m.vertices_prev, m.vertices_next = pts - vel / fps, pts + vel / fps
+        if b.sc.shutter <= 0.0 and not rain:  # motion blur is off: only the drops smear, a frozen drop is a speck nobody sees
+            b.sc.shutter = DROP_SHUTTER * fps
+
+
+def _lightning(b: _Builder, w: dict) -> None:
+    """The flashes alight in this frame: the channel under the cloud as a glowing tube, and lamps along the part of it
+    inside the cloud, which light the cloud from within."""
+    from orrunrender.scene import Lamp
+
+    from ..weather import lightning as LG
+
+    fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+    eye = np.asarray(_camera_of(b).eye, float)
+    for k, (f, bright) in enumerate(LG.now(w, 0.5 / fps)):
+        q = w["lightning"]
+        power = LG.POWER * q["power"] * bright
+        inside = LG.glow_points(f, q["base"], q["ground"])
+        cloudy = b.shot.cloud_volume is not None
+        if cloudy:
+            share = LG.WATTS_IN_CLOUD if f.ground else 1.0
+            for j, p in enumerate(inside):
+                b.sc.lamps.append(Lamp("point", power * share / len(inside), LG.COLOUR, tuple(map(float, p)), radius=25.0,
+                                       name=f"{w['name']}.flash {k} {j}"))
+        if not f.ground:
+            continue
+        # what the clouds hide is left out: black tubes in a glowing cloud leave dark lines
+        top = LG.seen_up_to(f, b.shot.cloud_volume, eye) if cloudy else math.inf
+        parts = [(LG.under(p, top), s, taper) for p, s, taper in [(f.path, 1.0, 0.0), *((p, s, 0.8) for p, s in f.branches)]]
+        parts = [q for q in parts if len(q[0]) > 1]
+        wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
+        tubes = [LG.tube(p, wide * (1.0 if s == 1.0 else 0.6), taper) for p, s, taper in parts]
+        # one radiance for the channel, less for the branches
+        length = float(np.linalg.norm(np.diff(f.path, axis=0), axis=1).sum())
+        area = 2.0 * math.pi * wide * length
+        radiance = power * (1.0 - LG.WATTS_IN_CLOUD) / (math.pi * area)
+        for j, ((v, t), (_, s, _)) in enumerate(zip(tubes, parts, strict=True)):
+            m = b.material("stone", colour=(0.0, 0.0, 0.0), roughness=1.0, emission_color=LG.COLOUR,
+                           emission_strength=round(radiance * s, 3))
+            b.sc.add_mesh(f"{w['name']}.bolt {b.shot.frame} {k} {j}"[:NAME_LIMIT], v, t, m)
+
+
 def _floor(b: _Builder) -> None:
     look = b.shot.look
     fl = getattr(look, "floor", None) if look is not None else None
@@ -609,7 +752,7 @@ def _floor(b: _Builder) -> None:
     c = 0.5 * (b.lo + b.hi) if np.isfinite(b.lo).all() else np.zeros(3)
     z, r = float(b.shot.ground), FLOOR_REACH
     v = np.array([[c[0] - r, c[1] - r, z], [c[0] + r, c[1] - r, z], [c[0] + r, c[1] + r, z], [c[0] - r, c[1] + r, z]])
-    f = np.array([[0, 1, 2], [0, 2, 3]])
+    corners, f = v[[0, 2], :2], np.array([[0, 1, 2], [0, 2, 3]])
     from ..destruction.build import pit_of
 
     pit = pit_of(b.shot.scene) if getattr(b.shot.scene, "breakables", None) else None
@@ -617,9 +760,13 @@ def _floor(b: _Builder) -> None:
         xy, f = pit.rim(c, r)
         v = np.column_stack([xy, np.full(len(xy), z)])
     b.sc.add_mesh("floor", v, f, len(b.sc.materials) - 1)
+    if _floor_reach(b) > r:
+        b.sc.add_mesh("floor beyond", *_round_a_square(*corners[0], *corners[1], _floor_reach(b), z), len(b.sc.materials) - 1)
     # it is laid round what there is to see, so a frame on it may lie elsewhere: that is no motion of its own
     own = b.sc.own_motion = getattr(b.sc, "own_motion", {})
-    own[len(b.sc.meshes) - 1] = {"prev": None, "next": None}
+    for k, m in enumerate(b.sc.meshes):
+        if m.name in ("floor", "floor beyond"):
+            own[k] = {"prev": None, "next": None}
 
 
 def _look(b: _Builder) -> None:
@@ -644,16 +791,13 @@ def build_scene(shot: Shot, width: int, height: int):
     left out or approximated, in words for the artist."""
     b = _Builder(shot, width, height)
     b.sc.materials = []
-    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _gas):
+    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _weather,
+                 _gas):
         step(b)
     _floor(b)
     if not b.sc.materials:
         b.sc.add_material()
-    cam = shot.camera
-    if cam is None:
-        lo, hi = (b.lo, b.hi) if np.isfinite(b.lo).all() else (np.full(3, -1.0), np.full(3, 1.0))
-        cam = frame_camera(lo, hi, width / max(height, 1))
-    b.sc.camera = render_camera(cam, width, height)
+    b.sc.camera = render_camera(_camera_of(b), width, height)
     b.sc.unit_scale = 1.0
     return b.sc, b.notes
 
@@ -744,7 +888,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             sides.append(None)
             continue
         other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None)
+                                    gas_volume=None, cloud_volume=None, falling=False)
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
 
@@ -806,6 +950,10 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     view = settings.view if view is None else view  # the scene's colour management (format 14)
     display = settings.display if display is None else display
     scene.max_bounces = int(settings.max_bounces)
+    from orrunrender.volume import CLOUD_BOUNCES, WHITE_LOOKS
+
+    if any(getattr(v, "look", "") in WHITE_LOOKS for v in scene.volumes):
+        scene.max_bounces = max(scene.max_bounces, CLOUD_BOUNCES)
     spectral = bool(settings.spectral)
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
@@ -816,6 +964,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
     r.clamp_direct = max(float(settings.clamp_direct), 0.0)
     r.clamp_indirect = max(float(settings.clamp_indirect), 0.0)
+    if r.clamp_indirect == 0.0 and any(".flash " in lamp.name for lamp in scene.lamps):
+        # lightning caught in the odd raindrop is thousands of times white: a few such paths never average out
+        r.clamp_indirect = FLASH_CLAMP * 2.0 ** -float(exposure)
     out: dict = {"spp": int(settings.spp)}
     try:
         spp, done = int(settings.spp), 0
@@ -935,16 +1086,18 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the scene's lighting by
     default (its viewport studio when it has none; docs/plans/lighting.md)."""
     from ..core.lighting_commands import scene_look
+    from ..weather.cover import adapted
     from ..core.snapshot import snapshot
     from ..paint.export import whole_picture
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
-    shot = Shot(scene=engine.scene, snap=snap, look=look if look is not None else scene_look(engine.scene), camera=camera,
+    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
                 frame=int(getattr(sim, "frame", 0) or 0))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()
+    shot.cloud_volume = snap.cloud_volume
     try:
         disp = engine.node_status(shot.frame).get("display")
     except Exception:  # noqa: BLE001 - no graph: nothing displayed

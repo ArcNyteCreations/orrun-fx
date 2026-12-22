@@ -243,6 +243,13 @@ class Simulation:
             # called once per coupling handover; it takes the substeps its CFL limit needs (solvers/liquid.py)
             liquid.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
             solvers["liquid"] = liquid
+        if getattr(scene, "weathers", None):
+            from ..solvers.weather import WeatherSolver
+
+            weather = WeatherSolver()
+            # called once per coupling handover; it does the whole frame's weather on the last one
+            weather.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
+            solvers["weather"] = weather
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
         for name, s in list(solvers.items()):
             if name == "cloth" and auto_nedo:
