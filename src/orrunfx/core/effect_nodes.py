@@ -128,7 +128,7 @@ def _star_sky(ctx, inputs, p):
               "turn": ParamSpec("Turn", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, help="Turns the view inside the opening"),
               "both_ways": ParamSpec("Both ways", toggle=True, help="The other place has an opening back to this one")},
       defaults={"position": (0.0, 0.0, 1.0), "direction": (0.0, -1.0, 0.0), "size": 0.9, "to_position": (10.0, 0.0, 1.0),
-                "to_direction": (0.0, -1.0, 0.0), "to_size": 0.0, "turn": 0.0, "both_ways": True},
+                "to_direction": (0.0, -1.0, 0.0), "to_size": 0.0, "turn": 0.0, "both_ways": False},
       summary="An opening {size} wide at {position:pos} that shows {to_position:pos}")  # fmt: skip
 def _portal(ctx, inputs, p):
     """A round opening that shows another place in the scene, with real depth: look or move past it and the view in it

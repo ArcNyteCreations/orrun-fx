@@ -184,7 +184,7 @@ class RenderCommands:
         settings = O.Settings.of(rs.__dict__)
         cam = shot_camera(rs.camera)
         rows = []
-        still = not self.scene.object_names()  # effects and other node geometry alone: nothing to simulate
+        still = not self.scene.object_names()  # effects and other node geometry alone: any frame straight away
         if todo and not still:
             sim = self._ensure_sim()
             if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides

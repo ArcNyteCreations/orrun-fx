@@ -1079,7 +1079,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     """What the engine holds now (built and stepped, or the start state), as a Shot: every particle of the fluid,
     the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the scene's lighting by
     default (its viewport studio when it has none; docs/plans/lighting.md). ``frame``: the time of the node geometry when
-    there is no simulation to tell it."""
+    it isn't the simulation's (nothing is simulated)."""
     from ..core.lighting_commands import scene_look
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
@@ -1087,7 +1087,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     sim = engine.sim
     snap = snapshot(engine, full=True)
     shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
-                frame=int(getattr(sim, "frame", None) or frame or 0))
+                frame=int(getattr(sim, "frame", 0) or 0) if frame is None else int(frame))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()

@@ -254,6 +254,12 @@ class Simulation:
             from ..solvers.liquid import default_rules as liquid_rules
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
+        if not solvers and any(n["type"] == "effect_output" for n in (scene.graph or {}).get("nodes", {}).values()):
+            from ..solvers.animated import AnimatedSolver
+
+            # effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
+            solvers["anim"] = AnimatedSolver()
+            solvers["anim"].build(scene, self.device)
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the

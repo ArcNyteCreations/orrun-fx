@@ -3238,7 +3238,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:
-            if not self.scene.object_names():
+            if not self.scene.object_names() and not self.effect_outputs():  # (effects alone play too)
                 raise CommandError("scene is empty")
             try:
                 self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
