@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Free every window a test made (and the two defaults below). Closing a window only hides it; without this each MainWindow (and its GL
 framebuffers) stayed alive, ~10 MB a test offscreen and ~120 MB under xcb, which is how one tests/app
-process reached 12-13 GB. Windows that existed before the test (module fixtures) are left alone."""
+process reached 12-13 GB. Windows that existed before the test (module fixtures) stay until their module is done."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ def _in_process_defaults(request):
         yield
 
 
-@pytest.fixture(autouse=True)
-def _free_new_windows():
+def _free_windows_made_here():
+    """Fixture body: close and delete every top-level window made between the setup and the teardown."""
     try:
         from PySide6.QtCore import QCoreApplication, QEvent
         from PySide6.QtWidgets import QApplication
@@ -51,6 +51,19 @@ def _free_new_windows():
         app.processEvents()
     del new
     gc.collect()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _free_module_windows(_in_process_defaults):
+    """The same for windows a module's own fixtures made, once the module is done (autouse, so it is set up before
+    them and torn down after them). They used to stay for the worker's whole life, and every theme switch restyles
+    every window there is: late in a run one switch took over 100 s (issue 634)."""
+    yield from _free_windows_made_here()
+
+
+@pytest.fixture(autouse=True)
+def _free_new_windows():
+    yield from _free_windows_made_here()
 
 
 @pytest.hookimpl(wrapper=True)
