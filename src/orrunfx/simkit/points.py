@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Point columns on the GPU: run point programs (core/pointprog.py) over them, drop rows, add rows. Columns are plain
+buffers of 32-bit words, ``size`` a row; every call finishes before it returns. ``core/gpupoints.py`` is the only caller."""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+
+import numpy as np
+
+from ..core import pointprog as PP
+from .prims import Kernels, Scan, buffer
+from .readback import fetch
+from .vkreplay import Replay
+
+_PTR = {"f": "float", "i": "int", "b": "uint"}
+
+
+class PointGpu:
+    def __init__(self, device):
+        self.device = device
+        self.rp = Replay(device)
+        self.kernels: dict[str, object] = {}
+        self.scan: Scan | None = None
+
+    # -- buffers ----------------------------------------------------------------------------------------------
+    def upload(self, a: np.ndarray):
+        return buffer(self.device, a.nbytes, a)
+
+    def blank(self, words: int):
+        return buffer(self.device, 4 * words)
+
+    def fetch(self, buf, words: int, dtype) -> np.ndarray:
+        return fetch(self.device, buf, 4 * words).view(dtype)
+
+    def _run(self, record) -> None:
+        rec = self.rp.record()
+        try:
+            record(rec)
+            rec.end().submit()
+        finally:
+            rec.free()
+
+    # -- programs ------------------------------------------------------------------------------------------------
+    def program(self, n: int, steps: list, cols_in: dict, cols_out: dict, count: int) -> None:
+        """``steps``: (typed program, parameters, globals, mask column name or None); ``cols_in`` and ``cols_out``: name to
+        (buffer, size, kind)."""
+        src, uniforms = _source(steps, cols_in, cols_out)
+        key = hashlib.sha256(src.encode()).hexdigest()
+        k = self.kernels.get(key)
+        if k is None:
+            mod = self.device.load_module_from_source(f"points_{key[:16]}", src)
+            k = self.kernels[key] = self.rp.kernel(mod, "run_points")
+        table = self.upload(np.array([b.device_address for b, _s, _k in (*cols_in.values(), *cols_out.values())], np.uint64))
+        u = self.upload(np.asarray([count, *uniforms], np.float32))
+        push = struct.pack("<2Q2I", table.device_address, u.device_address, n, 0)
+        self._run(lambda rec: rec.dispatch(k, n, push))
+
+    # -- rows ---------------------------------------------------------------------------------------------------
+    def keep(self, n: int, flags, cols: list) -> tuple[int, list]:
+        """The rows whose ``flags`` word is 1, of each (buffer, size) in ``cols``."""
+        if self.scan is None or self.scan.capacity < n:
+            self.scan = Scan(self.rp, max(1 << 16, 1 << (n - 1).bit_length()))
+        to = self.blank(n)
+        self._run(lambda rec: self.scan.record(rec, flags, to, n))
+        left = sum(int(fetch(self.device, b, 4, 4 * (n - 1)).view(np.uint32)[0]) for b in (to, flags))
+        out = [self.blank(max(1, left) * s) for _b, s in cols]
+        ks = Kernels.get(self.rp, "points.slang", ("pt_keep", "pt_copy"))
+
+        def record(rec):
+            for (b, s), o in zip(cols, out, strict=True):
+                rec.dispatch(ks["pt_keep"], n, struct.pack("<4Q4I", b.device_address, o.device_address, flags.device_address,
+                                                           to.device_address, n, s, 0, 0), barrier=False)
+
+        if left:
+            self._run(record)
+        return left, out
+
+    def join(self, a, na: int, b, nb: int, size: int):
+        """``b``'s rows after ``a``'s."""
+        out = self.blank((na + nb) * size)
+        ks = Kernels.get(self.rp, "points.slang", ("pt_keep", "pt_copy"))
+
+        def record(rec):
+            for buf, n, first in ((a, na, 0), (b, nb, na)):
+                rec.dispatch(ks["pt_copy"], n, struct.pack("<4Q4I", buf.device_address, out.device_address, 0, 0, n, size, first, 0),
+                             barrier=False)
+
+        self._run(record)
+        return out
+
+
+def _source(steps: list, cols_in: dict, cols_out: dict) -> tuple[str, list[float]]:
+    """One kernel that runs ``steps`` one after another, and its uniforms after ``u[0]`` (the point count)."""
+    u: list[float] = []
+
+    def uniform(v) -> str:
+        v = [float(x) for x in np.atleast_1d(np.asarray(v, np.float64)).ravel()]
+        at = len(u) + 1
+        u.extend(v)
+        w = [f"a.u[{at + k}]" for k in range(len(v))]
+        return w[0] if len(v) == 1 else f"float{len(v)}({', '.join(w)})"
+
+    names = [f"i{k}" for k in range(len(cols_in))] + [f"o{k}" for k in range(len(cols_out))]
+    kinds = [k for _b, _s, k in (*cols_in.values(), *cols_out.values())]
+    lines = ["import pointlib;", "import grid;", "struct Cols", "{", *[f"    {_PTR[k]}* {m};" for m, k in zip(names, kinds, strict=True)], "};",
+             "struct Args { Cols* c; float* u; uint n; uint pad; };", "[[vk::push_constant]] ConstantBuffer<Args> a;",
+             '[shader("compute")][numthreads(256, 1, 1)]',
+             "void run_points(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)", "{",
+             "    uint i = thread_flat(gid, lt, 256);", "    if (i >= a.n) return;", "    Cols c = a.c[0];",
+             "    float G_index = float(i), G_count = a.u[0];"]  # fmt: skip
+    have = set()
+
+    def load(m, s):
+        w = ", ".join(f"float(c.{m}[i * {s}u + {j}u])" if s > 1 else f"float(c.{m}[i])" for j in range(s))
+        return w if s == 1 else f"float{s}({w})"
+
+    for m, (name, (_b, s, _k)) in zip(names, cols_in.items(), strict=False):
+        lines.append(f"    {PP._TYPE[s]} A_{name} = {load(m, s)};")
+        have.add(name)
+    for t, _p, _g, _m in steps:
+        for name, s in (*t.reads.items(), *t.writes.items()):
+            if name not in have:
+                fill = 0.8 if name in PP.WHITE and name in t.reads else 0.0
+                lines.append(f"    {PP._TYPE[s]} A_{name} = {PP._TYPE[s]}({fill}f);")
+                have.add(name)
+    for q, (t, params, glob, mask) in enumerate(steps):
+        lines.append(f"    if (A_{mask} != 0.0f)" if mask else "    // a step")
+        lines.append("    {")
+        lines += [f"        float G_{g} = {uniform(glob[g])};" for g in ("time", "frame", "dt")]
+        lines += [f"        {PP._TYPE[s]} U{q}_{p} = {uniform(np.broadcast_to(params[p], (s,)))};" for p, s in t.params.items()]
+        lines.append(PP.slang(t, f"U{q}_"))
+        lines.append("    }")
+    for m, (name, (_b, s, k)) in zip(names[len(cols_in):], cols_out.items(), strict=True):
+        for j in range(s):
+            v = f"A_{name}[{j}]" if s > 1 else f"A_{name}"
+            v = f"int(round({v}))" if k == "i" else f"({v} != 0.0f ? 1u : 0u)" if k == "b" else v
+            lines.append(f"    c.{m}[i * {s}u + {j}u] = {v};")
+    lines.append("}")
+    if any("pp_heat(" in x for x in lines):
+        lines.insert(2, PP.heat_slang())
+    return "\n".join(lines) + "\n", u
