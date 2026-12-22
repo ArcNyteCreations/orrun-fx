@@ -20,7 +20,7 @@ CASES = {"side": (150.0, (0.0, 1.0, 0.0), 40.0), "front": (120.0, (1.0, 0.0, 0.0
 
 
 def main():
-    s = Shoulder(HERE / ENV("FLESH_MESH", "shoulder-8.npz"), contact=ENV("FLESH_CONTACT", "1") == "1")
+    s = Shoulder(HERE / ENV("FLESH_MESH", "shoulder-8.npz"), contact=ENV("FLESH_CONTACT", "1") == "1", bulk=float(ENV("FLESH_BULK", "5e5")), skin=float(ENV("FLESH_SKIN", "200")))
     sub, newton, cg, frames = (int(ENV(k, d)) for k, d in (("FLESH_SUB", "8"), ("FLESH_NEWTON", "2"), ("FLESH_CG", "50"), ("FLESH_FRAMES", "30")))
     OUT.mkdir(parents=True, exist_ok=True)
     say(nodes=s.m.n, free=int((s.m.mass > 0).sum()), tets=len(s.tet), skin=len(s.tri))

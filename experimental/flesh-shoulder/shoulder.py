@@ -20,7 +20,7 @@ RAISERS = ("Acromial part of left deltoid", "Clavicular part of left deltoid", "
 
 
 class Shoulder(Arm):  # reuses J, report and carry
-    def __init__(self, path, contact=True, bulk=5.0e5, fat=FAT):
+    def __init__(self, path, contact=True, bulk=5.0e5, fat=FAT, skin=SKIN):
         self.d = d = dict(np.load(path))
         self.x = x = d["x"].astype(np.float64)
         # the armpit's two walls are cut from one sheet: open them by up to GAP, and tell contact how far apart they are
@@ -35,7 +35,7 @@ class Shoulder(Arm):  # reuses J, report and carry
         self.names = [str(n) for n in d["names"]]
         h = hold[d["tet"]]
         live = (h == 0).any(1)
-        skin = self.outside(boundary(d["tet"][live]))
+        tri = self.outside(boundary(d["tet"][live]))
         # joint space: a piece held by two bones slides in life, so it is left out instead of being crushed between them
         live &= np.where(h > 0, h, 9).min(1) >= h.max(1)
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live], d["fill"][live].astype(np.float64)
@@ -50,7 +50,7 @@ class Shoulder(Arm):  # reuses J, report and carry
         m.gravity = (0.0, 0.0, 0.0)
         m.self_contact, m.radius = contact, 0.001
         m.contact_rest = x + np.where(arm, np.minimum(2 * deep, 0.05), 0.0)[:, None] * [1.0, 0.0, 0.0]
-        self.tri = skin
+        self.tri = tri
         if contact:
             z = x[self.tri]
             e1, e2 = z[:, 1] - z[:, 0], z[:, 2] - z[:, 0]
@@ -60,7 +60,7 @@ class Shoulder(Arm):  # reuses J, report and carry
             v = np.cross(n / ln[:, None], u)
             Dm = np.stack([(e1 * u).sum(1), (e2 * u).sum(1), (e1 * v).sum(1), (e2 * v).sum(1)], 1).reshape(-1, 2, 2)
             m.tri = self.tri.astype(np.int32)
-            m.tri_p = np.concatenate([np.linalg.inv(Dm).reshape(-1, 4), 0.5 * ln[:, None], np.tile([SKIN, SKIN, 0.0], (len(z), 1))], 1).astype(np.float32)
+            m.tri_p = np.concatenate([np.linalg.inv(Dm).reshape(-1, 4), 0.5 * ln[:, None], np.tile([skin, skin, 0.0], (len(z), 1))], 1).astype(np.float32)
         self.m = m
         self.groups = int(self.muscle.max()) + 1
         self.weights = self._weights(d["tet"])
