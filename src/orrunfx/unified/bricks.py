@@ -211,6 +211,7 @@ class Level:
         self.edge_planes = np.zeros((0, EDGE_BYTES), np.uint8)
         self._decoded: dict[str, np.ndarray] = {}
         self._up: tuple | None = None  # each tile's parent tile on the next level (BrickStore._patch_from_finer)
+        self._kids: tuple | None = None  # the finer tiles under the parents it asked for last
 
     def __len__(self) -> int:
         return len(self.coord)
@@ -842,9 +843,13 @@ class BrickStore:
             up = P.tile_index(P.find(F.coord[bi].astype(np.int64) >> 1), f)
             kept = F._up = (F.facing, P.facing, up, bi, f)
         _, _, up, bi, f = kept
-        parents = np.unique(up[ti])
-        parents = parents[parents >= 0]
-        kids = np.nonzero(np.isin(up, parents))[0]
+        last = P._kids  # a stroke's channels ask for the same tiles one after another
+        if last is None or last[0] is not up or not np.array_equal(last[1], ti):
+            parents = np.unique(up[ti])
+            is_parent = np.zeros(P.ntiles + 1, bool)
+            is_parent[parents[parents >= 0]] = True  # (a tile with no parent reads the last one: False)
+            last = P._kids = (up, ti, np.nonzero(is_parent[up])[0])
+        kids = last[2]
         out, key = self._halved(ch, F.coord[bi[kids]].astype(np.int64), f[kids], self._decode_tiles(F, ch, kids),
                                 up[kids])
         self._patch_tiles(P, ch, key, out.reshape(len(key), ch.r * ch.r, 3))

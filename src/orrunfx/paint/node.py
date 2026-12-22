@@ -486,6 +486,8 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
         if replay is not None:
             replay.forget()  # some layers may be ahead of the picture
         raise
+    finally:
+        s._smp = None
 
 
 def _paths(layers: list, pre: str = ""):

@@ -76,6 +76,8 @@ REACH = 1.7321  # a dab reaches at most this many radii (the square tip's corner
 class BrickSamples:
     """The paint samples of a set of stores placed by 3x4 matrices (``import_nodes.store_instances``)."""
 
+    _smp: Any = None  # the positions on the GPU, while a stack runs (paint.node._evaluate lets go of them)
+
     def __init__(self, instances: list, gpu=None, r: int | None = None):
         """``r``: texels a tile side to paint at (``detail``); a store with tiles of another size is laid out again
         at ``r`` and its own tiles are read at the new texels. None keeps each store's own size."""
@@ -277,14 +279,17 @@ class BrickSamples:
         n = len(self)
         if n and len(dabs):  # a stroke that reaches none of the samples needs no GPU pass
             reach = d[:, 3:4] * REACH
-            if ((d[:, :3] + reach < self.positions.min(0)) | (d[:, :3] - reach > self.positions.max(0))).any(1).all():
+            lo, hi = (d[:, :3] - reach).min(0), (d[:, :3] + reach).max(0)
+            if not ((self.positions >= lo) & (self.positions <= hi)).all(1).any():
                 return np.zeros(n)
         g = self.gpu
         out = g.buffer(nbytes=4 * max(n, 1))
-        smp = np.zeros((max(n, 1), 8), np.float32)
-        smp[:n, :3] = self.positions
         if n and len(dabs):
-            g.run("ps_dabs", n, None, [g.buffer(smp), g.buffer(d), out], [len(dabs)])
+            if self._smp is None:  # the same for every stroke of a cook
+                smp = np.zeros((n, 8), np.float32)
+                smp[:, :3] = self.positions
+                self._smp = g.buffer(smp)
+            g.run("ps_dabs", n, None, [self._smp, g.buffer(d), out], [len(dabs)])
             return g.read(out, np.float32, (n,)).astype(np.float64)
         return np.zeros(n)
 

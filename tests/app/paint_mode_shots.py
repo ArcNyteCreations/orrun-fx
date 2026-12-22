@@ -139,19 +139,28 @@ class Sampler:
 
         self.on, self.ticks, self.beat = False, 0, time.perf_counter()
         self.inside, self.stalls = collections.Counter(), collections.Counter()
+        self.gaps: list = []
         self.main = threading.get_ident()
         threading.Thread(target=self._run, name="paint-sampler", daemon=True).start()
 
     def _run(self) -> None:
         import threading
 
-        me = threading.get_ident()
+        me, was = threading.get_ident(), time.perf_counter()
         while True:
             time.sleep(0.005)
+            now = time.perf_counter()
+            gap, was = now - was, now
             if not self.on:
                 continue
             self.ticks += 1
             names = {t.ident: t.name for t in threading.enumerate()}
+            if gap > 0.1:  # one thread kept Python to itself: where each is now, the first moment after
+                for ident, f in sys._current_frames().items():
+                    if ident != me:
+                        at = " < ".join(f"{os.path.basename(x.filename)}:{x.lineno}:{x.name}"
+                                        for x in reversed(traceback.extract_stack(f)[-7:]))
+                        self.gaps.append(f"{gap:.3f} s {names.get(ident, '?')} | {at}")
             for ident, f in sys._current_frames().items():
                 if ident == me:
                     continue
@@ -172,7 +181,9 @@ class Sampler:
             print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k}", flush=True)
         for k, v in self.stalls.most_common(12):
             print(f"PAINT_STALL {v} samples {k}", flush=True)
-        self.ticks = 0
+        for x in self.gaps:
+            print(f"PAINT_GAP {x}", flush=True)
+        self.ticks, self.gaps = 0, []
         self.inside.clear()
         self.stalls.clear()
 
