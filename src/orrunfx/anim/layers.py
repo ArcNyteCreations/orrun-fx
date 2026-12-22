@@ -13,6 +13,7 @@ import math
 from . import curve as C
 from . import store as S
 
+NEAR = 1e-3  # frames: the same key
 LOCKED = 0.05  # a stack that lets less than this of the keys through cannot be edited through
 
 
@@ -41,6 +42,33 @@ def check_spans(spans: list, contact: bool = False) -> list[dict]:
             d = {"joint": str(x["joint"]), **d, "state": state}
         out.append(d)
     return sorted(out, key=lambda d: (d["start"], d["end"], d.get("joint", "")))
+
+
+def follow(live: list, old: list[float], new: list[float]) -> list[dict]:
+    """Live spans after the keys went from frames ``old`` to ``new`` (sorted): an end goes where its key went (same
+    number of keys: retimed) or, when its key is gone, on to the next key outwards; a key added inside splits the span."""
+    if not live or len(old) == len(new) and all(abs(a - b) < NEAR for a, b in zip(old, new, strict=True)):
+        return live
+    retimed = len(old) == len(new)
+
+    def to(f: float, side: int) -> float | None:
+        if retimed:
+            i = next((i for i, x in enumerate(old) if abs(x - f) < NEAR), None)
+            if i is not None:
+                return new[i]
+        if any(abs(x - f) < NEAR for x in new):
+            return f
+        out = [x for x in new if (x - f) * side > 0]
+        return (min(out) if side > 0 else max(out)) if out else None
+
+    spans = set()
+    for s in live:
+        a, b = to(s["start"], -1), to(s["end"], 1)
+        if a is None or b is None or b - a < NEAR:
+            continue
+        cuts = [a, *(x for x in new if a + NEAR < x < b - NEAR), b]
+        spans |= set(zip(cuts, cuts[1:], strict=False))
+    return [{"start": a, "end": b} for a, b in sorted(spans)]
 
 
 def rescale(layers: list, factor: float) -> list[dict]:

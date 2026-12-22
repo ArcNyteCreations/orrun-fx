@@ -86,8 +86,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
-             "skel_export", "pose_drag", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake", "anim_layer",
-             "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
+             "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
+             "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),

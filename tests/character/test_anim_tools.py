@@ -318,3 +318,105 @@ def test_a_stock_rig_plays_above_24_fps(engine):
         ts.append(time.perf_counter() - t0)
     ms = 1e3 * float(np.median(ts))
     check_speed(ms < 1000.0 / 24.0, f"the stock rig: {ms:.1f} ms a frame, over the 24 fps bar")
+
+
+# ------------------------------------------------------------------ keys: whole-pose key, breakdowns, many channels at once
+def _play(e, frames):
+    c = hero(e)
+    tr = M.sample(c, np.asarray(frames, float), rig_limits(c.package))
+    return np.hstack([tr.q, tr.root])
+
+
+def _all_channels(e, move, name="hero"):
+    """Every pose channel of the character with ``move(frame)`` applied to its keys."""
+    c = hero(e)
+    out = {f"{name}/{t}": [[move(k[0]), k[1], k[2]] for k in (ch["keys"] if isinstance(ch, dict) else ch)]
+           for t, ch in c.channels.items()}
+    rest = [k.time * c.fps for k in c.keys if not k.pose and k.root is None]
+    return {**out, f"{name}/pose": [[move(f), 0.0, "ease"] for f in rest]} if rest else out
+
+
+def test_pose_key_plays_what_was_given_through_a_layer(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 10.0}})
+    e.anim_layer("hero", "lift", weight=0.5, channels={"root.z": [[0, 0.2, "smooth"]]})
+    e.pose_key("hero", 12, {"upperarm.L": {"flex": 40.0}}, [0.1, 0.0, 0.3, 15.0])
+    assert np.allclose(root_at(hero(e), 0.5), [0.1, 0.0, 0.3, 15.0], atol=1e-6)
+    assert e.char_rig_pose("hero", 0.5)["pose"]["upperarm.L"]["flex"] == pytest.approx(40.0, abs=0.05)
+    with pytest.raises(CommandError, match="yaw"):
+        e.pose_key("hero", 12, root=[0.0, 0.0])
+
+
+def test_whole_keys_move_whole_and_live_frames_follow(shift):
+    e = shift
+    e.anim_inbetween("hero")
+    blend, before = hero(e).blend, _play(e, [0, 5, 10, 20])
+    e.anim_edit_keys(_all_channels(e, lambda f: f * 2))
+    c = hero(e)
+    assert c.blend == blend and [k.time * 24 for k in c.keys] == pytest.approx([0, 40])
+    assert [(x["start"], x["end"]) for x in c.live] == [(0, 40)]
+    got = _play(e, [0, 40])
+    assert np.allclose(got, before[[0, -1]], atol=1e-6)
+    e.undo()
+    assert np.allclose(_play(e, [0, 5, 10, 20]), before, atol=1e-9)
+
+
+def test_part_of_a_whole_pose_key_moves_and_the_rest_plays_as_before(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {})
+    e.char_rig_key("hero", 0.5, {"upperarm.L": {"flex": 40.0}, "upperarm.R": {"flex": 40.0}})
+    e.char_rig_key("hero", 1.0, {"upperarm.R": {"flex": 20.0}})
+    lim = rig_limits(hero(e).package)
+    fr = np.arange(0, 25)
+    left = np.isin(lim._dof_joint, [lim.sk.index("upperarm.L")])
+    before = _play(e, fr)
+    c = hero(e)
+    moved = {f"hero/{t}": [[k[0] + 6, k[1], k[2]] for k in ch] for t, ch in c.channels.items() if t.startswith("upperarm.L")}
+    r = e.anim_edit_keys(moved)
+    assert r["blend"] == {"hero": "channels"}
+    after = _play(e, fr)
+    keep = np.append(~left, [True] * 4)
+    assert np.allclose(after[:, keep], before[:, keep], atol=1e-4)
+    assert np.argmax(np.abs(after[:, :-4][:, left]).max(1)) == 18
+    e.undo()
+    assert hero(e).blend == "limits" and np.allclose(_play(e, fr), before, atol=1e-12)
+
+
+def test_nodes_and_characters_in_one_undo_step(engine):
+    e = engine
+    e.char_rig_key("hero", 0.5, {"upperarm.L": {"flex": 40.0}})
+    e.create_object("rigid_box", "crate")
+    node = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "rigid_box")
+    e.set_keyframe(node, "position", 0, 0.5, component="z")
+    e.anim_edit_keys({**_all_channels(e, lambda f: f + 3), f"{node}/position.z": [[9, 0.5, "linear"]]})
+    assert hero(e).keys[0].time == pytest.approx(15 / 24)
+    assert e.get_animation(node)["channels"]["position.z"]["keys"][0][0] == 9
+    e.undo()
+    assert hero(e).keys[0].time == 0.5 and e.get_animation(node)["channels"]["position.z"]["keys"][0][0] == 0
+    with pytest.raises(CommandError):
+        e.anim_edit_keys({"hero/upperarm.L.rx": [[-4, 1.0, "ease"]]})
+
+
+def test_tween_leaves_a_breakdown_and_splits_the_live_span(shift):
+    e = shift
+    e.anim_inbetween("hero")
+    e.anim_tween("hero", 8, 0.7)
+    c = hero(e)
+    marks = {k["f"] for ch in c.channels.values() for k in ch if isinstance(k, dict) and k.get("k") == "breakdown"}
+    assert marks == {8.0}
+    assert [(x["start"], x["end"]) for x in c.live] == [(0, 8), (8, 20)]
+    e.char_rig_delete_key("hero", 8 / 24)
+    assert [(x["start"], x["end"]) for x in hero(e).live] == [(0, 20)]
+
+
+def test_curves_blend_plays_the_handles(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {})
+    e.char_rig_key("hero", 1.0, {"upperarm.L": {"flex": 40.0}})
+    path = next(t for t in hero(e).channels if t.startswith("upperarm.L"))
+    ks = e.anim_edit_keys({f"hero/{path}": [[0, 0.0, "linear"], [24, 20.0, "linear"]]}, blend="curves")
+    assert ks["blend"] == {"hero": "curves"}
+    assert e.anim_evaluate(12, "hero")["values"][f"hero/{path}"] == pytest.approx(10.0, abs=1e-6)
+    e.anim_edit_keys({f"hero/{path}": [{"f": 0, "v": 0.0, "i": "bezier", "hr": [8, 0.0], "ht": "free"},
+                                       {"f": 24, "v": 20.0, "i": "bezier", "hl": [-8, 0.0], "ht": "free"}]})  # fmt: skip
+    assert e.anim_evaluate(6, "hero")["values"][f"hero/{path}"] < 4.0

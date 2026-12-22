@@ -671,11 +671,17 @@ class Character:
                     object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
                                                  for x in getattr(self, n)])  # fmt: skip
             return
+        was = [k.time * self.fps for k in self.keys] if self.live and name in ("keys", "channels") else None
         object.__setattr__(self, name, value)
         if name in ("keys", "muscles"):
             self._channels_from_view()
         elif name == "channels":
             self._view_from_channels()
+        if was is not None:  # live in-betweens stay between the keys they were made for
+            from ..anim import layers as AL
+
+            now = sorted(k.time * self.fps for k in self.keys)
+            object.__setattr__(self, "live", AL.follow(self.live, sorted(was), now))
 
     def _channels_from_view(self) -> None:
         from ..anim import character as AC

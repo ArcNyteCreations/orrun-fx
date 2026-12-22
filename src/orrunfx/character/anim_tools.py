@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-TOOL_COMMANDS = ("pose_drag", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake", "anim_layer", "physics_ghost",
-                 "physics_accept", "anim_contacts", "anim_score")  # fmt: skip
+TOOL_COMMANDS = ("pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake", "anim_layer",
+                 "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score")  # fmt: skip
 TOOL_READS = ("physics_ghost", "anim_contacts", "anim_score")
 TWEEN_MODES = ("tween", "blend_previous", "blend_next", "push_pull", "ease")
 SNAP = 1e-3  # frames: a key this close is the same key
@@ -27,10 +27,92 @@ def _err(msg: str):
     return CommandError(msg)
 
 
+def tween_pose(c, lim, f: float, amount: float, mode: str = "tween", joints: list[str] | None = None):
+    """(q, root) of character ``c`` at its frame ``f`` between the keys on either side, as anim_tween keys it and the Pose
+    tool's slider shows it. ValueError when there is no key on one side."""
+    from ..solvers.character import pose_at, pose_dofs, root_at
+
+    def state(g):
+        return pose_dofs(lim, pose_at(c, g / c.fps, lim)), np.array(root_at(c, g / c.fps) or (0.0,) * 4, float)
+
+    frames = [k.time * c.fps for k in c.keys]
+    before, after = [x for x in frames if x < f - SNAP], [x for x in frames if x > f + SNAP]
+    if not before or not after:
+        raise ValueError("needs a key before it and one after it")
+    a, b, w = max(before), min(after), amount
+    (q, r), (qa, ra), (qb, rb) = state(f), state(a), state(b)
+    x = (f - a) / (b - a)
+    if mode in ("tween", "ease"):
+        u = w * w * (3.0 - 2.0 * w) if mode == "ease" and 0.0 <= w <= 1.0 else w
+        q1, r1 = qa + u * (qb - qa), ra + u * (rb - ra)
+    elif mode == "push_pull":
+        qm, rm = qa + x * (qb - qa), ra + x * (rb - ra)
+        q1, r1 = qm + (1.0 + w) * (q - qm), rm + (1.0 + w) * (r - rm)
+    else:
+        qt, rt = (qa, ra) if mode == "blend_previous" else (qb, rb)
+        q1, r1 = q + w * (qt - q), r + w * (rt - r)
+    if joints is not None:
+        keep = ~np.isin(lim._dof_joint, [lim.sk.index(j) for j in joints])
+        q1[keep], r1 = q[keep], r
+    q1 = np.clip(q1, lim.range_lo, lim.range_hi)
+    if not lim.allowed(q1):
+        q1 = np.asarray(lim.project(q1), float).reshape(-1)
+    return q1, r1
+
+
 def _finite(name: str, v) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
         raise _err(f"{name}: a finite number, got {v!r}")
     return float(v)
+
+
+def _marked(ch, frame: float, kind: str | None):
+    """A channel with its key at ``frame`` marked (anim.keys.mark)."""
+    from ..anim import keys as K
+
+    ks = [K.mark(k, kind) if abs(K.frame(k) - frame) < SNAP else k for k in (ch["keys"] if isinstance(ch, dict) else ch)]
+    return dict(ch, keys=ks) if isinstance(ch, dict) else ks
+
+
+REST = "pose"  # the channel that stands for a character's rest-pose keys, which hold no joint and so no channel
+
+
+def _pose_sets(chans: dict, rest: list[float]) -> dict[float, frozenset]:
+    """{frame: what is keyed there (joints, "root")} of a character's channels, muscles left out."""
+    from ..anim import keys as K
+
+    out: dict[float, set] = {round(f, 3): set() for f in rest}
+    for t, ch in chans.items():
+        head = t.rpartition(".")[0]
+        if t.startswith("muscle:") or not head:
+            continue
+        for k in ch["keys"] if isinstance(ch, dict) else ch:
+            out.setdefault(round(K.frame(k), 3), set()).add(t)
+    return {f: frozenset(v) for f, v in out.items()}
+
+
+def _breaks_poses(chans: dict, rest: list[float], new: dict) -> bool:
+    """Would the edit split a whole-pose key (some of its channels moved, others not)? Such keys only play per joint."""
+    from ..anim import keys as K
+
+    was = _pose_sets(chans, rest)
+    then = _pose_sets({**chans, **{t: ks for t, ks in new.items() if t != REST}},
+                      [K.frame(k) for k in new[REST]] if REST in new else rest)  # fmt: skip
+    whole = set(was.values())
+    return any(v not in whole for f, v in then.items() if was.get(f) != v)
+
+
+def _merged(old, full, new: list) -> list:
+    """The edit ``old`` -> ``new`` of a channel made on ``full``, the same channel with keys filled in."""
+    from ..anim import keys as K
+
+    def keys(ch):
+        return [] if ch is None else (ch["keys"] if isinstance(ch, dict) else ch)
+
+    had = [K.frame(k) for k in keys(old)]
+    now = [K.frame(k) for k in new]
+    stay = [k for k in keys(full) if all(abs(K.frame(k) - f) > SNAP for f in had) and all(abs(K.frame(k) - f) > SNAP for f in now)]
+    return sorted([*stay, *new], key=K.frame)
 
 
 def _point(name: str, v) -> np.ndarray:
@@ -53,6 +135,11 @@ class AnimTools:
         def _checkpoint(self, label: str) -> None: ...
         def _invalidate(self) -> None: ...
         def _rig_character(self, name: str) -> Any: ...
+        def _anim_owner(self, path: str) -> tuple[str, str, str, Any]: ...
+        def _fps_scale(self, kind, obj) -> float: ...
+        def _check_character_value(self, path: str, target: str, value: Any) -> None: ...
+        def set_keyframes_many(self, edits: list) -> dict: ...
+        _undo: list
 
     # ------------------------------------------------------------------ helpers
     def _tools_on(self, name: str):
@@ -86,8 +173,9 @@ class AnimTools:
                 setattr(c, n, getattr(fresh, n))
         self._invalidate()
 
-    def _tools_key(self, label: str, c, lim, frame: float, q, root, **fields) -> int:
-        """Key the whole pose ``q`` and ``root`` (as they should play) at character frame ``frame``."""
+    def _tools_key(self, label: str, c, lim, frame: float, q, root, breakdown: bool = False, **fields) -> int:
+        """Key the whole pose ``q`` and ``root`` (as they should play) at character frame ``frame``, as a breakdown
+        when asked."""
         from splatchar.rig import control
 
         from ..scene.scene import PoseKey
@@ -95,7 +183,7 @@ class AnimTools:
         from .motion import under_layers
 
         t = frame / c.fps
-        euler = _key_pose(lim, q, c.blend == "channels")
+        euler = _key_pose(lim, q, c.blend in ("channels", "curves"))
         if c.layers:
             euler = {**{j: [0.0, 0.0, 0.0] for ly in c.layers for p in ly["channels"] if not p.startswith("root.")
                         and (j := p.rpartition(".")[0]) in lim.sk.joints}, **control.euler_of(lim, q), **euler}  # fmt: skip
@@ -112,6 +200,8 @@ class AnimTools:
         new = PoseKey(t, {j: tuple(float(x) for x in v) for j, v in euler.items()}, None if root is None else tuple(root))
         keys = sorted([*keys, new], key=lambda k: k.time)
         self._tools_write(label, c, keys=keys, **fields)
+        if breakdown:
+            c.channels = {p: _marked(ch, frame, "breakdown") if not p.startswith("muscle:") else ch for p, ch in c.channels.items()}
         return len(keys)
 
     def _tools_state(self, c, lim, f: float):
@@ -191,6 +281,30 @@ class AnimTools:
             out["keys"] = self._tools_key(f"drag {name} {joint}", c, lim, f, r.q, root)
         return out
 
+    def pose_key(self, name: str, frame: float, pose: dict | None = None, root: list[float] | None = None) -> dict[str, Any]:
+        """Key character ``name`` at ``frame`` so that ``pose`` plays there ({joint: {dof: degrees}}, as pose_drag
+        answers; default the pose it already has) with the body at ``root`` ([x, y, z, yaw]: metres and degrees on top
+        of its position; default where it is). Layers are allowed for: what plays is what was given. The pose is first
+        brought inside the body's limits. One undo step."""
+        c, lim, s = self._tools_on(name)
+        f = _finite("frame", frame) * s
+        if f < 0:
+            raise _err("frame: 0 or later")
+        q, r = self._tools_state(c, lim, f)
+        if pose is not None:
+            try:
+                q = lim.vector(pose)
+            except (KeyError, TypeError, ValueError) as e:
+                raise _err(f"pose: {e}") from None
+            if not lim.allowed(q):
+                q = np.asarray(lim.project(q), float).reshape(-1)
+        if root is not None:
+            if len(root) != 4:
+                raise _err("root: [x, y, z, yaw]")
+            r = np.array([_finite("root", x) for x in root])
+        n = self._tools_key(f"key {name} @ {float(frame):g}", c, lim, f, q, r)
+        return {"name": name, "frame": float(frame), "keys": n, "pose": lim.as_pose(q), "root": [float(x) for x in r]}
+
     def pose_pin(self, name: str, joint: str, start: float, end: float, state: str = "hold") -> dict[str, Any]:
         """Say what ``joint`` of character ``name`` does from frame ``start`` to ``end``: "hold" (planted: a foot, a
         hand on a table), "free" (in the air even if it looks planted) or "auto" (forget what was said there). Drags,
@@ -224,37 +338,20 @@ class AnimTools:
         ``amount`` of the way from the key before to the key after (0..1, past either end overshoots, e.g. -0.1 or
         1.1), "ease" the same with a soft start and stop, "blend_previous" / "blend_next" move the pose there now
         toward that key by ``amount``, "push_pull" exaggerates (above 0) or calms (below 0) how far it is from the
-        straight in-between. ``joints``: only these. Poses stay inside the limits. One undo step."""
+        straight in-between. ``joints``: only these. Poses stay inside the limits. The key is a breakdown: in the Dope
+        Sheet it keeps its place between its neighbours when they are retimed. One undo step."""
         c, lim, s = self._tools_on(name)
         f, w = _finite("frame", frame) * s, _finite("amount", amount)
         if mode not in TWEEN_MODES:
             raise _err(f"mode: one of {', '.join(TWEEN_MODES)}")
-        before = [k.time * c.fps for k in c.keys if k.time * c.fps < f - SNAP]
-        after = [k.time * c.fps for k in c.keys if k.time * c.fps > f + SNAP]
-        if not before or not after:
-            raise _err(f"frame {float(frame):g} needs a key before it and one after it")
-        q, r = self._tools_state(c, lim, f)
-        (qa, ra), (qb, rb) = self._tools_state(c, lim, before[-1]), self._tools_state(c, lim, after[0])
-        x = (f - before[-1]) / (after[0] - before[-1])
-        if mode in ("tween", "ease"):
-            u = w * w * (3.0 - 2.0 * w) if mode == "ease" and 0.0 <= w <= 1.0 else w
-            q1, r1 = qa + u * (qb - qa), ra + u * (rb - ra)
-        elif mode == "push_pull":
-            qm, rm = qa + x * (qb - qa), ra + x * (rb - ra)
-            q1, r1 = qm + (1.0 + w) * (q - qm), rm + (1.0 + w) * (r - rm)
-        else:
-            qt, rt = (qa, ra) if mode == "blend_previous" else (qb, rb)
-            q1, r1 = q + w * (qt - q), r + w * (rt - r)
-        if joints is not None:
-            unknown = [j for j in joints if j not in lim.sk.joints]
-            if unknown:
-                raise _err(f"no joint {unknown[0]!r}; joints: {', '.join(lim.sk.joints)}")
-            keep = ~np.isin(lim._dof_joint, [lim.sk.index(j) for j in joints])
-            q1[keep], r1 = q[keep], r
-        q1 = np.clip(q1, lim.range_lo, lim.range_hi)
-        if not lim.allowed(q1):
-            q1 = np.asarray(lim.project(q1), float).reshape(-1)
-        n = self._tools_key(f"{mode} {name} @ {float(frame):g}", c, lim, f, q1, r1)
+        unknown = [j for j in joints or [] if j not in lim.sk.joints]
+        if unknown:
+            raise _err(f"no joint {unknown[0]!r}; joints: {', '.join(lim.sk.joints)}")
+        try:
+            q1, r1 = tween_pose(c, lim, f, w, mode, joints)
+        except ValueError as e:
+            raise _err(f"frame {float(frame):g} {e}") from None
+        n = self._tools_key(f"{mode} {name} @ {float(frame):g}", c, lim, f, q1, r1, breakdown=True)
         return {"name": name, "frame": float(frame), "mode": mode, "amount": w, "keys": n, "pose": lim.as_pose(q1)}
 
     def anim_inbetween(self, name: str, start: float | None = None, end: float | None = None, on: bool = True) -> dict[str, Any]:
@@ -304,6 +401,108 @@ class AnimTools:
         self._tools_write(f"bake {name}", c, keys=sorted(keys, key=lambda k: k.time), live=live,
                           layers=[] if whole else c.layers)  # fmt: skip
         return {"name": name, "keys": len(c.keys), "baked": len(fr)}
+
+    # ------------------------------------------------------------------ many keys at once
+    def anim_edit_keys(self, edits: dict[str, list], blend: str | None = None) -> dict[str, Any]:
+        """Replace the keys of many channels at once, of nodes and characters together: what the Dope Sheet and Curves
+        send when keys are moved, stretched, copied, retyped or deleted. ``edits``: {path: [[frame, value,
+        interpolation], ...]} with paths as anim_channels lists them ("box1/position.z", "Hero/l_lowarm.rx",
+        "Hero/root.z", "Hero/muscle:biceps_brachii.L"); [] removes a channel. A key dict may mark a breakdown
+        ({"f", "v", "i", "k": "breakdown"}). Moving part of a character's whole-pose key turns its keys into per-joint
+        ones that play the same (blend "channels"). ``blend`` "curves" makes the characters edited play their curves as
+        drawn, handles included. One undo step."""
+        from ..anim import curve as C
+        from ..anim import keys as K
+        from .commands import _per_joint, _rig_limits
+
+        if not isinstance(edits, dict) or not edits:
+            raise _err("edits: {path: [[frame, value, interpolation], ...]}")
+        if blend not in (None, "curves"):
+            raise _err("blend: 'curves', or leave it out")
+        nodes, chars = [], {}
+        for path, ks in edits.items():
+            kind, owner, target, obj = self._anim_owner(path)
+            try:
+                ks = K.check(ks)
+            except (K.KeyError_, TypeError, ValueError) as e:
+                raise _err(f"{path}: {e}") from None
+            if kind == "node":
+                param, _, comp = target.rpartition(".")
+                one = {"param": param, "component": comp} if param and comp in ("x", "y", "z") else {"param": target}
+                nodes.append({"node": owner, **one, "keys": ks})
+            elif kind == "character":
+                if any(K.frame(k) < -SNAP for k in ks):
+                    raise _err(f"{path}: a key cannot go before frame 0")
+                if target != REST:
+                    for k in ks:
+                        self._check_character_value(path, target, K.value(k))
+                chars.setdefault(owner, {})[target] = K.scale_time(ks, self._fps_scale(kind, obj))
+            else:
+                raise _err(f"{path}: anim_edit_keys takes node and character channels (rig poses: anim_set_key)")
+        fresh = {}
+        for owner, new in chars.items():
+            c = self._find(owner)
+            chans, how = dict(c.channels), blend or c.blend
+            rest = [k.time * c.fps for k in c.keys if not k.pose and k.root is None]
+            if c.blend == "limits" and (blend or _breaks_poses(chans, rest, new)):
+                keys = [{"time": k.time, "pose": {j: list(v) for j, v in k.pose.items()},
+                         **({} if k.root is None else {"root": list(k.root)})} for k in c.keys]  # fmt: skip
+                full = dataclasses.replace(c)
+                full.live = []
+                full.keys = [type(c.keys[0])(k["time"], {j: tuple(v) for j, v in k["pose"].items()},
+                                             tuple(k["root"]) if "root" in k else None)
+                             for k in _per_joint(_rig_limits(c.package), keys)]  # fmt: skip
+                chans, how = dict(full.channels), blend or "channels"
+                new = {t: _merged(c.channels.get(t), chans.get(t), ks) for t, ks in new.items()}
+                rest = []
+            elif REST in new:
+                rest = [K.frame(k) for k in new[REST]]
+            for t, ks in new.items():
+                if t == REST:
+                    continue
+                if ks:
+                    chans[t] = dict(chans[t], keys=ks) if isinstance(chans.get(t), dict) else ks
+                    try:
+                        C.check_channel(chans[t])
+                    except (C.CurveError, K.KeyError_) as e:
+                        raise _err(f"{owner}/{t}: {e}") from None
+                else:
+                    chans.pop(t, None)
+            fresh[owner] = (chans, how, rest)
+        first = len(self._undo)
+        if nodes:
+            self.set_keyframes_many(nodes)
+        if fresh:
+            n = sum(len(x) for x in chars.values())
+            self._checkpoint(f"edit keys in {n + len(nodes)} channel{'s' if n + len(nodes) != 1 else ''}")
+            if nodes and len(self._undo) > first + 1:
+                self._undo.pop()  # one step for both
+            for owner, (chans, how, rest) in fresh.items():
+                self._edit_character_keys(self._find(owner), chans, how, rest)
+            self._invalidate()
+        return {"channels": len(edits), "blend": {o: x[1] for o, x in fresh.items()}}
+
+    @staticmethod
+    def _edit_character_keys(c, chans: dict, how: str, rest: list[float]) -> None:
+        from ..scene.scene import PoseKey
+
+        # one change of the keys, so live in-betweens see where each one went
+        trial = dataclasses.replace(c)
+        trial.live, trial.keys, trial.muscles = [], [], {}
+        trial.channels = chans
+        full = [k for k in trial.keys if k.pose or k.root is not None]
+        there = [k.time for k in full]
+        full += [PoseKey(f / c.fps, {}, None) for f in rest if all(abs(f / c.fps - t) * c.fps > SNAP for t in there)]
+        live = c.live
+        old = sorted(k.time * c.fps for k in c.keys)
+        c.live = []
+        c.keys, c.muscles = [], {}
+        c.blend = how
+        c.channels = chans
+        c.keys = sorted(full, key=lambda k: k.time)
+        from ..anim import layers as AL
+
+        c.live = AL.follow(live, old, sorted(k.time * c.fps for k in c.keys))
 
     # ------------------------------------------------------------------ layers
     def anim_layer(self, name: str, layer: str, weight: float | None = None, mute: bool | None = None,
@@ -414,4 +613,4 @@ class AnimTools:
         return {"name": name, **out}
 
 
-__all__ = ["TOOL_COMMANDS", "TOOL_READS", "TWEEN_MODES", "AnimTools"]
+__all__ = ["TOOL_COMMANDS", "TOOL_READS", "TWEEN_MODES", "AnimTools", "tween_pose"]

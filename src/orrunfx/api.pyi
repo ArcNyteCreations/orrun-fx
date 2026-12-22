@@ -2546,6 +2546,16 @@ def pose_drag(name: str, joint: str, to: list[float], frame: float = 0.0, pins: 
     [group: anim; changes the scene (undoable)]
     """
 
+def pose_key(name: str, frame: float, pose: dict | None = None, root: list[float] | None = None) -> dict[str, Any]:
+    """
+    Key character ``name`` at ``frame`` so that ``pose`` plays there ({joint: {dof: degrees}}, as pose_drag
+    answers; default the pose it already has) with the body at ``root`` ([x, y, z, yaw]: metres and degrees on top
+    of its position; default where it is). Layers are allowed for: what plays is what was given. The pose is first
+    brought inside the body's limits. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
 def pose_pin(name: str, joint: str, start: float, end: float, state: str = 'hold') -> dict[str, Any]:
     """
     Say what ``joint`` of character ``name`` does from frame ``start`` to ``end``: "hold" (planted: a foot, a
@@ -2561,7 +2571,8 @@ def anim_tween(name: str, frame: float, amount: float = 0.5, mode: str = 'tween'
     ``amount`` of the way from the key before to the key after (0..1, past either end overshoots, e.g. -0.1 or
     1.1), "ease" the same with a soft start and stop, "blend_previous" / "blend_next" move the pose there now
     toward that key by ``amount``, "push_pull" exaggerates (above 0) or calms (below 0) how far it is from the
-    straight in-between. ``joints``: only these. Poses stay inside the limits. One undo step.
+    straight in-between. ``joints``: only these. Poses stay inside the limits. The key is a breakdown: in the Dope
+    Sheet it keeps its place between its neighbours when they are retimed. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
@@ -2591,6 +2602,19 @@ def anim_layer(name: str, layer: str, weight: float | None = None, mute: bool | 
     keys without changing them: ``mode`` "add" or "replace", ``weight`` fades it, ``mute`` turns it off.
     ``channels`` {"upperarm.L.rx": [[frame, value, interpolation], ...], "root.z": ...} replaces what it holds.
     Answers all the character's layers. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def anim_edit_keys(edits: dict[str, list], blend: str | None = None) -> dict[str, Any]:
+    """
+    Replace the keys of many channels at once, of nodes and characters together: what the Dope Sheet and Curves
+    send when keys are moved, stretched, copied, retyped or deleted. ``edits``: {path: [[frame, value,
+    interpolation], ...]} with paths as anim_channels lists them ("box1/position.z", "Hero/l_lowarm.rx",
+    "Hero/root.z", "Hero/muscle:biceps_brachii.L"); [] removes a channel. A key dict may mark a breakdown
+    ({"f", "v", "i", "k": "breakdown"}). Moving part of a character's whole-pose key turns its keys into per-joint
+    ones that play the same (blend "channels"). ``blend`` "curves" makes the characters edited play their curves as
+    drawn, handles included. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
