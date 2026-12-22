@@ -25,8 +25,10 @@ shows where the weight would really go; every key is in one sheet. Each of these
   names without the owner). Scene layers that older files hold for a character stay ignored, so old shots play as
   saved. Scene format goes up one version (next free number at merge) with a no-op migration and a fixture.
 - **T4 Live in-betweens**: a span between two keys can be marked live. Its frames are computed from the keys (joint
-  curves, feet held where both keys plant them, inside the limits) as a layer named `inbetween`, rebuilt when a key
-  that bounds it changes. "Bake" turns them into ordinary keys. Sliders: tween, blend to neighbour, push/pull, ease.
+  curves, feet held where both keys plant them, a step where a foot moves, inside the limits) whenever they are asked
+  for. As built: the spans are `Character.live`, not a layer, so nothing has to be rebuilt; solved spans are kept by
+  their content. "Bake" turns them into ordinary keys. Sliders: tween, blend to neighbour, push/pull, ease; feet that
+  stand in one spot at both keys stay on it. Contacts the animator states are `Character.contacts`.
 - **T5 Physics ghost**: contacts from height and speed with per-span overrides; flight spans get the ballistic path
   through their take-off and landing; contact spans keep the centre of mass over the support. It never edits keys.
   Accept writes a layer `physics` with a weight. States are ok / off / stale, shown by colour AND label.

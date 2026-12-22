@@ -2573,8 +2573,9 @@ def anim_tween(name: str, frame: float, amount: float = 0.5, mode: str = 'tween'
     ``amount`` of the way from the key before to the key after (0..1, past either end overshoots, e.g. -0.1 or
     1.1), "ease" the same with a soft start and stop, "blend_previous" / "blend_next" move the pose there now
     toward that key by ``amount``, "push_pull" exaggerates (above 0) or calms (below 0) how far it is from the
-    straight in-between. ``joints``: only these. Poses stay inside the limits. The key is a breakdown: in the Dope
-    Sheet it keeps its place between its neighbours when they are retimed. One undo step.
+    straight in-between. ``joints``: only these; without it, feet that stand in one spot at both keys stay on it.
+    Poses stay inside the limits. The key is a breakdown: in the Dope Sheet it keeps its place between its
+    neighbours when they are retimed. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """

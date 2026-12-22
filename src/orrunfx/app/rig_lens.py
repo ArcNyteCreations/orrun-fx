@@ -35,20 +35,15 @@ def fill(window, name: str, obj: dict) -> None:
         return
     rig = window.rig
     panel = PropPanel("Pose")
-    row = QWidget()
-    lay = QHBoxLayout(row)
-    lay.setContentsMargins(0, 0, 0, 0)
+    top, second = _row(panel), _row(panel)  # the Lens is narrow: a third button on the first row cut words short
     tool = QPushButton(NAMES["tool"])
     tool.setCheckable(True)
     tool.setChecked(rig.on)
     tool.setToolTip(NAMES["tool_tip"])
     tool.toggled.connect(rig.set_on)
-    lay.addWidget(tool)
-    sides = QWidget()  # a second row: the Lens is narrow, and one row of five buttons pushed Flip out of sight
-    sl = QHBoxLayout(sides)
-    sl.setContentsMargins(0, 0, 0, 0)
-    for key, act, into in (("key", rig.key, lay), ("reset", rig.reset, lay), ("mirror", rig.mirror, sl),
-                           ("flip", rig.flip, sl)):
+    top.addWidget(tool)
+    for key, act, into in (("key", rig.key, top), ("reset", rig.reset, second), ("mirror", rig.mirror, second),
+                           ("flip", rig.flip, second)):  # fmt: skip
         b = QPushButton(NAMES[key])
         b.setObjectName(f"rig_{key}")
         b.setToolTip(NAMES[f"{key}_tip"])
@@ -56,14 +51,10 @@ def fill(window, name: str, obj: dict) -> None:
         b.clicked.connect(lambda _=False, act=act: act())
         tool.toggled.connect(b.setEnabled)
         into.addWidget(b)
-    lay.addStretch(1)
-    sl.addStretch(1)
-    panel.body_layout.addWidget(row)
-    panel.body_layout.addWidget(sides)
+    top.addStretch(1)
+    second.addStretch(1)
     _body(panel, rig, tool)
-    views = QWidget()
-    vl = QHBoxLayout(views)
-    vl.setContentsMargins(0, 0, 0, 0)
+    looks, more = _row(panel), _row(panel)  # onion skins and live flesh; how many onion keys
     for key, state, act in (("onion", rig.onion, rig.set_onion), ("flesh", rig.flesh_on, rig.set_flesh)):
         b = QPushButton(NAMES[key])
         b.setObjectName(f"rig_{key}")
@@ -73,29 +64,30 @@ def fill(window, name: str, obj: dict) -> None:
         b.setEnabled(rig.on)
         b.toggled.connect(act)
         tool.toggled.connect(b.setEnabled)
-        vl.addWidget(b)
-    vl.addStretch(1)
-    panel.body_layout.addWidget(views)
-    more = QWidget()  # how many onion keys, and the playblast (a row of its own: the Lens is narrow)
-    ml = QHBoxLayout(more)
-    ml.setContentsMargins(0, 0, 0, 0)
+        looks.addWidget(b)
     count = QSpinBox()
     count.setObjectName("rig_onion_count")
+    count.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # with buttons the number gets no room in this style
+    count.setMinimumWidth(48)
     count.setRange(1, 3)
     count.setValue(rig.onion_count)
     count.setToolTip(NAMES["onion_count_tip"])
-    count.setPrefix(f"{NAMES['onion_count']} ")
     count.setEnabled(rig.on)
     count.valueChanged.connect(rig.set_onion_count)
     tool.toggled.connect(count.setEnabled)
-    ml.addWidget(count)
+    said = QLabel(NAMES["onion_count"])
+    said.setToolTip(NAMES["onion_count_tip"])
+    more.addWidget(said)
+    more.addWidget(count)
     blast = QPushButton(NAMES["playblast"])
     blast.setObjectName("rig_playblast")
     blast.setToolTip(NAMES["playblast_tip"])
     blast.clicked.connect(lambda _=False: window.playblast())
-    ml.addWidget(blast)
-    ml.addStretch(1)
-    panel.body_layout.addWidget(more)
+    looks.addStretch(1)
+    more.addStretch(1)
+    last = _row(panel)
+    last.addWidget(blast)
+    last.addStretch(1)
     if rig.on and rig.name == name:
         _between(panel, rig)
         _ghost(panel, rig)
@@ -139,12 +131,12 @@ def _button(key: str, act, on: bool | None = None) -> QPushButton:
 
 def _body(panel: PropPanel, rig, tool: QPushButton) -> None:
     """How a drag behaves: the whole body or one limb, and whether keying fills the frames round the key."""
-    lay = _row(panel)
     for b in (_button("whole", rig.set_whole, rig.whole), _button("live", rig.set_live, rig.live)):
         b.setEnabled(rig.on)
         tool.toggled.connect(b.setEnabled)
+        lay = _row(panel)
         lay.addWidget(b)
-    lay.addStretch(1)
+        lay.addStretch(1)
 
 
 def _between(panel: PropPanel, rig) -> None:
@@ -220,6 +212,8 @@ def _ghost(panel: PropPanel, rig) -> None:
     lay.addWidget(_button("ghost", rig.set_ghost, rig.ghost_on))
     accept = _button("ghost_accept", rig.accept_ghost)
     drop = _button("ghost_drop", rig.drop_ghost)
+    lay.addStretch(1)
+    lay = _row(panel)
     lay.addWidget(accept)
     lay.addWidget(drop)
     lay.addStretch(1)

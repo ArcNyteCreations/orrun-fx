@@ -35,11 +35,15 @@ def _err(msg: str):
     return CommandError(msg)
 
 
-def held_joints(c, lim, f: float, q) -> list[str]:
-    """What a drag at character frame ``f`` holds unless told otherwise: the feet that stand, and what pose_pin says."""
+def held_joints(c, lim, f: float, q, root) -> list[str]:
+    """What a drag at character frame ``f`` holds unless told otherwise: the feet that stand (none in mid-jump), and what
+    pose_pin says."""
     from splatchar.rig import fullbody as FB
 
-    names = dict.fromkeys(FB.planted(lim, q))
+    from .motion import feet_down
+
+    down = feet_down(c, lim, q, root)
+    names = dict.fromkeys(j for j in FB.planted(lim, q) if j in down)
     for x in c.contacts:
         if x["start"] - SNAP <= f <= x["end"] + SNAP:
             if x["state"] == "hold":
@@ -79,6 +83,10 @@ def tween_pose(c, lim, f: float, amount: float, mode: str = "tween", joints: lis
     q1 = np.clip(q1, lim.range_lo, lim.range_hi)
     if not lim.allowed(q1):
         q1 = np.asarray(lim.project(q1), float).reshape(-1)
+    if joints is None:  # bending joints part of the way sinks or lifts feet that stand at both keys
+        from .motion import plant
+
+        q1, r1 = plant(c, lim, f, (a, qa, ra), (b, qb, rb), q1, r1)
     return q1, r1
 
 
@@ -256,7 +264,7 @@ class AnimTools:
 
         names: dict[str, np.ndarray | None] = {}
         if pins is None:
-            names.update(dict.fromkeys(held_joints(c, lim, f, q)))
+            names.update(dict.fromkeys(held_joints(c, lim, f, q, root)))
         else:
             items = pins.items() if isinstance(pins, dict) else ((j, None) for j in pins)
             for j, p in items:
@@ -376,8 +384,9 @@ class AnimTools:
         ``amount`` of the way from the key before to the key after (0..1, past either end overshoots, e.g. -0.1 or
         1.1), "ease" the same with a soft start and stop, "blend_previous" / "blend_next" move the pose there now
         toward that key by ``amount``, "push_pull" exaggerates (above 0) or calms (below 0) how far it is from the
-        straight in-between. ``joints``: only these. Poses stay inside the limits. The key is a breakdown: in the Dope
-        Sheet it keeps its place between its neighbours when they are retimed. One undo step."""
+        straight in-between. ``joints``: only these; without it, feet that stand in one spot at both keys stay on it.
+        Poses stay inside the limits. The key is a breakdown: in the Dope Sheet it keeps its place between its
+        neighbours when they are retimed. One undo step."""
         c, lim, s = self._tools_on(name)
         f, w = _finite("frame", frame) * s, _finite("amount", amount)
         if mode not in TWEEN_MODES:

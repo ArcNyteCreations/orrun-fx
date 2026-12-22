@@ -506,3 +506,50 @@ def test_the_ghost_of_a_walk_stays_smooth(engine):
         i = lim.sk.index(j)
         assert np.linalg.norm((tr.joints - g.track.joints)[m, i], axis=1).max(initial=0.0) < 3e-3
     assert np.linalg.norm(tr.com - g.com, axis=1).mean() < 0.02
+
+
+def _jump(e):
+    """Stand, crouch, stand, a low jump that hangs too long, land, crouch, stand; with a breakdown in the first crouch."""
+    for f, y, z in ((0, 0.0, 0.0), (8, 0.0, 0.0), (14, 0.0, 0.0), (20, -0.2, 0.13), (26, -0.4, 0.0), (32, -0.4, 0.0), (44, -0.4, 0.0)):
+        e.pose_key("hero", f, pose={}, root=[0, y, z, 0])
+        if f in (8, 32):
+            e.pose_drag("hero", "pelvis", [0, 0, -0.16], frame=f, relative=True)
+    e.anim_inbetween("hero", 0, 14)
+    e.anim_inbetween("hero", 26, 44)
+
+
+def test_the_tween_slider_keeps_standing_feet_on_the_floor(engine):
+    _jump(engine)
+    before = where(engine, "foot.L", 0)
+    for amount in (0.3, 0.7):
+        engine.anim_tween("hero", 4, amount)
+        assert np.linalg.norm(where(engine, "foot.L", 4) - before) < 0.002
+    for f in (2, 6, 10):
+        assert np.linalg.norm(where(engine, "foot.L", f) - before) < 0.002
+
+
+def test_a_jump_is_one_flight_between_two_stands(engine):
+    _jump(engine)
+    engine.anim_tween("hero", 4, 0.7)
+    c = hero(engine)
+    g = M.ghost(c, lim=rig_limits(c.package), poses=False)
+    assert [s["kind"] for s in g.spans] == ["ground", "air", "ground"]
+    air = g.spans[1]
+    assert (air["start"], air["end"], air["state"]) == (16.0, 24.0, "off")
+    rise = 9.81 * (10 / 24) ** 2 / 8  # what 10 frames off the floor need, stand to stand
+    assert g.com[:, 2].max() - g.com[15, 2] == pytest.approx(rise, abs=0.02)
+
+
+def test_one_sunk_key_is_not_the_floor(engine):
+    for f, z in ((0, 0.0), (10, -0.06), (20, 0.0), (30, 0.0)):
+        engine.pose_key("hero", f, pose={}, root=[0, 0, z, 0])
+    c = hero(engine)
+    lim = rig_limits(c.package)
+    assert M.floor_of(lim, M.sample(c, M.whole_frames(c, None, None), lim), c) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_drag_in_mid_jump_does_not_hold_the_feet_in_the_air(engine):
+    _jump(engine)
+    held = lambda f: engine.pose_drag("hero", "hand.R", [0.0, -0.1, 0.1], frame=f, relative=True, key=False)["held"]  # noqa: E731
+    assert held(20) == []
+    assert held(8) == ["foot.L", "foot.R"]

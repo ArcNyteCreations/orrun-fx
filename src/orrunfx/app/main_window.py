@@ -2877,6 +2877,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.slider)
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
         self.slider.valueChanged.connect(lambda _v: self._ghost_changed(False))
+        self.slider.valueChanged.connect(lambda _v: self._rig_follows())
         self.rig.on_ghost = self._ghost_changed
         self._bodies: dict = {}
         self._curves_of: tuple = (None, None)
@@ -2889,7 +2890,7 @@ class MainWindow(QMainWindow):
         self.scene_dope.sheet.on_mirror = self._mirror_key
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
-        bl.addWidget(self.scene_dope)
+        bl.addWidget(self.scene_dope, 1)
         area.body_layout.addWidget(body)
         return area
 
@@ -5600,10 +5601,16 @@ class MainWindow(QMainWindow):
         if new:
             self._refresh_dope()
 
+    def _rig_follows(self) -> None:
+        """The playhead moved: the Pose tool's controls stand where the character is at that frame, cooked or not."""
+        if self.rig.on and self.selected and not (self.rig.dragging or self.rig.tweening):
+            self._refresh_handles()
+            self.viewport.update()
+
     def _dope_resized(self) -> None:
         """Rows opened or closed: the Timeline strip follows the Dope Sheet's height."""
         if getattr(self, "scene_dope", None) is not None and not self.scene_dope.isHidden():
-            self.scene_dope.sheet.setFixedHeight(self.scene_dope.sheet.wanted_height())
+            self.scene_dope.sheet.updateGeometry()
         extra = self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0
         if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
             self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows

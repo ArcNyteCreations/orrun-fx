@@ -32,7 +32,7 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QToolButton, QToolTip, QVBoxLayout, QWidget
 
@@ -97,6 +97,18 @@ def chan_colour(chan: str) -> QColor:
     c = QColor()
     c.setHsv(zlib.crc32(chan.encode()) % 360, 110, 215)
     return c
+
+
+def limb_label(name: str) -> str:
+    """A limb the way an animator says it: "Arm (left)" for "clavicle (left) to hand (left)", "index (left)" for a
+    finger's joints; a chain with no everyday name keeps its top and end joints."""
+    top, _, end = name.partition(" to ")
+    word, _, side = top.partition(" (")
+    base, last = word.rstrip("0123456789 "), end.partition(" (")[0].rstrip("0123456789 ")
+    said = NAMES["limbs"].get(base) or (base if end and base == last else None)
+    if said is None:
+        return f"{word} to {end}" if side and end.endswith(f"({side}") else name
+    return f"{said} ({side}" if side else said
 
 
 class DopeModel:
@@ -200,7 +212,7 @@ class DopeModel:
         if kind == "physics":
             return NAMES["physics"]
         if kind == "group":
-            return NAMES["groups"].get(what, what)
+            return NAMES["groups"].get(what) or limb_label(what)
         if kind == "joint":
             return nice(what)
         if node in self.bodies:
@@ -460,7 +472,20 @@ class SceneDopeSheet(QWidget):
 
     def visible_rows(self) -> list[Row]:
         rows = self.model.rows()
-        return rows[:1] + rows[1 + self.row_scroll:][: MAX_ROWS - 1]
+        first = max(0, min(self.row_scroll, len(rows) - self.rows_fit()))
+        return rows[:1] + rows[1 + first:][: self.rows_fit() - 1]
+
+    def rows_fit(self) -> int:
+        """How many whole rows the sheet's height shows; the wheel scrolls to the others."""
+        return max(2, int((self.height() - RULER_H) // ROW_H))
+
+    def show_row(self, row: Row) -> None:
+        """Scroll as little as it takes to have ``row`` in sight."""
+        rows = self.model.rows()
+        if row in rows[1:]:
+            i, n = rows.index(row) - 1, self.rows_fit() - 1  # the summary row never scrolls
+            self.row_scroll = max(0, min(max(self.row_scroll, i - n + 1), i, max(0, len(rows) - n - 1)))
+            self.update()
 
     def wanted_height(self) -> int:
         return RULER_H + ROW_H * min(MAX_ROWS, len(self.model.rows())) + 4
@@ -834,8 +859,11 @@ class SceneDopeSheet(QWidget):
     def toggle(self, row: Row) -> None:
         """Open or close an object, a character, a limb or a joint."""
         self.model.open ^= {self.model.key_of(row)}
-        self.row_scroll = max(0, min(self.row_scroll, len(self.model.rows()) - MAX_ROWS))
+        self.row_scroll = max(0, min(self.row_scroll, len(self.model.rows()) - self.rows_fit()))
         self.resized()
+        rows = self.model.rows()
+        if self.model.key_of(row) in self.model.open and row in rows[:-1]:
+            self.show_row(rows[rows.index(row) + 1])  # what just opened is in sight
         self.update()
 
     def menu(self, row: Row, frame: float) -> QMenu:
@@ -921,11 +949,17 @@ class SceneDopeSheet(QWidget):
     def wheelEvent(self, e) -> None:
         n = len(self.model.rows())
         step = -1 if e.angleDelta().y() > 0 else 1
-        self.row_scroll = max(0, min(self.row_scroll + step, max(0, n - MAX_ROWS)))
+        self.row_scroll = max(0, min(self.row_scroll + step, max(0, n - self.rows_fit())))
         self.update()
 
+    def sizeHint(self) -> QSize:
+        return QSize(LABEL_W * 3, self.wanted_height())
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(LABEL_W, RULER_H + ROW_H * 2)
+
     def resized(self) -> None:  # the window sets this: the Timeline strip follows the rows
-        self.setFixedHeight(self.wanted_height())
+        self.updateGeometry()
 
 
 class SceneDopePanel(QWidget):
@@ -976,12 +1010,12 @@ class SceneDopePanel(QWidget):
             f.setBold(True)
             from PySide6.QtGui import QFontMetrics
 
-            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text().upper()) + 28)
+            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text().upper()) + 40)
             tools.addWidget(wdg)
         tools.addStretch(1)
         tools.addWidget(self.status)
         lay.addLayout(tools)
-        lay.addWidget(self.sheet)
+        lay.addWidget(self.sheet, 1)
         self.selected_node: str | None = None
         self.only_btn.toggled.connect(self._only)
         self.snap_btn.toggled.connect(lambda on: setattr(self.sheet, "snap", on))

@@ -124,6 +124,7 @@ DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
     "groups": {"path": "Body path", "muscles": "Muscles"},
     "parts": {"rx": "X", "ry": "Y", "rz": "Z", "x": "X", "y": "Y", "z": "Z", "yaw": "Turn", "pose": "Rest pose"},
     "empty": "No keys yet: pose the character and Key pose",
+    "limbs": {"clavicle": "Arm", "upperarm": "Arm", "thigh": "Leg", "spine": "Spine", "neck": "Neck"},
     "search": "Search",
     "search_tip": "Show only the objects, limbs, joints and channels whose name has this in it",
     "breakdown": "breakdown",

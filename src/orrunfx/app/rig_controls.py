@@ -296,7 +296,7 @@ class RigControls:
         from ..character.anim_tools import held_joints
 
         c = self.w.engine.scene.find(name)
-        self._standing = held_joints(c, lim, self.time() * float(c.fps), self.q) if c is not None else []
+        self._standing = held_joints(c, lim, self.time() * float(c.fps), self.q, self._root4_at(self.time())) if c is not None else []
         rest = control.reach(lim, np.zeros(lim.D))  # joints that rest at a range end (knee, jaw) are fine there
         self.rest_room = {j: v["margin"] for j, v in rest.items()}
         self.ghosts = self._ghosts(obj) if self.onion else []

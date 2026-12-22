@@ -114,7 +114,7 @@ def _panel(app, nodes, w=1600, end=2000):
 def test_widget_paints_and_edits_through_the_mouse(app):
     panel, ruler, got = _panel(app, NODES, end=100)
     sh = panel.sheet
-    assert not panel.isHidden() and sh.height() == sh.wanted_height()
+    assert not panel.isHidden() and sh.rows_fit() >= len(sh.model.rows())
     img = QImage(sh.size(), QImage.Format_ARGB32)
     sh.render(img)
     # click the box's name: its channels open
@@ -322,3 +322,29 @@ def test_a_characters_rows_paint_with_the_physics_bar_in_words(app):
     panel.search.setText("biceps")
     assert [r[0] for r in sh.model.rows()] == ["summary", "node", "group", "chan"]
     panel.close()
+
+
+def test_a_low_sheet_scrolls_to_every_row(app):
+    nodes = {f"n{i}": {"anim": {"v": [[0, 1.0, "smooth"], [9, 2.0, "smooth"]]}} for i in range(12)}
+    panel, _ruler, _ = _panel(app, nodes)
+    sh = panel.sheet
+    sh.resized = lambda: None
+    sh.setFixedHeight(20 + 4 * 18)
+    app.processEvents()
+    assert sh.rows_fit() == 4 and len(sh.visible_rows()) == 4
+    last = sh.model.rows()[-1]
+    sh.show_row(last)
+    assert sh.visible_rows()[0][0] == "summary" and sh.visible_rows()[-1] == last
+    sh.toggle(last)  # its channel opens below it and comes into sight
+    assert sh.visible_rows()[-1] == ("chan", last[1], "v")
+
+
+def test_limbs_are_named_the_way_an_animator_says_them():
+    from orrunfx.app.scene_dope import limb_label
+
+    assert limb_label("clavicle (left) to hand (left)") == "Arm (left)"
+    assert limb_label("thigh (right) to toe (right)") == "Leg (right)"
+    assert limb_label("spine01 to chest") == "Spine"
+    assert limb_label("index1 (left) to index3 (left)") == "index (left)"
+    assert limb_label("wing (left) to tip (left)") == "wing to tip (left)"
+    assert limb_label("tail1 to fin") == "tail1 to fin"

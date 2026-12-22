@@ -277,7 +277,8 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
     that stand on the ground, where they are). ``joint=None`` only restores the pins. ``com``: where the centre of mass
     should be (skeleton frame, with the shift), in place of balance. ``home``: the pose to stay near (default ``q0``:
     give the pose at the start of a drag while its moves warm-start from one another), and ``start`` the root's shift
-    already made. ``settle``: stop, the pins held, at a step that gains less than this share of what is left. Without a pin the root stays, or the whole body would just slide along."""
+    already made. ``settle``: stop, the pins held, at a step that gains less than this share of what is left.
+    Without a pin the root stays, or the whole body would just slide along."""
     q = np.array(lim.vector(q0) if isinstance(q0, dict) else q0, float)
     shift = np.zeros(3) if start is None else np.array(start, float)
     if not lim.allowed(q):

@@ -292,8 +292,9 @@ def _clearance(lim, tr: Track, foot: Foot) -> np.ndarray:
 
 
 def floor_of(lim, tr: Track, c=None) -> float:
-    """The height the feet stand at: the lowest foot of the poses keyed on character ``c`` in the range (between keys a
-    foot may dip through the floor), else of every frame."""
+    """The height the feet stand at: the lowest that two of the poses keyed on character ``c`` in the range share
+    (between keys a foot may dip through the floor, and one sunk pose is no floor), else the lowest there is; with no
+    ``c``, over every frame."""
     fs = feet(lim)
     if not fs:
         return 0.0
@@ -303,7 +304,25 @@ def floor_of(lim, tr: Track, c=None) -> float:
         at = np.abs(tr.frames[:, None] - keyed[None]).min(1) < 0.51 if len(keyed) else np.zeros(len(low), bool)
         if at.any():
             low = low[at]
-    return float(low.min())
+    near = CONTACT_HEIGHT * (float(np.ptp(lim.bind[:, 2, 3])) or 1.0)
+    count = ((low[None] >= low[:, None] - 1e-9) & (low[None] <= low[:, None] + near)).sum(1)  # from each height up
+    return float((low[count >= 2] if (count >= 2).any() else low).min())
+
+
+_FLOORS: dict[tuple, float] = {}
+
+
+def feet_down(c, lim, q, root) -> set[str]:
+    """The feet that are at the floor the character's keys stand on, in the pose ``q`` at ``root``."""
+    n = (version(c), c.package)
+    if n not in _FLOORS:
+        ks = sorted({k.time * c.fps for k in c.keys})
+        if len(_FLOORS) >= VERSIONS_KEPT:
+            _FLOORS.clear()
+        _FLOORS[n] = floor_of(lim, sample(c, ks if len(ks) > 1 else [*(ks or [0.0]), (ks or [0.0])[0] + 1.0], lim), c)
+    tr = track(lim, np.array([0.0]), c.fps, np.asarray(q, float)[None], np.asarray(root, float)[None])
+    near = 2.0 * CONTACT_HEIGHT * (float(np.ptp(lim.bind[:, 2, 3])) or 1.0)
+    return {f.joint for f in feet(lim) if _clearance(lim, tr, f).min() - _FLOORS[n] <= near}
 
 
 def airborne(c, lim, tr: Track, stand: dict) -> np.ndarray:
@@ -411,6 +430,27 @@ def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return fr, Q, R
 
 
+def plant(c, lim, f: float, a, b, q: np.ndarray, root: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The pose (``q``, ``root``) at frame ``f`` with every foot that stands in the same spot at the keys on either side,
+    ``a`` and ``b`` (each (frame, q, root)), put back there; contacts marked free are let go."""
+    from splatchar.rig import fullbody as FB
+
+    ends = track(lim, np.array([a[0], b[0]]), c.fps, np.stack([a[1], b[1]]), np.stack([a[2], b[2]]))
+    floor, height = floor_of(lim, ends), float(np.ptp(lim.bind[:, 2, 3])) or 1.0
+    free = {x["joint"] for x in c.contacts if x["state"] == "free" and x["start"] - 1e-6 <= f <= x["end"] + 1e-6}
+    back, pins = turn(-root[3]), []
+    for foot in feet(lim):
+        j = lim.sk.index(foot.joint)
+        low = (_clearance(lim, ends, foot).min(1) - floor <= 0.03 * height).all()
+        if low and foot.joint not in free and np.linalg.norm(ends.joints[1, j] - ends.joints[0, j]) <= SAME_SPOT:
+            at = back @ (ends.joints[0, j] - root[:3])
+            pins.append(FB.Pin(foot.joint, tuple(at), back @ _slerp(ends.turns[0, j], ends.turns[1, j], 0.5)))
+    if not pins:
+        return q, root
+    r = FB.drag(lim, q, None, pins=pins, balance=False)
+    return r.q, root + [*(turn(root[3]) @ r.shift), 0.0]
+
+
 def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
     """The poses ``Q`` and path ``R`` with the feet that stand at both ends held or stepping, inside the limits."""
     from splatchar.rig import fullbody as FB
@@ -505,7 +545,7 @@ def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
     g = Ghost(tr, tr.q.copy(), tr.root.copy(), tr.com + shift, np.linalg.norm(shift, axis=1), spans, stand)
     if poses:
         for n in np.flatnonzero(g.off > TOUCH):
-            g.q[n], g.root[n] = ghost_pose(g, int(n), lim, after=n > 0 and g.off[n - 1] > TOUCH)
+            g.q[n], g.root[n] = ghost_pose(g, int(n), lim, after=bool(n > 0 and g.off[int(n) - 1] > TOUCH))
         _calm(g, lim)
     return g
 

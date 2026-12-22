@@ -87,7 +87,8 @@ HERO = ("node", "hero", "")
 
 
 def y_of(d, row):
-    """The middle of a row on the Dope Sheet."""
+    """The middle of a row on the Dope Sheet, scrolled into sight."""
+    d.show_row(row)
     return RULER_H + d.visible_rows().index(row) * ROW_H + ROW_H // 2
 
 
