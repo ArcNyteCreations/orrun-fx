@@ -24,6 +24,15 @@ from __future__ import annotations
 
 import numpy as np
 
+class Fast:
+    """A field read through its compiled program: a filter asks for distances thousands of times."""
+
+    def __init__(self, f):
+        from ..unified import sdf_native
+
+        self.bounds, self.distance = f.bounds, sdf_native.compiled(f) or f.distance
+
+
 FILTERS = ("fillet", "round", "smooth", "laplacian", "gaussian", "median", "redistance")
 MAX_CELLS = 768  # grid vertices along the longest side
 
@@ -187,6 +196,11 @@ def _normals(f, p: np.ndarray, h: float) -> np.ndarray:
 def level_surface(f, level: float, P: np.ndarray, cell: float):
     """Points on the surface f = level near the grid vertices ``P``: (points, normals) on its faces, and (points,
     directions) along its creases, both exact (found on the field itself, never between grid values)."""
+    return creases(f, level, P, cell)[:4]
+
+
+def creases(f, level: float, P: np.ndarray, cell: float):
+    """``level_surface``, then for every crease point the normals of its two faces and whether it is an outside edge."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     h = 0.01 * cell
@@ -199,11 +213,11 @@ def level_surface(f, level: float, P: np.ndarray, cell: float):
     N = _normals(f, S, h)
     none = np.zeros((0, 3))
     if len(S) < 2:
-        return S, N, none, none
+        return S, N, none, none, none, none, np.zeros(0, bool)
     pairs = cKDTree(S).query_pairs(1.25 * cell, output_type="ndarray")
     pairs = pairs[(N[pairs[:, 0]] * N[pairs[:, 1]]).sum(1) < _CREASE]
     if not len(pairs):
-        return S, N, none, none
+        return S, N, none, none, none, none, np.zeros(0, bool)
     a, b, na, nb = S[pairs[:, 0]], S[pairs[:, 1]], N[pairs[:, 0]], N[pairs[:, 1]]
     for _ in range(8):  # where along the pair the normal changes over
         m = 0.5 * (a + b)
@@ -225,7 +239,8 @@ def level_surface(f, level: float, P: np.ndarray, cell: float):
     along = np.cross(n0, n1)
     size = np.linalg.norm(along, axis=1)
     good = ((n0 * n1).sum(1) < _CREASE) & (np.abs(f.distance(x) - level) < 0.02 * cell) & (size > 1e-3)
-    return S, N, x[good], along[good] / size[good][:, None]
+    outside = ((n0 - n1) * (na - nb)).sum(1) > 0  # each side of an outside edge reads its own face's normal
+    return S, N, x[good], along[good] / size[good][:, None], n0[good], n1[good], outside[good]
 
 
 def _to_surface(f, level: float, q: np.ndarray, surf, cell: float) -> np.ndarray:

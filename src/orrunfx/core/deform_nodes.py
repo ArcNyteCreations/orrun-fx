@@ -170,6 +170,15 @@ _FILTER_PARAMS = {"filter": ParamSpec("Filter", choices=("fillet", "round", "smo
               "radius": _len("Radius", "Fillet or round radius, or the blur size", 0.0, (0.001, 0.05)),
               "steps": ParamSpec("Steps", "", 1, 200, 1, 40, 1, 0, integer=True, help="Smooth / laplacian passes"),
               "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
+_FILTER2_PARAMS = {**_FILTER_PARAMS,
+    "filter": ParamSpec("Filter", choices=("fillet", "round", "chamfer", "chamfer_inside", "smooth", "laplacian", "gaussian",
+                                           "median", "redistance"),
+                        help="fillet: round inside corners only; round: outside corners only; chamfer: a flat bevel "
+                             "with sharp edges on every outside edge; chamfer_inside: the same across every inside "
+                             "corner; smooth: mean-curvature flow; laplacian / gaussian: blurs; median: removes "
+                             "specks; redistance: re-measure the distance (field health)"),
+    "radius": _len("Radius", "Fillet or round radius, the bevel's width along each face, or the blur size", 0.0,
+                   (0.001, 0.05))}  # fmt: skip
 _FILTER_DEFAULTS = {"filter": "fillet", "radius": 0.01, "steps": 8, "cell": 0.0}
 
 
@@ -209,11 +218,13 @@ def _filter(ctx, inputs, p):
 
 
 @node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT], version=2, upgrade=dict,
-      params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
+      params=_FILTER2_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
 def _filter_v2(ctx, inputs, p):
-    """Fillet every inside corner at once (the OpenVDB rule), round outside corners, smooth, blur, de-speck or
-    re-measure the field. Fillet and round are measured to the surface itself and leave every other corner exactly
-    as sharp as it was. Cell sets the grid (finer is slower: the grid is at most 768 cells on a side)."""
+    """Fillet every inside corner at once (the OpenVDB rule), round outside corners, cut a flat bevel on every outside
+    edge (chamfer) or across every inside corner (chamfer_inside), smooth, blur, de-speck or re-measure the field.
+    Fillets and bevels are measured to the surface itself: a bevel's own edges are sharp, and every other corner stays
+    exactly as sharp as it was. Cell sets the grid (finer is slower: the grid is at most 768 cells on a side)."""
+    from ..fields import bevels as BV
     from ..fields import filters as FL
     from ..fields.model import FieldError, FieldModel
 
@@ -226,25 +237,33 @@ def _filter_v2(ctx, inputs, p):
     key = (2, f.key(), kind, radius, int(p["steps"]), cell)
     made = _FILTER_CACHE.get(key)
     if made is None:
+        reach = 0.0  # neither a fillet nor a bevel leaves the shape's own box
         try:
             if kind in ("fillet", "round"):
-                store, op = FL.rounded(f, kind, cell, radius)
-                reach = 0.0  # neither leaves the shape's own box
+                store, op = FL.rounded(FL.Fast(f), kind, cell, radius)
+                stores = [store]
+            elif kind in ("chamfer", "chamfer_inside"):
+                stores, op = BV.chamfered(FL.Fast(f), kind == "chamfer_inside", cell, radius)
             else:
                 i0, base, out = FL.apply(f, kind, cell, radius, int(p["steps"]))
                 reach = 2 * radius + 6 * cell
-                store, op = FL.whole(i0, base, out, cell, reach), "set"
+                stores, op = [FL.whole(i0, base, out, cell, reach)], "set"
         except ValueError as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
-        made = (store.register(), reach, store, op)
+        made = ([(st.register(), st) for st in stores if st.tiles], reach, op)
         if len(_FILTER_CACHE) > 16:
             _FILTER_CACHE.pop(next(iter(_FILTER_CACHE)))
         _FILTER_CACHE[key] = made
-    sid, reach, store, op = made
-    if not store.tiles:
+    stores, reach, op = made
+    if not stores:
         return {"field": f}
+    parts, child = {}, f.root
+    for i, (sid, _) in enumerate(stores):
+        node_ = {"kind": "band", "child": child, "band": sid, "reach": reach, "op": op}
+        child = f"{ctx.node_id}:{i}"
+        parts[child] = node_
+    del parts[child]
     try:
-        return {"field": FieldModel.build(ctx.node_id, {"kind": "band", "child": f.root, "band": sid, "reach": reach,
-                                                        "op": op}, [f])}  # fmt: skip
+        return {"field": FieldModel.build(ctx.node_id, node_, [f], parts)}
     except FieldError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None

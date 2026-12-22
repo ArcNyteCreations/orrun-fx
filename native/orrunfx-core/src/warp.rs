@@ -816,13 +816,68 @@ enum BandOp {
     Set,
 }
 
+/// Which tile a key is: a table over the tiles' own box, or a hash when that box is mostly empty.
+#[derive(Clone)]
+enum TileMap {
+    Table {
+        lo: [i64; 3],
+        dims: [i64; 3],
+        at: Vec<u32>,
+    },
+    Hash(std::collections::HashMap<[i64; 3], usize>),
+}
+
+impl TileMap {
+    fn new(keys: &[[i64; 3]]) -> TileMap {
+        let mut lo = [i64::MAX; 3];
+        let mut hi = [i64::MIN; 3];
+        for k in keys {
+            for a in 0..3 {
+                lo[a] = lo[a].min(k[a]);
+                hi[a] = hi[a].max(k[a]);
+            }
+        }
+        let dims = [0, 1, 2].map(|a| hi[a].saturating_sub(lo[a]).saturating_add(1).max(0));
+        let size = dims
+            .iter()
+            .try_fold(1i64, |n, &d| n.checked_mul(d))
+            .unwrap_or(i64::MAX);
+        if keys.is_empty() || size > (1i64 << 20).max(64 * keys.len() as i64) {
+            return TileMap::Hash(keys.iter().enumerate().map(|(i, &k)| (k, i)).collect());
+        }
+        let mut at = vec![u32::MAX; size as usize];
+        for (i, k) in keys.iter().enumerate() {
+            let c = [0, 1, 2].map(|a| k[a] - lo[a]);
+            at[((c[0] * dims[1] + c[1]) * dims[2] + c[2]) as usize] = i as u32;
+        }
+        TileMap::Table { lo, dims, at }
+    }
+
+    #[inline]
+    fn get(&self, k: [i64; 3]) -> Option<usize> {
+        match self {
+            TileMap::Table { lo, dims, at } => {
+                let c = [0, 1, 2].map(|a| k[a].wrapping_sub(lo[a]));
+                if (0..3).any(|a| c[a] < 0 || c[a] >= dims[a]) {
+                    return None;
+                }
+                let i = at[((c[0] * dims[1] + c[1]) * dims[2] + c[2]) as usize];
+                (i != u32::MAX).then_some(i as usize)
+            }
+            TileMap::Hash(m) => m.get(&k).copied(),
+        }
+    }
+}
+
 /// Sparse 8 x 8 x 8 vertex tiles of a distance correction; 0 outside them.
 #[derive(Clone)]
 pub struct Band {
     cell: f64,
     op: BandOp,
-    at: std::collections::HashMap<[i64; 3], usize>,
+    at: TileMap,
     v: Vec<f64>,
+    /// Where a min or max stops, on the same grid.
+    ends: Option<Box<Band>>,
 }
 
 impl Band {
@@ -832,11 +887,8 @@ impl Band {
         if vals.len() != keys.len() * TILE * TILE * TILE || cell.is_nan() || cell <= 0.0 {
             return Err("sdf program: a band's tiles do not fit its keys".into());
         }
-        let at = keys
-            .iter()
-            .enumerate()
-            .map(|(i, k)| (k.map(|x| x as i64), i))
-            .collect();
+        let keys: Vec<[i64; 3]> = keys.iter().map(|k| k.map(|x| x as i64)).collect();
+        let at = TileMap::new(&keys);
         let op = match v.get("op").and_then(Value::as_str).unwrap_or("add") {
             "add" => BandOp::Add,
             "min" => BandOp::Min,
@@ -849,12 +901,24 @@ impl Band {
             op,
             at,
             v: vals,
+            ends: match v.get("ends") {
+                Some(e) => Some(Box::new(Band::parse(e)?)),
+                None => None,
+            },
         })
     }
 
     /// The child's distance d at p joined with the tiles' (splatchar's ``band.join``).
     pub fn apply(&self, d: f64, p: V3) -> f64 {
-        match (self.sample(p), self.op) {
+        let mut s = self.sample(p);
+        if let (Some(v), Some(e)) = (s, self.ends.as_ref().and_then(|e| e.sample(p))) {
+            s = Some(if matches!(self.op, BandOp::Min) {
+                v.max(e)
+            } else {
+                v.min(e)
+            });
+        }
+        match (s, self.op) {
             (None, _) => d,
             (Some(s), BandOp::Add) => d + s,
             (Some(s), BandOp::Min) => d.min(s),
@@ -867,7 +931,7 @@ impl Band {
         const SPAN: f64 = (TILE - 1) as f64;
         let g = p.map(|x| x / self.cell);
         let t = g.map(|x| (x / SPAN).floor());
-        let i = self.at.get(&t.map(|x| x as i64))?;
+        let i = self.at.get(t.map(|x| x as i64))?;
         let l = [0, 1, 2].map(|k| g[k] - t[k] * SPAN);
         let c = l.map(|x| x.floor().clamp(0.0, SPAN - 1.0));
         let f = [0, 1, 2].map(|k| l[k] - c[k]);

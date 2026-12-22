@@ -871,7 +871,8 @@ class Recipe:
             elif k == "band":
                 from . import band as B
 
-                L = max(L, (1.0 if n.get("op", "add") == "add" else 0.0) + B.get(n["band"]).slope())
+                st = B.get(n["band"])
+                L = max(L, 1.0 + st.slope() if n.get("op", "add") == "add" else st.steepest())
             elif k == "external":
                 L = max(L, float(external(n["ref"]).lipschitz()))
             elif k == "skin":

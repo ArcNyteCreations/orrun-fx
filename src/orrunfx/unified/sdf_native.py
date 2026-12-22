@@ -158,8 +158,13 @@ def _plain_band(n: dict):
 def _band_node(n: dict) -> dict:
     st = _plain_band(n)
     assert st is not None
-    keys = list(st.tiles)
-    return {"cell": st.cell, "op": n.get("op", "add"), "keys": _flat(keys), "vals": _flat(np.stack([st.tiles[k] for k in keys])) if keys else []}
+
+    def tiles(st):
+        keys = list(st.tiles)
+        return {"cell": st.cell, "keys": _flat(keys), "vals": _flat(np.stack([st.tiles[k] for k in keys])) if keys else []}
+
+    ends = getattr(st, "ends", None)
+    return {**tiles(st), "op": n.get("op", "add"), **({"ends": tiles(ends)} if ends is not None and ends.tiles else {})}
 
 
 def _fits(n: dict) -> bool:
@@ -331,8 +336,16 @@ def warped(model):
     batches with it, so picking, sculpting and the health check are as quick as the bake."""
     if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()) or not native.has("SdfProgram"):
         return None
+    return compiled(model)
+
+
+def compiled(model):
+    """``distance(p)`` through a program the core has parsed once, for passes that ask thousands of times (the edge
+    and fillet filters); None when the core cannot run the field."""
     from splatchar.model.recipe import EXTERNALS
 
+    if not native.has("SdfProgram"):
+        return None
     for n in _recipe(model).nodes.values():
         if n["kind"] == "external" and any(getattr(EXTERNALS.get(n["ref"]), "open", None) or ()):
             return None  # an open mesh is a shell as thick as the cell being baked: a kept program would fix that
@@ -343,7 +356,7 @@ def warped(model):
     core = native._core
     assert core is not None
     prog = core.SdfProgram(program, meshes or None)
-    return lambda p: prog.eval(np.ascontiguousarray(p))
+    return lambda p: prog.eval(np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))
 
 
 def _under_band(model, use_native):

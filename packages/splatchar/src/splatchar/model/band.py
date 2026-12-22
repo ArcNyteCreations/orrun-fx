@@ -35,6 +35,7 @@ class BandStore:
             raise ValueError("band cell must be positive")
         self.cell = float(cell)
         self.tiles: dict[tuple[int, int, int], np.ndarray] = dict(tiles or {})
+        self.ends: BandStore | None = None  # where a min or max join stops, on the same grid (``join``)
 
     # -- lookups ---------------------------------------------------------------------------------------------
     def nbytes(self) -> int:
@@ -91,6 +92,20 @@ class BandStore:
                 m = max(m, float(np.abs(np.diff(t, axis=ax)).max(initial=0.0)))
         return m / self.cell * np.sqrt(3.0)
 
+    def steepest(self) -> float:
+        """The steepest gradient inside any cell: tighter than ``slope``, for stores that hold whole distances."""
+        m = 0.0
+        for t in self.tiles.values():
+            s = np.zeros((SPAN,) * 3)
+            for ax in range(3):
+                d = np.abs(np.diff(t.astype(np.float64), axis=ax))
+                for b in range(3):
+                    if b != ax:  # of the four edges of a cell that run along the axis
+                        d = np.maximum(np.delete(d, -1, axis=b), np.delete(d, 0, axis=b))
+                s += d * d
+            m = max(m, float(s.max()))
+        return float(np.sqrt(m)) / self.cell
+
     def vertices(self, key) -> np.ndarray:
         """World positions of a tile's 8 x 8 x 8 vertices, (8, 8, 8, 3)."""
         i = np.arange(TILE)
@@ -135,7 +150,9 @@ class BandStore:
                     t[tuple(dst)] = n[tuple(src)]
 
     def copy(self) -> BandStore:
-        return BandStore(self.cell, {k: v.copy() for k, v in self.tiles.items()})
+        out = BandStore(self.cell, {k: v.copy() for k, v in self.tiles.items()})
+        out.ends = self.ends.copy() if self.ends is not None else None
+        return out
 
     # -- identity and files ----------------------------------------------------------------------------------
     def digest(self) -> str:
@@ -143,6 +160,8 @@ class BandStore:
         for k in sorted(self.tiles):
             h.update(np.asarray(k, np.int64).tobytes())
             h.update(np.ascontiguousarray(self.tiles[k]).tobytes())
+        if self.ends is not None:
+            h.update(self.ends.digest().encode())
         return "band-" + h.hexdigest()[:20]
 
     def register(self) -> str:
@@ -152,6 +171,8 @@ class BandStore:
         return sid
 
     def save(self, path) -> Path:
+        if self.ends is not None:
+            raise ValueError("a store with ends is made again from its field, never saved")
         path = Path(path)
         keys = np.asarray(sorted(self.tiles), np.int32).reshape(-1, 3)
         vals = np.stack([self.tiles[tuple(k)] for k in keys]) if len(keys) else np.zeros((0, TILE, TILE, TILE))
@@ -173,9 +194,12 @@ OPS = ("add", "min", "max", "set")
 def join(op: str, d: np.ndarray, st: BandStore, p: np.ndarray) -> np.ndarray:
     """The field ``d`` at ``p`` joined with a store of whole distances (not corrections): the smaller, the larger, or
     the store's own inside its tiles. A correction to a field with a crease carries that crease's kink through the
-    new surface, half a cell deep; a store of its own distances does not know about it."""
+    new surface, half a cell deep; a store of its own distances does not know about it. A store's ``ends`` hold back
+    a max (or a min) past them, as a sharp crease of its own."""
     v = st.sample(p, np.nan)
     at = ~np.isnan(v)
+    if st.ends is not None:
+        v = (np.maximum if op == "min" else np.minimum)(v, st.ends.sample(p, -np.inf if op == "min" else np.inf))
     out = np.array(d, np.float64)
     out[at] = v[at] if op == "set" else (np.minimum if op == "min" else np.maximum)(out[at], v[at])
     return out
