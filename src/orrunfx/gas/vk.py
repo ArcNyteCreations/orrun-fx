@@ -26,7 +26,7 @@ from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, leve
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
-           "gas_advect_flux_all", "gas_light_push", "gas_keep_pressure", "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
+           "gas_grow", "gas_advect_flux_all", "gas_light_push", "gas_keep_pressure", "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
@@ -232,12 +232,12 @@ class VkGrid(HostTiles):
 
     # -- engine hooks --------------------------------------------------------
     def _grow_fields(self, old: int, capacity: int) -> None:
-        for name, b in list(self.fields.items()):
-            data = np.zeros(capacity * TILE_VOXELS, self._dtypes[name])
-            if old:
-                data[: old * TILE_VOXELS] = b.to_numpy().view(self._dtypes[name])[: old * TILE_VOXELS]
-            nb = self.r.buffer(capacity * TILE_VOXELS * 4)
-            nb.copy_from_numpy(data)
+        n = capacity * TILE_VOXELS
+        for name, b in list(self.fields.items()):  # one field at a time: only one is held twice
+            nb = self.r.buffer(n * 4)
+            pl = self.r.plan()
+            pl.add("gas_grow", n, p=(b, nb), i=(old * TILE_VOXELS, n))
+            pl.run()
             self.fields[name] = nb
 
     def _zero_slots(self, slots: np.ndarray) -> None:
@@ -706,15 +706,21 @@ class VkGasSolver:
 
     # -- per-tile read-outs ----------------------------------------------------
     def _tile_values(self, what: int, fields, grid=None) -> np.ndarray:
+        return self._tile_table([(what, fields)], grid)[0]
+
+    def _tile_table(self, asks: list, grid=None) -> np.ndarray:
+        """One number per active tile for each (what, fields) asked, all in one submit: (asks, tiles)."""
         g = grid or self.grid
-        n = g.n_active
-        if self._tb.buf is None or self._tb.n < n:
-            self._tb.buf, self._tb.n = self.r.buffer(4 * max(n, 64)), max(n, 64)
-        f = list(fields) + [fields[0]] * (4 - len(fields))
+        n, m = g.n_active, len(asks)
+        if self._tb.buf is None or self._tb.n < n * m:
+            self._tb.n = max(n * m, 64)
+            self._tb.buf = self.r.buffer(4 * self._tb.n)
         pl = self.r.plan()
-        pl.add("gas_tile_reduce", n * 64, g.addr, p=(*f, self._tb.buf), i=(what, len(fields)))
+        for q, (what, fields) in enumerate(asks):
+            f = list(fields) + [fields[0]] * (4 - len(fields))
+            pl.add("gas_tile_reduce", n * 64, g.addr, p=(*f, self.r.addr(self._tb.buf) + 4 * n * q), i=(what, len(fields)))
         pl.run()
-        return self._tb.buf.to_numpy().view(np.float32)[:n].copy()
+        return self._tb.buf.to_numpy().view(np.float32)[: n * m].reshape(m, n).copy()
 
     def wanted_tiles(self) -> np.ndarray:
         g = self.cg
@@ -722,10 +728,9 @@ class VkGasSolver:
         n = g.n_active
         if n:
             tiles = g.active_tiles()
-            keep = np.zeros(n, dtype=bool)
-            for c in self.channels.values():
-                keep |= self._tile_values(0, [g[c.name]], g) > c.threshold
-            parts.append(tiles[keep])
+            most = self._tile_table([(0, [g[c]]) for c in self.channels], g)
+            keep = most > np.array([[c.threshold] for c in self.channels.values()])
+            parts.append(tiles[keep.any(0)])
         for src in self.sources:
             if src.active:
                 lo, hi = src.bounds()
@@ -882,10 +887,10 @@ class VkGasSolver:
         if "temperature" not in self.channels:
             return np.array(self.s.wind, float), float(np.linalg.norm(self.s.wind))
         t = g["temperature"]
-        heat = float(self._tile_values(5, [t]).astype(np.float64).sum())
+        heat, *carried = self._tile_table([(5, [t]), *((3, [t, g[c]]) for c in "uvw")]).astype(np.float64).sum(1)
         if not heat > 1e-6:
             return np.array(self.s.wind, float), float(np.linalg.norm(self.s.wind))
-        d = np.array([self._tile_values(3, [t, g[c]]).astype(np.float64).sum() for c in "uvw"]) / heat + self.s.wind
+        d = np.array(carried) / heat + self.s.wind
         return d, float(np.linalg.norm(d))
 
     def _coarse_copies(self, pl: Plan) -> None:

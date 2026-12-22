@@ -268,6 +268,15 @@ ENTRY void gas_probe_index(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
 }
 
+ENTRY void gas_grow(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 old, p1 new; i0 voxels the old one holds, i1 the new one: the rest is 0
+    Args* A = pc.a;
+    int q = tid(gid, lt);
+    if (q >= A.i[1]) return;
+    ((int*)A.p[1])[q] = q < A.i[0] ? ((int*)A.p[0])[q] : 0;
+}
+
 ENTRY void gas_zero_slots(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // p0 = int slots, p1 = field (any 32-bit type), i0 = slot count
