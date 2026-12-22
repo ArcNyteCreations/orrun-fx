@@ -11,19 +11,23 @@ from orrunfx.weather import cover as C
 from orrunfx.weather import lightning as LG
 from orrunfx.weather.look import sparse
 
-H = 300.0  # coarse: quick
+H = 150.0  # the viewport's
 
 
 def flat(name, **kw):
     return C.patch(C.COVERS[name], 2 * H, 12, **kw)
 
 
+def sky(name, **kw):
+    return C.sky(C.COVERS[name] if isinstance(name, str) else name, H, (0.0, 0.0, 0.0), most=C.MOST[1], **kw)
+
+
 @pytest.mark.parametrize("name", list(C.COVERS))
 def test_a_patch_joins_up_with_itself(name):
-    a = C._fine(C.COVERS[name], 2 * H, 24, 0.5, 0, {})
+    a = C._fine(C.COVERS[name], 2 * H, 40, 0.5, 0, {})
     for ax in (0, 1):
         steps = np.abs(np.diff(a, axis=ax, append=np.take(a, [0], ax))).mean(axis=tuple(k for k in range(3) if k != ax))
-        assert steps[-1] < 1.5 * steps.max() and steps[-1] < 3.0 * steps.mean()
+        assert steps[-1] <= 1.1 * steps[:-1].max() and steps[-1] < 3.0 * steps.mean()
 
 
 def test_the_cover_amount_is_what_was_asked():
@@ -33,16 +37,15 @@ def test_the_cover_amount_is_what_was_asked():
 
 
 def test_a_cover_rides_the_wind_and_changes_on_the_way():
-    n = C.period(2 * H)
     c = dataclasses.replace(C.COVERS["broken"], size=6000.0)
     a = C.patch(c, 2 * H, 12, wind=(10.0, 0.0)).sum(2)
     b = C.patch(c, 2 * H, 12, wind=(10.0, 0.0), time=2 * H * 2 / 10.0).sum(2)  # two voxels on
     same = [float(np.corrcoef(np.roll(a, k, 0).ravel(), b.ravel())[0, 1]) for k in range(5)]
-    assert np.argmax(same) == 2 and 0.9 < same[2] < 0.99999 and len(a) == n
+    assert np.argmax(same) == 2 and 0.9 < same[2] < 0.99999
 
 
 def test_the_whole_sky_is_held_once():
-    v = C.sky(C.COVERS["storm"], H, (0.0, 0.0, 0.0), detail=0.4)
+    v = sky("storm", detail=0.4)
     t, rows = C.whole(v)
     assert len(np.unique(t, axis=0)) == len(t) and rows.max() < len(v["density"])
     assert len(t) > 4 * len(v["density"])  # (and 14 times at the voxels that are drawn)
@@ -56,31 +59,92 @@ def test_the_whole_sky_is_held_once():
 
 def test_simulated_clouds_stand_in_an_opening():
     c = dataclasses.replace(C.COVERS["storm"], rain=0.0, scud=0.0)
-    box = np.full((40, 40, 32), 0.002, np.float32)  # 12 km wide
-    storm = sparse(box, (-20, -20, 4), H, (0.0, 0.0, 0.0))
-    v = C.sky(c, H, (0.0, 0.0, 0.0), storm=storm, detail=0.0)
+    box = np.full((80, 80, 64), 0.002, np.float32)  # 12 km wide
+    storm = sparse(box, (-40, -40, 8), H, (0.0, 0.0, 0.0))
+    v = sky(c, storm=storm, detail=0.0)
     t, rows = C.whole(v)
     assert len(np.unique(t, axis=0)) == len(t)
     at = {tuple(q): r for q, r in zip(t.tolist(), rows.tolist(), strict=True)}
 
     def column(x, y):
         i, j = int(np.floor(x / H)), int(np.floor(y / H))
-        return sum(float(v["density"][at[i // 8, j // 8, k]][i % 8, j % 8].sum()) for k in range(-1, 8) if (i // 8, j // 8, k) in at)
+        return sum(float(v["density"][at[i // 8, j // 8, k]][i % 8, j % 8].sum()) for k in range(-1, 16) if (i // 8, j // 8, k) in at)
 
     far = np.mean([column(30_000 * math.cos(a), 30_000 * math.sin(a)) for a in np.linspace(0, 6.2, 40)])
     rim = np.mean([column(8_200 * math.cos(a), 8_200 * math.sin(a)) for a in np.linspace(0, 6.2, 40)])
-    assert column(0.0, 0.0) >= 0.002 * 32 * 0.99  # all of the storm is there
+    assert column(0.0, 0.0) >= 0.002 * 64 * 0.99  # all of the storm is there
     assert rim < 0.35 * far
+
+
+@pytest.mark.parametrize("name", ["storm", "high"])
+def test_nothing_of_the_storm_is_cut_away(name):
+    """A narrow tower whose top spreads far out, over covers that lie low and high."""
+    box = np.zeros((200, 200, 88), np.float32)
+    box[80:120, 80:120, 6:80] = 0.003
+    box[:, :, 36:64] = 0.0015  # 5.4 to 9.6 km up, 30 km wide
+    storm = sparse(box, (-100, -100, 0), H, (0.0, 0.0, 0.0))
+    v = sky(name, storm=storm, detail=0.0)
+    t, rows = C.whole(v)
+    assert len(np.unique(t, axis=0)) == len(t)
+    at = {tuple(q): r for q, r in zip(t.tolist(), rows.tolist(), strict=True)}
+    for q, d in zip(storm["tiles"].tolist(), storm["density"], strict=True):
+        assert (v["density"][at[tuple(q)]] >= d - 1e-7).all()
+
+
+def test_an_opening_is_the_same_sky_as_round_it():
+    kw = {"wind": (9.0, 4.0), "time": 200.0, "most": 128}
+    c, r = C.COVERS["broken"], C.PAD
+    whole = C._fine(c, 2 * H, 24, 0.5, 3, kw)
+    at, m = (100, -30), 60  # over the seam
+    piece = C._fine(c, 2 * H, 24, 0.5, 3, kw, np.zeros((m + 2 * r,) * 2, np.float32), (at[0] - r, at[1] - r))
+    i, j = (np.arange(2 * a, 2 * (a + m)) % 256 for a in at)
+    assert np.allclose(piece, whole[np.ix_(i, j)], atol=1e-6 * whole.max() + 1e-9)
+
+
+def test_the_billows_ride_along():
+    kw = {"wind": (10.0, 0.0), "most": 128}
+    c = C.COVERS["storm"]
+
+    def billows(time):
+        k = {**kw, "time": time}
+        return C._fine(c, 2 * H, 24, 0.5, 0, k)[..., 16:40] - C._fine(c, 2 * H, 24, 0.0, 0, k)[..., 16:40]
+
+    a, b = billows(0.0), billows(4 * H / 10.0)  # four voxels on
+    same = [float(np.corrcoef(np.roll(a, k, 0).ravel(), b.ravel())[0, 1]) for k in range(7)]
+    assert np.argmax(same) == 4, same
+
+
+def test_the_viewport_and_the_render_show_the_same_sky():
+    c = C.COVERS["storm"]
+    for cell in (300.0, 500.0):
+        a = C._fine(c, cell, 24, 0.0, 0, {"most": C.MOST[1] // 2, "time": 9.0, "wind": (9.0, 0.0)}).sum(2)
+        b = C._fine(c, cell / 2, 48, 0.0, 0, {"most": C.MOST[0] // 2, "time": 9.0, "wind": (9.0, 0.0)}).sum(2)
+        assert np.corrcoef(a.ravel(), b.reshape(256, 2, 256, 2).mean((1, 3)).ravel())[0, 1] > 0.95
+
+
+def test_weather_that_runs_faster_moves_a_ready_made_sky_faster():
+    from orrunfx.weather.presets import build
+
+    w = build("clouds", "w")
+    slow, fast = (dataclasses.replace(w, time_scale=k) for k in (1.0, 60.0))
+    from orrunfx.solvers.weather import WeatherSolver
+
+    def at(w, t):
+        s = WeatherSolver(w.name)
+        s.w, s.wind, s.rate, s._cover, s.time = w, (8.0, 0.0), np.zeros(2), {}, 0.0
+        return s.volume(False, t)["density"]
+
+    assert np.array_equal(at(fast, 1.0), at(slow, 60.0)) and not np.array_equal(at(fast, 1.0), at(fast, 0.0))
 
 
 def test_the_patch_is_kept_while_nothing_changes():
     keep = {}
     kw = {"detail": 0.0, "keep": keep}
-    C.sky(C.COVERS["fair"], H, (0, 0, 0), **kw)
+    sky("fair", **kw)
     was = keep["patch"][1]
-    C.sky(C.COVERS["fair"], H, (0, 0, 0), **kw)
+    sky("fair", **kw)
     assert keep["patch"][1] is was
-    C.sky(C.COVERS["fair"], H, (0, 0, 0), time=60.0, wind=(9.0, 0.0), **kw)
+    sky("fair", time=60.0, wind=(9.0, 0.0), **kw)
     assert keep["patch"][1] is not was
 
 
@@ -95,6 +159,12 @@ def test_lightning_strikes_as_often_as_asked_and_any_frame_can_come_first():
     f = every[10]
     g = next(g for g in _flashes(20.0, f.start, f.start + 0.02) if g.start == f.start)
     assert np.array_equal(f.path, g.path) and f.strokes == g.strokes
+
+
+def test_a_higher_rate_only_adds_flashes():
+    few, many = (_flashes(r, 0.0, 600.0) for r in (59.0, 61.0))
+    paths = {f.path.tobytes() for f in many}
+    assert len(many) > len(few) and all(f.path.tobytes() in paths for f in few)
 
 
 def test_a_channel_is_crooked_and_reaches_the_ground():

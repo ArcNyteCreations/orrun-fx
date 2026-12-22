@@ -74,7 +74,9 @@ def flashes(rate: float, seed: int, t0: float, t1: float, centre, base: float, s
         return out
     for b in range(math.floor((t0 - LONGEST) / BUCKET), math.floor(t1 / BUCKET) + 1):
         rng = np.random.default_rng([seed + 9001, b & 0xFFFFFFFF])
-        for k in range(rng.poisson(rate * BUCKET / 60.0)):
+        mean = rate * BUCKET / 60.0  # (a Poisson process along the rate: a higher one only adds flashes)
+        come = np.cumsum(rng.exponential(size=int(mean + 10.0 * math.sqrt(mean) + 20.0)))
+        for k in range(int(np.searchsorted(come, mean))):
             r = np.random.default_rng([seed + 9002, b & 0xFFFFFFFF, k])
             start = (b + r.random()) * BUCKET
             at, strokes = 0.0, []

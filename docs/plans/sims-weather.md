@@ -100,8 +100,9 @@ Gates:
 1. A patch joins up with itself: the step over the seam is no larger than steps inside (test_cover).
 2. The sky to 80 km costs one patch: at 150 m voxels at most 5,500 leaves held for 28,000 or more drawn; the simulation is not
    touched; making a new moment takes under 2 s on 4 cores at 150 m.
-3. The whole of the simulated storm is kept; the cover round it thins to under 35 % (test_cover).
-4. A cover rides the wind (two voxels in the time two voxels take) and changes on the way.
+3. The whole of the simulated storm is kept, wherever its top spreads; with `cover_gap` 1 the cover 2 km from it thins to
+   under 35 % (test_cover).
+4. A cover and its billows ride the wind (two voxels in the time two voxels take) and change on the way.
 5. Lightning: the asked rate within 4 sigma, a third to the ground, any frame first; viewport glow within 20 % of film at optical
    depth 20 and 60 (test_cloud_look).
 6. The owner likes real-app shots: storm sky with the simulated storm, a yard under the storm sky, every cover.

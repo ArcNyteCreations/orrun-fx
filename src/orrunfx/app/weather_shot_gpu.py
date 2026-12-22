@@ -33,10 +33,10 @@ SHOTS = {
     "storm": ("plain", "storm", ALONE, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
     "storm_young": ("plain", "storm", {**ALONE, "head_start": 28.0}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
     # the whole sky: the simulated storm in the storm cover with a bolt in the frame; a yard under it; all without a simulation
-    "sky_storm": ("yard", "storm", {"lightning": 20.0, "seed": 1397, "lo": [-43_500.0, -22_400.0, 0.0],
+    "sky_storm": ("yard", "storm", {"lightning": 20.0, "seed": 455, "lo": [-43_500.0, -22_400.0, 0.0],
                                     "hi": [20_500.0, 41_600.0, 16_000.0]},  # it stands 15 km behind the yard
-                  "under_storm", (5.0, -9.5, 1.5), (-1.96, -1.2, 3.6), 55.0, 7),
-    "sky_yard": ("yard", "storm_sky", {"lightning": 30.0, "seed": 33}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 2.4), 50.0, 9),
+                  "under_storm", (5.0, -9.5, 1.5), (-1.96, -1.2, 3.6), 55.0, 9),
+    "sky_yard": ("yard", "storm_sky", {"lightning": 30.0, "seed": 312}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 2.4), 50.0, 3),
     "sky_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5, "cover": "broken", "cover_height": 2.6}, "clear_noon",
                  (-3600.0, -3900.0, 2400.0), (200.0, 0.0, 1500.0), 50.0, 1),
     # from the ground near its edge, the sun behind it

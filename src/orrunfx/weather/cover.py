@@ -2,7 +2,7 @@
 """Ready-made clouds that cover the whole sky (docs/WEATHER.md "The whole sky"). Nothing here is simulated.
 
 A film's storm sky is a library of cloud pieces with the one simulated hero storm among them (ILM's Twisters; Pixar's
-Lightyear wrapped a repeating cloud texture round a planet). Here a *cover* is one patch of sky some ``PERIOD`` metres
+Lightyear wrapped a repeating cloud texture round a planet). Here a *cover* is one patch of sky some 38 km
 wide that joins up with itself on every side. The renderers hold it in memory once and place it over and over
 (``copies``), so a sky 100 km across costs what one patch does.
 
@@ -20,8 +20,8 @@ import numpy as np
 
 from .look import DARKEST, G_DRAWN, SIMILARITY, THIN, Sky, extinction, refine
 
-PERIOD = 38_400.0  # [m] at most
-MOST = 512, 256  # voxels across a period at most, in final renders and in the viewport: fine voxels repeat sooner
+MOST = 512, 256  # voxels across a period, in final renders and in the viewport, whose voxels are twice as wide: both show
+# the same 38 km of sky at 75 m and 150 m. A multiple of look.NOISE_N, so the billows join up too
 REACH_LEAVES = 260  # and are drawn less far out
 REACH = 80_000.0  # [m] the sky is covered this far out: from the ground its rim is a degree over the horizon
 WAVES = 48  # crests across a period at most: 800 m, and finer lumps come from look.refine
@@ -112,17 +112,15 @@ def _falls(kind: str, rate: float) -> float:
     return seen(kind, rate) * SIMILARITY
 
 
-def period(h: float, most: int = 256) -> int:
-    """Voxels across a period at voxel size ``h``."""
-    return max(8 * round(min(PERIOD / h, most) / 8), 104)
-
-
 def patch(c: Cover, h: float, nz: int, *, seed: int = 0, time: float = 0.0, wind=(0.0, 0.0), amount: float | None = None,
-          height: float | None = None, falling: float = 0.0, opening: np.ndarray | None = None, most: int = 256) -> np.ndarray:
-    """One period of a cover as extinction to draw [1/m], voxels (n, n, nz) of size ``h`` from the ground up (the first
-    level lies under it). ``falling``: extinction to draw [1/m] of what falls everywhere under it, besides its showers.
-    ``opening`` (any whole number of periods across, 0..1): how far it is broken up there; the result is as wide."""
-    n = period(h, most)
+          height: float | None = None, falling: float = 0.0, opening: np.ndarray | None = None, at=(0, 0),
+          most: int = 128) -> np.ndarray:
+    """One period of a cover as extinction to draw [1/m], ``most`` x ``most`` x ``nz`` voxels of size ``h`` from the
+    ground up (the first level lies under it). ``falling``: extinction to draw [1/m] of what falls everywhere under it, besides its showers.
+    ``opening`` (0..1): how far it is broken up, over a piece of sky of its own size whose first voxel is ``at``; the
+    result is that piece."""
+    n = most
+    piece = None if opening is None else np.ix_(*((k + np.arange(m)) % n for k, m in zip(at, opening.shape, strict=True)))
     base = c.base if height is None else height
     amount = c.amount if amount is None else amount
     v = (wind[0] * c.speed, wind[1] * c.speed)
@@ -130,7 +128,7 @@ def patch(c: Cover, h: float, nz: int, *, seed: int = 0, time: float = 0.0, wind
 
     def flat(size, s, boil, stretch=None):
         w = _waves((n, n, 1), (h, h), size, seed * 101 + s, time, v, boil, stretch)[..., 0]
-        return w if opening is None else np.tile(w, (opening.shape[0] // n, opening.shape[1] // n))
+        return w if piece is None else w[piece]
 
     stretch = ways if c.streaky else None
     big = 0.8 * flat(c.size, 1, 2400.0, stretch) + 0.45 * flat(0.45 * c.size, 2, 1200.0, stretch)
@@ -153,8 +151,8 @@ def patch(c: Cover, h: float, nz: int, *, seed: int = 0, time: float = 0.0, wind
     z = ((np.arange(nz) - 0.5) * h).astype(np.float32)
     soft = max(1.2 * h, 120.0)
     lump = np.abs(_waves((n, n, nz), (h, h), c.lumps, seed * 101 + 7, time, v, 700.0, stretch))
-    if opening is not None:
-        lump = np.tile(lump, (opening.shape[0] // n, opening.shape[1] // n, 1))
+    if piece is not None:
+        lump = lump[piece]
     d = np.clip((z - under[..., None]) / soft, 0.0, 1.0) * np.clip((top[..., None] - z - 0.5 * soft * lump) / (2.0 * soft), 0.0, 1.0)
     if c.patchy > 0.0:
         d *= np.exp(c.patchy * np.clip(big, -2.0, 1.5))[..., None].astype(np.float32)
@@ -164,8 +162,8 @@ def patch(c: Cover, h: float, nz: int, *, seed: int = 0, time: float = 0.0, wind
     out = np.asarray(d * peak, np.float32)
     if c.scud > 0.0:
         low = _waves((n, n, nz), (h, h), 1500.0, seed * 101 + 8, time, (1.3 * v[0], 1.3 * v[1]), 420.0)
-        if opening is not None:
-            low = np.tile(low, (opening.shape[0] // n, opening.shape[1] // n, 1))
+        if piece is not None:
+            low = low[piece]
         band = np.exp(-(((z - 0.66 * base) / (0.16 * base)) ** 2))
         out += np.float32(0.25 * peak) * _rise((low * band - (2.1 - 1.2 * c.scud)) / 0.8)
     reach = np.clip((under[..., None] + soft - z) / soft, 0.0, 1.0)
@@ -184,11 +182,17 @@ def _leaves_of(a: np.ndarray) -> np.ndarray:
     return a.reshape(x, 8, y, 8, z, 8).transpose(0, 2, 4, 1, 3, 5)
 
 
-def _finer(a: np.ndarray, detail: float, seed: int, base: float, h: float) -> np.ndarray:
-    """``look.refine`` on a patch that joins up with itself (or not: the rim of a wider one is cut off again)."""
-    p = 8
-    b = np.pad(np.pad(a, ((p, p), (p, p), (0, 0)), mode="wrap"), ((0, 0), (0, 0), (p, p)), mode="edge")
-    f = refine(b, detail, (-p, -p, -p), seed, (0.0, 0.0, 0.0), 0, None, Sky(base=base / h, flat=600.0 / h))
+PAD = 8  # voxels round a patch that look.refine takes to give what the whole sky would
+
+
+def _finer(a: np.ndarray, detail: float, seed: int, base: float, h: float, drift, at=None) -> np.ndarray:
+    """``look.refine`` on a patch that joins up with itself; or, with ``at`` (its first voxel), on a piece of sky that is
+    ``PAD`` voxels wider on every side than what comes back. ``drift``: how far its air has moved, in voxels."""
+    p = PAD
+    b = np.pad(a, ((p, p), (p, p), (0, 0)), mode="wrap") if at is None else a
+    x, y = (-p, -p) if at is None else at
+    b = np.pad(b, ((0, 0), (0, 0), (p, p)), mode="edge")
+    f = refine(b, detail, (x, y, -p), seed, (*drift, 0.0), 0, None, Sky(base=base / h, flat=600.0 / h))
     return f[2 * p : -2 * p, 2 * p : -2 * p, 2 * p : -2 * p]
 
 
@@ -218,11 +222,14 @@ def sky(c: Cover, h: float, origin, *, storm: dict | None = None, gap: float = 1
     disc = X * X + Y * Y <= r * r
     cols = np.stack([X[disc], Y[disc]], 1) + mid
     own_t, own_d = np.zeros((0, 3), np.int64), np.zeros((0, 8, 8, 8), np.float32)
+    shared = None
     if storm is not None and len(storm["tiles"]):
-        cols, own_t, own_d = _round(c, storm, cols, h, m, mz, detail, gap, seed, nz, kw, key, keep)
+        cols, own_t, own_d, shared = _round(c, storm, cols, h, rows, detail, gap, seed, nz, kw, key, keep)
     q = np.mod(cols, m)
     k = np.arange(mz)
     there = live[q[:, 0], q[:, 1]]  # (columns, levels)
+    if shared is not None:
+        there[shared] = False  # the storm has these leaves of its own
     i, j = np.nonzero(there)
     tiles = np.concatenate([cols[i], (k[j] - 1)[:, None]], 1)
     number = np.full(live.shape, -1, np.int64)
@@ -251,64 +258,63 @@ def sky(c: Cover, h: float, origin, *, storm: dict | None = None, gap: float = 1
 SUNK = 2  # levels of the fine patch that lie under the ground
 
 
-def _fine(c: Cover, h2: float, nz: int, detail: float, seed: int, kw: dict, opening=None) -> np.ndarray:
-    """A patch in voxels of half ``h2``, its first leaf the one under the ground."""
-    a = _finer(patch(c, h2, nz, seed=seed, opening=opening, **kw), detail, seed + 11,
-               c.base if kw.get("height") is None else kw["height"], h2)
+def _fine(c: Cover, h2: float, nz: int, detail: float, seed: int, kw: dict, opening=None, at=None) -> np.ndarray:
+    """A patch in voxels of half ``h2``, its first leaf the one under the ground. ``opening``, ``at``: see ``patch`` and
+    ``_finer``; a piece of sky comes back without its rim of ``PAD``."""
+    wind, time = kw.get("wind", (0.0, 0.0)), kw.get("time", 0.0)
+    drift = [v * c.speed * time / h2 for v in wind]
+    a = _finer(patch(c, h2, nz, seed=seed, opening=opening, at=(0, 0) if at is None else at, **kw), detail, seed + 11,
+               c.base if kw.get("height") is None else kw["height"], h2, drift, at)
     under, over = (np.zeros((*a.shape[:2], n), np.float32) for n in (8 - SUNK, SUNK))
     return np.concatenate([under, a, over], 2)
 
 
-def _round(c, storm, cols, h, m, mz, detail, gap, seed, nz, kw, key, keep):
-    """The columns of leaves near the simulated clouds: (the others, leaves of their own, voxels) with the storm's added
-    to a cover that breaks up towards it."""
-    from scipy.ndimage import distance_transform_edt
+def _round(c, storm, cols, h, rows, detail, gap, seed, nz, kw, key, keep):
+    """The columns of leaves near the simulated clouds, where the cover breaks up towards them: (the other columns, leaves
+    of their own, their voxels, (column, level) of the others' leaves that the storm reaches into). ``rows``: the
+    patch's leaves. Nothing of the storm is lost: where the cover has cloud as well, both are there."""
+    from scipy.ndimage import distance_transform_edt, zoom
 
+    m, mz = rows.shape[0], rows.shape[2]
     st, sd = np.asarray(storm["tiles"], np.int64), np.asarray(storm["density"], np.float32)
-    low = st[(st[:, 2] + 1) * 8 * h < 6000.0]  # where the storm comes down to the cover
-    if not len(low):
-        low = st
-    pad = math.ceil(OPENING / (8.0 * h)) + 1
-    lo, hi = low[:, :2].min(0) - pad, low[:, :2].max(0) + pad + 1
-    lo, hi = np.floor_divide(lo, m) * m, -np.floor_divide(-hi, m) * m  # whole periods
-    seen = np.zeros(tuple(hi - lo), bool)
-    seen[tuple((low[:, :2] - lo).T)] = True
-    far = distance_transform_edt(~seen) * 8.0 * h
-    near = far < OPENING
-    # how open, at the coarse patch's voxels: smooth between the leaves
-    from scipy.ndimage import zoom
-
-    wide = np.clip(1.0 - far / OPENING, 0.0, 1.0) * gap
-    opening = np.clip(zoom(wide.astype(np.float32), 4, order=1, grid_mode=True, mode="nearest"), 0.0, 1.0)
-    key = (key, gap, tuple(lo), tuple(hi), seen.tobytes())
-    if keep.get("round", (None,))[0] != key:
-        keep["round"] = key, _leaves_of(_fine(c, 2.0 * h, nz, detail, seed, kw, opening))
-    rows = keep["round"][1]
-    i, j = np.nonzero(near)
-    t = np.stack([np.repeat(i + lo[0], mz), np.repeat(j + lo[1], mz), np.tile(np.arange(mz) - 1, len(i))], 1)
-    d = rows[i, j].reshape(-1, 8, 8, 8)
-    inside = ((cols >= lo) & (cols < hi)).all(1)
-    drop = np.zeros(len(cols), bool)
-    drop[inside] = near[tuple((cols[inside] - lo).T)]
-    cols = cols[~drop]
-    # the storm's leaves: added where the cover has one of its own, else on top of the repeated ones' columns
+    base = c.base if kw.get("height") is None else kw["height"]
+    low = st[((st[:, 2] + 1) * 8 * h > 0.4 * base) & (st[:, 2] * 8 * h < base + 1.5 * c.thick)]  # at the cover's height
+    t, d = np.zeros((0, 3), np.int64), np.zeros((0, 8, 8, 8), np.float32)
+    if len(low):
+        rim = PAD // 4  # leaves
+        pad = math.ceil(OPENING / (8.0 * h)) + 1 + rim
+        lo, hi = low[:, :2].min(0) - pad, low[:, :2].max(0) + pad + 1
+        seen = np.zeros(tuple(hi - lo), bool)
+        seen[tuple((low[:, :2] - lo).T)] = True
+        far = distance_transform_edt(~seen) * 8.0 * h
+        # how open, at the coarse patch's voxels: smooth between the leaves
+        wide = np.clip(1.6 * (1.0 - far / OPENING), 0.0, 1.0) * gap
+        opening = np.clip(zoom(wide.astype(np.float32), 4, order=1, grid_mode=True, mode="nearest"), 0.0, 1.0)
+        key = (key, gap, tuple(lo), tuple(hi), seen.tobytes())
+        if keep.get("round", (None,))[0] != key:
+            keep["round"] = key, _leaves_of(_fine(c, 2.0 * h, nz, detail, seed, kw, opening, tuple(int(v) for v in 4 * lo)))
+        own = keep["round"][1]
+        near = (far < OPENING)[rim:-rim, rim:-rim]
+        lo, hi = lo + rim, hi - rim
+        i, j = np.nonzero(near)
+        t = np.stack([np.repeat(i + lo[0], mz), np.repeat(j + lo[1], mz), np.tile(np.arange(mz) - 1, len(i))], 1)
+        d = own[i, j].reshape(-1, 8, 8, 8).copy()
+        inside = ((cols >= lo) & (cols < hi)).all(1)
+        drop = np.zeros(len(cols), bool)
+        drop[inside] = near[tuple((cols[inside] - lo).T)]
+        cols = cols[~drop]
     row_of = {tuple(v): n for n, v in enumerate(t.tolist())}
     at = np.array([row_of.get(tuple(v), -1) for v in st.tolist()], np.int64)
-    d = d.copy()
     d[at[at >= 0]] += sd[at >= 0]
-    extra = st[at < 0]
-    clash = _covered(extra, cols, mz)
-    if clash.any():  # (a storm top spreading out low over the untouched cover: rare, the cover gives way)
-        extra, at_d = extra[~clash], sd[at < 0][~clash]
-    else:
-        at_d = sd[at < 0]
-    live = d.max(axis=(1, 2, 3)) > THIN
-    return cols, np.concatenate([t[live], extra]), np.concatenate([d[live], at_d])
-
-
-def _covered(tiles: np.ndarray, cols: np.ndarray, mz: int) -> np.ndarray:
-    have = {tuple(v) for v in cols.tolist()}
-    return np.array([(x, y) in have and z < mz - 1 for x, y, z in tiles.tolist()], bool).reshape(-1)
+    live = d.max(axis=(1, 2, 3)) > THIN if len(d) else np.zeros(0, bool)
+    extra, more = st[at < 0], sd[at < 0].copy()
+    # the rest of the storm stands over, or in, the untouched cover
+    col_of = {tuple(v): n for n, v in enumerate(cols.tolist())}
+    col = np.array([col_of.get((x, y), -1) for x, y, _ in extra.tolist()], np.int64)
+    both = np.flatnonzero((col >= 0) & (extra[:, 2] >= -1) & (extra[:, 2] < mz - 1))
+    x, y, k = np.mod(extra[both, 0], m), np.mod(extra[both, 1], m), extra[both, 2] + 1
+    more[both] += rows[x, y, k]
+    return cols, np.concatenate([t[live], extra]), np.concatenate([d[live], more]), (col[both], k)
 
 
 def whole(vol: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -335,6 +341,24 @@ def describe() -> list[dict]:
     return [{"name": k, "label": c.label, "help": c.help} for k, c in COVERS.items()]
 
 
+def plain(w, seconds: float, wind, rain: float, snow: float, full: bool, keep: dict) -> dict | None:
+    """The cover of a Weather ``w`` without simulated clouds after ``seconds`` of weather. ``wind``: at the ground;
+    ``rain`` and ``snow`` fall under it [mm/h]."""
+    if w.cover == NONE:
+        return None
+    lattice = PLAIN_CELL[1 if full else 0], tuple(w.ground_center)
+    return over(w, None, lattice, seconds, (1.8 * wind[0], 1.8 * wind[1]), veil(rain, snow), full, keep)  # (stronger up there)
+
+
+VEIL = 0.15  # of the asked rain's haze lies under the whole of a cover: showers are a few kilometres wide, and as much
+# from here to the horizon would hide the sky
+
+
+def veil(rain: float, snow: float) -> float:
+    """Extinction to draw [1/m] under the whole of a cover of what falls there [mm/h]."""
+    return VEIL * (_falls("rain", rain) + _falls("snow", snow))
+
+
 def over(w, storm: dict | None, lattice: tuple, time: float, wind, falling: float, full: bool, keep: dict) -> dict | None:
     """The cover a scene's Weather ``w`` asks for, with its simulated clouds ``storm`` laid in. ``lattice``: (voxel size,
     low corner) of the clouds; ``time``: seconds the cover has been moving; ``wind``: at its height; ``falling``:
@@ -344,6 +368,8 @@ def over(w, storm: dict | None, lattice: tuple, time: float, wind, falling: floa
     c = COVERS[w.cover]
     c = replace(c, base=c.base * w.cover_height, amount=min(c.amount * w.cover_amount, 1.0), water=c.water * w.cover_thickness)
     h, origin = lattice
+    if np.hypot(*wind) < 1.0:
+        wind = (4.0, 1.5)  # a sky never stands quite still
     if not full:  # while working it moves in steps of a quarter voxel, and stands still in between
         step = 0.5 * h / max(float(np.hypot(*wind)) * c.speed, 1.0)
         time = math.floor(time / step) * step

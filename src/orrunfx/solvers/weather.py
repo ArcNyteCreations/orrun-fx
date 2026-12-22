@@ -23,8 +23,6 @@ def owner(name: str) -> str:
     return name.removesuffix(SNOW).removesuffix(PUDDLES)
 
 
-VEIL = 0.15  # of the asked rain's haze lies under the whole of a cloud cover: showers are a few kilometres wide, and as
-# much from here to the horizon would hide the sky
 REDRAW = 0.04  # the drawn snow and puddles are made again when a column has changed by this many cells
 
 
@@ -168,27 +166,20 @@ class WeatherSolver:
     def volume(self, full: bool = False, shot_time: float | None = None) -> dict | None:
         """The clouds as a volume (weather/look.py), the ready-made ones that cover the sky included (weather/cover.py);
         ``full``: one level of detail more, for final renders."""
-        from ..weather import cover, falling
-        from ..weather.look import SIMILARITY
+        from ..weather import cover
 
-        w, splits = self.w, 2 if full else 1
+        w = self.w
+        if self.air is None:
+            seconds = self.time if shot_time is None else shot_time * w.time_scale
+            return cover.plain(w, seconds, self.wind, *self.rate, full, self._cover)
         storm = self._simulated(full)
         if w.cover == cover.NONE:
             return storm
         up = cover.COVERS[w.cover].base * w.cover_height
-        if self.air is None:
-            h = cover.PLAIN_CELL[1 if full else 0]
-            x, y, z = w.ground_center
-            lattice, time = (h, (x, y, z)), self.time if shot_time is None else shot_time
-            wind = (1.8 * self.wind[0], 1.8 * self.wind[1])  # (stronger up there than on the ground)
-        else:
-            h = float(storm["voxel_size"]) if storm is not None else w.cell * 0.5**splits
-            lattice, time = (h, tuple(self.air.grid.origin)), self.time
-            wind = tuple(self.air.base[min(int(up / w.cell), self.air.nz - 1) + 1, 6:8])
-        if np.hypot(*wind) < 1.0:
-            wind = (4.0, 1.5)  # a sky never stands quite still
-        falls = 0.0 if w.fall == "clouds" else VEIL * SIMILARITY * falling.haze({"rain": self.rate[0], "snow": self.rate[1]})
-        return cover.over(w, storm, lattice, time, wind, falls, full, self._cover)
+        h = float(storm["voxel_size"]) if storm is not None else w.cell * 0.5 ** (2 if full else 1)
+        wind = tuple(self.air.base[min(int(up / w.cell), self.air.nz - 1) + 1, 6:8])
+        falls = 0.0 if w.fall == "clouds" else cover.veil(*self.rate)
+        return cover.over(w, storm, (h, tuple(self.air.grid.origin)), self.time, wind, falls, full, self._cover)
 
     def _simulated(self, full: bool) -> dict | None:
         from ..weather.look import volume

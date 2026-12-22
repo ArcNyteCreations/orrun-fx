@@ -110,12 +110,16 @@ class WeatherView:
         from ...weather import lightning as LG
         from .raster import OVERLAY
 
-        R = self.v.raster
+        R, w = self.v.raster, self.now()
+        q = (w or {}).get("lightning")
         for f, s in self.flashes():
-            if not f.ground:
+            if not f.ground or q is None:
                 continue
             wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
             for path, share in [(f.path, 1.0), *f.branches]:
+                path = path[path[:, 2] < q["ground"] + q["base"] + 100.0]  # (the rest is hidden in the cloud it lights up)
+                if len(path) < 2:
+                    continue
                 ends = np.stack([path[:-1], path[1:]], 1).reshape(-1, 3).astype(np.float32)
                 n = len(path) - 1
                 R._draw("falling", OVERLAY, 6 * n,

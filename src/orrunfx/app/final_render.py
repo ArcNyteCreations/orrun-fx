@@ -116,6 +116,12 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     if shot.gas_vdb is None:
         shot.gas_volume = getattr(snap, "gas_volume", None)  # the live sim's smoke and fire, as the viewport draws it
     shot.cloud_volume = getattr(snap, "cloud_volume", None)
+    items = [w for w in getattr(viewport.scene, "weathers", ()) if not w.clouds]
+    if snap is not None and shot.cloud_volume is not None and items:  # ready-made clouds: this very moment's, at full detail
+        from ..weather.cover import plain
+
+        q = snap.weather
+        shot.cloud_volume = plain(items[0], q["time"] * items[0].time_scale, q["wind"], q["rain"], q["snow"], True, {})
     return shot
 
 

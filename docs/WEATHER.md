@@ -28,11 +28,13 @@ held in memory once, and none of it is simulated.
 | `high` | Thin streaks of ice far up |
 
 - **It moves**: the clouds ride on the wind at their height and slowly turn into others. Any frame can be drawn first. While you
-  work it moves in small steps; final renders draw every frame exactly.
+  work it moves in small steps; final renders draw every frame exactly. With simulated clouds too, a render started in
+  the window has the viewport's detail; one made by a script has twice that.
 - **Simulated clouds stand in it**, in an opening whose size and clearness `cover_gap` sets (0: none). Rain or snow set under
   *Falling* hangs under the cover as a veil down to the ground.
 - **`cover_amount`, `cover_thickness`, `cover_height`** are times the cover's own. Thicker clouds let less light through.
-- **`eye_adjusts`** opens the camera up under a dark cover, by a little more than half of the light it takes away. Turn it off to
+- **`eye_adjusts`** opens the camera up under a dark cover, by a third of the stops of light it takes away (Lit: a little over half, as
+  it leaves out some of the light under a cloud). Turn it off to
   set the exposure yourself.
 - The cover uses the voxels of the simulated clouds. Where those are small (under 150 m) the patch repeats sooner.
 - It needs a sun: use a light preset with a physical sky (*Under a storm* is made for it), not one with a sky picture,
@@ -101,7 +103,7 @@ Checked in `tests/weather` (the gates are in [plans/sims-weather.md](plans/sims-
 sits where the sky's moisture puts it, drops carry the asked rate, and clouds are as bright in Lit as in final renders within
 10 % (a thin, front-lit cloud comes out up to a quarter bright in Lit). Against the published rising-bubble tests (Bryan and
 Fritsch 2002; run with `python -m orrunfx.weather.benchmark`), the updraught is 10 % slow at 104 m voxels (1 % at 52 m) and the warm cap's peak 15 % cool (8 % at 52 m): peaks a few voxels
-wide are softened. Ice is simple: cloud ice and snow, which falls as fast as rain where it is packed (soft hail). There is no lightning, no Coriolis force and no sunlight heating.
+wide are softened. Ice is simple: cloud ice and snow, which falls as fast as rain where it is packed (soft hail). There is no Coriolis force and no sunlight heating.
 
 ## Sources
 Lipps and Hemler 1982 (air whose density falls with height); Kessler 1969 (rain); Khairoutdinov and Randall 2003 (soft
