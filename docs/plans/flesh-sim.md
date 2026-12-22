@@ -193,5 +193,5 @@ push kept, at most 8 kPa. A 3 kPa band 3 cm wide round the thigh dents it 1.0 mm
 
 Found where the skin stands 15 to 25 mm in front of the thighs below the pubic bone; carried by the pelvis alone; the same soft
 part as a breast without a size setting. Neither free body nor the atlas has them, so the only shape tested is a plain swelling
-put on the free woman's skin (400 ml with the fat over the pubic bone, 10 mm pieces, hip region, 8.6 cm at 2.7 Hz): 6.7 cm of travel
-bare and 2.2 cm in firm support, nothing inside out. No measured travel was found to compare with.
+put on the free woman's skin (400 ml with the fat over the pubic bone, 10 mm pieces, hip region, 8.6 cm at 2.7 Hz): 7.0 cm of travel
+bare and 2.3 cm in firm support, nothing inside out. No measured travel was found to compare with.
