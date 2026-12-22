@@ -82,6 +82,7 @@ class SlangViewport:
         self.film = None
         self._film_shown = None
         self._film_due = None  # when a new scene may go to the preview, until it does
+        self._film_held = False  # a quick picture is up: the preview still has the scene before it
         if film_preview and not isinstance(film_preview, (bool, dict)):
             self.film = film_preview
             self._film_scene(film_scene if film_scene is not None else self.scene)
@@ -117,16 +118,26 @@ class SlangViewport:
                 self.dev.wait()
         self.load_s = time.perf_counter() - t0
 
-    def retile(self, scene, warm: int = WARM_FRAMES) -> bool:
+    def plan_retile(self, scene):
+        """``retile``'s work that needs no GPU, done ahead on any thread: pass what it gives to ``retile``."""
+        rt_scene, cut = core_scene(copy.copy(scene))
+        return self.r, rt_scene, cut, self.r.plan_retile(rt_scene)
+
+    def retile(self, scene, warm: int = WARM_FRAMES, plan=None, film: bool = True) -> bool:
         """Draw ``scene`` from now on when only its fields' surface tiles changed (a brush stroke): the painted tiles go
         into the renderer that is up, and the light cache starts over as a new renderer's does. False, with nothing
-        changed, when more changed (``set_scene``, or a new viewport)."""
+        changed, when more changed (``set_scene``, or a new viewport). ``film``: the film preview draws it too (not a
+        quick picture that finer tiles follow)."""
         t0 = time.perf_counter()
         sc = copy.copy(scene)
         sc.camera = self.scene.camera
-        rt_scene, cut = core_scene(sc)
+        if plan is not None and plan[0] is self.r:
+            _, rt_scene, cut, todo = plan
+            rt_scene.camera = sc.camera
+        else:
+            (rt_scene, cut), todo = core_scene(sc), None
         enc = self.dev.create_command_encoder()
-        if not self.r.retile(rt_scene, enc):
+        if not self.r.retile(rt_scene, enc, todo):
             return False
         self.scene, self._rt_scene, self.cut = sc, rt_scene, cut
         self.r.scene = self._rt_scene
@@ -140,7 +151,9 @@ class SlangViewport:
         self.dev.submit_command_buffer(enc.finish())
         if self._wait:
             self.dev.wait()
-        self._film_scene(scene)
+        self._film_held = not film
+        if film:
+            self._film_scene(scene)
         self.load_s = time.perf_counter() - t0
         return True
 
@@ -150,6 +163,7 @@ class SlangViewport:
         sc = copy.copy(scene)
         sc.camera = copy.copy(self.scene.camera)
         self._core(sc, self.rf.view, self.rf.exposure, warm)
+        self._film_held = False
 
     def _encode_update(self, enc, seed: int) -> None:
         import slangpy as spy
@@ -229,7 +243,7 @@ class SlangViewport:
         else:
             self._still += 1
             shown = None
-            if self.film is not None and self._still >= FILM_AFTER and (
+            if self.film is not None and not self._film_held and self._still >= FILM_AFTER and (
                     self._film_due is None or time.perf_counter() >= self._film_due):
                 self._film_due = None
                 self.film.want(self.scene.camera)

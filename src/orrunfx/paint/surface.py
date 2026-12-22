@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from ..unified.bricks import BRICK, DIRS, BrickStore, TileChannel
+from .quick import breathe
 
 DEFAULT_R = 8  # tile texels a side for a store that has no colour tiles yet
 BAKES = ("curvature", "ao", "cavity", "thickness")  # bake slots 0-3 (paint.slang ps_bakes)
@@ -150,6 +151,7 @@ class BrickSamples:
         self.near_kept: dict = {}  # neighbours of the samples for blur and warp (paint.filters)
         self._floods: dict = {}  # the last few floods
         self._links: tuple | None = None  # which samples are next to each other (flood)
+        self.quick: BrickSamples | None = None  # these tiles at fewer texels, for a picture at once (paint.quick)
         self._tree: Any = None
         self.median_radius = float(np.median(self.radius)) if len(self.radius) else 0.0
 
@@ -229,9 +231,7 @@ class BrickSamples:
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import connected_components
 
-        if self._links is None:
-            self._links = self._neighbours()
-        tree, N, a, b, dot, of = self._links
+        tree, N, a, b, dot, of = self.links()
         start = int(tree.query(np.asarray(point, np.float64))[1])
         ok = dot > -0.2  # the other side of a thin wall is never next door
         if by != "connected":
@@ -245,6 +245,12 @@ class BrickSamples:
         self._floods[asked] = out = (label == label[start])[of]
         self._trim()
         return out[rows].astype(np.float32)
+
+    def links(self) -> tuple:
+        """``_neighbours``, looked up once."""
+        if self._links is None:
+            self._links = self._neighbours()
+        return self._links
 
     def _neighbours(self) -> tuple:
         """What ``flood`` walks: a tree of the places samples lie at, their normals, the pairs (a, b) of places next to
@@ -296,7 +302,10 @@ class BrickSamples:
             return a.astype(np.int32), b.astype(np.int32), (N[a] * N[b]).sum(1)
 
         with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:
-            runs = list(pool.map(run, range(0, m, LINKS)))
+            runs = []
+            for got in pool.map(run, range(0, m, LINKS)):
+                breathe(stop=False)
+                runs.append(got)
         a, b, dot = (np.concatenate([r[k] for r in runs]) if runs else np.zeros(0, t)
                      for k, t in enumerate((np.int32, np.int32, np.float64)))
         return tree, N, a, b, dot, of
@@ -587,7 +596,7 @@ class Batches:
                 if have is not None and (have.codec, have.r, have.encoding) != (tc.codec, tc.r, tc.encoding):
                     _drop_channel(st, tc.name)
                 put.append((tc, blocks))
-            st.put_all_blocks(put)
+            st.put_all_blocks(put, step=breathe)
             out.append(st)
         return out
 

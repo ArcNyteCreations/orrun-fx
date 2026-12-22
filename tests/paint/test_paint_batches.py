@@ -209,8 +209,11 @@ def test_a_mask_with_its_own_numbers_still_cooks(monkeypatch):
     from orrunfx.paint import node as PN
 
     f = _box()
-    ran = _batches(monkeypatch, 1 << 11)
+    _batches(monkeypatch, 1 << 11)
+    ran, run = [], PN._run_batches  # (its result is stored in batches, but worked out all at once)
+    monkeypatch.setattr(PN, "_run_batches", lambda *a: (ran.append(1), run(*a)))
     PN.paint_field(f, PN.parse([{"channels": {"metal": {"value": 1.0}}}]), 64, 0, [])
+    assert ran
     n = len(PN._DONE[0][0])
     stack = [{"channels": {"metal": {"value": 1.0}}, "masks": [{"kind": "paint", "values": np.linspace(0, 1, n).tolist()}]}]
     assert PN.reads_past(stack)

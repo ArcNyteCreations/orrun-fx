@@ -302,7 +302,9 @@ class PaintMode(DrawMode):
         from ..core.import_nodes import store_of
 
         try:
-            st = store_of(self.engine.field(self.host or self.node))
+            live = self.view.overlay_field  # what is on screen, also while finer paint is still cooking
+            shown = live is not None and live.node == self.node
+            st = store_of(live.field if shown else self.engine.field(self.host or self.node))
             c = np.asarray(st.sample("colour", p[None]), np.float64).reshape(-1)[:3]
         except Exception:  # noqa: BLE001 - no painted tiles there yet
             self.win.notice("No paint there to pick yet", 3000)

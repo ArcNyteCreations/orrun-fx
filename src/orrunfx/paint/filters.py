@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from .pickup import WALL, Near, Spread
+from .quick import breathe
 
 DEFAULTS: dict[str, dict] = {
     "blur": {"size": 0.005},
@@ -172,6 +173,7 @@ def blur(W, v: np.ndarray, sigma: float, rows: np.ndarray | None = None) -> np.n
     for a in range(0, len(out), 1 << 18):
         r = np.arange(a, min(a + (1 << 18), len(out)))
         r = r if rows is None else rows[r]
+        breathe()
         i, w = c.weights(W.positions[r], W.normals[r])
         out[a:a + len(r)] = (x[i] * w[:, :, None]).sum(1)
     return out
@@ -180,8 +182,11 @@ def blur(W, v: np.ndarray, sigma: float, rows: np.ndarray | None = None) -> np.n
 def read(W, v: np.ndarray, p: np.ndarray, n: np.ndarray) -> np.ndarray:
     """``v`` on all samples ``W`` read at points ``p`` facing ``n``."""
     near = _kept(W, "near", lambda: Near(W.positions, W.normals, 2.0 * W.median_radius))
-    i, w = near.at(p, n)
-    return (v[i] * w[:, :, None]).sum(1)
+    out = np.empty((len(p), v.shape[1]), np.result_type(v, np.float64))
+    for a in range(0, len(p), 1 << 18):
+        i, w = near.at(p[a:a + (1 << 18)], n[a:a + (1 << 18)])
+        out[a:a + len(i)] = (v[i] * w[:, :, None]).sum(1)
+    return out
 
 
 def spatial(W, spec: dict, v: np.ndarray, rows: np.ndarray | None, push) -> np.ndarray:

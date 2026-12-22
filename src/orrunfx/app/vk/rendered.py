@@ -524,7 +524,8 @@ class RenderedView:
         self._colour = self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
         self.failed = None  # the key whose scene could not start (no retry until the shot changes or a new click)
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
-        self._ready: tuple | None = None  # (key, scene, notes, shortfall, exposure): a prepared scene for the GPU
+        # (key, scene, notes, shortfall, exposure, plan): a prepared scene for the GPU; plan: its painted tiles, decoded
+        self._ready: tuple | None = None
         self._wait: tuple | None = None  # (key, since): a changed shot waiting to settle before it is prepared
         self._film_kw: dict | None = None  # the texture settings the film preview's worker was started with
         self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
@@ -609,7 +610,7 @@ class RenderedView:
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
-                shot = FR.shot_from_view(viewport, getattr(win, "engine", None))  # the engine: baked smoke frames
+                shot = FR.shot_from_view(viewport, getattr(win, "engine", None), fine=False)  # the engine: baked smoke frames
 
                 def build():
                     from ...render import orrun as O
@@ -666,7 +667,7 @@ class RenderedView:
             elif self._ready is not None:
                 ready, self._ready = self._ready, None
                 self._stale = False
-                self._adopt(*ready)
+                self._adopt(*ready, soon=True)
             elif self._prep is None or not (self._prep.get("compiling") or _same_key(self._prep["key"], key)):
                 # while the programs compile (minutes) no other scene is built beside the waiting one, however often
                 # the shot changes (playback); the latest is prepared once that one draws
@@ -722,14 +723,22 @@ class RenderedView:
         if self.sv is None:
             self.status = "Preparing Rendered view: building the scene (Esc cancels)"
 
+        up = self.sv if fits else None
+
         def run():
+            plan = None
             try:
                 out = self._make(build, width, height, fits=fits)
+                if up is not None and out[0] is not None:
+                    try:
+                        plan = up.plan_retile(out[0])
+                    except Exception as e:  # noqa: BLE001 - only a head start: the window's thread does without
+                        logging.getLogger(__name__).warning("Rendered: painted tiles not decoded ahead: %s", e)
                 if out[2] is None and out[0] is not None and can_warm():
                     out = self._warmed(out, job, colour)
             except Exception as e:  # noqa: BLE001 - the window says why and stays Solid
                 out = (None, [], f"Rendered could not build the scene: {type(e).__name__}: {e}")
-            res.post(self._prepared, job, key, *out, exposure, kind=PREP_KIND, job=job)
+            res.post(self._prepared, job, key, *out, exposure, plan, kind=PREP_KIND, job=job)
 
         threading.Thread(target=run, name="rendered-scene", daemon=True).start()
 
@@ -756,29 +765,34 @@ class RenderedView:
             if self.on_baked is not None:  # the viewport's update(): a frame to show it
                 self.on_baked()
 
-    def _prepared(self, job: int, key, sc, notes, shortfall, exposure: float = 0.0) -> None:
+    def _prepared(self, job: int, key, sc, notes, shortfall, exposure: float = 0.0, plan=None) -> None:
         """A scene job landed (GUI thread, through UiResults): the next frame makes its renderer."""
         if self._prep is None or self._prep["job"] != job:
             return
         self._prep = None
         self.prepared += 1
-        self._ready = (key, sc, notes, shortfall, exposure)
+        self._ready = (key, sc, notes, shortfall, exposure, plan)
         if self.on_baked is not None:  # the viewport's update(): a frame to pick it up
             self.on_baked()
 
-    def _adopt(self, key, sc, notes, shortfall, exposure: float = 0.0) -> None:
-        """Make the renderer for a prepared scene (window's thread, no GPU wait), or say why not."""
+    def _adopt(self, key, sc, notes, shortfall, exposure: float = 0.0, plan=None, soon: bool = False) -> None:
+        """Make the renderer for a prepared scene (window's thread, no GPU wait), or say why not. ``soon``: a quick
+        picture may be passed over, as the fine paint follows."""
         from orrunrender.slang.viewport import SlangViewport
 
         if shortfall is not None or sc is None:
             self._fail(key, shortfall or "Rendered could not build the scene")
             return
         whole = self.film_preview and can_bake()  # the still view's film preview: film mode on a hardware GPU
-        kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
-        if self.sv is not None and self._retiled(sc, exposure):
+        kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings,
+              "room": any(_paint_in(x) is not None for x in key or ())}  # for a quick picture of the paint
+        if self.sv is not None and self._retiled(sc, exposure, plan, not _quick(key)):
             self.key, self.failed, self.status = key, None, None
             self.notes = notes
             self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
+            return
+        if soon and self.sv is not None and _quick(key):  # not worth a new renderer: the picture stays until the fine paint
+            self.key, self.failed, self.status = key, None, None
             return
         film = {"command": film_command()} if whole else False
         if self.sv is not None:
@@ -801,14 +815,15 @@ class RenderedView:
         self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
         self._wants()
 
-    def _retiled(self, sc, exposure: float) -> bool:
-        """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke).
-        Anything it can't take, or a failure, is a new renderer's job."""
+    def _retiled(self, sc, exposure: float, plan=None, film: bool = True) -> bool:
+        """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke,
+        or a quick picture of all the paint). Anything it can't take, or a failure, is a new renderer's job. ``plan``: the
+        tiles, decoded by the scene's thread."""
         sv = self.sv
         if sv is None:
             return False
         try:
-            if not sv.retile(sc):
+            if not sv.retile(sc, plan=plan if plan is not None and plan[-1] is not None else None, film=film):
                 return False
         except Exception as e:  # noqa: BLE001 - a new renderer draws it, or says why not
             logging.getLogger(__name__).warning("Rendered: painted tiles not taken in place: %s", e)
@@ -880,10 +895,20 @@ def register() -> bool:
 
 def _only_paint(old, key) -> bool:
     """Two scene keys that differ in nothing but the paint on their fields."""
-    if old is None or key is None or len(old) != len(key) or old[0] != "fields":
+    if old is None or key is None or len(old) != len(key) or old[0] != key[0]:
         return False
-    return all(a is b or (getattr(a, "unpainted", None) is not None and getattr(b, "unpainted", None) is not None)
+    return all(a is b or (isinstance(a, frozenset) and a == b) or (_paint_in(a) is not None and _paint_in(b) is not None)
                for a, b in zip(old, key, strict=True))
+
+
+def _paint_in(x):
+    """The paint a scene key's item shows (``painted``): the item itself, or a shot's traced field's."""
+    return x if getattr(x, "unpainted", None) is not None else painted(x)
+
+
+def _quick(key) -> bool:
+    """Whether a scene key shows a quick picture of the paint (paint/quick.py), which the fine one follows."""
+    return any((x := _paint_in(k)) is not None and x.ref.endswith("-quick") for k in key or ())
 
 
 def _same_key(old, key) -> bool:

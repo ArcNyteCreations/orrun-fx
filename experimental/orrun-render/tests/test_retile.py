@@ -108,3 +108,121 @@ def test_retile_refuses_what_is_not_tiles():
     for sc in (moved, lit, bent, fewer):
         assert not sv.retile(sc)
     assert sv.retile(a)
+
+
+def _at(sc, r: int, seed: int, names=("colour", "roughmetal", "emission")):
+    """``sc`` with other tiles, ``r`` texels a side, on the same bricks and facings."""
+    from orrunrender.field_tiles import TileChannel
+
+    out = copy.copy(sc)
+    out.fields = [copy.copy(f) for f in sc.fields]
+    bs = out.fields[0].bricks = copy.copy(sc.fields[0].bricks)
+    bs.levels = [copy.copy(lv) for lv in bs.levels]
+    lv = bs.levels[0]
+    lv.__dict__.pop("_decoded", None)
+    rng = np.random.default_rng(seed)
+    n = int(lv.ntiles)
+    enc = {"colour": ("raw", "srgb"), "roughmetal": ("raw", "linear"), "emission": ("f16", "physical")}
+    bs.channels = {k: TileChannel(k, enc[k][0], r, enc[k][1], width=3) for k in names}
+    from orrunrender.field_tiles import f16_encode
+
+    lv.tiles = {k: rng.integers(20, 235, (n, r * r * 3)).astype(np.uint8) if k != "emission" else
+                f16_encode(rng.uniform(0, 0.4, (n * (r // 4) ** 2, 4, 4, 3))) for k in names}
+    return out
+
+
+def test_a_quick_picture_and_back_are_new_renderers_pictures():
+    """Coarser tiles shown in the renderer that is up, a second time, and then finer ones (docs/plans/painter-instant.md)."""
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc, _ = _tiled(size=24)
+    fine, quick, other, last = _at(sc, 16, 1), _at(sc, 8, 2), _at(sc, 8, 3), _at(sc, 16, 4)
+    sv = SlangViewport(fine, warm=0, renderer_kw={"room": True})
+    r = sv.r
+    first = _frames(sv)
+    assert np.abs(first - _frames(SlangViewport(fine, warm=0))).max() <= 1e-5  # the room changes nothing
+    for s, ahead in ((quick, True), (other, False), (last, True), (quick, True), (fine, False), (last, False)):
+        assert sv.retile(s, warm=0, plan=sv.plan_retile(s) if ahead else None) and sv.r is r
+        assert np.abs(_frames(sv) - _frames(SlangViewport(s, warm=0))).max() <= 1e-5
+
+
+def test_a_plan_made_for_an_earlier_picture_is_made_again():
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc, _ = _tiled(size=16)
+    a, b, c = _at(sc, 16, 1), _at(sc, 8, 2), _at(sc, 16, 3)
+    sv = SlangViewport(a, warm=0, renderer_kw={"room": True})
+    plan = sv.plan_retile(c)
+    assert sv.retile(b, warm=0) and sv.retile(c, warm=0, plan=plan)
+    assert np.abs(_frames(sv) - _frames(SlangViewport(c, warm=0))).max() <= 1e-5
+
+
+def test_a_channel_this_core_does_not_draw_never_needs_a_new_renderer():
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc, _ = _tiled(size=16)
+    plain = ("colour", "roughmetal")
+    sv = SlangViewport(_at(sc, 16, 1, plain), warm=0, renderer_kw={"room": True})
+    for s in (_at(sc, 8, 2), _at(sc, 16, 2), _at(sc, 16, 5, plain)):
+        assert sv.retile(s, warm=0)
+        assert np.abs(_frames(sv) - _frames(SlangViewport(s, warm=0))).max() <= 1e-5
+
+
+def test_float_channels_have_room_too():
+    """A scene with skin draws glow and anisotropy from the tiles: they follow, and one the fine tiles lack waits for them."""
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc, _ = _tiled(size=16)
+    sc.materials = [type(m)(albedo=(0.5, 0.5, 0.5), bsdf=m.bsdf, subsurface=0.3) for m in sc.materials]
+    fine, quick = _at(sc, 16, 1), _at(sc, 8, 2)
+    sv = SlangViewport(fine, warm=0, renderer_kw={"room": True})
+    assert sv.r._fr6 is not None
+    for s in (quick, _at(sc, 16, 3), quick, fine):
+        assert sv.retile(s, warm=0)
+        assert np.abs(_frames(sv) - _frames(SlangViewport(s, warm=0))).max() <= 1e-5
+    plain = SlangViewport(_at(sc, 16, 1, ("colour", "roughmetal")), warm=0, renderer_kw={"room": True})
+    assert plain.retile(quick, warm=0) and not plain.retile(fine, warm=0)
+
+
+def test_without_room_coarser_tiles_are_refused():
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc, _ = _tiled(size=16)
+    sv = SlangViewport(_at(sc, 16, 1), warm=0)
+    assert not sv.retile(_at(sc, 8, 2), warm=0)
+
+
+def test_the_film_preview_waits_for_the_fine_tiles():
+    """Its last picture has the paint from before: it must not come back over a quick one."""
+    from orrunrender.slang.viewport import FILM_AFTER, SlangViewport
+
+    class Film:
+        scenes, wanted, alive, busy = 0, 0, True, False
+
+        def set_scene(self, _s):
+            self.scenes += 1
+
+        def stop(self):
+            pass
+
+        def want(self, _c):
+            self.wanted += 1
+
+        def latest(self, _c):
+            return None
+
+        def close(self):
+            pass
+
+    sc, _ = _tiled()
+    film = Film()
+    sv = SlangViewport(_at(sc, 16, 1), warm=0, renderer_kw={"room": True}, film_preview=film)
+    n = film.scenes
+    assert sv.retile(_at(sc, 8, 2), warm=0, film=False)
+    sv._film_due = None
+    _frames(sv, FILM_AFTER + 3)
+    assert (film.scenes, film.wanted) == (n, 0)
+    assert sv.retile(_at(sc, 16, 3), warm=0)
+    sv._film_due = 0.0
+    _frames(sv, FILM_AFTER + 3)
+    assert film.scenes == n + 1 and film.wanted

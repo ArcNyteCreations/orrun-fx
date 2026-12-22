@@ -805,8 +805,9 @@ class BrickStore:
         as ``put_texels`` of all the texels gives, with only a few runs of ``batch`` tiles decoded at a time."""
         self.put_all_blocks([(ch, blocks)], batch)
 
-    def put_all_blocks(self, put: list, batch: int = 2048) -> None:
-        """``put_blocks`` of several (channel, blocks), their coarser levels worked out side by side."""
+    def put_all_blocks(self, put: list, batch: int = 2048, step=lambda: None) -> None:
+        """``put_blocks`` of several (channel, blocks), their coarser levels worked out side by side. ``step`` is called
+        now and then; what it raises stops the work, and the store is then of no use."""
         from concurrent.futures import ThreadPoolExecutor
 
         if not put:
@@ -841,8 +842,15 @@ class BrickStore:
                     done[ch.name] = out = np.empty((P.ntiles, k * k, nbytes), np.uint8)
                     out[:] = self.encode_texels(ch, np.broadcast_to(np.asarray(ch.default, np.float32)[:3], (1, ch.r * ch.r, 3)))
                 jobs = [(ch, a, b) for ch, _ in put for a, b in zip(ends[:-1], ends[1:], strict=True) if b > a]
-                for name, key, blocks in pool.map(halve, jobs):
-                    done[name][key] = blocks
+                todo = [pool.submit(halve, j) for j in jobs]
+                try:
+                    for t in todo:
+                        name, key, blocks = t.result()
+                        done[name][key] = blocks
+                        step()
+                except BaseException:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
                 for name, out in done.items():
                     P.tiles[name] = out.reshape(-1, out.shape[-1])
                     P._decoded.pop(name, None)
