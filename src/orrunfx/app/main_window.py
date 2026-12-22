@@ -8218,12 +8218,27 @@ class MainWindow(QMainWindow):
             older.path.rename(older.path.with_name(older.path.stem.replace("session-", "old-") + ".json"))
         return choice
 
+    def recovery_at_start(self, scene_given: bool, folder=None, ask=None) -> str:
+        """``offer_recovery`` at the app's start. A window opened on a scene shows that scene: a question would wait in
+        front of it, and its Recover would replace what was asked for. It only says that a copy is kept ("kept"); the
+        next start without a scene offers it."""
+        if not scene_given:
+            return self.offer_recovery(folder, ask)
+        from . import recovery as R
+
+        found = R.leftovers(Path(folder) if folder else None)
+        if found:
+            self.notice(f"Orrun FX closed unexpectedly last time. Its scene is kept ({found[0].describe()}): start "
+                        "the app without a file to recover it.", 12000)
+        return "kept" if found else "none"
+
     def _ask_recovery(self, text: str) -> str:
         box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
         rec = box.addButton("Recover", QMessageBox.AcceptRole)
         dis = box.addButton("Discard", QMessageBox.DestructiveRole)
         box.addButton("Decide Later", QMessageBox.RejectRole)
         box.setDefaultButton(rec)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint)  # it holds the window until answered: never behind another app
         box.exec()
         return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
 
