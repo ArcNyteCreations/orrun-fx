@@ -162,10 +162,8 @@ jobs:
         with:
           path: test-durations.json
           key: test-durations-none
-          # v2: a cancelled run saved an empty map under the old name (2026-12-21); the second is the last good one
-          restore-keys: |
-            test-durations-v2-
-            test-durations-43f56747251bc1d1ce6401463fb9913277133b9f-
+          # v2: a cancelled run saved an empty map under the old name (2026-12-21). None yet: tests/test-times-seed.json
+          restore-keys: test-durations-v2-
           enableCrossOsArchive: true
       - id: tier
         # The PR tier (src/orrunfx/cloud/pr_tier.py, docs/TESTING.md "What runs where"): tests over 8 s on main,

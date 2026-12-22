@@ -26,7 +26,17 @@ def test_map_merges_workers_and_keeps_the_larger_time(tmp_path):
     assert m["tests"]["tests/b.py::u"] == {"setup": 20.0, "call": 0.0}
 
 
-def test_a_cancelled_run_never_empties_the_map(tmp_path, capsys):
+def test_without_a_map_the_seed_balances_the_parts(tmp_path):
+    seed = pr_tier.read_map(tmp_path / "none.json")
+    assert len(seed["tests"]) > 50 and all(pr_tier.module_of(n).startswith("tests/") for n in seed["tests"])
+    m = tmp_path / "map.json"
+    name = next(iter(seed["tests"]))
+    m.write_text(json.dumps({"version": 1, "tests": {name: {"setup": 0, "call": 0.5}}}))
+    assert pr_tier.read_map(m)["tests"][name]["call"] == 0.5  # main's own times go over it
+
+
+def test_a_cancelled_run_never_empties_the_map(tmp_path, monkeypatch):
+    monkeypatch.setattr(pr_tier.read_map, "__defaults__", (None,))  # no seed: only the maps below
     """2026-12-21: a cancelled run saved a map of no tests; every part was then split by test count for a day."""
     old, out, parts = tmp_path / "old.json", tmp_path / "new.json", tmp_path / "parts"
     parts.mkdir()
@@ -81,10 +91,10 @@ def test_deselect_rules():
     assert not pr_tier.deselected("tests/components/test_x.py::t", {"tests/components/test_x.py::"})
 
 
-def test_no_map_means_static_rules_only(tmp_path):
+def test_no_map_means_the_seeds_heavy_tests(tmp_path):
     out = subprocess.run([sys.executable, "-m", "orrunfx.cloud.pr_tier", "heavy", "--map", str(tmp_path / "none.json")],
                          capture_output=True, text=True, check=True, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
-    assert out.stdout == ""
+    assert out.stdout.split("\n")[:-1] == pr_tier.heavy(pr_tier.read_map(None)) != []
 
 
 def test_plugin_deselects_and_records_times(tmp_path):

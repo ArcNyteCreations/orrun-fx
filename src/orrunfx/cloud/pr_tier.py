@@ -44,13 +44,20 @@ def module_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0] + "::"
 
 
-def read_map(path: Path | None) -> dict:
-    """The map at ``path``; one with no tests when it is missing or damaged."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
-    except (OSError, ValueError):
-        data = {}
-    return data if isinstance(data.get("tests"), dict) else {"version": 1, "tests": {}}
+# the slowest tests' times from the merge queue's logs (2026-12-22): what the map falls back to when the Actions cache
+# has lost it, so the parts stay balanced until main's next run. Not kept up to date: main's times go over it.
+SEED = Path(__file__).resolve().parents[3] / "tests" / "test-times-seed.json"
+
+
+def read_map(path: Path | None, seed: Path = SEED) -> dict:
+    """The map at ``path`` over the ``seed``; a file that is missing or damaged counts as empty."""
+    tests: dict = {}
+    for f in (seed, path):
+        try:
+            tests.update(json.loads(f.read_text(encoding="utf-8"))["tests"] if f else {})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return {"version": 1, "tests": tests}
 
 
 def build(inputs: Path, base: dict | None = None) -> dict:

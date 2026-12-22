@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from orrunfx.cloud.pr_tier import deselected, longest_first, module_of, module_seconds, shards
+from orrunfx.cloud.pr_tier import deselected, longest_first, module_of, module_seconds, read_map, shards
 
 
 def _on(name: str) -> bool:
@@ -45,10 +45,7 @@ class TierPlugin:
         spec, path = os.environ.get("ORRUNFX_SHARD", ""), os.environ.get("ORRUNFX_DURATIONS_MAP", "")
         if not spec and not path:
             return
-        try:
-            durations = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            durations = {}
+        durations = read_map(Path(path) if path else None)
         seconds = module_seconds([i.nodeid for i in items], durations)
         if spec:
             k, n = (int(x) for x in spec.split("/"))
@@ -58,7 +55,7 @@ class TierPlugin:
                 config.hook.pytest_deselected(items=drop)
                 items[:] = [i for i in items if plan.get(module_of(i.nodeid)) == k]
             self.shard = f"shard {k}/{n}: {len(items)} tests"
-        if durations:
+        if durations["tests"]:
             items[:] = [items[i] for i in longest_first([i.nodeid for i in items], seconds)]
 
     def _tier(self, config, items):
