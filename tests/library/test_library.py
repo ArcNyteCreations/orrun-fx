@@ -552,7 +552,7 @@ def test_a_bundle_with_a_broken_description_is_refused_plainly(tmp_path, raw):
 # -- pictures ---------------------------------------------------------------------------------------------------------
 def test_every_preset_the_app_ships_has_its_picture():
     """A new preset needs one too: scripts/library_pictures.py makes what is missing."""
-    rows = SRC._built_in()
+    rows = [*SRC._built_in(), *SRC._skies()]
     assert [r["ref"] for r in rows if not r["picture"]] == []
     shown = {Path(r["picture"]) for r in rows}
     assert {f for f in SRC.PICTURES.rglob("*") if f.is_file()} == shown  # and none is left of a preset that went away

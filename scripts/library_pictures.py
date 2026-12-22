@@ -32,7 +32,11 @@ from orrunfx.library import sources as SRC  # noqa: E402
 W, H = 480, 320
 SPP = int(os.environ.get("ORRUNFX_PICTURE_SPP", "128"))
 SMOKE = ("smoke_column", "smoke_trail", "dust_puff", "steam_vent")  # seen by daylight; fire and spells by night
-FRAMES = {"explosion": 20, "spell_burst": 14, "dust_puff": 18, "candle": 30, "torch": 36, "thruster": 24}
+FRAMES = {"explosion": 8, "spell_burst": 4, "dust_puff": 10, "candle": 24, "torch": 30, "thruster": 24}  # else 48
+FINE = ("candle", "torch", "spell_burst", "spell_wisp", "explosion")  # small or quick flames, lost at half the detail
+STARTS = {  # the frame a start scene is seen at, and where the camera looks from how far
+    "fluid_tank_gate": (14, [0.6, 0.3, 0.35], 2.4), "dam_break": (12, [0.8, 0.25, 0.3], 2.7),
+    "heavy_splash": (10, [0.6, 0.3, 0.35], 2.4), "destruction_gate": (4, [0.8, 0.1, 0.5], 4.2)}
 
 
 def shape(e: Engine, kind: str, name: str, **params) -> str:
@@ -60,7 +64,7 @@ def look(e: Engine, target, distance: float, yaw: float, pitch: float, fov: floa
     return eye
 
 
-def light(e: Engine, key: str) -> None:
+def forms(e: Engine) -> None:
     """The plaster forms of a drawing class, a ball, a cone and a block: they show key, fill, rim and shadow."""
     ball = shape(e, "field_sphere", "ball", radius=0.3, center=[-0.12, -0.28, 0.3])
     cone = shape(e, "field_cone", "cone", bottom_radius=0.27, top_radius=0.0, height=1.0, center=[0.42, 0.18, 0.5])
@@ -68,7 +72,28 @@ def light(e: Engine, key: str) -> None:
                   rotation=[0, 0, 24])
     e.set_node_flag(join(e, "forms", ball, [cone, block], mode="union"), "display")
     look(e, [0.0, 0.0, 0.44], 3.1, 8.0, 10.0)
+
+
+def light(e: Engine, key: str) -> None:
+    if key == "enchanted_glow":  # aimed up at a face: the low forms sit under its light, a ball on a plinth is in it
+        plinth = shape(e, "field_box", "plinth", size=[0.3, 0.3, 0.6], center=[0, 0, 0.3], corner_radius=0.015,
+                       rotation=[0, 0, 24])
+        ball = shape(e, "field_sphere", "ball", radius=0.21, center=[0, 0, 0.8])
+        e.set_node_flag(join(e, "forms", plinth, [ball], mode="union"), "display")
+        look(e, [0.0, 0.0, 0.62], 2.4, 8.0, 6.0)
+    else:
+        forms(e)
     e.library_place(f"light:{key}")
+
+
+def hdri(e: Engine, key: str) -> None:
+    from orrunfx.look.lighting import hdri_mean
+
+    forms(e)
+    e.apply_light_preset("overcast")
+    level = e.scene.lighting["exposure"] + math.log2(hdri_mean("overcast") / hdri_mean(key))  # every sky as bright
+    e.library_place(f"hdri:{key}")
+    e.set_lighting(exposure=level)
 
 
 def smart(e: Engine, key: str) -> None:
@@ -86,14 +111,36 @@ def smart(e: Engine, key: str) -> None:
     e.apply_light_preset("product")
 
 
-def effect(e: Engine, key: str) -> None:
-    from orrunfx.gas.presets import describe
+def gas_box(e: Engine):
+    """The box round the smoke and flame there is now; None before there is any."""
+    import numpy as np
 
-    x, _y, z = next(d["size_m"] for d in describe() if d["name"] == key)
-    e.create_pyro(key, key, detail=0.5)  # half the preset's detail: more than a small picture shows
-    look(e, [0.0, 0.0, 0.4 * z], 1.7 * max(x, z), 20.0, 6.0)
-    e.apply_light_preset("overcast" if key in SMOKE else "moonlit", lo=[-0.2 * x, -0.2 * x, 0.0], hi=[0.2 * x, 0.2 * x, 0.6 * z])
+    v = e.sim.solvers["gas"].volume()
+    if v is None:
+        return None
+    seen = v["density"] > 0.05
+    if v.get("flame") is not None:
+        seen |= v["flame"] > 0.1
+    t, *cell = np.nonzero(seen)
+    if not len(t):
+        return None
+    p = (v["tiles"][t] * 8 + np.stack(cell, 1)) * v["voxel_size"] + np.array(v["translation"])
+    return np.percentile(p, 1, axis=0), np.percentile(p, 99, axis=0)
+
+
+def effect(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5)  # half the detail is more than a small picture shows
     e.step(FRAMES.get(key, 48))
+    box = gas_box(e)
+    if box is None:
+        raise RuntimeError(f"{key} has no smoke or flame at frame {FRAMES.get(key, 48)}")
+    lo, hi = box
+    wide, tall = float(max(hi[:2] - lo[:2])), float(hi[2] - lo[2])
+    look(e, (0.5 * (lo + hi)).tolist(), 2.4 * max(tall, wide / 1.4), 20.0, 6.0)
+    ground = np.array([lo[0], lo[1], 0.0])
+    e.apply_light_preset("overcast" if key in SMOKE else "moonlit", lo=ground.tolist(), hi=hi.tolist())
 
 
 def terrain(e: Engine, key: str) -> None:
@@ -101,17 +148,20 @@ def terrain(e: Engine, key: str) -> None:
 
     e.library_place(f"terrain:{key}")
     lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
-    size, mid = float(max(hi[:2] - lo[:2])), 0.5 * (lo + hi)
-    look(e, mid.tolist(), 1.55 * size, 32.0, 24.0)
+    look(e, (0.5 * (lo + hi)).tolist(), 1.35 * float(np.linalg.norm(hi - lo)), 32.0, 30.0)
     e.apply_light_preset("golden_hour")
 
 
 def start(e: Engine, key: str) -> None:
     e.library_place(f"start:{key}")
-    e.step(30)
+    frame, target, distance = STARTS.get(key, (30, None, 0.0))
+    e.step(frame)
+    if target is not None:
+        look(e, target, distance, 28.0, 16.0)
 
 
-MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect}  # the quick ones first
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
+        "hdri": hdri}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:
@@ -126,7 +176,21 @@ def picture(ref: str, out: Path) -> None:
         raise RuntimeError(f"no picture at {png}")
 
 
+def skies() -> None:
+    """The photographed skies some lights use, put where the app keeps them; without them a sky is plain grey."""
+    from orrunfx.components import manifest, store
+    from orrunfx.look.lighting import HDRIS, hdri_path
+
+    store.activate()
+    if any(hdri_path(k) is None for k in HDRIS):
+        for name, why in store.install_many([manifest.load().get(i) for i in ("hdri-overcast", "hdri-set")]).items():
+            if why:
+                raise SystemExit(f"{name} did not download: {why}")
+        store.activate()
+
+
 def main(want: list[str]) -> int:
+    skies()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
     if want:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
