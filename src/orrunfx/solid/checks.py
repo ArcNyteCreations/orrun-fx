@@ -7,8 +7,9 @@ from __future__ import annotations
 import numpy as np
 
 
-def crossings(x: np.ndarray, tris: np.ndarray) -> int:
-    """Edges that pass through a triangle they do not share a corner with (static test on one state)."""
+def crossings(x: np.ndarray, tris: np.ndarray, which: bool = False):
+    """Edges that pass through a triangle they do not share a corner with (static test on one state).
+    ``which``: the crossed triangles instead of the count."""
     from scipy.spatial import KDTree
 
     x = np.asarray(x, np.float64)
@@ -18,7 +19,7 @@ def crossings(x: np.ndarray, tris: np.ndarray) -> int:
     size = np.linalg.norm(x[tris[:, 0]] - x[tris[:, 1]], axis=1).max() * 1.5
     tree = KDTree(cen)
     mid = 0.5 * (x[e[:, 0]] + x[e[:, 1]])
-    hits = 0
+    hits, crossed = 0, []
     for at in range(0, len(e), 1024):
         near = tree.query_ball_point(mid[at : at + 1024], size)
         i = at + np.repeat(np.arange(len(near)), [len(k) for k in near])
@@ -34,5 +35,7 @@ def crossings(x: np.ndarray, tris: np.ndarray) -> int:
         a, b, p0, p1, p2, n, da, db = (k[w] for k in (a, b, p0, p1, p2, n, da, db))
         q = a + (b - a) * (da / (da - db))[:, None]
         c = np.stack([(np.cross(v - u, q - u) * n).sum(1) for u, v in ((p0, p1), (p1, p2), (p2, p0))], 1)
-        hits += int(((c >= 0).all(1) | (c <= 0).all(1)).sum())
-    return hits
+        hit = (c >= 0).all(1) | (c <= 0).all(1)
+        hits += int(hit.sum())
+        crossed.append(t[w][hit])
+    return np.unique(np.concatenate(crossed)) if which else hits

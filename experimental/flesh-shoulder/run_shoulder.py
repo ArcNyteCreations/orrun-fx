@@ -44,7 +44,7 @@ def main():
             for i in range(0, len(raw), 30000):
                 print(f"FLESHX {case} {raw[i:i + 30000]}", flush=True)
         st = s.skin_stretch(x)
-        say(case=case, **tm, worst_inside_out_pct=round(max(worst), 3), crossings=int(crossings(x, s.tri)), skin=len(s.tri), stretch_p99=round(float(np.quantile(st, 0.99)), 2), stretch_max=round(float(st.max()), 2))
+        say(case=case, **tm, worst_inside_out_pct=round(max(worst), 3), crossed_pct=round(100 * len(crossings(x, s.tri, which=True)) / len(s.tri), 2), skin=len(s.tri), stretch_p99=round(float(np.quantile(st, 0.99)), 2), stretch_max=round(float(st.max()), 2))
         J, vol = s.J(x), s.m.tet_p[:, 9].astype(np.float64)
         say(case=case, volume_pct=round(100 * (np.average(J, weights=vol) - 1), 2), muscles={n: round(100 * (np.average(J[s.muscle == i], weights=vol[s.muscle == i]) - 1), 1) for i, n in enumerate(s.names) if (s.muscle == i).sum() > 100})
 

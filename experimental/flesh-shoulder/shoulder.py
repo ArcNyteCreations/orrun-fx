@@ -9,11 +9,13 @@ import scipy.sparse.linalg as spl
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "flesh-arm"))
-from arm import BELLY, FAT, MUSCLE, PASSIVE, PULL, SHORTEST, SKIN, Arm, boundary, rot, smooth  # noqa: E402
+from arm import BELLY, FAT, MUSCLE, PASSIVE, PULL, SHORTEST, Arm, boundary, rot, smooth  # noqa: E402
 
 from orrunfx.solid.model import SolidModel  # noqa: E402
 
 TRUNK, CLAVICLE, SCAPULA, HUMERUS = 1, 2, 3, 4
+GAP = 0.004  # [m]
+SKIN = 200.0  # [N/m], ten times the arm's: a raise stretches the armpit skin far more than a bent elbow
 RAISERS = ("Acromial part of left deltoid", "Clavicular part of left deltoid", "Left supraspinatus")
 
 
@@ -21,9 +23,21 @@ class Shoulder(Arm):  # reuses J, report and carry
     def __init__(self, path, contact=True, bulk=5.0e5, fat=FAT):
         self.d = d = dict(np.load(path))
         self.x = x = d["x"].astype(np.float64)
+        # the armpit's two walls are cut from one sheet: open them by up to GAP, and tell contact how far apart they are
+        # along the skin (down one wall and up the other), or it takes them for neighbours and lets them through
+        cell, deep = float(d["cell"]), np.maximum(float(d["pit"]) - x[:, 2], 0.0)
+        n = np.bincount(d["tet"].ravel(), minlength=len(x))
+        mid = np.bincount(d["tet"].ravel(), np.repeat(x[d["tet"]].mean(1)[:, 0], 4), len(x)) / np.maximum(n, 1)
+        wall = np.abs(x[:, 0] - float(d["side"])) < 0.5 * cell
+        arm = np.where(wall, mid, x[:, 0]) > float(d["side"])
+        x[wall, 0] += (np.where(arm, 0.5, -0.5) * np.minimum(GAP, 0.2 * deep))[wall]
         self.hold = hold = d["hold"]
         self.names = [str(n) for n in d["names"]]
-        live = (hold[d["tet"]] == 0).any(1)
+        h = hold[d["tet"]]
+        live = (h == 0).any(1)
+        skin = self.outside(boundary(d["tet"][live]))
+        # joint space: a piece held by two bones slides in life, so it is left out instead of being crushed between them
+        live &= np.where(h > 0, h, 9).min(1) >= h.max(1)
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live], d["fill"][live].astype(np.float64)
         m = SolidModel(np.zeros((0, 3)), np.zeros(0))
         m.add_tets(x, self.tet, 1050.0, fat + fill * (MUSCLE - fat), bulk)
@@ -35,7 +49,8 @@ class Shoulder(Arm):  # reuses J, report and carry
         m.mass[hold > 0] = 0.0
         m.gravity = (0.0, 0.0, 0.0)
         m.self_contact, m.radius = contact, 0.001
-        self.tri = self.outside(boundary(self.tet))
+        m.contact_rest = x + np.where(arm, np.minimum(2 * deep, 0.05), 0.0)[:, None] * [1.0, 0.0, 0.0]
+        self.tri = skin
         if contact:
             z = x[self.tri]
             e1, e2 = z[:, 1] - z[:, 0], z[:, 2] - z[:, 0]
@@ -53,7 +68,7 @@ class Shoulder(Arm):  # reuses J, report and carry
     def outside(self, tri):
         """The skin: the boundary without the inner sliding cuts (two sheets in one place), but with the armpit's."""
         tri = tri[(self.hold[tri] == 0).any(1)]
-        c = self.x[tri].mean(1)
+        c = self.d["x"].astype(np.float64)[tri].mean(1)
         key = np.round(c / float(self.d["cell"]) * 6).astype(int)
         _, inv, k = np.unique(key, axis=0, return_inverse=True, return_counts=True)
         twice = k[inv.ravel()] > 1

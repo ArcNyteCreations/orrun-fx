@@ -58,6 +58,7 @@ class SolidModel:
     pins: list = field(default_factory=list)  # (vertex, target (3,), stiffness; 0 = hard)
     shapes: np.ndarray = field(default_factory=lambda: np.zeros((0, SHAPE), np.float32))
     self_contact: bool = True
+    contact_rest: np.ndarray | None = None  # places rest_min measures between, when they are not x (folded surfaces)
     radius: float = 0.001  # contact offset per side [m]
     mu: float = 0.5
     gravity: tuple = (0.0, 0.0, -9.81)

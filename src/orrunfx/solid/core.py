@@ -118,7 +118,7 @@ class SolidCore:
         x = m.x.astype(np.float32)
         for k in ("x", "xs", "y", "xd", "xc1", "xc2", "kin_a", "kin_b"):
             self._buf(k, x, np.float32)
-        self._buf("rest", x, np.float32)
+        self._buf("rest", x if m.contact_rest is None else m.contact_rest, np.float32)
         self._buf("v", m.v, np.float32)
         self._buf("vprev", m.v, np.float32)
         self._fresh = True  # first step: vprev one gravity step behind, so the first guess falls with gravity
