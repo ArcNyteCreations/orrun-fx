@@ -24,7 +24,11 @@ from typing import Any
 TEXT_ARGS = frozenset({"expression", "description", "note", "text", "instruct", "help", "label", "new_name",
                        "prompt", "message", "caption", "title", "name"})
 # free text of one command only (a script's code is checked call by call inside the script, not as a path)
-COMMAND_TEXT_ARGS = {"run_script": frozenset({"code", "label"}), "search_api": frozenset({"query"})}
+COMMAND_TEXT_ARGS = {"run_script": frozenset({"code", "label"}), "search_api": frozenset({"query"}),
+                     # words about an asset, never opened as files ("CC-BY 4.0 https://...", a link to a site)
+                     "library_search": frozenset({"words"}),
+                     "library_save": frozenset({"about", "licence", "source"}),
+                     "library_edit": frozenset({"about", "licence", "source"})}
 _SYSTEM = ("/etc", "/bin", "/sbin", "/usr", "/boot", "/lib", "/lib64", "/proc", "/sys", "/dev", "/var/spool",
            "/private/etc", "/private/var", "/library", "/system")
 _WINDOWS = ("windows", "program files", "program files (x86)", "programdata", "appdata")

@@ -1336,6 +1336,9 @@ class Graph:
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
         self.register_assets()
+        notes = self.data.get("library")
+        if notes is not None and not (isinstance(notes, dict) and all(isinstance(v, dict) for v in notes.values())):
+            raise GraphError("graph library is {name: {id, name, version}}")
         for k in list(self.nodes):
             n = self._mut(k)  # missing parameters and keys are filled in place
             if n.get("type") not in NODE_TYPES:
