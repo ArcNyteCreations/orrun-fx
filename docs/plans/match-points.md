@@ -22,7 +22,8 @@ the other, says how far off it is at points it never saw, and moves one region's
    left and right that do not mirror, a midline point off the middle, swapped sides. It only asks for a look.
 5. **Transfer** (`character/match/transfer.py`): inside a region round chosen points, the target's mesh is refined to
    the source's detail and takes the source's surface plus a smooth correction that meets the target in position and
-   slope. Outside the region every vertex and triangle stays exactly as it was. Writes a new OBJ; never overwrites.
+   slope. Outside the region every vertex, polygon, UV and material stays exactly as it was. Writes a new OBJ; never
+   overwrites. The file's normals and groups are not written (the command and the window say so).
 6. **Commands** for code mode: `match_start`, `match_set_point`, `match_remove_point`, `get_match`, `match_remove`,
    `match_check`, `match_transfer`.
 7. **Obelisk test**: Arc clicks the points on the CC4 body and the FemFatal sculpt; check and transfer run there on the
