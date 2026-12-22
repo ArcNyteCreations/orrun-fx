@@ -741,6 +741,8 @@ class GasDomain:
     # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
     # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
     advection: str = "conservative"
+    # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
+    glow: dict = field(default_factory=dict)
     # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
     # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
     engine: str = "simkit"

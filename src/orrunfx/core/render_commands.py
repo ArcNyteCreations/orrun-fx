@@ -184,7 +184,8 @@ class RenderCommands:
         settings = O.Settings.of(rs.__dict__)
         cam = shot_camera(rs.camera)
         rows = []
-        if todo:
+        still = not self.scene.object_names()  # effects and other node geometry alone: nothing to simulate
+        if todo and not still:
             sim = self._ensure_sim()
             if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides
                 raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
@@ -202,7 +203,7 @@ class RenderCommands:
                 snaps[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
 
         for i, f in enumerate(todo or [None]):
-            if f is not None:
+            if f is not None and not still:
                 n = f - self.sim.frame
                 if blur > 0.0 and n >= 1:  # the frame before f is where the shutter opens from
                     if n > 1:
@@ -211,9 +212,9 @@ class RenderCommands:
                     n = 1
                 if n > 0:
                     self.step(n)
-            shot = O.shot_from_engine(self, camera=cam)
+            shot = O.shot_from_engine(self, camera=cam, frame=f if still else None)
             nxt = None
-            if blur > 0.0 and f is not None:  # where things go next: one frame on
+            if blur > 0.0 and f is not None and not still:  # where things go next: one frame on
                 snaps[shot.frame] = shot.snap
                 if i < len(todo) - 1 or not _look_ahead(self, snaps):  # the last frame: the sim stays on it
                     self.step(1)

@@ -101,6 +101,8 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
         m = getattr(viewport, "overlay_display", None)
         if m is not None:
             _display_mesh(shot, m)
+    for m in getattr(viewport, "overlay_effects", ()):
+        _display_mesh(shot, m)
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
         if name not in shot.hidden:
             st = O.strands_from_segments(segs, name=name)
@@ -125,7 +127,31 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     return shot
 
 
+def shot_at(viewport, engine, camera=None) -> O.Shot:
+    """:func:`shot_from_view` with the displayed geometry and the effects cooked for the shot's own frame, not as the view
+    last drew them (they reach it a moment later): what a final render takes."""
+    shot = shot_from_view(viewport, engine, camera)
+    disp = engine.scene.graph.get("display")
+    live = getattr(viewport, "overlay_field", None)
+    was = {getattr(m, "label", "") for m in (getattr(viewport, "overlay_display", None), *getattr(viewport, "overlay_effects", ()))
+           if m is not None}
+    if not was and not engine.effect_outputs():
+        return shot
+    shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]
+    shot.strands = [s for s in shot.strands if s.name not in was]
+    shot.effects = []
+    if disp and live is None:
+        try:
+            O.geometry_items(shot, disp, engine.geometry(disp, frame=shot.frame))
+        except Exception:  # noqa: BLE001 - a node without geometry: nothing to draw
+            pass
+    O.shot_outputs(shot, engine, disp)
+    return shot
+
+
 def _display_mesh(shot: O.Shot, m) -> None:
+    if getattr(m, "geo", None) is not None:
+        shot.effects.append((m.label or "geometry", m.geo))
     tris = np.asarray(getattr(m, "tris", ()), np.int64).reshape(-1, 3)
     pts = np.asarray(getattr(m, "points", ()), np.float64).reshape(-1, 3)
     if len(tris) and len(pts):
@@ -203,7 +229,7 @@ class FinalRender(QObject):
             for f in frames or [None]:
                 if f is not None:
                     win._show(win.frames[f])
-                shot = shot_from_view(win.viewport, win.engine, cam)
+                shot = shot_at(win.viewport, win.engine, cam)
                 scene, n = O.build_motion_scene(shot, settings.width, settings.height,
                                                 settings.shutter if settings.motion_blur else 0.0,
                                                 *neighbour_snaps(win.frames, shot.frame, settings.motion_blur))

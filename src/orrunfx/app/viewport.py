@@ -245,6 +245,7 @@ class ViewportControls:
         # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
         self.overlay_templates: list = []
+        self.overlay_effects: tuple = ()  # OverlayMesh of each Effect Output that is not the displayed node
         self.overlay_template_fields: list = []  # template-flagged field nodes (LiveField), faint lines
         self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
@@ -260,7 +261,7 @@ class ViewportControls:
         from ..core import stream
         from . import geo_overlay as O
 
-        shown = [m for m in (self.overlay_display, *self.overlay_templates) if m is not None]
+        shown = [m for m in (self.overlay_display, *self.overlay_effects, *self.overlay_templates) if m is not None]
         streamed = [m for m in shown if m.stream is not None]
         stream.keep_only([m.stream for m in streamed])
         if not streamed and self._stream_poll is None:
@@ -1548,6 +1549,13 @@ class Viewport(ViewportControls, QWidget):
             else:
                 self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
+        for e in (m, *self.overlay_effects):
+            if e is not None and len(e.lines):  # curves and effects in their own colours
+                for pts, col in O.colour_groups(e.lines.reshape(-1, 6), e.line_rgb):
+                    self._segments(p, pts.reshape(-1, 3), w, h, QColor.fromRgbF(*col), 1.5)
+        for e in self.overlay_effects:
+            self._segments(p, O.crosses(e.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
+            self._segments(p, e.edges, w, h, QColor(TOKENS["geo.display"]), 1.0)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
         self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)

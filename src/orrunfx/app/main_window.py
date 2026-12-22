@@ -6036,7 +6036,8 @@ class MainWindow(QMainWindow):
                         templates.append(m)
                     if lf is not None:
                         template_fields.append(lf)
-            return status, display, live, err, templates, template_fields
+            effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
+            return status, display, live, err, templates, template_fields, effects
 
         self.geo_jobs.submit("flags", work, self._apply_flags)
 
@@ -6044,7 +6045,7 @@ class MainWindow(QMainWindow):
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields = result
+        status, display, live, err, templates, template_fields, effects = result
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -6053,6 +6054,7 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_display = display
         self.viewport.overlay_field = live
         self.viewport.overlay_templates = templates
+        self.viewport.overlay_effects = effects
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):

@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The gate for "everything shows up in the renderer" (docs/plans/energy-effects.md): one scene that holds one of each
+effect, read the way final renders read it."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("orrunrender")
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.render import orrun as O
+
+
+@pytest.fixture
+def engine():
+    e = Engine()
+    e.new_scene()
+    return e
+
+
+def wire(e, *chain, out=None):
+    """Nodes one after another by their geometry sockets (each ``(type, id, params)``), the last into an Effect Output."""
+    prev = None
+    for kind, name, params in chain:
+        e.create_node(kind, name, params)
+        if prev is not None:
+            e.connect(prev, out or "geometry", name, "geometry")
+            out = None
+        prev = name
+    e.create_node("effect_output", f"{prev}_out")
+    e.connect(prev, "geometry", f"{prev}_out", "geometry")
+
+
+def everything(e):
+    wire(e, ("black_hole", "hole", {"position": [0, 6, 3]}))
+    wire(e, ("star_sky", "stars", {}))
+    wire(e, ("grid", "dots", {}), ("scatter", "loose", {}), ("glow_look", "sparks", {"radius": 0.01}))
+    wire(e, ("line", "wire", {}), ("glow_look", "beam", {"radius": 0.02, "strength": 5.0}))
+    wire(e, ("sphere_mesh", "ball", {}), ("energy_surface", "shield", {}))
+    wire(e, ("portal", "door", {"position": [2, 0, 1]}))
+
+
+def scene_of(e):
+    return O.build_scene(O.shot_from_engine(e), 64, 48)
+
+
+def test_one_of_each_reaches_the_render(engine):
+    everything(engine)
+    sc, notes = scene_of(engine)
+    assert sc.hole is not None and np.allclose(sc.hole.position, (0, 6, 3), atol=1e-5) and sc.hole.radius == pytest.approx(0.5)
+    assert sc.stars is not None
+    names = {g.name for g in sc.glows}
+    assert {"sparks_out", "beam_out"} <= names, (names, notes)
+    assert len(sc.energy) == 1 and len(sc.portals) == 1
+    assert not any(m.name.startswith(("ball", "shield", "door")) for m in sc.meshes)  # effects are not surfaces too
+
+
+def test_a_portal_goes_where_it_says(engine):
+    wire(engine, ("portal", "door", {"position": [2, 0, 1], "to_position": [7, 3, 1], "to_size": 1.8, "size": 0.9}))
+    sc, _ = scene_of(engine)
+    p = sc.portals[0]
+    assert np.allclose(p.here[:, 3], (2, 0, 1), atol=1e-6) and np.allclose(p.there[:, 3], (7, 3, 1), atol=1e-6)
+    assert np.linalg.norm(p.here[:, 0]) == pytest.approx(0.9) and np.linalg.norm(p.there[:, 0]) == pytest.approx(1.8)
+    assert np.allclose(p.here[:, 2] / 0.9, (0, -1, 0), atol=1e-6)
+
+
+@pytest.mark.parametrize("socket", ["edge", "surface"])
+def test_what_goes_on_a_portal_is_chosen_with_nodes(engine, socket):
+    look = ("glow_look", "look", {"radius": 0.02}) if socket == "edge" else ("energy_surface", "look", {})
+    engine.create_node("portal", "door", {})
+    engine.create_node(*look)
+    engine.connect("door", socket, "look", "geometry")
+    for n in ("door", "look"):
+        engine.create_node("effect_output", f"{n}_out")
+        engine.connect(n, "geometry", f"{n}_out", "geometry")
+    sc, _ = scene_of(engine)
+    assert len(sc.portals) == 1
+    assert len(sc.glows) == (socket == "edge") and len(sc.energy) == (socket == "surface")
+    if socket == "surface":  # just in front of the opening, on the side it faces
+        assert np.all(np.asarray(sc.energy[0].vertices)[:, 1] < 0.0)
+    engine.delete_node("look")
+    sc, _ = scene_of(engine)
+    assert len(sc.portals) == 1 and not sc.glows and not sc.energy  # bare, it still shows the other place
+
+
+def test_an_unwired_or_bypassed_output_draws_nothing(engine):
+    engine.create_node("effect_output", "empty")
+    engine.create_node("star_sky", "stars")
+    assert engine.effect_outputs() == []
+    engine.connect("stars", "geometry", "empty", "geometry")
+    assert engine.effect_outputs() == ["empty"]
+
+
+def test_messages_say_what_to_wire(engine):
+    engine.create_node("grid", "dots")
+    engine.create_node("gas_node_glow", "g")
+    engine.connect("dots", "geometry", "g", "geometry")
+    with pytest.raises(CommandError, match="Gas Volume"):
+        engine.geometry("g")
+
+
+def test_moving_effects_follow_the_frame_without_a_simulation(engine):
+    wire(engine, ("sphere_mesh", "ball", {}), ("energy_surface", "shield", {"flow": [0, 0, 2.4]}))
+    a, b = (O.build_scene(O.shot_from_engine(engine, frame=f), 64, 48)[0].energy[0].offset for f in (0, 10))
+    assert np.allclose(np.asarray(b) - np.asarray(a), (0, 0, -1.0), atol=1e-6)  # 10 frames at 24 a second
+
+
+def test_effects_draw_beside_simulated_things_and_the_displayed_node(engine):
+    engine.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
+    wire(engine, ("line", "wire", {}), ("glow_look", "beam", {"radius": 0.02}))
+    engine.build()
+    sc, _ = scene_of(engine)
+    assert any(m.name == "crate" for m in sc.meshes) and len(sc.glows) == 1

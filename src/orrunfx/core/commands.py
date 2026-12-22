@@ -2548,6 +2548,14 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             return Geometry()
         return bundle_to_geometry(value)
 
+    def effect_outputs(self) -> list[str]:
+        """The Effect Output nodes that have something wired in: what they carry is drawn in the viewport and in
+        renders whatever node is displayed (docs/EFFECTS.md)."""
+        g = self.scene.graph
+        wired = {e["to"] for e in g.get("links", ())}
+        return [k for k, n in g["nodes"].items()
+                if n["type"] == "effect_output" and k in wired and not n.get("flags", {}).get("bypass")]
+
     def field(self, node: str, frame: float = 0.0, graph: dict | None = None):
         """The FieldModel a field node outputs (its ``field`` wire), or None for any other node or an error. For
         the UI's live field view; safe from another thread, like ``geometry``."""

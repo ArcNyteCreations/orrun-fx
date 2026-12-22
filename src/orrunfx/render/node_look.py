@@ -91,7 +91,7 @@ LODS = ("far", "mid", "near")
 SPREAD = (2.0, 2.4)
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
 FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "field": "fld", "object": "emi", "collider": "emi",
-          "particles": "emi", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair",
+          "particles": "emi", "effects": "emi", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair",
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
                "out": "Output"}

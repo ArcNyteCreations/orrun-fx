@@ -2674,7 +2674,7 @@ class NodeView(QGraphicsView):
                                 ("field", "Fields (hard surface)"), ("terrain", "Terrain"),
                                 ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
-                                ("gas", "Gas"), ("solver", "Solvers"), ("output", "Output")):
+                                ("gas", "Gas"), ("effects", "Energy and light effects"), ("solver", "Solvers"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if category == "simulation" and kind is None and pick is None:
                 # a zone is its start and end added together (N4); the start and end alone are not listed
