@@ -50,6 +50,22 @@ def test_sand_and_water_meet_only_in_new_scenes(vulkan):
     assert wet.read("x")[:, 2].mean() > sand.read("x")[:, 2].mean() + 0.05
 
 
+def test_a_shot_from_before_keeps_its_solvers(vulkan):
+    """Format 21 (water, a crate and air, saved by the version before this one): the crate stays on Newton, the water
+    is plain, and air and water pass through each other."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.load_scene(str(SCENES / "format21-water-crate-air.orrun"))
+    st, water = e.scene.settings, e.scene.liquid_bodies[0]
+    assert (st.sims_together, st.rigid_engine) == (False, "newton")
+    assert (water.viscosity, water.tension, water.foam, water.ocean_wind) == (0, 0, 0, 0)
+    e.step(2)
+    assert type(e.sim.solvers["rigid"]).__name__ == "NewtonRigidSolver"
+    assert e.sim.solvers["liquid"].foam is None and e.sim.solvers["liquid"].c.ocean is None
+    assert not getattr(e.sim.solvers["gas"], "mixes", False)
+
+
 def test_a_resumed_run_equals_a_straight_one(vulkan):
     from orrunfx.core import checkpoint
 

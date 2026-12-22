@@ -16,7 +16,7 @@ on:
             "src/orrunfx/solvers/liquid.py", "tests/flip/**", "src/orrunfx/solid/**", "tests/solid/**",
             "src/orrunfx/solvers/cloth_unified.py", "src/orrunfx/coupling/**",
             "tests/coupling/test_material_in_water.py", "tests/coupling/test_sims_together.py", "tests/coupling/test_material_in_air.py",
-            "src/orrunfx/gas/mixture.py", "src/orrunfx/rigid/**", "src/orrunfx/solvers/rigid_slang.py", "tests/rigid/**",
+            "src/orrunfx/gas/mixture.py", "src/orrunfx/gas/vk.py", "src/orrunfx/gas/flow_map_stability_gpu.py", "tests/gas/test_flow_map.py", "src/orrunfx/rigid/**", "src/orrunfx/solvers/rigid_slang.py", "tests/rigid/**",
             "src/orrunfx/destruction/bonds.py", "src/orrunfx/hair/solver*.py", "tests/hair/test_hair_engines.py",
             "src/orrunfx/solvers/character.py", "tests/coupling/test_flesh.py", "src/orrunfx/solvers/gas.py", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
@@ -46,6 +46,6 @@ jobs:
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev]" ./experimental/orrun-render
       - name: Tests
-        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread tests/simkit tests/mpm tests/flip tests/solid tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/rigid tests/hair/test_hair_engines.py
+        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread tests/simkit tests/mpm tests/flip tests/solid tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/rigid tests/hair/test_hair_engines.py tests/gas/test_flow_map.py
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
         run: python src/orrunfx/simkit/bench_replay.py --quick --frames 2 --no-slangpy --cases tunic

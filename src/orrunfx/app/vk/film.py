@@ -240,7 +240,8 @@ class FilmPass:
             R.begin_targets(enc, [self.t["hdr"], self.t["nrm"]], self.t["depth"])
             R.set_camera(view, proj, eye, L)
             R.fullscreen("sky", State(depth_test=False, depth_write=False, normals=False))
-            R._draw("ground", State(normals=False), 6, {})
+            if not view_widget.shows_sea():
+                R._draw("ground", State(normals=False), 6, {})
             tank_model = None
             if tank is not None and view_widget.show_tank:
                 lo, hi = np.array(tank.lo, float), np.array(tank.hi, float)

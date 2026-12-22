@@ -64,6 +64,27 @@ specks (`<name> foam`); hiding the water hides them.
 - Limits: a wall that cuts through cells grips up to 9 % off (1 % on the grid); a drop needs 6 cells a radius, and at
   that size its period is 9 % long and a 60 degree contact angle settles nearer 45.
 
+## Ocean
+
+**Ocean wind** on the Water node (or Add > Ocean) makes the water's box a piece cut out of open sea
+(`src/orrunfx/flip/ocean.py`): things float, splash and make foam in it as in any water, and the sea is drawn round it.
+
+- **Waves.** The heights follow the JONSWAP spectrum for the wind (m/s, 10 m up) and the distance it blew over
+  (**Wind's run**), lowered in shallow water (TMA, **Sea depth**), spread round the wind's direction as Hasselmann
+  et al. 1980 measured; formulas as collected by Horvath 2015, summed with FFTs (Tessendorf 2001) over three patches
+  that repeat at different lengths. 10 m/s over 50 km: 1.45 m waves, 38 m long. Phases come from the seed.
+- **The tank.** Its sides and floor move as linear wave theory says the sea does there (depth counted from the moving
+  surface, Wheeler 1970). Each substep the two cells round it are refilled with water that moves with the sea, so
+  water flows in and out; what splashes over a side is gone. Within 15 % of the sides the water is eased to the sea's
+  speed, so a wake does not bounce back. Linear waves carry slightly the wrong volume (a share of their steepness), so
+  the sides let in the difference: the level stays with the sea's.
+- **What to set.** The box's top is still water's level. Make it at least half a wave wide and deeper than the waves are
+  high. Waves shorter than 8 cells are left out of the tank and the sea alike. One water per Liquid Solver, no tank
+  object. It never sleeps.
+- **Limits.** The sea does not break or feel what happens in the tank (a wake ends at the side). The sea outside is a
+  surface with no chop (its crests are as round as its troughs), and at the edge of the simulated piece the FLIP
+  surface can show a slight step against it.
+
 ## Look
 
 The surface is Zhu and Bridson's particle surface built as bricks on the GPU (the MPM surface code), in two stores
@@ -77,7 +98,7 @@ glass, blue-green when deep. (The live Rendered view shows it opaque until its f
 
 ## Gates
 
-CI on lavapipe (`tests/flip`, simkit-tests workflow, about 2 minutes):
+CI on lavapipe (`tests/flip`, simkit-tests workflow, about 8 minutes):
 
 | Gate | Measure | Limit |
 | --- | --- | --- |
@@ -91,6 +112,8 @@ CI on lavapipe (`tests/flip`, simkit-tests workflow, about 2 minutes):
 | Thick flow between walls | mean speed against Poiseuille's, walls on / between grid planes | 3 %, 15 % |
 | Swinging drop | Rayleigh's period, 6 cells a radius | 10 % (8.6 % now) |
 | Foam | made against the energy the water loses (Lamarre and Melville 1991): correlation, amount per joule between a 0.3 m and a 0.8 m dam; gone when calm | 0.93, 40 %, under 10 % of the peak |
+| Ocean spectrum | a thousand buoys' records against JONSWAP / TMA, four bands of equal energy | 5 % |
+| Ocean tank | a 10 m tank in 1 m waves for 3 s: level against the sea's, shape of its middle | 8 %, 5 % of the wave height |
 | Contact angle | half ball settling at 60 and 120 degrees, no gravity | 20 degrees |
 
 The maximum particle speed never reaches 1 % of sqrt(g h) at rest: FLIP keeps a few cm/s of jitter in the top

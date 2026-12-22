@@ -521,6 +521,10 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
+    from ..solvers.liquid import body_of
+
+    if any(body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
+        return  # (open sea: a floor at its still level would cut through the waves)
     from orrunrender.look import material_from_look
 
     b.sc.materials.append(material_from_look({**_as_dict(fl), "name": "floor"},

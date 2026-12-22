@@ -392,7 +392,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _paint_grid(self):
         """The floor grid: blended over the opaque scene, depth-tested against it."""
         R, cam = self.raster, self.camera
-        if self.show_grid:
+        if self.show_grid and not self.shows_sea():
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
                    max(1.5, cam.distance * 1.2))
 
@@ -541,6 +541,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                        base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
 
+    def shows_sea(self) -> bool:
+        """An open sea is drawn: the floor at z = 0 would cut through its waves, so it is left out."""
+        from ...solvers.liquid import body_of
+
+        return any(body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
+
     def _draw_seas(self):
         """The open sea round an ocean's simulated piece, in the water's look."""
         from ...solvers.liquid import body_of
@@ -548,7 +554,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for name, (pts, tris) in (getattr(self.snapshot, "seas", None) or {}).items():
             if body_of(name) not in self.hidden:
                 self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
-                           base=self._colour(WATER_LOOK[0], "water", name), rough=WATER_LOOK[2], metallic=0.0)
+                           base=self._colour(_gamma(WATER_LOOK[0]), "water", name), rough=WATER_LOOK[2], metallic=0.0)
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()

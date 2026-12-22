@@ -194,7 +194,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
-| Ocean | Missing | Oceans are listed in `FEATURE_PARITY.md` section 6. Home: Terrain bench. |
+| Ocean | Partial | Add > Ocean: a simulated piece of open sea with the sea drawn round it (`LIQUID.md`). Missing: a sea surface alone, chop. |
 | Particle Instance | Partial | Copy to Points. |
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
 | Remesh | Have | Field Quad Remesh (F6). |
@@ -517,7 +517,7 @@ Rules for trays:
 | Paint | Layers, Brush, Masks | Material settings, texture painting tools |
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |
-| Terrain | Terrain tools, Ocean | Ocean, landscape (Missing today) |
+| Terrain | Terrain tools, Ocean | Ocean (as water, Add > Ocean), landscape (Missing today) |
 | Layout | Collections, Camera, Scene map | Collections, camera objects, annotate, quad view (Undecided) |
 
 Two verbs are in the list of twelve but not yet in the verb bar: Terrain and Layout (the bar has ten verbs, with Model

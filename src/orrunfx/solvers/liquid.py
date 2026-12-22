@@ -479,6 +479,9 @@ class LiquidSolver:
         if self.c.n and self.bodies:
             x, f = self.c.read("x"), self.c.read("flag")
             name = self.bodies[0].name
+            if self.c.ocean is not None:  # the layer round the tank is the sea's, which draws itself there
+                own = ((x >= self.c.ocean.lo) & (x <= self.c.ocean.hi))[:, :2].all(1)
+                x, f = x[own], f[own]
             for key, kind, attr in ((name, 0, "surface_maker"), (name + SPRAY, 1, "spray_maker")):
                 pts = x[f == kind]
                 if len(pts):
