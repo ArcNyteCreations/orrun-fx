@@ -53,6 +53,13 @@ def _limits(c):
     return lim
 
 
+def _readable(c):
+    """The body's limits, or None when its package is not there: the keys then play without live in-betweens."""
+    from ..solvers.character import rig_limits
+
+    return rig_limits(c.package)
+
+
 def _dofs(lim, euler: dict) -> np.ndarray:
     from ..solvers.character import pose_dofs
 
@@ -76,7 +83,7 @@ def _span_at(c, f: float) -> dict | None:
 def _live_span(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(frames, q (N, D), root (N, 4)) of a live span, worked out once per version of the keys."""
     path = os.path.abspath(c.package)
-    key = (path, os.path.getmtime(path), span["start"], span["end"], float(c.fps), c.blend)
+    key = (path, os.path.getmtime(path) if os.path.exists(path) else id(lim), span["start"], span["end"], float(c.fps), c.blend)
     now = (c.channels, c.contacts, [k.time for k in c.keys])
     with _LIVE_LOCK:
         for was, out in _LIVE.get(key, ()):
@@ -115,11 +122,11 @@ def played_pose(c, t: float, lim=None) -> dict[str, np.ndarray]:
 
     f = float(t) * float(c.fps)
     out = base_pose_at(c, t, lim)
-    span = _span_at(c, f)
+    lim = _readable(c) if lim is None else lim
+    span = _span_at(c, f) if lim is not None else None
     heads = {p.rpartition(".")[0] for p in AL.targets(c.layers) if p.rpartition(".")[2] in EULER}
     if span is None and not heads:
         return out
-    lim = _limits(c) if lim is None else lim
     if span is not None:
         got = _live_at(c, f, lim)
         assert got is not None
@@ -132,6 +139,8 @@ def played_pose(c, t: float, lim=None) -> dict[str, np.ndarray]:
                 a, b = AL.affine(c.layers, f"{j}.{comp}", f)
                 v[i] = a * v[i] + b
             out[j] = v
+        if lim is None:
+            return out
         q = _dofs(lim, out)
         if not lim.allowed(q):
             e = control.euler_of(lim, np.asarray(lim.project(q), float).reshape(-1))
@@ -144,8 +153,9 @@ def played_root(c, t: float, lim=None) -> tuple[float, float, float, float] | No
 
     f = float(t) * float(c.fps)
     root = base_root_at(c, t)
-    if _span_at(c, f) is not None:
-        got = _live_at(c, f, _limits(c) if lim is None else lim)
+    lim = _readable(c) if lim is None and _span_at(c, f) is not None else lim
+    if lim is not None and _span_at(c, f) is not None:
+        got = _live_at(c, f, lim)
         assert got is not None
         if root is not None or got[1].any():
             root = tuple(float(x) for x in got[1])
@@ -292,6 +302,8 @@ def contacts_of(c, lim, tr: Track) -> dict[str, np.ndarray]:
         speed = np.minimum(np.concatenate([v[:1], v]), np.concatenate([v, v[-1:]])) if len(v) else np.zeros(low.shape)
         out[f.joint] = (low & (speed < CONTACT_SPEED * f.leg)).any(1)
     for x in c.contacts:
+        if x["joint"] not in lim.sk.joints:  # said about another body: this one has no such joint
+            continue
         on = (tr.frames >= x["start"] - 1e-6) & (tr.frames <= x["end"] + 1e-6)
         out.setdefault(x["joint"], np.zeros(len(tr.frames), bool))[on] = x["state"] == "hold"
     return out
@@ -364,7 +376,8 @@ def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     ends = track(lim, fr[[0, -1]], c.fps, Q[[0, -1]], R[[0, -1]])
     floor = floor_of(lim, ends)
     height = float(np.ptp(lim.bind[:, 2, 3])) or 1.0
-    said = {x["joint"]: x["state"] for x in c.contacts if x["start"] <= span["start"] and x["end"] >= span["end"]}
+    said = {x["joint"]: x["state"] for x in c.contacts
+            if x["start"] <= span["start"] and x["end"] >= span["end"] and x["joint"] in lim.sk.joints}  # fmt: skip
     standing = {f.joint for f in feet(lim) if (_clearance(lim, ends, f).min(1) - floor <= 0.03 * height).all()}
     held = sorted((standing | {j for j, s in said.items() if s == "hold"}) - {j for j, s in said.items() if s == "free"},
                   key=lim.sk.index)  # fmt: skip

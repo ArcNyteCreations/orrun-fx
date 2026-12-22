@@ -420,3 +420,47 @@ def test_curves_blend_plays_the_handles(engine):
     e.anim_edit_keys({f"hero/{path}": [{"f": 0, "v": 0.0, "i": "bezier", "hr": [8, 0.0], "ht": "free"},
                                        {"f": 24, "v": 20.0, "i": "bezier", "hl": [-8, 0.0], "ht": "free"}]})  # fmt: skip
     assert e.anim_evaluate(6, "hero")["values"][f"hero/{path}"] < 4.0
+
+
+def test_a_sliding_foot_is_not_a_flight(engine):
+    """Standing keys whose feet slide a little: the weight still rests on them."""
+    e = engine
+    e.set_param("hero", "keys", [{"time": i / 2, "pose": {}, "root": [0, -0.5 * i, 0, 0]} for i in range(3)])
+    assert {s["kind"] for s in e.physics_ghost("hero")["spans"]} == {"ground"}
+
+
+def test_live_body_path_has_no_corners(engine):
+    """The hips going down and up again: the filled frames pass the middle key without a jolt."""
+    e = engine
+    e.pose_key("hero", 0, pose={}, root=[0, 0, 0, 0])
+    e.pose_drag("hero", "hand.R", [0.1, -0.35, -0.5], frame=12, relative=True)
+    e.pose_key("hero", 24, pose={}, root=[0, 0, 0, 0])
+    e.anim_inbetween("hero")
+    c = hero(e)
+    z = np.array([root_at(c, f / FPS)[2] for f in range(25)])
+    assert z[12] < -0.02
+    straight = abs(z[12]) / 12  # a path of straight lines turns round by twice this at the key
+    assert np.abs(np.diff(z, 2)).max() < 1.2 * straight
+
+
+def test_keys_can_fill_their_in_betweens_as_they_are_set(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={}, live=True)
+    e.pose_drag("hero", "hand.R", [0.1, -0.35, -0.3], frame=10, relative=True, live=True)
+    e.pose_key("hero", 20, pose={}, live=True)
+    assert [(x["start"], x["end"]) for x in hero(e).live] == [(0, 10), (10, 20)]
+    e.undo()
+    assert [(x["start"], x["end"]) for x in hero(e).live] == [(0, 10)]
+
+
+def test_a_lost_package_still_plays_its_keys_and_layers(shift):
+    e = shift
+    e.anim_inbetween("hero")
+    e.anim_layer("hero", "up", channels={"root.z": [[0, 0.1, "linear"]]})
+    c = copy.deepcopy(hero(e))
+    c.package = "/nowhere/body.usda"
+    keys = copy.deepcopy(c)
+    keys.live, keys.layers = [], []
+    a, b = pose_at(c, 0.4), pose_at(keys, 0.4)
+    assert a and all(np.allclose(a[j], b[j]) for j in b)
+    assert root_at(c, 0.4)[2] == pytest.approx(root_at(keys, 0.4)[2] + 0.1)
