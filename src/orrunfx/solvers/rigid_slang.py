@@ -18,7 +18,7 @@ from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_pla
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
 from ..destruction.rebar import GROUP as REBAR
 from ..rigid.bonds import BondTable
-from ..rigid.core import MAX_EVENTS, Part, Plane, RigidCore
+from ..rigid.core import GONE, MAX_EVENTS, WAITS, Part, Plane, RigidCore
 from ..rigid.hull import box, convex_hull
 from ..rigid.sleep import SlangRigidSleep, island_labels
 from ..scene.scene import Scene
@@ -365,7 +365,7 @@ class SlangRigidSolver:
         """Debris chunks and dust thrown out where a breakable's bonds break (none for joints)."""
         if table is None or not self.breakables:
             return None
-        from ..destruction.build import floor_height
+        from ..destruction.build import floor_height, pit_of
         from ..rigid.debris import RigidDebris
 
         from ..rigid.build import debris_of
@@ -374,7 +374,7 @@ class SlangRigidSolver:
         if not any(any(debris_of(by_name[bb.name], bb)[:2]) for bb in self.breakables):
             return None
         chunks, dust, size, kind = self._debris_rows(scene)
-        return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
+        return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind, pit=pit_of(scene))
 
     def _debris_rows(self, scene: Scene):
         from ..rigid.build import debris_of, debris_table
@@ -412,7 +412,7 @@ class SlangRigidSolver:
         """Shards of the cracks of breakables that ask for them (Breakable.shards)."""
         if table is None or not any(br.shards > 0 for br in scene.breakables if br.solver == self.name):
             return None
-        from ..rigid.shards import RigidShards
+        from ..rigid.shards import RigidShards, sizes
 
         n, facet, kind = self._shard_rows(scene, table)
         # pieces that break again open about as much crack as there was
@@ -421,7 +421,10 @@ class SlangRigidSolver:
         # or, of a solid in one piece, about the crack that takes its size apart into eight
         whole = sum(by_name[bb.name].shards * 3.0 * bb.fracture.volume ** (2 / 3) for bb in self.breakables
                     if by_name[bb.name].breaks > 0 and len(bb.fracture.pieces) == 1)
-        return RigidShards(self.core, n, facet, kind, seed=scene.settings.seed, room=int(more * n.sum() + whole))
+        late = [0.6 * (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3) for bb in self.breakables
+                if by_name[bb.name].breaks > 0 and by_name[bb.name].shards > 0]
+        return RigidShards(self.core, n, facet, kind, seed=scene.settings.seed, room=int(more * n.sum() + whole),
+                           largest=max([sizes(d)[1] for d in late], default=0.0))
 
     def _shard_rows(self, scene: Scene, table):
         from ..rigid.build import shard_table
@@ -457,7 +460,7 @@ class SlangRigidSolver:
         n = self.core.nb
         if not n:
             return Regions.empty()
-        busy = (self.core.read("held", np.int32)[:n] & 1) == 0
+        busy = (self.core.read("held", np.int32)[:n] & (1 | GONE | WAITS)) == 0  # (room for later pieces is no body)
         label = island_labels(self)
         x = self.core.read("x")[: 3 * n].reshape(n, 3).astype(np.float64)
         v = self.core.read("v")[: 6 * n].reshape(n, 6).astype(np.float64)

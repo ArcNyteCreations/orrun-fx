@@ -232,3 +232,57 @@ def test_the_drawn_floor_leaves_out_just_the_slabs():
     a, b = xy[tri[:, 1]] - xy[tri[:, 0]], xy[tri[:, 2]] - xy[tri[:, 0]]
     area = 0.5 * (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
     assert (area > 0).all() and area.sum() == pytest.approx(100.0**2 - 2 * 6.0, rel=1e-9)
+
+
+def test_a_ground_takes_one_crack_and_says_so():
+    from orrunfx.core.commands import CommandError, Engine
+
+    e = Engine()
+    r = e.create_fissure(origin=[-2, 0, 0], target=[2, 0.5, 0], width=0.3)
+    for kw in ({}, {"ground": r["ground"]}):
+        with pytest.raises(CommandError, match="already has a crack"):
+            e.create_fissure(origin=[-2, 0.4, 0], target=[2, 0, 0], **kw)
+
+
+def test_the_crack_and_the_spots_go_with_a_block_that_is_moved_scaled_or_copied():
+    from orrunfx.destruction.build import places_moved
+
+    b = ground(spots='[{"at": [1, 0, 0], "radius": 0.5, "strength": 0.3}]')
+    m = places_moved(b, (10.0, 0.0, 1.0), 2.0)
+    f, s = fissure.parse(m.fissure), json.loads(m.spots)[0]
+    assert f.path[0] == pytest.approx((6.8, 0.0, 1.0)) and f.width == pytest.approx(0.6) and f.speed == pytest.approx(32.0)
+    assert f.start == F.start and s == {"at": [12.0, 0.0, 1.0], "radius": 1.0, "strength": 0.3}
+    assert fissure.parse(places_moved(ground(), (0.0, 0.0, 0.0)).fissure) == F
+
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_fissure(origin=[-2, 0, 0], target=[2, 0.5, 0], width=0.3)
+    wire = next(w for w in e.scene.graph["links"] if w["from"] == "fissure")
+    e.create_node("array", "row", {"count": 2, "offset": [0, 20, 0]})
+    e.create_node("transform", "along", {"translate": [5, 0, 0]})
+    e.connect("fissure", "objects", "row", "objects")
+    e.connect("row", "objects", "along", "objects")
+    e.disconnect("fissure", "objects", wire["to"], wire["in"])
+    e.connect("along", "objects", wire["to"], wire["in"])
+    a, c = (np.array(fissure.parse(b.fissure).path) for b in e.scene.breakables)
+    assert a[0] == pytest.approx((3.0, 0.0, 0.0)) and c - a == pytest.approx(np.tile([0.0, 20.0, 0.0], (len(a), 1)))
+
+
+def test_dust_falls_into_the_crack_and_lies_on_the_floor_beside_it(vulkan):
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    s.breakables.append(replace(ground(), dust=2.0))
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    d = r.debris
+    x = np.zeros((d.dust_capacity, 3), np.float32)
+    x[0], x[1] = (0, 0, -0.1), (4, 0, -0.05)
+    age = np.full(d.dust_capacity, -1.0, np.float32)
+    age[:2] = 0.0
+    d._write("dx", x)
+    d._write("age", age)
+    r.step_many(1 / 1152, 48)
+    z = d._read("dx").reshape(-1, 3)[:2, 2]
+    assert z[0] < -0.1 and z[1] == 0.0

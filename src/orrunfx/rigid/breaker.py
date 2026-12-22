@@ -19,6 +19,7 @@ import numpy as np
 
 from ..destruction import cuts as C
 from ..destruction.bonds import KIND_GLUE, Bond, solver_stiffness
+from ..destruction.build import spot_strength, spots_of
 from ..destruction.rebar import GROUP as REBAR
 from ..simkit.prims import Kernels, buffer
 from .bonds import BondTable
@@ -58,6 +59,7 @@ class Breaker:
 
     def __init__(self, core, solids: list, skip: list, max_dt: float, changed=lambda: None):
         self.core, self.solids, self.changed, self.max_dt = core, solids, changed, float(max_dt)
+        self.spots = [spots_of(br) for br, _ in solids]
         self.k = Kernels.get(core.rp, "rigid_crush.slang", ("rb_crush",))
         self.copy = Kernels.get(core.rp, "words_copy.slang", ("words_copy",))["words_copy"]
         self.tree = C.Tree([br for br, _ in solids], solids[0][1].first_body)
@@ -135,8 +137,12 @@ class Breaker:
                 continue
             m = bb.material
             blow = RINGS * d / np.sqrt(m.youngs / m.density)
-            out[b] = m.tensile * br.strength * d * d / POINT, max(1.0, self.max_dt / blow)
+            out[b] = m.tensile * br.strength * self._spot(k, p.centre) * d * d / POINT, max(1.0, self.max_dt / blow)
         return out
+
+    def _spot(self, k: int, place) -> float:
+        """What weak and strong spots (``Breakable.spots``) make of the strength there."""
+        return spot_strength(self.spots[k], place) if self.spots[k] else 1.0
 
     def arm(self) -> None:
         self.core.write("crush", self.crush())
@@ -231,7 +237,7 @@ class Breaker:
         for fc in fr.facets if br.glue else ():
             if self._bond_room() <= 0:
                 break
-            a, s = fc.area, br.strength * c.glue
+            a, s = fc.area, br.strength * c.glue * self._spot(k, fc.centre)
             length = size / len(parts) ** (1 / 3)
             bond = Bond(c.first + fc.a, c.first + fc.b, fc.centre, fc.normal, tension=m.tensile * a * s, compression=m.compressive * a * s,
                         shear=m.shear * a * s, torque=m.tensile * a**1.5 / 6.0 * s, kind=KIND_GLUE, group=br.name,

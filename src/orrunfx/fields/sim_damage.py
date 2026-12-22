@@ -65,7 +65,8 @@ def damage_from_sim(scene, parts: dict[str, str], seconds: float, field_of=None)
     where a bullet leaves the wall); without it bullets make blind holes."""
     from ..audio.modal.bridge import MotionSettings, events_from_motion, mass_of
     from ..core.simulation import Simulation
-    from ..destruction.build import material_of
+    from ..core.snapshot import cuts_of
+    from ..destruction.build import break_up, material_of
     from ..destruction.materials import structural
     from ..destruction.sound import bake
 
@@ -79,7 +80,7 @@ def damage_from_sim(scene, parts: dict[str, str], seconds: float, field_of=None)
     fps = float(scene.settings.fps)
     gas = sim.solvers.get("gas")
     burner = getattr(gas, "burner", None) if gas is not None else None
-    frames = [r.body_transforms().copy()]
+    frames, cuts = [r.body_transforms().copy()], [cuts_of(r)]
     # body speeds at the start of every frame: a bullet crosses its whole path inside one frame, so the speed
     # the frame-by-frame contact finding sees is far too low
     vel = [r.state_0.body_qd.numpy()[:, :3].copy() if r.model.body_count else np.zeros((0, 3))]
@@ -88,20 +89,30 @@ def damage_from_sim(scene, parts: dict[str, str], seconds: float, field_of=None)
     for f in range(1, n + 1):
         sim.step()
         frames.append(r.body_transforms().copy())
+        cuts.append(cuts_of(r))
         vel.append(r.state_0.body_qd.numpy()[:, :3].copy() if r.model.body_count else np.zeros((0, 3)))
         if burner is not None and "rigid" in burner.sets:  # either gas engine (Warp or simkit)
             a, ch = burner.alight("rigid"), burner.char("rigid")
             for b in np.flatnonzero(a):
                 first = lit.get(int(b), (f, 0.0))[0]
                 lit[int(b)] = (first, max(float(ch[b]), lit.get(int(b), (f, 0.0))[1]))
-    baked = bake(scene, frames, fps, floor=True)
+    baked = bake(scene, frames, fps, floor=True, cuts=cuts)
     objs = {o.name: o for o in baked.objects}
     mats = {b.name: material_of(b) for b in scene.breakables}
     sizes = {o.name: max(o.size(), 1e-3) for o in baked.objects}
-    # the rigid solver's body order: rigid boxes, then each breakable's pieces (as in bake)
-    order = [o.name for o in baked.objects if o.name != "ground"]
-
-    index = {name: i for i, name in enumerate(order)}
+    # the rigid solver's body order: rigid boxes, then each breakable's pieces, then the parts of those that broke again
+    # (as in bake, which numbers a part from its breakable's first body)
+    first = {b.name: i for i, b in enumerate([b for b in scene.rigid_boxes if b.solver == "rigid"])}
+    n_bodies = len(first)
+    for b in [b for b in scene.breakables if b.solver == "rigid"]:
+        first[b.name] = n_bodies
+        n_bodies += len(break_up(b).pieces)
+    index = {}
+    for o in baked.objects:
+        if o.name != "ground":
+            head, _, k = o.name.rpartition("/")
+            index[o.name] = first[head] + int(k) if head else first[o.name]
+    name_of = {i: name for name, i in index.items()}
 
     def before(name: str, t: float) -> tuple[int, np.ndarray]:
         """The frame that starts the step a hit happened in, and the body's velocity then."""
@@ -167,9 +178,9 @@ def damage_from_sim(scene, parts: dict[str, str], seconds: float, field_of=None)
                                                    "direction": push.tolist(), "radius": R, "depth": d,
                                                    "frame": frame})
     for b, (f0, depth) in sorted(lit.items()):
-        if b >= len(order):
+        if b not in name_of:
             continue
-        name = order[b]
+        name = name_of[b]
         br = owner(name)
         if br is None:
             continue

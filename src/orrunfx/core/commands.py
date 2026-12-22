@@ -1436,6 +1436,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             ground = block_under(blocks, line[0])
         elif ground not in [b.name for b in blocks]:
             raise CommandError(f"{ground!r} is not a breakable box")
+        if any(b.name == ground and b.fissure for b in blocks):
+            raise CommandError(f"{ground!r} already has a crack running through it; change that one's curve, or give another ground")
         out: dict = {}
 
         def change(g: G.Graph):
@@ -1812,7 +1814,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 if (sim.frame in wanted) if wanted is not None else (sim.frame % every == 0 or sim.frame == end):
                     p = sim.solvers["gas"].write_vdb(out / f"gas_{sim.frame:04d}.vdb")
                     files.append({"frame": sim.frame, "file": p.name})
-            d = self.scene.gas_domains[0]
+            d = self._gas_domain()
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
                         "fps": self.scene.settings.fps,

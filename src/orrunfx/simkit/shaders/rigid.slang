@@ -38,10 +38,25 @@ struct Debris
     float* cw;       // 3: its spin
     int* kind;       // per chunk: which breakable it came off
     int* bond_kind;  // per bond
+    float* pit;      // 4 per edge of the outlines of the hole in the floor: the normal out of it, where it is, which outline
     int nbond, ncap, dcap, seed;
     float gx, gy, gz, floor_z;
-    float life, pad0, pad1, pad2;
+    float life, pit_z, pit_n, pad;
 };
+
+// what is under a place: the floor, or the bottom of the hole that fissured ground lies in
+float ground_under(Debris* d, float2 p)
+{
+    int n = int(d.pit_n);
+    bool inside = false, all = n > 0;
+    for (int k = 0; k < n; ++k)
+    {
+        float* e = d.pit + 4 * k;
+        all = all && dot(p, float2(e[0], e[1])) <= e[2];
+        if (k + 1 == n || d.pit[4 * k + 7] != e[3]) { inside = inside || all; all = true; }
+    }
+    return inside ? d.pit_z : d.floor_z;
+}
 
 struct Rigid
 {
@@ -1346,9 +1361,10 @@ void rb_debris_move(uint3 tid: SV_DispatchThreadID)
     if (i < d.ncap && d.alive[i] != 0)
     {
         float3 v = ld3(d.cv, i) + g * h, x = ld3(d.cx, i) + v * h;
-        if (x.z - d.cr[i] < d.floor_z)
+        float under = ground_under(d, x.xy);
+        if (x.z - d.cr[i] < under)
         {
-            x.z = d.floor_z + d.cr[i];
+            x.z = under + d.cr[i];
             float up = -CHUNK_RESTITUTION * v.z;
             if (up < 0.05) up = 0.0;
             float2 f = v.xy;
@@ -1367,7 +1383,8 @@ void rb_debris_move(uint3 tid: SV_DispatchThreadID)
     if (i < d.dcap && d.age[i] >= 0.0 && d.age[i] <= d.life)
     {
         float3 v = ld3(d.dv, i) * exp(-DUST_DRAG * h) + g * (DUST_GRAVITY * h), x = ld3(d.dx, i) + v * h;
-        if (x.z < d.floor_z) { x.z = d.floor_z; v.z = 0.0; }
+        float under = ground_under(d, x.xy);
+        if (x.z < under) { x.z = under; v.z = 0.0; }
         st3(d.dx, i, x);
         st3(d.dv, i, v);
         d.age[i] += h;

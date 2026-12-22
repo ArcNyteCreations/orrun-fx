@@ -448,6 +448,8 @@ def _merge(ctx, inputs, p):
       summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale!=1}]")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Move and scale everything on the wire."""
+    from ..destruction.build import places_moved
+
     t, s = p["translate"], p["scale"]
 
     def pt(v):
@@ -461,7 +463,7 @@ def _transform(ctx, inputs, p):
         fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s,
                                 emit=tuple((r[0], *pt(r[1:4]), r[4] * s ** 3) for r in f.emit)),
         tank=lambda k: replace(k, lo=pt(k.lo), hi=pt(k.hi)),
-        breakable=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents),
+        breakable=lambda b: replace(places_moved(b, t, s), position=pt(b.position), half_extents=size(b.half_extents),
                                     scale=b.scale * s, impact=None if b.impact is None else pt(b.impact)),
         domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), voxel_size=d.voxel_size * s,
                                  turbulence_size=d.turbulence_size * s),
@@ -480,6 +482,8 @@ def _transform(ctx, inputs, p):
       summary="{count} copies, each {offset:pos} on from the last")  # fmt: skip
 def _array(ctx, inputs, p):
     """Copies of every object in a row. The first keeps its name; copies are name.001, name.002, …"""
+    from ..destruction.build import places_moved
+
     src = _need(inputs, "objects", ctx)
     if src.tanks or src.gas_domains or src.mpm_domains:
         raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
@@ -504,7 +508,7 @@ def _array(ctx, inputs, p):
         boxes += [replace(b, name=name(b.name, i), position=_add(b.position, off)) for b in src.rigid_boxes]
         fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off),
                            emit=tuple((r[0], *_add(r[1:4], off), r[4]) for r in f.emit)) for f in src.fluids]
-        breakables += [replace(b, name=name(b.name, i), position=_add(b.position, off),
+        breakables += [replace(places_moved(b, off), name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
         mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
@@ -615,6 +619,8 @@ def _fissure(ctx, inputs, p):
     def crack(b: Breakable) -> Breakable:
         if b.name != under:
             return b
+        if b.fissure:
+            raise GraphError(f"node {ctx.node_id!r}: a crack already runs through {under!r}; one block takes one")
         try:
             b = replace(b, fissure=F.text(F.Fissure(path, **p)))
             check(b)

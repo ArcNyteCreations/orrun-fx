@@ -158,3 +158,26 @@ def test_a_piece_about_to_break_moves_as_its_parts_will(vulkan):
             kids = b.bodies[c.first : c.first + c.count, :3]
             assert (out[c.body, :3] > kids.min(0) - 0.25).all() and (out[c.body, :3] < kids.max(0) + 0.25).all()
             assert out[c.body, 1] > a.bodies[c.body, 1]  # pushed on the way the ram goes
+
+
+def test_a_render_uses_the_material_and_name_of_now(vulkan):
+    """The pieces are kept from render to render; what they look like and are called follows the scene."""
+    from types import SimpleNamespace
+
+    from orrunfx.destruction import cuts
+    from orrunfx.render import orrun as O
+    from orrunfx.scene.scene import Scene
+
+    def drawn(br):
+        s = Scene()
+        s.breakables.append(br)
+        shot = SimpleNamespace(scene=s, snap=SimpleNamespace(bodies=None, cuts=None, chunks=None), hidden=set(), look=SimpleNamespace(materials={}))
+        names = []
+        b = SimpleNamespace(shot=shot, notes=[], sc=SimpleNamespace(meshes=[], own_motion={}), material=lambda *a, **k: None,
+                            mesh=lambda name, *a, **k: names.append(name))
+        O._pieces(b)
+        return cuts.tree_of(s), names
+
+    old, a = drawn(Breakable("old", (0, 0, 1), (0.5, 0.1, 0.5), pieces=5, seed=2))
+    new, b = drawn(Breakable("new", (0, 0, 1), (0.5, 0.1, 0.5), pieces=5, seed=2, material="brick"))
+    assert a and b and all(n.startswith("old") for n in a) and all(n.startswith("new") for n in b)

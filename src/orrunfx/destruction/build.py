@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -91,7 +91,26 @@ def _spot_seeds(br: Breakable) -> tuple | None:
     return tuple(map(tuple, out)) or None
 
 
-def _spot_strength(spots: list, p) -> float:
+def places_moved(br: Breakable, move, scale: float = 1.0) -> Breakable:
+    """``br`` with its spots and its crack's path, which are places in the world, scaled about the origin and moved. (What
+    can't be read stays: whoever builds it says what is wrong.)"""
+    def pt(p):
+        return [round(float(c) * scale + float(m), 6) for c, m in zip(p, move, strict=True)]
+
+    new: dict[str, Any] = {}
+    try:
+        if br.spots:
+            new["spots"] = json.dumps([{**r, "at": pt(r["at"]), "radius": r["radius"] * scale} for r in json.loads(br.spots)])
+        f = fissure.parse(br.fissure)
+        if f is not None:
+            sizes = {k: getattr(f, k) * scale for k in ("speed", "width", "reach", "depth", "lift", "burst")}
+            new["fissure"] = fissure.text(replace(f, path=tuple(tuple(pt(p)) for p in f.path), **sizes))
+    except (KeyError, TypeError, ValueError):
+        return br
+    return replace(br, **new) if new else br
+
+
+def spot_strength(spots: list, p) -> float:
     """What the spots make of the strength at ``p``: a spot's own number in its middle, fading to 1 at its radius."""
     k = 1.0
     for r in spots:
@@ -213,7 +232,7 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
     whole = k
     for fc in fr.facets:
         a = fc.area
-        k = whole * _spot_strength(spots, fc.centre) if spots else whole
+        k = whole * spot_strength(spots, fc.centre) if spots else whole
         pull, slide = 1.0, 1.0
         if rings is not None:
             pull = _ring_weakness(rings, fc)
@@ -241,7 +260,7 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
                 continue
             a = float(0.5 * area2[down].sum())
             cen = (v[f[down]].mean(axis=1) * (0.5 * area2[down])[:, None]).sum(axis=0) / max(a, 1e-30)
-            k = whole * _spot_strength(spots, cen) if spots else whole
+            k = whole * spot_strength(spots, cen) if spots else whole
             out.append(Bond(first_body + p.index, -1, cen, np.array([0.0, 0.0, -1.0]),
                             tension=m.tensile * a * k, compression=m.compressive * a * k, shear=m.shear * a * k,
                             torque=m.tensile * a ** 1.5 / 6.0 * k, kind=KIND_GLUE, group=br.name,

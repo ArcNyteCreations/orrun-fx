@@ -243,3 +243,42 @@ def test_what_would_not_break_is_still_left_whole_after_a_resume():
     checkpoint.restore(two, *checkpoint.snapshot(one))
     assert b.breaker.keep == a.breaker.keep
     assert all(b.breaker.crush()[i, 0] == 0 for i in b.breaker.keep)
+
+
+def test_parts_go_on_moving_where_nothing_off_screen_is_frozen():
+    """The room kept for parts is no body: relevance leaves it alone, so parts are not stopped when the rest thaws."""
+    r = solver(scene())
+    n = r.core.made
+    assert len(r.regions()) == len(np.unique(r._region_of[:n])) and (r._region_of[n:] == -1).all()
+    r.set_relevance(np.zeros(len(r.regions())))
+    assert r.frozen_mask()[:n].all() and not r.frozen_mask()[n:].any()
+    r.set_relevance(None)
+    r.step_many(H, 60)
+    assert r.breaker.cuts
+    before = momentum(r)
+    r.regions()
+    r.set_relevance(np.ones(int(r._region_of.max()) + 1))
+    assert momentum(r)[0] == pytest.approx(before[0]) and np.linalg.norm(before[0]) > 1.0
+
+
+def test_spots_hold_for_pieces_that_break_again():
+    """A strong place is as much stronger against being crushed, and in its parts' glue."""
+    def limits(spots):
+        r = solver(scene(spots=spots))
+        return r, r.breaker.crush()[:, 0]
+
+    _, plain = limits("")
+    r, strong = limits('[{"at": [0, 0, 1], "radius": 9, "strength": 10}]')
+    on = plain > 0
+    assert on.any() and strong[on] == pytest.approx(10 * plain[on], rel=1e-3)
+    assert r.breaker._spot(0, (0, 0, 1)) == pytest.approx(10) and r.breaker._spot(0, (50, 0, 0)) == 1.0
+
+
+def test_shards_of_a_solid_in_one_piece_get_cells_of_their_size():
+    s = scene(shards=400)
+    s.breakables[0].pieces = 1
+    r = solver(s)
+    r.step_many(H, 60)
+    assert r.breaker.cuts and r.shards is not None
+    biggest = float(np.frombuffer(r.shards.b["facet"].to_numpy().tobytes(), np.float32).reshape(-1, 4)[:, 2].max())
+    assert r.shards.cell >= 2 * biggest * 0.999 and biggest > 0.003

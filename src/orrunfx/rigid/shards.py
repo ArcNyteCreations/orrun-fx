@@ -33,8 +33,9 @@ def sizes(piece: float) -> tuple[float, float]:
 
 
 class RigidShards:
-    def __init__(self, core, n, facet, kind, seed: int = 0, room: int = 0):
-        """``n`` shards per bond, ``facet`` (bonds, 4) and ``kind`` as in the shader. ``room``: for how many in all."""
+    def __init__(self, core, n, facet, kind, seed: int = 0, room: int = 0, largest: float = 0.0):
+        """``n`` shards per bond, ``facet`` (bonds, 4) and ``kind`` as in the shader. ``room``: for how many in all;
+        ``largest``: the biggest radius [m] cracks to come may give."""
         n = np.asarray(n, float)
         self.thin = min(1.0, MOST / max(n.sum(), 1.0))
         n = n * self.thin
@@ -49,7 +50,7 @@ class RigidShards:
         for name, (w, t) in PER_SHARD.items():
             self.b[name] = buffer(self.dev, max(16, 4 * w * self.capacity), np.zeros(max(4, w * self.capacity), t))
         self.b["count"] = buffer(self.dev, 16, np.zeros(4, np.int32))
-        self.cell = 2.0 * float(np.max(np.asarray(facet, float).reshape(-1, 4)[:, 2], initial=0.004))
+        self.cell = 2.0 * float(np.max(np.asarray(facet, float).reshape(-1, 4)[:, 2], initial=max(0.004, largest)))
         side = 64 if self.capacity > 20000 else 32
         self.grid = HashGrid(core.rp, side, side, side, self.capacity)
         self.info = buffer(self.dev, INFO.size, np.frombuffer(INFO.pack(

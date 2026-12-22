@@ -11,14 +11,15 @@ import numpy as np
 from ..simkit.prims import buffer
 from ..simkit.readback import fetch
 
-POINTERS = "n_chunks n_dust size cx cv cr alive dx dv age count first cq cw kind bond_kind".split()
+POINTERS = "n_chunks n_dust size cx cv cr alive dx dv age count first cq cw kind bond_kind pit".split()
 INFO = struct.Struct(f"<{len(POINTERS)}Q4i4f4f")
 STATE = "cx cv cr alive cq cw kind dx dv age count".split()
 
 
 class RigidDebris:
     def __init__(self, core, n_chunks, n_dust, chunk_size, floor_z: float, seed: int = 0, chunk_capacity: int = 20000,
-                                 dust_capacity: int = 100000, dust_life: float = 4.0, kind=None):
+                                 dust_capacity: int = 100000, dust_life: float = 4.0, kind=None, pit=None):
+        """``pit``: the hole in the floor that fissured ground lies in (destruction.build.Pit), or None."""
         n = len(n_chunks)
         self.core, self.life = core, float(dust_life)
         self.chunk_capacity, self.dust_capacity = int(chunk_capacity), int(dust_capacity)
@@ -34,8 +35,14 @@ class RigidDebris:
                   "cq": make(np.zeros(4 * nc), np.float32), "cw": make(np.zeros(3 * nc), np.float32),
                   "kind": make(np.zeros(nc), np.int32),
                   "bond_kind": make(np.zeros(n) if kind is None else kind, np.int32)}  # fmt: skip
+        edges = [np.zeros((0, 4))]  # of the hole's outlines: the normal out of it (x, y), where it is, which outline
+        for i, o in enumerate(pit.outlines if pit is not None else ()):
+            e = np.roll(o, -1, 0) - o
+            out = np.stack([e[:, 1], -e[:, 0]], 1) / np.maximum(np.linalg.norm(e, axis=1), 1e-12)[:, None]
+            edges.append(np.column_stack([out, (out * o).sum(1), np.full(len(o), i)]))
+        self.b["pit"] = make(np.concatenate(edges), np.float32)
         raw = INFO.pack(*[self.b[k].device_address for k in POINTERS], n, nc, nd, int(seed), *core.gravity, float(floor_z),
-                        self.life, 0.0, 0.0, 0.0)  # fmt: skip
+                        self.life, float(pit.bottom) if pit is not None else 0.0, float(sum(map(len, edges))), 0.0)  # fmt: skip
         self.info = buffer(core.dev, INFO.size, np.frombuffer(raw, np.uint8).copy())
         self.ckpt = np.zeros(0, np.uint8)
         core.debris = self

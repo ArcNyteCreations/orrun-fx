@@ -281,7 +281,7 @@ def _pieces(b: _Builder) -> None:
         b.notes.append(f"broken things not drawn: pieces not made ({e})")
         return
     now = cuts.from_array(snap.cuts) if getattr(snap, "cuts", None) is not None else []
-    for (br, whole, *_), mine in zip(tree.solids, tree.alive(now), strict=True):
+    for br, (_, whole, *_), mine in zip(brk, tree.solids, tree.alive(now), strict=True):  # (the tree may be from before an edit)
         if br.name not in b.shot.hidden:
             verts, tris, parts, base = [], [], [], 0
             for k, (fr, p) in mine.items():
