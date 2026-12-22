@@ -4,7 +4,9 @@ baking a shot until the test kills it and its bake process.
 
     python app_bake_worker.py <autosave folder> <ready file> <end frame>    (ORRUNFX_KILL_DEVICE: cpu or cuda:0)
 
-<ready file> gets "<frame> <bake pid>" each time the bake reports a frame.
+<ready file> gets "<frame> <bake pid>" each time the bake reports a frame. On a machine short of
+memory (other test workers hold several GB each) the bake's memory guard stops it after a checkpoint: it bakes again,
+as a user would, and carries on. Any other end goes to <ready file>.ended, so the test can name the reason at once.
 """
 
 from __future__ import annotations
@@ -35,7 +37,16 @@ def main() -> None:
             tmp.write_text(f"{done} {proc.pid}")
             tmp.replace(ready)
 
+    def ended(name, result):
+        if name != "bake":
+            return
+        if result["status"] == "stopped":
+            QTimer.singleShot(500, w, start)  # on the window's thread: this runs on the worker's
+        else:
+            ready.with_suffix(".ended").write_text(str(result))
+
     w.worker.progressed.connect(report)
+    w.worker.commandDone.connect(ended)
 
     def start():
         if w.busy:
