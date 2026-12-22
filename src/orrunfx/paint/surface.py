@@ -85,7 +85,7 @@ def ensure_layout(store, model=None, r: int = DEFAULT_R, mesh: tuple | None = No
 REACH = 1.7321  # a dab reaches at most this many radii (the square tip's corners)
 
 
-LINKS = 1 << 17  # places whose neighbours are looked up at a time (BrickSamples.flood)
+LINKS = 1 << 15  # places whose neighbours are looked up at a time (BrickSamples.flood)
 COVER_BYTES = 1 << 28  # how much of brush strokes' coverage is worked out ahead
 
 
@@ -301,7 +301,7 @@ class BrickSamples:
             a, b = a[near], b[near]
             return a.astype(np.int32), b.astype(np.int32), (N[a] * N[b]).sum(1)
 
-        with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
             runs = []
             for got in pool.map(run, range(0, m, LINKS)):
                 breathe(stop=False)
