@@ -13,6 +13,7 @@ import os
 import sys
 import time
 import traceback
+import weakref
 from pathlib import Path
 
 UI = "--ui" in sys.argv  # also the parts that send mouse and key events (not while someone uses the PC)
@@ -142,17 +143,36 @@ def scripted() -> dict:
     cam.yaw, cam.pitch = math.radians(90.0 + 28.0), math.radians(24.0)
     cam.frame(np.array([-0.17, -0.12, 0.0]), np.array([0.17, 0.12, 0.2]))
 
+    def rendered(t=1200):
+        """Frames until the Rendered view draws (its first compile runs in a helper; Solid shows meanwhile)."""
+        end = time.monotonic() + t
+        while B.VIEW == "rendered" and (vp._rendered is None or vp._rendered.sv is None):
+            B.app.processEvents()
+            vp.render_to_image()
+            if vp._rendered is not None and vp._rendered.failed is not None:
+                raise RuntimeError(f"Rendered did not start: {vp._rendered.status}")
+            if time.monotonic() > end:
+                raise RuntimeError(f"Rendered still not drawing after {t} s: {vp._rendered and vp._rendered.status}")
+            time.sleep(0.05)
+
     def run(code):
+        was = weakref.ref(vp._rendered.sv) if B.VIEW == "rendered" else None
         t0 = time.perf_counter()
         w.send("run_script", code=code, label="paint")
         B.wait(w)
         t1 = time.perf_counter()
         vp.render_to_image()
         seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+        if was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
+            rebuilt.append(len(seconds))
 
+    rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
     seconds: list = []
     failed: list = []
     w.worker.failed.connect(failed.append)
+    t0 = time.perf_counter()
+    rendered()
+    start_s = round(time.perf_counter() - t0, 1)
     run('paint_smart_material("housing", "chipped_paint")')
     for i in range(10):
         x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
@@ -160,7 +180,7 @@ def scripted() -> dict:
             f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
     B.shot(w, "10-housing-by-script.png")
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
-    return {"view": vp.shading, "seconds": seconds, "strokes": sum(len(r.get("strokes") or []) if isinstance(
+    return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers), "failed": [str(f) for f in failed]}
 
 
@@ -180,7 +200,8 @@ def part(name: str) -> int:
         elif name == "script":
             rep = scripted()
             print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
-            code = 0 if rep["strokes"] == 10 and not rep["failed"] else 1
+            drew = rep["view"] != "rendered" or rep["rebuilt"] == len(rep["seconds"])  # every script's paint was drawn
+            code = 0 if rep["strokes"] == 10 and drew and not rep["failed"] else 1
         else:
             rep = showcase()
             print("PAINT_HOUSING " + json.dumps(rep), flush=True)

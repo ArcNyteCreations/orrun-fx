@@ -4599,6 +4599,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.stage is not None and self.stage._note.startswith("Empty scene"):
+            self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
             self.node_view.set_cooking(())
         from .export import done_text
