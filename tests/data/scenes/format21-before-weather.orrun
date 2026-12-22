@@ -20,30 +20,7 @@
     "sleep": true
   },
   "tank": null,
-  "rigid_boxes": [
-    {
-      "name": "crate",
-      "position": [
-        0,
-        0,
-        0.5
-      ],
-      "half_extents": [
-        0.2,
-        0.2,
-        0.2
-      ],
-      "density": 300,
-      "velocity": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "solver": "rigid",
-      "sound_material": "auto",
-      "weld": ""
-    }
-  ],
+  "rigid_boxes": [],
   "breakables": [],
   "metal_sheets": [],
   "fluids": [],
@@ -199,42 +176,6 @@
   "compose": null,
   "graph": {
     "nodes": {
-      "crate": {
-        "type": "rigid_box",
-        "version": 1,
-        "params": {
-          "position": [
-            0,
-            0,
-            0.5
-          ],
-          "half_extents": [
-            0.2,
-            0.2,
-            0.2
-          ],
-          "density": 300,
-          "velocity": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "sound_material": "auto"
-        },
-        "pos": [
-          0.0,
-          0.0
-        ]
-      },
-      "rigid_solver": {
-        "type": "rigid_solver",
-        "version": 1,
-        "params": {},
-        "pos": [
-          260.0,
-          0.0
-        ]
-      },
       "output": {
         "type": "output",
         "version": 1,
@@ -315,18 +256,6 @@
       }
     },
     "links": [
-      {
-        "from": "rigid_solver",
-        "out": "state",
-        "to": "output",
-        "in": "solvers"
-      },
-      {
-        "from": "crate",
-        "out": "objects",
-        "to": "rigid_solver",
-        "in": "objects"
-      },
       {
         "from": "liquid_solver",
         "out": "state",

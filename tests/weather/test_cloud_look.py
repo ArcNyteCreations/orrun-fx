@@ -37,6 +37,7 @@ def test_sparse_puts_voxels_where_they_were():
 
 
 def test_viewport_and_film_agree_on_the_medium():
+    pytest.importorskip("orrunrender")
     from orrunfx.app.vk.gas_volume import look_medium
 
     scale, g = look_medium("cloud")
@@ -87,6 +88,7 @@ def test_the_viewport_cloud_under_a_sky_is_as_bright_as_a_path_traced_one(view, 
 
 @pytest.fixture(scope="module")
 def film(view):
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Camera, Material, Scene
     from orrunrender.slang import FilmRenderer
     from orrunrender.volume import CLOUD_BOUNCES, pyro_volume
