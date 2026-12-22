@@ -287,6 +287,9 @@ _add(Preset("golden_hour", "Golden hour", "Real world", "The sun 6 degrees up be
             backdrop=None, floor=GROUND, exposure=None))
 _add(Preset("overcast", "Overcast", "Real world", "A soft cloudy sky (Poly Haven, CC0): no hard shadows.",
             world=World(kind="hdri", hdri="overcast"), backdrop=None, floor=GROUND, exposure=None))
+_add(Preset("under_storm", "Under a storm", "Real world", "A low sun for a scene with its own clouds (Weather, Sky cover): "
+            "dark bases, light breaking in from the side.", world=_sky(sun_elevation=28.0, sun_rotation=-150.0),
+            backdrop=None, floor=GROUND, exposure=None))
 _add(Preset("partly_cloudy", "Partly cloudy", "Real world", "Sun between clouds (Poly Haven HDRI, CC0).",
             world=World(kind="hdri", hdri="partly_cloudy"), backdrop=None, floor=GROUND, exposure=None))
 _add(Preset("blue_hour", "Blue hour", "Real world", "The sun 4 degrees under the horizon: cold, even sky light.",
@@ -508,6 +511,19 @@ def _sky_mean(s) -> float:
     return _SKY_MEANS[s]
 
 
+def sky_colour(s) -> tuple[float, float, float]:
+    """Mean colour of the sky's upper half (no sun disc): blue, where ``_sky_mean`` only says how bright."""
+    from .sky import sky_map  # noqa: PLC0415
+
+    if s not in _SKY_COLOURS:
+        top = sky_map(s, 64)[:16]
+        w = [math.cos((0.5 - (i + 0.5) / 32) * math.pi) for i in range(16)]
+        r, g, b = (sum(wi * float(top[i, :, c].mean()) for i, wi in enumerate(w)) / sum(w) for c in range(3))
+        _SKY_COLOURS[s] = (r, g, b)
+    return _SKY_COLOURS[s]
+
+
+_SKY_COLOURS: dict = {}
 _HDRI_MEANS: dict[str, float] = {}
 
 

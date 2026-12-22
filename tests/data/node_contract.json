@@ -4074,5 +4074,85 @@
     0.0
    ]
   }
+ },
+ "weather@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "altitude": 0.0,
+   "cell": 100.0,
+   "cfl": 1.0,
+   "clouds": true,
+   "cover": "none",
+   "cover_amount": 1.0,
+   "cover_gap": 1.0,
+   "cover_height": 1.0,
+   "cover_thickness": 1.0,
+   "darkness": 0.0,
+   "detail": 0.6,
+   "droplet_size": 10.0,
+   "eye_adjusts": true,
+   "fall": "none",
+   "fall_rate": 5.0,
+   "ground": true,
+   "ground_cell": 0.1,
+   "ground_center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "ground_heat": 150.0,
+   "ground_moisture": 300.0,
+   "ground_size": 20.0,
+   "head_start": 30.0,
+   "hi": [
+    3200.0,
+    3200.0,
+    4800.0
+   ],
+   "hollows": 0.01,
+   "humidity": 1.0,
+   "land": false,
+   "lift": 0.0,
+   "lightning": 0.0,
+   "lightning_power": 1.0,
+   "lo": [
+    -3200.0,
+    -3200.0,
+    0.0
+   ],
+   "max_steps": 40,
+   "max_tiles": 60000,
+   "patch_size": 1500.0,
+   "patchiness": 0.8,
+   "seed": 0,
+   "sky": "fair",
+   "start_snow": 0.0,
+   "start_wet": 0.0,
+   "streaks": 1.5,
+   "surface": "",
+   "time_scale": 1.0,
+   "trigger_count": 1,
+   "trigger_height": 1500.0,
+   "trigger_radius": 2000.0,
+   "trigger_warm": 0.0,
+   "warmer": 0.0,
+   "wind": 4.0,
+   "wind_direction": 0.0,
+   "wind_shear": 2.0
+  }
+ },
+ "weather_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
  }
 }

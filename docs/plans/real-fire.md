@@ -48,6 +48,9 @@ the old burning and says so), learned upres, the magic presets' look.
 - Then what the timing shows: passes merged, tiles that hold no fire skipped, mixing substeps only where hot.
 - Quality is not traded: every speed change is checked against the plain fine-grid run (flame height, peak
   temperature, picture).
+- Found on the 4080 (2026-12-22): a step took 250-320 ms whether the fire had 1400 tiles or a few, while the GPU worked
+  about 80 ms. The rest went on some 30 small round trips a step. Uploads and read-backs now ride in the submit that
+  uses them (`simkit/mailbox.py`): 8 submits a step, same results.
 
 ## Merging with several volumes per scene
 

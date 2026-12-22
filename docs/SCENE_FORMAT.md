@@ -47,6 +47,7 @@ Every `.orrun` file starts with its format:
 | 22 | `matches`: matched points between two body files ([plans/match-points.md](plans/match-points.md)). Older files have none |
 | 23 | `graph.library`: which library asset and version each placed object came from ([LIBRARY.md](LIBRARY.md)): `{node or object name: {id, name, version}}`. Older files have none |
 | 24 | `settings.sims_together`: sand, snow, mud, jelly, water, smoke, bodies and cloth act on each other both ways; `sim_scene` holds a Sim Scene node's switches ([COUPLING_SIMS.md](COUPLING_SIMS.md)). Older files get it off: there they pass through each other, as saved. `settings.rigid_engine`: `slang` (the default) or `newton`, the solver older files were made with and keep ([DESTRUCTION.md](DESTRUCTION.md)). `settings.hair_engine`: `slang` or `warp`, likewise. Sand in a tank lies on sealed walls in new scenes only |
+| 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
 
 ## Node versions
 
