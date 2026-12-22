@@ -93,12 +93,12 @@ class TissueModel:
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live].astype(int), d["fill"][live].astype(np.float64)
         self.bust = Bust(d, live, self, s.parts) if "breast" in d and np.any(d["breast"]) else None
         firm, strong, grow = self._own(s.parts)
-        soft, keep, damping = s.fat + fill * (firm * s.muscle - s.fat), s.volume, 0.0
+        soft, keep = s.fat + fill * (firm * s.muscle - s.fat), s.volume
         if self.bust:
             self.x = x = self.bust.sized
-            soft, keep, damping = self.bust.soften(soft, s.volume)
+            soft, keep = self.bust.soften(soft, s.volume)
         m = self.m = SolidModel(np.zeros((0, 3)), np.zeros(0))
-        m.add_tets(x, self.tet, 1050.0, soft, keep, damping)
+        m.add_tets(x, self.tet, 1050.0, soft, keep)
         fibre = d["fibre"][live].astype(np.float64)
         w = np.nonzero((self.muscle >= 0) & (np.linalg.norm(fibre, axis=1) > 0.5))[0]
         a = d["along"][live][w].astype(np.float64)

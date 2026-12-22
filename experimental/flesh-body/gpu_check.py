@@ -17,12 +17,11 @@ def call(*args) -> None:
     subprocess.run([sys.executable, *map(str, args)], timeout=1500, env=ENV)
 
 
-base = ["VOLUME=9000", "SKIN=8", "TISSUE=150", "HOLD=0.5,2.8", "TRAVEL=0.017,0.006"]
 bust = [ROOT / "experimental/flesh-body/bust_check.py", "full", "--cell", "0.008", "--substeps", "16", "--keep", OUT / "flesh-keep"]
-for more in ([], ["LOSS=0.3"], ["LOSS=0.5"], ["TRAVEL=0.012,0.005"], ["VOLUME=20000"], ["TISSUE=200", "LOSS=0.3"]):
-    call(*bust, "--tune", *base, *more)
+for more in ([], ["LOSS=12"], ["LOSS=12", "SKIN=5"], ["LOSS=12", "TISSUE=100"], ["LOSS=12", "TRAVEL=0.024,0.006"], ["VOLUME=18000"]):
+    call(*bust, "--tune", *more)
 for support in (0.5, 1.0):
-    call(*bust, "--tune", *base, "LOSS=0.3", "--set", f"support={support}")
+    call(*bust, "--set", f"support={support}")
 for who in ("woman", "heavy"):
     print("BODY", who, flush=True)
     call("-m", "orrunfx.flesh.check", ROOT / "tests/data/bodies/makehuman.npz", f"{who}_points", "faces", "--keep", OUT / "flesh-keep" / who,

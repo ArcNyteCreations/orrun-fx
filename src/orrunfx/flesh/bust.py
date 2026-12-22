@@ -14,13 +14,12 @@ NAMES = ("Left breast", "Right breast")
 LIMITS = {"size": (0.7, 1.3), "firmness": (0.4, 4.0), "support": (0.0, 1.0), "bounce": (0.0, 1.3)}
 USUAL = {"size": 1.0, "firmness": 1.0, "support": 0.0, "bounce": 1.0}  # a part that says nothing
 LARGEST = 1.1e-3  # [m^3] a breast is never made larger than this
-TISSUE = 250.0  # [Pa] shear stiffness
-VOLUME = 2.0e4  # [Pa] how strongly volume is kept: soft pieces kept harder than this lock up and stop swinging
-SKIN = 25.0  # [N/m]
-HOLD = (1.0, 3.7)  # [Hz] how fast the ligaments alone would swing it: bare, and in firm support
-LOSS = 0.15  # share of critical damping at the swing below
-SWING = 25.0  # [rad/s]
-TRAVEL = (0.035, 0.010)  # [m] where the ligaments go tight: bare, and in firm support
+TISSUE = 150.0  # [Pa] shear stiffness
+VOLUME = 9.0e3  # [Pa] how strongly volume is kept: soft pieces kept harder than this lock up and stop swinging
+SKIN = 8.0  # [N/m]
+HOLD = (0.5, 2.4)  # [Hz] how fast the ligaments alone would swing it: bare, and in firm support
+LOSS = 10.0  # [1/s] how fast a swing dies away: near half of critical damping
+TRAVEL = (0.017, 0.006)  # [m] where the ligaments go tight: bare, and in firm support
 GRAVITY = np.array([0.0, 0.0, -9.81])
 
 
@@ -66,9 +65,9 @@ class Bust:
         return sum(self.share[:, i] * fn(self.of[i]) for i in range(2))
 
     def soften(self, mu, volume: float):
-        """(stiffness, volume stiffness, damping) of the pieces."""
+        """(stiffness, volume stiffness) of the pieces."""
         rest = 1 - np.minimum(self.share.sum(1), 1)
-        return rest * mu + self._mix(lambda p: TISSUE * p["firmness"]), rest * volume + self._mix(lambda p: min(VOLUME * p["firmness"], volume)), self._mix(lambda p: LOSS * TISSUE * p["firmness"] / SWING)
+        return rest * mu + self._mix(lambda p: TISSUE * p["firmness"]), rest * volume + self._mix(lambda p: min(VOLUME * p["firmness"], volume))
 
     def hang(self, m, tri) -> None:
         """The skin over it, and its ligaments."""
@@ -92,15 +91,17 @@ class Bust:
 
     def carry(self, core, nodes, a, b, dt: float, root, chest) -> np.ndarray:
         """Moves the ligaments' hold from the chest at ``a`` to ``b``; returns the forces on all nodes [N]: gravity where the
-        chest leans away from how it hung at rest, and what ``bounce`` takes from the swing."""
+        chest leans away from how it hung at rest, the loss of the swing, and what ``bounce`` takes from it. The loss is a force
+        and not the tissue's own damping, which breaks down in soft pieces that move fast."""
         at = self.at
         far = np.linalg.norm(nodes[at] - a[at], axis=1) / self.travel
         core.pin_p[:, 3] = self.k * (1 + np.minimum(far, 2.5) ** 4)
         core.set_pin_targets(0.5 * (a[at] + b[at]))
         v = (b[at] - a[at]) / dt
         push = np.zeros_like(v) if self.v is None else (v - self.v) / dt
+        swing = np.zeros_like(v) if self.v is None else core.velocities().astype(float)[at] - self.v
         self.v = v
         lean = root.T @ GRAVITY - chest @ GRAVITY
         f = np.zeros((self.n, 3))
-        f[at] = (self.mass * self.amount)[:, None] * (lean + (1 - self.bounce)[:, None] * push)
+        f[at] = (self.mass * self.amount)[:, None] * (lean + (1 - self.bounce)[:, None] * push - 2 * LOSS * swing)
         return f
