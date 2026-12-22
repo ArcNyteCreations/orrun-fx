@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The shoulder test's model, bone rule and measurements (docs/plans/flesh-sim.md)."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spl
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "flesh-arm"))
+from arm import BELLY, FAT, MUSCLE, PASSIVE, PULL, SHORTEST, SKIN, Arm, boundary, rot, smooth  # noqa: E402
+
+from orrunfx.solid.model import SolidModel  # noqa: E402
+
+TRUNK, CLAVICLE, SCAPULA, HUMERUS = 1, 2, 3, 4
+RAISERS = ("Acromial part of left deltoid", "Clavicular part of left deltoid", "Left supraspinatus")
+
+
+class Shoulder(Arm):  # reuses J, report and carry
+    def __init__(self, path, contact=True, bulk=5.0e5, fat=FAT):
+        self.d = d = dict(np.load(path))
+        self.x = x = d["x"].astype(np.float64)
+        self.hold = hold = d["hold"]
+        self.names = [str(n) for n in d["names"]]
+        live = (hold[d["tet"]] == 0).any(1)
+        self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live], d["fill"][live].astype(np.float64)
+        m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+        m.add_tets(x, self.tet, 1050.0, fat + fill * (MUSCLE - fat), bulk)
+        w = np.nonzero(self.muscle >= 0)[0]
+        s = d["along"][live][w].astype(np.float64)
+        belly = smooth((np.minimum(s, 1 - s) - BELLY[0]) / (BELLY[1] - BELLY[0]))
+        m.set_fibres(w, d["fibre"][live][w], self.muscle[w], PULL * belly * fill[w], SHORTEST, PASSIVE * fill[w])
+        m.tet_f = m.tet_f.astype(np.float32)
+        m.mass[hold > 0] = 0.0
+        m.gravity = (0.0, 0.0, 0.0)
+        m.self_contact, m.radius = contact, 0.001
+        self.tri = self.outside(boundary(self.tet))
+        if contact:
+            z = x[self.tri]
+            e1, e2 = z[:, 1] - z[:, 0], z[:, 2] - z[:, 0]
+            n = np.cross(e1, e2)
+            ln = np.linalg.norm(n, axis=1)
+            u = e1 / np.linalg.norm(e1, axis=1)[:, None]
+            v = np.cross(n / ln[:, None], u)
+            Dm = np.stack([(e1 * u).sum(1), (e2 * u).sum(1), (e1 * v).sum(1), (e2 * v).sum(1)], 1).reshape(-1, 2, 2)
+            m.tri = self.tri.astype(np.int32)
+            m.tri_p = np.concatenate([np.linalg.inv(Dm).reshape(-1, 4), 0.5 * ln[:, None], np.tile([SKIN, SKIN, 0.0], (len(z), 1))], 1).astype(np.float32)
+        self.m = m
+        self.groups = int(self.muscle.max()) + 1
+        self.weights = self._weights(d["tet"])
+
+    def outside(self, tri):
+        """The skin: the boundary without the inner sliding cuts (two sheets in one place), but with the armpit's."""
+        tri = tri[(self.hold[tri] == 0).any(1)]
+        c = self.x[tri].mean(1)
+        key = np.round(c / float(self.d["cell"]) * 6).astype(int)
+        _, inv, k = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+        twice = k[inv.ravel()] > 1
+        pit = (np.abs(c[:, 0] - self.d["side"]) < 1.01 * self.d["cell"]) & (c[:, 2] < self.d["pit"])
+        self.pit = (twice & pit)[~twice | pit]
+        return tri[~twice | pit]
+
+    def _weights(self, tet):
+        """How much each bone carries each node: 1 on the bone, smooth in between (Laplace)."""
+        e = np.concatenate([tet[:, p] for p in ([0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3])])
+        n = len(self.x)
+        A = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)).tocsr()
+        A = ((A + A.T) > 0).astype(float)
+        L = sp.diags(np.asarray(A.sum(1)).ravel() + 1e-6) - A
+        fr = np.nonzero(self.hold == 0)[0]
+        W = np.stack([self.hold == k for k in (1, 2, 3, 4)], 1).astype(float)
+        solve = spl.factorized(L[fr][:, fr].tocsc())
+        W[fr] = np.stack([solve(-(L[fr] @ W[:, k])) for k in range(4)], 1)
+        return W / W.sum(1, keepdims=True)
+
+    def bones(self, raise_=0.0, axis=(0.0, 1.0, 0.0), roll=0.0):
+        """Rotation and shift of trunk, clavicle, scapula, humerus with the arm raised by ``raise_`` [rad]."""
+        d, a = self.d, np.asarray(axis, float)
+        Rc = rot(a, -0.2 * raise_)
+        Rs = rot(a, -raise_ / 3)
+        long = np.array([0.35, 0.0, -0.94])
+        Rh = rot(a, -raise_) @ rot(long / np.linalg.norm(long), roll)
+        sc, ac, ball = (d[k].astype(float) for k in ("sterno", "acromio", "ball"))
+        ac2 = sc + Rc @ (ac - sc)
+        ball2 = ac2 + Rs @ (ball - ac)
+        return [(np.eye(3), np.zeros(3)), (Rc, sc - Rc @ sc), (Rs, ac2 - Rs @ ac), (Rh, ball2 - Rh @ ball)]
+
+    def posed(self, *a, **k):
+        B = self.bones(*a, **k)
+        out = sum(self.weights[:, i, None] * (self.x @ R.T + t) for i, (R, t) in enumerate(B))
+        for i, (R, t) in enumerate(B):
+            w = self.hold == i + 1
+            out[w] = self.x[w] @ R.T + t
+        return out
+
+    def activation(self, a):
+        act = np.zeros(self.groups, np.float32)
+        act[[self.names.index(n) for n in RAISERS]] = a
+        return act
+
+    def skin_stretch(self, x):
+        ar = lambda p: np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)  # noqa: E731
+        return ar(x[self.tri]) / ar(self.x[self.tri])

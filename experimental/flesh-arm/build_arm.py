@@ -27,9 +27,9 @@ LO, HI = np.array([95.0, -215.0, 825.0]), np.array([335.0, 45.0, 1290.0])  # mm:
 SIDE = ([825.0, 950.0, 1040.0, 1130.0, 1235.0, 1290.0], [165.0, 165.0, 156.0, 157.0, 157.0, 140.0])  # z -> x between trunk and arm [mm]
 
 
-def load(path):
-    """name -> [(vertices, faces)]; some names have more than one piece."""
-    want, out = {SKIN, *BONES, *MUSCLES}, {}
+def load(path, names=None):
+    """name -> (vertices, faces); pieces that share a name are joined."""
+    want, out = set(names or (SKIN, *BONES, *MUSCLES)), {}
     with zipfile.ZipFile(path) as z:
         for n in z.namelist():
             if not n.endswith(".obj"):
