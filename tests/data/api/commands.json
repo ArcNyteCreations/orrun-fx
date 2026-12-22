@@ -1408,6 +1408,17 @@
    "origin": "required",
    "radius": "required"
   },
+  "field_bevel_all": {
+   "kind": "optional",
+   "node": "required",
+   "width": "required"
+  },
+  "field_bevel_at": {
+   "direction": "required",
+   "frame": "optional",
+   "node": "required",
+   "origin": "required"
+  },
   "field_bevel_edge": {
    "direction": "required",
    "frame": "optional",
@@ -1415,6 +1426,14 @@
    "node": "required",
    "origin": "required",
    "radius": "required"
+  },
+  "field_bevel_edit": {
+   "direction": "required",
+   "frame": "optional",
+   "node": "required",
+   "origin": "required",
+   "style": "optional",
+   "width": "optional"
   },
   "field_cage_import": {
    "levels": "optional",
@@ -1438,6 +1457,23 @@
    "points": "required",
    "tool": "optional",
    "width": "optional"
+  },
+  "field_cut_edit": {
+   "cutter": "required",
+   "depth": "optional",
+   "mode": "optional",
+   "move": "optional",
+   "style": "optional"
+  },
+  "field_cut_live": {
+   "depth": "required",
+   "inset_width": "optional",
+   "mode": "required",
+   "node": "required",
+   "params": "required"
+  },
+  "field_cut_open": {
+   "cutter": "optional"
   },
   "field_damage_from_sim": {
    "node": "required",
@@ -1472,7 +1508,9 @@
    "origin": "required",
    "points": "required",
    "shape": "required",
-   "sides": "optional"
+   "sides": "optional",
+   "style": "optional",
+   "through": "optional"
   },
   "field_edit_collapse": {
    "node": "required"

@@ -271,6 +271,31 @@
    ]
   }
  },
+ "field_box@2": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "corner_radius": 0.0,
+   "corner_style": "round",
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
  "field_cage@1": {
   "inputs": [
    "mesh",
@@ -379,6 +404,28 @@
     0.0
    ],
    "edge_radius": 0.0,
+   "height": 1.0,
+   "radius": 0.25,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "field_cylinder@2": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "edge_radius": 0.0,
+   "edge_style": "round",
    "height": 1.0,
    "radius": 0.25,
    "rotation": [
@@ -751,6 +798,59 @@
     0.1,
     0.02
    ]
+  }
+ },
+ "field_outline@2": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cap": 0.0,
+   "cap_end": "bottom",
+   "cap_style": "flat",
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "copies": "none",
+   "corner": 0.0,
+   "corner_radius": 0.0,
+   "corner_style": "round",
+   "count": 3,
+   "mirror": "none",
+   "mirror_at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "points": "",
+   "proud": 0.0,
+   "ring_at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "shape": "box",
+   "sides": 6,
+   "size": [
+    0.1,
+    0.1,
+    0.02
+   ],
+   "step": [
+    0.05,
+    0.0,
+    0.0
+   ],
+   "turn": 0.0,
+   "wall": 0.0
   }
  },
  "field_paint@1": {

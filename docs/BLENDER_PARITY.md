@@ -166,8 +166,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
 | Array | Have | Field Array, Array node. |
-| Bevel | Have | `field_bevel`, Bevel edit tool. |
-| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush. |
+| Bevel | Have | `field_bevel`, Bevel edit tool; `field_bevel_all` for every edge, round or flat; Edit Bevel changes any of them later. |
+| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
 | Cast | Missing | |
 | Cloth | Have | Garments, ZOZO solver (`CLOTH.md`). |

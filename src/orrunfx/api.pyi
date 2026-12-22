@@ -1602,15 +1602,42 @@ def field_reorder(boolean: str, order: list) -> dict:
     [group: fields; changes the scene (undoable)]
     """
 
-def field_draw_cut(node: str, origin: list, direction: list, shape: str, points: list, depth: float, mode: str = 'cut', sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0, inset_width: float = 0.0015, frame: float = 0.0) -> dict:
+def field_draw_cut(node: str, origin: list, direction: list, shape: str, points: list, depth: float, mode: str = 'cut', sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0, inset_width: float = 0.0015, frame: float = 0.0, style: dict | None = None, through: bool = False) -> dict:
     """
     Draw a shape on a face of ``node``'s field and use it, as BoxCutter does. The ray from ``origin``
     along ``direction`` picks the face (the drawing plane, lined up with the shape that made it); ``points``
     are world points on it (box: two corners; circle, ngon: centre then rim; lasso: the path), snapped to
     ``grid`` metres. ``mode``: cut (a pocket ``depth`` deep), join (a boss ``depth`` high), slice (cut, and
     keep the cut piece as its own node), inset (a panel line ``inset_width`` wide along the outline),
-    make (a new part standing ``depth`` on the face, wired to nothing). One undo step. Answers the new
-    nodes and the outline's size on the face.
+    make (a new part standing ``depth`` on the face, wired to nothing). ``style`` finishes the cutter, in
+    metres and degrees: corner and corner_style (round or flat), cap and cap_style (a bevel round the floor),
+    wall (keep only a wall that thick), copies (line with step, ring with ring_at) and count, mirror (x, y, xy)
+    with mirror_at, turn. ``through`` cuts right through the part. One undo step. Answers the new nodes and the
+    outline's size on the face.
+
+    [group: fields; changes the scene (undoable)]
+    """
+
+def field_cut_open(cutter: str = '') -> dict:
+    """
+    What a drawn cutter is now: its mode, depth, outline and style (see field_draw_cut), in the numbers
+    field_cut_edit takes. Empty: the last cutter put into the shown part.
+
+    [group: fields; reads only]
+    """
+
+def field_cut_edit(cutter: str, depth: float | None = None, mode: str | None = None, style: dict | None = None, move: list | None = None) -> dict:
+    """
+    Change a drawn cutter in place: its ``depth``, ``mode`` (cut and join swap), ``style`` (as field_draw_cut)
+    and ``move`` [x, y] metres over the face. One undo step.
+
+    [group: fields; changes the scene (undoable)]
+    """
+
+def field_cut_live(node: str, params: dict, mode: str, depth: float, inset_width: float = 0.0015) -> dict:
+    """
+    Put a finished live cutter into ``node``: ``params`` are its Field Outline's (what the live cutter in the
+    view shows). field_draw_cut is the one to call by hand. One undo step.
 
     [group: fields; changes the scene (undoable)]
     """
@@ -1646,6 +1673,32 @@ def field_bevel_edge(node: str, origin: list, direction: list, radius: float, mo
     stays sharp), ``radius`` metres. Added to ``node`` if it is a Field Edge Bevel node, otherwise to a new
     one placed after ``node`` (wires and display move along). An edge between box faces or cylinder caps
     follows them when the shapes change later. One undo step.
+
+    [group: fields; changes the scene (undoable)]
+    """
+
+def field_bevel_at(node: str, origin: list, direction: list, frame: float = 0.0) -> dict:
+    """
+    Which bevel or fillet made the surface where the ray meets ``node``'s field: the node that holds it, what
+    it is (a seam, a shape's own edges, one edge, a cutter's corners or floor, every edge), its width in metres
+    and whether it is round or flat.
+
+    [group: fields; reads only]
+    """
+
+def field_bevel_edit(node: str, origin: list, direction: list, width: float | None = None, style: str | None = None, frame: float = 0.0) -> dict:
+    """
+    Change the bevel or fillet under the ray: its ``width`` in metres (0 takes it away, back to the sharp edge)
+    and ``style`` (round, flat, or switch for the other one). Everything after it follows. One undo step.
+
+    [group: fields; changes the scene (undoable)]
+    """
+
+def field_bevel_all(node: str, width: float, kind: str = 'chamfer') -> dict:
+    """
+    Bevel every edge of ``node``'s field at once: ``kind`` chamfer or round for the outside edges, chamfer_inside
+    or fillet for the inside corners, ``width`` metres. A Field Filter after ``node`` (wires and display move
+    along). One undo step.
 
     [group: fields; changes the scene (undoable)]
     """
