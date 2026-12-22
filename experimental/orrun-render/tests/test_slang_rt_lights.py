@@ -180,7 +180,8 @@ def test_viewport_takes_a_new_shot():
             v.frame()
         after = v.linear()
         assert np.isfinite(after).all()
-        assert abs(after.mean() - before.mean()) > 0.02  # another scene, not the old frames
+        # another scene, not the old frames, with its lamps in it (the two pictures' means are only 0.019 apart)
+        assert np.abs(after - before).mean() > 0.1 and after.max() > 1.0 > before.max()
     finally:
         v.close()
 

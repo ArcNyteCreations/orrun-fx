@@ -3577,6 +3577,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
+        self._show_light()
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -3702,6 +3703,7 @@ class MainWindow(QMainWindow):
         """Heatmap's quantity and Color's grouping, beside Solid Options in the Z menu and View > Shading."""
         from . import view_modes as VM
 
+        self._fill_light_menu(m.addMenu(icon("radiobut_on"), "Lighting Presets"))
         self._fill_heat_menu(m.addMenu(icon("mod_vertex_weight"), "Heatmap Options"))
         cm = m.addMenu(icon("color"), "Color Options")
         cm.setToolTipsVisible(True)
@@ -3743,6 +3745,73 @@ class MainWindow(QMainWindow):
         stage = getattr(self, "stage", None)
         if stage is not None:
             stage.set_view_modes(shadings(), self.viewport.shading)
+
+    # -- the shot's light, from the view that shows it (look/lighting.py) ----------------------------------------
+    LIGHT_VIEWS = ("lit", "rendered")  # the view modes lit by the scene's lighting
+
+    def light_menu(self) -> QMenu:
+        m = QMenu(self)
+        self._fill_light_menu(m)
+        return m
+
+    def _fill_light_menu(self, m: QMenu) -> None:
+        """The portrait light, then every lighting preset by group (the Light tool's own list), the one in use ticked."""
+        from ..look import lighting as LT
+
+        now = (self.engine.scene.lighting or {}).get("preset", LT.STUDIO)
+
+        def add(menu: QMenu, name: str, label: str, tip: str) -> None:
+            a = menu.addAction(label, lambda n=name: self.light_preset(n))
+            a.setCheckable(True)
+            a.setChecked(now == name)
+            a.setToolTip(tip)
+
+        m.setToolTipsVisible(True)
+        portrait = LT.PRESETS["portrait"]  # one click: what a look at a person needs
+        add(m, portrait.name, portrait.label, portrait.about)
+        m.addSeparator()
+        for group in LT.GROUPS:
+            gm = m.addMenu(group)
+            gm.setToolTipsVisible(True)
+            for p in LT.presets(group):
+                add(gm, p.name, p.label, p.about)
+        m.addSeparator()
+        add(m, LT.STUDIO, "Default studio", "The viewport's plain light: one sun and a grey sky")
+        if getattr(self, "stage", None) is not None:
+            m.addAction(icon("options"), "Edit Lights...", lambda: self._stage_verb("Light")).setToolTip(
+                "The Light tool: lamps, sky, fog and exposure")
+
+    def light_preset(self, name: str, set_view: bool = True) -> None:
+        """Light the shot with a preset, around the selected object (else, or when it has no place in the scene, such as
+        a graph node, the whole scene), facing the camera: the shot camera, or this view's when there is none, so its sweep never stands between the view and the subject.
+        A view that doesn't show the shot's light changes to Lit."""
+        args: dict = {"name": name, "set_view": set_view}
+        if isinstance(self.selected, str) and self.selected and self._in_scene_map(self.selected):
+            args["subject"] = self.selected
+        if not getattr(self.engine.scene.render, "camera", None):
+            args["eye"] = [float(x) for x in self.viewport.camera.eye()]
+        self.send_args("apply_light_preset", args)
+        if self.viewport.shading not in self.LIGHT_VIEWS:
+            self.set_shading("lit")
+
+    def _in_scene_map(self, name: str) -> bool:
+        try:
+            return any(p.name == name for p in self.engine._map_proxies())  # noqa: SLF001
+        except Exception:  # noqa: BLE001 - a scene mid-change: light all of it
+            return False
+
+    def _show_light(self) -> None:
+        """The bottom arm's lighting button follows the view mode and the scene's lighting."""
+        stage = getattr(self, "stage", None)
+        if stage is None:
+            return
+        from ..look import lighting as LT
+
+        look = self.engine.scene.lighting
+        name = (look or {}).get("preset", "")
+        p = LT.PRESETS.get(name)
+        label = p.label if p is not None else "Default studio" if not look or name == LT.STUDIO else "Custom light"
+        stage.set_light(label, self.viewport.shading in self.LIGHT_VIEWS)
 
     def _show_heat_scale(self) -> None:
         """The bottom arm's Heatmap scale follows the mode and the frame's numbers."""
@@ -4570,6 +4639,7 @@ class MainWindow(QMainWindow):
             if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
+                self._show_light()
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -7311,10 +7381,12 @@ class MainWindow(QMainWindow):
             self._jobs_timer.timeout.connect(self._sync_jobs)
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.on_heat = lambda: self.heat_menu().popup(QCursor.pos())  # Heatmap's scale: pick the quantity
+            self.stage.on_light = lambda: self.light_menu().popup(QCursor.pos())  # Lit, Rendered: a lighting preset
             from . import view_modes as VM
 
             VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
+            self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")

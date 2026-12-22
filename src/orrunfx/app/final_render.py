@@ -211,7 +211,10 @@ class FinalRender(QObject):
                 win._scrub(keep)
         self.notes = sorted(notes)
         self.spp = settings.spp
+        from orrunrender.slang.renderer import worker_env
+
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
+                                     env=worker_env(),
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      encoding="utf-8", errors="replace")  # native code writes here too
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
