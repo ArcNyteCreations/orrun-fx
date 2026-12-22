@@ -174,6 +174,7 @@ class _Builder:
         self.shot = shot
         self.sc = Scene()
         self.notes: list[str] = []
+        self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
@@ -217,13 +218,20 @@ class _Builder:
         self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat)
         self._grow(pts[np.unique(tris)])
 
+    def room(self) -> bool:
+        """Whether the scene can hold one more volume; if not, a note says that one is missing."""
+        from orrunrender.scene import MAX_VOLUMES
+
+        if len(self.sc.volumes) < MAX_VOLUMES:
+            return True
+        self.notes.append(f"at most {MAX_VOLUMES} volumes a scene: one was left out")
+        return False
+
     def volume(self, vol: dict, grids: dict | None = None, look: str | None = None, ambient: float | None = None) -> None:
         """Gas (``solvers.gas.GasDomainSolver.volume``'s layout) as one more volume of the scene."""
-        from orrunrender.scene import MAX_VOLUMES
         from orrunrender.volume import Grid, pyro_volume
 
-        if len(self.sc.volumes) >= MAX_VOLUMES:
-            self.notes.append(f"at most {MAX_VOLUMES} volumes a scene: one was left out")
+        if not self.room():
             return
         grids = volume_grids(vol) if grids is None else grids
         v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"))
@@ -673,15 +681,16 @@ def _weather(b: _Builder) -> None:
         b.sc.add_mesh(f"{w['name']}.snow beyond"[:NAME_LIMIT], v, t,
                       b.material("stone", colour=tuple(c1), roughness=float(rough)))  # (not part of the framing)
     if b.shot.cloud_volume is not None:
-        clouds = pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud")
-        clouds.color = (1.0 - float(b.shot.cloud_volume.get("dark", 0.0)),) * 3
-        b.sc.add_volume(clouds)
+        clouds = b.room() and pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud")
+        if clouds:
+            clouds.color = (1.0 - float(b.shot.cloud_volume.get("dark", 0.0)),) * 3
+            b.sc.add_volume(clouds)
     _lightning(b, w)
     if not b.shot.falling or w["rain"] + w["snow"] <= 0.0:
         return
     cam = _camera_of(b)
     eye = np.asarray(cam.eye, float)
-    if b.shot.cloud_volume is None and not b.sc.volumes:
+    if b.shot.cloud_volume is None and not b.look_fog and b.room():
         from orrunrender.fog import KOSCHMIEDER, fog_volume
 
         thick = FL.haze(w)
@@ -764,6 +773,7 @@ def _look(b: _Builder) -> None:
     look = b.shot.look
     if look is None:
         return
+    before = len(b.sc.volumes)
     if hasattr(look, "to_dict") and hasattr(look, "backdrop"):  # an orrunfx Look: sky bake, HDRI path, one sun
         from ..look.lighting import render_dict
 
@@ -772,6 +782,7 @@ def _look(b: _Builder) -> None:
         _, notes = apply_look(b.sc, look_d, names=[])
     else:
         _, notes = apply_look(b.sc, look, names=[])
+    b.look_fog = len(b.sc.volumes) > before
     b.notes += [n for n in notes if "exposure" not in n]
 
 
@@ -1100,7 +1111,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
         st = strands_from_segments(segs, name=name)
         if st is not None:
             shot.strands.append(st)
-    shot_outputs(shot, engine, disp)
+    shot_outputs(shot, engine)
     if disp:
         f = None
         try:
@@ -1119,7 +1130,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
                 shot.fields.append(FieldItem(disp, store=view_bricks(f, field_cells, True)))
         else:
             try:
-                geometry_items(shot, disp, engine.geometry(disp, frame=shot.frame))
+                displayed_items(shot, disp, engine)
             except Exception:  # noqa: BLE001 - nothing to draw
                 pass
     return shot
@@ -1146,16 +1157,26 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
     shot.effects.append((name, geo))
 
 
-def shot_outputs(shot: Shot, engine, displayed: str | None) -> None:
+def shot_outputs(shot: Shot, engine) -> None:
     """What the scene's Effect Output nodes carry at the shot's frame, into ``shot``."""
     for k in engine.effect_outputs():
-        if k != displayed:
-            try:
-                geometry_items(shot, k, engine.geometry(k, frame=shot.frame))
-            except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders, the log says why
-                import logging
+        try:
+            geometry_items(shot, k, engine.geometry(k, frame=shot.frame))
+        except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders, the log says why
+            import logging
 
-                logging.getLogger(__name__).warning("effect output %s not rendered: %s", k, e)
+            logging.getLogger(__name__).warning("effect output %s not rendered: %s", k, e)
+
+
+def displayed_items(shot: Shot, node: str, engine) -> None:
+    """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
+    from ..core.effects import carried
+
+    if any(k == node for k, _g in shot.effects):
+        return
+    geo = engine.geometry(node, frame=shot.frame)
+    if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
+        geometry_items(shot, node, geo)
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------

@@ -79,9 +79,9 @@ def _beam(at, size) -> Recipe:
     r.add("core", "lightning", {"start": tuple(a), "end": tuple(b), "jagged": 0.004, "detail": 6, "branches": 0, "strikes": 0.0,
                                 "crawl": 12.0, "radius": 0.02 * size})
     r.add("core_glow", "glow_look", {"colour": (1.0, 0.25, 0.08), "strength": 60.0, "radius": 0.0}, "core")
-    r.add("shell_tube", "curve_tube", {"radius": 4.0, "sides": 24}, "core")
-    r.add("shell", "energy_surface", {"brightness": 0.8, "scale": 0.15 * size, "flow": (4.0 * size, 0.0, 0.0), "rim": 0.0, "change": 2.0,
-                                      "colour2": (1.0, 0.8, 0.5)}, "shell_tube", **same("core_glow", "colour"))
+    r.add("shell_tube", "curve_tube", {"radius": 3.0, "sides": 24}, "core")
+    r.add("shell", "energy_surface", {"brightness": 0.45, "scale": 0.15 * size, "flow": (4.0 * size, 0.0, 0.0), "rim": 0.0, "change": 2.0,
+                                      "colour2": (1.0, 0.45, 0.15)}, "shell_tube", **same("core_glow", "colour"))
     r.add("arcs", "lightning", {"jagged": 0.05, "detail": 7, "branches": 6, "branch_length": 0.12, "strikes": 14.0, "radius": 0.004 * size},
           **same("core", "start"), **same("core", "end"))
     r.add("arcs_glow", "glow_look", {"strength": 40.0, "radius": 0.0}, "arcs", **same("core_glow", "colour"))
@@ -172,7 +172,7 @@ def _spell(at, size) -> Recipe:
                       ("wind", "force_curve", {"speed": 3.2 * size, "swirl": 0.5 * size, "distance": 0.04 * size, "pull": 4.0, "grip": 8.0},
                        (("coil", "geometry", "curve"),), {}),
                       ("air", "force_turbulence", {"strength": 0.5 * size, "size": 0.35 * size, "grip": 2.0}, (), {}),
-                      emitter=("circle_in", "geometry"))
+                      emitter=("coil", "geometry"))
     r.add("motes_streaks", "particle_streaks", {"length": 0.04, "points": 3}, end)
     r.add("motes_glow", "glow_look", {"strength": 18.0, "radius": 0.0, "end_colour": (0.1, 0.3, 1.0)}, "motes_streaks",
           **same("marks_glow", "colour"))

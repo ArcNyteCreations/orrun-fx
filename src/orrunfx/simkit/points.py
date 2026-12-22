@@ -4,6 +4,7 @@ buffers of 32-bit words, ``size`` a row; every call finishes before it returns. 
 
 from __future__ import annotations
 
+import ctypes as C
 import hashlib
 import struct
 
@@ -11,15 +12,24 @@ import numpy as np
 
 from ..core import pointprog as PP
 from .prims import Kernels, Scan, buffer
-from .readback import fetch
-from .vkreplay import Replay
+from .readback import _MemProps, fetch
+from .vkreplay import _FUNC, _VP, Replay, _Api, _loader
 
 _PTR = {"f": "float", "i": "int", "b": "uint"}
+
+
+def card_memory(device) -> int:
+    """Bytes of the device's own memory (its largest heap)."""
+    a, props = _Api(device), _MemProps()
+    _FUNC(None, _VP, C.POINTER(_MemProps))(_loader().vkGetInstanceProcAddr(a.instance, b"vkGetPhysicalDeviceMemoryProperties"))(
+        a.phys, C.byref(props))
+    return max((props.heaps[k].size for k in range(props.nh) if props.heaps[k].flags & 1), default=0)
 
 
 class PointGpu:
     def __init__(self, device):
         self.device = device
+        self.memory = card_memory(device)
         self.rp = Replay(device)
         self.kernels: dict[str, object] = {}
         self.scan: Scan | None = None
@@ -77,15 +87,16 @@ class PointGpu:
             self._run(record)
         return left, out
 
-    def join(self, a, na: int, b, nb: int, size: int):
-        """``b``'s rows after ``a``'s."""
-        out = self.blank((na + nb) * size)
+    def join(self, na: int, nb: int, cols: list) -> list:
+        """For each (a, b, size) in ``cols``: ``b``'s ``nb`` rows after ``a``'s ``na``."""
+        out = [self.blank((na + nb) * size) for _a, _b, size in cols]
         ks = Kernels.get(self.rp, "points.slang", ("pt_keep", "pt_copy"))
 
         def record(rec):
-            for buf, n, first in ((a, na, 0), (b, nb, na)):
-                rec.dispatch(ks["pt_copy"], n, struct.pack("<4Q4I", buf.device_address, out.device_address, 0, 0, n, size, first, 0),
-                             barrier=False)
+            for (a, b, size), o in zip(cols, out, strict=True):
+                for buf, n, first in ((a, na, 0), (b, nb, na)):
+                    rec.dispatch(ks["pt_copy"], n, struct.pack("<4Q4I", buf.device_address, o.device_address, 0, 0, n, size, first, 0),
+                                 barrier=False)
 
         self._run(record)
         return out
@@ -125,17 +136,19 @@ def _source(steps: list, cols_in: dict, cols_out: dict) -> tuple[str, list[float
                 fill = 0.8 if name in PP.WHITE and name in t.reads else 0.0
                 lines.append(f"    {PP._TYPE[s]} A_{name} = {PP._TYPE[s]}({fill}f);")
                 have.add(name)
+    ints = {name for cols in (cols_in, cols_out) for name, (_b, _s, k) in cols.items() if k == "i"}
     for q, (t, params, glob, mask) in enumerate(steps):
         lines.append(f"    if (A_{mask} != 0.0f)" if mask else "    // a step")
         lines.append("    {")
         lines += [f"        float G_{g} = {uniform(glob[g])};" for g in ("time", "frame", "dt")]
         lines += [f"        {PP._TYPE[s]} U{q}_{p} = {uniform(np.broadcast_to(params[p], (s,)))};" for p, s in t.params.items()]
         lines.append(PP.slang(t, f"U{q}_"))
+        lines += [f"        A_{k} = floor(A_{k} + 0.5f);" for k in t.writes if k in ints]
         lines.append("    }")
     for m, (name, (_b, s, k)) in zip(names[len(cols_in):], cols_out.items(), strict=True):
         for j in range(s):
             v = f"A_{name}[{j}]" if s > 1 else f"A_{name}"
-            v = f"int(round({v}))" if k == "i" else f"({v} != 0.0f ? 1u : 0u)" if k == "b" else v
+            v = f"int(floor({v} + 0.5f))" if k == "i" else f"({v} != 0.0f ? 1u : 0u)" if k == "b" else v
             lines.append(f"    c.{m}[i * {s}u + {j}u] = {v};")
     lines.append("}")
     if any("pp_heat(" in x for x in lines):

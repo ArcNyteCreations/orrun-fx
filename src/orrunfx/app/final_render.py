@@ -83,6 +83,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids)."""
     snap = getattr(viewport, "snapshot", None)
+    from ..core.effects import carried
     from ..weather.cover import adapted
 
     shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
@@ -99,7 +100,8 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
                                        colour=display_colour(viewport)))
     else:
         m = getattr(viewport, "overlay_display", None)
-        if m is not None:
+        out = [e.geo for e in getattr(viewport, "overlay_effects", ()) if e.geo is not None]
+        if m is not None and (m.geo is None or not carried(m.geo, out)):
             _display_mesh(shot, m)
     for m in getattr(viewport, "overlay_effects", ()):
         _display_mesh(shot, m)
@@ -140,12 +142,12 @@ def shot_at(viewport, engine, camera=None) -> O.Shot:
     shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]
     shot.strands = [s for s in shot.strands if s.name not in was]
     shot.effects = []
+    O.shot_outputs(shot, engine)
     if disp and live is None:
         try:
-            O.geometry_items(shot, disp, engine.geometry(disp, frame=shot.frame))
+            O.displayed_items(shot, disp, engine)
         except Exception:  # noqa: BLE001 - a node without geometry: nothing to draw
             pass
-    O.shot_outputs(shot, engine, disp)
     return shot
 
 

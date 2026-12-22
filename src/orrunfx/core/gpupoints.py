@@ -27,6 +27,8 @@ _LOCK = threading.RLock()
 _gpu = None  # simkit.points.PointGpu, False when there is none
 _HOST = {"f": np.float32, "i": np.int32, "b": np.uint32}
 _ARRAY = {"f": np.float64, "i": np.int64, "b": bool}
+MAX_FAILS = 3  # GPU failures before point code stays in NumPy
+_fails = 0
 STATS = {"kernels": 0, "steps": 0, "uploads": 0, "fetches": 0}
 
 
@@ -34,7 +36,7 @@ def gpu():
     """The point kernels' device, or None. ``ORRUNFX_POINTS``: ``cpu`` never, ``gpu`` also a software Vulkan (tests)."""
     global _gpu
     want = os.environ.get("ORRUNFX_POINTS", "auto")
-    if want == "cpu":
+    if want == "cpu" or _fails >= MAX_FAILS:
         return None
     with _LOCK:
         if _gpu is None:
@@ -54,9 +56,11 @@ def gpu():
 
 
 def _failed(e: BaseException) -> None:
-    global _gpu
-    _gpu = False
-    log.warning("point nodes carry on in NumPy, the GPU failed: %s", e)
+    """This program runs in NumPy instead. After a few of these nothing new goes to the card (what is on it can still be
+    read back)."""
+    global _fails
+    _fails += 1
+    log.warning("point code ran in NumPy, the GPU failed: %s", e)
 
 
 class Column:
@@ -113,7 +117,12 @@ class Column:
                 if self._array is not None:
                     return np.ascontiguousarray(self._array, _HOST[self.kind])
                 STATS["fetches"] += 1
-                self._host = _gpu.fetch(self._buf, self.n * self.size, _HOST[self.kind]) if self.n else np.zeros(0, _HOST[self.kind])
+                try:
+                    self._host = _gpu.fetch(self._buf, self.n * self.size, _HOST[self.kind]) if self.n else np.zeros(0, _HOST[self.kind])
+                except Exception as e:
+                    from .geometry import GeometryError
+
+                    raise GeometryError(f"the graphics card lost these points ({e}); change a setting to cook them again") from e
             return self._host
 
     def buffer(self):
@@ -139,10 +148,16 @@ class Column:
 _on_gpu: OrderedDict[int, weakref.ref] = OrderedDict()
 
 
+def _budget() -> int:
+    """Bytes of the card that points may hold: ``ORRUNFX_POINTS_MB``, else a quarter of its memory, 1 to 4 GB."""
+    mb = os.environ.get("ORRUNFX_POINTS_MB")
+    return int(mb) << 20 if mb else min(max(_gpu.memory // 4, 1 << 30), 4 << 30)
+
+
 def _keep_in_budget(new: Column) -> None:
-    """Frames of a simulation are kept: past ``ORRUNFX_POINTS_MB`` (1024) the oldest columns move to memory."""
+    """Frames of a simulation are kept: past ``ORRUNFX_POINTS_MB`` the oldest columns move to memory."""
     _on_gpu[id(new)] = weakref.ref(new)
-    budget = int(os.environ.get("ORRUNFX_POINTS_MB", "1024") or 1024) << 20
+    budget = _budget()
     live, total = [], 0
     for k, r in list(_on_gpu.items()):
         c = r()
@@ -172,7 +187,7 @@ class Job:
             if self.steps is None:
                 return
             try:
-                if _gpu:
+                if _gpu and _fails < MAX_FAILS:
                     ins = {k: (c.buffer(), c.size, c.kind) for k, c in self.inputs.items()}
                     outs = {k: (_gpu.blank(self.n * c.size), c.size, c.kind) for k, c in self.outs.items()}
                     _gpu.program(self.n, self.steps, ins, outs, self.n)
@@ -188,12 +203,19 @@ class Job:
                 if all(c._job is None for c in self.outs.values()):
                     self.steps = self.inputs = self.outs = None
             env = {k: c.host().reshape(c.shape) for k, c in self.inputs.items()}
+            ints = _ints(self.inputs, self.outs)
             for t, params, glob, mask in self.steps:
-                env.update(run_host(t, self.n, env, params, glob, None if mask is None else env[mask] != 0))
+                got = run_host(t, self.n, env, params, glob, None if mask is None else env[mask] != 0)
+                env.update({k: np.floor(v + 0.5) if k in ints else v for k, v in got.items()})
             for k, c in self.outs.items():
                 c._host = _cast(env[k], c.kind).reshape(-1) if c.size == 1 else _cast(env[k], c.kind)
                 c._job = None
             self.steps = self.inputs = self.outs = None
+
+
+def _ints(inputs: dict, outs: dict) -> set:
+    """Whole-number attributes: they are rounded after every step, not only when stored."""
+    return {k for cols in (inputs, outs) for k, c in cols.items() if c.kind == "i"}
 
 
 def _cast(a: np.ndarray, kind: str) -> np.ndarray:
@@ -234,7 +256,12 @@ def apply(g, code: str, ctx=None, mask=None, **params):
     text = [k for k in (*p.reads, *p.writes) if k in A and k not in attrs]
     if text:
         raise PP.ProgramError(f"@{text[0]} holds text; point code works with numbers")
-    t = PP.lower(p, attrs, {k: int(v.size) for k, v in params.items()})
+    try:
+        t = PP.lower(p, attrs, {k: int(v.size) for k, v in params.items()})
+    except PP.ProgramError:
+        if n:
+            raise
+        return out  # no points yet, so not their attributes either (a source before its first particle)
     glob = {"time": float(getattr(ctx, "time", 0.0)), "frame": float(getattr(ctx, "frame", 0.0)), "dt": float(getattr(ctx, "step", 0.0))}
     if not n or not t.writes:
         for k, s in t.writes.items():
@@ -270,15 +297,31 @@ def _column(a) -> Column | None:
     return a if isinstance(a, Column) else Column.of(a)
 
 
+def _changed(job: Job, now: dict, t: PP.Typed) -> bool:
+    """Whether an attribute that ``t`` uses is not what it is inside ``job``'s kernel: set, replaced or deleted in between."""
+    read = {k for s in job.steps for k in s[0].reads}
+    written = {k for s in job.steps for k in s[0].writes}
+    for k in {**t.reads, **t.writes}:
+        a = now.get(k)
+        if k in written:
+            if k not in job.outs or a is not job.outs[k]:
+                return True
+        elif k in job.inputs:
+            if a is not job.inputs[k]:
+                return True
+        elif k in read and (a is not None or k in PP.WHITE):  # an earlier step saw its default
+            return True
+    return False
+
+
 def _lazy(g, n, t, params, glob, mask, ints) -> dict | None:
     A = g.attribs["point"]
     now = {k: a for k, a in dict.items(A)}
     jobs = {id(a._job): a._job for a in now.values() if isinstance(a, Column) and a._job is not None}
     job = next(iter(jobs.values())) if len(jobs) == 1 else None
     need = [k for k in {**t.reads, **t.writes} if k in now]
-    if job is not None and (len(job.steps) >= MAX_STEPS or any(
-            now[k] is not job.outs.get(k) and (k in job.outs or (k in job.inputs and now[k] is not job.inputs[k])) for k in need)):
-        job = None  # an attribute was changed in between: what is pending runs first
+    if job is not None and (len(job.steps) >= MAX_STEPS or _changed(job, now, t)):
+        job = None  # what is pending runs first, in a kernel of its own
     inputs = dict(job.inputs) if job else {}
     steps = list(job.steps) if job else []
     outs = {k: c for k, c in job.outs.items() if now.get(k) is c} if job else {}
@@ -315,7 +358,7 @@ def kill(g, code: str, ctx=None, mask=None, **params):
     if isinstance(dead, Column) and not g2.count("prim"):
         with _LOCK:
             cols = {("a", k): _column(a) for k, a in dict.items(A)} | {("g", k): _column(a) for k, a in dict.items(g2.groups["point"])}
-            if _gpu and all(c is not None for c in cols.values()):
+            if gpu() is not None and all(c is not None for c in cols.values()):
                 try:
                     return _kill_gpu(g2, n, dead, cols)
                 except Exception as e:  # noqa: BLE001 - the same in NumPy
@@ -336,8 +379,6 @@ def _kill_gpu(g, n: int, dead: Column, cols: dict):
     else:
         keep._job = Job(n, {"dead_": dead}, [(flag, {}, {"time": 0, "frame": 0, "dt": 0}, None)], {"f_": keep})
     bufs = [(c.buffer(), c.size) for c in (keep, *cols.values())]
-    if not _gpu:
-        raise RuntimeError("lost on the way")
     left, new = _gpu.keep(n, bufs[0][0], bufs[1:])
     if left == n:
         for (where, k), c in cols.items():
@@ -371,9 +412,9 @@ def join(g, new):
                     return None
                 plan.append((where, k, ca, cb))
         try:
-            for where, k, ca, cb in plan:
-                ba, bb = ca.buffer(), cb.buffer()
-                getattr(out, where)["point"][k] = Column(na + nb, ca.size, ca.kind, buf=_gpu.join(ba, na, bb, nb, ca.size))
+            bufs = _gpu.join(na, nb, [(ca.buffer(), cb.buffer(), ca.size) for _w, _k, ca, cb in plan])
+            for (where, k, ca, _cb), buf in zip(plan, bufs, strict=True):
+                getattr(out, where)["point"][k] = Column(na + nb, ca.size, ca.kind, buf=buf)
         except Exception as e:  # noqa: BLE001 - Geometry.merge does the same
             _failed(e)
             return None

@@ -257,11 +257,11 @@ def _glow_look(ctx, inputs, p):
     size = np.array(g.read("point", "pscale"), float) if g.has_attrib("point", "pscale") else np.zeros(n)
     if float(p["radius"]) > 0.0:
         size[m] = float(p["radius"])
+    if n and not (size > 0.0).any():
+        raise GraphError(f"node {ctx.node_id!r}: the points have no pscale; set a Thickness")
     size[m] *= (1.0 - float(p["shrink"]) * u)[m]
     glow = np.array(g.read("point", "glow"), float) if g.has_attrib("point", "glow") else np.zeros((n, 3))
     glow[m] = (c * (float(p["strength"]) * fade)[:, None])[m]
-    if n and not (size > 0.0).any():
-        raise GraphError(f"node {ctx.node_id!r}: the points have no pscale; set a Thickness")
     cd = np.array(g.read("point", "Cd"), float) if g.has_attrib("point", "Cd") else np.full((n, 3), 0.8)
     cd[m] = np.asarray(p["body"], float)
     for name, a in (("pscale", size), ("glow", glow), ("Cd", cd)):

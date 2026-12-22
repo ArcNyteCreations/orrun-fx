@@ -76,7 +76,7 @@ A chain of point nodes becomes one program on the graphics card, and the points 
 back only when a node that needs them on the processor asks. Without a Vulkan device, or with fewer than 2,000 points, the same
 code runs in NumPy. Both use 32-bit numbers and agree to about one part in a million.
 
-`ORRUNFX_POINTS=cpu` or `gpu` forces one; `ORRUNFX_POINTS_MB` (1024) limits the graphics memory kept for them.
+`ORRUNFX_POINTS=cpu` or `gpu` forces one; `ORRUNFX_POINTS_MB` (a quarter of the card, 1 to 4 GB) limits the graphics memory kept for them.
 
 The particle nodes that existed before (Step Particles, Point Force, Vortex, Drag, Particle Source, Particle Kill) have a
 new version that runs this way. Scenes saved earlier keep the old one until **Upgrade node**. Points that share their

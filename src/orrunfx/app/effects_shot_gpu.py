@@ -27,8 +27,7 @@ RUINS = [("field_box", {"size": [0.7, 0.7, 2.6], "center": [-2.3, 1.6, 1.3], "co
          ("field_sphere", {"radius": 0.42, "center": [-1.75, -0.7, 0.18]}),
          ("field_sphere", {"radius": 0.3, "center": [1.7, -0.9, 0.1]})]
 # what the portal shows: tall warm-lit columns 15 m away
-FAR = [("field_cylinder", {"radius": 0.4, "height": 5.0, "edge_radius": 0.03, "center": [15.0 + x, -y, 2.5]})
-       for x, y in ((-1.7, 3.0), (1.7, 3.0), (-1.7, 6.0), (1.7, 6.0), (-1.7, 9.0), (1.7, 9.0))]
+FAR = [(15.0 + x, -y) for y in (3.0, 6.0, 9.0) for x in (-1.7, 1.7)]
 VIEW = ((2.6, -6.6, 1.55), (0.0, 0.2, 1.05), 38.0)
 # effect -> (settings on its nodes, eye, target, vertical field of view, frame, glare)
 SHOTS: dict = {
@@ -62,14 +61,22 @@ def _stage(send, kind: str) -> None:
         send("set_lighting", world={"kind": "const", "color": [0.0, 0.0, 0.0], "strength": 0.0}, exposure=0.0, no_backdrop=True, no_floor=True)
         send("remove_light", name="key")
         return
-    parts = RUINS + (FAR if kind == "portal" else [])
     send("create_node", type="field_boolean", name="ruins", params={"mode": "union"})
-    for i, (t, params) in enumerate(parts):
+    for i, (t, params) in enumerate(RUINS):
         send("create_node", type=t, name=f"r{i}", params=params)
         send("connect", source=f"r{i}", output="field", target="ruins", input="a" if i == 0 else "b")
     send("set_node_flag", node="ruins", flag="display", on=True)
     send("apply_light_preset", name="moonlit", set_view=False)
     if kind == "portal":
+        send("create_node", type="effect_output", name="far")
+        for i, (x, y) in enumerate(FAR):
+            send("create_node", type="line", name=f"far_line{i}", params={"origin": [x, y, 0.0], "length": 5.0, "points": 2})
+            send("create_node", type="curve_tube", name=f"far_column{i}", params={"radius": 0.4, "sides": 64})
+            send("connect", source=f"far_line{i}", output="geometry", target=f"far_column{i}", input="geometry")
+        send("create_node", type="merge_geometry", name="far_all")
+        for i in range(len(FAR)):
+            send("connect", source=f"far_column{i}", output="geometry", target="far_all", input="geometry")
+        send("connect", source="far_all", output="geometry", target="far", input="geometry")
         send("add_light", name="far_sun", kind="area", position=[18.5, 0.5, 5.0], target=[15.0, -5.0, 1.5], size=2.0, power=1500.0,
              color=[1.0, 0.62, 0.32])
 
@@ -136,15 +143,29 @@ def shot(name: str) -> int:
 def speed() -> int:
     """A frame of a million particles in a simulation zone (source, turbulence, drag, step, kill): the plan allows 33 ms."""
     from orrunfx.core import gpupoints as GP
-    from orrunfx.core.commands import Engine
 
     count = int(os.environ.get("ORRUNFX_SPEED_POINTS", "1000000"))
     os.environ["ORRUNFX_POINTS"] = "gpu"
+    row = {"budget_mb": None}
+    for what, mb in (("", None), ("full_", "512")):  # full: every new frame first moves an old one off the card
+        if mb:
+            os.environ["ORRUNFX_POINTS_MB"] = mb
+        else:
+            row["budget_mb"] = GP.gpu() and GP._budget() >> 20
+        row |= {what + k: v for k, v in _speed(count, seed=len(what)).items()}
+    print("SPEED " + json.dumps({**row, "stats": dict(GP.STATS)}), flush=True)
+    return int(row["median_ms"] > 33.0 or not GP.STATS["kernels"])
+
+
+def _speed(count: int, seed: int) -> dict:
+    from orrunfx.core import gpupoints as GP
+    from orrunfx.core.commands import Engine
+
     e = Engine()
     e.new_scene()
     zone = e.create_zone(kind="simulation")
     prev = zone["start"]
-    for name, params in (("particle_source", {"rate": count, "life": 1.0, "life_spread": 0.0, "spread": 1.0}),
+    for name, params in (("particle_source", {"rate": count, "life": 1.0, "life_spread": 0.0, "spread": 1.0, "seed": seed}),
                          ("force_turbulence", {"strength": 2.0}), ("force_drag", {"rate": 0.5}), ("particle_step", {}), ("particle_kill", {})):
         e.create_node(type=name, name=name, params=params)
         e.connect(prev, "geometry", name, "geometry")
@@ -162,9 +183,7 @@ def speed() -> int:
     t = time.perf_counter()
     np_points = geo.P  # what a node on the CPU, or a picture, would wait for
     read = 1000.0 * (time.perf_counter() - t)
-    print("SPEED " + json.dumps({"points": len(np_points), "median_ms": round(full[12], 2), "worst_ms": round(full[-1], 2),
-                                 "read_back_ms": round(read, 2), "stats": dict(GP.STATS)}), flush=True)
-    return int(full[12] > 33.0 or not GP.STATS["kernels"])
+    return {"points": len(np_points), "median_ms": round(full[12], 2), "worst_ms": round(full[-1], 2), "read_back_ms": round(read, 2)}
 
 
 def main() -> int:
@@ -176,6 +195,8 @@ def main() -> int:
             _apt()
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT)], check=True)
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    if sys.platform == "win32":  # (without it the offscreen window has no letters)
+        env.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
     for part in parts.split(",") if parts else ("speed", *SHOTS):

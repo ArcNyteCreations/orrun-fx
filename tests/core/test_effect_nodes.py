@@ -257,3 +257,85 @@ def test_streaks_go_back_along_the_flight():
     s = cook("particle_streaks", g, length=0.25, points=3)
     assert s.count("prim") == 2 and np.allclose(s.P[:3], [[1, 0, 0], [0.75, 0, 0], [0.5, 0, 0]])
     assert s.read("point", "pscale")[2] < 0.01
+
+
+# -- what the code review found (docs/plans/energy-effects.md) ----------------------------------------------------
+def test_attributes_added_and_deleted_between_nodes(where):
+    g = GP.apply(cloud(), "@a = @glow.x + 1", ctx())  # @glow isn't there yet: 0
+    g.set_attrib("point", "glow", np.full((3000, 3), 5.0))
+    h = GP.apply(g, "@b = @glow.x + @a", ctx())
+    assert np.allclose(h.read("point", "b"), 6.0) and np.allclose(h.read("point", "a"), 1.0)
+    k = GP.apply(h, "@age = 9", ctx())
+    del k.attribs["point"]["age"]
+    k = GP.apply(k, "@age += 2", ctx(), "half")
+    assert np.allclose(k.read("point", "age"), 2.0 * np.asarray(k.groups["point"]["half"]))
+
+
+def test_whole_numbers_are_rounded_after_every_step(where):
+    g = GP.apply(cloud(), "@id = 2.5", ctx())
+    g = GP.apply(g, "@id = @id + 0.4", ctx())
+    g = GP.apply(g, "@id = @id - 5.5", ctx())
+    assert np.array_equal(np.unique(g.read("point", "id")), [-2])  # 3, 3, then -2.5 up to -2
+
+
+def test_one_kernel_that_fails_loses_nothing(monkeypatch, vulkan):
+    monkeypatch.setattr(GP, "MIN_POINTS", 100)
+    monkeypatch.setenv("ORRUNFX_POINTS", "gpu")
+    monkeypatch.setattr(GP, "_fails", 0)
+    monkeypatch.setattr(GP, "_gpu", GP._gpu or None)
+    a = GP.apply(cloud(), "@P = vec(1, 2, 3)", ctx())
+    dict.get(a.attribs["point"], "P")._job.run()  # on the card, not read back
+    b = GP.apply(a, "@P += 1", ctx())
+
+    def broken(*_a, **_k):
+        raise RuntimeError("does not compile")
+
+    with monkeypatch.context() as m:
+        m.setattr(type(GP._gpu), "program", broken)
+        assert np.allclose(b.P, (2, 3, 4))
+    assert np.allclose(a.P, (1, 2, 3))
+    assert GP.gpu() is not None  # and the next one goes to the card again
+    monkeypatch.setattr(GP, "_fails", GP.MAX_FAILS)
+    assert GP.gpu() is None
+
+
+def test_no_points_yet_is_not_an_error():
+    g = Geometry.from_points(np.zeros((0, 3)))
+    assert GP.apply(g, "@v += @Cd.x * vec(1, 0, 0) + @colour.y", ctx()).count("point") == 0
+
+
+def test_a_tube_keeps_its_width_round_any_bend():
+    s = np.linspace(0, 40 * np.pi, 4000)  # a long coil: many small turns
+    for P in (np.stack([np.cos(s), np.sin(s), 0.02 * s], 1), np.array([[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [1, 1, 0.0]])):
+        g = Geometry.from_polys(P, np.arange(len(P))[None], closed=False)
+        t = cook("curve_tube", g, radius=0.01, sides=8)
+        ring = np.asarray(t.P).reshape(len(P), 8, 3) - P[:, None]
+        assert np.allclose(np.linalg.norm(ring, axis=2), 0.01, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["curve_resample", "curve_trim", "curve_to_points", "curve_tube"])
+def test_curve_nodes_pass_nothing_on(name):
+    empty = cook("curve_trim", cook("curve_shape"), end=0.0)
+    assert cook(name, empty).count("point") == 0
+
+
+def test_nothing_to_strike_along_or_follow():
+    empty = cook("curve_trim", cook("curve_shape"), end=0.0)
+    assert cook("lightning", inputs={"path": empty}).count("point") == 0
+    assert cook("force_curve", cloud(50), inputs={"curve": empty}).count("point") == 50
+
+
+def test_side_bolts_count_towards_the_limit(monkeypatch):
+    from orrunfx.core import path_nodes
+
+    monkeypatch.setattr(path_nodes, "MAX_POINTS", 100)
+    assert cook("lightning", detail=5, branches=3).count("point") == 33 + 3 * 9
+    with pytest.raises(GeometryError, match="side bolts"):
+        cook("lightning", detail=5, branches=10)
+
+
+def test_sparks_that_have_all_faded_are_not_an_error():
+    g = cloud(20)
+    g.set_attrib("point", "age", np.full(20, 5.0))
+    out = cook("glow_look", g, radius=0.01, shrink=1.0)
+    assert np.allclose(out.read("point", "pscale"), 0) and np.allclose(out.read("point", "glow"), 0)

@@ -40,6 +40,12 @@ def _curves(ctx, inputs, name: str = "geometry") -> tuple[Geometry, np.ndarray, 
     return g, idx, at
 
 
+def _none(inputs, name: str = "geometry") -> bool:
+    """Nothing there (a trimmed curve that has not begun to grow): the curve nodes hand that on."""
+    g = inputs.get(name)
+    return g is not None and not g.count("point")
+
+
 def _along(P: np.ndarray, at: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(distance along its curve of every point, each curve's length)."""
     d = np.zeros(len(P))
@@ -149,6 +155,8 @@ def _curve_shape(ctx, inputs, p):
       summary="Evenly spaced points by {by}")  # fmt: skip
 def _curve_resample(ctx, inputs, p):
     """Puts evenly spaced points along each curve, and gives them u (0 at the start, 1 at the end) and tangent."""
+    if _none(inputs):
+        return {"geometry": inputs["geometry"]}
     g, idx, at = _curves(ctx, inputs)
     _s, length = _along(np.asarray(g.P)[idx], at)
     n = np.full(len(length), int(p["count"])) if p["by"] == "count" else np.maximum(2, np.ceil(length / float(p["spacing"])).astype(np.int64) + 1)
@@ -166,6 +174,8 @@ def _curve_resample(ctx, inputs, p):
       summary="Keeps {start} to {end}")  # fmt: skip
 def _curve_trim(ctx, inputs, p):
     """Keeps a part of each curve. Animate To and it draws itself."""
+    if _none(inputs):
+        return {"geometry": inputs["geometry"]}
     g, idx, at = _curves(ctx, inputs)
     a, b = sorted((float(p["start"]), float(p["end"])))
     if b - a < 1e-9:
@@ -188,6 +198,8 @@ def _curve_trim(ctx, inputs, p):
       summary="Points where the curves were")  # fmt: skip
 def _curve_to_points(ctx, inputs, p):
     """Drops the curves and keeps their points, with u and tangent: beads, a trail of sparks, places to copy things to."""
+    if _none(inputs):
+        return {"geometry": inputs["geometry"]}
     g, idx, at = _curves(ctx, inputs)
     s, _length = _along(np.asarray(g.P)[idx], at)
     pts = _sample(g, idx, at, np.repeat(np.arange(len(at) - 1), np.diff(at)), s)
@@ -210,6 +222,8 @@ def _loose(pts: dict) -> Geometry:
       summary="Tubes {radius} thick")  # fmt: skip
 def _curve_tube(ctx, inputs, p):
     """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface."""
+    if _none(inputs):
+        return {"geometry": inputs["geometry"]}
     g, idx, at = _curves(ctx, inputs)
     P = np.asarray(g.P)[idx]
     n, m = np.diff(at), int(p["sides"])
@@ -225,13 +239,19 @@ def _curve_tube(ctx, inputs, p):
     # a frame carried along each curve without turning: point k of every curve at once
     X = np.zeros_like(P)
     e = np.where(np.abs(t[at[:-1], 2:3]) < 0.9, np.array([[0.0, 0.0, 1.0]]), np.array([[0.0, 1.0, 0.0]]))
-    X[at[:-1]] = np.cross(e, t[at[:-1]])
+    x = np.cross(e, t[at[:-1]])
+    X[at[:-1]] = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
     order = np.argsort(-n, kind="stable")
     for k in range(1, int(n.max())):
         i = at[:-1][order[n[order] > k]] + k
         x = X[i - 1] - (X[i - 1] * t[i]).sum(1, keepdims=True) * t[i]
-        X[i] = x
-    X /= np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+        w = np.linalg.norm(x, axis=1, keepdims=True)
+        lost = w[:, 0] < 1e-4  # the curve turned right along the old side: any other side will do
+        if lost.any():
+            q = t[i[lost]]
+            x[lost] = np.cross(np.where(np.abs(q[:, 2:3]) < 0.9, np.array([[0.0, 0.0, 1.0]]), np.array([[0.0, 1.0, 0.0]])), q)
+            w = np.linalg.norm(x, axis=1, keepdims=True)
+        X[i] = x / np.maximum(w, 1e-12)
     Y = np.cross(t, X)
     s, length = _along(P, at)
     u = s / np.where(length > 0, length, 1.0)[curve]
@@ -273,6 +293,8 @@ def _lightning(ctx, inputs, p):
     Path. Points carry pscale (thinner to the branches' tips), u, and level (0 main bolt, 1 branch). Wire it into Glow."""
     rng = PN._seed("lightning", int(p["seed"]), math.floor(float(ctx.time) * float(p["strikes"]) + 1e-6))
     m = (1 << int(p["detail"])) + 1
+    if _none(inputs, "path"):
+        return {"geometry": Geometry()}
     if inputs.get("path") is None:
         line = np.array([p["start"], p["end"]], float)
         paths = (line[0] + (line[1] - line[0]) * np.linspace(0, 1, m)[:, None])[None]
@@ -288,6 +310,8 @@ def _lightning(ctx, inputs, p):
     P, R = [main], [np.full(main.shape[:2], float(p["radius"]))]
     U, level = [np.broadcast_to(np.linspace(0, 1, m), main.shape[:2])], [np.zeros(main.shape[:2], np.int64)]
     b = int(p["branches"])
+    if len(main) * (m + b * max(3, (m - 1) // 4 + 1)) > MAX_POINTS:
+        raise GeometryError("too many side bolts for this many bolts and this much detail")
     if b and float(p["branch_length"]) > 0.0:
         which = np.repeat(np.arange(len(main)), b)
         at_ = (rng.random(len(which)) * 0.85 * (m - 1)).astype(int)
@@ -354,6 +378,8 @@ def _force_curve(ctx, inputs, p):
     from scipy.spatial import KDTree
 
     g = PN._in(inputs, ctx).copy()
+    if _none(inputs, "curve"):
+        return {"geometry": g}
     c, idx, at = _curves(ctx, inputs, "curve")
     m = PN.targets(g, p["group"])
     if not m.any():

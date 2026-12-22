@@ -6005,6 +6005,7 @@ class MainWindow(QMainWindow):
         """Node badges, and the displayed and template nodes in the viewport, for the current frame. The status
         and the meshes cook on the geometry thread (geo_jobs.py, B16): a cook holding the engine's geometry lock
         never freezes a scrub or a flag toggle; the newest request wins."""
+        from ..core.geometry import GeometryError
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
@@ -6027,6 +6028,9 @@ class MainWindow(QMainWindow):
                 try:
                     return O.build(engine.geometry(node, frame=frame), node)
                 except CommandError:
+                    return None
+                except GeometryError as e:  # found out only when its points were read back: its badge says so
+                    status["nodes"].setdefault(node, {})["error"] = str(e)
                     return None
 
             def shown(node, view):

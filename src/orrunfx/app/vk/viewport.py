@@ -794,10 +794,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                state=State(depth_test=False, depth_write=False))
 
     def _draw_overlay_faces(self):
-        if self._draw_field():
-            return
+        traced = self._draw_field()
         self.stream_overlay()
-        for i, m in enumerate((self.overlay_display, *self.overlay_effects)):
+        for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
             self._overlay_mesh_faces(m, f"_{i}" if i else "")
 
     def _overlay_mesh_faces(self, m, tag: str) -> None:
@@ -830,6 +829,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._thick(pts, (r, g, b, 0.45), 1.0, depth=False)
+            self._thick(t.lines, (r, g, b, 0.45), 1.0, depth=False)
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()
@@ -844,6 +844,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             else:
                 self._thick(O.crosses(e.crosses, cross), (*_rgb("geo.points"), 1.0), 1.5)
             self._thick(e.edges, (*_rgb("geo.wire"), 0.9), 1.0)
+            self._thick(e.boxes, (*_rgb("geo.points"), 1.0), 1.5)
+            if len(e.fibres):
+                eye = self.camera.eye()
+                light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+                for pts, col in O.shade_fibres(e.fibres, e.fibre_rgb, eye, light):
+                    self._thick(pts, (*col, 1.0), 1.0)
         m = self.overlay_display
         if m is None or not len(m.edges) or self.traced_field() is not None:
             self._drop_cached("overlay_wires")

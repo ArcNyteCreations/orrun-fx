@@ -441,6 +441,13 @@ def _own_lines(m: OverlayMesh, geo: Geometry, npts: int):
             if d.get("kind") == "stars":  # (a sky has no place)
                 continue
             e = prim_edges(geo, npts, np.asarray(text == s, bool))
+            if d.get("kind") == "black_hole" and d.get("disk"):  # the two edges of the disk round the horizon
+                for i in np.flatnonzero(text == s):
+                    P = np.asarray(geo.P[geo.prim_points(int(i))], np.float32)
+                    mid = P.mean(0)
+                    for r in (float(d["inner"]), float(d["outer"])):
+                        Q = mid + r * (P - mid)
+                        e = np.concatenate([e, np.stack([Q, np.roll(Q, -1, 0)], 1).reshape(-1, 3)])
             segs.append(e)
             c = np.asarray(d.get("colour") or (0.55, 0.75, 1.0), float)
             rgbs.append(np.tile((c / max(c.max(), 1e-9)) ** (1 / 2.2), (len(e) // 2, 1)))

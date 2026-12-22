@@ -140,3 +140,36 @@ def test_smoke_node_gas_hair_and_grains_reach_the_same_picture(engine, monkeypat
     sc, notes = scene_of(engine)
     assert len(sc.volumes) == 2, notes
     assert [s.name for s in sc.strands] == ["mane"] and "dune.grains" in {g.name for g in sc.glows}
+
+
+def test_a_displayed_node_that_goes_into_an_effect_is_drawn_once(engine):
+    wire(engine, ("sphere_mesh", "ball", {}), ("energy_surface", "shield", {}))
+    engine.set_node_flag("ball", "display", True)
+    sc, _ = scene_of(engine)
+    assert len(sc.energy) == 1 and not any(m.name.startswith("ball") for m in sc.meshes)
+
+
+def test_a_displayed_shape_that_sheds_sparks_stays(engine):
+    wire(engine, ("sphere_mesh", "ball", {}), ("scatter", "loose", {}), ("glow_look", "sparks", {"radius": 0.01}))
+    engine.set_node_flag("ball", "display", True)
+    sc, _ = scene_of(engine)
+    assert sc.glows and any(m.name.startswith("ball") for m in sc.meshes)
+
+
+def test_one_volume_too_many_is_a_note():
+    from orrunrender.fog import fog_volume
+    from orrunrender.scene import MAX_VOLUMES
+
+    b = O._Builder(O.Shot(scene=None), 64, 48)
+    for _ in range(MAX_VOLUMES):
+        assert b.room()
+        b.sc.add_volume(fog_volume([0, 0, 0], [1, 1, 1], 30.0))
+    assert not b.room() and "left out" in b.notes[-1]
+
+
+def test_the_viewport_outlines_a_black_holes_disk(engine):
+    from orrunfx.app.geo_overlay import build
+
+    wire(engine, ("black_hole", "hole", {"position": [0, 0, 0], "radius": 0.5, "inner": 3.0, "outer": 10.0}))
+    far = np.linalg.norm(build(engine.geometry("hole", frame=1.0), "hole").lines, axis=1)
+    assert np.allclose(np.unique(np.round(far, 3)), (0.5, 1.5, 5.0))

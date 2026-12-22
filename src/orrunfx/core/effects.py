@@ -26,6 +26,24 @@ RING = 48  # corners of the rings that carry a black hole or a portal
 FINE = 0.002  # a point or curve with no pscale is drawn this wide, as a share of the geometry's size
 
 
+def carried(geo, others) -> bool:
+    """Whether one of ``others`` holds the very points of ``geo``: a displayed node whose geometry goes on into an
+    Effect Output (a tube and the energy surface made of it) is drawn once, as what it became."""
+    n = geo.count("point")
+    if not n:
+        return False
+    some = np.asarray(geo.P)[np.unique(np.linspace(0, n - 1, 64).astype(np.int64))]
+    for g in others:
+        if g is geo:
+            return True
+        if g.count("point") < n or g.count("prim") < geo.count("prim"):
+            continue
+        P = np.asarray(g.P)
+        if all((P == q).all(1).any() for q in some):
+            return True
+    return False
+
+
 def ring(centre, direction, radius: float, turn: float = 0.0, up=(0.0, 0.0, 1.0), n: int = RING) -> np.ndarray:
     """(n, 3) corners of a circle whose normal is ``direction``; the first lies ``turn`` degrees from its level axis."""
     d = np.asarray(direction, np.float64)
