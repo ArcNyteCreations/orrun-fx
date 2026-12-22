@@ -29,6 +29,7 @@ FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
+    ("tet_f", "p"), ("act", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
     ("colour", "p"), ("shape", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
@@ -37,7 +38,7 @@ FIELDS = (
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
-    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"),
+    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
@@ -96,6 +97,7 @@ class SolidCore:
         self.cmesh_mu = model.mu
         self.gravity_on = 1.0
         self.friction_scale = 1.0
+        self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
         self._recs: dict = {}
         self._dirty = True
         self.ckpt = np.zeros(0, np.uint8)  # the GPU buffers at the last checkpoint (before_checkpoint)
@@ -123,9 +125,14 @@ class SolidCore:
         self._buf("vadj_ptr", self.vadj_ptr, np.int32)
         self._buf("vadj", vadj, np.int32)
         self._buf("vadj_kind", vkind, np.int32)
-        for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "spring", "spring_p"):
+        if len(m.tet_f) != len(m.tet):  # tets filled in by hand: plain tissue
+            m.tet_f = np.zeros((len(m.tet), 8), np.float32)
+        for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "tet_f", "spring", "spring_p"):
             arr = getattr(m, k)
             self._buf(k, arr, np.int32 if arr.dtype.kind in "iu" else np.float32)
+        groups = int(m.tet_f[:, 6].max()) + 1 if len(m.tet_f) else 1
+        self._buf("act", np.zeros(groups), np.float32)
+        self.n_muscle = groups
         sd = np.zeros((len(m.spring), 2), np.float32)
         sd[:, 1] = m.spring_p[:, 1] if len(m.spring) else 0.0
         self._buf("spring_d", sd, np.float32)
@@ -209,7 +216,7 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "carry": int(self.carry), "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
@@ -277,6 +284,10 @@ class SolidCore:
         """Where kinematic (mass 0) vertices are at the start and end of the next call (all vertices' rows)."""
         self.b["kin_a"].copy_from_numpy(np.ascontiguousarray(start, np.float32).ravel())
         self.b["kin_b"].copy_from_numpy(np.ascontiguousarray(end, np.float32).ravel())
+
+    def set_activation(self, a: np.ndarray) -> None:
+        """How hard each muscle pulls, 0..1 per muscle number (``SolidModel.set_fibres``), from the next call on."""
+        self.b["act"].copy_from_numpy(np.array(np.broadcast_to(a, (self.n_muscle,)), np.float32))
 
     def set_spring_rest(self, rest: np.ndarray) -> None:
         """New rest lengths for the springs (seams closing while sewing)."""
@@ -371,7 +382,7 @@ class SolidCore:
                 if self._smesh_built or s > 0:
                     self.smesh.record_refit(rec)
                 else:
-                    self.smesh.record_build(rec, self.b["xs"], self.b["smesh_tri"], nt)
+                    self.smesh.record_build(rec, self.b["xd" if self.carry else "xs"], self.b["smesh_tri"], nt)
             big = max(n, nt, ne, 1)
             rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
             rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))

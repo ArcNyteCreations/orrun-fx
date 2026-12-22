@@ -52,6 +52,7 @@ class SolidModel:
     hinge_q: np.ndarray = field(default_factory=lambda: np.zeros((0, 6), np.float32))
     tet: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.int32))
     tet_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 13), np.float32))
+    tet_f: np.ndarray = field(default_factory=lambda: np.zeros((0, 8), np.float32))
     spring: np.ndarray = field(default_factory=lambda: np.zeros((0, 2), np.int32))
     spring_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))
     pins: list = field(default_factory=list)  # (vertex, target (3,), stiffness; 0 = hard)
@@ -126,24 +127,33 @@ class SolidModel:
             self.hinge_q = np.concatenate([self.hinge_q, np.zeros((len(h), 6), np.float32)])
         return start
 
-    def add_tets(self, x, tets, density: float, mu: float, lam: float, damping: float = 0.0) -> int:
-        """A tet soft solid (Lame ``mu``, ``lam`` [Pa], ``density`` [kg/m^3])."""
+    def add_tets(self, x, tets, density, mu, lam, damping: float = 0.0) -> int:
+        """A tet soft solid: Lame ``mu``, ``lam`` [Pa], ``density`` [kg/m^3], each one number or one per tet."""
         x = np.asarray(x, np.float64).reshape(-1, 3)
         tets = np.asarray(tets, np.int64).reshape(-1, 4)
-        mass = np.zeros(len(x))
-        tp = []
-        for t in tets:
-            Dm = np.stack([x[t[1]] - x[t[0]], x[t[2]] - x[t[0]], x[t[3]] - x[t[0]]], 1)
-            vol = np.linalg.det(Dm) / 6.0
-            if vol < 0:
-                raise ValueError("tets must be positively oriented")
-            Di = np.linalg.inv(Dm)
-            tp.append([*Di.ravel(), vol, mu, lam, damping])
-            mass[t] += density * vol / 4.0
+        k = len(tets)
+        Dm = np.stack([x[tets[:, c]] - x[tets[:, 0]] for c in (1, 2, 3)], 2)
+        vol = np.linalg.det(Dm) / 6.0
+        if (vol <= 0).any():
+            raise ValueError("tets must be positively oriented")
+        cols = [np.broadcast_to(np.asarray(c, np.float64), (k,)) for c in (mu, lam, damping)]
+        tp = np.concatenate([np.linalg.inv(Dm).reshape(-1, 9), vol[:, None], np.stack(cols, 1)], 1)
+        mass = np.bincount(tets.ravel(), np.repeat(np.broadcast_to(density, (k,)) * vol / 4.0, 4), len(x))
         start = self.add_vertices(x, mass)
         self.tet = np.concatenate([self.tet, (tets + start).astype(np.int32)])
-        self.tet_p = np.concatenate([self.tet_p, np.asarray(tp, np.float32).reshape(-1, 13)])
+        self.tet_p = np.concatenate([self.tet_p, tp.astype(np.float32)])
+        self.tet_f = np.concatenate([self.tet_f, np.zeros((k, 8), np.float32)])
         return start
+
+    def set_fibres(self, tets, direction, muscle, active, shortest=0.6, passive=0.0) -> None:
+        """Muscle or tendon fibres in tets ``tets``: rest ``direction`` (k, 3), ``muscle`` number (its activation is
+        ``SolidCore.set_activation``), ``active`` and ``passive`` stiffness [Pa], ``shortest`` = the stretch where a
+        fully active fibre stops pulling. At rest length it pulls with ``active * (1 - shortest)``."""
+        tets = np.asarray(tets, np.int64).ravel()
+        d = np.asarray(direction, np.float64).reshape(-1, 3)
+        d = d / np.maximum(_length(d), 1e-12)[:, None]
+        cols = [np.broadcast_to(np.asarray(c, np.float64), (len(tets),)) for c in (active, shortest, passive, muscle)]
+        self.tet_f[tets] = np.concatenate([np.broadcast_to(d, (len(tets), 3)), np.stack(cols, 1), np.zeros((len(tets), 1))], 1)
 
     def add_spring(self, a: int, b: int, rest: float | None = None, k: float = 0.0, damping: float = 0.0,
                    hard: bool = False) -> int:
