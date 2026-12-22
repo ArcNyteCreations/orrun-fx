@@ -28,15 +28,33 @@ def sounding_of(w: Weather) -> Sounding:
     return build(w.sky, temperature=temperature, **kw)
 
 
+def triggers(w: Weather, mid) -> tuple:
+    """The warm lumps that start a storm: the big one in the middle, and ``trigger_count`` - 1 smaller and weaker ones
+    scattered round it. Storms grow in clusters: towers of every age that share one ice top (Weisman and Klemp 1986)."""
+    from .vk import Bubble
+
+    if w.trigger_warm <= 0.0:
+        return ()
+    rng = np.random.default_rng(w.seed + 77)
+    out = []
+    for k in range(w.trigger_count):
+        size, far, turn = 1.0, 0.0, 0.0
+        if k:
+            size = rng.uniform(0.35, 0.75)
+            far, turn = w.trigger_radius * rng.uniform(1.0, 2.4), 2.4 * k + rng.uniform(-0.5, 0.5)  # golden angle
+        r = size * w.trigger_radius
+        high = w.trigger_height * (1.0 if not k else 0.85)
+        out.append(Bubble((mid[0] + far * math.cos(turn), mid[1] + far * math.sin(turn), w.lo[2] + high),
+                          (r, r, min(r, max(high, w.cell))), w.trigger_warm * (0.6 + 0.4 * size)))
+    return tuple(out)
+
+
 def settings_of(w: Weather):
     """``vk.WeatherSettings`` of a scene's Weather."""
-    from .vk import Bubble, WeatherSettings
+    from .vk import WeatherSettings
 
     mid = (0.5 * (w.lo[0] + w.hi[0]), 0.5 * (w.lo[1] + w.hi[1]))
-    bubbles = ()
-    if w.trigger_warm > 0.0:
-        r = w.trigger_radius
-        bubbles = (Bubble((*mid, w.lo[2] + w.trigger_height), (r, r, min(r, max(w.trigger_height, w.cell))), w.trigger_warm),)
+    bubbles = triggers(w, mid)
     side = min(w.hi[0] - w.lo[0], w.hi[1] - w.lo[1])
     return WeatherSettings(lo=tuple(w.lo), hi=tuple(w.hi), dx=w.cell, sounding=sounding_of(w), bubbles=bubbles,
                            heat=w.ground_heat, evaporation=w.ground_moisture, patch=w.patch_size, patchiness=w.patchiness,

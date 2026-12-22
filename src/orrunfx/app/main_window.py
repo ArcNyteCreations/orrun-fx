@@ -256,7 +256,7 @@ PANELS = {
                 ("Clouds", ("clouds", "sky", "warmer", "humidity", "head_start", "time_scale", "droplet_size", "detail", "darkness")),
                 ("Air", ("lo", "hi", "cell", "wind_shear", "altitude", "land", "ground_heat", "ground_moisture",
                          "patch_size", "patchiness", "lift")),
-                ("Storm", ("trigger_warm", "trigger_radius", "trigger_height")),
+                ("Storm", ("trigger_warm", "trigger_radius", "trigger_height", "trigger_count")),
                 ("Detail", ("seed", "max_tiles", "cfl", "max_steps"))),
     "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),

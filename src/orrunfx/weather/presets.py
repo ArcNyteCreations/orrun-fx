@@ -24,10 +24,10 @@ WEATHER_PRESETS: dict[str, Preset] = {
         "Fair-weather clouds", "Small white cumulus over sunny ground, base about 700 m up.",
         _w(sky="fair", ground=False, ground_heat=250.0, ground_moisture=500.0)),
     "storm": Preset(
-        "Thunderstorm", "A storm tower growing to 10 km, with the rain it drops on the ground.",
-        _w(sky="storm", lo=(-10_000.0, -10_000.0, 0.0), hi=(10_000.0, 10_000.0, 14_400.0), cell=200.0, wind=3.0,
-           wind_shear=20.0, ground_heat=0.0, ground_moisture=0.0, trigger_warm=3.0, trigger_radius=3000.0,
-           head_start=18.0, fall="clouds", darkness=0.6)),
+        "Thunderstorm", "A cluster of storm towers under one wide top of ice, 12 km high, with the rain it drops.",
+        _w(sky="storm", lo=(-20_000.0, -20_000.0, 0.0), hi=(20_000.0, 20_000.0, 16_000.0), cell=300.0, wind=0.0,
+           wind_shear=12.0, ground_heat=0.0, ground_moisture=0.0, trigger_warm=2.5, trigger_radius=6000.0,
+           trigger_height=1400.0, trigger_count=7, head_start=40.0, fall="clouds", darkness=0.6)),
     "rain": Preset(
         "Rain", "Steady rain on wet ground, with puddles in the hollows. No clouds are simulated.",
         _w(sky="rain", clouds=False, fall="rain", fall_rate=8.0, wind=2.0, start_wet=6.0)),

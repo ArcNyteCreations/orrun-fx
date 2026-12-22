@@ -249,6 +249,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "trigger_radius": ParamSpec("Trigger radius", "m", 1.0, 50_000.0, 500.0, 10_000.0, 100.0, 0, help="Its radius"),
         "trigger_height": ParamSpec("Trigger height", "m", 0.0, 20_000.0, 0.0, 5000.0, 100.0, 0,
                                     help="Height of its middle"),
+        "trigger_count": ParamSpec("Trigger count", "", 1, 40, 1, 12, 1, 0, integer=True,
+                                   help="1: a lone tower. More: smaller ones round it, which merge into one wide storm"),
         "head_start": ParamSpec("Head start", "min", 0.0, 600.0, 0.0, 120.0, 1.0, 1,
                                 help="Minutes of weather before the first frame, so the shot opens on grown clouds"),
         "time_scale": ParamSpec("Time scale", "×", 0.0, 10_000.0, 0.0, 300.0, 1.0, 1,

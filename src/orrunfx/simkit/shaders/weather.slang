@@ -137,6 +137,14 @@ float carried(Grid* g, float* f, float c, int axis, int i, int j, int k)
     return c * (fu + 0.5 * (1.0 - abs(c)) * sharp_slope(fu - fuu, fd - fu, min(abs(c), 1.0)));
 }
 
+// how fast what falls falls [m/s]: rain or snow by temperature. Where the updraught packs much frozen water into the air
+// it rimes into soft hail, which falls like rain does: its share by temperature is Khairoutdinov and Randall 2003's
+float falling(float T, float rq, float share, float v_rain, float v_snow)
+{
+    float rimed = clamp((T - 223.16) / 60.0, 0.0, 1.0) * smoothstep(0.5e-3, 2.0e-3, rq);
+    return v_rain * share + lerp(v_snow, v_rain, rimed) * (1.0 - share);
+}
+
 ENTRY void wx_carry(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // One finite-volume step of theta', qv', qc' or the falling water. p0..2 u v w, p3 src, p4 dst, p5 theta' (for
@@ -169,15 +177,15 @@ ENTRY void wx_carry(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
     // falling water: each face carries the water of the cell above it at its fall speed on top of the air's own
     float* th = A.p[5];
-    float share[2];
+    float share[2], fall[2];
     for (int e = 0; e < 2; e++)
     {
         int kk = k + e;
         float T = (base(b, nz, kk, B_TH) + value_n(g, th, i, j, kk)) * base(b, nz, kk, B_PI);
         share[e] = clamp((T - A.s[3]) / (A.s[4] - A.s[3]), 0.0, 1.0);
+        fall[e] = falling(T, base(b, nz, kk, B_RHO) * value_n(g, f, i, j, kk), share[e], A.s[1], A.s[2]) * r;
     }
-    float vl = (A.s[1] * share[0] + A.s[2] * (1.0 - share[0])) * r;
-    float vh = (A.s[1] * share[1] + A.s[2] * (1.0 - share[1])) * r;
+    float vl = fall[0], vh = fall[1];
     bool ground = beyond(g, i, j, k - 1) || is_land(g, l, i, j, k - 1);
     float inflow = beyond(g, i, j, k + 1) ? 0.0 : hi * carried(g, f, ch - vh, 2, i, j, k + 1);
     float outflow;

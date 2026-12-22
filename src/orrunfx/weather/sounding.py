@@ -51,6 +51,13 @@ def rain_share(T):
     return np.clip((np.asarray(T, np.float64) - T_SNOW) / (T_RAIN - T_SNOW), 0.0, 1.0)
 
 
+def rimed_share(T, water):
+    """How much of the frozen water that falls is soft hail, which drops like rain, for ``water`` kg of it in a cubic
+    metre (weather.slang ``falling``; the temperature law is Khairoutdinov and Randall 2003's)."""
+    t = np.clip((np.asarray(water, np.float64) - 0.5e-3) / 1.5e-3, 0.0, 1.0)
+    return np.clip((np.asarray(T, np.float64) - 223.16) / 60.0, 0.0, 1.0) * t * t * (3.0 - 2.0 * t)
+
+
 def latent(T):
     a = liquid_share(T)
     return a * LV + (1.0 - a) * LS

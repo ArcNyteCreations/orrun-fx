@@ -29,9 +29,10 @@ SHOTS = {
                    (-5200.0, -5600.0, 2300.0), (200.0, 0.0, 1100.0), 45.0, 1),
     "range_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5}, "clear_noon",
                    (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 700.0), 45.0, 1),
-    "storm": ("plain", "storm", {"head_start": 30.0}, "golden_hour", (-26_000.0, -22_000.0, 60.0), (0.0, 0.0, 4800.0), 38.0, 1),
-    # from the ground under its edge, the sun behind it
-    "storm_dark": ("plain", "storm", {"head_start": 30.0}, "golden_hour", (-15_000.0, -12_000.0, 40.0), (0.0, 0.0, 4200.0), 50.0, 1),
+    "storm": ("plain", "storm", {}, "golden_hour", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    "storm_young": ("plain", "storm", {"head_start": 28.0}, "golden_hour", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    # from the ground near its edge, the sun behind it
+    "storm_dark": ("plain", "storm", {}, "golden_hour", (-19_000.0, -15_000.0, 40.0), (0.0, 0.0, 4800.0), 55.0, 1),
 }
 
 
@@ -215,7 +216,7 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else ("yard_rain", "yard_after", "storm_dark", "yard_snow", "storm"):
+    for part in parts.split(",") if parts else ("storm_dark", "storm", "storm_young"):
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)

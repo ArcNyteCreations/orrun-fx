@@ -904,6 +904,7 @@ class Weather:
     trigger_warm: float = 0.0
     trigger_radius: float = 2000.0
     trigger_height: float = 1500.0
+    trigger_count: int = 1
     head_start: float = 30.0
     time_scale: float = 1.0
     land: bool = False
