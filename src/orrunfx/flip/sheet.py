@@ -116,10 +116,10 @@ def _spread(gap: np.ndarray, known: np.ndarray) -> np.ndarray:
 
 
 def build(surface, dx: float, lo, hi, first=(0, 0), mask: np.ndarray | None = None, top=None, most: int = 560,
-          widest: float = np.inf) -> Sheet:
+          widest: float = np.inf, draw=None) -> Sheet:
     """The sheet over ``lo`` .. ``hi`` (x, y). ``surface(xy)``: open water's height. ``mask``: the cell columns that are
     simulated, from cell ``first`` on (whole cells of ``dx`` from 0). ``top(xy, z)``: the height of the simulated
-    water's drawn surface near ``z`` (nan: none there)."""
+    water's drawn surface near ``z`` (nan: none there). ``draw(xy)``: where there is open water to draw (everywhere)."""
     from scipy.ndimage import distance_transform_edt, label, find_objects, map_coordinates
 
     lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
@@ -174,6 +174,8 @@ def build(surface, dx: float, lo, hi, first=(0, 0), mask: np.ndarray | None = No
     tris = np.concatenate([np.stack([a, a + ny, a + ny + 1], 1), np.stack([a, a + ny + 1, a + 1], 1)])
     pts = np.column_stack([xy, z])
     pts, tris = _hang(pts, tris, kept, ny, RIM * dx)
+    if draw is not None:
+        tris = tris[draw(pts[tris].mean(1)[:, :2])]
     return Sheet(pts.astype(np.float32), tris.astype(np.int32), gx, gy, kept, shows)
 
 

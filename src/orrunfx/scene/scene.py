@@ -854,6 +854,7 @@ class MpmBody:
 
 
 LIQUID_SHAPES = ("box", "sphere")
+FLOWS = ("body", "spring", "drain", "rain", "lake")  # what a water is: a body, or part of a river
 
 
 @dataclass
@@ -872,7 +873,13 @@ class LiquidBody:
     in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 25
     (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
-    the box, with ``whitecaps`` (1: as much of it as such a wind covers)."""
+    the box, with ``whitecaps`` (1: as much of it as such a wind covers).
+
+    ``flow`` other than "body" makes it part of a river or flood (flip/flood.py), water that runs over the ground and
+    is only simulated in full where it falls, breaks or meets something: a "spring" gives ``flow_rate`` [m3/s] over the
+    disc the box is wide, a "drain" takes it, "rain" falls everywhere at ``flow_rate`` [mm/h], and a "lake" fills the
+    hollow it stands in to the box's top (only the box, where the ground holds no lake). ``roughness`` is the ground's (Manning's n: 0.015 concrete, 0.03 a clean
+    channel, 0.05 a rocky brook), ``map_cell`` [m] the height map's cell (0: four times ``cell``)."""
 
     name: str
     shape: str = "box"
@@ -898,6 +905,10 @@ class LiquidBody:
     ocean_extent: float = 50.0
     ocean_reach: float = 0.0
     whitecaps: float = 1.0
+    flow: str = "body"
+    flow_rate: float = 1.0
+    roughness: float = 0.035
+    map_cell: float = 0.0
 
 
 @dataclass
@@ -1069,6 +1080,8 @@ class Scene:
         """Where the ground lies when there is no tank [m]: 0, but in open sea its bed (far down when that is deep)."""
         if self.settings.open_water:
             for b in self.liquid_bodies:
+                if b.flow != "body" and not b.ground:
+                    return -NO_BED
                 if b.ocean_wind > 0:
                     return float(b.hi[2]) - (float(b.ocean_depth) if b.ocean_depth > 0 else NO_BED)
         return 0.0

@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rivers in a scene (docs/LIQUID.md "Rivers and floods"): gate R6 of docs/plans/large-water.md, lakes, drawing and
+resuming."""
+
+import numpy as np
+import pytest
+
+from orrunfx.scene.scene import AnimatedBox, Keyframe, LiquidBody, RigidBox, Scene
+
+DX = 0.2
+
+
+def _wall(name, lo, hi):
+    lo, hi = np.array(lo, float), np.array(hi, float)
+    return AnimatedBox(name, half_extents=tuple((hi - lo) / 2), keys=[Keyframe(0.0, tuple((lo + hi) / 2))])
+
+
+def _spring(rate=1.5, **kw):
+    return LiquidBody("brook", flow="spring", lo=(-4.5, -0.5, 1), hi=(-3.5, 0.5, 1.2), flow_rate=rate, cell=DX,
+                      map_cell=2 * DX, **kw)
+
+
+def _channel():
+    """A 2.4 m wide channel: a ledge 1 m high, a fall at x = 0, a pool behind a weir at x = 5.2."""
+    return [_wall("ledge", (-4.8, -1.2, -1), (0, 1.2, 1)), _wall("back", (-6, -2.4, -1), (-4.8, 2.4, 2.2)),
+            _wall("left", (-4.8, 1.2, -1), (9, 2.4, 2.2)), _wall("right", (-4.8, -2.4, -1), (9, -1.2, 2.2)),
+            _wall("weir", (5.2, -1.2, -1), (6, 1.2, 0.6))]
+
+
+def _pond():
+    return LiquidBody("pond", flow="lake", lo=(1, -0.5, 0), hi=(4, 0.5, 0.6), cell=DX, map_cell=2 * DX)
+
+
+def _sim(**kw):
+    from orrunfx.core.simulation import Simulation
+
+    s = Simulation(Scene(**kw))
+    return s, s.solvers["liquid"]
+
+
+def test_a_river_falls_and_carries_a_crate(vulkan):
+    """R6: full water comes by itself where the river falls and round the crate, which floats and drifts downstream,
+    and as much water runs through it as the river brings."""
+    crate = RigidBox("crate", position=(2, 0, 0.7), half_extents=(0.2,) * 3, density=400.0)
+    full = LiquidBody("start", flow="lake", lo=(-4.7, -1.1, 1), hi=(-0.1, 1.1, 1.45), cell=DX, map_cell=2 * DX)
+    s, liq = _sim(liquid_bodies=[_spring(), _pond(), full], animated_boxes=_channel(), rigid_boxes=[crate])
+    river, flows, most = liq.river, [], 0
+    for f in range(90):
+        s.step()
+        c = liq.c
+        most = max(most, liq.stats()["particles"])
+        if f >= 54:
+            x, v, k = c.read("x"), c.read("v"), c.read("flag") < 2
+            on = k & (np.abs(x[:, 0] + 0.6) < 0.4)
+            mine = v[on, 0].sum() * DX**3 / 8 / 0.8
+            xc, _ = river.flood.centres()
+            m = river.now[np.abs(xc + 0.6) < 0.4]
+            flows.append((mine, (m[..., 3] * m[..., 1]).sum(1).mean() * river.flood.dx))
+    print('FLOW', np.round(flows, 2).T.tolist(), most)
+    full, wide = np.mean(flows, 0)
+    assert full == pytest.approx(wide, rel=0.15)
+    assert most < 20_000  # (only what the channel holds: 15 m3 are 15 000)
+    at = np.asarray(s.solvers["rigid"]._poses()[0])[0, :3]
+    level = float(river.height(at[None, :2], 0.0)[0])
+    assert at[0] > 2.3 and abs(at[1]) < 0.9
+    assert abs(at[2] - (level + 0.04)) < 0.2  # (a density-400 crate sinks 0.16 m of its 0.4; waves round the fall)
+    drawn = liq.sea_meshes()
+    assert drawn and all(np.isfinite(p).all() and len(t) for p, t in drawn.values())
+
+
+def test_a_lake_stays_in_its_hollow_or_box(vulkan):
+    """A lake fills its hollow and rests; on open ground, which holds no lake, only its box is filled."""
+    s, liq = _sim(liquid_bodies=[_pond()], animated_boxes=_channel())
+    s.step()
+    d = liq.river.flood.depths()
+    assert liq.river.flood.volume() == pytest.approx(5.2 * 2.4 * 0.6, rel=0.05)
+    assert np.abs(d[..., 1:]).max() < 1e-3
+    s, liq = _sim(liquid_bodies=[_pond()])
+    s.step()
+    assert liq.river.flood.volume() == pytest.approx(3 * 1 * 0.6, rel=0.35)  # (whole map cells)
+
+
+def test_a_river_resumes_the_same(vulkan):
+    from orrunfx.core import checkpoint
+    from orrunfx.core.simulation import Simulation
+
+    scene = Scene(liquid_bodies=[_spring()], animated_boxes=_channel(),
+                  rigid_boxes=[RigidBox("crate", position=(-0.6, 0, 1.4), half_extents=(0.2,) * 3, density=400.0)])
+    a = Simulation(scene)
+    for _ in range(20):
+        a.step()
+    kept = checkpoint.snapshot(a)
+    for _ in range(3):
+        a.step()
+    b = Simulation(scene)
+    checkpoint.resume(b, *kept)
+    for _ in range(3):
+        b.step()
+    la, lb = a.solvers["liquid"], b.solvers["liquid"]
+    assert la.stats()["particles"] > 0
+    assert np.array_equal(la.river.now, lb.river.now)
+    for name in ("x", "v", "flag"):
+        assert np.array_equal(la.c.read(name), lb.c.read(name))

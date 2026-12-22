@@ -57,9 +57,19 @@ class Flood:
         self.bed = np.zeros((0, 0), np.float32)
         self.ckpt_u = np.zeros((0, 0, 3), np.float32)
         self.ckpt_lost = np.zeros((0, 0), np.float32)
+
+    def open(self) -> None:
+        """The map over its springs."""
         r = [np.array([[q.x - q.radius, q.y - q.radius], [q.x + q.radius, q.y + q.radius]]) for q in self.inlets if q.rate > 0]
         if r:
             self.cover(np.min([a[0] for a in r], 0), np.max([a[1] for a in r], 0))
+
+    def reset(self) -> None:
+        """Dry again (the map is made anew at the next start)."""
+        self.nx = self.ny = 0
+        self.time = self.put_in = self.speed = 0.0
+        self.full, self.steps = False, 0
+        self.bed = np.zeros((0, 0))
 
     # -- the map ----------------------------------------------------------------------------------------------------
     @property
@@ -121,6 +131,12 @@ class Flood:
 
     def _get(self, name: str, n: int) -> np.ndarray:
         return fetch(self.dev, self.bufs[name], 4 * n).view(np.float32).copy()
+
+    def reground(self) -> None:
+        """Read the ground again (it was dug into, or something stands on it now); the water stays."""
+        x, y = np.meshgrid(*self.centres(), indexing="ij")
+        self.bed = np.asarray(self.ground(x.ravel(), y.ravel()), np.float64).reshape(self.shape)
+        self._allocate(self.depths(), self.lost())
 
     def set_inlets(self, inlets, rain: float) -> None:
         """Springs, drains and rain from now on."""
@@ -219,21 +235,29 @@ class Flood:
         """(nx, ny, 4): surface height, speed (x, y), depth."""
         return self._get("map", 4 * self.nx * self.ny).reshape(self.nx, self.ny, 4)
 
-    def set_level(self, x: float, y: float, level: float) -> None:
-        """A lake: water up to ``level`` in the hollow round (x, y), as far as it reaches without running over."""
+    def set_level(self, x: float, y: float, level: float, half=None) -> None:
+        """A lake: water up to ``level`` in the hollow round (x, y), as far as it reaches without running over. Where the
+        ground does not hold it (it would reach further than 8 times ``half``, the half sizes of its box, from the
+        middle), only the box is filled, and its water runs out."""
         from scipy.ndimage import label
 
-        if not self.nx:
-            self.cover((x, y), (x, y))
+        self.cover((x, y), (x, y))
         while True:
             under = np.where(self.void, True, self.bed < level)
             part, _ = label(under)
             i = tuple(np.floor(np.array([x, y]) / self.dx).astype(np.int64) - self.first)
-            if not part[i]:
+            if not ((0 <= np.array(i)) & (np.array(i) < self.shape)).all() or not part[i]:  # (off a full map, or dry)
                 return
             wet = part == part[i]
             w = np.argwhere(wet)
             a, b = w.min(0), w.max(0) + 1
+            if half is not None:
+                mid, half = np.array([x, y]), np.asarray(half, np.float64)
+                if (np.maximum(mid - (self.first + a) * self.dx, (self.first + b) * self.dx - mid) > 8.0 * half.max()).any():
+                    self.cover(mid - half, mid + half)
+                    cx, cy = self.centres()
+                    wet = (np.abs(cx[:, None] - x) <= half[0]) & (np.abs(cy[None] - y) <= half[1])
+                    break
             if self.full or ((a >= 2).all() and (b <= np.array(self.shape) - 2).all()):
                 break
             self.cover((self.first + a - BLOCK) * self.dx, (self.first + b + BLOCK) * self.dx)

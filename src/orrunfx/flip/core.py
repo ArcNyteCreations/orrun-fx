@@ -586,7 +586,7 @@ class FlipCore:
             self._alloc_pool(2 * self.cap)
             self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)
             self.grows += 1
-        self.max_speed = key_float(c[C_SPEED])
+        self.max_speed = key_float(c[C_SPEED]) if c[C_SPEED] else 0.0  # (0: every particle is out of the water)
         self.last_iters = int(c[C_ITERS])
         self.unconverged = int(c[C_UNCONV])
         self.last_vis_iters = int(c[C_VITERS])

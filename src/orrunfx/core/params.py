@@ -250,6 +250,18 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "whitecaps": ParamSpec("Whitecaps", "", 0.0, 10.0, 0.0, 3.0, 0.1, 2,
                                help="Foam where the open sea's waves break: 1 covers as much of it as this wind does "
                                     "at sea, 0 none"),
+        "flow": ParamSpec("Water is a", choices=("body", "spring", "drain", "rain", "lake"),
+                          help="body: the box full of water. The others make a river or flood that runs over the ground: "
+                               "a spring pours in, a drain takes out, rain falls everywhere, a lake fills its hollow "
+                               "to the box's top"),
+        "flow_rate": ParamSpec("Flow", "m³/s, rain mm/h", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
+                               help="How much a spring gives or a drain takes (a brook 1, a small river 20); for rain "
+                                    "millimetres an hour (heavy 50)"),
+        "roughness": ParamSpec("Ground's roughness", "", 0.0, 1.0, 0.01, 0.1, 0.005, 3,
+                               help="How the ground slows a river (Manning's n): concrete 0.015, a clean channel 0.03, "
+                                    "a rocky brook 0.05"),
+        "map_cell": ParamSpec("River map cell", "m", 0.0, 100.0, 0.0, 2.0, 0.05, 3,
+                              help="Detail of a river where it is not fully simulated; 0: four times the cell size"),
         "ground": ParamSpec("Ground", toggle=True,
                             help="The ground (z = 0) holds the water when there is no tank"),
         "kill_height": ParamSpec("Kill height", "m", -100_000.0, 100_000.0, -200.0, 0.0, 1.0, 1,

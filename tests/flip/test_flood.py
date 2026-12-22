@@ -15,7 +15,9 @@ def flood(cell, ground, **kw):
     from orrunfx.simkit.vkreplay import Replay
 
     dev = device.make_device()
-    return Flood(dev, Replay(dev), cell, lambda x, y: np.broadcast_to(ground(x, y), np.shape(x)).astype(float), **kw)
+    f = Flood(dev, Replay(dev), cell, lambda x, y: np.broadcast_to(ground(x, y), np.shape(x)).astype(float), **kw)
+    f.open()
+    return f
 
 
 def rough_ground(x, y):

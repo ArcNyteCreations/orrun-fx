@@ -84,6 +84,14 @@ class Sea:
         """The surface's z at places, as of the last ``begin``."""
         return self.level + self.read(np.column_stack([xy, np.zeros(len(xy))]), True)
 
+    def height(self, xy: np.ndarray, time: float) -> np.ndarray:
+        """The water's surface at any time."""
+        return self.look(time)(xy)
+
+    def current(self, xy: np.ndarray) -> np.ndarray:
+        """(m, 3) how the water there drifts: waves only swing to and fro."""
+        return np.zeros((len(xy), 3))
+
     def volume(self, tiles: np.ndarray, floor: np.ndarray, size: float) -> np.ndarray:
         """Water over ``floor`` in each tile (its number from 0, 0 on), as of the last ``begin``."""
         g = (np.arange(4) + 0.5) / 4
@@ -127,6 +135,7 @@ class Patches:
         self.floor = np.full((0, 0), OFF)  # per tile of the window: its floor, over 1e29: off
         self.calm = np.zeros((0, 0))  # s since it was last asked for
         self.solid = np.zeros((0, 0), bool)  # something solid is in it
+        self.high = np.zeros((0, 0), np.int64)  # over a map: the cell its layer reaches up to, per tile and round them
         self.inflow = np.zeros(0)
         self.have = np.zeros(0)  # particles in each patch's counted tiles after the last call
         self.fresh = True  # ``have`` is not known yet
@@ -189,9 +198,15 @@ class Patches:
         room = self.most - int(self._estimate(self.floor))
         for q, (a, b, f) in zip(needs, rects, strict=True):
             i, j = a - self.at, b - self.at
-            w = want[i[0]:j[0], i[1]:j[1]]
+            w, high = want[i[0]:j[0], i[1]:j[1]], None
+            if self.source.is_map:  # over a sloping ground each tile has its own floor
+                t = np.stack(np.meshgrid(np.arange(a[0], b[0]), np.arange(a[1], b[1]), indexing="ij"), -1).reshape(-1, 2)
+                bed, enough, high = self.source.floors(t, T, dx)
+                f = np.maximum(bed, np.minimum(enough, f)).reshape(w.shape)
+                f = float(self.core.origin[2]) + np.floor((f - float(self.core.origin[2])) / dx + 1e-6) * dx
             now = np.minimum(np.minimum(self.floor[i[0]:j[0], i[1]:j[1]], w), OFF)
-            more = (np.where(now < 0.1 * OFF, now, self._top()) - f).clip(0.0).sum() * T * T * 8.0 / dx**3
+            high = self._top() if high is None else high.reshape(w.shape)
+            more = (np.where(now < 0.1 * OFF, now, high) - f).clip(0.0).sum() * T * T * 8.0 / dx**3
             if more > room:
                 self.short += 1
                 continue
@@ -202,6 +217,10 @@ class Patches:
                 d = np.floor(np.asarray(q.shi) / T).astype(np.int64) - self.at + 1
                 c, d = np.maximum(c, 0), np.minimum(d, self.floor.shape)
                 solid[c[0]:d[0], c[1]:d[1]] = True
+        if self.source.is_map:  # water comes and goes inside these, which full water would not see: it stays out
+            for i in self.source.kept_out(T) - self.at:
+                if (i >= 0).all() and (i < want.shape).all():
+                    want[i[0], i[1]] = OFF
         asked = want < 0.1 * OFF
         was = self.on
         calm = np.where(asked, 0.0, self.calm + dt)
@@ -262,6 +281,7 @@ class Patches:
         if shape != (0, 0):
             self.at = a
         self.floor, self.calm, self.solid = out
+        self.high = np.zeros((0, 0), np.int64)
         self._changed = True
 
     # -- the core calls these (flip/core.py run) ----------------------------------------------------------------------
@@ -279,7 +299,9 @@ class Patches:
             self._now.written = False
             self.have = np.zeros(0)
             return False
-        if self._todo and self._now.written:  # the layer round the old tiles goes, or it would lie double in the new ones
+        if self.source.is_map:
+            self._follow()
+        if (self._todo or self._changed) and self._now.written:  # the layer round the old tiles goes, or it would lie double in the new ones
             rec = self.core.rp.record()
             self._go(rec, "fo_spare", self.core.n)
             rec.end()
@@ -294,6 +316,17 @@ class Patches:
         self.rewind()
         return True
 
+    def _follow(self) -> None:
+        """The layer round the tiles reaches over the river's surface: build it again when that has risen or sunk."""
+        on = np.pad(self.on, 2)
+        near = np.any([np.roll(on, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1)], 0)[1:-1, 1:-1]
+        k = np.argwhere(near)
+        high = np.zeros(near.shape, np.int64)
+        z = self.source.tops((k - 1 + self.at + 0.5) * self.size, self.size)
+        high[k[:, 0], k[:, 1]] = np.ceil((z - self.core.origin[2]) / self.core.dx).astype(np.int64) + 1
+        if self.high.shape != high.shape or ((high > self.high) | (high < self.high - 1)).any():
+            self.high, self._changed = high, True
+
     def _build(self) -> None:
         """The patches (tiles that touch) and the layer of cells round them, for the tiles as they are now."""
         from scipy.ndimage import label
@@ -304,6 +337,7 @@ class Patches:
             self.inflow = np.zeros(n)
         self._now.layer = self._cells(self.on, None)
         self._room(8 * len(self._now.layer))
+        self.bufs["cells"].copy_from_numpy(self._padded(self._now.layer))
         self._changed = False
         self._tiles_new = True
 
@@ -327,8 +361,7 @@ class Patches:
             return np.zeros((0, 3), np.int32)
         own = F[k[:, 0], k[:, 1]]
         first = (k - 1 + self.at) * C_ - np.round(np.asarray(o[:2]) / dx).astype(np.int64)
-        centre = ((k - 1 + self.at + 0.5) * self.size)
-        top = np.ceil((self.source.tops(centre, self.size) - o[2]) / dx).astype(np.int64) + 1 if self.source.is_map else (
+        top = self.high[k[:, 0], k[:, 1]] if self.source.is_map else (
             np.full(len(k), math.ceil((self.source.level + 1.5 * self.source.wave - o[2]) / dx) + 1))
         if was is not None:
             w = np.pad(was, 1, constant_values=OFF)[k[:, 0], k[:, 1]]
@@ -512,6 +545,7 @@ class Patches:
         self._todo = []
         self._changed = self._tiles_new = True
         self._now.written = False
+        self._places = self._parts = 0  # its buffers may be of another size than the saved run's
         if self.active:  # the info block as the last step left it: the next one retires the layer by it
             self._build()
             self._write_info(len(self._now.layer))
@@ -530,7 +564,8 @@ class Patches:
         m = np.pad(self.on, 1)
         return (self.at - 1) * self.cells, np.repeat(np.repeat(m, self.cells, 0), self.cells, 1)
 
-    def sheet(self, extent: float, lo=(0.0, 0.0), hi=(0.0, 0.0), most: int = 560, top=None):
+    def sheet(self, extent: float, lo=(0.0, 0.0), hi=(0.0, 0.0), most: int = 560, top=None,
+              widest: float = np.inf, draw=None):
         """The source's surface now, ``extent`` metres round ``lo`` .. ``hi`` and the patches (flip/sheet.py)."""
         from .sheet import build
 
@@ -540,4 +575,4 @@ class Patches:
         if b is not None:
             lo, hi = np.minimum(lo, b[0]), np.maximum(hi, b[1])
             first, mask = self.cell_mask()
-        return build(surface, self.core.dx, lo - extent, hi + extent, first, mask, top, most)
+        return build(surface, self.core.dx, lo - extent, hi + extent, first, mask, top, most, widest, draw)

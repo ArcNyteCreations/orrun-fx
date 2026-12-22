@@ -1942,6 +1942,15 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
     }
 }
 
+// in open water: is x in the cell over a floor? A shallow stream there is thinner than the phase field can show, but it
+// is water, not drops: as drops it would lie in a heap no pressure spreads
+bool on_floor(FlipSim s, float3 x)
+{
+    if (s.has_ocean == 0 || (*s.ocean).tiled == 0) return false;
+    SolidHit h = solid_at(s, x, s.dx, false);
+    return h.hit && h.n.z > 0.5;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void fl_g2p(uint3 t: SV_DispatchThreadID)
 {
@@ -1959,7 +1968,7 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         v += dt * (gravity(s) - s.drag * sp * v);
         x += dt * v;
         push_out(s, x, v);
-        if (phase_at(s, x) >= 0.5) fl = LIQUID;
+        if (phase_at(s, x) >= 0.5 || on_floor(s, x)) fl = LIQUID;
         for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
         ((Atomic<uint>*)(s.counts + C_SPRAY)).add(fl == SPRAY ? 1u : 0u);
     }
@@ -1998,7 +2007,7 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         {
             s.C[9 * i + 3 * r] = C[r][0]; s.C[9 * i + 3 * r + 1] = C[r][1]; s.C[9 * i + 3 * r + 2] = C[r][2];
         }
-        if (ph0 < s.spray_phi) fl = SPRAY;
+        if (ph0 < s.spray_phi && !on_floor(s, x)) fl = SPRAY;
     }
     if (x.z < s.kill_z || any(isnan(x)))
     {
