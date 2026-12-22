@@ -500,6 +500,54 @@ def test_files_a_model_reads_but_are_gone_are_named(tmp_path):
     assert gone == [str(tmp_path / "bump map.png")]
 
 
+def test_a_moved_library_still_opens_its_scenes(tmp_path, monkeypatch):
+    e = Engine()
+    crate(e)
+    ref = e.library_save("Set", kind="scene")["ref"]
+    e.library_place(ref)
+    shutil.move(tmp_path / "library", tmp_path / "moved")
+    monkeypatch.setenv("ORRUNFX_LIBRARY_DIR", str(tmp_path / "moved"))
+    S._INDEXES.clear()
+    e.library_place(ref)
+    ready = next((tmp_path / "moved").rglob("from.txt"))
+    assert ready.read_text("utf-8").startswith(str(tmp_path / "moved"))
+
+
+def test_a_look_only_file_cannot_leave_inside_another_asset(tmp_path):
+    sky = tmp_path / "sky.hdr"
+    sky.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x80\x80\x80")
+    e = Engine()
+    ref = e.library_save("Sky", kind="sky", file=str(sky))["ref"]
+    e.library_place(ref)
+    e.library_edit(ref, look_only=True)
+    with pytest.raises(CommandError, match="looking at only"):
+        e.library_save("My light", kind="lighting")
+
+
+def test_a_rename_cannot_take_a_used_name_and_a_version_is_not_a_favourite():
+    e = Engine()
+    crate(e)
+    a, b = (e.library_save(n, objects=["crate"])["ref"] for n in ("A", "B"))
+    with pytest.raises(CommandError, match="already the name"):
+        e.library_edit(b, name="a")
+    e.library_edit(a, name="A ", favourite=True)
+    e.library_edit(f"{b}@1", favourite=True)
+    assert set(S.favourites()) == {a, b}
+
+
+@pytest.mark.parametrize("raw", [b"{nope", b"[]", b'{"format": "x"}'])
+def test_a_bundle_with_a_broken_description_is_refused_plainly(tmp_path, raw):
+    import hashlib
+
+    f = tmp_path / "x.orrunlib"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr("0123456789ab/asset.json", raw)
+        z.writestr("bundle.json", json.dumps({"format": S.BUNDLE, "format_version": 1, "files": {
+            "0123456789ab/asset.json": [len(raw), hashlib.sha256(raw).hexdigest()]}}))
+    with pytest.raises(S.LibraryError):
+        S.bring_in(f)
+
+
 # -- size -------------------------------------------------------------------------------------------------------------
 def test_ten_thousand_assets_search_quickly(folder):
     from orrunfx_testing import assert_fast

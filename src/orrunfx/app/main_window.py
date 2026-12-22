@@ -1645,6 +1645,10 @@ class MainWindow(QMainWindow):
                     "; " + "; ".join(r["notes"]) if r["notes"] else ""),
                 "library_export": lambda r: f"Exported {', '.join(r['assets'])} to {Path(r['path']).name}",
                 "library_import": lambda r: f"Added {', '.join(a['name'] for a in r['assets'])} to the library",
+                "library_uses": lambda r: "Used in " + (", ".join(dict.fromkeys(
+                    f"{Path(u['scene']).name if u['scene'] else 'this scene'}" + (f" (version {u['version']})" if u["version"]
+                                                                                 else "") for u in r["uses"]))
+                    or "no scene there"),
                 "library_restore": lambda r: f"Restored {r['restored']}" if "restored" in r else ""}.get(name)
         text = said(result) if said else ""
         if text:

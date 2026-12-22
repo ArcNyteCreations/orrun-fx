@@ -65,8 +65,9 @@ WHERE = Qt.ItemDataRole.UserRole
 class Rows(QAbstractListModel):
     """The items shown. Pictures arrive later (``pictured``)."""
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.panel = panel
         self.rows: list[dict] = []
 
     def rowCount(self, parent=QModelIndex()) -> int:  # noqa: B008, N802 - Qt's signature
@@ -91,7 +92,7 @@ class Rows(QAbstractListModel):
 
     def mimeData(self, indexes):  # noqa: N802
         md = QMimeData()
-        md.setData(MIME, self.rows[indexes[0].row()]["ref"].encode())
+        md.setData(MIME, self.panel.chosen(self.rows[indexes[0].row()]).encode())
         return md
 
     def show(self, rows: list[dict]) -> None:
@@ -228,6 +229,8 @@ class LibraryPanel(QWidget):
         self.setAcceptDrops(True)
         self._temps: list[str] = []  # pictures of the view a queued command still has to read
         self._gone = ""  # the asset the Undo button brings back
+        self._removed = ""  # its name, while that is said
+        self.reading = 0  # listings on their way from the disk
         self.tile = 108
         self.liked: set[str] = set()
         self.where = ""  # one of VIEWS' keys
@@ -244,7 +247,7 @@ class LibraryPanel(QWidget):
         self.later.setSingleShot(True)
         self.later.setInterval(120)
         self.later.timeout.connect(self.search)
-        self.words.textEdited.connect(lambda _t: self.later.start())
+        self.words.textEdited.connect(self._typed)
 
     # -- the widgets -------------------------------------------------------------------------------------------------
     def _build(self) -> None:
@@ -402,6 +405,10 @@ class LibraryPanel(QWidget):
             self.trash_menu.addAction(a["name"], lambda i=a["id"]: self.win.send("library_restore", ref=f"saved:{i}"))
         self.trash_menu.setEnabled(not self.trash_menu.isEmpty())
 
+    def _typed(self, _text: str) -> None:
+        self._removed = ""
+        self.later.start()
+
     # -- listing -----------------------------------------------------------------------------------------------------
     def showEvent(self, e) -> None:  # noqa: N802
         super().showEvent(e)
@@ -409,16 +416,22 @@ class LibraryPanel(QWidget):
 
     def reload(self) -> None:
         """Read what changed in the library's folders (another program or an agent may have saved), then list again."""
-        n = self.results.job("read")
+        self.reading += 1
 
         def read():
             try:
                 S.index().refresh()
+                SRC.saved()  # its rows are made here, not on the window's thread
             except Exception:  # noqa: BLE001 - an unreadable folder: list what is known
                 pass
-            self.results.post(self.search, kind="read", job=n)
+            self.results.post(self._read_done)
 
         self.pool.submit(read)
+
+    def _read_done(self) -> None:
+        self.reading -= 1
+        if not self.reading:
+            self.search()
 
     def show_kind(self, kind: str, words: str = "") -> None:
         """Open on one kind (the paint box's Free Materials opens Materials)."""
@@ -432,6 +445,7 @@ class LibraryPanel(QWidget):
         if row < 0:
             return
         what, key = self.rail.item(row).data(WHERE)
+        self._removed = ""
         self.where, self.kind = (key, "") if what == "view" else ("", key)
         self.search()
 
@@ -477,7 +491,9 @@ class LibraryPanel(QWidget):
                     "mine": "Nothing saved yet. Select something in the scene and choose Save."}.get(self.where, "Nothing found.")
             if self.words.text().strip():
                 text = "Nothing found. Try fewer or other words."
-        self.library_back_btn.hide()
+        self.library_back_btn.setVisible(bool(self._removed))
+        if self._removed:
+            text = f"Removed {self._removed}"
         self.says.setText(text + (" · looking for free materials…" if looking else more))
 
     def _found(self, n: int, rows: list[dict], away: dict, error: str) -> None:
@@ -546,7 +562,7 @@ class LibraryPanel(QWidget):
         self.card.setVisible(r is not None)
         if r is None:
             return
-        lines = [r["about"], " · ".join(x for x in (SRC.KINDS[r["kind"]][0], r["source"], r["licence"]) if x)]
+        lines = [r["about"], " · ".join(x for x in (SRC.KINDS[r["kind"]][0], r["source"], r["licence"] or "no licence noted") if x)]
         if r["tags"]:
             lines.append("Tags: " + ", ".join(r["tags"][:10]))
         self.version.clear()
@@ -617,19 +633,24 @@ class LibraryPanel(QWidget):
             for text, slot, ok in (("Rename…", self._rename, mine), ("Details…", self._details, mine),
                                    ("Retake Picture", self.retake, mine),
                                    ("Export a Bundle…", self._export, not r["look_only"]),
+                                   ("Find Uses in a Folder…", self._find_uses, True),
                                    ("Show in Folder", self._show_folder, True), ("Remove", self.remove, mine)):
                 m.addAction(text, slot).setEnabled(ok)
         return m
 
     # -- into the scene ----------------------------------------------------------------------------------------------
+    def chosen(self, r: dict) -> str:
+        """An item's ref with the version picked on the card."""
+        now = self.current()
+        v = self.version.currentData() if self.version.count() > 1 and now is not None and now["ref"] == r["ref"] else None
+        return f"{r['ref']}@{v}" if v else r["ref"]
+
     def add(self) -> None:
         """Add the picked item at the middle of the view (a scene opens)."""
         r = self.current()
         if r is None or not self.library_add_btn.isEnabled():
             return
-        v = self.version.currentData() if self.version.count() > 1 else None
-        ref = f"{r['ref']}@{v}" if v else r["ref"]
-        self.place(ref, None if r["kind"] == "scene" else self.win.viewport.middle_point())
+        self.place(self.chosen(r), None if r["kind"] == "scene" else self.win.viewport.middle_point())
 
     def place(self, ref: str, position: list[float] | None = None) -> None:
         """Send the command that adds ``ref``; a free material is downloaded first."""
@@ -793,6 +814,12 @@ class LibraryPanel(QWidget):
         if d:
             self.win.send("library_folders", add=d)
 
+    def _find_uses(self) -> None:
+        r = self.current()
+        d = QFileDialog.getExistingDirectory(self, "A folder of scenes to look in") if r is not None else ""
+        if r is not None and d:
+            self.win.send("library_uses", ref=r["ref"], folder=d)
+
     def _show_folder(self) -> None:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
@@ -807,6 +834,7 @@ class LibraryPanel(QWidget):
             self.win.send("library_remove", ref=r["ref"])
 
     def _bring_back(self) -> None:
+        self._removed = ""
         self.library_back_btn.hide()
         self.win.send("library_restore", ref=self._gone)
 
@@ -817,12 +845,12 @@ class LibraryPanel(QWidget):
             self._drop_temps()
         if name == "library_edit" and isinstance(result, dict):
             self.pictures.pop(result.get("picture", ""), None)  # retaken under the same file name
+        if name == "library_remove" and isinstance(result, dict):
+            self._gone, self._removed = result["ref"], result["removed"]
+        elif name in ("library_save", "library_import", "library_restore"):
+            self._removed = ""
         if self.isVisible() and name not in ("library_search", "library_info", "library_uses"):
-            self.search()
-        if name == "library_remove":
-            self._gone = result["ref"]
-            self.says.setText(f"Removed {result['removed']}")
-            self.library_back_btn.show()
+            self.reload()
 
     def _drop_temps(self) -> None:
         for f in self._temps:
@@ -847,9 +875,13 @@ class LibraryPanel(QWidget):
         for f in files:
             if f.lower().endswith(S.SUFFIX):
                 self.win.send("library_import", path=f)
-        first = next((f for f in files if not f.lower().endswith(S.SUFFIX)), None)
-        if first:
-            self.save_file(first)
+        files = [f for f in files if not f.lower().endswith(S.SUFFIX)]
+        if len(files) == 1:
+            self.save_file(files[0])
+        else:  # several: saved under their own names, without a question each
+            for f in files:
+                self.win.send_args("library_save", {"kind": "model" if f.lower().endswith(MODELS) else "sky", "file": f,
+                                                    "name": Path(f).stem.replace("_", " ")})
 
     def shut(self) -> None:
         """The window closes: workers stop and nothing more arrives."""

@@ -56,7 +56,7 @@ def pick(p, ref):
 
 
 def idle(app, w):
-    wait(app, lambda: w.pending == 0, what="the commands")
+    wait(app, lambda: w.pending == 0 and not w.library_panel.reading, what="the commands")
 
 
 def test_lists_every_kind_and_searches(app, window):
@@ -209,6 +209,43 @@ def test_a_retaken_picture_replaces_the_old_one(app, window, tmp_path):
     w.send("library_edit", ref=r["ref"], picture=str(tmp_path / "20.png"))
     idle(app, w)
     wait(app, lambda: p.picture(r) is not None and p.picture(r).toImage().pixelColor(5, 5).red() < 60, what="the new one")
+
+
+def test_the_picked_version_is_the_one_dragged_in(app, window):
+    w, p = window, window.library_panel
+    for _ in range(2):
+        w.send("library_save", kind="object", name="Twice", objects=["crate"])
+    idle(app, w)
+    r = pick(p, "saved:")
+    p.version.setCurrentIndex(p.version.findData(1))
+    md = p.rows.mimeData([p.grid.currentIndex()])
+    assert bytes(md.data(LP.MIME)).decode() == f"{r['ref']}@1"
+
+
+def test_undo_after_remove_stays_when_the_sites_answer(app, window):
+    w, p = window, window.library_panel
+    w.send("library_save", kind="object", name="Gone soon", objects=["crate"])
+    idle(app, w)
+    pick(p, "saved:")
+    p.remove()
+    idle(app, w)
+    p._found(p.number, [], {}, "")
+    assert not p.library_back_btn.isHidden() and "Gone soon" in p.says.text()
+
+
+def test_several_dropped_files_are_all_saved(app, window, tmp_path):
+    from PySide6.QtCore import QUrl
+
+    w, p = window, window.library_panel
+    files = [tmp_path / "dawn_sky.hdr", tmp_path / "dusk_sky.hdr"]
+    for f in files:
+        f.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x80\x80\x80")
+    md = QMimeData()
+    md.setUrls([QUrl.fromLocalFile(str(f)) for f in files])
+    p.dropEvent(QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, md, Qt.MouseButton.LeftButton,
+                           Qt.KeyboardModifier.NoModifier))
+    idle(app, w)
+    assert {"dawn sky", "dusk sky"} <= {r["name"] for r in p.rows.rows}
 
 
 def test_late_answers_from_an_older_search_are_dropped(app, window):

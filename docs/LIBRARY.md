@@ -7,19 +7,22 @@ smart materials), the free materials of Poly Haven and ambientCG, skies, node as
 
 - Open it with **Library** on the bottom arm, `Ctrl+Shift+L`, or Add > Library. It is a drawer like the others: drag its
   edge to resize it, pin it to keep it beside the shot.
-- **Find**: type words, or pick a kind on the left. Favourites, Recent and My library narrow it. Typing three letters
-  or more, or opening Materials, also asks the free material sites.
+- **Find**: type words, or pick a kind on the left. Favourites, Recent and My library narrow it. Opening
+  Materials, or typing three letters or more under All, also asks the free material sites.
 - **Use**: drag an item into the shot and it stands where you drop it: on the shown field, on an object, or on the
   ground. A double-click or **Add** puts it on the ground in the middle of the view. Lighting and skies light the shot,
-  materials paint the shown field, a scene opens. Each is one undo step. A free material is downloaded first, at the size
+  materials paint the shown field, a scene opens (dragged
+  in, it joins the open scene as a reference). Each is one undo step. A node asset lands in the node editor. A free material is downloaded first, at the size
   you pick.
 - **Save**: Save > Selected Objects takes the picked objects or nodes, what feeds them and the files they read. This
-  Shot's Lighting, Whole Scene, Model File and Sky File save the rest. Files dropped on the window are saved too. The
-  picture is the view at that moment; Retake Picture replaces it.
-- **Versions**: saving under a name you used before makes the next version. What is already in a scene never changes. The
-  card at the bottom lists the versions and how often the open scene uses the asset.
+  Shot's Lighting, Whole Scene, Model File and Sky File save the rest. Model and sky files dropped on the Library are
+  saved too. The picture is the view at that moment (model and sky files start without one); Retake Picture replaces it.
+- **Versions**: saving under a name you used before makes the next version. What is already in a scene never changes to
+  a newer one. The card at the bottom has the versions, when there are several, and how often the open scene uses the
+  asset; right-click > Find Uses in a Folder looks through saved scenes.
 - **Right-click** an item for Rename, Details, Retake Picture, Export a Bundle, Show in Folder and Remove. Removed assets
-  go to the library's trash: Undo is beside the message, and the "···" menu lists the trash.
+  go to the library's trash: Undo is beside the message, and the "···" menu lists the trash. A scene that reads a removed
+  asset's files (a sky, a model) misses them until it is restored.
 
 ## Sharing
 
@@ -48,5 +51,5 @@ downloaded free materials also stay where they were.
 
 - A ready-made kind of thing joins with one listing function in `src/orrunfx/library/sources.py` (`SOURCES`) and a branch in
   `library_place`. Nothing is copied into a second store.
-- Pictures of the built-in presets are `src/orrunfx/library/pictures/<kind>/<key>.jpg`, made by
+- Pictures of the built-in presets are `src/orrunfx/library/pictures/<prefix>/<key>.jpg` (the parts of its ref, `light:portrait`), made by
   `scripts/library_pictures.py`. Run it after adding a preset.

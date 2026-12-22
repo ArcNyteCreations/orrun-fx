@@ -25,6 +25,7 @@ KINDS: dict[str, tuple[str, str | None]] = {
 }
 PICTURES = Path(__file__).with_name("pictures")
 BUILT_IN = "Orrun FX"
+INCLUDED = "Free to use in anything you make"  # the presets the app ships
 POLY = "Poly Haven"
 SITES = {"polyhaven": POLY, "ambientcg": "ambientCG"}
 
@@ -35,6 +36,7 @@ def row(ref: str, kind: str, name: str, about: str = "", *, tags=(), licence: st
         prefix, _, key = ref.partition(":")
         f = PICTURES / prefix / f"{key}.jpg"
         picture = f if f.is_file() else ""
+    licence = licence or (INCLUDED if source == BUILT_IN else "")
     return {"ref": ref, "kind": kind, "name": name, "about": about, "tags": list(tags), "licence": licence,
             "source": source, "group": group, "picture": str(picture), "here": here, "saved": saved,
             "look_only": False, **more}

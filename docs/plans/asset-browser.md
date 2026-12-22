@@ -38,7 +38,7 @@ its menu entry opens the Library on Materials.
    things the view at the moment of saving (Retake replaces it). A thing without one shows its kind's icon.
 4. **Panel** (a Stage drawer, pins like the others; tokens from `theme.py`): kind rail, search, tags, favourites,
    recent, picture size, detail card (about, versions, licence, uses, missing files). Drag into the shot places at the
-   cursor; a material dropped on a field paints that field; a double-click or Add does the same at the middle.
+   cursor; a material paints the shown field; a double-click or Add does the same at the middle.
    Right-click: Rename, Tags, Favourite, Retake picture, Export, Show in folder, Remove (to the library's trash,
    Undo in the message).
 5. **Share**: `.orrunlib` bundles (zip, every file's SHA-256 listed and checked) and extra library folders,
@@ -52,7 +52,7 @@ Marketplace or cloud library, ShotGrid/Ayon/Kitsu, live locking, a USD resolver,
 pictures, sim caches as assets (they belong to one shot), replacing a placed copy with a newer version in place.
 
 ## Acceptance
-- 10,000 saved assets: listed from the index and searched in under 50 ms (`check_speed`).
+- 10,000 saved assets: searched in under 50 ms (`check_speed`); the index is read off the window's thread.
 - Save, reopen: same listing with versions, tags and picture. Delete the index: the identical listing comes back.
 - Scene keeps version N after N+1 is saved; "where used" finds each use, also in saved scenes on disk.
 - Every kind places in one undo step, and undo restores the scene exactly.

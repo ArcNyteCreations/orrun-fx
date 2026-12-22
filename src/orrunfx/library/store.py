@@ -419,6 +419,9 @@ def edit(asset_id: str, **values) -> dict:
         _may_write(a)
         if "name" in values and not clean_text(values["name"], "name", 80):
             raise LibraryError("give the asset a name")
+        if "name" in values and any(x["name"].lower() == values["name"].strip().lower() and x["kind"] == a["kind"]
+                                    and x["id"] != a["id"] for x in index().rows()):
+            raise LibraryError(f"{values['name'].strip()!r} is already the name of another one; choose a new name")
         _put(a["home"], {**a, **values})
         return get(asset_id)
 
@@ -561,7 +564,12 @@ def bring_in(path: str | Path) -> list[dict]:
         ids = sorted({k.split("/")[0] for k in listed})
         todo = []
         for i in ids:
-            meta = check(_read(tmp / i / "asset.json")) if (tmp / i / "asset.json").is_file() else None
+            try:
+                meta = check(_read(tmp / i / "asset.json")) if (tmp / i / "asset.json").is_file() else None
+            except LibraryError:
+                raise
+            except (ValueError, TypeError, OverflowError, RecursionError):
+                meta = None
             if meta is None or meta["id"] != i:
                 raise LibraryError(f"{path.name} is damaged: an asset has no description")
             for v in meta["versions"]:
@@ -618,7 +626,9 @@ def _unpack(z: zipfile.ZipFile, to: Path) -> dict[str, tuple[int, str]]:
         if head["format_version"] > FORMAT_VERSION:
             raise LibraryError("this bundle was made by a newer Orrun FX; update to open it")
         listed: dict[str, tuple[int, str]] = {str(k): (int(v[0]), str(v[1])) for k, v in listed.items()}
-    except (KeyError, TypeError, IndexError, UnicodeDecodeError, json.JSONDecodeError):
+    except LibraryError:
+        raise
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError, OverflowError, RecursionError):
         raise LibraryError("this file is not a library bundle") from None
     if set(infos) != {*listed, "bundle.json"}:
         raise LibraryError("the bundle's files do not match its list; it was changed or cut short")

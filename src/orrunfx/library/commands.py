@@ -58,18 +58,31 @@ def _point(p) -> list[float] | None:
     return [float(x) for x in p]
 
 
+def _no_look_only(text: str) -> str:
+    """Refuse a file that belongs to a look-only asset: saved again inside another one, it could be passed on."""
+    m = re.search(r"-([0-9a-f]{12})[/\\]v\d+[/\\]files[/\\]", text)
+    a = next((x for x in S.index().rows() if x["id"] == m[1]), None) if m else None
+    if a is not None and a["look_only"]:
+        raise S.LibraryError(f"this uses {a['name']}, which is for looking at only; take it out of the scene first")
+    return text
+
+
 def ready_scene(a: dict, v: int) -> Path:
     """A saved scene's file with real paths in it, beside its brick stores. Made once for each version."""
     home = S.user_root() / READY / f"{a['id']}-v{v}"
-    out = home / "scene.orrun"
-    if out.is_file():
-        return out
+    out, came = home / "scene.orrun", home / "from.txt"
     src = S.version_dir(a, v)
+    try:
+        if out.is_file() and came.read_text(encoding="utf-8") == str(src):
+            return out
+    except (OSError, ValueError):
+        pass  # made again (the library was moved: the paths in it are old)
     held = src / "files" / "scene.orrun.bricks"
     home.mkdir(parents=True, exist_ok=True)
     if held.is_dir():
         shutil.copytree(held, home / held.name, dirs_exist_ok=True)
     S._write(out, S.payload(a, v)["scene"])
+    came.write_text(str(src), encoding="utf-8")
     return out
 
 
@@ -393,7 +406,9 @@ class LibraryCommands:
                 data = {"kind": kind, "file": str(p.absolute())}
                 if kind == "model":
                     data["scale"] = float(scale)
-            data = F.walk(json.loads(json.dumps(data)), c)
+            data = json.loads(json.dumps(data))
+            F.walk(data, _no_look_only)
+            data = F.walk(data, c)
             return data, c.missing
 
         a, v = _refuse(S.save, name, kind, fill, tags=tags or [], about=about, licence=licence, source=source,
@@ -430,7 +445,7 @@ class LibraryCommands:
         given stays), or mark any library item as a favourite. Versions never change. Returns library_info(ref)."""
         if favourite is not None:
             _refuse(SRC.lookup, ref)
-            _refuse(S.set_favourite, ref, favourite)
+            _refuse(S.set_favourite, ref.partition("@")[0], favourite)
         given = {"name": name or None, "about": about, "tags": tags, "licence": licence, "source": source,
                  "look_only": look_only}
         values = {k: v for k, v in given.items() if v is not None}
