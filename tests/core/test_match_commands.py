@@ -52,6 +52,13 @@ def test_a_file_from_before_matches_opens():
     assert e.scene.matches == [] and "crate" in e.scene.object_names()
 
 
+def test_a_file_from_before_lips_keeps_its_match():
+    e = Engine()
+    e.load_scene(str(OLD.with_name("format22-chest-match.orrun")))
+    m = e.scene.matches[0]
+    assert m["list"] == "chest" and set(m["points"]["left_nipple"]) == {"a", "b"}
+
+
 def test_height_sets_the_scale(engine):
     engine.match_set_height("m", "b", 1.75)
     m = engine.scene.matches[0]
