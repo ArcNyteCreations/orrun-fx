@@ -433,10 +433,13 @@ def _fine(field, inst: list, s, layers: list, cell: float, stack, images):
 
 def _cook(field, s, layers: list, cell: float, stack, images, done: list) -> list:
     """``paint_field`` on the samples ``s``: the painted stores. ``done``: where the last results are kept."""
+    from .fills import read_ahead
     from .filters import NeedsWhole
     from .replay import Replay
+    from .stack import flat_layers
     from .surface import TileSamples
 
+    read_ahead(flat_layers(layers))
     stores = None
     replay = None
     if stack is not None:

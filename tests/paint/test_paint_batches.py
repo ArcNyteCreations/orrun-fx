@@ -424,3 +424,25 @@ def test_the_kernels_read_nothing_past_their_lists():
     if r.stdout.startswith("skip"):
         pytest.skip(r.stdout.strip())
     assert r.stdout.strip().endswith("ok")
+
+
+def test_images_read_ahead_are_the_ones_the_fills_read(tmp_path):
+    """Two maps read side by side are what one read gives, and a missing file is still the fill's to report."""
+    from splatchar.paint.layers import Layer
+
+    from orrunfx.paint import fills
+    from orrunfx.paint.surface import read_image
+    from orrunfx.terrain.images import write_png
+
+    paths = [str(tmp_path / f"{k}.png") for k in range(2)]
+    for k, p in enumerate(paths):
+        write_png(p, np.full((4, 6, 3), 60 * k + 40, np.uint8))
+    maps = {"albedo": {"triplanar": {"image": paths[0]}}, "roughness": {"planar": {"image": paths[1]}},
+            "metallic": {"value": 1.0}}
+    fills._CACHE.clear()
+    fills.read_ahead([Layer(channels=maps), Layer(channels={"height": {"triplanar": {"image": str(tmp_path / "no.png")}}})])
+    assert {k[0] for k in fills._CACHE} == set(paths)
+    for p in paths:
+        assert np.array_equal(fills._image(p), read_image(p))
+    with pytest.raises(ValueError, match="no image file"):
+        fills._image(tmp_path / "no.png")
