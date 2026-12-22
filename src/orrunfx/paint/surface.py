@@ -82,11 +82,16 @@ def ensure_layout(store, model=None, r: int = DEFAULT_R) -> None:
 REACH = 1.7321  # a dab reaches at most this many radii (the square tip's corners)
 
 
+COVER_BYTES = 1 << 28  # how much of brush strokes' coverage is worked out ahead
+
+
 class BrickSamples:
     """The paint samples of a set of stores placed by 3x4 matrices (``import_nodes.store_instances``)."""
 
     _smp: Any = None  # the positions on the GPU, while a stack runs (paint.node._evaluate lets go of them)
     _covered: dict = {}  # noqa: RUF012 - replaced, never changed in place: coverage made ahead (``cover``)
+    _ahead: list = []  # noqa: RUF012 - replaced, never changed in place: strokes to come (``cover``)
+    hold = False  # a cook in batches asks for the same fills and projections every time: none is dropped before its end
 
     def __init__(self, instances: list, gpu=None, r: int | None = None):
         """``r``: texels a tile side to paint at (``detail``); a store with tiles of another size is laid out again
@@ -203,16 +208,17 @@ class BrickSamples:
             self._tree = cKDTree(self.positions)
         return self._tree.query(p, workers=-1)[1]
 
-    def flood(self, point, angle: float, by: str) -> np.ndarray:
+    def flood(self, point, angle: float, by: str, rows=slice(None)) -> np.ndarray:
         """1 on the samples a fill from ``point`` reaches, else 0. ``by``: ``angle`` walks from sample to sample while
         the surface turns less than ``angle`` degrees between them (a face with its rounded edges, a smooth part),
-        ``flat`` also stops where it faces more than ``angle`` from the start, ``connected`` takes the whole piece."""
+        ``flat`` also stops where it faces more than ``angle`` from the start, ``connected`` takes the whole piece.
+        ``rows``: the samples to answer for."""
         n = len(self)
         if not n:
-            return np.zeros(0)
+            return np.zeros(0, np.float32)
         asked = (tuple(np.asarray(point, np.float64).tolist()), float(angle), by)
-        if asked in self._floods:  # (every batch of a whole cook asks)
-            return self._floods[asked]
+        if asked in self._floods:
+            return self._floods[asked][rows].astype(np.float32)
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import connected_components
         from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
@@ -229,12 +235,12 @@ class BrickSamples:
             if np.prod(wide.astype(np.float64)) < 2.0**62:  # one number a place sorts far faster than four
                 keys = ((keys[:, 0] * wide[1] + keys[:, 1]) * wide[2] + keys[:, 2]) * wide[3] + keys[:, 3]
             _u, first, spot = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-            rows = np.nonzero(whole)[0]
-            keep = rows[first] if len(rows) else np.arange(n)
+            real = np.nonzero(whole)[0]
+            keep = real[first] if len(real) else np.arange(n)
             P, N, R = P[keep], N[keep], self.radius[keep]
             tree, m = cKDTree(P), len(keep)
             of = np.empty(n, np.int64)
-            of[rows] = spot.ravel()
+            of[real] = spot.ravel()
             if m and not whole.all():
                 of[~whole] = tree.query(self.positions[~whole], workers=-1)[1]
             d, i = tree.query(P, k=min(16, m), workers=-1)
@@ -254,11 +260,20 @@ class BrickSamples:
             ok &= faces[a] & faces[b]
         g = coo_matrix((np.ones(int(ok.sum()), np.int8), (a[ok], b[ok])), shape=(len(N), len(N)))
         _k, label = connected_components(g, directed=False)
-        out = (label == label[start])[of].astype(np.float32)
-        while len(self._floods) >= 4:
+        self._floods[asked] = out = (label == label[start])[of]
+        self._trim()
+        return out[rows].astype(np.float32)
+
+    def _trim(self) -> None:
+        """Forget all but the last few fills and projections, unless a cook in batches is still asking for them."""
+        while not self.hold and len(self._floods) > 4:
             del self._floods[next(iter(self._floods))]
-        self._floods[asked] = out
-        return out
+        if not self.hold:
+            del self._projected[4:]
+
+    def let_go(self) -> None:
+        self.hold = False
+        self._trim()
 
     def offsets(self) -> list[int]:
         return list(np.cumsum([0] + [len(p.p) for p in self.parts]))
@@ -295,13 +310,22 @@ class BrickSamples:
         """A brush stroke's coverage per sample (paint.slang ``ps_dabs``): dabs [x, y, z, radius, hardness,
         flow, tip, seed] (the last two may be left out: a round tip) in world metres, as ``splatchar.paint.layers.stroke_coverage``."""
         d = _dab_rows(dabs)
-        got = self._covered.get(d.tobytes())
-        return got.copy() if got is not None else self._cover([d])[0]
+        key = d.tobytes()
+        if key not in self._covered:
+            at = next((i for i, (k, _d) in enumerate(self._ahead) if k == key), None)
+            if at is None:
+                return self._cover([d])[0]
+            end = at + max(1, COVER_BYTES // (8 * max(len(self), 1)))
+            now, self._ahead = self._ahead[at:end], self._ahead[end:]
+            self._covered = {}  # the last run of strokes is laid down
+            self._covered = {k: c for (k, _d), c in zip(now, self._cover([d for _k, d in now]), strict=True)}
+        return self._covered[key].copy()
 
     def cover(self, strokes: list) -> None:
-        """Work out the coverage of many strokes' dabs in one go on the GPU: ``coverage`` then has it at hand."""
-        rows = [_dab_rows(d) for d in strokes]
-        self._covered = {d.tobytes(): c for d, c in zip(rows, self._cover(rows), strict=True)}
+        """The strokes' dabs ``coverage`` will be asked for next, in order: it works out as many as fit ``COVER_BYTES``
+        in one go on the GPU."""
+        self._ahead = [(d.tobytes(), d) for d in map(_dab_rows, strokes)]
+        self._covered = {}
 
     def _cover(self, rows: list) -> list[np.ndarray]:
         n = len(self)
@@ -335,7 +359,7 @@ class BrickSamples:
                 out[k] = got[i]
         return out
 
-    def project(self, spec: dict) -> np.ndarray:
+    def project(self, spec: dict, rows=slice(None)) -> np.ndarray:
         """rgba (sRGB colour, alpha) per sample of an image projected from a camera (paint.slang ``ps_project``):
         ``{"image": path, "camera": {"position", "target", "up", "fov"}}`` (metres, fov across the image in
         degrees). Alpha is 0 where the surface faces away or something nearer hides it. The last few are kept."""
@@ -349,12 +373,12 @@ class BrickSamples:
             key = json.dumps([{k: spec[k] for k in sorted(spec) if k != "rgba"}, stt.st_mtime_ns, stt.st_size], default=str)
             for k, v in self._projected:
                 if k == key:
-                    return v
+                    return v[rows].astype(np.float64)
         out = self._project(spec)
         if key is not None:
             self._projected.insert(0, (key, out))
-            del self._projected[4:]
-        return out
+            self._trim()
+        return out[rows].astype(np.float64)
 
     def _project(self, spec: dict) -> np.ndarray:
         img = read_image(spec["image"])
@@ -382,8 +406,8 @@ class BrickSamples:
             o = g.buffer(nbytes=16 * max(n, 1))
             if n:
                 g.run("ps_project", n, sb.info, [pt.raw, g.buffer(par), ib, o], [w, h, 0])
-            out.append(g.read(o, np.float32, (n, 4)).astype(np.float64))
-        return np.concatenate(out) if out else np.zeros((0, 4))
+            out.append(g.read(o, np.float32, (n, 4)))
+        return np.concatenate(out) if out else np.zeros((0, 4), np.float32)
 
     # -- tiles in and out ------------------------------------------------------------------------------------------
     def base(self) -> dict[str, np.ndarray]:
@@ -547,10 +571,10 @@ class TileSamples(BrickSamples):
         return {k: v[self.index] for k, v in self.whole.bakes(names).items()}
 
     def flood(self, point, angle, by):
-        return self.whole.flood(point, angle, by)[self.index]
+        return self.whole.flood(point, angle, by, self.index)
 
     def project(self, spec):
-        return self.whole.project(spec)[self.index]
+        return self.whole.project(spec, self.index)
 
     def base(self):
         return {k: v[self.index] for k, v in self.whole.base().items()}

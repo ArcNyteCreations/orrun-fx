@@ -321,7 +321,7 @@ REST_CELLS = 256  # bricks' cells along a body for its regions, at rest
 _REGIONS: list = []  # (what was asked, the rest pose's samples, 1 where the region is), newest first
 
 
-def body_region(field, q: dict, p: np.ndarray) -> np.ndarray | None:
+def body_region(field, q: dict, p: np.ndarray, keep: int = 8) -> np.ndarray | None:
     """1 where points ``p`` on the posed body ``field`` are in region ``q`` (a flood mask's settings with ``frames``).
     The region is walked on the body at rest, once, so no pose changes it; None when ``field`` is no body."""
     from ..core.sculpt_nodes import _body_field, body_of
@@ -346,7 +346,7 @@ def body_region(field, q: dict, p: np.ndarray) -> np.ndarray | None:
         at = Frames.from_dict(json.loads(q["frames"])).map(state, np.array([q["point"]], np.float64), to_rest=False)[0]
         hit = (asked, rest, rest.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle"))))
         _REGIONS.insert(0, hit)
-        del _REGIONS[8:]
+        del _REGIONS[keep:]
     return hit[2][hit[1].nearest(Frames.capture(now, "skin").map(now, np.asarray(p, np.float64), to_rest=True))]
 
 
@@ -451,8 +451,8 @@ BATCH = 1 << 18  # texels cooked at a time
 
 
 def reads_past(d) -> bool:
-    """Whether a stack (as data) has a filter that reads past the texel it writes, or a filtered mask: those need all
-    of what lies under them at once."""
+    """Whether a stack (as data) cannot be cooked a run of texels at a time: a filter that reads past the texel it
+    writes, a filtered mask, or a mask or layer that brings its own numbers for all of the object's texels."""
     from .filters import SPATIAL
 
     if isinstance(d, list):
@@ -461,15 +461,15 @@ def reads_past(d) -> bool:
         return False
     if d.get("kind") == "filter" and not ("filter" in d and d["filter"].get("op") not in SPATIAL):
         return True
+    if d.get("values") is not None or d.get("painted"):
+        return True
     return any(reads_past(v) for k, v in d.items() if k != "strokes")
 
 
 def _in_batches(field, s, layers: list, cell: float, mapper, replay) -> list:
     """The stores of a whole cook, made a run of tiles at a time: a layer costs only the runs it reaches, and no array
     is as long as the object. One batch is encoded on another thread while the next is worked out."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    from .surface import Batches, TileSamples
+    from .surface import Batches
 
     s.filtered.clear()  # as a whole cook does: an image may have changed on disk
     s.under.clear()
@@ -488,6 +488,22 @@ def _in_batches(field, s, layers: list, cell: float, mapper, replay) -> list:
         return run
 
     out = Batches(s)
+    s.hold = True
+    try:
+        _run_batches(field, s, layers, cell, once, replay, out)
+    finally:
+        s.let_go()
+        del _REGIONS[8:]
+    replay.collected()
+    s.gpu.settle()  # here, not in the next brush stroke
+    return out.stores()
+
+
+def _run_batches(field, s, layers: list, cell: float, once, replay, out) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .surface import TileSamples
+
     waiting: list = []
     with ThreadPoolExecutor(2, thread_name_prefix="paint-store") as pool:
         for j, (pt, o) in enumerate(zip(s.parts, s.offsets(), strict=False)):
@@ -503,9 +519,6 @@ def _in_batches(field, s, layers: list, cell: float, mapper, replay) -> list:
                     waiting.pop(0).result()
         for w in waiting:
             w.result()
-    replay.collected()
-    s.gpu.settle()  # here, not in the next brush stroke
-    return out.stores()
 
 
 PARTIAL = 0.5  # more of the tiles than this: the whole stack is as quick
@@ -520,12 +533,13 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
     from .strokes import dab_rows, rasterise
 
     named = resolver(field, s.positions, cell)
+    keep = 8 if replay is None or not isinstance(replay.index, slice) else 1 << 10  # every batch asks for the same ones
 
     def features(p: dict) -> dict:
         if "flood" not in p:
             return named(p)
         q = p["flood"]
-        if q.get("frames") and (on := body_region(field, q, s.positions)) is not None:
+        if q.get("frames") and (on := body_region(field, q, s.positions, keep)) is not None:
             return {"values": on}
         at = follow(field, q.get("anchor"), np.array([[*map(float, q["point"]), 1.0]]))[0, :3]
         return {"values": s.flood(at, float(q.get("angle", 30.0)), str(q.get("by", "angle")))}
@@ -559,7 +573,7 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
             replay.forget()  # some layers may be ahead of the picture
         raise
     finally:
-        s._smp, s._covered = None, {}
+        s._smp, s._covered, s._ahead = None, {}, []
 
 
 def _paths(layers: list, pre: str = ""):

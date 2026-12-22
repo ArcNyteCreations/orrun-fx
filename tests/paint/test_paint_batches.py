@@ -151,3 +151,68 @@ def test_put_blocks_gives_the_bytes_of_put_texels():
         want.put_texels(ch, bi, f, a)
         got.put_blocks(ch, got.encode_texels(ch, a), batch=50)
         _same(got, want)
+
+
+def _box(**p):
+    e = Engine()
+    e.create_node("field_box", name="b", params={"size": [0.2, 0.16, 0.1], "corner_radius": 0.01, **p})
+    return e.field("b")
+
+
+def test_many_fills_and_projections_are_worked_out_once_a_cook(monkeypatch, tmp_path):
+    """Each batch asks for every one of them: none may be dropped and made again before the last batch."""
+    from scipy.sparse import csgraph
+
+    from orrunfx.paint import node as PN
+    from orrunfx.paint.surface import BrickSamples
+    from orrunfx.terrain.images import write_png
+
+    img = str(write_png(tmp_path / "a.png", np.full((8, 8, 3), 200, np.uint8)))
+    faces = [(k, s) for k in range(3) for s in (-1, 1)]
+    half = np.array([0.1, 0.08, 0.05])
+    stack = [{"channels": {"roughness": {"value": 0.1 * i}}, "masks": [
+        {"kind": "flood", "params": {"point": (np.eye(3)[k] * s * half).tolist(), "by": "flat", "angle": 20.0}}]}
+        for i, (k, s) in enumerate(faces)]
+    stack += [{"channels": {"albedo": {"projection": {"image": img, "camera": {"position": (np.eye(3)[k] * s + 0.01).tolist()}}}}}
+              for k, s in faces]
+    f = _box()
+    want = PN.paint_field(f, PN.parse(stack), 64, 0)
+    ran = _batches(monkeypatch, 1 << 11)
+    PN._SAMPLES.clear()
+    made, plain, project = [], csgraph.connected_components, BrickSamples._project
+    monkeypatch.setattr(csgraph, "connected_components", lambda *a, **k: (made.append("fill"), plain(*a, **k))[1])
+    monkeypatch.setattr(BrickSamples, "_project", lambda self, spec: (made.append("image"), project(self, spec))[1])
+    _same(PN.paint_field(f, PN.parse(stack), 64, 0, stack), want)
+    assert len(ran) > 3 and made.count("fill") == 6 and made.count("image") == 6
+    s = PN._DONE[0][0]
+    assert not s.hold and len(s._floods) <= 4 and len(s._projected) <= 4
+
+
+def test_a_batch_holds_the_coverage_of_a_few_strokes_at_a_time(monkeypatch):
+    from orrunfx.paint import node as PN
+    from orrunfx.paint import surface as PS
+
+    stack = [{"kind": "paint", "strokes": [_dab(0.001 * k - 0.02, 0.0) for k in range(40)]}]
+    f = _box()
+    want = PN.paint_field(f, PN.parse(stack), 64, 0)
+    ran = _batches(monkeypatch, 1 << 13)
+    monkeypatch.setattr(PS, "COVER_BYTES", 1 << 19)  # 8 strokes' coverage of a batch of 8192 texels
+    asked, cover = [], PS.BrickSamples._cover
+    monkeypatch.setattr(PS.BrickSamples, "_cover", lambda self, rows: (asked.append(len(rows)), cover(self, rows))[1])
+    _same(PN.paint_field(f, PN.parse(stack), 64, 0, stack), want)
+    assert len(ran) > 1 and max(asked) == 8 and sum(asked) == 40 * len(ran)
+
+
+def test_a_mask_with_its_own_numbers_still_cooks(monkeypatch):
+    from orrunfx.paint import node as PN
+
+    f = _box()
+    ran = _batches(monkeypatch, 1 << 11)
+    PN.paint_field(f, PN.parse([{"channels": {"metal": {"value": 1.0}}}]), 64, 0, [])
+    n = len(PN._DONE[0][0])
+    stack = [{"channels": {"metal": {"value": 1.0}}, "masks": [{"kind": "paint", "values": np.linspace(0, 1, n).tolist()}]}]
+    assert PN.reads_past(stack)
+    del ran[:]
+    got = PN.paint_field(f, PN.parse(stack), 64, 0, stack)
+    assert not ran
+    _same(got, PN.paint_field(f, PN.parse(stack), 64, 0))
