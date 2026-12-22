@@ -29,7 +29,7 @@ def files(tmp_path_factory):
     return (B.write(d / "keep.obj", *B.torso(0.008, **B.KEEP)), B.write(d / "take.obj", *B.torso(0.006, **B.TAKE)))
 
 
-def until(app, ok, seconds=60.0):
+def until(app, ok, seconds=240.0):  # CI runs this without the compiled core, beside three other workers
     wait_until(ok, seconds, pump=app.processEvents)
 
 

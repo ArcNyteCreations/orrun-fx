@@ -312,6 +312,8 @@ def test_a_source_finer_than_the_limit_moves_at_the_detail_that_fits(pair, monke
     tip = mp.a.query.closest(np.array([m["points"]["left_nipple"]["a"]]))[0]
 
     def small(*args, **kw):
+        if not callable(args[4]):  # not the body itself
+            return real(*args, **kw)
         asked.append(float(args[4](tip)[0]))  # the size allowed inside the region
         return real(*args, **{**kw, "limit": 4000})
 

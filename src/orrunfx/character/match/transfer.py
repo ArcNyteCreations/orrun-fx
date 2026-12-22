@@ -110,7 +110,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
         raise ValueError("the region holds no skin: the points are too close together for this mesh")
     pick = np.zeros(len(a.F), bool)
     pick[skin.faces[inside]] = True
-    away = S.query(skin.V, skin.F[inside])
+    dots = _dots(skin.V, skin.F[inside])
 
     if detail is None:  # B's own spacing where the region lands
         hit = np.unique(m.b.query.closest(m(skin.V[skin.F[inside]].mean(1)))[1])
@@ -118,8 +118,9 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     detail = max(detail, FINEST)
     while True:  # a very dense source: the finest detail that fits, which the report names
         try:
-            wide = pick | _around(skin, away, detail, len(a.F))
-            P, W, F, new, VT, FT, tag = S.split_long(a.V * sc, skin.weld, a.F, wide, _sizes(away, detail), a.VT, a.FT,
+            sizes = _sizes(dots, detail)
+            wide = pick | _around(skin, sizes, len(a.F))
+            P, W, F, new, VT, FT, tag = S.split_long(a.V * sc, skin.weld, a.F, wide, sizes, a.VT, a.FT,
                                                      2 * a.M + pick)
             break
         except S.TooFine:
@@ -199,18 +200,30 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     return out, report
 
 
-def _sizes(away, detail: float):
-    """The longest edge allowed at a place: B's detail in the region, growing with the distance from it. A fine patch
-    joined straight to large triangles is a ring of long thin ones, which show as spikes when shaded smoothly."""
-    return lambda p: detail + GROW * np.linalg.norm(away.closest(p)[0] - p, axis=1)
+DOTS = 0.003  # m between the points that stand for the region when distances from it are asked
 
 
-def _around(skin, away, detail: float, count: int) -> np.ndarray:
+def _dots(V: np.ndarray, F: np.ndarray):
+    """Points spread over a surface, to ask many distances from it: exact ones, to its triangles, are far slower."""
+    from scipy.spatial import KDTree
+
+    P, _, G, *_ = S.split_long(V, np.arange(len(V)), F, np.ones(len(F), bool), DOTS)
+    return KDTree(P[np.unique(G)])
+
+
+def _sizes(dots, detail: float):
+    """The longest edge allowed at a place: B's detail in the region (``dots`` of it), growing with the distance from
+    it. A fine patch joined straight to large triangles is a ring of long thin ones, which show as spikes when shaded
+    smoothly. No place in the region is further than DOTS/sqrt(3) from a dot, so that much counts as inside."""
+    return lambda p: detail + GROW * np.maximum(dots.query(p)[0] - DOTS / np.sqrt(3), 0.0)
+
+
+def _around(skin, sizes, count: int) -> np.ndarray:
     """Mask of A's triangles (rows of its file) with an edge longer than ``_sizes`` allows. The others need no
     cut, so the graded ring ends where A's own triangles are small enough."""
     e, te = S.edges_of(skin.F)
     p, q = skin.V[e[:, 0]], skin.V[e[:, 1]]
-    long = np.linalg.norm(p - q, axis=1) > _sizes(away, detail)(0.5 * (p + q))
+    long = np.linalg.norm(p - q, axis=1) > sizes(0.5 * (p + q))
     out = np.zeros(count, bool)
     out[skin.faces[long[te].any(1)]] = True
     return out
