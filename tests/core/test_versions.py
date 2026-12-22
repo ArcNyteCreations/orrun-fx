@@ -24,7 +24,8 @@ OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
             "format9-field-views.orrun": ["rock_box"], "format12-render-and-bricks.orrun": ["rock"],
             "format13-shot-layers.orrun": ["rock"], "format21-field-edges-v1.orrun": ["plate", "post", "pocket", "soft"],
             "format22-pyro-preset-v3.orrun": ["candle"],
-             "format22-pyro-preset-v4.orrun": ["candle"], "format19-open-smoke-and-sand.orrun": ["air"]}
+             "format22-pyro-preset-v4.orrun": ["candle"], "format19-open-smoke-and-sand.orrun": ["air"],
+             "format21-water-crate-air.orrun": ["air"], "format23-water-crate-air.orrun": ["air"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------

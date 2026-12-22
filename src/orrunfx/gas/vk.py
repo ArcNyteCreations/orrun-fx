@@ -16,6 +16,7 @@ import logging
 
 import math
 import struct
+import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -123,6 +124,7 @@ class Runner:
 
     def __init__(self, dev=None):
         from ..simkit import device as simdev
+        from ..simkit.mailbox import Mailbox
         from ..simkit.prims import Kernels, buffer
         from ..simkit.vkreplay import Replay
 
@@ -135,6 +137,14 @@ class Runner:
         self.sc = self.buffer(0, np.zeros(64, np.float32))
         self._arena = None
         self._arena_n = 0
+        self.box = Mailbox(self.dev)
+        self.held = None  # a plan of index updates waiting to go with the next work (VkGasSolver.step), else None
+        self.holding = False
+        self.timing: dict | None = None  # kernel -> [GPU ms, dispatches]: every dispatch goes alone while it is set
+        self.spare: dict[int, list] = {}  # Plan.scratch buffers no plan is using, by size
+        self.submits = 0
+        self.gpu_ms = 0.0
+        self.wait_s = 0.0
 
     def addr(self, b) -> int:
         return int(b.device_address)
@@ -142,7 +152,17 @@ class Runner:
     def plan(self) -> Plan:
         return Plan(self)
 
+    def hold(self) -> None:
+        """From here to ``release`` index updates wait and go with the next work instead of alone."""
+        self.holding = True
+
+    def release(self) -> None:
+        self.holding = False
+        if self.held is not None:
+            self.plan().run()
+
     def close(self) -> None:
+        self.box.close()
         if self.rp is not None:
             self.rp.close()
             self.rp = None
@@ -154,6 +174,9 @@ class Plan:
     def __init__(self, r: Runner):
         self.r = r
         self.items: list[tuple] = []
+        self.lent: list[tuple] = []  # (size, buffer) that go back to the runner once this has run
+        self.sends: list[tuple] = []  # (buffer, bytes) written before the first dispatch
+        self.asks: list[tuple] = []  # (buffer, size) read after the last
         self.keep: list = []  # buffers made for this plan: alive until it has run (dispatches hold only addresses)
 
     def add(self, kernel: str, threads: int, grid=0, p=(), s=(), i=(), g2=0, guard: bool = False) -> None:
@@ -170,28 +193,83 @@ class Plan:
                           r.addr(r.sc))
         self.items.append((kernel, int(threads), int(grid) or r.addr(r.dummy), rec))
 
-    def run(self) -> None:
-        if not self.items:
-            return
+    def upload(self, buf, data: np.ndarray) -> None:
+        """Write ``data`` to the start of ``buf`` before anything in this plan runs."""
+        self.sends.append((buf, np.frombuffer(np.ascontiguousarray(data).tobytes(), np.uint8)))
+
+    def read(self, buf, nbytes: int) -> None:
+        """Have ``run`` return the first ``nbytes`` of ``buf`` as they are once this plan has run."""
+        self.asks.append((buf, int(nbytes)))
+
+    def scratch(self, data: np.ndarray):
+        """A buffer of ``data`` for this plan alone, taken from the runner's spare ones."""
+        size = max(256, 1 << (4 * len(data) - 1).bit_length()) if len(data) else 256
+        spare = self.r.spare.setdefault(size, [])
+        buf = spare.pop() if spare else self.r.buffer(size)
+        self.lent.append((size, buf))
+        self.upload(buf, data)
+        return buf
+
+    def later(self) -> None:
+        """Run with the next plan while the runner holds (its writes only touch what nothing in flight reads), else now."""
         r = self.r
+        if not r.holding:
+            self.run()
+            return
+        if r.held is None:
+            r.held = Plan(r)
+        for mine, his in ((self.items, r.held.items), (self.keep, r.held.keep), (self.sends, r.held.sends),
+                          (self.lent, r.held.lent)):
+            his.extend(mine)
+        self.items, self.keep, self.sends, self.lent = [], [], [], []
+
+    def run(self) -> list[np.ndarray]:
+        r = self.r
+        held, r.held = r.held, None
+        if held is not None:
+            self.items, self.keep, self.sends = held.items + self.items, held.keep + self.keep, held.sends + self.sends
+            self.lent = held.lent + self.lent
+        if not self.items and not self.sends and not self.asks:
+            return []
         n = len(self.items)
         if r._arena is None or r._arena.size < ARGS * n:  # the buffer's own size: a restore brings back _arena_n
             # from the checkpointed run, not the buffer that went with it
             r._arena_n = max(n, 2 * r._arena_n, 256)
             r._arena = r.buffer(ARGS * r._arena_n)
-        r._arena.copy_from_numpy(np.frombuffer(b"".join(it[3] for it in self.items), np.uint8).copy())
         base = r.addr(r._arena)
         assert r.rp is not None
-        rec = r.rp.record()
-        try:
-            for q, (kernel, threads, grid, _) in enumerate(self.items):
-                rec.dispatch(r.k[kernel], threads, struct.pack("<QQ", grid, base + ARGS * q))
-            rec.end()
-            rec.submit()
-        finally:
-            rec.free()
-        self.items = []
-        self.keep = []
+        sends = [(int(b.native_handle.value), 0, x) for b, x in self.sends]
+        if n:
+            sends.append((int(r._arena.native_handle.value), 0, np.frombuffer(b"".join(it[3] for it in self.items), np.uint8)))
+        parts = [range(n)] if r.timing is None else [range(q, q + 1) for q in range(n)] or [range(0)]
+        for some in parts:
+            rec = r.rp.record()
+            try:
+                if some is parts[0] and sends:
+                    r.box.send(rec, sends)
+                for q in some:
+                    kernel, threads, grid, _ = self.items[q]
+                    rec.dispatch(r.k[kernel], threads, struct.pack("<QQ", grid, base + ARGS * q))
+                if some is parts[-1] and self.asks:
+                    r.box.collect(rec, [(int(b.native_handle.value), 0, m) for b, m in self.asks])
+                rec.end()
+                t = time.perf_counter()
+                rec.submit()
+                r.wait_s += time.perf_counter() - t
+                r.submits += 1
+                ms = rec.gpu_ms()
+                r.gpu_ms += ms
+                if r.timing is not None and len(some):
+                    a = r.timing.setdefault(self.items[some[0]][0], [0.0, 0])
+                    a[0] += ms
+                    a[1] += 1
+            finally:
+                rec.free()
+        out = r.box.read([m for _, m in self.asks]) if self.asks else []
+        for size, b in self.lent:
+            r.spare[size].append(b)
+        self.items, self.keep, self.sends, self.asks, self.lent = [], [], [], [], []
+        return out
 
 
 class VkGrid(HostTiles):
@@ -204,6 +282,7 @@ class VkGrid(HostTiles):
         self.info = runner.buffer(GRID_BYTES)
         # device copies of the index: name -> (buffer, host copy as uploaded); not walked by checkpoints
         self._dev = SimpleNamespace(d={})
+        self._act = None
         self.upload_bytes = 0  # index bytes written after the first upload of each array (partial uploads)
         super().__init__(lo, hi, dx, capacity=capacity, closed=closed, wind=wind)
 
@@ -245,11 +324,11 @@ class VkGrid(HostTiles):
     def _zero_slots(self, slots: np.ndarray) -> None:
         if not len(slots) or not self.fields:
             return
-        sb = self.r.buffer(0, np.asarray(slots, np.int32))
         pl = self.r.plan()
+        sb = pl.scratch(np.asarray(slots, np.int32))
         for b in self.fields.values():
             pl.add("gas_zero_slots", len(slots) * TILE_VOXELS, p=(sb, b), i=(len(slots),))
-        pl.run()
+        pl.later()
 
     def _put(self, name: str, data: np.ndarray, pl: Plan):
         """Bring the device copy of an index array up to ``data``: a new buffer when its size changed, else only
@@ -265,7 +344,7 @@ class VkGrid(HostTiles):
         if len(idx):
             self.upload_bytes += 8 * len(idx)
             vals = data[idx]
-            pl.add("gas_put_ints", len(idx), p=(self.r.buffer(0, idx), self.r.buffer(0, vals), buf), i=(len(idx),))
+            pl.add("gas_put_ints", len(idx), p=(pl.scratch(idx), pl.scratch(vals), buf), i=(len(idx),))
             host[idx] = vals
         return buf
 
@@ -277,13 +356,16 @@ class VkGrid(HostTiles):
         hb = self._put("hash", self._hash, pl)
         nb = self._put("nbr", self._nbr, pl)
         cb = self._put("coord", self._coord, pl)
-        pl.run()
-        self._act = r.buffer(0, self._active if len(self._active) else np.zeros(1, np.int32))  # in domain order: moves
+        if self._act is None or self._act.size < 4 * len(self._active):
+            self._act = r.buffer(4 * max(64, 2 * len(self._active)))
+        if len(self._active):
+            pl.upload(self._act, self._active.astype(np.int32))  # in domain order
         o = self.origin.astype(np.float32)
         raw = struct.pack("<4Q6i8f", r.addr(hb), r.addr(nb), r.addr(cb), r.addr(self._act),
                           self.hcap - 1, *self.shape, self.closed, self.n_active,
                           float(o[0]), float(o[1]), float(o[2]), self.dx, 1.0 / self.dx, *self.wind)
-        self.info.copy_from_numpy(np.frombuffer(raw.ljust(GRID_BYTES, b"\0"), np.uint8).copy())
+        pl.upload(self.info, np.frombuffer(raw.ljust(GRID_BYTES, b"\0"), np.uint8))
+        pl.later()
 
     def centre_component(self, name: str, axis: int) -> np.ndarray:
         """A staggered velocity component averaged to voxel centres, wind included, as (n, 8, 8, 8) blocks."""
@@ -380,7 +462,7 @@ class VkPressure:
                 lvl.parent = cg._put("parent", parent, tp)  # indexed by the finer level's slots
                 lvl.child = cg._put("child", child, tp)
                 fine = cg
-            tp.run()
+            tp.later()
         fine, fk = g, kind
         for lvl in self.levels:
             cg = lvl.grid
@@ -453,9 +535,9 @@ class VkPressure:
         pl.add("gas_reduce", 64, g.addr, p=(tb,), i=(g.n_active, 0 if what == 3 else 1, slot, int(guard)),
                guard=guard)
 
-    def solve(self, kind, rhs, p, pockets: bool = True) -> dict:
+    def solve(self, kind, rhs, p, pockets: bool = True, pl: Plan | None = None) -> dict:
         """Solve A p = rhs over FLUID voxels, starting from the values already in ``p``. ``pockets`` False: the caller
-        knows no gas can be sealed in, which saves reading the voxel kinds back."""
+        knows no gas can be sealed in, which saves reading the voxel kinds back. ``pl``: work to send along first (only without ``pockets``)."""
         g = self.grid
         if g.threads == 0:
             return {"iterations": 0, "residual": 0.0}
@@ -467,7 +549,7 @@ class VkPressure:
                 kn[pins] = 0
                 g.set_field("kind", kn)
                 self.pinned = len(pins)
-        pl = self.r.plan()
+        pl = pl or self.r.plan()
         self._build_levels(pl, kind)
         r, z, q, ap = g["pcg_r"], g["pcg_z"], g["pcg_p"], g["pcg_ap"]
         n = g.threads
@@ -478,12 +560,9 @@ class VkPressure:
         self._precondition(pl, r, z, kind)
         pl.add("gas_copy", n, g.addr, p=(z, q), guard=True)
         self._reduce(pl, 3, r, z, RZ, True)
-        pl.run()
+        block = min(max(self.last_iterations, 1), 2 * CG_BLOCK)  # as many as last time, with the set-up in one submit
         while True:
-            fl = self.r.flags.to_numpy().view(np.int32)
-            if fl[0] != 0:
-                break
-            for _ in range(CG_BLOCK):
+            for _ in range(block):
                 pl.add("pg_apply", n, g.addr, p=(kind, q, ap), guard=True)
                 self._reduce(pl, 3, q, ap, PAP, True)
                 pl.add("pg_scalar", 1, i=(0, RZ, PAP, ALPHA), guard=True)
@@ -496,9 +575,14 @@ class VkPressure:
                 pl.add("pg_scalar", 1, i=(0, RZ_NEW, RZ, BETA), guard=True)
                 pl.add("pg_scalar", 1, i=(1, RZ_NEW, 0, RZ), guard=True)
                 pl.add("pg_xpay", n, g.addr, p=(z, q), i=(BETA,), guard=True)
-            pl.run()
-        it = int(self.r.flags.to_numpy().view(np.int32)[1])
-        sc = self.r.sc.to_numpy().view(np.float32)
+            pl.read(self.r.flags, 8)
+            pl.read(self.r.sc, 256)
+            fl, sc = pl.run()
+            fl, sc = fl.view(np.int32), sc.view(np.float32)
+            if fl[0] != 0:
+                break
+            block = CG_BLOCK // 2
+        it = int(fl[1])
         self.last_iterations = it
         self.last_residual = float(sc[RES]) / max(float(sc[BNORM]), 1e-30)
         return {"iterations": it, "residual": self.last_residual}
@@ -712,20 +796,21 @@ class VkGasSolver:
     def _tile_values(self, what: int, fields, grid=None) -> np.ndarray:
         return self._tile_table([(what, fields)], grid)[0]
 
-    def _tile_table(self, asks: list, grid=None) -> np.ndarray:
-        """One number per active tile for each (what, fields) asked, all in one submit: (asks, tiles)."""
+    def _tile_table(self, asks: list, grid=None, pl: Plan | None = None) -> np.ndarray:
+        """One number per active tile for each (what, fields) asked, all in one submit: (asks, tiles). With ``pl`` that
+        submit is the plan's, which runs first."""
         g = grid or self.grid
         n, m = g.n_active, len(asks)
         if self._tb.buf is None or self._tb.n < n * m:
             self._tb.n = max(n * m, 64)
             self._tb.buf = self.r.buffer(4 * self._tb.n)
-        pl = self.r.plan()
+        pl = pl or self.r.plan()
         for q, (what, fields) in enumerate(asks):
             f = list(fields) + [fields[0]] * (4 - len(fields))
             pl.add("gas_fm_strain" if what < 0 else "gas_tile_reduce", n * 64, g.addr,
                    p=(*f, self.r.addr(self._tb.buf) + 4 * n * q), i=(what, len(fields)))
-        pl.run()
-        return self._tb.buf.to_numpy().view(np.float32)[: n * m].reshape(m, n).copy()
+        pl.read(self._tb.buf, 4 * n * m)
+        return pl.run()[0].view(np.float32).reshape(m, n)
 
     def wanted_tiles(self) -> np.ndarray:
         g = self.cg
@@ -782,11 +867,11 @@ class VkGasSolver:
             return 0.0
         return float(self._tile_values(-1, [g[prefix + c] for c in "uvw"]).max()) / g.dx
 
-    def flux_substeps(self, dt: float) -> int:
+    def flux_substeps(self, dt: float, pl: Plan | None = None) -> int:
         g = self.cg
         if not g.n_active:
             return 1
-        c = float(self._tile_values(2, [g["u"], g["v"], g["w"]], g).max()) * dt / g.dx
+        c = float(self._tile_table([(2, [g["u"], g["v"], g["w"]])], g, pl).max()) * dt / g.dx
         if not math.isfinite(c):
             return MAX_SUBSTEPS
         return min(MAX_SUBSTEPS, max(1, math.ceil(c / max(self.s.courant, 1e-3))))
@@ -806,6 +891,13 @@ class VkGasSolver:
             for _ in range(n):
                 info = self._step_flow_map(dt / n)
             return info
+        self.r.hold()
+        try:
+            return self._step(dt)
+        finally:
+            self.r.release()
+
+    def _step(self, dt: float) -> dict:
         self.update_tiles()
         g = self.grid
         n = g.threads
@@ -821,8 +913,7 @@ class VkGasSolver:
         if split:
             self._fine_air(pl, dt)
         if conservative:
-            pl.run()
-            sub = self.flux_substeps(dt)
+            sub = self.flux_substeps(dt, pl)
         self._advect_velocity(pl, dt)
         if conservative:
             self._advect_scalars_flux(pl, sub, dt)
@@ -849,16 +940,17 @@ class VkGasSolver:
         self._forces(pl, dt)
         self._walls(pl)
         if self.s.light_gas and "temperature" in self.channels:
-            pl.run()
             amb = max(self.s.ambient, 1.0)
-            self._push = 1.0 + max(float(self._tile_values(0, [g["temperature"]]).max()), 0.0) / amb
+            self._push = 1.0 + max(float(self._tile_table([(0, [g["temperature"]])], g, pl).max()), 0.0) / amb
             back = dt / self._dt_last if self._dt_last > 0.0 else 0.0
             pl.add("gas_light_push", n, g.addr, p=(g["kind"], g["p_now"], g["p_last"], g["temperature"], g["u"], g["v"], g["w"]),
                    s=(amb, self._push, dt, back, *(self.s.buoyancy * float(x) for x in self.s.gravity)))
         pl.add("gas_divergence", n, g.addr, p=(g["kind"], g["u"], g["v"], g["w"], g["expansion"], g["rhs"]),
                i=(int(self.uses_expansion),))
-        pl.run()
-        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"], self._sealed())
+        sealed = self._sealed(pl)
+        if sealed:
+            pl.run()
+        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"], sealed, pl)
         if self.s.light_gas:
             pl.add("gas_keep_pressure", n, g.addr, p=(g["pressure"], g["p_now"], g["p_last"]), s=(1.0 / (dt * self._push),))
             self._dt_last = dt
@@ -900,11 +992,10 @@ class VkGasSolver:
     def _gas_drift(self, pl: Plan) -> tuple[np.ndarray, float]:
         """Mean velocity of the hot gas (weighted by its heat), wind included, and its size [m/s]."""
         g = self.grid
-        pl.run()
         if "temperature" not in self.channels:
             return np.array(self.s.wind, float), float(np.linalg.norm(self.s.wind))
         t = g["temperature"]
-        heat, *carried = self._tile_table([(5, [t]), *((3, [t, g[c]]) for c in "uvw")]).astype(np.float64).sum(1)
+        heat, *carried = self._tile_table([(5, [t]), *((3, [t, g[c]]) for c in "uvw")], pl=pl).astype(np.float64).sum(1)
         if not heat > 1e-6:
             return np.array(self.s.wind, float), float(np.linalg.norm(self.s.wind))
         d = np.array(carried) / heat + self.s.wind
@@ -918,7 +1009,7 @@ class VkGasSolver:
         child[g._active] = f.slots_of((2 * ct[:, None, :] + CHILDREN[None]).reshape(-1, 3)).reshape(-1, 8)
         cp = self.r.plan()
         cb = g._put("fine_child", child, cp)
-        cp.run()
+        cp.later()
         for name in ("expansion", *self.channels):
             amb = max(self.s.ambient, 1.0) if name == "temperature" else 0.0
             pl.add("gas_restrict", g.threads, g.addr, p=(f[name], g[name], cb), s=(amb,), g2=f.addr)
@@ -1276,10 +1367,11 @@ class VkGasSolver:
         pl.add("gas_kinds", n, g.addr, p=(g["solid"], g["kind"]))
         pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
 
-    def _sealed(self) -> bool:
+    def _sealed(self, pl: Plan | None = None) -> bool:
         """Whether gas could be shut in: only by six closed sides or by solids that reach the active tiles (else it
         meets the open air outside them). Reading the voxel kinds back and labelling them costs more than the solve."""
-        return self.s.closed == 63 or (self._solids and float(self._tile_values(0, [self.grid["solid"]]).max()) > 0.0)
+        return self.s.closed == 63 or (
+            self._solids and float(self._tile_table([(0, [self.grid["solid"]])], pl=pl).max()) > 0.0)
 
     # -- read-out -------------------------------------------------------------
     def divergence(self) -> np.ndarray:

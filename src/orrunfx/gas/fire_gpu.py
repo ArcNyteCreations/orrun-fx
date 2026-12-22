@@ -45,41 +45,13 @@ def shot(name: str, m: dict, dx: float) -> None:
 
 def profile(s, steps: int = 6) -> dict:
     """GPU ms per step by kernel: every dispatch submitted alone (so the sum is above a real step's time)."""
-    plain = vk.Plan.run
-    ms: dict = {}
-
-    def one_by_one(self):
-        items, self.items = self.items, []
-        for it in items:
-            self.items = [it]
-            r = self.r
-            plain_rec(self, r, ms)
-        self.items, self.keep = [], []
-
-    def plain_rec(self, r, ms):
-        import struct
-
-        kernel, threads, grid, rec = self.items[0]
-        if r._arena is None:
-            r._arena_n = 256
-            r._arena = r.buffer(vk.ARGS * 256)
-        r._arena.copy_from_numpy(np.frombuffer(rec, np.uint8).copy())
-        c = r.rp.record()
-        c.dispatch(r.k[kernel], threads, struct.pack("<QQ", grid, r.addr(r._arena)))
-        c.end()
-        c.submit()
-        a = ms.setdefault(kernel, [0.0, 0])
-        a[0] += c.gpu_ms() / steps
-        a[1] += 1
-        c.free()
-
-    vk.Plan.run = one_by_one
+    s.r.timing = {}
     try:
         for _ in range(steps):
             s.step(1 / 192)
+        return {k: [v[0] / steps, v[1]] for k, v in s.r.timing.items()}
     finally:
-        vk.Plan.run = plain
-    return ms
+        s.r.timing = None
 
 
 CAMP = dict(q_kw=60.0, size=(0.15, 0.15, 0.04), box=(0.6, 2.0))
@@ -111,10 +83,14 @@ def old_campfire() -> None:
 
 
 def report(name: str, s, wall: float, what: str) -> None:
+    r = s.r
+    r.submits, r.gpu_ms, r.wait_s = 0, 0.0, 0.0
     t = time.perf_counter()
     for _ in range(20):
         s.step(1 / 192)
     step = (time.perf_counter() - t) / 20 * 1000
+    print(f"FIRE {name} step: {step:.1f} ms = GPU {r.gpu_ms / 20:.1f} + waiting on it {r.wait_s * 50 - r.gpu_ms / 20:.1f} + "
+          f"processor {step - r.wait_s * 50:.1f}, {r.submits / 20:.1f} submits", flush=True)
     print(f"FIRE {name}: {what}{s.cg.n_active} tiles, air {s.grid.n_active}, {step:.1f} ms a step, pressure "
           f"{s.last['pressure_iterations']} it, flux {s.last_flux_substeps}, ran {wall:.0f} s", flush=True)
     p = profile(s)

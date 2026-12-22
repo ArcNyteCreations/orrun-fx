@@ -56,6 +56,14 @@ class _Reader:
         self.cb, self.fence = cb, fence
         self.size, self.buf, self.mem, self.at = 0, 0, 0, 0
 
+    @staticmethod
+    def of(device) -> _Reader:
+        """The device's reader, made on first use."""
+        r = _readers.get(id(device))
+        if r is None:
+            r = _readers[id(device)] = _Reader(device)
+        return r
+
     def _grow(self, size: int) -> None:
         a = self.a
         if self.buf:
@@ -98,8 +106,6 @@ _readers: dict[int, _Reader] = {}  # by device (each holds its device, so an id 
 
 def fetch(device, buf, nbytes: int | None = None, offset: int = 0) -> np.ndarray:
     """``nbytes`` bytes of ``buf`` from ``offset`` on (all of it by default), as a uint8 array of their own."""
-    r = _readers.get(id(device))
-    if r is None:
-        r = _readers[id(device)] = _Reader(device)
+    r = _Reader.of(device)
     n = int(buf.size) - offset if nbytes is None else int(nbytes)
     return r.fetch(int(buf.native_handle.value), n, offset) if n > 0 else np.zeros(0, np.uint8)
