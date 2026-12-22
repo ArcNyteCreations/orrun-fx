@@ -140,6 +140,11 @@ def load_program(dev, file: str, entries: list, ntc_mode: int = 0):
     return link_program(dev, [dev.load_module(file)], entries, ntc_mode)
 
 
+# the real-time view's files, in the order every device loads them. Slang's hash of a program, SlangPy's cache key,
+# depends on what was loaded before it: a window that loads pt.slang first misses what the helper (warm.py) kept, and
+# translates the path tracer again, 5 s with the window stopped on the owner's PC (2026-12-21)
+VIEW_FILES = ("rt.slang", "rt_update.slang", "pt.slang", "post.slang")
+
 _KERNELS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # device -> {what: (program, kernel)}
 
 
@@ -157,6 +162,8 @@ def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0):
     shot in the app's Rendered view) binds the pipeline the first one made. A kernel of its own would have the driver
     compile it again, a minute for the path tracer, with the window stopped."""
     made = device_kernels(dev)
+    if VIEW_FILES not in made:
+        made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
     key = (file, tuple(entries), int(ntc_mode))
     if key not in made:
         prog = load_program(dev, file, list(entries), ntc_mode)

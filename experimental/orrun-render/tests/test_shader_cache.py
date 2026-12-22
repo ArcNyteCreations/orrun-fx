@@ -41,5 +41,27 @@ def test_the_folder_can_be_named_or_switched_off(home, monkeypatch, tmp_path):
     assert R.shader_cache_dir() is None
 
 
+def test_the_window_finds_the_helpers_programs_in_its_own_order(tmp_path):
+    """SlangPy's key for a program depends on the files loaded before it; the helper and the view make their kernels
+    in different orders (the view its path tracer first)."""
+    order = [("rt.slang", "cache_samples"), ("pt.slang", "restir_spatial"), ("post.slang", "blend")]
+    missed = []
+    for programs in (order, [order[1], order[2], order[0]]):
+        dev = R.make_device("vulkan", cache=tmp_path, salt=1)
+        try:
+            for file, entry in programs:
+                R.shared_kernel(dev, file, [entry])[1].pipeline  # noqa: B018 - made on first use
+            missed.append(dev.shader_cache_stats.miss_count)
+        finally:
+            dev.close()
+    assert missed[0] >= len(order) and missed[1] == 0
+
+
+def test_the_view_files_are_the_helpers():
+    from orrunrender.slang import warm
+
+    assert tuple(dict.fromkeys(f for f, _, _ in warm.PROGRAMS)) == R.VIEW_FILES
+
+
 def test_slangpy_starts_to_evict_well_after_we_move_on():
     assert R.CACHE_SIZE * 0.7 > R.CACHE_FULL + 128 * 2**20  # a session's compiles still fit in between

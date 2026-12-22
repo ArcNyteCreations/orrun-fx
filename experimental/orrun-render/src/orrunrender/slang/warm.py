@@ -49,14 +49,13 @@ def warm(dev, neural: bool = False, view: str = "AgX", display: str = "sRGB") ->
     """Make every pipeline of ``PROGRAMS`` on ``dev`` (and the display pass of an OCIO view); seconds for each."""
     from . import ntc
     from .realtime import ocio_display_program
-    from .renderer import load_program
+    from .renderer import shared_kernel
 
     mode = ntc.mode_for(dev) if neural else 0
     out = {}
     for file, entry, tiles in PROGRAMS:
         t = time.perf_counter()
-        kernel = dev.create_compute_kernel(load_program(dev, file, [entry], mode if tiles else 0))
-        kernel.pipeline  # noqa: B018 - made on first use
+        shared_kernel(dev, file, [entry], mode if tiles else 0)[1].pipeline  # noqa: B018 - made on first use
         out[entry] = round(time.perf_counter() - t, 3)
     t = time.perf_counter()
     made = ocio_display_program(dev, view, display)

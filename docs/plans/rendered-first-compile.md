@@ -40,6 +40,9 @@ lighting presets, portrait included, are one click from the view that shows the 
    process found none of the 20 programs the first had just made; with an empty folder it found all 20, in 0.56 s
    (`tools/slang/pipeline_cache_check.py`). SlangPy evicts by a clock that starts with the computer, so after a restart
    the newest entries can look the oldest. Now the limit is 1 GB, and a folder past half of it is left for a new one.
+   That took the stop from 65 s to 5.6 s. The rest was Slang translating the path tracer again: its hash of a program,
+   which is the cache's key, depends on the files loaded before it, and the window loaded them in another order than the
+   helper. Every device now loads the view's files in one order first (`renderer.VIEW_FILES`).
 6. A device keeps its compiled kernels, so a light or shot change that rebuilds the view compiles nothing (it stopped
    the window for another 65 s).
 7. A still view stays smooth until it has enough full paths. From the first still frame it showed the raw blend of a
