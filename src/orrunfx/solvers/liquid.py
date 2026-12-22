@@ -517,6 +517,8 @@ class LiquidSolver:
 
         def top(xy, z):
             """Where the drawn water's surface crosses above ``xy``, within 3 cells of ``z`` (nan: nowhere)."""
+            if store is None:  # no water left in the tank
+                return np.full(len(xy), np.nan)
             up = np.linspace(3.0, -3.0, 49) * self.c.dx  # from above: the first water met
             p = np.concatenate([np.column_stack([xy, z + q]) for q in up])
             d = np.asarray(store.sample_sdf(p), np.float64).reshape(len(up), -1)
@@ -526,7 +528,7 @@ class LiquidSolver:
             at = up[np.maximum(k - 1, 0)] + (up[k] - up[np.maximum(k - 1, 0)]) * a / np.where(a - b > 0, a - b, 1.0)
             return np.where((k > 0) & (b < 0.0), z + at, np.nan)
 
-        return {name + SEA: tank.sheet(float(self.bodies[0].ocean_extent), top=top if store is not None else None)}
+        return {name + SEA: tank.sheet(float(self.bodies[0].ocean_extent), top=top)}
 
     def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool, cap: int = 0):
         from ..mpm.surface import ParticleSurface
