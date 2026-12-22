@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Move one region's shape from body B onto body A's own mesh, through the map (docs/plans/match-points.md).
+
+Inside the region A's triangles are split to B's detail and every point takes B's surface at its partner, turned and
+sized to A. That surface does not meet A at the region's edge, so a correction is added: the smoothest field (least
+bending) that equals the mismatch on A's skin just outside. The edge then meets in position and in slope, and the
+source's relief rides on top unchanged. Outside the region nothing moves.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+
+from . import surface as S
+from .mesh import BodyMesh
+from .wrap import BodyMap, similarity
+
+# the region goes out from each centre by these shares of the distance to the anchors round it: past the fold and the
+# outer edge, short of the armpit, just over the midline
+ROUND = {"chest": {side: (f"{side}_nipple", {f"{side}_fold_low": 1.4, f"{side}_side": 1.35, f"{side}_armpit": 0.85,
+                                            f"{other}_nipple": 0.6})
+                   for side, other in (("left", "right"), ("right", "left"))}}
+FINEST = 0.0005  # m
+RINGS = 0.03  # m of A's skin outside the region that the correction is tied to
+
+
+def region(skin, match: dict) -> np.ndarray:
+    """Which of the skin's vertices move: round each centre, as far as its anchors say in each direction, measured
+    along the skin (so an arm hanging beside the chest stays out)."""
+    sc, pts = match["a"]["scale"], match["points"]
+    out = np.zeros(len(skin.V), bool)
+    for centre, spokes in ROUND[match["list"]].values():
+        need = [centre, *spokes]
+        missing = [n for n in need if "a" not in pts.get(n, {}) or "b" not in pts.get(n, {})]
+        if missing:
+            raise ValueError(f"these points are needed on both bodies first: {', '.join(missing)}")
+        c = np.array(pts[centre]["a"], np.float64) * sc
+        ends = np.array([pts[n]["a"] for n in spokes], np.float64) * sc
+        share = np.array(list(spokes.values()))
+        d = _distance(skin, c[None], 3.0 * float(np.linalg.norm(ends - c, axis=1).max()))
+        far = d[skin.near(ends)] * share
+        if not np.isfinite(far).all():
+            raise ValueError(f"the skin does not run from {centre} to the points round it: one may sit on another part")
+        # directions in the plane the anchors lie in
+        _, _, axes = np.linalg.svd(ends - ends.mean(0))
+        u, v = axes[0], axes[1]
+        ang = np.arctan2((ends - c) @ v, (ends - c) @ u)
+        o = np.argsort(ang)
+        p = skin.V - c
+        reach = np.interp(np.arctan2(p @ v, p @ u), np.r_[ang[o[-1]] - 2 * np.pi, ang[o], ang[o[0]] + 2 * np.pi],
+                          np.r_[far[o[-1]], far[o], far[o[0]]])
+        out |= d < reach
+    return out
+
+
+def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) -> tuple[BodyMesh, dict]:
+    """(A's mesh with the region taken from B, report). ``detail``: edge length inside, metres; default B's own."""
+    from scipy.sparse.linalg import splu
+
+    skin, sc = m.a, match["a"]["scale"]
+    inside = region(skin, match)[skin.F].all(1)
+    if inside.sum() < 4:
+        raise ValueError("the region holds no skin: the points are too close together for this mesh")
+    pick = np.zeros(len(a.F), bool)
+    pick[skin.faces[inside]] = True
+
+    if detail is None:  # B's own spacing where the region lands
+        hit = np.unique(m.b.query.closest(m(skin.V[skin.F[inside]].mean(1)))[1])
+        detail = float(np.median(S.edge_lengths(m.b.V, m.b.F[hit]))) / m.scale
+    detail = max(detail, FINEST)
+    P, W, F, reg, VT, FT, M = S.split_long(a.V * sc, skin.weld, a.F, pick, detail, a.VT, a.FT, a.M)
+    # one row per position from here on
+    ids, first, inv = np.unique(W, return_index=True, return_inverse=True)
+    X, G = P[first], inv.ravel()[F]
+    free = np.zeros(len(ids), bool)
+    free[G[reg]] = True
+    free[G[~reg]] = False  # the region's edge stays A's
+    own = np.zeros(len(a.F), bool)
+    own[skin.faces] = True
+    order = np.concatenate([np.flatnonzero(~pick), np.full(int(reg.sum()), -1)])  # split_long's row order
+    patch = reg | np.where(order >= 0, own[order], False)
+    tie = np.zeros(len(ids), bool)
+    edge = np.unique(G[reg])
+    tie[edge[~free[edge]]] = True
+    rim = X[tie]
+    from scipy.spatial import cKDTree
+
+    band = cKDTree(rim).query(X)[0] < RINGS
+    patch &= (free | tie | band)[G].all(1)
+    use, H = np.unique(G[patch], return_inverse=True)
+    H = H.reshape(-1, 3)
+    fr = free[use]
+    x = X[use]
+    y = _settle(m, m(x), H, fr)
+    s, R, t = similarity(x[~fr], y[~fr])  # B's pose at the region's surroundings
+    q = (y - t) @ R / s
+    if fr.all() or not fr.any():
+        raise ValueError("the region has no surroundings to blend into")
+    B = S.smoothness(x, H)
+    c = np.empty_like(x)
+    c[~fr] = (x - q)[~fr]
+    c[fr] = splu(B[fr][:, fr].tocsc()).solve(-(B[fr][:, ~fr] @ c[~fr]))
+    X2 = X.copy()
+    X2[use[fr]] = q[fr] + c[fr]
+    V = np.concatenate([a.V, P[len(a.V):] / sc])
+    moved = free[inv.ravel()]
+    V[moved] = X2[inv.ravel()[moved]] / sc
+    out = replace(a, V=V, F=F, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=a.M if M is None else M)
+    n0, n1 = S.face_normals(X, G), S.face_normals(X2, G)
+    report = {"detail_mm": round(1e3 * detail, 2),
+              "triangles": [len(a.F), len(F)], "points_in_region": int(free.sum()),
+              "edge_turn_before_deg": _edge_turn(G, reg, n0), "edge_turn_after_deg": _edge_turn(G, reg, n1),
+              "moved_max_mm": round(1e3 * float(np.linalg.norm(X2 - X, axis=1).max()), 2),
+              "correction_max_mm": round(1e3 * float(np.linalg.norm(c[fr], axis=1).max()), 2),
+              "turned_over": _turned_over(m, y, H, (X2[use] @ R.T), fr),
+              "open_edges_added": _open_edges(G) - _open_edges(skin.weld[a.F])}
+    return out, report
+
+
+def _distance(skin, centres: np.ndarray, reach: float) -> np.ndarray:
+    """Distance along the skin from the nearest centre at each welded vertex. Walked on evenly split triangles:
+    along a coarse mesh's own edges the region would come out ragged."""
+    from scipy.spatial import cKDTree
+
+    near = cKDTree(centres).query(skin.V)[0] < reach
+    F = skin.F[near[skin.F].any(1)]
+    P, _, F2, *_ = S.split_long(skin.V, np.arange(len(skin.V)), F, np.ones(len(F), bool), 0.003)
+    used = np.unique(F2)
+    start = used[cKDTree(P[used]).query(centres)[1]]
+    return S.walk(P, F2, start, reach)[:len(skin.V)]
+
+
+def _pairs(G: np.ndarray):
+    """(triangle, triangle) across every edge that two triangles share."""
+    _, te = S.edges_of(G)
+    e, tri = te.T.ravel(), np.tile(np.arange(len(G)), 3)
+    o = np.argsort(e, kind="stable")
+    e, tri = e[o], tri[o]
+    start = np.flatnonzero(np.r_[True, np.diff(e) > 0])
+    two = start[np.diff(np.r_[start, len(e)]) == 2]
+    return tri[two], tri[two + 1]
+
+
+def _edge_turn(G, reg, n) -> dict:
+    """Angles between the triangles on either side of the region's edge."""
+    i, j = _pairs(G)
+    k = reg[i] != reg[j]
+    ang = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", n[i[k]], n[j[k]]), -1, 1)))
+    return {"median": round(float(np.median(ang)), 2), "p95": round(float(np.percentile(ang, 95)), 2),
+            "worst": round(float(ang.max()), 2)} if len(ang) else {}
+
+
+def _settle(m: BodyMap, y: np.ndarray, H: np.ndarray, free: np.ndarray, rounds: int = 12) -> np.ndarray:
+    """Spread the points evenly along B's skin (each towards its neighbours' mean, then back onto the skin), so no
+    triangle lies bunched or folded in a crease. The shape is untouched: every point stays on B."""
+    from scipy.sparse import coo_matrix, diags
+
+    e, _ = S.edges_of(H)
+    n = len(y)
+    A = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)).tocsr()
+    A = A + A.T
+    A = diags(1.0 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
+    y = y.copy()
+    for _ in range(rounds):
+        nrm = S.vertex_normals(y, H)
+        go = 0.5 * (A @ y - y)
+        go -= np.einsum("ij,ij->i", go, nrm)[:, None] * nrm
+        y[free] = m.b.query.closest(y[free] + go[free])[0]
+    return y
+
+
+def _turned_over(m: BodyMap, y: np.ndarray, H: np.ndarray, x2: np.ndarray, free: np.ndarray) -> int:
+    """Moved triangles that face away from B's skin where they were taken from, or were turned by the correction."""
+    H = H[free[H].any(1)]
+    n, n2 = S.face_normals(y, H), S.face_normals(x2, H)
+    skin = m.b.closest(y[H].mean(1), n)[1]
+    return int(((np.einsum("ij,ij->i", n, skin) < 0) | (np.einsum("ij,ij->i", n, n2) < 0)).sum())
+
+
+def _open_edges(G) -> int:
+    _, te = S.edges_of(G)
+    return int((np.bincount(te.ravel()) == 1).sum())

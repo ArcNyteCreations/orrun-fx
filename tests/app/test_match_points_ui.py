@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""File > Match Points in the real window: clicks, drags, undo, save and load, check and move (docs/plans/match-points.md)."""
+
+import os
+import time
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+import orrunfx_match_bodies as B  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.character.match import points as PT  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory):
+    d = tmp_path_factory.mktemp("bodies")
+    return (B.write(d / "keep.obj", *B.torso(0.012, **B.KEEP)), B.write(d / "take.obj", *B.torso(0.010, **B.TAKE)))
+
+
+def until(app, ok, seconds=60.0):
+    end = time.monotonic() + seconds
+    while not ok():
+        assert time.monotonic() < end, "timed out"
+        app.processEvents()
+        time.sleep(0.002)
+
+
+@pytest.fixture
+def win(app, files):
+    w = MainWindow(layout="stage")
+    w.resize(1200, 700)
+    w.show()
+    w.act_match_points.trigger()
+    mw = w.match_window
+    mw.resize(1100, 700)
+    mw.new_match(*map(str, files))
+    until(app, lambda: all(v.body is not None for v in mw.views.values()) and not w.pending)
+    app.processEvents()
+    yield w
+    w.close()
+
+
+def click(app, w, side, p, button=Qt.MouseButton.LeftButton):
+    v = w.match_window.views[side]
+    QTest.mouseClick(v, button, pos=QPoint(*(round(c) for c in v.pixel(p))))
+    until(app, lambda: not w.pending)
+
+
+def spots(w):
+    return w.engine.scene.matches[0]["points"]
+
+
+def test_it_asks_in_order_and_a_click_lands_on_the_skin(app, win):
+    mw = win.match_window
+    at = {"a": B.places(**B.KEEP), "b": B.places(**B.TAKE)}
+    assert mw.current() == "neck_notch" and "Neck notch" in mw.prompt.text() and "body that stays" in mw.prompt.text()
+    click(app, win, "a", at["a"]["neck_notch"])
+    assert "source body" in mw.prompt.text() and not mw.check_btn.isEnabled()
+    click(app, win, "a", at["a"]["navel"])  # the wrong body: nothing moves, and the window says where to click
+    assert "source body" in mw.said.text() and set(spots(win)["neck_notch"]) == {"a"}
+    click(app, win, "b", at["b"]["neck_notch"])
+    assert mw.current() == "left_shoulder"
+    v = mw.views["a"]
+    pixel = v.span / v.height()
+    assert np.linalg.norm(np.array(spots(win)["neck_notch"]["a"]) - at["a"]["neck_notch"]) < 3 * pixel
+    # drag the dot, then undo the drag, then remove it with a right click
+    before, frm = spots(win)["neck_notch"]["a"], QPoint(*(round(c) for c in v.pixel(spots(win)["neck_notch"]["a"])))
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=frm)
+    for k in (6, 14, 20):
+        QTest.mouseMove(v, frm + QPoint(0, k))
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=frm + QPoint(0, 20))
+    until(app, lambda: not win.pending)
+    after = spots(win)["neck_notch"]["a"]
+    assert before[1] - after[1] == pytest.approx(20 * pixel, abs=2 * pixel)
+    mw.match_undo_btn.click()
+    until(app, lambda: not win.pending)
+    assert spots(win)["neck_notch"]["a"] == before
+    mw.match_redo_btn.click()
+    until(app, lambda: not win.pending)
+    assert spots(win)["neck_notch"]["a"] == after
+    click(app, win, "a", after, Qt.MouseButton.RightButton)
+    assert set(spots(win)["neck_notch"]) == {"b"} and mw.current() == "neck_notch"
+
+
+def test_turning_and_zooming_keep_dots_on_their_skin(app, win):
+    v = win.match_window.views["a"]
+    for name in ("Left", "Below", "Front"):
+        win.match_window.view_buttons["a", name].click()
+        p = v.skin_at(v.width() / 2, v.height() / 2)
+        assert np.allclose(v.pixel(p), (v.width() / 2, v.height() / 2), atol=1e-6)
+        assert not v.hidden(p)
+    left = v.body.front * 0 + np.array([1.0, 0, 0])  # the body's own left is +x when it faces +z
+    win.match_window.view_buttons["a", "Left"].click()
+    assert v.frame()[2] @ left < -0.99  # looking at its left side
+
+
+def test_check_move_save_and_load(app, win, tmp_path):
+    mw = win.match_window
+    at = {"a": B.places(**B.KEEP), "b": B.places(**B.TAKE)}
+    for s in PT.CHEST:
+        for side in PT.SIDES:
+            win.send("match_set_point", match="match1", point=s.key, side=side, position=at[side][s.key].tolist())
+    until(app, lambda: not win.pending)
+    assert mw.check_btn.isEnabled() and not mw.move_btn.isEnabled() and "Press Check" in mw.prompt.text()
+    mw.check_btn.click()
+    until(app, lambda: not win.pending)
+    assert mw.answer["passed"] and "Check passed" in mw.said.text() and mw.move_btn.isEnabled()
+    out = tmp_path / "moved.obj"
+    mw.move_shape(str(out))
+    until(app, lambda: not win.pending)
+    assert out.is_file() and "Wrote" in mw.said.text()
+    mw.move_shape(str(out))  # never over an existing file
+    until(app, lambda: not win.pending)
+    assert "already exists" in mw.said.text()
+    held = [dict(m) for m in win.engine.scene.matches]
+    win.send("save_scene", path=str(tmp_path / "s.orrun"))
+    win.send("new_scene")
+    until(app, lambda: not win.pending)
+    assert mw.match() is None and not mw.check_btn.isEnabled()
+    win.send("load_scene", path=str(tmp_path / "s.orrun"))
+    until(app, lambda: not win.pending)
+    assert win.engine.scene.matches == held and mw.match() is not None
+    # a point changed since the check: the old answer no longer counts
+    win.send("match_remove_point", match="match1", point="navel", side="b")
+    until(app, lambda: not win.pending)
+    assert mw.answer is None and not mw.move_btn.isEnabled()

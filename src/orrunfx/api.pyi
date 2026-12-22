@@ -4281,6 +4281,73 @@ def remove_light(name: str) -> dict:
     """
 
 
+# --- match -----------------------------------------------------------------------------------------------
+
+def match_start(name: str, keep: str, take: str, points: str = 'chest') -> dict:
+    """
+    Start matching two body files (OBJ, glTF, GLB): ``keep`` is the body whose mesh stays, ``take`` the one a
+    shape comes from. ``points`` picks the list of spots to place. Nothing is copied into the scene.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_set_point(match: str, point: str, side: str, position: list[float]) -> dict:
+    """
+    Place (or move) one named point: ``side`` "a" is the body that stays, "b" the source; ``position`` is on
+    its skin, in the file's own coordinates. get_match lists the names.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_remove_point(match: str, point: str, side: str = '') -> dict:
+    """
+    Take a point off body "a" or "b", or off both.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_remove(match: str) -> dict:
+    """
+    Forget a match and its points (the body files stay).
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_set_height(match: str, side: str, height: float) -> dict:
+    """
+    Say how tall a body is, in metres, when its file's units were read wrong.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def get_match(match: str = '') -> dict:
+    """
+    A match: its bodies, every spot on its list (name, what to click, anchor or check, where it is placed) and
+    the next one to place. Without a name, the names of all matches.
+
+    [group: match; reads only]
+    """
+
+def match_check(match: str) -> dict:
+    """
+    Fit the source body to the body that stays, using the anchors only, and say how many millimetres off each
+    check point lands (at the size of the body that stays). Over 5 mm at any of them fails. ``doubts`` names points
+    that look misplaced on their own body. A pass covers the spots checked; smooth skin between them can still be
+    matched to the side. Takes up to a minute or so.
+
+    [group: match; reads only]
+    """
+
+def match_transfer(match: str, out: str, even_if_off: bool = False) -> dict:
+    """
+    Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
+    ``out`` (never over an existing one). Its mesh and UVs outside the region stay exactly the same; colour is not
+    moved. Refused when the check fails, unless ``even_if_off``.
+
+    [group: match; reads only]
+    """
+
+
 # --- code ------------------------------------------------------------------------------------------------
 
 def search_api(query: str = '', detail: str = 'summary', group: str | None = None, limit: int = 15) -> dict:
