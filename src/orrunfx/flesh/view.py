@@ -8,6 +8,8 @@ import numpy as np
 
 from . import setup
 from .breast import Chest
+from .bust import GROIN
+from .groin import Groin
 from .model import skinned
 from .pose import BonePose, carried
 from .shapes import BONES, MUSCLES, PARTS, PASSIVE, of_bone
@@ -76,10 +78,14 @@ class Anatomy:
         self.tris["fat"] = f[on[f].all(1)]
         self.breasts = Chest(shapes, self.skin, f).breasts
         front = -self._normals(self.skin)[:, 1] > -0.2
-        near = np.array([q.near(self.skin) * front for q in self.breasts]).reshape(-1, n)
+        near = [q.near(self.skin) * front for q in self.breasts]
+        low = Groin(shapes, self.skin, f).near(self.skin, e)
+        if low.any():
+            near.append(low)
+        near = np.array(near).reshape(-1, n)
         self.over = near.max(0) if len(near) else np.zeros(n)
         self.tris["breasts"] = f[(self.over[f] > 0).any(1)]
-        self.names |= {"fat": ["Body fat"], "breasts": [f"{q.side.title()} breast" for q in self.breasts]}
+        self.names |= {"fat": ["Body fat"], "breasts": [f"{q.side.title()} breast" for q in self.breasts] + [GROIN] * bool(low.any())}
         self.of |= {"fat": np.zeros(n, int), "breasts": near.argmax(0) if len(near) else np.zeros(n, int)}
 
     def grow(self, parts: dict) -> None:
@@ -96,7 +102,7 @@ class Anatomy:
         self.rest["muscles"] = self.usual + (self.thick[self.of["muscles"]] - 1)[:, None] * self.across
 
     def part_at(self, layer: str, tri: int) -> str | None:
-        """The muscle or breast a layer's triangle is of; None for bone and body fat."""
+        """The muscle or soft part a layer's triangle is of; None for bone and body fat."""
         return self.names[layer][self.of[layer][self.tris[layer][tri][0]]] if layer in ("muscles", "breasts") else None
 
     def part_tris(self, name: str) -> tuple[str, np.ndarray, np.ndarray] | None:

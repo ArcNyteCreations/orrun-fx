@@ -7,8 +7,9 @@ import pytest
 from orrunfx.flesh import parts
 from orrunfx.flesh.atlas import atlas
 from orrunfx.flesh.breast import MUSCLE, Chest
-from orrunfx.flesh.bust import LARGEST, NAMES
+from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
 from orrunfx.flesh.geom import volume
+from orrunfx.flesh.groin import Groin
 from orrunfx.flesh.model import TissueModel, TissueSettings
 
 
@@ -37,6 +38,7 @@ def test_part_settings_are_checked():
 
 
 def test_every_part_has_its_other_side():
+    assert parts.other_side(GROIN) == GROIN and "size" not in parts.limits(GROIN)
     for n in [*parts.OWN, *NAMES]:
         assert parts.other_side(n) != n and parts.other_side(parts.other_side(n)) == n
         parts.limits(parts.other_side(n))
@@ -79,6 +81,7 @@ def chest(body):
     shapes = {k: (c.flatten().get(k, v), f) for k, (v, f) in a.shapes.items()}
     d = tissue.build(shapes, skin, t.faces, list(t.names), a.bind, ji, jw, 0.016, "body")
     d |= c.tissue(d)
+    d |= Groin(shapes, skin, t.faces).tissue(d)
     return d, shapes, list(t.names), a.bind
 
 
@@ -140,3 +143,16 @@ def test_the_way_to_a_far_pose_goes_round_the_joints():
     way = bend(arm, T @ arm, 0.5, [-1, 0, 1])
     np.testing.assert_allclose(np.linalg.norm(way[:, :3, 3], axis=1), [0, 0.3, 0.6], atol=1e-9)
     np.testing.assert_allclose(bend(arm, T @ arm, 1.0, [-1, 0, 1]), T @ arm, atol=1e-9)
+
+
+def test_genitals_only_where_the_mesh_has_them(body):
+    a, t = body
+    e = np.concatenate([t.faces[:, [0, 1]], t.faces[:, [1, 2]]])
+    assert not Groin(a.shapes, a.skin, t.faces).near(a.skin, e).any()
+    q = a.skin.copy()
+    d = np.hypot(q[:, 0] / 0.035, (q[:, 2] - 0.82) / 0.045)
+    q[:, 1] -= 0.08 * np.clip(1 - d**2, 0, 1) ** 0.5 * (q[:, 1] < -0.05)  # a plain rounded swelling stands in for them
+    g = Groin(a.shapes, q, t.faces)
+    w = g.near(q, e)
+    assert g.sure == 1 and w[q[:, 1].argmin() if q[:, 1].min() < -0.25 else (d < 0.4) & (q[:, 1] < -0.15)].min() > 0.5
+    assert not w[np.abs(q[:, 0]) > 0.06].any() and not w[q[:, 2] > 0.9].any()

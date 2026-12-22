@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..flesh.bust import NAMES as BREASTS
+from ..flesh.bust import SOFT
 from ..flesh.check import MOVES
 from ..flesh.commands import FLESH_COMMANDS, SLIDERS
 from ..flesh.parts import OWN, limits, other_side, usual
@@ -112,7 +112,7 @@ class FleshPanel(QWidget):
         self.layers: dict[str, QCheckBox] = {}
         for i, (k, label, tip) in enumerate((("skin", "Skin", "The character's own skin, the final surface"),
                               ("fat", "Fat", "The fat under the skin"),
-                              ("breasts", "Breasts", "The breast tissue alone, on the chest muscles"),
+                              ("breasts", "Soft parts", "The breasts, and male genitals when the mesh has them"),
                               ("muscles", "Muscles", "The fitted muscles, as the bones carry them"),
                               ("bones", "Bones", "The fitted bones, where the rig puts them"))):
             b = self.layers[k] = QCheckBox(label)
@@ -152,10 +152,10 @@ class FleshPanel(QWidget):
     def _part_rows(self, lay) -> None:
         lay.addWidget(_head("One part"))
         self.part_box = QComboBox()
-        self.part_box.addItems(["Click a muscle or breast, or pick one", *BREASTS, *sorted(OWN)])
+        self.part_box.addItems(["Click a muscle or soft part, or pick one", *SOFT, *sorted(OWN)])
         self.part_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.part_box.setMinimumContentsLength(16)
-        self.part_box.setToolTip("Settings for one muscle or breast only. With the skin off, click it in the view")
+        self.part_box.setToolTip("Settings for one muscle or soft part only. With the skin off, click it in the view")
         self.part_box.activated.connect(lambda i: self.pick(self.part_box.itemText(i) if i else None))
         lay.addWidget(self.part_box)
         grid = QGridLayout()
@@ -201,7 +201,7 @@ class FleshPanel(QWidget):
                 row[1].setEnabled(idle and on)
                 row[1].setValue(round(STEPS * (x - lo) / (hi - lo)))
                 row[2].setText(f"{x:.2f}")
-        self.both.setVisible(bool(lim))
+        self.both.setVisible(bool(lim) and other_side(self.part) != self.part)
         self.usual_btn.setVisible(bool(lim))
         self.usual_btn.setEnabled(idle and on and bool(own))
 
@@ -382,7 +382,7 @@ class FleshPanel(QWidget):
         """Edit this muscle or breast, and light it up."""
         self.part = part
         if part is not None and self.info.get("fitted"):
-            layer = "breasts" if part in BREASTS else "muscles"
+            layer = "breasts" if part in SOFT else "muscles"
             for k, want in ((layer, True), ("skin", False), ("fat", False)):
                 if self.layers[k].isChecked() != want:
                     self.layers[k].setChecked(want)

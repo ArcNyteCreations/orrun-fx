@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""How breasts move: soft tissue under soft skin, held to the chest by ligaments that stiffen as they stretch.
+"""How breasts, and male genitals where a mesh has them, move: soft tissue under soft skin, held to the body
+by ligaments that stiffen as they stretch.
 
 The numbers start from measured tissue (0.2 to 0.3 kPa) and are checked against how far breasts really travel in walking and
 running (Norris 2020; experimental/flesh-body/bust_check.py). Every setting has limits, so none of them can look absurd."""
@@ -11,8 +12,11 @@ import numpy as np
 from .breast import over
 
 NAMES = ("Left breast", "Right breast")
+GROIN = "Male genitals"
+SOFT = (*NAMES, GROIN)  # the columns of tissue's "breast"
 LIMITS = {"size": (0.7, 1.3), "firmness": (0.4, 4.0), "support": (0.0, 1.0), "bounce": (0.0, 1.3)}
 USUAL = {"size": 1.0, "firmness": 1.0, "support": 0.0, "bounce": 1.0}  # a part that says nothing
+GROIN_LIMITS, GROIN_USUAL = ({k: v for k, v in q.items() if k != "size"} for q in (LIMITS, USUAL))
 LARGEST = 1.1e-3  # [m^3] a breast is never made larger than this
 TISSUE = 150.0  # [Pa] shear stiffness
 VOLUME = 9.0e3  # [Pa] how strongly volume is kept: soft pieces kept harder than this lock up and stop swinging
@@ -23,14 +27,14 @@ TRAVEL = (0.017, 0.006)  # [m] where the ligaments go tight: bare, and in firm s
 
 
 class Bust:
-    """The breast tissue of one TissueModel (``model``), whose pieces are ``d``'s where ``live``."""
+    """The soft parts of one TissueModel (``model``), whose pieces are ``d``'s where ``live``."""
 
     def __init__(self, d: dict, live, model, parts: dict):
-        self.share = np.asarray(d["breast"], float)[live]  # (pieces, 2)
+        self.share = np.asarray(d["breast"], float)[live]  # (pieces, soft parts)
         self.tet, x = model.tet, model.x
-        self.of = [{**USUAL, **parts.get(n, {})} for n in NAMES]
+        self.of = [{**USUAL, **parts.get(n, {})} for n in SOFT[: self.share.shape[1]]]
         free = model.hold == 0
-        self.near = np.zeros((len(x), 2))
+        self.near = np.zeros((len(x), len(self.of)))
         for k in range(4):
             np.maximum.at(self.near, self.tet[:, k], self.share)
         self.near *= free[:, None]
@@ -60,8 +64,8 @@ class Bust:
         return np.linalg.det(np.stack([a[:, k] - a[:, 0] for k in (1, 2, 3)], 2)) / 6
 
     def _mix(self, fn) -> np.ndarray:
-        """Per piece: the share-weighted value of the two breasts."""
-        return sum(self.share[:, i] * fn(self.of[i]) for i in range(2))
+        """Per piece: the share-weighted value of the soft parts."""
+        return sum(self.share[:, i] * fn(self.of[i]) for i in range(len(self.of)))
 
     def soften(self, mu, volume: float):
         """(stiffness, volume stiffness) of the pieces."""
@@ -71,12 +75,12 @@ class Bust:
     def hang(self, m, tri) -> None:
         """The skin over it, and its ligaments."""
         w = self.near[tri].mean(1)
-        skin = (1 - np.minimum(w.sum(1), 1)) * m.tri_p[:, 5] + sum(w[:, i] * SKIN * self.of[i]["firmness"] for i in range(2))
+        skin = (1 - np.minimum(w.sum(1), 1)) * m.tri_p[:, 5] + sum(w[:, i] * SKIN * self.of[i]["firmness"] for i in range(len(self.of)))
         m.tri_p[:, 5] = m.tri_p[:, 6] = skin
         self.at = np.nonzero(self.near.any(1) & (m.mass > 0))[0]
         n = self.near[self.at]
         n = n / n.sum(1, keepdims=True)
-        mix = lambda ab, k: sum(n[:, i] * (ab[0] + (ab[1] - ab[0]) * self.of[i][k]) for i in range(2))  # noqa: E731
+        mix = lambda ab, k: sum(n[:, i] * (ab[0] + (ab[1] - ab[0]) * self.of[i][k]) for i in range(len(self.of)))  # noqa: E731
         self.amount = np.minimum(self.near[self.at].sum(1), 1)
         self.k = m.mass[self.at] * (2 * np.pi * mix(HOLD, "support")) ** 2 * np.maximum(self.amount, 0.05)
         self.travel, self.bounce = mix(TRAVEL, "support"), mix((0, 1), "bounce")

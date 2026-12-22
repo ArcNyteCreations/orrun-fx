@@ -16,7 +16,7 @@ It works on human bodies only. Head, hands and feet have no simulated flesh; the
 
 ## Layers
 
-Skin, Fat, Breasts, Muscles, Bones. Turn the skin off to look underneath. The layers only show things; they change nothing.
+Skin, Fat, Soft parts (breasts, and male genitals when the mesh has them), Muscles, Bones. Turn the skin off to look underneath. The layers only show things; they change nothing.
 Where muscle shows through the fat, it lies right under the skin.
 
 ## Feel: the whole body
@@ -39,9 +39,11 @@ right change together unless you untick that. **Back to usual** drops the part's
 |---|---|
 | Muscle | Size 0.7 to 1.3, Firmness 0.25 to 4, Flex strength 0 to 2 |
 | Breast | Size 0.7 to 1.3, Firmness 0.4 to 4, Support 0 (bare) to 1 (firm bra), Bounce 0 to 1.3 (1 is natural) |
+| Male genitals | Firmness 0.4 to 4, Support 0 to 1, Bounce 0 to 1.3 |
 
 Breasts are found from the shape of the skin. A chest that does not fall back below its foremost point has none, and keeps its
-full chest muscle. A breast is never made larger than 1.1 litres.
+full chest muscle. A breast is never made larger than 1.1 litres. Male genitals are found
+where the skin stands out in front of the thighs below the pubic bone; they hang from the pelvis. A smooth body has none.
 
 ## Test poses
 

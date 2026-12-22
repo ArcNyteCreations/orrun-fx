@@ -195,7 +195,8 @@ class FleshCommands:
 
     def flesh_part(self, name: str, part: str, values: dict | None = None, both: bool = True) -> dict[str, Any]:
         """Settings of one muscle or breast, on top of the whole body's. ``values``: size, firmness and strength of a muscle;
-        size, firmness, support and bounce of a breast (1 is as measured, support 0 is bare); None puts it back to usual.
+        size, firmness, support and bounce of a breast (1 is as measured, support 0 is bare), and
+        all but size of "Male genitals", where the mesh has them; None puts it back to usual.
         ``both``: the same part on the other side too. One undo step. Returns the part's settings, their limits and usual."""
         from . import parts
 

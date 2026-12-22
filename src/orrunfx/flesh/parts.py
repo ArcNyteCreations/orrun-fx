@@ -15,17 +15,19 @@ def limits(name: str) -> dict:
     """setting -> (least, most) of a part; KeyError for a name that is no part."""
     if name in bust.NAMES:
         return bust.LIMITS
+    if name == bust.GROIN:
+        return bust.GROIN_LIMITS
     if name in OWN:
         return MUSCLE_LIMITS
     raise KeyError(name)
 
 
 def usual(name: str) -> dict:
-    return bust.USUAL if name in bust.NAMES else MUSCLE_USUAL
+    return bust.USUAL if name in bust.NAMES else bust.GROIN_USUAL if name == bust.GROIN else MUSCLE_USUAL
 
 
 def other_side(name: str) -> str:
-    """The same part on the other side of the body."""
+    """The same part on the other side of the body; itself for one in the middle."""
     swap = {"Left": "Right", "Right": "Left", "left": "right", "right": "left"}
     return " ".join(swap.get(w, w) for w in name.split(" "))
 
