@@ -13,7 +13,7 @@ native code writes to the worker's stdout, which Windows can't redirect for it, 
 its message as they are: pickled into it, a painted object's gigabytes kept Python's lock, and so the app's window,
 for 0.6 s. To the worker:
 ("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera), ("stop", gen), ("quit",). From
-it: ("status", text), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
+it: ("status", text[, gen]), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
 
 from __future__ import annotations
 
@@ -190,6 +190,8 @@ class FilmPreview:
         self._want_key = key
         self._gen += 1
         self._key_of[self._gen] = key
+        if not self.status.startswith("no "):
+            self.status = "starting"  # not the last camera's "done"
         if self._next_scene is not None:
             self._post(("scene", self._gen, self._next_scene))
             self._next_scene = None
@@ -216,6 +218,12 @@ class FilmPreview:
         """The newest picture of ``camera``, or None while there is none for it yet."""
         f = self._latest
         return f if f is not None and f.key == camera_key(camera) else None
+
+    @property
+    def alive(self) -> bool:
+        """The worker still takes scenes and cameras."""
+        p = self.__dict__.get("_proc")
+        return p is not None and p.poll() is None and not self.status.startswith("no ")
 
     @property
     def busy(self) -> bool:
@@ -274,7 +282,8 @@ class FilmPreview:
             while True:
                 msg = rd.recv()
                 if msg[0] == "status":
-                    self.status = msg[1]
+                    if len(msg) < 3 or msg[2] == self._gen:  # not an older camera's
+                        self.status = msg[1]
                 elif msg[0] == "timing":
                     self.timings.update(msg[1])
                 elif msg[0] == "frame":
@@ -419,7 +428,7 @@ def serve(fin=None, fout=None) -> int:
             r.scene.camera = copy.copy(cam)
             r.reset()
             den_ok = denoise and oidn.available()
-            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw"))
+            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw", gen))
             t0, n_done = time.perf_counter(), 0
             try:
                 for n in STEPS:
@@ -438,7 +447,7 @@ def serve(fin=None, fout=None) -> int:
                 continue
             if state["gen"] == gen:
                 done_gen = gen
-                _send(fout, ("status", "done"))
+                _send(fout, ("status", "done", gen))
     except OSError:
         return 0
     finally:

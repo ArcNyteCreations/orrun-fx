@@ -425,7 +425,7 @@ def test_scenes_painted_over_before_the_view_is_still_are_not_sent():
     sent = []
     fp = FilmPreview.__new__(FilmPreview)
     fp._want_key = fp._latest = fp._next_scene = None
-    fp._gen, fp._key_of = 0, {}
+    fp._gen, fp._key_of, fp.status = 0, {}, "done"
     fp._post = sent.append
     cam = _scene(32).camera
     a, b = _scene(32), _scene(32)
@@ -436,3 +436,49 @@ def test_scenes_painted_over_before_the_view_is_still_are_not_sent():
     fp.want(cam)
     assert [m[0] for m in sent[2:]] == ["scene", "want"]
     assert sent[2][2].fields is b.fields and sent[2][1] == sent[3][1] == 3
+
+
+def test_a_new_scene_waits_for_the_painter_to_pause_and_keeps_the_worker(monkeypatch):
+    """Loading a scene in the film preview's worker holds the GPU for every program, so a new scene goes there only once
+    the view has been still for FILM_SETTLE_S; until then the view keeps asking for frames. A view made anew takes
+    over the worker instead of starting one."""
+    from orrunrender.slang import viewport as V
+
+    class Film:
+        alive, busy, scenes, wants, closed = True, False, 0, 0, False
+
+        def set_scene(self, scene):
+            self.scenes += 1
+
+        def want(self, camera):
+            self.wants += 1
+
+        def latest(self, camera):
+            return None
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    clock = [100.0]
+    film = Film()
+    vp = V.SlangViewport(_scene(32), api="vulkan", warm=1, film_preview=film)
+    monkeypatch.setattr(V.time, "perf_counter", lambda: clock[0])
+    vp.set_film_scene(_scene(32))
+    for _ in range(V.FILM_AFTER + 4):
+        vp.frame()
+    assert film.scenes == 2 and film.wants == 0 and vp.film_busy()
+    clock[0] += V.FILM_SETTLE_S
+    vp.frame()
+    assert film.wants == 1 and not vp.film_busy()
+    assert vp.take_film() is film and vp.film is None and vp.take_film() is None
+    vp.release()
+    assert not film.closed
+    vp.close()
+    film.alive = False
+    vp = V.SlangViewport(_scene(32), api="vulkan", warm=1, film_preview=film)
+    assert vp.take_film() is None
+    vp.release()
+    assert film.closed  # a stopped worker is not handed on
