@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paint mode in the real app on a PC GPU, for the owner's review (not collected by pytest): paint_bench.py's steps in
-the Rendered view, one picture a step, then a machined housing painted from the Paint box (``showcase``), printed as ``VK_SHOT`` lines. slang-render.yml with
-cmd=tests/app/paint_mode_shots.py, app=true, target=obelisk, gpu=4090.
+"""Paint mode in the real app on a PC GPU, for the owner's review (not collected by pytest), in the Rendered view:
+a machined housing painted from the Paint box and with the mouse (``showcase``), then paint_bench.py's steps, one
+picture a step, printed as ``VK_SHOT`` lines. slang-render.yml with cmd=tests/app/paint_mode_shots.py, app=true,
+target=obelisk, gpu=4090.
 """
 
 from __future__ import annotations
@@ -114,24 +115,47 @@ def showcase() -> dict:
     return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed, "view": view}
 
 
-if __name__ == "__main__":
+def part(name: str) -> int:
+    """One part's steps in this process, its report and pictures printed."""
+    import faulthandler
+
+    faulthandler.enable()
     code = 1
     try:
-        import paint_bench  # same folder (run as a script)
-        from PySide6.QtGui import QImage
-        from textures_shots import _log_shot
+        if name == "bench":
+            import paint_bench  # same folder (run as a script)
 
-        rep = paint_bench.main()
-        print("PAINT " + json.dumps(rep), flush=True)
-        print("PAINT_HOUSING " + json.dumps(showcase()), flush=True)
-        code = 0 if rep["entered"] and rep["box"] and rep["back"] else 1
+            rep = paint_bench.main()
+            print("PAINT " + json.dumps(rep), flush=True)
+            code = 0 if rep["entered"] and rep["box"] and rep["back"] and not rep["cooks_on_the_mouse"] else 1
+        else:
+            rep = showcase()
+            print("PAINT_HOUSING " + json.dumps(rep), flush=True)
+            code = 0 if rep["view"] == "rendered" else 1
     except BaseException:  # noqa: BLE001 - print it here: the app's hooks may swallow it
         traceback.print_exc(file=sys.stdout)
-    else:
-        for f in sorted(OUT.glob("*.png")):
-            jpg = f.with_suffix(".jpg")
-            QImage(str(f)).save(str(jpg), quality=88)
-            _log_shot(f.stem, jpg)
     sys.stdout.flush()
     sys.stderr.flush()
-    os._exit(code)  # as textures_shots.py: skip teardown after a real swapchain
+    return code
+
+
+if __name__ == "__main__":
+    if os.environ.get("ORRUNFX_PAINT_PART"):
+        os._exit(part(os.environ["ORRUNFX_PAINT_PART"]))  # as textures_shots.py: skip teardown after a real swapchain
+    import subprocess
+
+    from PySide6.QtGui import QImage
+    from textures_shots import _log_shot
+
+    code = 0
+    for name in ("housing", "bench"):  # a process each: a second app window after a real swapchain's crashed
+        rc = subprocess.run([sys.executable, __file__, str(OUT)], env={**os.environ, "ORRUNFX_PAINT_PART": name},
+                            timeout=2400).returncode  # fmt: skip
+        print(f"PAINT_PART {name} exit {rc}", flush=True)
+        code = code or rc
+    for f in sorted(OUT.glob("*.png")):
+        jpg = f.with_suffix(".jpg")
+        QImage(str(f)).save(str(jpg), quality=88)
+        _log_shot(f.stem, jpg)
+    sys.stdout.flush()
+    os._exit(1 if code else 0)
