@@ -147,6 +147,9 @@ def primitive(n: dict, segments: int = 16) -> tuple[Cage, float]:
     cage lies on the exact shape (``levels`` 3)."""
     k = n["kind"]
     rnd = float(n.get("round", 0.0)) if k in ("box", "cylinder") else 0.0
+    if rnd > 0 and n.get("flat"):
+        raise CageError(f"that {k} has flat bevels, which a cage can only keep round: make them round, or take them "
+                        "away, first")  # fmt: skip
     if k == "box":
         size = np.asarray(n["size"], np.float64) - 2.0 * rnd
         if np.any(size <= 0):

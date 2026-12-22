@@ -27,8 +27,12 @@ def cage_of(node_id: str, text: str) -> dict:
       params={"cage": ParamSpec("Cage", text=True, max_len=8_000_000,
                                 help="The drawn quads: JSON {verts: [[x, y, z], ...], faces: [[i, j, k, l], ...]}"),
               "mirror": ParamSpec("Mirror", choices=("none", "x", "y", "z"),
-                                  help="Add the mirrored half across this axis' zero plane")},
-      defaults={"cage": "", "mirror": "none"},
+                                  help="Add the mirrored half across this axis' zero plane"),
+              "radial": ParamSpec("Radial", "", 1, 64, 1, 16, 1, 0, integer=True,
+                                  help="How many times the cage goes round the axis (1: once, no copies)"),
+              "radial_axis": ParamSpec("Radial Axis", choices=("x", "y", "z"),
+                                       help="The axis through the origin the radial copies turn round")},
+      defaults={"cage": "", "mirror": "none", "radial": 1, "radial_axis": "z"},
       summary="Hand-drawn quads on the field[, mirrored in {mirror}]")  # fmt: skip
 def _retopo(ctx, inputs, p):
     """Your own quads on the field's surface, for animation-ready exports: draw them in Retopo mode (Quad Draw:
@@ -37,7 +41,7 @@ def _retopo(ctx, inputs, p):
     f = _need(ctx, inputs)
     cage = cage_of(ctx.node_id, p["cage"])
     lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
-    V, F = RT.build(cage, f, p["mirror"], tol=1e-4 * float(np.max(hi - lo)))
+    V, F = RT.build(cage, f, p["mirror"], 1e-4 * float(np.max(hi - lo)), int(p["radial"]), p["radial_axis"])
     if not F:
         return {"geometry": Geometry.from_points(V)}
     g = Geometry.from_polys(V, [np.asarray(x, np.int64) for x in F])

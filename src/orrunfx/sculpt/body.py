@@ -397,8 +397,12 @@ class BodyLayer:
             return None
         return np.min([b[0] for b in bs], 0), np.max([b[1] for b in bs], 0)
 
-    def sample(self, state: BodyState, p: np.ndarray, cache: dict | None = None) -> np.ndarray:
-        """This layer's correction at posed points."""
+    def tall(self) -> bool:
+        """Whether strokes built past the band, so the layer matters to points beyond its own bricks."""
+        return any(g.tall() is not None for g in self.grids.values())
+
+    def sample(self, state: BodyState, p: np.ndarray, child: np.ndarray | None = None) -> np.ndarray:
+        """This layer's correction at posed points; ``child``: the distance under the layer there."""
         p = np.asarray(p, np.float64).reshape(-1, 3)
         out = np.zeros(len(p))
         ws = {k: w for k, w in self.weight_of(state).items() if w != 0}
@@ -407,7 +411,10 @@ class BodyLayer:
             return out
         q = p if self.frames.identity(state) else None
         lo, hi = b
-        if q is None:
+        if child is not None and self.tall():
+            sel = np.arange(len(p))
+            qs = p if q is not None else self.frames.map(state, p, to_rest=True)
+        elif q is None:
             # only points whose rest image can land in the grid: cull by the posed frames' box around it
             pb = self.frames.map(state, np.array([[lo[0], lo[1], lo[2]], [hi[0], hi[1], hi[2]],
                                                   [lo[0], hi[1], lo[2]], [hi[0], lo[1], hi[2]],
@@ -423,7 +430,7 @@ class BodyLayer:
             sel = np.nonzero(((p >= lo - 1e-9) & (p <= hi + 1e-9)).all(1))[0]
             qs = p[sel]
         for k, w in ws.items():
-            out[sel] += w * self.grids[k].sample(qs)
+            out[sel] += w * self.grids[k].sample(qs, None if child is None else child[sel])
         return out
 
 
@@ -443,10 +450,10 @@ class SculptedBody:
         for ly in self.layers[:upto]:
             # a layer's strokes touched the surface only within their reach: farther points skip the frame mapping
             near = np.nonzero(np.abs(d) < 2.0 * ly.support)[0]  # twice: a pose stretches and folds the frames
-            if len(near) == len(d):
-                d = d + ly.sample(self.state, p)
+            if len(near) == len(d) or ly.tall():
+                d = d + ly.sample(self.state, p, d)
             elif len(near):
-                d[near] += ly.sample(self.state, p[near])
+                d[near] += ly.sample(self.state, p[near], d[near])
         return d
 
     def inner_sdf(self, p: np.ndarray) -> np.ndarray:
@@ -454,7 +461,7 @@ class SculptedBody:
         d = self.state.posed.inner_sdf(p)
         for ly in self.layers:
             if ly.tissue in INNER:
-                d = d + ly.sample(self.state, p)
+                d = d + ly.sample(self.state, p, d)
         return d
 
     def bounds(self):
