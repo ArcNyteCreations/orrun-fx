@@ -9,7 +9,39 @@ Weather node wired into a Weather Solver, or with `create_weather(preset=...)`.
 | `after_rain` | Wet ground and puddles, nothing falling |
 | `snowfall`, `blizzard` | Falling snow that piles up (60 times faster than real time), drifting in the blizzard |
 | `fair` | Simulated small cumulus over sunny ground |
-| `storm` | A simulated thunderstorm: a cluster of towers under one wide top of ice 12 km up, with the rain it drops |
+| `storm` | A dark sky to the horizon with lightning, and in it a simulated thunderstorm: a cluster of towers 12 km high, with the rain it drops |
+| `storm_sky` | The same sky without the simulated storm: ready-made clouds, lightning, rain on wet ground. Quick |
+| `clouds` | Only ready-made moving clouds; pick the kind under *Sky cover* |
+
+## The whole sky
+A real storm covers the sky, and simulating all of that would be a waste: most of it is far off. Film studios fill their skies
+from a library of cloud pieces and simulate the one storm the shot is about. So does **Sky cover** (`cover`, or
+`set_sky_cover`): one patch of moving clouds up to 38 km wide that joins up with itself and is repeated to the horizon. It is
+held in memory once, and none of it is simulated.
+
+| Cover | |
+|---|---|
+| `storm` | A dark, heaving ceiling with torn scraps and showers under it |
+| `pouches` | Rows of round pouches hanging from the underside of a storm's top (mammatus) |
+| `grey` | The even layer that steady rain or snow falls from |
+| `broken`, `fair` | Banks of cloud with blue between them; small white clouds |
+| `high` | Thin streaks of ice far up |
+
+- **It moves**: the clouds ride on the wind at their height and slowly turn into others. Any frame can be drawn first. While you
+  work it moves in small steps; final renders draw every frame exactly.
+- **Simulated clouds stand in it**, in an opening whose size and clearness `cover_gap` sets (0: none). Rain or snow set under
+  *Falling* hangs under the cover as a veil down to the ground.
+- **`cover_amount`, `cover_thickness`, `cover_height`** are times the cover's own. Thicker clouds let less light through.
+- **`eye_adjusts`** opens the camera up under a dark cover, by a little more than half of the light it takes away. Turn it off to
+  set the exposure yourself.
+- The cover uses the voxels of the simulated clouds. Where those are small (under 150 m) the patch repeats sooner.
+- It needs a sun: use a light preset with a physical sky (*Under a storm* is made for it), not one with a sky picture,
+  whose own clouds would shine on it.
+
+### Lightning
+`lightning` is flashes a minute. A third strike the ground, with branches; the rest run inside the cloud and light it up from
+within. Each is one to six strokes down the same channel, which is the flicker. When and where depends only on the seed, and a
+higher rate adds flashes without moving the others. `lightning_power` sets how bright they are.
 
 ## Clouds
 The air starts as a still, layered sky (`sky`) and only its *differences* from that sky are simulated, on the same
@@ -25,7 +57,7 @@ evaporates under the cloud and lands on the ground.
   It starts upwind, so that it stands over the middle of the sky when the shot opens.
 - **Water billows, ice does not.** Cloud droplets are drawn crisp and lumpy, falling snow (which an anvil is made of) and
   rain as soft streaks, and the underside of a cloud flat.
-- **`darkness`** makes thick cloud dark and leaves thin edges bright, as storm clouds look (0.6 in `storm`). It is a look:
+- **`darkness`** makes thick cloud dark and leaves thin edges bright, as storm clouds look (0.15 in `storm`, which stands under a cover). It is a look:
   real water takes no light away, a real storm is dark because you stand under it or the sun is behind it.
 - **`head_start`** is simulated before the first frame, so a grown storm takes a while to appear.
 - **`time_scale`** runs the weather faster than the shot. Drops near the camera always fall in real time.

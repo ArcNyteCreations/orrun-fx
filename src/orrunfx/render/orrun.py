@@ -32,6 +32,7 @@ from typing import Any
 import numpy as np
 
 FLOOR_REACH = 50.0  # the floor's half size, metres past the scene's middle (it reads as endless)
+SKY_REACH = 90_000.0  # and under clouds, which go on to the horizon
 BOX_MATERIAL = "plastic"
 TANK_MATERIAL = "glass"
 CHARACTER_MATERIAL = "skin"
@@ -539,7 +540,7 @@ def volume_grids(vol: dict) -> dict:
         if vol.get(name) is not None:
             blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
             out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
-                             tuple(vol["translation"]))
+                             tuple(vol["translation"]), vol.get("copies"))
     return out
 
 
@@ -589,6 +590,18 @@ def _camera_of(b: _Builder) -> ShotCamera:
     return frame_camera(lo, hi, b.aspect)
 
 
+def _floor_reach(b: _Builder) -> float:
+    return SKY_REACH if b.shot.cloud_volume is not None else FLOOR_REACH
+
+
+def _round_a_square(x0, y0, x1, y1, r: float, z: float):
+    """(vertices, triangles) of level ground ``r`` wide on every side of a square, which itself stays open."""
+    sheets = [((x0 - r, y0 - r), (x1 + r, y0)), ((x0 - r, y1), (x1 + r, y1 + r)), ((x0 - r, y0), (x0, y1)),
+              ((x1, y0), (x1 + r, y1))]
+    v = np.array([[x, y, z] for (a, c), (d, e) in sheets for x, y in ((a, c), (d, c), (d, e), (a, e))])
+    return v, np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(4)])
+
+
 def _weather(b: _Builder) -> None:
     """Weather (docs/WEATHER.md): clouds as the scene's volume (else the haze of the falling drops), the drops and
     flakes round the camera as shapes that carry their speed for motion blur, wet surfaces, and the snow that goes on
@@ -607,13 +620,10 @@ def _weather(b: _Builder) -> None:
     if w.get("snow_out", 0.0) > 0.0 and b.shot.ground is not None:
         c1, _, rough, _ = w["snow_look"]
         n = w["height"].shape[0] * w["cell"]
-        (x0, y0), r, z = w["lo_xy"], FLOOR_REACH, float(w["height"][0, 0]) + 0.98 * w["snow_out"]
+        (x0, y0), r, z = w["lo_xy"], _floor_reach(b), float(w["height"][0, 0]) + 0.98 * w["snow_out"]
         k = 2.0 * w["cell"]  # tucked in under the rim of the simulated snow: no crack between them
         x1, y1, x0, y0 = x0 + n - k, y0 + n - k, x0 + k, y0 + k
-        sheets = [((x0 - r, y0 - r), (x1 + r, y0)), ((x0 - r, y1), (x1 + r, y1 + r)), ((x0 - r, y0), (x0, y1)),
-                  ((x1, y0), (x1 + r, y1))]
-        v = np.array([[x, y, z] for (a, c), (d, e) in sheets for x, y in ((a, c), (d, c), (d, e), (a, e))])
-        t = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(4)])
+        v, t = _round_a_square(x0, y0, x1, y1, r, z)
         b.sc.add_mesh(f"{w['name']}.snow beyond"[:NAME_LIMIT], v, t,
                       b.material("stone", colour=tuple(c1), roughness=float(rough)))  # (not part of the framing)
     smoke = (any(d.name not in b.shot.hidden for d in getattr(b.shot.scene, "gas_domains", ()))
@@ -628,6 +638,7 @@ def _weather(b: _Builder) -> None:
             clouds = pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud")
             clouds.color = (1.0 - float(b.shot.cloud_volume.get("dark", 0.0)),) * 3
             b.sc.add_volume(clouds)
+    _lightning(b, w)
     if not b.shot.falling or w["rain"] + w["snow"] <= 0.0:
         return
     cam = _camera_of(b)
@@ -655,6 +666,40 @@ def _weather(b: _Builder) -> None:
             b.sc.shutter = DROP_SHUTTER * fps
 
 
+def _lightning(b: _Builder, w: dict) -> None:
+    """The flashes alight in this frame: the channel under the cloud as a glowing tube, and lamps along the part of it
+    inside the cloud, which light the cloud from within."""
+    from orrunrender.scene import Lamp
+
+    from ..weather import lightning as LG
+
+    fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+    eye = np.asarray(_camera_of(b).eye, float)
+    for k, (f, bright) in enumerate(LG.now(w, 0.5 / fps)):
+        q = w["lightning"]
+        power = LG.POWER * q["power"] * bright
+        inside = LG.glow_points(f, q["base"], q["ground"])
+        cloudy = b.shot.cloud_volume is not None
+        if cloudy:
+            share = LG.WATTS_IN_CLOUD if f.ground else 1.0
+            for j, p in enumerate(inside):
+                b.sc.lamps.append(Lamp("point", power * share / len(inside), LG.COLOUR, tuple(map(float, p)), radius=25.0,
+                                       name=f"{w['name']}.flash {k} {j}"))
+        if not f.ground:
+            continue
+        parts = [(f.path, 1.0, 0.0)] + [(p, s, 0.8) for p, s in f.branches]
+        wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
+        tubes = [LG.tube(p, wide * (1.0 if s == 1.0 else 0.6), taper) for p, s, taper in parts]
+        # one radiance for the channel, less for the branches
+        length = float(np.linalg.norm(np.diff(f.path, axis=0), axis=1).sum())
+        area = 2.0 * math.pi * wide * length
+        radiance = power * (1.0 - LG.WATTS_IN_CLOUD) / (math.pi * area)
+        for j, ((v, t), (_, s, _)) in enumerate(zip(tubes, parts, strict=True)):
+            m = b.material("stone", colour=(0.0, 0.0, 0.0), roughness=1.0, emission_color=LG.COLOUR,
+                           emission_strength=round(radiance * s, 3))
+            b.sc.add_mesh(f"{w['name']}.bolt {b.shot.frame} {k} {j}"[:NAME_LIMIT], v, t, m)
+
+
 def _floor(b: _Builder) -> None:
     look = b.shot.look
     fl = getattr(look, "floor", None) if look is not None else None
@@ -668,6 +713,8 @@ def _floor(b: _Builder) -> None:
     z, r = float(b.shot.ground), FLOOR_REACH
     v = np.array([[c[0] - r, c[1] - r, z], [c[0] + r, c[1] - r, z], [c[0] + r, c[1] + r, z], [c[0] - r, c[1] + r, z]])
     b.sc.add_mesh("floor", v, np.array([[0, 1, 2], [0, 2, 3]]), len(b.sc.materials) - 1)
+    if _floor_reach(b) > r:
+        b.sc.add_mesh("floor beyond", *_round_a_square(*v[0, :2], *v[2, :2], _floor_reach(b), z), len(b.sc.materials) - 1)
 
 
 def _look(b: _Builder) -> None:
@@ -962,11 +1009,12 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the scene's lighting by
     default (its viewport studio when it has none; docs/plans/lighting.md)."""
     from ..core.lighting_commands import scene_look
+    from ..weather.cover import adapted
     from ..core.snapshot import snapshot
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
-    shot = Shot(scene=engine.scene, snap=snap, look=look if look is not None else scene_look(engine.scene), camera=camera,
+    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
                 frame=int(getattr(sim, "frame", 0) or 0))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:

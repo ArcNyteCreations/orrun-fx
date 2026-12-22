@@ -54,9 +54,23 @@ class WeatherView:
         if vol is None:
             return 0.0
         h, t = vol["voxel_size"], vol["tiles"]
+        if vol.get("copies") is not None:
+            t = np.concatenate([t, vol["copies"][0]])
         o = np.asarray(vol["translation"], float)
         lo, hi = o + t.min(0) * 8 * h, o + (t.max(0) + 1) * 8 * h
         return float(np.linalg.norm(np.maximum(np.abs(lo - eye), np.abs(hi - eye))))
+
+    def stops(self) -> float:
+        """How far the camera opens up under a cover [stops]."""
+        w = self.now()
+        return 0.0 if w is None or self.clouds() is None else float(w.get("stops", 0.0))
+
+    def flashes(self) -> list:
+        """[(Flash, brightness)] alight now."""
+        from ...weather.lightning import now
+
+        w = self.now()
+        return [] if w is None or not self.v.show_particles else now(w)
 
     def drops(self, eye, forward, half_angle: float) -> list:
         """[Drops] of rain and snow in the view cone (kept while neither the frame nor the camera changes)."""
@@ -81,8 +95,33 @@ class WeatherView:
             from .gas_volume import GasVolumePass
 
             self._pass = GasVolumePass(self.v.device, software=software_device(self.v.device))
-        more = {} if floor is None else {"floor": floor}
+        more: dict = {} if floor is None else {"floor": floor}
+        lit, w = self.flashes(), self.now()
+        if lit and w is not None:
+            from ...weather import lightning as LG
+
+            q = w["lightning"]
+            more["flash"] = [(tuple(p), LG.POWER * q["power"] * s * (LG.WATTS_IN_CLOUD if f.ground else 1.0) / len(at))
+                             for f, s in lit[:3] for at in [LG.glow_points(f, q["base"], q["ground"], 5)] for p in at]
         self._pass.draw(enc, vol, dst, depth, rect, inv_vp, eye, key_dir, key_col, sky, linear=linear, **more)
+
+    def draw_bolts(self, eye, lit: bool) -> None:
+        """The lightning channels under the clouds, into the pass that is open."""
+        from ...weather import lightning as LG
+        from .raster import OVERLAY
+
+        R = self.v.raster
+        for f, s in self.flashes():
+            if not f.ground:
+                continue
+            wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
+            for path, share in [(f.path, 1.0), *f.branches]:
+                ends = np.stack([path[:-1], path[1:]], 1).reshape(-1, 3).astype(np.float32)
+                n = len(path) - 1
+                R._draw("falling", OVERLAY, 6 * n,
+                        {"pos": R.buffer(ends, cols=3), "val": R.buffer(np.full(n, wide * (1.0 if share == 1.0 else 0.6), np.float32)),
+                         "alpha": float(min(1.0, 1.5 * s * max(share, 0.4))),
+                         "tint": tuple(8.0 * c for c in LG.COLOUR) if lit else (0.95, 0.97, 1.0), "extra": (0.0, 0.0 if lit else 1.0, 0, 0)})
 
     def draw_falling(self, eye, forward, half_angle: float, lit: bool) -> None:
         """The drops into the pass that is open, blended over what is behind them."""
@@ -114,7 +153,8 @@ class WeatherView:
         key = (tuple(np.round(point, 1)), tuple(np.round(L, 4)))
         old = self._sun[0]
         if old is None or old[0] is not vol or old[1:] != key:
-            self._sun = ((vol, *key), transmittance(vol, point, L))
+            # a thick cover passes no straight light but still glows from below
+            self._sun = ((vol, *key), max(transmittance(vol, point, L), 2.0 ** -float(vol.get("stops", 1000.0))))
         return self._sun[1]
 
     def wet_block(self, spy, dev) -> dict:

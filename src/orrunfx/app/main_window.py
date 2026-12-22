@@ -251,7 +251,9 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
-    "weather": (("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
+    "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
+                               "lightning", "lightning_power")),
+                ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
                 ("Ground", ("ground", "surface", "ground_center", "ground_size", "ground_cell", "hollows", "start_wet",
                             "start_snow")),
                 ("Clouds", ("clouds", "sky", "warmer", "humidity", "head_start", "time_scale", "droplet_size", "detail", "darkness")),
@@ -424,7 +426,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -4702,7 +4704,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "create_weather", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -4724,7 +4726,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()

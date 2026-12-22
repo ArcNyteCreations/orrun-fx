@@ -24,10 +24,20 @@ WEATHER_PRESETS: dict[str, Preset] = {
         "Fair-weather clouds", "Small white cumulus over sunny ground, base about 700 m up.",
         _w(sky="fair", ground=False, ground_heat=250.0, ground_moisture=500.0)),
     "storm": Preset(
-        "Thunderstorm", "A cluster of storm towers under one wide top of ice, 12 km high, with the rain it drops.",
+        "Thunderstorm", "A dark sky to the horizon with lightning, and in it a simulated cluster of storm towers 12 km high "
+        "with the rain it drops.",
         _w(sky="storm", lo=(-32_000.0, -32_000.0, 0.0), hi=(32_000.0, 32_000.0, 16_000.0), cell=300.0, wind=0.0,
            wind_shear=12.0, ground_heat=0.0, ground_moisture=0.0, trigger_warm=2.5, trigger_radius=6000.0,
-           trigger_height=1400.0, trigger_count=7, head_start=40.0, fall="clouds", darkness=0.6)),
+           trigger_height=1400.0, trigger_count=7, head_start=40.0, fall="clouds", darkness=0.15,
+           cover="storm", cover_gap=0.4, lightning=12.0)),
+    "storm_sky": Preset(
+        "Storm sky (quick)", "Ready-made storm clouds to the horizon with lightning and rain. Nothing is simulated but the "
+        "wet ground.",
+        _w(sky="rain", clouds=False, fall="rain", fall_rate=15.0, wind=5.0, start_wet=10.0, darkness=0.15, cover="storm",
+           lightning=12.0)),
+    "clouds": Preset(
+        "Moving clouds", "Ready-made clouds over the whole sky: pick the kind under Sky cover. Nothing is simulated.",
+        _w(sky="fair", clouds=False, ground=False, cover="broken")),
     "rain": Preset(
         "Rain", "Steady rain on wet ground, with puddles in the hollows. No clouds are simulated.",
         _w(sky="rain", clouds=False, fall="rain", fall_rate=8.0, wind=2.0, start_wet=6.0)),
@@ -49,3 +59,7 @@ WEATHER_PRESETS: dict[str, Preset] = {
 
 def build(preset: str, name: str) -> Weather:
     return replace(WEATHER_PRESETS[preset].weather, name=name)
+
+
+def describe() -> list[dict]:
+    return [{"name": k, "label": p.label, "help": p.help} for k, p in WEATHER_PRESETS.items()]

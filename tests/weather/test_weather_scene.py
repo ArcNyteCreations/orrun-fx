@@ -13,7 +13,7 @@ from orrunfx.weather.presets import WEATHER_PRESETS
 vulkan = pytest.mark.skipif("not __import__('orrunfx.core.vulkan_backend', fromlist=['pick']).pick().usable",
                             reason="no Vulkan device (GPU or lavapipe)")
 SMALL_SKY = dict(lo=[-1600, -1600, 0], hi=[1600, 1600, 6400], cell=400.0, head_start=6.0, trigger_radius=1200.0,
-                 trigger_height=1200.0, trigger_warm=4.0, trigger_count=1)  # one small storm cloud
+                 trigger_height=1200.0, trigger_warm=4.0, trigger_count=1, cover="none", lightning=0.0)  # one small storm cloud
 
 
 @pytest.fixture

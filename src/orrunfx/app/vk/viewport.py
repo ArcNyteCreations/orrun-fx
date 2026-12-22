@@ -1145,7 +1145,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         forward, cone = np.asarray(self.camera.target, float) - eye, view_cone(self.camera.fov, w / h)
         weather = self.weather_view
-        falls = bool(weather.drops(eye, forward, cone))
+        falls = bool(weather.drops(eye, forward, cone) or weather.flashes())
         if (vol is None and weather.clouds() is None and not falls) or self.shading == "heatmap":
             return
         from .gas_volume import GAS_COLOR_FLAT
@@ -1162,6 +1162,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.begin(enc, col, nrm, dep, load=True)
         R.set_viewport(x0, w)
         if falls:
+            weather.draw_bolts(eye, lit=False)
             weather.draw_falling(eye, forward, cone, lit=False)
 
     def _draw_gas(self, view, light):

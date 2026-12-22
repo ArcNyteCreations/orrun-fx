@@ -56,6 +56,10 @@ struct GasView {
     int parity;   // gas_many: the half of the voxels this sweep updates
     float relax;  // gas_many: over-relaxation
     float dark;   // clouds: share of the light lost at every scattering
+    float4 flash[15];  // lamps inside a cloud (lightning): xyz in voxels, w: share of their light
+    int flashes;
+    int period;        // rows that show again every so many voxels across (weather/cover.py), 0: none
+    float4 flash_col;  // all the lamps' power [W] per channel
 };
 ParameterBlock<GasView> V;
 
@@ -216,6 +220,15 @@ float transport_share() { return 1.0 - (1.0 - V.dark) * V.col.w; }
 
 static const float CLEAR_TAU = 0.004;  // a voxel thinner than this (transport optical depth) counts as clear air
 
+// from lamp ``k`` to voxel ``q``; a row that is shown again all over the sky counts from the nearest lamp among its places
+float3 from_flash(float3 q, int k, bool wrap) {
+    float3 d = q - V.flash[k].xyz;
+    if (wrap && V.period > 0) d.xy -= float(V.period) * round(d.xy / float(V.period));
+    return d;
+}
+
+static const float FLASH_BLUR = 2.5;  // voxels: the source is a soft ball this wide
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void gas_many(uint3 tid : SV_DispatchThreadID) {
@@ -247,6 +260,12 @@ void gas_many(uint3 tid : SV_DispatchThreadID) {
     float4 lt = V.light[n];
     float4 src = float4(pow(lt.x, g1), 6.2831853 * pow(lt.y, g1), 6.2831853 * pow(lt.z, g1), 0.0)
                  * min(2.0 * sinh(0.5 * min(ti, 8.0)), 2.7);
+    // the lamps: watts given off in the voxel over the area of its face, a soft ball's worth together
+    for (int e = 0; e < V.flashes; e++) {
+        float3 d = from_flash(float3(v), e, true);
+        float r2 = dot(d, d) / (FLASH_BLUR * FLASH_BLUR);
+        if (r2 < 16.0) src.w += V.flash[e].w * exp(-0.5 * r2) / (15.7496 * FLASH_BLUR * FLASH_BLUR * FLASH_BLUR * V.org.w * V.org.w);
+    }
     V.many[n] = lerp(V.many[n], (sum + src) / diag, V.relax);
 }
 
@@ -267,10 +286,22 @@ float4 read_many(Corners c) {
 // (5) lit from the camera's side comes out up to a quarter bright.
 static const float3 CLOUD_KEY = float3(1.18, 1.40, 0.8);
 static const float2 CLOUD_SKY = float2(0.37, 1.80);
+static const float CLOUD_LAMP = 0.92;  // and for a lamp inside it: within a fifth at optical depths 20 and 60
 
 float hg(float c, float g) {
     float d = 1.0 + g * g - 2.0 * g * c;
     return (1.0 - g * g) / (4.0 * PI * d * sqrt(max(d, 1e-6)));
+}
+
+// the lamps' light where they really are, not in every copy of the patch they light
+float near_flash(float3 q) {
+    if (V.period <= 0) return 1.0;
+    float s = 0.0;
+    for (int e = 0; e < V.flashes; e++) {
+        float2 d = from_flash(q, e, false).xy / (0.5 * float(V.period));
+        s = max(s, smoothstep(1.0, 0.6, length(d)));
+    }
+    return s;
 }
 
 float4 bb_row(float t) {
@@ -405,7 +436,7 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
                 float4 mny = read_many(c) / (4.0 * PI);
                 float g1 = transport_share();
                 Ls += (1.0 - V.dark) * pow(T, float3(g1)) * (1.0 - pow(tr, float3(g1)))
-                      * (CLOUD_KEY.x * V.key_col.rgb * mny.x + CLOUD_SKY.x * (V.sky.rgb * mny.y + V.ground.rgb * mny.z));
+                      * (CLOUD_LAMP * near_flash(q) * V.flash_col.rgb * mny.w + CLOUD_KEY.x * V.key_col.rgb * mny.x + CLOUD_SKY.x * (V.sky.rgb * mny.y + V.ground.rgb * mny.z));
                 Ls += (1.0 - V.dark) * sqrt(T) * (1.0 - sqrt(tr))
                       * (CLOUD_KEY.y * V.key_col.rgb * hg(cosv, g * CLOUD_KEY.z) * sqrt(lt4.x)
                          + 0.5 * CLOUD_SKY.y * (V.sky.rgb * sqrt(lt4.y) + V.ground.rgb * sqrt(lt4.z)));

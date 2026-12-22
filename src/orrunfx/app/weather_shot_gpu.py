@@ -21,6 +21,7 @@ import time
 from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 
 # name -> (what stands there, weather preset, its changes, light preset, eye, target, vertical field of view, frame)
+ALONE = {"cover": "none", "lightning": 0.0, "darkness": 0.6}  # the simulated storm by itself
 SHOTS = {
     "yard_rain": ("yard", "rain", {"fall_rate": 25.0, "start_wet": 10.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "yard_snow": ("yard", "snowfall", {"start_snow": 0.12}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
@@ -29,10 +30,15 @@ SHOTS = {
                    (-5200.0, -5600.0, 2300.0), (200.0, 0.0, 1100.0), 45.0, 1),
     "range_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5}, "clear_noon",
                    (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 700.0), 45.0, 1),
-    "storm": ("plain", "storm", {}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
-    "storm_young": ("plain", "storm", {"head_start": 28.0}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    "storm": ("plain", "storm", ALONE, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    "storm_young": ("plain", "storm", {**ALONE, "head_start": 28.0}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    # the whole sky: the simulated storm in the storm cover with a bolt in the frame; a yard under it; all without a simulation
+    "sky_storm": ("plain", "storm", {"lightning": 20.0}, "under_storm", (-17_000.0, -13_000.0, 40.0), (0.0, 0.0, 3500.0), 55.0, 43),
+    "sky_yard": ("yard", "storm_sky", {"lightning": 30.0, "seed": 33}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 2.4), 50.0, 9),
+    "sky_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5, "cover": "broken"}, "clear_noon",
+                 (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 900.0), 50.0, 1),
     # from the ground near its edge, the sun behind it
-    "storm_dark": ("plain", "storm", {}, "clear_noon", (-19_000.0, -15_000.0, 40.0), (0.0, 0.0, 4800.0), 55.0, 1),
+    "storm_dark": ("plain", "storm", ALONE, "clear_noon", (-19_000.0, -15_000.0, 40.0), (0.0, 0.0, 4800.0), 55.0, 1),
 }
 
 
@@ -126,7 +132,7 @@ def shot(name: str) -> int:
     w.slider.setValue(frame)
     _wait(app, 10.0)
     cloud = getattr(w.viewport.snapshot, "cloud_volume", None)
-    if place == "plain" and cloud is not None:  # a storm sails: look at where it is now, from as far off
+    if place == "plain" and cloud is not None and "copies" not in cloud:  # a storm sails: look at where it is now, from as far off
         h, tiles = cloud["voxel_size"], np.asarray(cloud["tiles"], float)
         weight = np.asarray(cloud["density"]).reshape(len(tiles), -1).mean(1)
         mid = np.average((tiles + 0.5) * 8.0 * h, axis=0, weights=weight) + np.asarray(cloud["translation"])
@@ -205,10 +211,42 @@ def storm_time() -> int:
     return 0
 
 
+def tray() -> int:
+    """A picture of every ready-made cloud cover (weather/cover.py)."""
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    from orrunfx.core.commands import Engine
+    from orrunfx.render import orrun as O
+    from orrunfx.weather.cover import COVERS
+
+    e = Engine()
+    for name in COVERS:
+        e.new_scene()
+        t = time.time()
+        e.set_sky_cover(cover=name)
+        e.set_param("weather", "darkness", 0.15 if name in ("storm", "pouches", "grey") else 0.0)
+        e.apply_light_preset(name="under_storm", set_view=True)
+        e.step(1)
+        up = math.radians({"pouches": 35.0, "high": 30.0}.get(name, 15.0))
+        eye = np.array([0.0, 0.0, 30.0])
+        d = np.array([0.8 * math.cos(up), 0.6 * math.cos(up), math.sin(up)])
+        s = O.shot_from_engine(e, O.ShotCamera(tuple(eye), tuple(eye + 100.0 * d), fov=math.radians(50.0)))
+        s.ground = 0.0
+        sc, _ = O.build_scene(s, 960, 600)
+        path = os.path.join(os.environ.get("ORRUNFX_SHOT_DIR") or os.environ.get("TEMP") or "/tmp", f"tray_{name}.png")
+        O.render_scene(sc, O.Settings(width=960, height=600, spp=int(os.environ.get("ORRUNFX_SHOT_SPP", "128"))), png=path,
+                       exposure=float(getattr(s.look, "exposure", 0.0) or 0.0))
+        print(f"tray {name}: {time.time() - t:.1f} s", flush=True)
+        _emit(QImage(path), f"tray_{name}")
+    e.sim.close()
+    return 0
+
+
 def main() -> int:
     if "--part" in sys.argv:
         part = sys.argv[sys.argv.index("--part") + 1]
-        return {"bubbles": bubbles, "storm_time": storm_time}.get(part, lambda: shot(part))()
+        return {"bubbles": bubbles, "storm_time": storm_time, "tray": tray}.get(part, lambda: shot(part))()
     if not os.environ.get("ORRUNFX_SHOT_LOCAL"):
         if sys.platform.startswith("linux"):
             _apt()
@@ -216,7 +254,7 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else ("storm_dark", "storm", "storm_young"):
+    for part in parts.split(",") if parts else ("sky_storm", "sky_yard", "sky_snow", "tray", "yard_rain"):
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)

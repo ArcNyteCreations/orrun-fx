@@ -622,7 +622,9 @@ class RenderedView:
 
                 return build
 
-            return key, make, FILM_SETTLE_S, float(getattr(look, "exposure", 0.0) or 0.0)
+            from ...weather.cover import adapted
+
+            return key, make, FILM_SETTLE_S, float(getattr(adapted(look, snap), "exposure", 0.0) or 0.0)
         lives = [lv for lv in (viewport.traced_field(),) if lv is not None]
         if not lives:
             return None

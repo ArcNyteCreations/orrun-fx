@@ -882,7 +882,10 @@ class Weather:
 
     *Ground* (``ground``): a patch ``ground_size`` metres wide round ``ground_center`` gets wet and snowed on, in
     columns ``ground_cell`` wide. ``surface`` names the graph node of the field model (a terrain tile, a street) the
-    weather lies on, seen from above; empty: the scene's field colliders, else flat ground with shallow ``hollows``."""
+    weather lies on, seen from above; empty: the scene's field colliders, else flat ground with shallow ``hollows``.
+
+    *The whole sky* (``cover``): ready-made moving clouds (weather.cover.COVERS) to the horizon, which open round the
+    simulated ones; amount, thickness and height are times the cover's own. ``lightning``: flashes a minute."""
 
     name: str
     clouds: bool = True
@@ -922,6 +925,14 @@ class Weather:
     detail: float = 0.6
     darkness: float = 0.0
     streaks: float = 1.5
+    cover: str = "none"
+    cover_amount: float = 1.0
+    cover_thickness: float = 1.0
+    cover_height: float = 1.0
+    cover_gap: float = 1.0
+    eye_adjusts: bool = True
+    lightning: float = 0.0
+    lightning_power: float = 1.0
     max_tiles: int = 60_000
     cfl: float = 1.0
     max_steps: int = 40

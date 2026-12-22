@@ -162,7 +162,11 @@ def _snow_look():
 
 def _weather(s: Snapshot, w, full: bool) -> None:
     s.weather = {**w.view(s.time), "snow_look": _snow_look()}
-    s.cloud_volume = w.volume(full)
+    s.cloud_volume = w.volume(full, float(s.time))
+    if s.cloud_volume is not None and w.w.eye_adjusts:
+        from ..weather.cover import ADAPT
+
+        s.weather["stops"] = ADAPT * float(s.cloud_volume.get("stops", 0.0))
     snow, puddles = w.layers()
     if snow is not None:
         s.mpm_surfaces = {**s.mpm_surfaces, snow.name: snow}

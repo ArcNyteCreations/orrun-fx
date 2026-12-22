@@ -83,7 +83,9 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids)."""
     snap = getattr(viewport, "snapshot", None)
-    shot = O.Shot(scene=viewport.scene, snap=snap, look=render_look(viewport),
+    from ..weather.cover import adapted
+
+    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
                   frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))

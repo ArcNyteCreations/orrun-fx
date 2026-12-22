@@ -61,6 +61,16 @@ def ground_radiance(floor_rgb, key_col, key_dir, sky):
     return tuple(map(float, g)), share
 
 
+FLASHES = 15
+FLASH_COLOUR = (0.80, 0.86, 1.0)
+
+
+def _lamps(spy, lamps, info) -> list:
+    """Lamps in voxels, padded to ``FLASHES``: (x, y, z, share of the light)."""
+    at = [spy.float4(*((p[a] - info.org[a]) / info.vs for a in range(3)), p[3]) for p in lamps]
+    return at + [spy.float4(0.0, 0.0, 0.0, 0.0)] * (FLASHES - len(at))
+
+
 def _bb_table() -> np.ndarray:
     from .rendered import blackbody_table
 
@@ -85,14 +95,19 @@ def leaf_window(tiles: np.ndarray, cap: int = LEAF_CAP) -> np.ndarray:
     return keep
 
 
-def leaf_table(tiles: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(leaf table [z][y][x] of rows or -1, its origin, its size) for leaf coordinates ``tiles`` (n, 3)."""
+def leaf_table(tiles: np.ndarray, copies: tuple | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(leaf table [z][y][x] of rows or -1, its origin, its size) for leaf coordinates ``tiles`` (n, 3). ``copies``:
+    (more leaf coordinates, the row each of them shows again)."""
     t = np.asarray(tiles, np.int64).reshape(-1, 3)
+    rows = np.arange(len(t), dtype=np.int32)
+    if copies is not None:
+        t = np.concatenate([t, np.asarray(copies[0], np.int64).reshape(-1, 3)])
+        rows = np.concatenate([rows, np.asarray(copies[1], np.int32)])
     lo = t.min(0)
     dim = t.max(0) + 1 - lo
     leaf = -np.ones(tuple(dim[::-1]), np.int32)
     i = t - lo
-    leaf[i[:, 2], i[:, 1], i[:, 0]] = np.arange(len(t), dtype=np.int32)
+    leaf[i[:, 2], i[:, 1], i[:, 0]] = rows
     return leaf.reshape(-1), lo.astype(np.int32), dim.astype(np.int32)
 
 
@@ -105,6 +120,7 @@ class GasVolumePass:
         self._kernels = {}
         self._vol = None  # the snapshot dict the buffers hold
         self._light_key = None
+        self._flash: tuple = ()  # where the lamps are and their shares of the light, as the buffers hold them
         self.buf = None
 
     def _kernel(self, name: str):
@@ -126,7 +142,7 @@ class GasVolumePass:
         whole = len(keep) == len(all_tiles)
         tiles = all_tiles if whole else all_tiles[keep]
         n = len(tiles)
-        leaf, lo, dim = leaf_table(tiles)
+        leaf, lo, dim = leaf_table(tiles, vol.get("copies") if whole else None)
 
         def rows(name):
             a = vol.get(name)
@@ -152,7 +168,7 @@ class GasVolumePass:
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
             ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
             medium=look_medium(str(vol.get("look", "soot"))),
-            cloud=int(vol.get("look") == "cloud"), dark=float(vol.get("dark", 0.0)),
+            cloud=int(vol.get("look") == "cloud"), dark=float(vol.get("dark", 0.0)), period=int(vol.get("period", 0)),
             flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0))
         self._vol = vol
         self._light_key = None
@@ -176,6 +192,8 @@ class GasVolumePass:
             "oct": spy.float4(min(albedo, 0.5), 4.0 if albedo > 0.8 else 3.0,
                               1.0 if i.flags & 2 and not i.cloud else 0.0, 0.0),
             "misc": spy.float4(scale, i.ambient, 1.0 if self.software else STEP_VOXELS, 0.0),
+            "flash": _lamps(spy, self._flash, i), "flashes": len(self._flash), "period": i.period,
+            "flash_col": spy.float4(0.0, 0.0, 0.0, 0.0),
             "mode": 0, "cloud": i.cloud, "parity": 0, "relax": 1.0, "dark": i.dark, "many": b.many,
         }
         vals.update(extra)
@@ -197,10 +215,11 @@ class GasVolumePass:
                 cp.dispatch([self.info.rows * 256, 1, 1])
 
     def draw(self, enc, vol: dict | None, dst, depth, view_rect, inv_view_proj, eye, key_dir, key_col, sky,
-             linear: bool, frame: int = 0, floor=(FLOOR_ALBEDO,) * 3) -> bool:
+             linear: bool, frame: int = 0, floor=(FLOOR_ALBEDO,) * 3, flash=()) -> bool:
         """Composite ``vol`` into ``dst`` over ``view_rect`` (x0, y0, w, h), behind the scene's ``depth``, and
         shade the scene behind with the gas's shadow. ``linear``: ``dst`` is linear HDR (Lit); else sRGB-encoded
-        (flat views). ``floor``: the floor's albedo (its bounce lights the smoke from below). Must run outside a
+        (flat views). ``floor``: the floor's albedo (its bounce lights the smoke from below). ``flash``: up to
+        15 lamps inside a cloud, ((x, y, z), watts). Must run outside a
         render pass."""
         import slangpy as spy
 
@@ -212,6 +231,11 @@ class GasVolumePass:
         dummy = {"depth": depth, "dst": dst, "inv_view_proj": spy.float4x4(np.eye(4, dtype=np.float32)),
                  "eye": spy.float4(0, 0, 0, 0), "view": spy.int4(0, 0, 0, 0)}
         lkey = tuple(np.round(L, 4))
+        total = sum(p for _, p in flash) if self.info.cloud else 0.0
+        lamps = tuple((*np.round(at, 1), round(p / total, 2)) for at, p in flash[:FLASHES]) if total > 0.0 else ()
+        if lamps and lamps != self._flash:
+            self._light_key = None
+        self._flash = lamps or self._flash
         if lkey != self._light_key:
             k = self._kernel("gas_light")
             with enc.begin_compute_pass() as cp:
@@ -223,13 +247,14 @@ class GasVolumePass:
             self._light_key = lkey
         x0, y0, w, h = map(int, view_rect)
         ground, share = ground_radiance(floor, key_col, L, sky)
+        glow = tuple(total * c for c in FLASH_COLOUR)
         k = self._kernel("gas_march")
         with enc.begin_compute_pass() as cp:
             cur = spy.ShaderCursor(cp.bind_pipeline(k.pipeline))
             self._block(cur, L, key_col, sky, {
                 "depth": depth, "dst": dst, "inv_view_proj": spy.float4x4(np.asarray(inv_view_proj, np.float32)),
                 "eye": spy.float4(*map(float, eye), 0.0), "view": spy.int4(x0, y0, w, h),
-                "mode": 0 if linear else 1,
+                "mode": 0 if linear else 1, "flash_col": spy.float4(*glow, 0.0),
                 "misc": spy.float4(self.info.medium[0], self.info.ambient, 1.0 if self.software else STEP_VOXELS,
                                    float(frame % 64))}, ground=ground, shadow=share)
             cp.dispatch([w, h, 1])

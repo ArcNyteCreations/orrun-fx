@@ -1396,6 +1396,22 @@ def create_weather(preset: str, name: str = 'weather', surface: str = '', center
     [group: gas; changes the scene (undoable)]
     """
 
+def list_sky_covers() -> list[dict]:
+    """
+    The ready-made moving clouds for set_sky_cover: name, label and what each is.
+
+    [group: gas; reads only]
+    """
+
+def set_sky_cover(cover: str, name: str = 'weather') -> dict:
+    """
+    Cover the whole sky with ready-made moving clouds (see list_sky_covers; "none" takes them away). They cost no
+    simulation time, and simulated clouds stand among them. Goes onto the scene's weather, or makes one called name
+    that is only this sky. Amount, thickness, height and lightning are values of the weather node.
+
+    [group: gas; changes the scene (undoable)]
+    """
+
 def export_clouds_vdb(path: str) -> dict:
     """
     Write the simulated clouds at the current frame as one OpenVDB file: a fog grid "density" [1/m] to render

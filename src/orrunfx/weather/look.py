@@ -277,7 +277,9 @@ def sparse(box: np.ndarray, lo, dx: float, origin) -> dict | None:
 
 def transmittance(vol: dict, point, direction) -> float:
     """The share of straight light that reaches ``point`` from ``direction`` through a cloud volume."""
-    h, t = float(vol["voxel_size"]), np.asarray(vol["tiles"], np.int64)
+    from .cover import whole
+
+    h, (t, rows) = float(vol["voxel_size"]), whole(vol)
     d = np.asarray(direction, float) / np.linalg.norm(direction)
     p = (np.asarray(point, float) - np.asarray(vol["translation"], float)) / h  # in voxels, centres on whole numbers
     lo, hi = t.min(0) * 8.0 - 0.5, t.max(0) * 8.0 + 7.5
@@ -297,7 +299,7 @@ def transmittance(vol: dict, point, direction) -> float:
     k = np.ravel_multi_index(q.T, n)
     at = np.minimum(np.searchsorted(keys[order], k), len(keys) - 1)
     hit = keys[order][at] == k
-    s = np.asarray(vol["density"])[(order[at][hit], *(v[hit] % 8).T)]
+    s = np.asarray(vol["density"])[(rows[order[at][hit]], *(v[hit] % 8).T)]
     return float(np.exp(-float(s.sum()) * h))
 
 

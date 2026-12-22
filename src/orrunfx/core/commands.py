@@ -1684,9 +1684,46 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
     @_guarded(mutates=False)
     def list_weather_presets(self) -> list[dict]:
         """Ready-made weather for create_weather: clouds, rain, snow, wet ground."""
-        from ..weather.presets import WEATHER_PRESETS
+        from ..weather.presets import describe
 
-        return [{"name": k, "label": p.label, "help": p.help} for k, p in WEATHER_PRESETS.items()]
+        return describe()
+
+    @_guarded(mutates=False)
+    def list_sky_covers(self) -> list[dict]:
+        """The ready-made moving clouds for set_sky_cover: name, label and what each is."""
+        from ..weather.cover import describe
+
+        return describe()
+
+    @_guarded(mutates=True)
+    def set_sky_cover(self, cover: str, name: str = "weather") -> dict:
+        """Cover the whole sky with ready-made moving clouds (see list_sky_covers; "none" takes them away). They cost no
+        simulation time, and simulated clouds stand among them. Goes onto the scene's weather, or makes one called name
+        that is only this sky. Amount, thickness, height and lightning are values of the weather node."""
+        from ..weather.cover import names
+        from ..weather.presets import build
+
+        _check(V.check_choice, cover, names(), "sky cover")
+        own = {"cover": cover, "cover_amount": 1.0, "cover_thickness": 1.0, "cover_height": 1.0}
+        have = self.scene.weathers[0].name if self.scene.weathers else None
+        if have is not None and have not in self.scene.graph["nodes"]:
+            raise CommandError(f"weather {have!r} has no node of its own to change")
+        if have is None:
+            _check(V.check_name, name)
+            if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+                raise CommandError(f"object {name!r} already exists")
+
+        def change(g: G.Graph):
+            if have is not None:
+                for k, v in own.items():
+                    g.set_param(have, k, v)
+                return
+            w = build("clouds", name)
+            g.add_node("weather", name, {**{k: getattr(w, k) for k in G.NODE_TYPES["weather"].params}, **own})
+            g.connect(name, "objects", self._ensure_solver(g, "weather"), "objects")
+
+        self._edit(f"sky cover {cover}", change)
+        return self.get_object(have or name)
 
     @_guarded(mutates=True)
     def create_weather(self, preset: str, name: str = "weather", surface: str = "", center: list[float] | None = None,
@@ -3482,7 +3519,7 @@ COMMANDS = [
     *NET_COMMANDS, *ZONE_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,

@@ -79,6 +79,7 @@ class WeatherSolver:
         self.short = 0  # frames that could not keep up (max_steps)
         self.rate = np.zeros(2)  # rain and snow falling now over the ground patch [mm/h]
         self._landed = np.zeros((1, 1, 2), np.float32)
+        self._cover: dict = {}  # what weather.cover remembers between frames
         self._drawn.made = {}  # which layer -> (its depths when it was made, its store)
         if self.w.ground and self.height is not None:
             self.g = Ground(self.height, GroundSettings(cell=self.cell, hollows=self.w.hollows, seed=self.w.seed))
@@ -162,13 +163,54 @@ class WeatherSolver:
         return False
 
     # -- what is drawn ---------------------------------------------------------------------------------------------
-    def volume(self, full: bool = False) -> dict | None:
-        """The clouds as a volume (weather/look.py); ``full``: one level of detail more, for final renders."""
+    def volume(self, full: bool = False, shot_time: float | None = None) -> dict | None:
+        """The clouds as a volume (weather/look.py), the ready-made ones that cover the sky included (weather/cover.py);
+        ``full``: one level of detail more, for final renders."""
+        from ..weather import cover, falling
+        from ..weather.look import SIMILARITY
+
+        w, splits = self.w, 2 if full else 1
+        storm = self._simulated(full)
+        if w.cover == cover.NONE:
+            return storm
+        up = cover.COVERS[w.cover].base * w.cover_height
         if self.air is None:
-            return None
+            h = cover.PLAIN_CELL[1 if full else 0]
+            x, y, z = w.ground_center
+            lattice, time = (h, (x, y, z)), self.time if shot_time is None else shot_time
+            wind = (1.8 * self.wind[0], 1.8 * self.wind[1])  # (stronger up there than on the ground)
+        else:
+            h = float(storm["voxel_size"]) if storm is not None else w.cell * 0.5**splits
+            lattice, time = (h, tuple(self.air.grid.origin)), self.time
+            wind = tuple(self.air.base[min(int(up / w.cell), self.air.nz - 1) + 1, 6:8])
+        if np.hypot(*wind) < 1.0:
+            wind = (4.0, 1.5)  # a sky never stands quite still
+        falls = 0.0 if w.fall == "clouds" else SIMILARITY * falling.haze({"rain": self.rate[0], "snow": self.rate[1]})
+        return cover.over(w, storm, lattice, time, wind, falls, full, self._cover)
+
+    def _simulated(self, full: bool) -> dict | None:
         from ..weather.look import volume
 
-        return volume(self.air, self.w.droplet_size * 1e-6, self.w.detail, 2 if full else 1, self.w.darkness)
+        w = self.w
+        return None if self.air is None else volume(self.air, w.droplet_size * 1e-6, w.detail, 2 if full else 1, w.darkness)
+
+    def _lightning(self) -> dict | None:
+        """Where lightning strikes (weather/lightning.py), or None."""
+        from ..weather import cover
+
+        w = self.w
+        if w.lightning <= 0.0:
+            return None
+        base = 1500.0
+        if w.cover != cover.NONE:
+            base = cover.COVERS[w.cover].base * w.cover_height
+        elif self.air is not None:
+            lcl = float(self.sounding.parcel(dz=50.0)["lcl"])
+            base = lcl if np.isfinite(lcl) else base
+        mid = w.ground_center[:2] if self.air is None else tuple(0.5 * (a + b) for a, b in zip(w.lo[:2], w.hi[:2], strict=True))
+        return {"rate": float(w.lightning), "power": float(w.lightning_power), "base": float(min(base, 4000.0)),
+                "centre": tuple(map(float, mid)), "spread": 7000.0,
+                "ground": float(w.ground_center[2] if self.air is None else w.lo[2])}
 
     def layers(self) -> tuple:
         """(snow, puddles) as brick stores, None for each that is not there. Made again only when they changed."""
@@ -192,7 +234,8 @@ class WeatherSolver:
         """What the drawing needs besides volumes and stores: what falls (rates in mm/h, wind, time) and the map of wet
         ground."""
         out = {"name": self.w.name, "rain": float(self.rate[0]), "snow": float(self.rate[1]), "wind": self.wind,
-               "time": float(shot_time), "seed": int(self.w.seed), "streaks": float(self.w.streaks)}
+               "time": float(shot_time), "seed": int(self.w.seed), "streaks": float(self.w.streaks),
+               "lightning": self._lightning()}
         if self.g is not None:
             h = self.g.height
             rim = np.concatenate([h[0], h[-1], h[:, 0], h[:, -1]])  # level all round: a floor, that goes on outside
@@ -228,10 +271,10 @@ class WeatherSolver:
             self.air.close()
 
     def write_vdb(self, path: str | Path) -> Path:
-        """The clouds as drawn, as one OpenVDB file: ``density`` is their extinction [1/m] (docs/WEATHER.md)."""
+        """The simulated clouds as drawn, as one OpenVDB file: ``density`` is their extinction [1/m] (docs/WEATHER.md)."""
         from ..weather.look import write_vdb
 
-        vol = self.volume(full=True)
+        vol = self._simulated(True)
         if vol is None:
             raise ValueError("there are no clouds to write")
         return write_vdb(path, vol)

@@ -105,7 +105,7 @@ def view():
     dev = spy.create_device(type=spy.DeviceType.vulkan)
     U = spy.TextureUsage
 
-    def draw(vol, sun, key, sky, px=16):
+    def draw(vol, sun, key, sky, px=16, flash=()):
         dst = dev.create_texture(format=spy.Format.rgba32_float, width=px, height=px,
                                  usage=U.unordered_access | U.shader_resource | U.copy_source)
         dst.copy_from_numpy(np.zeros((px, px, 4), np.float32))
@@ -115,7 +115,7 @@ def view():
         inv = np.linalg.inv(vk_proj(perspective(np.radians(60), 1.0, 0.05, 10.0)) @ look_at(eye, eye + (0, 1.0, 0)))
         enc = dev.create_command_encoder()
         GasVolumePass(dev).draw(enc, vol, dst, dep, (0, 0, px, px), inv, eye, np.asarray(sun) / np.linalg.norm(sun),
-                                (key,) * 3, (sky,) * 3, linear=True, floor=(0, 0, 0))
+                                (key,) * 3, (sky,) * 3, linear=True, floor=(0, 0, 0), flash=flash)
         dev.submit_command_buffer(enc.finish())
         dev.wait()
         return dst.to_numpy()[..., 0]
@@ -172,6 +172,27 @@ def film(view):
 def test_viewport_and_film_draw_a_sunlit_cloud_alike(view, film, tau, sun):
     got = view(look.sparse(ref.blob(tau), (0, 0, 0), ref.VS, (0, 0, 0)), sun, np.pi, 0.0).mean()
     assert got == pytest.approx(film(tau, sun).mean(), rel=0.10)
+
+
+@pytest.mark.parametrize("tau", [20.0, 60.0])
+def test_a_flash_inside_a_cloud_glows_alike_in_viewport_and_film(view, tau):
+    """Lightning: a lamp in the middle of the cloud, and nothing else."""
+    pytest.importorskip("orrunrender")
+    from orrunrender.scene import Camera, Lamp, Material, Scene
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.volume import CLOUD_BOUNCES, pyro_volume
+
+    from orrunfx.render.orrun import volume_grids
+
+    vol = look.sparse(ref.blob(tau), (0, 0, 0), ref.VS, (0, 0, 0))
+    got = view(vol, SIDE, 0.0, 0.0, flash=[((0.5, 0.5, 0.5), 50.0)]).mean()
+    sc = Scene(camera=Camera(ref.EYE, (0.5, 1.0, 0.5), fov_deg=60.0, width=16, height=16), materials=[Material()],
+               environment=(0.0, 0.0, 0.0), max_bounces=CLOUD_BOUNCES)
+    sc.add_volume(pyro_volume(volume_grids(vol), 293.15, look="cloud"))
+    sc.lamps.append(Lamp("point", 50.0, (0.8, 0.8, 0.8), (0.5, 0.5, 0.5), radius=0.01))
+    with FilmRenderer(sc, "vulkan") as r:
+        want = np.asarray(r.render(256, seed=1))[..., 0].mean()
+    assert got == pytest.approx(want, rel=0.2)
 
 
 def test_film_loses_no_light_in_a_thick_cloud(film):

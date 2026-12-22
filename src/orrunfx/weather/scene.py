@@ -10,6 +10,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..scene.scene import WEATHER_FALL, FieldCollider, Scene, Weather
+from .cover import names as cover_names
 from .sounding import KINDS, Sounding, build
 
 MAX_GROUND = 1024  # columns a side
@@ -220,6 +221,8 @@ def check_scene(scene: Scene, seen: set) -> None:
             spec.check(f"weather {w.name!r}: {key}", list(v) if isinstance(v, tuple) else v)
         if w.sky not in KINDS or w.fall not in WEATHER_FALL:
             raise ValueError(f"weather {w.name!r}: unknown sky or fall")
+        if w.cover not in cover_names():
+            raise ValueError(f"weather {w.name!r}: unknown sky cover {w.cover!r}")
         if w.clouds:
             size = [b - a for a, b in zip(w.lo, w.hi, strict=True)]
             if min(size) < 8 * w.cell:
