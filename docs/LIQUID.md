@@ -78,7 +78,7 @@ specks (`<name>::foam`); hiding the water hides them.
 - **Whitecaps** (`flip/whitecaps.py`): foam where a crest falls faster than a share of gravity. The share is set so that
   the foam covers as much of the sea as this wind does (Monahan and O'Muircheartaigh 1980: 1 % at 10 m/s, 4 % at 15).
   **Whitecaps** scales it.
-- **Files from before scene format 25** keep their tank: the Water's box is the piece of sea simulated, on the ground at
+- **Files from before scene format 26** keep their tank: the Water's box is the piece of sea simulated, on the ground at
   z = 0. Its sides and floor move as linear wave theory says the sea does there (depth counted from the moving surface,
   Wheeler 1970), and the two cells round it are refilled each substep. The scene setting `open_water` turns the new way on.
 - **Limits.** The drawn sea does not feel what happens in the simulated water (a wake ends at its side), and has no chop
@@ -145,7 +145,7 @@ CI on lavapipe (`tests/flip`, simkit-tests workflow, about 8 minutes):
 | Swinging drop | Rayleigh's period, 6 cells a radius | 10 % (8.6 % now) |
 | Foam | made against the energy the water loses (Lamarre and Melville 1991): correlation, amount per joule between a 0.3 m and a 0.8 m dam; gone when calm | 0.93, 40 %, under 10 % of the peak |
 | Ocean spectrum | a thousand buoys' records against JONSWAP / TMA, four bands of equal energy | 5 % |
-| Ocean tank (before format 25) | a 10 m tank in 1 m waves for 3 s: level against the sea's, shape of its middle | 8 %, 5 % of the wave height |
+| Ocean tank (before format 26) | a 10 m tank in 1 m waves for 3 s: level against the sea's, shape of its middle | 8 %, 5 % of the wave height |
 | Open sea (P1-P5) | water before a crate lands and gone after it; a towed crate and one 1 km off; draft of a floating crate; level | see `tests/flip/test_open_water.py` |
 | Patch edge (J1) | the drawn sea against the simulated surface over the last cells | 0.05 cells |
 | Whitecaps (W1) | cover at 8, 12 and 20 m/s against Monahan and O'Muircheartaigh | a factor 1.5 |

@@ -47,6 +47,9 @@ import hair;
 #ifndef VOL_EQUI
 #define VOL_EQUI 1
 #endif
+#ifndef FEAT_WET  // rain on surfaces (scene.WetMap)
+#define FEAT_WET 0
+#endif
 #ifndef FEAT_HAIR
 #define FEAT_HAIR 0
 #endif
@@ -331,11 +334,82 @@ Col thin_pass(Hit h, float3 d, float4 lam)
 
 // Film v2 knobs (film.py rr_start, rr_sqrt). Cycles (path_state_continuation_probability) starts at its bounce 2
 // and continues with min(sqrt(largest throughput), 1).
+#if FEAT_WET
+// Rings that raindrops make in standing water: tilt of the surface at x [m] at time t [s] with ``rate`` mm/h falling.
+// Every cell of three grids has a drop now and then; its ring runs out at 0.22 m/s and dies in half a second.
+// (the same function in app/vk/shaders/film.slang and orrunrender's film.slang)
+uint ring_hash(int3 c, uint k)
+{
+    uint h = uint(c.x) * 0x8da6b343u ^ uint(c.y) * 0xd8163841u ^ uint(c.z) * 0xcb1ab31fu ^ k * 0x9e3779b9u;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+    return h;
+}
+
+float2 ripple_tilt(float2 x, float t, float rate)
+{
+    static const float LIFE = 0.5, SPEED = 0.22;
+    float2 tilt = float2(0.0);
+    if (rate <= 0.0) return tilt;
+    float share = 1.0 - exp(-rate / 12.0);
+    for (int g = 0; g < 3; g++)
+    {
+        float size = 0.11 + 0.05 * float(g);
+        int2 home = int2(floor(x / size));
+        for (int k = 0; k < 9; k++)
+        {
+            int2 c = home + int2(k % 3 - 1, k / 3 - 1);
+            float turn = t / LIFE + float(ring_hash(int3(c, g), 7u) & 0xffffu) / 65536.0;
+            int n = int(floor(turn));
+            uint h = ring_hash(int3(c, g + 8 * n), 1u);
+            if (float(h & 0xffu) / 256.0 >= share) continue;
+            float age = turn - float(n);
+            float2 at = (float2(c) + float2(float((h >> 8) & 0xfffu), float(h >> 20)) / 4096.0) * size;
+            float2 d = x - at;
+            float r = max(length(d), 1e-4), s = (r - SPEED * LIFE * age) / 0.009;
+            tilt += d / r * (0.35 * (1.0 - age) * (1.0 - age) * sin(3.6 * s) * exp(-s * s));
+        }
+    }
+    return tilt;
+}
+
+// 0 dry .. 1 soaked, and on to 2 in a puddle
+float wet_at(float3 x, float3 n)
+{
+    float4 a = R.g_wet_info[0], b = R.g_wet_info[1];
+    float open = smoothstep(0.1, 0.6, n.z);
+    float2 g = (x.xy - a.xy) * a.z - 0.5;
+    int2 dim = int2(b.xy);
+    if (any(g < -0.5) || any(g > b.xy - 0.5)) return a.w * open;
+    int2 i = int2(floor(g));
+    float2 f = g - float2(i);
+    float low = 1.0e30, w = 0.0;
+    for (int k = 0; k < 4; k++)
+    {
+        int2 o = int2(k & 1, k >> 1);
+        int2 c = clamp(i + o, int2(0), dim - 1);
+        float2 hw = R.g_wet[c.y * dim.x + c.x];
+        low = min(low, hw.x);
+        w += hw.y * (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+    }
+    return x.z < low - 1.5 * b.z ? 0.0 : w * open;
+}
+
+// A soaked surface (Lekner and Dorf 1988): light scattered back is partly caught under the film of water and goes
+// through the surface again. Polished surfaces are already as dark as wet. (orrunfx weather/ground.py, same numbers.)
+Col wet_albedo(Col a, float wet, float rough)
+{
+    return lerp(a, 0.98 * a * (1.0 - 0.4744) / (Col(1.0) - 0.4744 * a), Col(wet * smoothstep(0.3, 0.7, rough)));
+}
+#endif
+
 #ifndef FILM_RR_START
 #define FILM_RR_START 3
 #endif
 #ifndef FILM_RR_SQRT
 #define FILM_RR_SQRT 0
+#endif
+#ifndef FILM_VOL_RR  // 0: a medium that absorbs nothing (clouds): a path ends by leaving it, never by chance
+#define FILM_VOL_RR 1
 #endif
 bool roulette(inout Col beta, inout uint rng, int bounce)
 {
@@ -1001,9 +1075,36 @@ void film_body(uint3 tid)
                         n = fnr.n;
                     }
                     eps = h.eps;
+                    float away = max(h.t, max(abs(x.x), max(abs(x.y), abs(x.z))));
+                    if (away > 1000.0) eps = max(eps, 1.0e-6 * away);  // a hit is only this exact there (32-bit positions)
                     origin = x + ng * eps;
                     force_sss = 0;
                     st = ST_SSS_IN;
+#if FEAT_WET
+                    float wet = R.g_mat_skb[m].z > 0.0 ? 0.0 : wet_at(x, ng), pool = clamp(wet - 1.0, 0.0, 1.0);
+                    wet = min(wet, 1.0);
+                    if (wet > 0.0)
+                    {
+                        float dry_rough = 1.0;
+#if FEAT_MAT
+                        if (R.g_mat_pidx[m] >= 0)
+                        {
+                            PMat pw = pmat_lobes(R.g_pmats[R.g_mat_pidx[m]]);
+                            float2 rmw = fs.ok == 1 ? shade_roughmetal(fs, pw.roughness, pw.metallic)
+                                                    : float2(pw.roughness, pw.metallic);
+                            dry_rough = rmw.x;
+                            wet *= (1.0 - rmw.y) * (1.0 - pw.transmission);
+                            pool *= (1.0 - rmw.y) * (1.0 - pw.transmission);
+                        }
+#endif
+                        albedo = wet_albedo(albedo, wet, dry_rough);
+                        if (pool > 0.0)  // still water lies level, whatever is under it; falling rain rings it
+                        {
+                            float2 tilt = ripple_tilt(x.xy, R.g_wet_info[2].x, R.g_wet_info[2].y);
+                            n = normalize(lerp(n, float3(-tilt, 1.0), pool));
+                        }
+                    }
+#endif
 #if !FEAT_SPEC
                     int guide = bounce == 0 ? R.g_use_guides : 0;  // the denoiser's guides (film.py guides=True)
 #if FEAT_MAT
@@ -1035,6 +1136,9 @@ void film_body(uint3 tid)
                             if (R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)  // OpenPBR coat_weight from the mask tiles
                                 pm.coat_w *= clamp(skin_at(fs, K_MASK, float3(1.0, 1.0, 0.0)).y, 0.0, 1.0);
                         }
+#if FEAT_WET
+                        pm.roughness = lerp(lerp(pm.roughness, min(pm.roughness, 0.25), wet), min(pm.roughness, 0.03), pool);
+#endif
                         int back = thin_hit == 0 && dot(h.normal, d) > 0.0 ? 1 : 0;  // a thin wall has air on both sides
                         #if FEAT_SPEC
                         cl = closures_setup(pm, albedo, refl4(R.g_p_spec[pid].xyz, lam), refl4(R.g_p_coat[pid].xyz, lam),
@@ -1142,7 +1246,7 @@ void film_body(uint3 tid)
 #if FEAT_VOL
                     float3 nd = hg_sample(vol_g(), d, ub.x, ub.y);
                     pdf_bsdf = hg_eval(vol_g(), dot(d, nd));
-                    if (!roulette(beta, rng, bounce))
+                    if (FILM_VOL_RR == 1 && !roulette(beta, rng, bounce))
                     {
                         alive = false;
                         continue;

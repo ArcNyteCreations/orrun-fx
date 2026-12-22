@@ -33,6 +33,8 @@ from .. import view_modes as VM
 from ..stage.selection import sel_colour
 from ..theme import TOKENS
 from ..ui_results import UiResults
+from ...solvers.weather import owner
+from ...weather.falling import view_cone
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
 from .raster import OPAQUE, State, make_targets
@@ -40,6 +42,7 @@ from .raster import OPAQUE, State, make_targets
 if TYPE_CHECKING:
     from .raster import Raster
 from .surface import VkSurfaceWidget
+from .weather_view import WeatherView
 
 LIGHT = (0.35, -0.5, 0.8)  # Solid and Debug: a fixed studio light
 GHOST_VEIL = 0.78  # onion-skin skins: how much of the scene shows through
@@ -82,6 +85,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
         self._film_pass = None
         self._gas_vol_pass = None
+        self.weather_view = WeatherView(self)
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
@@ -148,6 +152,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def device_lost(self) -> None:
         self._film_pass = None
         self._gas_vol_pass = None
+        self.weather_view.device_lost()
         self._rendered = None
         self._raster = None
         self._targets = None
@@ -223,6 +228,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         cam = self.camera
         eye = cam.eye()
         near, far = max(cam.distance * 0.01, 1e-3), cam.distance * 50
+        far = max(far, 1.1 * self.weather_view.far(eye))  # (clouds are kilometres off)
         return eye, look_at(eye, cam.target), perspective(cam.fov, w / h, near, far), near, far
 
     def _solid_fx(self, enc, x0: int, w: int, h: int) -> None:
@@ -715,7 +721,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         kept = getattr(self, "_mpm_lives", {})
         out, now = [], {}
         for name, store in surf.items():
-            if name in self.hidden or (name in water and body_of(name) in self.hidden):
+            if name in self.hidden or (name in water and body_of(name) in self.hidden) or owner(name) in self.hidden:
                 continue
             live = kept.get(name)
             if live is None or live.store is not store:
@@ -731,6 +737,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _mpm_look(self, name: str) -> tuple:
         """(colour, second colour, roughness) of an MPM body's material (linear RGB)."""
         if name in (getattr(self.snapshot, "liquid_surfaces", None) or {}):
+            if self._film is not None and owner(name) != name:  # a puddle: millimetres of clear water, so what
+                return self._puddle_look()  # shows is the soaked ground through it, and the sky in it
             from ...solvers.liquid import FOAM, FOAM_COLOUR
 
             return (FOAM_COLOUR, FOAM_COLOUR, 0.9) if name.endswith(FOAM) else WATER_LOOK
@@ -738,6 +746,18 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if rec is None or len(rec) < 5:
             return (0.7, 0.6, 0.45), (0.5, 0.4, 0.3), 0.5
         return tuple(float(c) for c in rec[2]), tuple(float(c) for c in rec[3]), float(rec[4])
+
+    def _puddle_look(self) -> tuple:
+        from ...weather.ground import wet_albedo
+
+        w = self.weather_view.now()
+        film = self._film_pass
+        if film is not None and w is not None and w.get("flat"):
+            dry = (film.look.floor or film.look.material("concrete")).base_color
+        else:
+            dry = tuple(c**2.2 for c in _rgb("geo.display"))
+        c = tuple(float(v) for v in wet_albedo(dry, 1.0, 1.0))
+        return c, c, 0.04
 
     def _mpm_extra(self, name: str) -> dict:
         """The rest of an MPM body's Lit look (materials.Material: mottle, and snow's F0, micro relief, glints,
@@ -1144,21 +1164,28 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         the volume marched into the frame up to its depth, and the pass begun again loading what is there.
         Heatmap keeps per-voxel dots coloured by value (a data view)."""
         vol = self.gas_volume()
-        if vol is None or self.shading == "heatmap":
+        eye, view, proj, _, _ = self._camera(w, h)
+        forward, cone = np.asarray(self.camera.target, float) - eye, view_cone(self.camera.fov, w / h)
+        weather = self.weather_view
+        falls = bool(weather.drops(eye, forward, cone) or weather.flashes())
+        if (vol is None and weather.clouds() is None and not falls) or self.shading == "heatmap":
             return
         from .gas_volume import GAS_COLOR_FLAT
         from .raster import vk_proj
 
         R = self.raster
         col, nrm, dep = self.targets
-        eye, view, proj, _, _ = self._camera(w, h)
         R.end()
         k = GAS_COLOR_FLAT
         sky = tuple(0.35 * k * c for c in (1.0, 1.0, 1.0))
-        self._gas_pass().draw(enc, vol, col, dep, (x0, 0, w, h), np.linalg.inv(vk_proj(proj) @ view), eye, LIGHT,
-                              (k, k, k), sky, linear=False)
+        inv_vp = np.linalg.inv(vk_proj(proj) @ view)
+        weather.draw_clouds(enc, col, dep, (x0, 0, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
+        self._gas_pass().draw(enc, vol, col, dep, (x0, 0, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
         R.begin(enc, col, nrm, dep, load=True)
         R.set_viewport(x0, w)
+        if falls:
+            weather.draw_bolts(eye, lit=False)
+            weather.draw_falling(eye, forward, cone, lit=False)
 
     def _draw_gas(self, view, light):
         snap = self.snapshot

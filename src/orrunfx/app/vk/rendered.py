@@ -53,6 +53,13 @@ def gas_looks() -> dict:
     return GAS_LOOKS
 
 
+def gas_media() -> dict:
+    """orrunrender.volume.LOOK_MEDIUM: extinction per unit density and anisotropy of the looks that are not smoke."""
+    from orrunrender.volume import LOOK_MEDIUM
+
+    return LOOK_MEDIUM
+
+
 def blackbody_table() -> np.ndarray:
     """Orrun Render's blackbody table (rgb of luminance 1, norm per 20 K), built once."""
     from orrunrender import volume as RV
@@ -618,7 +625,9 @@ class RenderedView:
 
                 return build
 
-            return key, make, FILM_SETTLE_S, float(getattr(look, "exposure", 0.0) or 0.0)
+            from ...weather.cover import adapted
+
+            return key, make, FILM_SETTLE_S, float(getattr(adapted(look, snap), "exposure", 0.0) or 0.0)
         lives = [lv for lv in (viewport.traced_field(),) if lv is not None]
         if not lives:
             return None

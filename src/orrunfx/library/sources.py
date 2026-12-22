@@ -20,7 +20,7 @@ from . import store as S
 # kind: (label, the kind a saved asset of it is stored as, or None when it can't be saved here)
 KINDS: dict[str, tuple[str, str | None]] = {
     "object": ("Objects", "object"), "model": ("Models", "model"), "material": ("Materials", None),
-    "lighting": ("Lighting", "lighting"), "sky": ("Skies", "sky"), "effect": ("Smoke and fire", None),
+    "lighting": ("Lighting", "lighting"), "sky": ("Skies", "sky"), "effect": ("Smoke, fire and weather", None),
     "terrain": ("Terrains", None), "scene": ("Scenes", "scene"), "node": ("Node assets", None),
 }
 PICTURES = Path(__file__).with_name("pictures")
@@ -59,6 +59,20 @@ def _effects() -> list[dict]:
     return [row(f"effect:{d['name']}", "effect", d["label"], d["help"], tags=["smoke", "fire"]) for d in describe()]
 
 
+def _weather() -> list[dict]:
+    from ..weather.presets import describe
+
+    return [row(f"weather:{d['name']}", "effect", d["label"], d["help"], tags=["weather"], group="Weather")
+            for d in describe()]
+
+
+def _covers() -> list[dict]:
+    from ..weather.cover import describe
+
+    return [row(f"cover:{d['name']}", "sky", d["label"], d["help"], tags=["clouds", "weather"], group="Moving clouds")
+            for d in describe()]
+
+
 def _terrains() -> list[dict]:
     from ..terrain.presets import PRESETS
 
@@ -81,7 +95,7 @@ def _smart() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def _built_in() -> tuple[dict, ...]:
-    return tuple(r for make in (_lighting, _effects, _terrains, _starts, _smart) for r in make())
+    return tuple(r for make in (_lighting, _effects, _weather, _covers, _terrains, _starts, _smart) for r in make())
 
 
 def _shelf() -> list[dict]:
