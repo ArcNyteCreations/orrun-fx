@@ -412,3 +412,93 @@ def test_the_shapes_list_shows_a_cutter_as_one_shape():
     q = np.random.default_rng(0).uniform([-0.2, -0.15, -0.02], [0.2, 0.15, 0.03], (3000, 3))
     np.testing.assert_allclose(SH.view(f, {out["outline"]}).distance(q), e.field("plate").distance(q))
     np.testing.assert_allclose(SH.view(f, solo=out["outline"]).distance(q), e.field(out["outline"]).distance(q))
+
+
+def test_a_box_pulled_up_past_the_face_is_a_block_and_goes_back_in():
+    """Gate 12."""
+    for start in ("cut", "join"):
+        e = engine()
+        cut, _ = drawn(e, start)
+        cut.grab("depth")
+        cut.drag(-cut.depth - 0.03 if start == "cut" else 0.03 - cut.depth, (0.0, 0.0))
+        assert cut.mode == "join" and cut.depth == pytest.approx(0.03) and cut.chosen == start
+        f = e.field(confirm(e, cut)["boolean"])
+        assert abs(at(f, (0.01, 0.01, TOP + 0.03))[0]) < 1e-6
+        again = e._live_cut()
+        assert again.mode == "join" and again.depth == pytest.approx(0.03)
+        again.grab("depth")
+        again.drag(-0.045, (0.0, 0.0))  # 30 mm down to the face and 15 mm on into the part
+        assert again.mode == "cut"
+        out = confirm(e, again)
+        assert abs(at(e.field(out["boolean"]), (0.01, 0.01, TOP - 0.015))[0]) < 1e-6
+
+
+def test_a_reopened_slice_never_turns_into_a_block():
+    e = engine()
+    cut, _ = drawn(e, "slice")
+    confirm(e, cut)
+    again = e._live_cut()
+    assert again.mode == "slice"
+    again.drag(-0.05, (0.0, 0.0))
+    assert again.mode == "slice" and again.depth == pytest.approx(1e-4)
+
+
+def test_the_top_alone_and_the_whole_cutter_can_be_raised():
+    """Gates 14 and 15."""
+    e = engine()
+    boss, _ = drawn(e, "join")
+    boss.depth = 0.05
+    node = confirm(e, boss)["boolean"]
+    got = GS.draw_cut(e.field("plate"), e.scene.graph, [-0.01, 0.0, 1.0], DOWN, "box",
+                      [[-0.01, 0.0, TOP], [0.02, 0.02, TOP]], 0.01, "cut")  # fmt: skip
+    cut = LC.LiveCut.drawn(node, got)
+    assert "Top" not in cut.text()
+    low = cut.lift
+    assert cut.key("E") and cut.drive == "top"  # E goes to the other end, as O does
+    cut.drag(0.06, (0.0, 0.0))
+    assert "Top" in cut.text()
+    out = confirm(e, cut)
+    f, mid = e.field(out["boolean"]), (0.005, 0.01)
+    assert at(f, (*mid, TOP + 0.045))[0] > 0  # the boss is open there, up to its top
+    assert abs(at(f, (*mid, TOP - 0.01))[0]) < 1e-6
+    again = e._live_cut(out["outline"])
+    assert again.lift == pytest.approx(low + 0.06) and again.depth == pytest.approx(0.01) and "Top" in again.text()
+    here = again.at.copy()
+    assert again.key("Z")
+    again.drag(0.004, (0.0, 0.0))
+    e.field_cut_edit(again.cutter, move=[0.0, 0.0, 0.004])
+    np.testing.assert_allclose(e._live_cut(out["outline"]).at, here + [0, 0, 0.004], atol=1e-9)
+    np.testing.assert_allclose(again.at, here + [0, 0, 0.004], atol=1e-9)
+    e.field_cut_edit(again.cutter, top=0.0)
+    assert e._live_cut(out["outline"]).lift == pytest.approx(low)
+    again.key("J")
+    with pytest.raises(LC.FieldError):
+        again.key("O")
+
+
+def test_a_slice_grabbed_again_above_the_face_goes_back_in_as_a_slice():
+    e = engine()
+    cut, _ = drawn(e, "slice")
+    cut.grab("depth")
+    cut.drag(-0.03, (0.0, 0.0))
+    assert cut.mode == "join"
+    cut.grab("depth")  # Shift, Tab or an orbit does this
+    cut.drag(-0.03, (0.0, 0.0))
+    assert cut.mode == "slice"
+
+
+def test_join_while_the_top_is_grabbed_gives_the_mouse_the_height():
+    cut, _ = drawn(engine())
+    assert cut.key("O") and cut.key("J") and cut.drive == "depth"
+
+
+def test_a_repeated_cut_stands_out_as_far_as_its_own_part_needs():
+    e = engine()
+    cut, f = drawn(e)
+    cut.lift += 0.02  # its top raised
+    cut.drag(-0.03, (0.0, 0.0))
+    e.create_node("field_box", "chip", {"size": [0.05, 0.05, 0.02]})
+    chip = e.field("chip")
+    got = cut.again("chip", chip, GS.face_frame(chip, e.scene.graph, [0.0, 0.0, 1.0], DOWN))
+    assert got.low == pytest.approx(0.0005, rel=0.05) and got.lift == pytest.approx(got.low + 0.02)
+    assert got.mode == "join" and got.chosen == "cut" and got.depth == cut.depth

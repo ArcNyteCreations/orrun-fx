@@ -17,7 +17,8 @@ from .model import FieldError
 
 MODES = ("cut", "slice", "inset", "join", "make")
 CUTS = ("cut", "slice", "inset")  # X goes round these
-DRIVES = ("depth", "corner", "cap", "wall", "step", "turn", "move")  # what the mouse is changing
+PAST = {"cut": "join", "slice": "join", "join": "cut"}  # what the depth makes on the other side of the face
+DRIVES = ("depth", "corner", "cap", "wall", "step", "turn", "move", "top", "raise")  # what the mouse is changing
 STYLE = ("turn", "corner", "corner_style", "cap", "cap_style", "wall", "copies", "count", "step", "ring_at", "mirror",
          "mirror_at")  # fmt: skip
 OUTLINE = ("shape", "sides", "points")
@@ -57,7 +58,9 @@ class LiveCut:
                     self.p[k], self.p[f"{k}_style"] = r, "round"
             self.p["corner_radius"] = 0.0
         self.depth, self.mode, self.lift, self.inset_width = float(depth), mode, float(lift), float(inset_width)
+        self.low = self.lift  # how far it always stands past the face, so the cut opens cleanly
         self.drive = "depth"
+        self.chosen = mode  # the mode asked for; pulling past the face shows another without choosing it
         self._from: dict = {}
 
     # -- making one ------------------------------------------------------------------------------------------------
@@ -68,10 +71,7 @@ class LiveCut:
         R = np.stack([face["x"], face["y"], face["normal"]], 1)
         cut = cls(node, got["at"], R, {**p, **(style or {}), "turn": p.get("turn", 0.0)}, got["depth"], got["mode"],
                   got["lift"], inset_width)
-        # copies and mirrors are about the middle of the part's face until told otherwise
-        middle = R.T @ (_v3(face["grid_origin"]) - cut.at)
-        cut.p["mirror_at"] = [float(middle[0]), float(middle[1]), 0.0]
-        cut.p["ring_at"] = [float(middle[0]), float(middle[1]), 0.0]
+        cut._about(face)
         return cut
 
     @classmethod
@@ -101,7 +101,10 @@ class LiveCut:
         if mode == "inset":
             gp = graph["nodes"][user]["params"]
             depth, width = float(gp["depth"]), 2.0 * float(gp["width"])
-        return cls(user, at, R, p, depth, mode, proud, width, cutter)
+        cut = cls(user, at, R, p, depth, mode, proud, width, cutter)
+        if extent > 0 and mode in CUTS:  # more than a new cutter's: its top was raised
+            cut.low = min(proud, 0.01 * extent)
+        return cut
 
     # -- what it is now --------------------------------------------------------------------------------------------
     def fitted(self, name: str) -> float:
@@ -120,14 +123,15 @@ class LiveCut:
         """The Field Outline node's parameters."""
         from splatchar.model.gesture import _euler_xyz
 
-        t = self.depth + self.lift
-        lo = -self.lift if self.mode in ("join", "make") else -self.depth
+        lift = self.low if self.mode in ("join", "make") else self.lift  # a raised top is a pocket's, not a boss's root
+        t = self.depth + lift
+        lo = -lift if self.mode in ("join", "make") else -self.depth
         if self.mode == "inset":  # only its wall marks the line: it reaches well under the face
-            lo, t = -2.0 * self.depth, 2.0 * self.depth + self.lift
+            lo, t = -2.0 * self.depth, 2.0 * self.depth + lift
         elif self.mode == "make":
             lo, t = 0.0, self.depth
         p = {**self.p, "corner": self.fitted("corner"), "cap": self.fitted("cap"),
-             "size": [self.p["size"][0], self.p["size"][1], t], "proud": 0.0 if self.mode == "make" else self.lift,
+             "size": [self.p["size"][0], self.p["size"][1], t], "proud": 0.0 if self.mode == "make" else lift,
              "cap_end": "top" if self.mode in ("join", "make") else "bottom",
              "center": [float(v) for v in self.at + (lo + 0.5 * t) * self.R[:, 2]], "rotation": _euler_xyz(self.R)}
         if self.mode == "inset":
@@ -173,6 +177,8 @@ class LiveCut:
         for k, word in (("corner", "Corners"), ("cap", "Floor")):
             if p[k] > 0 or self.drive == k:
                 rows.append(f"{word} {p[k + '_style']} {mm(self.fitted(k))} mm")
+        if self.drive == "top" or (self.lift > 1.01 * self.low and self.mode in CUTS):
+            rows.append(f"Top {mm(self.lift)} mm above the face")
         if p["wall"] > 0 or self.drive == "wall":
             rows.append(f"Wall {mm(p['wall'])} mm")
         if p["copies"] != "none":
@@ -190,11 +196,12 @@ class LiveCut:
         if drive not in DRIVES:
             raise ValueError(f"drive must be one of {DRIVES}")
         self.drive = drive
-        self._from = {"depth": self.depth, "at": self.at.copy(), **json.loads(json.dumps(self.p))}
+        self._from = {"depth": self.depth, "mode": self.mode, "lift": self.lift, "at": self.at.copy(),
+                      **json.loads(json.dumps(self.p))}
 
     def drag(self, along: float, across, fine: bool = False, snap: bool = False) -> None:
-        """The mouse went ``along`` metres into (or out of) the part and ``across`` (x, y) metres over the face since
-        ``grab``. ``fine`` takes a tenth, ``snap`` goes in whole millimetres (5 for places, 15 degrees)."""
+        """Since ``grab`` the mouse went ``along`` metres deeper (higher, if it was a boss then; for the top and the
+        whole cutter always up, out of the part) and ``across`` (x, y) metres over the face. ``fine`` takes a tenth, ``snap`` goes in whole millimetres (5 for places, 15 degrees)."""
         if not self._from:
             self.grab(self.drive)
         f, k = self._from, 0.1 if fine else 1.0
@@ -204,7 +211,17 @@ class LiveCut:
             return round(v / by) * by if snap else v
 
         if self.drive == "depth":
-            self.depth = float(max(whole(f["depth"] + k * float(along), 1e-3), 1e-4))
+            d = whole(f["depth"] + k * float(along), 1e-3)
+            over = None if self.cutter and f["mode"] == "slice" else PAST.get(f["mode"])
+            # pulled out past the face a pocket is a boss, and a boss pushed in is a pocket
+            if f["mode"] == "join" and self.chosen in CUTS:  # grabbed again out there: back to the cut it was
+                over = self.chosen
+            self.mode = over if d < 0 and over else f["mode"]
+            self.depth = float(max(abs(d) if over else d, 1e-4))
+        elif self.drive == "top":
+            self.lift = float(np.clip(whole(f["lift"] + k * float(along), 1e-3), self.low, 100.0))
+        elif self.drive == "raise":  # the whole cutter, off the face or into the part
+            self.at = f["at"] + whole(k * float(along), 1e-3) * self.R[:, 2]
         elif self.drive in ("corner", "cap", "wall"):
             w, h = self.p["size"][:2]
             top = self.depth if self.drive == "cap" else 0.5 * min(w, h)
@@ -234,7 +251,7 @@ class LiveCut:
         return True
 
     # -- the keys --------------------------------------------------------------------------------------------------
-    KEYS = "XJABQCTVRGE12"
+    KEYS = "XJABQCTVRGEOZ12"
 
     def key(self, k: str) -> bool:
         """One letter of the live cutter; False when it is not one of its keys."""
@@ -268,8 +285,12 @@ class LiveCut:
         elif k in ("1", "2"):
             on = set(p["mirror"].replace("none", "")) ^ {"xy"[int(k) - 1]}
             p["mirror"] = "".join(sorted(on)) or "none"
-        elif k in ("R", "G", "E"):
-            self.grab({"R": "turn", "G": "move", "E": "depth"}[k])
+        elif k == "O" or (k == "E" and self.drive == "depth"):  # the other end: the top, off the face
+            if self.mode not in CUTS:
+                raise FieldError("a raised block's top is its height: E and the mouse set it")
+            self.grab("top")
+        elif k in ("R", "G", "E", "Z"):
+            self.grab({"R": "turn", "G": "move", "E": "depth", "Z": "raise"}[k])
         else:
             return False
         return True
@@ -277,7 +298,31 @@ class LiveCut:
     def _mode(self, mode: str) -> None:
         if self.cutter is not None and mode != self.mode and not {mode, self.mode} <= {"cut", "join"}:
             raise FieldError("a reopened cutter can only switch between cut and join")
-        self.mode = mode
+        self.mode = self.chosen = mode
+        if self.drive == "top" and mode not in CUTS:  # a block's top is its height
+            self.grab("depth")
+
+    def again(self, node: str, f, face: dict) -> LiveCut:
+        """The same cut as a new one, on ``node`` (its field is ``f``) with its middle where ``face``
+        (``gestures.face_frame``) was hit."""
+        R = np.stack([face["x"], face["y"], face["normal"]], 1)
+        cut = LiveCut(node, face["point"], R, json.loads(json.dumps(self.p)), self.depth, self.mode, 0.0, self.inset_width)
+        lo, hi = f.bounds()
+        cut.low = 0.01 * float(np.max(np.asarray(hi) - np.asarray(lo)))  # this part's, as gestures.draw_cut has it
+        cut.lift = cut.low + max(self.lift - self.low, 0.0)
+        cut.chosen = self.chosen
+        cut._about(face)
+        return cut
+
+    def state(self) -> tuple:
+        """Everything a confirm would write, to tell whether anything was changed."""
+        return self.mode, self.depth, json.dumps(self.params(), default=float, sort_keys=True)
+
+    def _about(self, face: dict) -> None:
+        """Copies in a ring and mirrors are about the middle of the part's face until told otherwise."""
+        middle = self.R.T @ (_v3(face["grid_origin"]) - self.at)
+        self.p["mirror_at"] = [float(middle[0]), float(middle[1]), 0.0]
+        self.p["ring_at"] = [float(middle[0]), float(middle[1]), 0.0]
 
     def through(self, f) -> None:
         """Deep enough to leave the part on the other side."""
@@ -331,8 +376,9 @@ def _use(graph: dict, cutter: str) -> tuple[str, str]:
     return cutter, "make"
 
 
-def last_cutter(graph: dict, node: str | None = None) -> str | None:
-    """The drawn cutter nearest the end of what ``node`` (or the display) shows: the last one put in."""
+def cutters(graph: dict, node: str | None = None) -> list[str]:
+    """Every drawn cutter in what ``node`` (or the display) shows, the last one put in first."""
+    out: list[str] = []
     todo, seen = [node or graph.get("display")], set()
     while todo:
         k = todo.pop(0)
@@ -340,11 +386,15 @@ def last_cutter(graph: dict, node: str | None = None) -> str | None:
             continue
         seen.add(k)
         ins = [lk for lk in graph["links"] if lk["to"] == k]
-        drawn = [lk["from"] for lk in ins if lk["in"] in ("b", "guide") and graph["nodes"][lk["from"]]["type"] == "field_outline"]
-        if drawn:
-            return drawn[-1]
+        out += [lk["from"] for lk in reversed(ins) if lk["in"] in ("b", "guide") and lk["from"] not in out
+                and graph["nodes"][lk["from"]]["type"] == "field_outline"]
         todo += [lk["from"] for lk in ins if lk["in"] in ("a", "field")]
-    return None
+    return out
+
+
+def last_cutter(graph: dict, node: str | None = None) -> str | None:
+    """The drawn cutter nearest the end of what ``node`` (or the display) shows: the last one put in."""
+    return next(iter(cutters(graph, node)), None)
 
 
 def insert(g, node: str, params: dict, mode: str, depth: float, inset_width: float = 0.0015) -> dict:
@@ -382,4 +432,4 @@ def insert(g, node: str, params: dict, mode: str, depth: float, inset_width: flo
     return out
 
 
-__all__ = ["CUTS", "DRIVES", "MODES", "STYLE", "LiveCut", "insert", "last_cutter", "unit_points"]
+__all__ = ["CUTS", "DRIVES", "MODES", "PAST", "STYLE", "LiveCut", "cutters", "insert", "last_cutter", "unit_points"]

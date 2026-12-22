@@ -841,9 +841,10 @@ class FieldGestureCommands:
                 "width": cut.p["size"][0], "height": cut.p["size"][1], "params": cut.p}
 
     def field_cut_edit(self, cutter: str, depth: float | None = None, mode: str | None = None,
-                       style: dict | None = None, move: list | None = None) -> dict:
+                       style: dict | None = None, move: list | None = None, top: float | None = None) -> dict:
         """Change a drawn cutter in place: its ``depth``, ``mode`` (cut and join swap), ``style`` (as field_draw_cut)
-        and ``move`` [x, y] metres over the face. One undo step."""
+        and ``move`` [x, y] metres over the face, or [x, y, z] to raise it off the face too. ``top``: how far a cut
+        reaches above the face, to take away what stands there. One undo step."""
         from . import live_cut as LC
         from .model import FieldError
 
@@ -862,6 +863,13 @@ class FieldGestureCommands:
             if move is not None:
                 cut.grab("move")
                 cut.drag(0.0, (float(move[0]), float(move[1])))
+                if len(move) > 2:
+                    cut.grab("raise")
+                    cut.drag(float(move[2]), (0.0, 0.0))
+            if top is not None:
+                if not 0 <= float(top) <= 100:
+                    raise FieldError("top must be from 0 to 100 m")
+                cut.lift = max(float(top), cut.low)
             cut.p.update(style or {})
             self._edit(f"edit the cutter {cut.cutter}", lambda g: out.update(cut.put(g)))
         except (FieldError, TypeError, ValueError, IndexError) as e:
