@@ -126,3 +126,22 @@ def test_too_many_particles_is_refused_before_seeding():
     s.mpm_bodies.append(MpmBody("dune", "sand", "box", (-0.5, -0.5, 0.0), (0.5, 0.5, 0.5)))
     with pytest.raises(ValueError, match="particles"):
         validate_scene(s)
+
+
+@pytest.mark.parametrize("offset", [0.0, 0.5])
+def test_sand_stays_in_its_tank(vulkan, offset):
+    """Sand dropped into a tank stays in it wherever the walls fall between the grid's nodes. With the floor on a
+    plane of nodes a cell's depth of sand stood in the floor, crept out under the walls and drained away."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import MpmBody, Scene, Tank
+
+    s = Scene()
+    o = 0.02 * offset  # the sand's own cell is 2 cm
+    s.tank = Tank((o, o, o), (0.6 - o, 0.4 - o, 0.6 - o))
+    s.mpm_bodies.append(MpmBody("sand", "sand", "box", (0.2, 0.1, 0.3), (0.4, 0.3, 0.45)))
+    sim = Simulation(s)
+    sim.step(20)
+    x = sim.solvers["mpm"].c.read("x")
+    out = np.maximum(np.array(s.tank.lo) - x, x - np.array(s.tank.hi)).max()
+    assert out < 0.005, out
+    sim.close()

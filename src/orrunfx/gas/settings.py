@@ -94,6 +94,9 @@ class GasSettings:
     # start through the whole flow map at once, so swirls and vortex rings keep their strength far longer)
     velocity_advection: str = "maccormack"
     flow_map_steps: int = 5
+    # a cycle also ends once its map may have stretched by exp(this): the sum over its steps of dt x the largest strain
+    # rate anywhere. A stretched map no longer fits the grid and hands energy back to the air (0: no limit)
+    flow_map_strain: float = 1.0
     flow_map_clamp: bool = True  # clamp the BFECC correction to the neighbours' range (as the paper's runs)
 
 

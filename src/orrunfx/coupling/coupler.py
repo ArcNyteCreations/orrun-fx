@@ -6,7 +6,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from enum import Enum
+from types import SimpleNamespace
 
+import numpy as np
 import warp as wp
 
 from .interfaces import ColliderConsumer, ColliderProvider, ForceBatch, ForceEmitter, ForceReceiver
@@ -41,6 +43,7 @@ class CouplingMode(str, Enum):
     ONE_WAY = "one_way"  # source pushes target; target does not push back
     LAGGED = "lagged"  # two-way; source feels target's reaction one sync step late
     STRONG = "strong"  # two-way, iterated to balance; interface only in phase 1
+    MIXTURE = "mixture"  # two-way through the target's grid: the source's material shares its cells (sand in water)
     FIELD = "field"  # source's velocity field (gas, wind) blows on the target (cloth, particles)
 
 
@@ -61,21 +64,44 @@ def _surface_rule(r: CouplingRule, src, dst) -> bool:
     return r.mode in (CouplingMode.ONE_WAY, CouplingMode.LAGGED) and hasattr(src, "surface") and hasattr(dst, "set_surface")
 
 
+def _skin_rule(src, dst) -> bool:
+    """Characters whose skin the cloth meets within the frame (coupling/body.py), pushed back when the rule is lagged."""
+    return hasattr(src, "press_skins") and bool(getattr(dst, "live_skins", None))
+
+
+def _total(vectors) -> float:
+    """The sum of the vectors' lengths."""
+    return 0.0 if vectors is None else float(np.linalg.norm(np.asarray(vectors, np.float64).reshape(-1, 3), axis=1).sum())
+
+
 class Coupler:
     def __init__(self, solvers: dict, rules: list[CouplingRule]):
         self.solvers = solvers
         self.rules = list(rules)
+        self.time = 0.0  # s, where the handover stands (the scheduler sets it)
         self._sums: dict[str, ForceBatch] = {}  # per-source sum buffers, reused every sync step
+        # rule -> what cloth and its partner gave each other last (sim_scene.report; not a type checkpoints walk into)
+        self.last = SimpleNamespace(given={})
         self._one_way: set[CouplingRule] = set()  # two-way surface rules the source could not take forces for
         for r in self.rules:
             if r.mode is CouplingMode.STRONG:
                 raise NotImplementedError("strong two-way coupling is planned for a later phase")
             src, dst = self._get(r.source), self._get(r.target)
+            if r.mode is CouplingMode.MIXTURE:
+                if not (hasattr(dst, "set_mixture") and hasattr(src, "takes_mixture")):
+                    raise TypeError(f"{r.source} -> {r.target}: solvers do not share a grid")
+                dst.set_mixture(r.source, src)
+                continue
             if r.mode is CouplingMode.FIELD:
                 gas = hasattr(src, "velocity_field") and hasattr(dst, "set_velocity_field")
                 liquid = hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field")
                 if not (gas or liquid):
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
+                continue
+            if _skin_rule(src, dst):
+                for flesh in src.press_skins():
+                    if flesh.name in dst.live_skins:
+                        dst.set_body_surface(flesh.body_surface())
                 continue
             if _surface_rule(r, src, dst):
                 continue  # a mesh surface (cloth garments) the target keeps clear of (hair under a hood)
@@ -96,12 +122,15 @@ class Coupler:
             # water: the cloth's drag impulse goes in as a force, then the flow at the cloth comes back, which the
             # cloth follows through an implicit drag in its own solve (solvers/liquid.py set_surface)
             if hasattr(src, "surface_impulses") and hasattr(dst, "set_surface_impulses"):
-                dst.set_surface_impulses(r.source, src.surface_impulses(r.target))
+                j = src.surface_impulses(r.target)
+                self.last.given[r] = {"impulse": _total(j)}
+                dst.set_surface_impulses(r.source, j)
             src.set_surface_flow(r.target, dst.surface_flow(r.source))
             return
         if not hasattr(dst, "surface_forces") or not hasattr(src, "set_surface_forces"):
             return
         forces = dst.surface_forces(r.source)
+        self.last.given[r] = {"force": _total(forces)}
         try:
             src.set_surface_forces(r.target, forces)
         except NotImplementedError as e:
@@ -117,6 +146,8 @@ class Coupler:
     def push_colliders(self) -> None:
         """Before the substeps: each target gets the latest colliders of its sources."""
         for r in self.rules:
+            if r.mode is CouplingMode.MIXTURE:
+                continue  # the target reads the source's particles itself when it steps
             if r.mode is CouplingMode.FIELD:
                 src, dst = self.solvers[r.source], self.solvers[r.target]
                 if hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field"):
@@ -124,12 +155,14 @@ class Coupler:
                     if liquid is not None:
                         dst.set_liquid_field(r.source, liquid)
                     continue
-                field = src.velocity_field()
+                # a solver on the sims' own device samples the gas where it is; the others get it as Warp arrays
+                field = src if getattr(dst, "samples_gas", False) and getattr(src, "vk", False) else src.velocity_field()
                 if field is not None:
                     dst.set_velocity_field(r.source, field)
                 if hasattr(dst, "air_impulses") and hasattr(src, "set_air_impulses"):
                     got = dst.air_impulses(r.source)  # cloth pushing the air back (two-way, lagged one step)
                     if got is not None:
+                        self.last.given[r] = {"impulse": _total(got[1])}
                         src.set_air_impulses(r.target, *got)
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
@@ -140,6 +173,11 @@ class Coupler:
                     # two way: the cloth also rests on the hair's volume (a hood on hair, not between guides)
                     for name, (pts, vel) in dst.volume_hulls().items():
                         src.set_volume_collider(r.target, name, pts, vel)
+                continue
+            if _skin_rule(src, dst):
+                for flesh in src.pressed.values():
+                    if flesh.name in dst.live_skins:
+                        dst.set_body_surface(flesh.body_surface(max(self.time - flesh.time, 0.0)))
                 continue
             cols = self.solvers[r.source].colliders()
             if cols is not None:
@@ -153,7 +191,15 @@ class Coupler:
         """
         per_source: dict[str, list] = {}
         for r in self.rules:
+            if r.mode is CouplingMode.MIXTURE:
+                continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
+            if _skin_rule(src, dst):
+                if r.mode is CouplingMode.LAGGED:
+                    for flesh in src.pressed.values():
+                        if flesh.name in dst.live_skins:
+                            flesh.apply_contact(dst.body_contact(flesh.name))
+                continue
             if r.mode is CouplingMode.LAGGED and _surface_rule(r, src, dst):
                 self._push_back(r, src, dst)
                 continue

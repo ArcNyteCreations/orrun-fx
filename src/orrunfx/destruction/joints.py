@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..scene.scene import Joint
-from .glue import KINDS, UNBREAKABLE, Bond
+from .bonds import KINDS, UNBREAKABLE, Bond
 
 JOINT_KINDS = ("weld", "bolt", "nail", "glue", "fixed", "hinge", "ball", "slider", "spring")
 SEAM_KINDS = ("weld", "bolt", "nail", "glue", "fixed")
