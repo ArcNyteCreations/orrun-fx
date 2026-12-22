@@ -109,7 +109,7 @@ def test_building_brushes_grow_and_invert_carves(brush):
 
 
 def test_every_brush_replays_and_is_deterministic():
-    for b in BRUSHES:
+    for b in [b for b in BRUSHES if b != "project"]:  # that one needs a target: test_field_health.py
         a, c = _sculpt(b), _sculpt(b)
         assert a.digest() == c.digest(), b
         if b != "mask":
