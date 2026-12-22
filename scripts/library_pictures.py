@@ -149,7 +149,7 @@ YARD = {  # what a weather preset shows from a yard: (its changes, light, eye, t
     "rain": ({"fall_rate": 25.0, "start_wet": 10.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "snowfall": ({"start_snow": 0.12}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "after_rain": ({"start_wet": 14.0}, "golden_hour", (5.6, -6.4, 1.3), (0.3, 0.6, 0.9), 38.0, 1),
-    "downpour": ({"start_wet": 14.0}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "downpour": ({"start_wet": 14.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "blizzard": ({"start_snow": 0.15}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "storm": ({"lightning": 20.0, "seed": 455, "lo": [-43_500.0, -22_400.0, 0.0], "hi": [20_500.0, 41_600.0, 16_000.0]},
               "under_storm", (5.0, -9.5, 1.5), (-1.96, -1.2, 3.6), 55.0, 9),

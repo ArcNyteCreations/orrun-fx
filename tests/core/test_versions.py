@@ -37,13 +37,15 @@ def test_saved_scenes_carry_the_format_version(tmp_path):
 
 
 @pytest.mark.parametrize("path", CORPUS, ids=[p.name for p in CORPUS])
-def test_every_scene_in_the_corpus_opens_and_builds(path):
+def test_every_scene_in_the_corpus_opens_and_builds(path, request):
     """Every format ever shipped keeps opening. Add a file here whenever FORMAT_VERSION goes up."""
     e = Engine()
     out = e.load_scene(str(path))
     v = json.loads(path.read_text()).get("format", {}).get("version", 0)
     assert len(out["upgraded"]) == F.FORMAT_VERSION - v
     assert out["outdated_nodes"] == OUTDATED.get(path.name, [])
+    if e.scene.liquid_bodies:
+        request.getfixturevalue("vulkan")  # liquids have no other engine
     if e.scene.rigid_boxes or e.scene.fluids:
         e.build()
 

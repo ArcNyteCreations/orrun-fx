@@ -49,6 +49,7 @@ class Snapshot:
     mpm_grains: dict = field(default_factory=dict)
     # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
     liquid_surfaces: dict = field(default_factory=dict)
+    seas: dict = field(default_factory=dict)  # the open sea round an ocean's simulated piece: name -> (points, triangles)
     # weather (docs/WEATHER.md): the clouds as a volume (kept apart from the smoke), what falls and how wet the ground
     # is (solvers.weather.WeatherSolver.view); its snow lies in mpm_surfaces, its puddles in liquid_surfaces
     cloud_volume: dict | None = None
@@ -139,6 +140,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.mpm_grains = sim.solvers["mpm"].grain_view(GRAIN_POINTS)
     if "liquid" in sim.solvers:
         s.liquid_surfaces = {k: st for k, st in sim.solvers["liquid"].surface_stores().items() if st is not None}
+        s.seas = sim.solvers["liquid"].sea_meshes()
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()

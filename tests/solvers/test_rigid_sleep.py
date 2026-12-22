@@ -96,9 +96,11 @@ def test_glued_wall_sleeps_whole_and_breaks_when_hit():
 
 
 def test_frame_graph_replay_matches_direct_steps():
-    """Sleeping decisions sit between frames, so recorded frames replay them exactly."""
-    a = Simulation(pile(True))
-    b = Simulation(pile(True))
+    """Sleeping decisions sit between frames, so recorded frames replay them exactly (Newton's solver: a Warp graph)."""
+    scene = pile(True)
+    scene.settings.rigid_engine = "newton"
+    a = Simulation(scene)
+    b = Simulation(scene)
     b.scheduler.graphs = False
     a.step(30)
     b.step(30)
@@ -141,3 +143,31 @@ def test_a_settled_pile_costs_far_less_asleep():
 
     awake, asleep = settled(False), settled(True)
     check_speed(asleep * 3 < awake, f"settled pile: {asleep * 1e3:.1f} ms a frame asleep vs {awake * 1e3:.1f} ms awake")
+
+
+def test_a_sleeping_pile_takes_no_steps_until_something_pushes_it(vulkan):
+    from orrunfx.coupling.interfaces import ForceBatch
+
+    s = pile(True, n=2)
+    assert s.settings.rigid_engine == "slang"
+    a = Simulation(s)
+    a.step(40)
+    r = a.solvers["rigid"]
+    steps, x = int(r.core.read("counters", np.int32)[1]), r.body_transforms()
+    a.step(5)
+    assert int(r.core.read("counters", np.int32)[1]) == steps
+    np.testing.assert_array_equal(r.body_transforms(), x)
+    n = r.core.nb
+    f = np.zeros((n, 3), np.float32)
+    f[0, 0] = 5.0 * float(r.core.mass[0]) * 9.81
+
+    def push(f):
+        r.apply_forces(ForceBatch(wp.array(f, dtype=wp.vec3, device="cpu"), wp.zeros(n, dtype=wp.vec3, device="cpu")))
+
+    push(0.001 * f)  # a breath: stays asleep
+    a.step(1)
+    assert int(r.core.read("counters", np.int32)[1]) == steps
+    push(f)
+    a.step(2)
+    assert int(r.core.read("counters", np.int32)[1]) > steps
+    assert np.abs(r.body_transforms()[0, 0] - x[0, 0]) > 1e-3

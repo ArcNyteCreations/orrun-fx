@@ -63,13 +63,22 @@ def auto_domain(scene: Scene) -> MpmDomain:
     return MpmDomain("__mpm_domain", tuple(lo), tuple(hi))
 
 
-def tank_boxes(scene: Scene, mu: float) -> np.ndarray:
-    """The tank's floor and walls as static box records (feel nothing)."""
+def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True) -> np.ndarray:
+    """The tank's floor and walls as static box records (feel nothing). ``dx``: the grid's cell. A wall that lies on a
+    plane of grid nodes must hold those nodes, or the material stands a cell deep in it (rounding decided), and the
+    walls reach down beside the floor, or that sunken layer creeps out under them and falls away: sand drained out of
+    a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 24, whose sand must lie
+    as it was saved."""
     if scene.tank is None:
         return np.zeros((0, 24), np.float32)
     lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
+    if sealed:
+        lo, hi = lo + 1e-3 * dx, hi - 1e-3 * dx
     c, h = (lo + hi) / 2, (hi - lo) / 2
-    walls = [((c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL)),
+    floor = (c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL)
+    if sealed:
+        c[2], h[2] = c[2] - WALL, h[2] + WALL  # the walls stand beside the floor's 2 WALL, not on it
+    walls = [floor,
              ((lo[0] - WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
              ((hi[0] + WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
              ((c[0], lo[1] - WALL, c[2]), (h[0], WALL, h[2])),
@@ -111,6 +120,8 @@ class MpmSolver:
 
         self.device = device
         self.scene = scene
+        self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 24+: couples to water and air
+        self._listener = None
         self.bodies: list[MpmBody] = [b for b in scene.mpm_bodies if b.solver == self.name]
         doms = [d for d in scene.mpm_domains if d.solver == self.name]
         dom = doms[0] if doms else auto_domain(scene)
@@ -154,8 +165,9 @@ class MpmSolver:
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
                             gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu,
                             kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks))
-        self.static_boxes = tank_boxes(scene, mu)
+        self.static_boxes = tank_boxes(scene, mu, dx, sealed=self.in_fluids)
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
+        self._box_src: list = []  # whose box each one is (None: the tank's)
         self.reset()
 
     def reset(self) -> None:
@@ -241,11 +253,20 @@ class MpmSolver:
             self.c.set_parts(t.simbricks, parts)
         t.pushed = True
 
+    takes_mixture = "material"  # what a grid it shares (Coupler, mode "mixture") reads it as
+
+    def set_fluid_listener(self, exchange) -> None:
+        """What the material is coupled to through the grid (coupling/sediment.py): told how long each call ran."""
+        self._listener = exchange
+
     # -- stepping ---------------------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
         if self._t.pushed is None:
             self._push()
         self.c.run(dt)
+        listener = getattr(self, "_listener", None)
+        if listener is not None:
+            listener.material_ran(dt)
         for g in (getattr(self._t, "grains", None) or {}).values():
             g.update(dt)
         self._t.dt = dt
@@ -268,7 +289,7 @@ class MpmSolver:
         if rec is None or self._t.dt <= 0:
             return None
         imp = self.c.box_impulses()
-        src = np.array([s == source for s in getattr(self, "_box_src", [])], bool)
+        src = np.array([s == source for s in self._box_src], bool)
         if not len(imp) or not src.any():
             return None
         body = rec[0][:, 20].astype(np.int64)
@@ -417,6 +438,8 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     """Coupling the scene gets unless it names its own for the MPM solver (see the module docstring)."""
     have = {(r.source, r.target) for r in rules}
     out = []
+    if ("mpm", "gas") not in have and getattr(solvers.get("gas"), "mixes", False):
+        out.append({"source": "mpm", "target": "gas", "mode": "mixture"})
     if not any(r.target == "mpm" for r in rules):
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way"),
                           ("cloth", "lagged")):

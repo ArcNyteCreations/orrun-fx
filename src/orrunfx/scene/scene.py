@@ -45,6 +45,15 @@ class Settings:
     # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
     # False in files saved before format 20: those groups stay on VBD, as saved.
     cloth_unified: bool = True
+    # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
+    # False in files saved before format 24: there they pass through each other, as saved.
+    sims_together: bool = True
+    # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
+    # XPBD on Warp). "newton" in files saved before format 24, whose shots were made with it.
+    rigid_engine: str = "slang"
+    # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
+    # before format 24. A machine without a Vulkan device for the sims always takes "warp".
+    hair_engine: str = "slang"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -848,7 +857,15 @@ class LiquidBody:
     boxes, field models, characters; ``ground`` adds the ground plane at z = 0 when there is no tank). ``cell`` is
     the grid's cell [m] (8 particles a cell; one solver takes its bodies' finest). ``flip`` is the share of FLIP
     in the PIC/FLIP blend (1 lively and splashy, 0 calm and smooth). Water that falls below ``kill_height`` [m]
-    stops for good. ``seed`` jitters the particles' places."""
+    stops for good. ``seed`` jitters the particles' places. ``viscosity`` [Pa s] thickens it (honey about 10; 0 as
+    thin as the grid allows), ``tension`` [N/m] pulls its surface tight (water 0.072; it only shows on drops and
+    ripples a few cells across), and ``contact_angle`` [degrees] is how it then meets walls: under 90 it wets them,
+    over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
+    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 cuts the body out
+    of a wind-blown sea (flip/ocean.py): its box is the piece simulated, its top still water's level, and the sides and
+    floor move as the waves do; the wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
+    the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
+    the box."""
 
     name: str
     shape: str = "box"
@@ -862,6 +879,16 @@ class LiquidBody:
     kill_height: float = -100.0
     seed: int = 0
     solver: str = "liquid"
+    viscosity: float = 0.0
+    tension: float = 0.0
+    contact_angle: float = 90.0
+    foam: float = 0.0
+    foam_life: float = 3.0
+    ocean_wind: float = 0.0
+    ocean_fetch: float = 50.0
+    ocean_direction: float = 0.0
+    ocean_depth: float = 0.0
+    ocean_extent: float = 50.0
 
 
 WEATHER_FALL = ("none", "rain", "snow", "clouds")
@@ -1022,6 +1049,9 @@ class Scene:
     joints: list[Joint] = field(default_factory=list)
     # Coupling rules: {"source": solver, "target": solver, "mode": "one_way" | "lagged" | "strong"}
     coupling: list[dict[str, str]] = field(default_factory=list)
+    # Which sims act on each other (docs/COUPLING_SIMS.md): {"off": [pair], "handovers": fewest a frame, 0 automatic}.
+    # None: every pair, automatic. A Sim Scene node writes it.
+    sim_scene: dict | None = None
     # Timeline markers for shot notes: {"frame": int, "name": str, "note": str}, sorted by frame
     markers: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
@@ -1147,6 +1177,7 @@ class Scene:
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],
             coupling=list(data.get("coupling", [])),
+            sim_scene=dict(data["sim_scene"]) if data.get("sim_scene") else None,
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],

@@ -56,6 +56,18 @@ if settings is not None:
         settings.load_profile("orrunfx")
 
 
+@pytest.fixture(scope="session")
+def vulkan():
+    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe)."""
+    pytest.importorskip("slangpy")
+    from orrunfx.simkit import device
+
+    try:
+        device.make_device()
+    except Exception as e:  # no Vulkan driver at all
+        pytest.skip(f"no Vulkan device: {e}")
+
+
 def pytest_addoption(parser):
     parser.addoption("--nightly", action="store_true", help="run heavy nightly tests (soak, huge scenes, agent)")
     parser.addoption("--gpu", action="store_true", help="run CUDA-only tests")
