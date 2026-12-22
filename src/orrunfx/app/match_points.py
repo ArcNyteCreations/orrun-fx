@@ -147,6 +147,7 @@ class BodyView(QWidget):
         return right, np.cross(right, look), look
 
     def _rays(self, x: np.ndarray, y: np.ndarray):
+        assert self.body is not None
         right, up, look = self.frame()
         k = self.span / max(1, self.height())
         o = (self.centre + ((x - self.width() / 2) * k)[:, None] * right
@@ -170,7 +171,7 @@ class BodyView(QWidget):
     def hidden(self, p: np.ndarray) -> bool:
         """Whether other skin lies in front of a dot."""
         at = self.skin_at(*self.pixel(p))
-        return at is not None and float((np.asarray(p) - at) @ self.frame()[2]) > 0.01 * self.body.height
+        return self.body is not None and at is not None and float((np.asarray(p) - at) @ self.frame()[2]) > 0.01 * self.body.height
 
     # -- drawing -----------------------------------------------------------------------------------------
     def redraw(self) -> None:
@@ -402,7 +403,7 @@ class MatchPoints(QWidget):
         foot.addWidget(self.move_btn)
         lay.addLayout(foot)
         for keys, act in ((QKeySequence.StandardKey.Undo, win.act_undo), (QKeySequence.StandardKey.Redo, win.act_redo)):
-            QShortcut(QKeySequence(keys), self, activated=act.trigger)
+            QShortcut(QKeySequence(keys), self).activated.connect(act.trigger)
         self.reload()
 
     # -- the scene's side --------------------------------------------------------------------------------

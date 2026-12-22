@@ -168,7 +168,7 @@ def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray
     """Fit A onto B from the anchor pairs ``pa`` -> ``pb`` (metres). Only anchors come in here, never checks."""
     from scipy.sparse import coo_matrix, diags
     from scipy.sparse.linalg import splu
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     if len(pa) < PT.MIN_ANCHORS or len(pa) != len(pb):
         raise ValueError(f"at least {PT.MIN_ANCHORS} finished anchor pairs are needed, there are {len(pa)}")
@@ -177,7 +177,7 @@ def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray
     if s <= 0:
         raise ValueError("the anchors on the two bodies do not match at all")
     # the skin near the anchors, at the fit's own spacing
-    near = cKDTree(pa).query(A.V)[0] < MARGIN
+    near = KDTree(pa).query(A.V)[0] < MARGIN
     F = A.F[near[A.F].all(1)]
     if len(F) < 50:
         raise ValueError("too little skin round the anchors")
@@ -201,14 +201,14 @@ def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray
     _, area = S.laplacian(x0, F)
     bend = S.smoothness(x0, F)
     # B's skin round the anchors, evenly sampled, with its folds and rounds
-    nb = cKDTree(pb).query(B.V)[0] < 1.3 * MARGIN * s
+    nb = KDTree(pb).query(B.V)[0] < 1.3 * MARGIN * s
     Fb = B.F[nb[B.F].all(1)]
     Pb, _, Fb, *_ = S.split_long(B.V, np.arange(len(B.V)), Fb, np.ones(len(Fb), bool), 0.75 * edge * s)
     used, Fb = np.unique(Fb, return_inverse=True)
     Pb, Fb = S.thin(Pb[used], Fb.reshape(-1, 3), 0.5 * edge * s)
     weigh = np.array([TURN, TURN, TURN, CREASE]) * s
     marks_b = shape_marks(Pb, Fb, CREASE_SIZE * s) * weigh
-    seek = cKDTree(np.c_[Pb, marks_b])
+    seek = KDTree(np.c_[Pb, marks_b])
     hold = (H.T @ H) * (1e3 * area.mean())
     for length in STEPS:
         for _ in range(4):

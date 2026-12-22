@@ -141,7 +141,7 @@ def thin(V: np.ndarray, F: np.ndarray, h: float) -> tuple[np.ndarray, np.ndarray
     dims = cell.max(0) + 1
     _, inv = np.unique(cell @ np.array([dims[1] * dims[2], dims[2], 1]), return_inverse=True)
     inv = inv.ravel()
-    n = int(inv.max()) + 1
+    n = int(np.max(inv)) + 1
     mean = np.stack([np.bincount(inv, V[:, c], n) for c in range(3)], 1) / np.bincount(inv, minlength=n)[:, None]
     order = np.lexsort((np.linalg.norm(V - mean[inv], axis=1), inv))
     pick = order[np.r_[True, np.diff(inv[order]) > 0]]
@@ -167,7 +167,7 @@ def laplacian(V: np.ndarray, F: np.ndarray):
         X.append(np.clip(cot, 0.02, 20.0) / 2)
     A = coo_matrix((np.concatenate(X), (np.concatenate(I), np.concatenate(J))), shape=(n, n)).tocsr()
     A = A + A.T
-    mass = sum(np.bincount(F[:, k], area / 3, n) for k in range(3))
+    mass = np.bincount(F[:, 0], area / 3, n) + np.bincount(F[:, 1], area / 3, n) + np.bincount(F[:, 2], area / 3, n)
     return diags(np.asarray(A.sum(1)).ravel()) - A, np.maximum(mass, 1e-3 * np.median(mass[mass > 0]))
 
 

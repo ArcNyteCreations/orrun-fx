@@ -85,9 +85,9 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
     edge = np.unique(G[reg])
     tie[edge[~free[edge]]] = True
     rim = X[tie]
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    band = cKDTree(rim).query(X)[0] < RINGS
+    band = KDTree(rim).query(X)[0] < RINGS
     patch &= (free | tie | band)[G].all(1)
     use, H = np.unique(G[patch], return_inverse=True)
     H = H.reshape(-1, 3)
@@ -123,13 +123,13 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
 def _distance(skin, centres: np.ndarray, reach: float) -> np.ndarray:
     """Distance along the skin from the nearest centre at each welded vertex. Walked on evenly split triangles:
     along a coarse mesh's own edges the region would come out ragged."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    near = cKDTree(centres).query(skin.V)[0] < reach
+    near = KDTree(centres).query(skin.V)[0] < reach
     F = skin.F[near[skin.F].any(1)]
     P, _, F2, *_ = S.split_long(skin.V, np.arange(len(skin.V)), F, np.ones(len(F), bool), 0.003)
     used = np.unique(F2)
-    start = used[cKDTree(P[used]).query(centres)[1]]
+    start = used[KDTree(P[used]).query(centres)[1]]
     return S.walk(P, F2, start, reach)[:len(skin.V)]
 
 
