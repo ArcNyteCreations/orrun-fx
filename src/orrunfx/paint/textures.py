@@ -152,7 +152,9 @@ def hue(v: np.ndarray, degrees: float, saturation: float, brightness: float) -> 
     a = np.radians(degrees)
     k = 1.0 / np.sqrt(3.0)
     axis = np.array([k, k, k])
-    turned = d * np.cos(a) + np.cross(axis, d) * np.sin(a) + (d @ axis)[:, None] * axis * (1.0 - np.cos(a))
+    x, y, z = d.T
+    across = np.stack([k * z - k * y, k * x - k * z, k * y - k * x], 1)  # np.cross(axis, d), which is slow
+    turned = d * np.cos(a) + across * np.sin(a) + (d @ axis)[:, None] * axis * (1.0 - np.cos(a))
     turned -= luma(turned)[:, None]  # turning keeps the brightness
     return np.maximum((g + turned * saturation) * brightness, 0.0)
 

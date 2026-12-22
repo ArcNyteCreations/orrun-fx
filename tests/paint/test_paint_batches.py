@@ -216,3 +216,97 @@ def test_a_mask_with_its_own_numbers_still_cooks(monkeypatch):
     got = PN.paint_field(f, PN.parse(stack), 64, 0, stack)
     assert not ran
     _same(got, PN.paint_field(f, PN.parse(stack), 64, 0))
+
+
+def test_a_region_fill_needs_little_memory():
+    """The pairs of neighbours a fill walks took over 1 KB a sample when all were looked up at once."""
+    import tracemalloc
+
+    from orrunfx.paint import node as PN
+
+    f = _box(size=[0.2, 0.16, 0.1], corner_radius=0.02)
+    s = PN._samples_for(f, 96, 16, [])[1]
+    s.flood([0.0, 0.0, 0.05], 20.0, "flat")
+    s._links, s._floods = None, {}
+    tracemalloc.start()
+    try:
+        s.flood([0.0, 0.0, 0.05], 20.0, "flat")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(s) > 100_000 and peak / len(s) < 950  # (1212 before, in one go)
+
+
+def test_a_region_fill_does_not_depend_on_how_neighbours_are_looked_up(monkeypatch):
+    from orrunfx.paint import node as PN
+    from orrunfx.paint import surface as S
+
+    s = PN._samples_for(_box(size=[0.1, 0.08, 0.05], corner_radius=0.01), 48, 16, [])[1]
+    got = []
+    for run in (1 << 30, 997):
+        monkeypatch.setattr(S, "LINKS", run)
+        s._links, s._floods = None, {}
+        got.append([s.flood([0.0, 0.0, 0.05], a, by) for a, by in ((5.0, "angle"), (20.0, "flat"), (30.0, "connected"))])
+    assert all(np.array_equal(a, b) and a.any() for a, b in zip(*got, strict=True))
+
+
+def test_an_error_part_way_leaves_nothing_behind(monkeypatch, tmp_path):
+    from orrunfx.paint import node as PN
+    from orrunfx.paint.surface import Batches
+
+    f, stack = _box(size=[0.2, 0.16, 0.1], corner_radius=0.02), _stacks(tmp_path)["region"]
+    whole = PN.paint_field(f, PN.parse(stack), 48, 16)
+    ran = _batches(monkeypatch, 1024)
+    add = Batches.add
+
+    def fail(self, *a):
+        if len(ran) == 3:
+            raise RuntimeError("disk on fire")
+        add(self, *a)
+
+    with monkeypatch.context() as m:
+        m.setattr(Batches, "add", fail)
+        with pytest.raises(RuntimeError, match="on fire"):
+            PN.paint_field(f, PN.parse(stack), 48, 16, stack)
+    s = PN._samples_for(f, 48, 16, PN.parse(stack))[1]
+    assert not s.hold and not s.kept and not s._covered and not s._ahead
+    ran.clear()
+    _same(PN.paint_field(f, PN.parse(stack), 48, 16, stack), whole)
+    assert len(ran) > 3
+
+
+def test_taking_strokes_and_layers_back_after_a_cook_in_batches(monkeypatch, tmp_path):
+    from orrunfx.paint import node as PN
+
+    f, full = _box(size=[0.2, 0.16, 0.1], corner_radius=0.02), _stacks(tmp_path)["strokes"]
+    _batches(monkeypatch, 1024)
+    PN.paint_field(f, PN.parse(full), 48, 16, full)
+    fewer = copy.deepcopy(full)
+    fewer[-1]["strokes"] = fewer[-1]["strokes"][:-2]
+    for stack in (fewer, [fewer[-1], *fewer[:-1]], full, full[:-1]):
+        _same(PN.paint_field(f, PN.parse(stack), 48, 16, stack), PN.paint_field(f, PN.parse(stack), 48, 16))
+
+
+def test_anisotropy_kept_another_way_still_cooks(monkeypatch):
+    """A store from elsewhere may keep ``aniso`` in another codec than painting does."""
+    from orrunfx.paint import node as PN
+    from orrunfx.paint.surface import BrickSamples, _copy_store
+    from orrunfx.unified.bricks import TileChannel
+
+    aniso = [{"channels": {"anisotropy": {"value": 0.7}, "tangent": {"value": [1, 0, 0]}}}]
+    st = _copy_store(PN.paint_field(_box(size=[0.1, 0.1, 0.1]), PN.parse(aniso), 48, 8))
+    bi, f = st.tile_layout()
+    img = st.tile_texels("aniso")[2]
+    st.tile_channels.pop("aniso")
+    for lv in st.levels:
+        lv.tiles.pop("aniso")
+    st.put_texels(TileChannel("aniso", "bc7", 8, "physical", (127.5, 127.5, 0.0), scale=(2 / 255, 2 / 255, 1.0),
+                              offset=(-256 / 255, -256 / 255, 0.0)), bi, f, img * 127.5 + 128)
+    ran = _batches(monkeypatch, 1024)
+    half = [{**aniso[0], "masks": [{"kind": "region", "params": {"min": [0.0, -1, -1], "max": [1, 1, 1]}}]}]
+    part = [(st, np.eye(3, 4))]
+    monkeypatch.setattr(PN, "_samples_for", lambda *_a: (part, BrickSamples(part), 0.002))
+    f = _box(size=[0.1, 0.1, 0.1])  # (stands for the import: only its paint is asked for)
+    for stack in ([{"channels": {"roughness": {"value": 0.3}}}], half):
+        _same(PN.paint_field(f, PN.parse(stack), 48, 8, stack), PN.paint_field(f, PN.parse(stack), 48, 8))
+    assert not ran

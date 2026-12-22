@@ -82,13 +82,13 @@ def ensure_layout(store, model=None, r: int = DEFAULT_R) -> None:
 REACH = 1.7321  # a dab reaches at most this many radii (the square tip's corners)
 
 
+LINKS = 1 << 16  # places whose neighbours are looked up at a time (BrickSamples.flood)
 COVER_BYTES = 1 << 28  # how much of brush strokes' coverage is worked out ahead
 
 
 class BrickSamples:
     """The paint samples of a set of stores placed by 3x4 matrices (``import_nodes.store_instances``)."""
 
-    _smp: Any = None  # the positions on the GPU, while a stack runs (paint.node._evaluate lets go of them)
     _covered: dict = {}  # noqa: RUF012 - replaced, never changed in place: coverage made ahead (``cover``)
     _ahead: list = []  # noqa: RUF012 - replaced, never changed in place: strokes to come (``cover``)
     hold = False  # a cook in batches asks for the same fills and projections every time: none is dropped before its end
@@ -140,6 +140,8 @@ class BrickSamples:
         self._base: dict[str, np.ndarray] | None = None
         self._projected: list[tuple[str, np.ndarray]] = []
         self._balls: tuple[np.ndarray, np.ndarray] | None = None
+        self.near: dict[bytes, np.ndarray] = {}  # a stroke's dabs -> the tiles they can touch (TileSamples)
+        self._starts: np.ndarray | None = None
         self.kept: dict = {}  # paint layers' strokes as last laid down (paint.replay)
         self.under: dict = {}  # what lay under each filter layer at the last cook (paint.replay)
         self.filtered: dict = {}  # filtered masks: they don't change with a brush stroke (paint.stack)
@@ -159,9 +161,11 @@ class BrickSamples:
 
     def tile_starts(self) -> np.ndarray:
         """The first sample of every tile, over all parts (a tile's samples are next to each other)."""
-        o = self.offsets()
-        return np.concatenate([o[j] + np.arange(len(pt.bi)) * pt.r * pt.r for j, pt in enumerate(self.parts)]
-                              or [np.zeros(0, np.int64)]).astype(np.int64)
+        if self._starts is None:
+            o = self.offsets()
+            self._starts = np.concatenate([o[j] + np.arange(len(pt.bi)) * pt.r * pt.r for j, pt in enumerate(self.parts)]
+                                          or [np.zeros(0, np.int64)]).astype(np.int64)
+        return self._starts
 
     def tiles_near(self, dabs: np.ndarray) -> np.ndarray:
         """Numbers (over all parts) of the tiles that dabs [x, y, z, reach] can touch: a ball round each tile."""
@@ -217,39 +221,14 @@ class BrickSamples:
         if not n:
             return np.zeros(0, np.float32)
         asked = (tuple(np.asarray(point, np.float64).tolist()), float(angle), by)
-        if asked in self._floods:
-            return self._floods[asked][rows].astype(np.float32)
+        kept = self._floods.get(asked)
+        if kept is not None:
+            return kept[rows].astype(np.float32)
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import connected_components
-        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         if self._links is None:
-            P, N = self.positions, self.normals
-            # texels of neighbouring facings lie on the same spot: they are one place, or a place's nearest are all itself
-            whole = (N * N).sum(1) > 0.25  # (a texel off the surface has no normal: it goes with the nearest place)
-            grid = 0.5 * float(np.median(self.radius)) + 1e-12
-            face = 2 * np.abs(N).argmax(1) + (N[np.arange(n), np.abs(N).argmax(1)] < 0)
-            keys = np.concatenate([np.floor(P / grid).astype(np.int64), face[:, None]], 1)
-            keys = keys[whole] - keys[whole].min(0) if whole.any() else keys[whole]
-            wide = keys.max(0) + 1 if len(keys) else np.ones(4, np.int64)
-            if np.prod(wide.astype(np.float64)) < 2.0**62:  # one number a place sorts far faster than four
-                keys = ((keys[:, 0] * wide[1] + keys[:, 1]) * wide[2] + keys[:, 2]) * wide[3] + keys[:, 3]
-            _u, first, spot = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-            real = np.nonzero(whole)[0]
-            keep = real[first] if len(real) else np.arange(n)
-            P, N, R = P[keep], N[keep], self.radius[keep]
-            tree, m = cKDTree(P), len(keep)
-            of = np.empty(n, np.int64)
-            of[real] = spot.ravel()
-            if m and not whole.all():
-                of[~whole] = tree.query(self.positions[~whole], workers=-1)[1]
-            d, i = tree.query(P, k=min(16, m), workers=-1)
-            d, i = d.reshape(m, -1)[:, 1:], i.reshape(m, -1)[:, 1:]
-            a = np.repeat(np.arange(m), i.shape[1])
-            b = i.ravel()
-            near = d.ravel() < 5.0 * np.maximum(R[a], R[b])
-            a, b = a[near], b[near]
-            self._links = (tree, N, a, b, (N[a] * N[b]).sum(1), of)
+            self._links = self._neighbours()
         tree, N, a, b, dot, of = self._links
         start = int(tree.query(np.asarray(point, np.float64))[1])
         ok = dot > -0.2  # the other side of a thin wall is never next door
@@ -259,10 +238,71 @@ class BrickSamples:
             faces = N @ N[start] >= np.cos(np.radians(float(angle)))
             ok &= faces[a] & faces[b]
         g = coo_matrix((np.ones(int(ok.sum()), np.int8), (a[ok], b[ok])), shape=(len(N), len(N)))
+        del ok
         _k, label = connected_components(g, directed=False)
         self._floods[asked] = out = (label == label[start])[of]
         self._trim()
         return out[rows].astype(np.float32)
+
+    def _neighbours(self) -> tuple:
+        """What ``flood`` walks: a tree of the places samples lie at, their normals, the pairs (a, b) of places next to
+        each other with how far their normals agree, and each sample's place. Made a run of places at a time: all
+        pairs at once took over 1 KB a sample."""
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+
+        P, N, n = self.positions, self.normals, len(self)
+        # texels of neighbouring facings lie on the same spot: they are one place, or a place's nearest are all itself
+        whole = (N * N).sum(1) > 0.25  # (a texel off the surface has no normal: it goes with the nearest place)
+        real = np.nonzero(whole)[0]
+        grid = 0.5 * float(np.median(self.radius)) + 1e-12
+        keys = np.empty((len(real), 4), np.int64)
+        for c in range(3):
+            keys[:, c] = np.floor(P[real, c] / grid)
+        axis = np.abs(N).argmax(1)
+        keys[:, 3] = (2 * axis + (N[np.arange(n), axis] < 0))[real]
+        if len(real):
+            keys -= keys.min(0)
+            wide = keys.max(0) + 1
+            if np.prod(wide.astype(np.float64)) < 2.0**62:  # one number a place sorts far faster than four
+                keys = ((keys[:, 0] * wide[1] + keys[:, 1]) * wide[2] + keys[:, 2]) * wide[3] + keys[:, 3]
+        _u, first, spot = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+        del _u, keys, axis
+        keep = real[first] if len(real) else np.arange(n)
+        of = np.empty(n, np.int32)
+        of[real] = spot.ravel()
+        del first, spot, real
+        P, N, R = P[keep], N[keep], self.radius[keep]
+        tree, m = cKDTree(P), len(keep)
+        if m and not whole.all():
+            of[~whole] = tree.query(self.positions[~whole], workers=-1)[1]
+        far = np.zeros(m)  # how far each place's last neighbour is
+
+        def run(lo: int) -> list:
+            d, i = tree.query(P[lo:lo + LINKS], k=min(16, m))
+            d, i = d.reshape(len(d), -1), i.reshape(len(d), -1)
+            far[lo:lo + LINKS] = d[:, -1]
+            a = np.repeat(np.arange(lo, lo + len(d)), d.shape[1] - 1)
+            b, d = i[:, 1:].ravel(), d[:, 1:].ravel()
+            near = d < 5.0 * np.maximum(R[a], R[b])
+            # a pair found from both its ends is kept once: from the later place only when the earlier did not list it
+            near &= (a < b) | (b < lo) | (d >= far[b])
+            a, b, d = a[near], b[near], d[near]
+            late = np.nonzero(b < lo)[0]  # (the earlier place is another run's: looked at when all are done)
+            return [a.astype(np.int32), b.astype(np.int32), (N[a] * N[b]).sum(1), late, d[late]]
+
+        with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:
+            runs = list(pool.map(run, range(0, m, LINKS)))
+        for r in runs:
+            late, d = r.pop(3), r.pop(3)
+            drop = late[d < far[r[1][late]]]
+            if len(drop):
+                r[:] = [np.delete(v, drop) for v in r]
+        a, b, dot = (np.concatenate([r[k] for r in runs]) if runs else np.zeros(0, t)
+                     for k, t in enumerate((np.int32, np.int32, np.float64)))
+        return tree, N, a, b, dot, of
 
     def _trim(self) -> None:
         """Forget all but the last few fills and projections, unless a cook in batches is still asking for them."""
@@ -270,6 +310,11 @@ class BrickSamples:
             del self._floods[next(iter(self._floods))]
         if not self.hold:
             del self._projected[4:]
+
+    def ours(self) -> bool:
+        """Whether an anisotropy channel the stores bring is kept as painting keeps it (a file from elsewhere may
+        differ, and a batch without anisotropy writes in the store's own way)."""
+        return all(pt.store.tile_channels["aniso"].codec == "f16" for pt in self.parts if "aniso" in pt.store.tile_channels)
 
     def let_go(self) -> None:
         self.hold = False
@@ -309,6 +354,13 @@ class BrickSamples:
     def coverage(self, dabs) -> np.ndarray:
         """A brush stroke's coverage per sample (paint.slang ``ps_dabs``): dabs [x, y, z, radius, hardness,
         flow, tip, seed] (the last two may be left out: a round tip) in world metres, as ``splatchar.paint.layers.stroke_coverage``."""
+        out = np.zeros(len(self))
+        at, cov = self.covered(dabs)
+        out[at] = cov
+        return out
+
+    def covered(self, dabs) -> tuple[np.ndarray, np.ndarray]:
+        """(the samples a brush stroke touches, its coverage there): ``coverage`` without the zeros."""
         d = _dab_rows(dabs)
         key = d.tobytes()
         if key not in self._covered:
@@ -319,44 +371,42 @@ class BrickSamples:
             now, self._ahead = self._ahead[at:end], self._ahead[end:]
             self._covered = {}  # the last run of strokes is laid down
             self._covered = {k: c for (k, _d), c in zip(now, self._cover([d for _k, d in now]), strict=True)}
-        return self._covered[key].copy()
+        return self._covered[key]
 
     def cover(self, strokes: list) -> None:
-        """The strokes' dabs ``coverage`` will be asked for next, in order: it works out as many as fit ``COVER_BYTES``
+        """The strokes' dabs ``covered`` will be asked for next, in order: it works out as many as fit ``COVER_BYTES``
         in one go on the GPU."""
         self._ahead = [(d.tobytes(), d) for d in map(_dab_rows, strokes)]
         self._covered = {}
 
-    def _cover(self, rows: list) -> list[np.ndarray]:
-        n = len(self)
-        out = [np.zeros(n) for _ in rows]
-        reach = []
-        box = (self.positions.min(0), self.positions.max(0)) if n and rows else None
-        for k, d in enumerate(rows):  # a stroke that reaches none of the samples needs no GPU pass
-            if n and len(d):
-                far = d[:, 3:4] * REACH
-                lo, hi = (d[:, :3] - far).min(0), (d[:, :3] + far).max(0)
-                if (hi < box[0]).any() or (lo > box[1]).any():
-                    continue
-                if ((self.positions >= lo) & (self.positions <= hi)).all(1).any():
-                    reach.append(k)
-        if not reach:
+    def _reached(self, d: np.ndarray) -> np.ndarray:
+        """The samples of the tiles a stroke's dabs can touch."""
+        starts, tiles = self.tile_starts(), self.tiles_near(np.concatenate([d[:, :3], d[:, 3:4] * REACH], 1))
+        sizes = np.diff(np.append(starts, len(self)))[tiles]
+        return np.repeat(starts[tiles] - (np.cumsum(sizes) - sizes), sizes) + np.arange(int(sizes.sum()))
+
+    def _cover(self, rows: list) -> list[tuple[np.ndarray, np.ndarray]]:
+        out = [(np.zeros(0, np.int64), np.zeros(0)) for _ in rows]
+        near = {k: at for k, d in enumerate(rows) if len(d) and len(at := self._reached(d))}
+        if not near:
             return out
         g = self.gpu
-        if self._smp is None:  # the same for every stroke of a cook
-            smp = np.zeros((n, 8), np.float32)
-            smp[:, :3] = self.positions
-            self._smp = g.buffer(smp)
-        most = max(1, (1 << 26) // n)
+        both = np.unique(np.concatenate(list(near.values()))) if len(near) > 1 else next(iter(near.values()))
+        n = len(both)
+        smp = np.zeros((n, 8), np.float32)
+        smp[:, :3] = self.positions[both]
+        pos = g.buffer(smp)
+        reach, most = list(near), max(1, (1 << 26) // n)
         for a in range(0, len(reach), most):
             now = reach[a:a + most]
             first = np.cumsum([0] + [len(rows[k]) for k in now])
             dabs, cov = g.buffer(np.concatenate([rows[k] for k in now])), g.buffer(nbytes=4 * n * len(now))
-            g.run_all("ps_dabs", n, [([self._smp, (dabs, 32 * first[i]), (cov, 4 * n * i)], [len(rows[k])])
+            g.run_all("ps_dabs", n, [([pos, (dabs, 32 * first[i]), (cov, 4 * n * i)], [len(rows[k])])
                                      for i, k in enumerate(now)])
-            got = g.read(cov, np.float32, (len(now), n)).astype(np.float64)
+            got = g.read(cov, np.float32, (len(now), n))
             for i, k in enumerate(now):
-                out[k] = got[i]
+                on = np.nonzero(got[i])[0]
+                out[k] = both[on], got[i][on].astype(np.float64)
         return out
 
     def project(self, spec: dict, rows=slice(None)) -> np.ndarray:
@@ -532,13 +582,15 @@ class Batches:
         out = []
         for pt, got in zip(self.s.parts, self.got, strict=True):
             st = _copy_store(pt.store)
+            put = []
             for tc, blocks, asked in got.values():
                 if not asked:
                     continue
                 have = st.tile_channels.get(tc.name)
                 if have is not None and (have.codec, have.r, have.encoding) != (tc.codec, tc.r, tc.encoding):
                     _drop_channel(st, tc.name)
-                st.put_blocks(tc, blocks)
+                put.append((tc, blocks))
+            st.put_all_blocks(put)
             out.append(st)
         return out
 
@@ -553,13 +605,35 @@ class TileSamples(BrickSamples):
         self.median_radius = whole.median_radius
         if isinstance(tiles, slice):
             self.index = ix = tiles
+            a, b = np.searchsorted(whole.tile_starts(), [ix.start, ix.stop])
+            self._tiles = np.arange(a, b)
             self.positions, self.normals, self.radius = whole.positions[ix], whole.normals[ix], whole.radius[ix]
             return
+        self._tiles = np.asarray(tiles, np.int64)
         size = np.concatenate([np.full(len(pt.bi), pt.r * pt.r) for pt in whole.parts])[tiles]
         first = whole.tile_starts()[tiles]
         at = np.cumsum(size) - size
         self.index = ix = np.repeat(first - at, size) + np.arange(int(size.sum()))
         self.positions, self.normals, self.radius = whole.positions[ix], whole.normals[ix], whole.radius[ix]
+
+    def _reached(self, d):
+        """As for the whole object, found once for all of a cook's batches."""
+        key, near = d.tobytes(), self.whole.near
+        if key not in near:
+            if len(near) >= 4096:
+                near.clear()
+            near[key] = self.whole.tiles_near(np.concatenate([d[:, :3], d[:, 3:4] * REACH], 1))
+        got = near[key]
+        lo, hi = np.searchsorted(got, [self._tiles[0], self._tiles[-1] + 1]) if len(self._tiles) else (0, 0)
+        mine = np.searchsorted(self._tiles, got[lo:hi])
+        mine = mine[self._tiles[mine] == got[lo:hi]] if len(mine) else mine
+        if not len(mine):
+            return np.zeros(0, np.int64)
+        starts = np.append(self.whole.tile_starts(), len(self.whole))
+        size = (starts[self._tiles + 1] - starts[self._tiles])
+        first = (np.cumsum(size) - size)[mine]
+        size = size[mine]
+        return np.repeat(first - (np.cumsum(size) - size), size) + np.arange(int(size.sum()))
 
     def heights(self, axis):
         return self.whole.heights(axis)

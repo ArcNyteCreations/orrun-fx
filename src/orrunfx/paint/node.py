@@ -432,7 +432,7 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
                 except NeedsWhole:
                     pass
                 replay.index = None
-    if stores is None and replay is not None and not reads_past(stack) and not replay.pending():
+    if stores is None and replay is not None and s.ours() and not reads_past(stack) and not replay.pending():
         try:
             stores = _in_batches(field, s, layers, cell, dab_mapper(field), replay)
         except NeedsWhole:
@@ -573,7 +573,7 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
             replay.forget()  # some layers may be ahead of the picture
         raise
     finally:
-        s._smp, s._covered, s._ahead = None, {}, []
+        s._covered, s._ahead = {}, []
 
 
 def _paths(layers: list, pre: str = ""):
