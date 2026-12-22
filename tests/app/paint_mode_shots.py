@@ -230,7 +230,15 @@ def scripted() -> dict:
         answer: Future = Future()
         w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
         stop = 0.0  # the longest the window's thread was busy at a stretch: here events, below the picture
-        while not answer.done() or w.busy or w.pending or w.geo_jobs._busy:
+        shown = None  # when the live view's own frame first had the paint, on the GPU to the end
+        while not answer.done() or w.busy or w.pending or w.geo_jobs._busy or (was is not None and shown is None):
+            if was is not None and shown is None and answer.done():
+                rd = vp._rendered
+                if rd.retiled > taken or (rd.sv is not None and rd.sv is not was()):
+                    vp.device.wait()
+                    shown = time.perf_counter()
+            if time.perf_counter() - t0 > 300:
+                raise RuntimeError(f"the live view never showed: {code[:80]}")
             a = time.perf_counter()
             if sampler is not None:
                 sampler.beat = a
@@ -241,8 +249,10 @@ def scripted() -> dict:
         t1 = time.perf_counter()
         if sampler is not None:
             sampler.beat = t1 + 1e9  # the picture is waited for: no stall
-        vp.render_to_image()
-        seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+        if was is None:  # not a Rendered run: the picture that has it
+            vp.render_to_image()
+            shown = time.perf_counter()
+        seconds.append([round(shown - t0, 3), round(t1 - t0, 3)])
         stops.append([round(stop, 3), seconds[-1][1]])  # (the picture waits for its scene; a live view draws on)
         if was is not None and vp._rendered.retiled > taken:
             retiled.append(len(seconds))
@@ -284,7 +294,7 @@ def scripted() -> dict:
         if sampler is not None:
             print(f"PAINT_PROFILE detail {detail}", flush=True)
             sampler.report()
-        mine = [sum(x) for x in seconds[first:]]
+        mine = [x[0] for x in seconds[first:]]
         rounds[detail] = {"stroke_s": round(float(np.median(mine)), 3), "worst_s": round(max(mine), 3),
                           "window_stop_s": max(a for a, _b in stops[first:])}
     B.shot(w, "10-housing-by-script.png")

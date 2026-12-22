@@ -36,15 +36,30 @@ class PaintGpu:
     def run(self, entry: str, n: int, bricks=None, bufs=(), ints=()) -> None:
         """Dispatch ``entry`` over ``n`` threads with paint.slang's push struct: the brick arrays (a SimBricks'
         ``info`` buffer), up to five buffers (b0..b4) and up to three ints (i0..i2)."""
+        k, pk = self._push(entry, n, bricks, bufs, ints)
+        from ..unified.meshquery import one_off
+
+        one_off(self.rp, lambda rec: rec.dispatch(k, n, pk))
+
+    def run_all(self, entry: str, n: int, calls: list) -> None:
+        """``run`` for every (bufs, ints) of ``calls`` in one submit; none may read what another writes. A buffer can
+        be (buffer, first byte)."""
+        from ..unified.meshquery import one_off
+
+        ready = [self._push(entry, n, None, bufs, ints) for bufs, ints in calls]
+        one_off(self.rp, lambda rec: [rec.dispatch(k, n, pk, barrier=False) for k, pk in ready])
+
+    def _push(self, entry: str, n: int, bricks, bufs, ints):
         null = self._null()
         bufs = list(bufs) + [null] * (5 - len(bufs))
         ints = [int(x) for x in ints] + [0] * (3 - len(ints))
         fields = [bricks or null, *bufs, int(n), *ints]
-        from ..unified.meshquery import one_off
-
         fmt, vals = "<", []
         for f in fields:
-            if hasattr(f, "device_address"):
+            if isinstance(f, tuple):
+                fmt += "Q"
+                vals.append(f[0].device_address + int(f[1]))
+            elif hasattr(f, "device_address"):
                 fmt += "Q"
                 vals.append(f.device_address)
             elif isinstance(f, float):
@@ -57,7 +72,7 @@ class PaintGpu:
         k = self.k[entry]
         if len(pk) < k.pc_size:
             pk += bytes(k.pc_size - len(pk))
-        one_off(self.rp, lambda rec: rec.dispatch(k, n, pk))
+        return k, pk
 
     def _null(self):
         if getattr(self, "_null_buf", None) is None:

@@ -57,6 +57,14 @@ def tile_r(store) -> int:
     return DEFAULT_R
 
 
+def _dab_rows(dabs) -> np.ndarray:
+    d = np.zeros((len(dabs), 8), np.float32)
+    for i, x in enumerate(dabs):
+        x = np.asarray(x, np.float64)[:8]
+        d[i, : len(x)] = x
+    return d
+
+
 def ensure_layout(store, model=None, r: int = DEFAULT_R) -> None:
     """Give a store with no surface tiles a tile layout (a flat grey colour channel) from its field's mesh, so
     paint has texels to land on. ``model``: the field it was baked from (its exact distance and gradient)."""
@@ -77,6 +85,7 @@ class BrickSamples:
     """The paint samples of a set of stores placed by 3x4 matrices (``import_nodes.store_instances``)."""
 
     _smp: Any = None  # the positions on the GPU, while a stack runs (paint.node._evaluate lets go of them)
+    _covered: dict = {}  # noqa: RUF012 - replaced, never changed in place: coverage made ahead (``cover``)
 
     def __init__(self, instances: list, gpu=None, r: int | None = None):
         """``r``: texels a tile side to paint at (``detail``); a store with tiles of another size is laid out again
@@ -272,26 +281,43 @@ class BrickSamples:
     def coverage(self, dabs) -> np.ndarray:
         """A brush stroke's coverage per sample (paint.slang ``ps_dabs``): dabs [x, y, z, radius, hardness,
         flow, tip, seed] (the last two may be left out: a round tip) in world metres, as ``splatchar.paint.layers.stroke_coverage``."""
-        d = np.zeros((max(len(dabs), 1), 8), np.float32)
-        for i, x in enumerate(dabs):
-            x = np.asarray(x, np.float64)[:8]
-            d[i, : len(x)] = x
+        d = _dab_rows(dabs)
+        got = self._covered.get(d.tobytes())
+        return got.copy() if got is not None else self._cover([d])[0]
+
+    def cover(self, strokes: list) -> None:
+        """Work out the coverage of many strokes' dabs in one go on the GPU: ``coverage`` then has it at hand."""
+        rows = [_dab_rows(d) for d in strokes]
+        self._covered = {d.tobytes(): c for d, c in zip(rows, self._cover(rows), strict=True)}
+
+    def _cover(self, rows: list) -> list[np.ndarray]:
         n = len(self)
-        if n and len(dabs):  # a stroke that reaches none of the samples needs no GPU pass
-            reach = d[:, 3:4] * REACH
-            lo, hi = (d[:, :3] - reach).min(0), (d[:, :3] + reach).max(0)
-            if not ((self.positions >= lo) & (self.positions <= hi)).all(1).any():
-                return np.zeros(n)
+        out = [np.zeros(n) for _ in rows]
+        reach = []
+        for k, d in enumerate(rows):  # a stroke that reaches none of the samples needs no GPU pass
+            if n and len(d):
+                far = d[:, 3:4] * REACH
+                lo, hi = (d[:, :3] - far).min(0), (d[:, :3] + far).max(0)
+                if ((self.positions >= lo) & (self.positions <= hi)).all(1).any():
+                    reach.append(k)
+        if not reach:
+            return out
         g = self.gpu
-        out = g.buffer(nbytes=4 * max(n, 1))
-        if n and len(dabs):
-            if self._smp is None:  # the same for every stroke of a cook
-                smp = np.zeros((n, 8), np.float32)
-                smp[:, :3] = self.positions
-                self._smp = g.buffer(smp)
-            g.run("ps_dabs", n, None, [self._smp, g.buffer(d), out], [len(dabs)])
-            return g.read(out, np.float32, (n,)).astype(np.float64)
-        return np.zeros(n)
+        if self._smp is None:  # the same for every stroke of a cook
+            smp = np.zeros((n, 8), np.float32)
+            smp[:, :3] = self.positions
+            self._smp = g.buffer(smp)
+        most = max(1, (1 << 26) // n)
+        for a in range(0, len(reach), most):
+            now = reach[a:a + most]
+            first = np.cumsum([0] + [len(rows[k]) for k in now])
+            dabs, cov = g.buffer(np.concatenate([rows[k] for k in now])), g.buffer(nbytes=4 * n * len(now))
+            g.run_all("ps_dabs", n, [([self._smp, (dabs, 32 * first[i]), (cov, 4 * n * i)], [len(rows[k])])
+                                     for i, k in enumerate(now)])
+            got = g.read(cov, np.float32, (len(now), n)).astype(np.float64)
+            for i, k in enumerate(now):
+                out[k] = got[i]
+        return out
 
     def project(self, spec: dict) -> np.ndarray:
         """rgba (sRGB colour, alpha) per sample of an image projected from a camera (paint.slang ``ps_project``):

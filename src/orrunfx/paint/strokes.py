@@ -193,6 +193,21 @@ def placed(s: dict, dab_map=None) -> list[tuple[np.ndarray, np.ndarray | None]]:
     return list(zip(to, [move(c) for c in copies(s, src)], strict=True))
 
 
+def _rows(s: dict, sets: list) -> np.ndarray:
+    d = np.concatenate([x for x, _ in sets])
+    rows = np.zeros((len(d), 8))
+    rows[:, :6] = d
+    rows[:, 6] = TIPS.index(s.get("tip", "round"))
+    rows[:, 7] = int(s.get("seed", 0))
+    return rows
+
+
+def dab_rows(s: dict, dab_map=None) -> np.ndarray | None:
+    """What ``rasterise`` asks the coverage of for stroke ``s``; None for one that moves paint, or has no dabs."""
+    sets = [] if s.get("op") else placed(s, dab_map)
+    return _rows(s, sets) if sets else None
+
+
 def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> tuple[dict, dict]:
     """(painted, alpha) per channel per sample of a paint layer's strokes. ``dab_map(stroke, dabs) -> dabs`` moves
     stored dabs to where the surface is now (anchors, a body's pose); None leaves them. ``below()`` gives the channels
@@ -214,12 +229,7 @@ def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> t
             if cov.any():
                 pickup.lay(painted, alpha, under, cov, new)
             continue
-        d = np.concatenate([x for x, _ in sets])
-        rows = np.zeros((len(d), 8))
-        rows[:, :6] = d
-        rows[:, 6] = TIPS.index(s.get("tip", "round"))
-        rows[:, 7] = int(s.get("seed", 0))
-        cov = samples.coverage(rows)
+        cov = samples.coverage(_rows(s, sets))
         if not cov.any():
             continue
         chans = s.get("channels", {})

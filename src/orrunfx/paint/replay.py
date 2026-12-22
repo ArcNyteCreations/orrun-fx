@@ -94,6 +94,10 @@ class Replay:
             out += [(s, d.get("frames", "")) for s in d.get("strokes", [])[n:] if s.get("op")]
         return out
 
+    def todo(self, at: str) -> list:
+        """The strokes layer ``at`` will have to play."""
+        return self.layers[at][1].get("strokes", [])[self.left(at)[1]:]
+
     def start(self, at: str) -> tuple[tuple[dict, dict] | None, list]:
         """(painted and alpha to start from, the strokes to play) for layer ``at`` on the samples being cooked."""
         self.met.add(at)

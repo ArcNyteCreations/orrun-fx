@@ -108,8 +108,9 @@ All five items are in one PR, "Painter phase 2".
 
 Where a gate is measured otherwise than written above:
 
-- L1 and L3 are timed by an agent's script (code mode), from the start of the script to the Rendered picture, not from the
-  mouse up. `tests/app/paint_mode_shots.py` fails its run when they are missed.
+- L1 and L3 are timed by an agent's script (code mode), from the start of the script to the live Rendered view's first
+  frame with the paint in it, finished on the GPU. Not from the mouse up, and since 2026-12-22 08:50 UTC not to a separate
+  off-screen picture, which waits for a read-back that nobody painting waits for (about 0.2 s more). `tests/app/paint_mode_shots.py` fails its run when they are missed.
 - N3 also compares 4096 texels with ones written by main's code before this phase
   (`tests/data/scenes/format21-field-paint-v1.texels.npz`).
 

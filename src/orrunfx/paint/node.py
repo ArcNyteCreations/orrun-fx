@@ -449,7 +449,7 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
     from .anchors import follow
     from .features import resolver
     from .stack import evaluate, over_all
-    from .strokes import rasterise
+    from .strokes import dab_rows, rasterise
 
     named = resolver(field, s.positions, cell)
 
@@ -477,6 +477,10 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
         return painted, alpha
 
     try:
+        if replay is not None and replay.index is not None:  # a stroke's few tiles: all layers' strokes in one GPU pass
+            todo = [(st, mapper(ly.meta.get("frames", ""))) for k, ly in _paths(layers) if ly.kind == "paint" and ly.enabled
+                    for st in replay.todo(k)]
+            s.cover([r for r in (dab_rows(st, m) for st, m in todo) if r is not None])
         got = evaluate(s, layers, features, projections_of(s, layers), strokes=strokes, filters=filters,
                        fills=lambda c, spec, at=None: F.evaluate(s if at is None else at, c, spec))
         if replay is not None:
@@ -487,7 +491,7 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
             replay.forget()  # some layers may be ahead of the picture
         raise
     finally:
-        s._smp = None
+        s._smp, s._covered = None, {}
 
 
 def _paths(layers: list, pre: str = ""):
