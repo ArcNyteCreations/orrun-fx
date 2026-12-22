@@ -142,3 +142,26 @@ def glow_points(f: Flash, base: float, ground: float, most: int = 6) -> np.ndarr
     if len(p) < 2:
         p = f.path[:2]
     return p[np.unique(np.linspace(0, len(p) - 1, min(most, len(p))).round().astype(int))]
+
+
+HIDDEN = 0.03  # less than this of its light getting through, a channel is not seen
+
+
+def seen_up_to(f: Flash, clouds: dict, eye) -> float:
+    """The height [m] over which the clouds (look.volume's dict) hide a channel from ``eye``."""
+    from .look import transmittance
+
+    a, b = 0, len(f.path) - 1  # its foot is taken as seen, the cloud as thicker the higher up
+    while b - a > 1:
+        k = (a + b) // 2
+        if transmittance(clouds, f.path[k], np.asarray(eye, float) - f.path[k]) > HIDDEN:
+            b = k
+        else:
+            a = k
+    return float(f.path[b, 2]) if b > 1 else math.inf
+
+
+def under(path: np.ndarray, top: float) -> np.ndarray:
+    """What of a channel is under ``top``: from its last point over it down."""
+    over = np.flatnonzero(path[:, 2] > top)
+    return path if not len(over) else path[over[-1] + 1 :]

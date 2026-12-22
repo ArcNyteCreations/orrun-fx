@@ -179,6 +179,17 @@ def test_a_channel_is_crooked_and_reaches_the_ground():
     assert len(v) == 5 * len(f.path) and t.max() < len(v) and np.isfinite(v).all()
 
 
+def test_a_channel_is_drawn_as_far_as_the_clouds_let_it_be_seen():
+    f = next(f for f in _flashes(20.0, 0.0, 300.0) if f.ground)
+    eye = f.path[-1] + [6000.0, 0.0, 2.0]
+    v = sky("grey", detail=0.0)  # its underside is some 1100 m up
+    top = LG.seen_up_to(f, v, eye)
+    path = LG.under(f.path, top)
+    assert 700.0 < top < 1500.0 and path[:, 2].max() <= top and np.array_equal(path[-1], f.path[-1])
+    clear = {**v, "density": np.zeros_like(v["density"])}
+    assert len(LG.under(f.path, LG.seen_up_to(f, clear, eye))) >= len(f.path) - 1
+
+
 def test_the_ground_goes_on_to_the_horizon_in_rings():
     from orrunfx.render.orrun import _round_a_square
 

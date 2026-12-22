@@ -697,7 +697,10 @@ def _lightning(b: _Builder, w: dict) -> None:
                                        name=f"{w['name']}.flash {k} {j}"))
         if not f.ground:
             continue
-        parts = [(f.path, 1.0, 0.0)] + [(p, s, 0.8) for p, s in f.branches]
+        # what the clouds hide is left out: black tubes in a glowing cloud leave dark lines
+        top = LG.seen_up_to(f, b.shot.cloud_volume, eye) if cloudy else math.inf
+        parts = [(LG.under(p, top), s, taper) for p, s, taper in [(f.path, 1.0, 0.0), *((p, s, 0.8) for p, s in f.branches)]]
+        parts = [q for q in parts if len(q[0]) > 1]
         wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
         tubes = [LG.tube(p, wide * (1.0 if s == 1.0 else 0.6), taper) for p, s, taper in parts]
         # one radiance for the channel, less for the branches

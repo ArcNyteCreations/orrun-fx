@@ -117,7 +117,7 @@ class WeatherView:
                 continue
             wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
             for path, share in [(f.path, 1.0), *f.branches]:
-                path = path[path[:, 2] < q["ground"] + q["base"] + 100.0]  # (the rest is hidden in the cloud it lights up)
+                path = LG.under(path, q["ground"] + q["base"] + 100.0)  # (the rest is hidden in the cloud it lights up)
                 if len(path) < 2:
                     continue
                 ends = np.stack([path[:-1], path[1:]], 1).reshape(-1, 3).astype(np.float32)
