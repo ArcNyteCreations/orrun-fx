@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .glare import Glare
 from .hole import BlackHole, Stars
 from .principled import Principled
 from .skin import SkinParams
@@ -483,6 +484,7 @@ class Scene:
     # motion blur (film mode, motion.py): the shutter's open time as a fraction of a frame, centred on the frame
     # (0 = none). The motion comes from camera_prev/next, FieldInstance.matrix_prev/next and Mesh.vertices_prev/next.
     shutter: float = 0.0
+    glare: Glare | None = None  # glare.py: only the film preview reads it (finals take it from their settings)
     wet: WetMap | None = None  # rain on what the camera sees (film mode)
     hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
     glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)

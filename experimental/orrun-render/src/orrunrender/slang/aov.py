@@ -103,7 +103,7 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
                  "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)),
                  "width": w, "height": h,
                  "sample0": s0, "n_samples": n, "seed": int(seed), "n_mesh_obj": len(scene.meshes),
-                 "has_vol": int(bool(scene.volumes)), "pix0": p0, "pix_n": m, "row_stride": r.row_stride() if p0 or m < npix else 1, "pad1": 0, "pad2": 0}
+                 "has_vol": int(bool(scene.volumes)), "pix0": p0, "pix_n": m, "row_stride": r.row_stride() if p0 or m < npix else 1, "has_glow": int(getattr(r, "has_glow", False)), "pad2": 0}
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(kernel.pipeline))
             cur["R"] = r.res

@@ -862,6 +862,11 @@ class Settings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
+    # format 24: glare on the finished picture (orrunrender.glare)
+    glare: float = 0.0
+    glare_size: float = 0.03
+    glare_streaks: int = 0
+    glare_angle: float = 0.0
 
     @staticmethod
     def of(d) -> Settings:
@@ -872,11 +877,21 @@ class Settings:
         return Settings(**known)
 
 
+def glare_of(settings):
+    """The settings' orrunrender Glare, or None when it is off."""
+    if float(getattr(settings, "glare", 0.0) or 0.0) <= 0.0:
+        return None
+    from orrunrender.glare import Glare
+
+    return Glare(strength=float(settings.glare), size=float(settings.glare_size), streaks=int(settings.glare_streaks),
+                 angle=float(settings.glare_angle))
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
                  display: str | None = None) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
-    groups, Depth, Normal, Albedo, Cryptomatte) to ``exr`` and the display picture (the Look's OCIO view, display and
+    groups, Depth, Normal, Albedo, Cryptomatte; with glare a Glare pass, what it changed) to ``exr`` and the display picture (the Look's OCIO view, display and
     exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
     ``cancelled()`` True stops the render (raises ``Cancelled``). Returns {exr, png, seconds, spp, denoised, notes}."""
@@ -933,6 +948,12 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 denoised = True
             except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
                 notes.append(f"not denoised: {e}")
+        clean = img
+        lens = glare_of(settings)
+        if lens is not None:
+            from orrunrender import glare as lens_glare
+
+            img = lens_glare.apply(img, lens).astype(np.float64)
         if exr is not None:
             from orrunrender.aov import Layers, write_blender_exr
 
@@ -944,6 +965,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 layers = Layers(r.width, r.height, "srgb")
                 layers.passes["Combined"] = (np.concatenate([img, np.ones_like(img[..., :1])], -1)
                                              .astype(np.float32), "RGBA")
+            if lens is not None:  # what glare changed: Combined less this pass is the picture without it
+                layers.passes["Glare"] = ((img - clean).astype(np.float32), "RGB")
             if denoised:
                 layers.passes["Noisy Image"] = (raw.astype(np.float32), "RGB")
             Path(exr).parent.mkdir(parents=True, exist_ok=True)

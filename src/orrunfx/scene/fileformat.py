@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 23
+FORMAT_VERSION = 24
 
 
 class FormatError(ValueError):
@@ -229,6 +229,12 @@ def _v22_to_v23(d: dict) -> dict:
     return d
 
 
+def _v23_to_v24(d: dict) -> dict:
+    """Format 24: glare in the render settings (``render.glare``, ``glare_size``, ``glare_streaks``, ``glare_angle``)
+    and the energy effects' nodes (docs/EFFECTS.md). Older files have none: glare off. Nothing is written."""
+    return d
+
+
 def _character_channels(c: dict, fps: float) -> None:
     """One character's channels from its keys and muscle keys (raises on malformed data)."""
     ch: dict[str, list] = {}
@@ -277,6 +283,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
     21: ("matched points between bodies (none in older files)", _v21_to_v22),
     22: ("weather: clouds, rain, snow, wet ground (none in older files)", _v22_to_v23),
+    23: ("glare and energy effects (none in older files)", _v23_to_v24),
 }
 
 

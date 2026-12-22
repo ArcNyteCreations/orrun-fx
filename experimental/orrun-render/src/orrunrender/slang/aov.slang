@@ -12,6 +12,7 @@ import principled;
 import lights;
 import scene;
 import volume;
+import glow;
 
 struct AovRes
 {
@@ -49,7 +50,7 @@ struct AovFrame
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
     int row_stride;  // as film.slang's FilmFrame
-    int pad1;
+    int has_glow;  // particles and curves (glow.slang)
     int pad2;
 };
 
@@ -101,10 +102,32 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
             g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
             Hit h = scene_query(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, tmax, 0);
+            GlowHit gh;
+            gh.prim = -1;
+            if (fr.has_glow != 0)
+                gh = glow_trace(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, h.kind == 0 ? tmax : h.t, k == 1, k == 1);
             if (k == 1)
             {
-                if (h.kind == 0) A.ao[pix] = A.ao[pix] + 1.0;
+                if (h.kind == 0 && gh.prim < 0) A.ao[pix] = A.ao[pix] + 1.0;
                 break;
+            }
+            if (gh.prim >= 0)  // a particle or a curve: a surface with its colour (energy surfaces are see-through: none)
+            {
+                float3 xg = eye + gh.t * d;
+                float3 ngl = dot(gh.normal, d) > 0.0 ? -gh.normal : gh.normal;
+                add3(A.albedo, pix, R.g_gl_c[gh.prim].xyz);
+                A.hits[pix] = A.hits[pix] + 1.0;
+                A.depth[pix] = A.depth[pix] + dot(xg - cam_pos, cam_fwd);
+                add3(A.normal, pix, ngl);
+                add3(A.position, pix, xg);
+                add3(A.pos_prev, pix, xg);
+                add3(A.pos_next, pix, xg);
+                float g1 = randf(rng);
+                float g2 = randf(rng);
+                ro = xg + ngl * RAY_EPS;
+                rd = onb_cosine(ngl, g1, g2);
+                tmax = ao_dist;
+                continue;
             }
             if (h.kind == 0)
             {

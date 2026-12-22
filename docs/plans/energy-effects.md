@@ -24,6 +24,10 @@ gas and objects are all bent. The disk is a glowing volume with a thickness and 
 to points, tube, along a curve), turbulence. Chains of point nodes are fused into one GPU program; the same program
 runs on the CPU (NumPy) where there is no GPU, with the same result.
 
+**E4b See-through portal** (asked for by the owner on 2026-12-22: "make a circle in a scene that showed an area different
+than what's behind it"). Two placed discs (position, direction, size). A ray that enters one goes on from the other, moved,
+turned and scaled with it, so what is seen has true parallax and light carries through; the rim effect sits around it.
+
 **E4 Ready effects.** Force field, beam, lightning, portal, shockwave and spell as node setups with a few sliders each.
 
 ## Out of scope
@@ -57,7 +61,9 @@ primitives (Blender export keeps what it had).
 6. One million particles step (source, turbulence, drag, move, kill) under 33 ms on a 4090 or 4080; GPU and CPU results
    agree to 1e-4 relative.
 7. Each ready effect builds in one step, animates, and renders in the app (shots for the owner before merging).
-8. Black hole film frame time measured and written here.
+8. Portal: a picture through it equals the picture of a camera moved by the same transform (within noise), and a lamp
+   on the far side lights the near side.
+9. Black hole film frame time measured and written here.
 
 ## Status and results
 

@@ -343,6 +343,25 @@ class RenderSettingsDialog(QDialog):
         blur.addWidget(QLabel("Shutter"))
         blur.addWidget(self.shutter_box)
         form.addRow("", blur)
+        self.glare_box = self._dspin(rs.glare, 0.0, 1.0, 0.05, 2, "Off",
+                                     "Glare: how much light a lens spreads round very bright things (0.1 a clear lens, "
+                                     "0.3 a misty one). It adds no light, so ordinary things stay as they are")
+        self.glare_size_box = self._dspin(rs.glare_size, 0.0, 0.5, 0.01, 3, "Tiny",
+                                          "The halo's size, as a share of the picture")
+        self.streak_box = self._spin(rs.glare_streaks, 0, 16)
+        self.streak_box.setSpecialValueText("None")
+        self.streak_box.setToolTip("Points of the star round bright things (an iris with 6 blades gives 6)")
+        self.streak_angle_box = self._dspin(rs.glare_angle, -360.0, 360.0, 5.0, 1, "", "The star's turn in degrees")
+        glare = QHBoxLayout()
+        glare.addWidget(self.glare_box, 1)
+        glare.addWidget(QLabel("Size"))
+        glare.addWidget(self.glare_size_box, 1)
+        form.addRow("Glare", glare)
+        star = QHBoxLayout()
+        star.addWidget(self.streak_box, 1)
+        star.addWidget(QLabel("Turn"))
+        star.addWidget(self.streak_angle_box, 1)
+        form.addRow("Glare star", star)
         from ..core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
         self.view_combo = QComboBox()
         self.view_combo.addItems(list(RENDER_VIEWS))
@@ -407,11 +426,13 @@ class RenderSettingsDialog(QDialog):
         """Show the scene's render settings (after an undo, a loaded scene or Revert)."""
         rs = self.win.engine.scene.render
         for box, v in ((self.width_box, rs.width), (self.height_box, rs.height), (self.spp_box, rs.spp),
-                       (self.bounce_box, rs.max_bounces), (self.min_box, rs.min_samples)):
+                       (self.bounce_box, rs.max_bounces), (self.min_box, rs.min_samples),
+                       (self.streak_box, rs.glare_streaks)):
             box.setValue(int(v))
         for box, v in ((self.noise_box, rs.noise_threshold), (self.time_box, rs.time_limit),
                        (self.clamp_d_box, rs.clamp_direct), (self.clamp_i_box, rs.clamp_indirect),
-                       (self.shutter_box, rs.shutter)):
+                       (self.shutter_box, rs.shutter), (self.glare_box, rs.glare),
+                       (self.glare_size_box, rs.glare_size), (self.streak_angle_box, rs.glare_angle)):
             box.setValue(float(v))
         self.denoise_box.setChecked(bool(rs.denoise))
         self.spectral_box.setChecked(bool(rs.spectral))
@@ -474,7 +495,9 @@ class RenderSettingsDialog(QDialog):
                 "display": self.display_combo.currentText(),
                 "noise_threshold": round(self.noise_box.value(), 4), "min_samples": self.min_box.value(),
                 "time_limit": round(self.time_box.value(), 1), "clamp_direct": round(self.clamp_d_box.value(), 2),
-                "clamp_indirect": round(self.clamp_i_box.value(), 2)}
+                "clamp_indirect": round(self.clamp_i_box.value(), 2), "glare": round(self.glare_box.value(), 3),
+                "glare_size": round(self.glare_size_box.value(), 4), "glare_streaks": self.streak_box.value(),
+                "glare_angle": round(self.streak_angle_box.value(), 1)}
 
     def apply(self) -> None:
         from ..core.commands import CommandError

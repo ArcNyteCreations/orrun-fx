@@ -16,6 +16,12 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
   default), *Min samples* (0 = automatic, 16 / threshold^0.3), *Time limit* (seconds a frame; stops early) and
   *Clamping* direct / indirect (the most light one light contribution adds at the first hit / after it, each light
   sample and each emitter hit clamped on its own rather than Cycles' whole sample; off by default).
+- **Glare** (Render Settings, scene format 24; off by default): the light a lens spreads round very bright things, put
+  on the finished picture. *Glare* is the share of the light that is spread (0.1 a clear lens, 0.3 a misty one), *Size*
+  the halo's radius as a share of the picture, *Glare star* the points an iris makes and their turn. It moves light
+  and adds none, so there is no threshold to tune and an ordinary picture barely changes. The EXR's `Combined` has it
+  and the `Glare` pass holds what it changed (Combined less Glare is the picture without it). The still Rendered view
+  shows it too.
 - **Motion blur** (Render Settings, scene format 14; plan `docs/plans/motion-blur-ocio.md`). Off by default; the
   shutter is in frames, centred on the frame (0.5 = a 180 degree shutter). Each light sample is taken at its own
   moment in the shutter (the pbrt-v4 / Cycles model), from three keys per thing that moves: the frame before, the

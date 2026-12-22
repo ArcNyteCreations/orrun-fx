@@ -157,3 +157,25 @@ def test_glows_are_saved_with_the_scene(tmp_path):
     assert back.light_groups() == ["magic"]
     assert np.array_equal(back.glows[0].emission, sc.glows[0].emission)
     assert back.energy[0].pattern == "cells" and np.array_equal(back.energy[0].rows(0, 0), sc.energy[0].rows(0, 0))
+
+
+def test_the_first_hit_passes_see_them():
+    """Depth, normal and colour of a particle in front of nothing, as the EXR's passes and the denoiser take them."""
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import layers_of
+
+    sc = Scene()
+    sc.camera = Camera(position=(0.0, -4.0, 0.0), target=(0.0, 0.0, 0.0), up=(0.0, 0.0, 1.0), fov_deg=40.0, width=16, height=16)
+    sc.add_points([[0.0, 0.0, 0.0]], 0.8, colour=(0.2, 0.5, 0.7), emission=(3.0, 2.0, 1.0))
+    r = FilmRenderer(sc, "vulkan", passes=True)
+    try:
+        r.render(2, seed=0, _image=False)
+        ly = layers_of(r, 2, 0)
+    finally:
+        r.close()
+    assert ly.passes["Depth"][0][8, 8, 0] == pytest.approx(3.2, abs=0.05)
+    assert ly.passes["Normal"][0][8, 8, 1] < -0.98
+    assert ly.passes["DiffCol"][0][8, 8] == pytest.approx([0.2, 0.5, 0.7], abs=0.01)
+    assert ly.passes["Depth"][0][0, 0, 0] > 1e5  # (nothing there)
+    assert ly.passes["Emit"][0][8, 8] == pytest.approx([3.0, 2.0, 1.0], rel=0.01)

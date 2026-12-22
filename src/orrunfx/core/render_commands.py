@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING, Any
 
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
 SETTING_LIMITS = {"width": (16, 16384), "height": (16, 16384), "spp": (1, 65536), "max_bounces": (0, 64),
-                  "seed": (0, 2**31 - 1), "min_samples": (0, 65536)}
+                  "seed": (0, 2**31 - 1), "min_samples": (0, 65536), "glare_streaks": (0, 16)}
 # format 16: the float settings' limits (0 = off for each)
 FLOAT_LIMITS = {"noise_threshold": (0.0, 1.0), "time_limit": (0.0, 7 * 24 * 3600.0), "clamp_direct": (0.0, 1.0e6),
-                "clamp_indirect": (0.0, 1.0e6)}
+                "clamp_indirect": (0.0, 1.0e6), "glare": (0.0, 1.0), "glare_size": (0.0, 0.5),
+                "glare_angle": (-360.0, 360.0)}
 # orrunrender.ocio.VIEWS / DISPLAYS (tests/core/test_render_colour.py keeps them equal; no renderer import here)
 RENDER_VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
 RENDER_DISPLAYS = ("sRGB", "Display P3")
@@ -129,7 +130,9 @@ class RenderCommands:
         seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
         (sRGB, Display P3), output (path; # = frame number), camera (None: a framing view / the app's viewport),
         noise_threshold and min_samples (adaptive sampling; 0 = off / automatic), time_limit (seconds; 0 = none) and
-        clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap)."""
+        clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap), glare (the share of the light a lens
+        spreads round bright things; 0 = off, 0.1 clear, 0.3 misty), glare_size (the halo's radius as a share of the
+        picture's longer side), glare_streaks (points of the star, 0 = none) and glare_angle (degrees)."""
         from dataclasses import asdict
 
         return asdict(self.scene.render)
