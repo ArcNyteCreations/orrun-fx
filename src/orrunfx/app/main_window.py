@@ -7145,6 +7145,7 @@ class MainWindow(QMainWindow):
                 sp.refresh()
         shown = [k for k in (g.get("display"),) if k in g["nodes"]]
         shown += [k for k, n in g["nodes"].items() if n.get("flags", {}).get("template")]
+        shown += self.engine.effect_outputs()
         if any(self._upstream_animated(k) for k in shown):
             self._refresh_flags()
 
