@@ -22,7 +22,7 @@ from ..core import nodegraph as G
 from .store import LibraryError
 
 # A placed node's own position settings (others are moved by a Transform node after them, or can't be moved).
-MOVES = {"rigid_box": ("position",), "breakable": ("position",), "pyro_preset": ("position",), "gas_source": ("center",),
+MOVES = {"rigid_box": ("position",), "breakable": ("position", "impact"), "pyro_preset": ("position",), "gas_source": ("center",),
          **{k: ("lo", "hi") for k in ("fluid_block", "tank", "gas_domain", "mpm_domain", "mpm_body", "liquid_body")}}
 MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
 SPLIT = "."  # a preset's parts are named after it: campfire.fire
@@ -258,37 +258,45 @@ def _new_name(name: str, names: dict[str, str]) -> str:
     return name
 
 
-def _move_nodes(g: G.Graph, new: list[str], by: list[float]) -> tuple[dict[str, str], list[str]]:
-    """Move pasted nodes: by their own position, else by a Transform node where their field or geometry is shown or
-    becomes objects. Returns ({node: its transform}, nodes that could not be moved)."""
-    stuck, after = [], {}
+def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[tuple[str, str], str]:
+    """Move pasted nodes. Where objects leave the asset, a plain source moves by its own position; anything after it (a
+    scale, an array, an expression on the position) gets a Transform at the end, so the offset is not scaled or copied.
+    A field or geometry gets its Transform where it is shown (``show``), leaves the asset or becomes hair.
+    Returns {(node, output): the Transform that now stands for it}."""
+    after: dict[tuple[str, str], str] = {}
     fresh = set(new)
-    for k in new:
-        n = g.nodes[k]
-        for p in MOVES.get(n["type"], ()):
-            if any(c.split(".")[0] == p for c in n.get("expr", {})):
-                stuck.append(k)
-                continue
-            g.set_param(k, p, _plus(n["params"][p], by))
-            _shift_keys(g.edit_node(k), p, by)
+
+    def wrap(type_: str, k: str, out: str, into: str) -> str:
+        x, y = g.nodes[k]["pos"]
+        t = after[k, out] = g.add_node(type_, g.unique_id(f"{k}_place"), {"translate": list(by)}, pos=[x + 220.0, y])
+        g.connect(k, out, t, into)
+        return t
+
     for k in new:
         for out, kind in _outs(g, k).items():
-            if kind not in MOVER:
-                continue
             uses = [e for e in g.links if e["from"] == k and e["out"] == out]
-            to_objects = [e for e in uses if e["to"] in fresh and "objects" in _outs(g, e["to"]).values()]
-            if uses and not to_objects:
-                continue
-            type_, sock = MOVER[kind]
-            x, y = g.nodes[k]["pos"]
-            t = g.add_node(type_, g.unique_id(f"{k}_place"), {"translate": list(by)}, pos=[x + 220.0, y])
-            for e in to_objects:
-                g.data["links"] = [q for q in g.links if q is not e]
-                g.connect(t, sock, e["to"], e["in"], e.get("mode"))
-            g.connect(k, out, t, sock)
-            if not to_objects:
-                after[k] = t
-    return after, stuck
+            if kind == "objects" and not uses:
+                n = g.nodes[k]
+                moves = MOVES.get(n["type"], ())
+                if n["type"] == "gas_source" and n["params"].get("attach_to"):
+                    continue  # its centre is measured from the body it rides on, which moves
+                if n["type"] == "hair_object":
+                    continue  # its fibres and body are moved before it
+                if not moves or any(c.split(".")[0] in moves for c in n.get("expr", {})):
+                    wrap("transform", k, out, "objects")
+                    continue
+                for p in moves:
+                    g.set_param(k, p, _plus(n["params"][p], by))
+                    _shift_keys(g.edit_node(k), p, by)
+            elif kind in MOVER:
+                hair = [e for e in uses if e["to"] in fresh and g.nodes[e["to"]]["type"] == "hair_object"]
+                if uses and not hair and k != show:
+                    continue
+                t = wrap(MOVER[kind][0], k, out, MOVER[kind][1])
+                for e in hair:
+                    g.data["links"] = [q for q in g.links if q is not e]
+                    g.connect(t, MOVER[kind][1], e["to"], e["in"], e.get("mode"))
+    return after
 
 
 def moved_store(gen, by: list[float]):
@@ -343,7 +351,7 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
                 names[o["name"]] = _free(taken, o["name"])
     for b in data.get("bricks") or ():
         names[b["name"]] = _free(taken, b["name"])
-    shown: dict[str, str] = {}
+    moved: dict[tuple[str, str], str] = {}
 
     def change(g: G.Graph) -> None:
         for d in data.get("assets") or ():
@@ -365,15 +373,15 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
                     if p in ("attach_to", "weld") and isinstance(v, str) and v:
                         g.set_param(k, p, _new_name(v, names))
             if not still:
-                after, stuck = _move_nodes(g, list(got.values()), by)
-                shown.update(after)
-                notes.extend(f"{k} follows an expression and was not moved" for k in stuck)
+                moved.update(_move_nodes(g, list(got.values()), by, names.get(data.get("show") or "", "")))
             for k, out, kind, into in data.get("solvers") or ():
                 if f"{kind}_solver" in G.NODE_TYPES:
-                    g.connect(names[k], out, engine._ensure_solver(g, kind), into)
+                    t = moved.get((names[k], out))
+                    g.connect(t or names[k], "objects" if t else out, engine._ensure_solver(g, kind), into)
             show = data.get("show")
             if show in names:
-                g.data["display"] = shown.get(names[show], names[show])
+                k = names[show]
+                g.data["display"] = next((t for (n, o), t in moved.items() if n == k and _outs(g, k)[o] in MOVER), k)
         props = {_new_name(k, names): v for k, v in (data.get("props") or {}).items()}
         if props:
             g.data["props"] = {**(g.data.get("props") or {}), **copy.deepcopy(props)}

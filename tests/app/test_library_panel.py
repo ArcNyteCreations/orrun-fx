@@ -186,6 +186,31 @@ def test_pictures_load_off_the_window_thread(app, window, tmp_path):
     assert p.picture(r).width() == 60
 
 
+def test_a_scene_from_the_library_never_saves_over_the_open_file(app, window, tmp_path):
+    w = window
+    w.send("library_save", kind="scene", name="Set")
+    idle(app, w)
+    w._save_to(str(tmp_path / "shotA.orrun"))
+    idle(app, w)
+    r = pick(w.library_panel, "saved:")
+    w.library_panel.place(r["ref"])
+    idle(app, w)
+    assert w.scene_path is None and [b.name for b in w.engine.scene.rigid_boxes] == ["crate"]
+
+
+def test_a_retaken_picture_replaces_the_old_one(app, window, tmp_path):
+    w, p = window, window.library_panel
+    for shade in (200, 20):
+        write_png(tmp_path / f"{shade}.png", np.full((40, 60, 3), shade, np.uint8))
+    w.send("library_save", kind="object", name="Pictured", objects=["crate"], picture=str(tmp_path / "200.png"))
+    idle(app, w)
+    r = pick(p, "saved:")
+    wait(app, lambda: p.picture(r) is not None, what="the picture")
+    w.send("library_edit", ref=r["ref"], picture=str(tmp_path / "20.png"))
+    idle(app, w)
+    wait(app, lambda: p.picture(r) is not None and p.picture(r).toImage().pixelColor(5, 5).red() < 60, what="the new one")
+
+
 def test_late_answers_from_an_older_search_are_dropped(app, window):
     p = window.library_panel
     p.show_kind("material")

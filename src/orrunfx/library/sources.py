@@ -149,6 +149,19 @@ def web(words: str, limit: int) -> tuple[list[dict], dict]:
                 size_m=m["size_m"], found=got["found"]) for m in got["materials"]], got["offline"]
 
 
+def _web_row(ref: str) -> dict | None:
+    """A free material from the list kept on this computer; None for any other ref."""
+    prefix, _, key = ref.partition(":")
+    site, _, name = key.partition("/")
+    if prefix != "web" or site not in SITES or not name:
+        return None
+    from ..paint import library as L
+
+    m = L.kept(site).get(name) or {"name": title(name), "tags": [], "size_m": 1.0}
+    return row(ref, "material", m["name"], "", tags=m["tags"][:12], licence="CC0", source=SITES[site],
+               group="Free materials", picture="", here=bool(L.here(site, name)), size_m=m["size_m"])
+
+
 def find(words: str = "", kind: str = "", tags=(), favourites: bool = False, recent: bool = False,
          mine: bool = False) -> list[dict]:
     """The rows that match, without the free materials (``web``): every word in the name, tags, about or source."""
@@ -158,6 +171,8 @@ def find(words: str = "", kind: str = "", tags=(), favourites: bool = False, rec
     if not mine:
         pairs += [(_hay(r), r) for make in SOURCES for r in make()]
     liked = S.favourites()
+    if not mine and (favourites or recent):  # the free materials among them (their sites are not asked)
+        pairs += [(_hay(r), r) for r in map(_web_row, {*liked, *S.recent()}) if r is not None]
     out = [r for hay, r in pairs if (not kind or r["kind"] == kind) and all(w in hay for w in want)
            and (not tags or tags <= set(r["tags"]))]
     if favourites:

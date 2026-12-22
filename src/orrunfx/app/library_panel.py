@@ -815,6 +815,8 @@ class LibraryPanel(QWidget):
         """A library command finished (this panel's or an agent's)."""
         if not self.win.pending:  # no save that still has to read its picture
             self._drop_temps()
+        if name == "library_edit" and isinstance(result, dict):
+            self.pictures.pop(result.get("picture", ""), None)  # retaken under the same file name
         if self.isVisible() and name not in ("library_search", "library_info", "library_uses"):
             self.search()
         if name == "library_remove":

@@ -369,6 +369,137 @@ def test_another_folder_is_read_only_unless_allowed(tmp_path, monkeypatch):
     assert e.library_search(mine=True)["found"] == 0 and (shared / "index.json").exists()
 
 
+# -- found in review --------------------------------------------------------------------------------------------------
+def pasted(e, kind):
+    return [n["params"] for n in e.scene.graph["nodes"].values() if n["type"] == kind][-1]
+
+
+def test_objects_behind_a_scale_land_where_they_are_put():
+    e = Engine()
+    crate(e, at=(1.0, 0.0, 1.0))
+    src = e._report["makers"]["crate"]
+
+    def scaled(g):
+        t = g.add_node("transform", "big", {"scale": 2.0})
+        for x in [x for x in g.links if x["from"] == src]:
+            g.disconnect(x["from"], x["out"], x["to"], x["in"])
+            g.connect(t, "objects", x["to"], x["in"])
+        g.connect(src, "objects", t, "objects")
+
+    e._edit("scale", scaled)
+    ref = e.library_save("Big", objects=["crate"])["ref"]
+    one_step(e, ref, [7.0, 0.0, 0.0])
+    new = next(b for b in e.scene.rigid_boxes if b.name != "crate")
+    assert np.allclose(new.position, [7.0, 0.0, 0.4]) and np.allclose(new.half_extents, 0.4)
+
+
+def test_smoke_that_rides_on_a_box_stays_on_it_and_an_impact_moves_with_its_wall():
+    e = Engine()
+    crate(e)
+    e.create_object("gas_domain", "air", lo=[-1, -1, 0], hi=[1, 1, 3], voxel_size=0.1)
+    e.create_object("gas_source", "smoke", center=[0.0, 0.0, 0.3], attach_to="crate")
+    ref = e.library_save("Smoking crate", objects=["crate", "smoke"])["ref"]
+    e.library_place(ref, [5.0, 0.0, 0.0])
+    assert np.allclose(pasted(e, "gas_source")["center"], [0.0, 0.0, 0.3])
+    assert pasted(e, "gas_source")["attach_to"] != "crate"
+    e.create_object("breakable", "wall", position=[0, 0, 0.5], half_extents=[0.5, 0.1, 0.5], impact=[0, 0, 0.5],
+                    impact_focus=1.0)
+    ref = e.library_save("Wall", objects=["wall"])["ref"]
+    e.library_place(ref, [10.0, 0.0, 0.0])
+    assert np.allclose(pasted(e, "breakable")["impact"], [10.0, 0.0, 0.5])
+
+
+def test_undo_gives_back_where_a_deleted_strap_came_from():
+    e = Engine()
+    e.create_object("strap", "belt", start=[0.0, 0.0, 1.0], end=[1.0, 0.0, 1.0])
+    ref = e.library_save("Belt", objects=["belt"])["ref"]
+    name = e.library_place(ref, [3.0, 0.0, 0.0])["objects"][0]
+    before = state(e)
+    e.delete_object(name)
+    assert name not in (e.scene.graph.get("library") or {})
+    e.undo()
+    assert state(e) == before and name in e.scene.graph["library"]
+
+
+def test_a_renamed_asset_is_restored_to_the_folder_scenes_know():
+    e = Engine()
+    crate(e)
+    ref = e.library_save("Crate", objects=["crate"])["ref"]
+    home = S.get(ref[6:])["home"]
+    e.library_edit(ref, name="Something else")
+    e.library_remove(ref)
+    e.library_restore(ref)
+    assert S.get(ref[6:])["home"] == home
+
+
+def test_a_bundle_that_clashes_adds_nothing(tmp_path, monkeypatch):
+    e = Engine()
+    crate(e)
+    a, b = (e.library_save(n, objects=["crate"])["ref"] for n in ("A", "B"))
+    out = e.library_export([a, b], str(tmp_path / "two"))["path"]
+    first, second = sorted((a, b))
+    e.library_remove(first)
+    shutil.rmtree(S.user_root() / ".trash")
+    d = S.version_dir(S.get(second[6:]))
+    v = json.loads((d / "version.json").read_text("utf-8"))
+    v["files"]["payload.json"][1] = "0" * 64
+    (d / "version.json").write_text(json.dumps(v), "utf-8")
+    with pytest.raises(CommandError, match="other contents"):
+        e.library_import(out)
+    assert [x["ref"] for x in e.library_search(mine=True)["items"]] == [second]
+
+
+@pytest.mark.parametrize("bad", [{"missing": 5}, {"bytes": [1]}, {"bytes": "x"}])
+def test_one_damaged_asset_never_stops_the_library(folder, bad):
+    e = Engine()
+    crate(e)
+    ref = e.library_save("Crate", objects=["crate"])["ref"]
+    f = folder / "broken" / "asset.json"
+    f.parent.mkdir()
+    d = json.loads((folder / S.get(ref[6:])["home"] / "asset.json").read_text("utf-8"))
+    d["versions"][0].update(bad)
+    f.write_text(json.dumps(d), "utf-8")
+    S.index().refresh()
+    assert len(S.index().damaged()) == 1
+    assert e.library_save("Another", objects=["crate"])["version"] == 1
+
+
+def test_a_new_picture_does_not_hide_a_damaged_file(tmp_path):
+    from orrunfx.terrain.images import write_png
+
+    e = Engine()
+    crate(e)
+    ref = e.library_save("Crate", objects=["crate"])["ref"]
+    pic = tmp_path / "p.png"
+    write_png(pic, np.zeros((8, 8, 3), np.uint8))
+    e.library_edit(ref, picture=str(pic))
+    assert S.verify(S.get(ref[6:])) == []
+    (S.version_dir(S.get(ref[6:])) / "payload.json").write_text("{}", "utf-8")
+    e.library_edit(ref, picture=str(pic))
+    assert S.verify(S.get(ref[6:])) == ["payload.json"]
+
+
+def test_favourite_free_materials_are_listed_without_asking_their_site(monkeypatch):
+    from orrunfx.paint import library as L
+
+    monkeypatch.setattr(L, "_list", lambda *_a, **_k: pytest.fail("asked the site"))
+    S.set_favourite("web:polyhaven/rusty_metal_02", True)
+    S.used("web:ambientcg/Wood001")
+    assert [r["ref"] for r in SRC.find(favourites=True)] == ["web:polyhaven/rusty_metal_02"]
+    assert [r["ref"] for r in SRC.find(recent=True)] == ["web:ambientcg/Wood001"]
+
+
+def test_files_a_model_reads_but_are_gone_are_named(tmp_path):
+    from orrunfx.library.files import closure
+
+    (tmp_path / "a.obj").write_text("mtllib my mats.mtl\n", "utf-8")
+    (tmp_path / "my mats.mtl").write_text("map_Kd skin colour.png\nmap_Bump -bm 0.5 -o 0 0 0 bump map.png\n", "utf-8")
+    (tmp_path / "skin colour.png").write_bytes(b"x")
+    have, gone = closure(tmp_path / "a.obj")
+    assert [f.name for f in have] == ["a.obj", "my mats.mtl", "skin colour.png"]
+    assert gone == [str(tmp_path / "bump map.png")]
+
+
 # -- size -------------------------------------------------------------------------------------------------------------
 def test_ten_thousand_assets_search_quickly(folder):
     from orrunfx_testing import assert_fast

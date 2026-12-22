@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -72,12 +73,12 @@ def walk(value: Any, change: Callable[[str], str]) -> Any:
     return change(value)
 
 
-def closure(path: str | Path) -> list[Path]:
-    """``path`` and every file it reads: a glTF's buffers and pictures, an OBJ's materials and their pictures, a USD
+def closure(path: str | Path) -> tuple[list[Path], list[str]]:
+    """(``path`` and every file it reads, those that are not on this computer): a glTF's buffers and pictures, an OBJ's materials and their pictures, a USD
     layer's layers and textures, everything in a brick store folder. ``path`` comes first."""
     p = Path(path)
     if p.is_dir():
-        return [p / "meta.json", *sorted(f for f in p.rglob("*") if f.is_file() and f != p / "meta.json")]
+        return [p / "meta.json", *sorted(f for f in p.rglob("*") if f.is_file() and f != p / "meta.json")], []
     ext = p.suffix.lower()
     out = [p]
     if ext in (".gltf", ".glb"):
@@ -89,10 +90,26 @@ def closure(path: str | Path) -> list[Path]:
     elif ext in USD:
         out += _usd_files(p)
     seen: dict[str, Path] = {}
+    absent: dict[str, None] = {}
     for f in out:
         if f.is_file():
             seen.setdefault(os.path.normcase(os.path.abspath(f)), Path(os.path.abspath(f)))
-    return list(seen.values())
+        else:
+            absent[os.path.abspath(f)] = None
+    return list(seen.values()), list(absent)
+
+
+# a texture line's options in an .mtl file, with how many values follow ("map_Bump -bm 0.5 skin colour.png")
+_MTL_OPTIONS = re.compile(r"-(?:(?:blendu|blendv|cc|clamp|imfchan|texres|type|bm|boost)\s+\S+|mm\s+\S+\s+\S+"
+                          r"|[ost](?:\s+-?[\d.]+(?:e-?\d+)?){1,3})\s+", re.IGNORECASE)
+
+
+def _mtl_picture(rest: str) -> str:
+    """The file name of a texture line (it may hold spaces)."""
+    rest = rest.strip()
+    while m := _MTL_OPTIONS.match(rest):
+        rest = rest[m.end():]
+    return rest
 
 
 def _obj_files(p: Path) -> list[Path]:
@@ -101,21 +118,22 @@ def _obj_files(p: Path) -> list[Path]:
         libs = [ln.split(maxsplit=1)[1].strip() for ln in f if ln.startswith("mtllib ") and len(ln.split()) > 1]
     for lib in libs:
         m = p.parent / lib
+        out.append(m)
         if not m.is_file():
             continue
-        out.append(m)
         for ln in m.read_text(encoding="utf-8", errors="replace").splitlines():
-            w = ln.split()
+            w = ln.split(maxsplit=1)
             if len(w) > 1 and (w[0].lower().startswith("map_") or w[0].lower() in ("bump", "disp", "norm")):
-                out.append(m.parent / w[-1])
+                out.append(m.parent / _mtl_picture(w[1]))
     return out
 
 
 def _usd_files(p: Path) -> list[Path]:
     from pxr import UsdUtils
 
-    layers, assets, _missing = UsdUtils.ComputeAllDependencies(str(p))
-    return [Path(x) for x in [*(ly.realPath for ly in layers), *map(str, assets)] if x]
+    layers, assets, missing = UsdUtils.ComputeAllDependencies(str(p))
+    return [Path(x) for x in [*(ly.realPath for ly in layers), *map(str, assets),
+                              *(os.path.join(p.parent, str(m)) for m in missing)] if x]
 
 
 class Collector:
@@ -132,9 +150,10 @@ class Collector:
         if key in self.names:
             return self.names[key]
         try:
-            files = closure(path)
+            files, absent = closure(path)
         except Exception as e:  # noqa: BLE001 - a damaged glTF or USD file: say which
             raise FilesError(f"could not read {os.path.basename(path)}: {e}") from None
+        self.missing += [f for f in absent if f not in self.missing]
         main = files[0]
         try:
             top = Path(os.path.commonpath([str(f.parent) for f in files]))

@@ -173,6 +173,8 @@ def check(d) -> dict:
     for v in versions:
         if not isinstance(v, dict) or not isinstance(v.get("v"), int) or isinstance(v["v"], bool) or v["v"] < 1:
             raise LibraryError("the asset's versions are damaged")
+        if not isinstance(v.get("bytes") or 0, int) or not isinstance(v.get("missing") or [], list):
+            raise LibraryError("the asset's versions are damaged")
         seen.append({"v": v["v"], "saved": str(v.get("saved", ""))[:40], "note": str(v.get("note", ""))[:300],
                      "bytes": int(v.get("bytes") or 0), "picture": str(v.get("picture") or ""),
                      "missing": [str(m)[:F.MAX_PATH] for m in v.get("missing") or []][:200]})
@@ -236,7 +238,7 @@ class Index:
                     self.reads += 1
                     try:
                         new[home] = {"stamp": stamp, "meta": check(_read(Path(f)))}
-                    except (OSError, ValueError, RecursionError) as e:
+                    except (OSError, ValueError, TypeError, OverflowError, RecursionError) as e:
                         new[home] = {"stamp": stamp, "error": str(e)}
             changed = new != old
             self._rows = new
@@ -309,7 +311,7 @@ def payload(a: dict, v: int | None = None) -> dict:
     d = version_dir(a, v)
     try:
         p = _read(d / "payload.json")
-    except (OSError, ValueError, RecursionError) as e:
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError) as e:
         raise LibraryError(f"{a['name']} v{version_of(a, v)['v']} could not be read: {e}") from None
     if not isinstance(p, dict):
         raise LibraryError(f"{a['name']} is damaged")
@@ -427,11 +429,15 @@ def set_picture(asset_id: str, picture: str | Path) -> dict:
         a = get(asset_id)
         _may_write(a)
         d, last = version_dir(a), a["versions"][-1]
+        try:  # what was saved stays on the list as it was, so a damaged file is still found out (``verify``)
+            listed = {k: v for k, v in _read(d / "version.json")["files"].items() if k not in PICTURES}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise LibraryError(f"{a['name']} v{last['v']} is damaged: its list of files can't be read") from None
         name = _picture_into(picture, d)
         for other in PICTURES:
             if other != name:
                 (d / other).unlink(missing_ok=True)
-        _write(d / "version.json", {"files": _files_of(d)})
+        _write(d / "version.json", {"files": {**listed, name: _files_of(d)[name]}})
         _put(a["home"], {**a, "versions": [*a["versions"][:-1], {**last, "picture": name}]})
         return get(asset_id)
 
@@ -463,7 +469,7 @@ def trash() -> list[dict]:
         for d in bin_.iterdir():
             try:
                 out.append({**check(_read(d / "asset.json")), "home": str(d)})
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError, OverflowError, RecursionError):
                 continue
     return out
 
@@ -474,7 +480,7 @@ def restore(asset_id: str) -> dict:
         if a is None:
             raise LibraryError(f"no removed asset {asset_id!r} in the trash")
         d = Path(a["home"])
-        to = d.parent.parent / f"{_slug(a['name'])}-{a['id']}"
+        to = d.parent.parent / re.sub(r"\.\d+$", "", d.name)  # the folder it had: scenes name files in it
         if to.exists():
             raise LibraryError(f"{a['name']} is in the library already")
         os.replace(d, to)
@@ -568,22 +574,26 @@ def bring_in(path: str | Path) -> list[dict]:
         out = []
         with _LOCK:
             have = {a["id"]: a for a in index().refresh() if os.path.dirname(a["home"]) == str(root)}
+            for meta in todo:  # everything is compared before anything is added
+                a = have.get(meta["id"])
+                mine = {v["v"] for v in a["versions"]} if a else set()
+                for v in meta["versions"]:
+                    if a and v["v"] in mine and _payload_digest(tmp / meta["id"] / f"v{v['v']}") != _payload_digest(
+                            version_dir(a, v["v"])):
+                        raise LibraryError(f"{meta['name']} v{v['v']} is in your library with other contents; remove "
+                                           "yours first. Nothing was added")
             for meta in todo:
                 a = have.get(meta["id"])
                 home = Path(a["home"]) if a else root / f"{_slug(meta['name'])}-{meta['id']}"
                 home.mkdir(exist_ok=True)
                 mine = {v["v"]: v for v in a["versions"]} if a else {}
                 for v in meta["versions"]:
-                    src, dst = tmp / meta["id"] / f"v{v['v']}", home / f"v{v['v']}"
                     if v["v"] in mine:
-                        same = _payload_digest(src) == _payload_digest(dst)
-                        if not same:
-                            raise LibraryError(f"{meta['name']} v{v['v']} is in your library with other contents; "
-                                               "rename or remove yours first")
                         continue
+                    dst = home / f"v{v['v']}"
                     if dst.exists():
                         shutil.rmtree(dst)
-                    os.replace(src, dst)
+                    os.replace(tmp / meta["id"] / dst.name, dst)
                     mine[v["v"]] = v
                 _put(home, {**(a or meta), "versions": [mine[k] for k in sorted(mine)]})
                 out.append(get(meta["id"]))

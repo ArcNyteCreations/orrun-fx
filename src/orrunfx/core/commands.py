@@ -1043,6 +1043,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             self._checkpoint(f"delete {name}")
             self.scene.remove(name)
             if self.scene.graph is not None:
+                self.scene.graph = dict(self.scene.graph)  # the undo step keeps the graph as it was
                 _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
             self._invalidate()
             return {"deleted": name}

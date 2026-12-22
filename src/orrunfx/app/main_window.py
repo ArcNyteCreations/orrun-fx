@@ -4698,6 +4698,12 @@ class MainWindow(QMainWindow):
             self._on_library_done(name, result, origin)
             if name == "library_place" and isinstance(result, dict) and "scene" in result:
                 name = "new_scene"  # another scene opened, without a file of its own: Save asks where
+                self.preset = self.scene_path = self.recovered_from = None
+                for a in self.preset_actions.values():
+                    a.setChecked(False)
+                self._clear_cache()
+                if origin == "UI" and self.engine.scene.object_names():
+                    self.send("build")
         said = done_text(name, result) if origin == "UI" else None
         if said:
             self._exporting = None
