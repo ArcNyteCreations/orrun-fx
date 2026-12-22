@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One character's tissue, stepped a frame at a time: the character solver's "tissue" tier (docs/plans/flesh-sim.md).
+
+It answers like ``splatchar.flesh.solver.FleshSolver``: ``set_pose`` says where the rig is at the end of the frame,
+``step_frame`` gets there, ``points`` is the character's own skin. Skin the tissue does not reach (head, hands, feet)
+follows the rig as usual."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .model import TissueModel, skinned
+from .muscles import effort_map, efforts
+from .setup import triangles
+from .skin import Bind, Relax
+
+PARTS = 4  # calls per frame: bones move in a straight line within a call, so a frame is cut into smooth pieces
+CONTACT_K = 4000.0  # [N/m]
+REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
+RAMP = 12  # frames to reach a first pose that is not the rest pose
+
+
+class TissueSolver:
+    def __init__(self, model: TissueModel, ch, fps: float = 24.0):
+        """``ch``: the splatchar character the tissue was made for."""
+        self.model, self.fps, self.character = model, float(fps), ch
+        body = ch.body
+        self.rest = np.asarray(body.points, float)
+        J = len(ch.skeleton.joints)
+        self.W = np.zeros((len(self.rest), J))
+        for c in range(np.shape(body.joint_indices)[1]):
+            np.add.at(self.W, (np.arange(len(self.rest)), np.asarray(body.joint_indices)[:, c]), np.asarray(body.joint_weights, float)[:, c])
+        self.W /= np.maximum(self.W.sum(1, keepdims=True), 1e-12)
+        self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
+        self.bind = Bind(self.rest, model.x, model.tet)
+        self.faces = triangles(ch)
+        self.relax = Relax(self.rest, self.faces, reach=0.015)
+        self.rig_names = [m.name for m in ch.muscles]
+        self.rows = effort_map(model.names, self.rig_names)
+        self.core = None
+        self.reset()
+
+    # -- stepping ------------------------------------------------------------------------------------------------------
+    def reset(self) -> None:
+        self.close()
+        self.world = np.asarray(self.character.skeleton.bind, float).copy()
+        self.goal, self.effort = self.world.copy(), np.zeros(len(self.rows), np.float32)
+        self.goal_effort = self.effort.copy()
+        self.x = self.rest.copy()
+        self.v = np.zeros_like(self.rest)
+        self.nodes = self.model.x.copy()
+        self.frame, self._started = 0, False
+
+    def _open(self):
+        from ..solid.core import SolidCore
+
+        s = self.model.settings
+        c = self.core = SolidCore(self.model.m)
+        c.newton_steps, c.cg_iterations = s.newton, s.cg
+        c.carry, c.cmesh_mu = True, 0.0
+        c.rest_min, c.contact_k = REST_MIN, CONTACT_K
+        self.placed = self.model.pose(self.world)
+        self._solid_set = False
+        return c
+
+    def close(self) -> None:
+        if getattr(self, "core", None) is not None:
+            self.core.close()
+        self.core = None
+
+    def set_pose(self, world, activation: dict | None = None, prims=None) -> None:
+        self.goal = np.asarray(world, float).copy()
+        self.goal_effort = self.model.settings.flex * efforts(self.rows, self.rig_names, activation)
+
+    def step_frame(self) -> None:
+        c = self.core or self._open()
+        if not self._started:  # the body starts at rest: walk it to the shot's first pose before the shot begins
+            self._started = True
+            self._root = self._follow(self.goal)
+            far = np.abs(self.goal - self._root @ self.world).max() > 1e-6 or self.goal_effort.any()
+            a, e = self.world, self.effort
+            for k in range(RAMP if far else 0):
+                w = (k + 1) / RAMP
+                w = w * w * (3 - 2 * w)
+                self._advance(c, blend(a, np.linalg.inv(self._root) @ self.goal, w), (1 - w) * e + w * self.goal_effort)
+            if far:
+                for _ in range(RAMP // 2):
+                    self._advance(c, self.world, self.effort)
+            old = self.x
+        else:
+            old = self.x
+            self._advance(c, np.linalg.inv(self._root) @ self.goal, self.goal_effort)
+        self._read(c)
+        self.v = (self.x - old) * self.fps if self.frame else np.zeros_like(self.x)
+        self.frame += 1
+
+    def _follow(self, world):
+        """The body's own frame: where its root stood when the shot began. Tissue is solved near the origin, so a character
+        far away loses no precision; travel within the shot is real motion."""
+        return np.asarray(world, float)[self.model.bones.of["pelvis"]] @ self.model.bones.inv[self.model.bones.of["pelvis"]]
+
+    def _advance(self, c, world, effort) -> None:
+        s, old, e0 = self.model.settings, self.world, self.effort
+        for k in range(PARTS):
+            nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS))
+            w = (k + 0.5) / PARTS
+            c.set_activation(((1 - w) * e0 + w * effort)[: self.model.groups].astype(np.float32))
+            c.set_kinematic(self.placed[0], nxt[0])
+            if len(nxt[1]):
+                rate = self.fps * PARTS
+                c.set_collider_mesh(0.5 * (self.placed[1] + nxt[1]), None if self._solid_set else self.model.bone_tris, (nxt[1] - self.placed[1]) * rate)
+                self._solid_set = True
+            c.step(1 / self.fps / PARTS, max(1, s.substeps // PARTS))
+            self.placed = nxt
+        self.world, self.effort = np.asarray(world, float).copy(), np.asarray(effort, np.float32).copy()
+
+    def _read(self, c) -> None:
+        x = c.positions().astype(np.float64)
+        if not np.isfinite(x).all():
+            raise RuntimeError("the flesh simulation broke down (values out of range); try more substeps")
+        self.nodes = x
+        p = skinned(self.rest, self.W, self.world @ self.inv)
+        in_ = self.bind.covered
+        p[in_] = self.bind(x)[in_]
+        p = self.relax(p, self.model.settings.smooth)
+        R = self._root
+        self.x = p @ R[:3, :3].T + R[:3, 3]
+
+    # -- results -------------------------------------------------------------------------------------------------------
+    def points(self) -> np.ndarray:
+        return self.x.copy()
+
+    def normals(self) -> np.ndarray:
+        f, p = self.faces, self.x
+        fn = np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]])
+        n = np.stack([np.bincount(f.ravel(), np.repeat(fn[:, k], 3), len(p)) for k in range(3)], 1)
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
+    def velocities(self) -> np.ndarray:
+        return self.v
+
+    def anchors(self) -> np.ndarray:
+        return skinned(self.rest, self.W, self._root @ self.world @ self.inv)
+
+    def stats(self) -> dict:
+        J = self.model.J(self.nodes)
+        return {"frame": self.frame, "particles": len(self.nodes), "pieces": len(self.model.tet), "inside_out": int((J <= 0).sum()),
+                "max_slide_m": 0.0, "kinetic_energy": 0.5 * float(self.model.m.mass @ (self.core.velocities().astype(float) ** 2).sum(1)) if self.core else 0.0}
+
+
+def blend(a, b, w: float) -> np.ndarray:
+    """Joint matrices between two poses: turns on the shortest arc, places in a straight line."""
+    from scipy.spatial.transform import Rotation
+
+    R0, R1 = Rotation.from_matrix(a[:, :3, :3]), Rotation.from_matrix(b[:, :3, :3])
+    out = np.asarray(b, float).copy()
+    out[:, :3, :3] = (R0 * Rotation.from_rotvec(w * (R0.inv() * R1).as_rotvec())).as_matrix()
+    out[:, :3, 3] = (1 - w) * a[:, :3, 3] + w * b[:, :3, 3]
+    return out

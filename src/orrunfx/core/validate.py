@@ -18,7 +18,7 @@ from typing import Any
 from . import params as P
 
 SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair", "field")
-CHARACTER_TIERS = ("hero", "background", "crowd", "far")  # splatchar FleshSettings.preset levels
+CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # splatchar FleshSettings.preset levels; tissue = orrunfx.flesh
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 MAX_NAME = 128

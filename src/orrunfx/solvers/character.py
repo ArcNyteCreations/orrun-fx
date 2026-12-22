@@ -437,7 +437,16 @@ def check_character(c: Character) -> dict:
     from splatchar.flesh.solver import FleshSettings
 
     try:
-        FleshSettings.preset(c.tier, **c.flesh)
+        if c.tier == "tissue":
+            from ..flesh.model import TissueSettings
+            from ..flesh.setup import refusal
+
+            TissueSettings.of(c.flesh)
+            why = refusal(ch)
+            if why:
+                raise ValueError(f"character {c.name!r} can't have simulated muscle and skin: {why}")
+        else:
+            FleshSettings.preset(c.tier, **c.flesh)
     except TypeError as e:
         raise ValueError(f"character {c.name!r}: unknown flesh setting ({e})") from None
     return {"character": ch.name, "joints": len(joints), "skin_points": _skin_count(ch),
@@ -572,9 +581,16 @@ class CharacterSolver:
         self.runs = []
         for c in scene.characters:
             ch = load_character(c)
-            settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
-            sol = FleshSolver(settings)
-            sol.build(ch, device, sheet=getattr(ch, "sheet", None))
+            if c.tier == "tissue":  # real muscle, fat and skin (docs/plans/flesh-sim.md)
+                from ..flesh.model import TissueSettings
+                from ..flesh.setup import prepare
+                from ..flesh.solver import TissueSolver
+
+                sol = TissueSolver(prepare(ch, c.package, TissueSettings.of(c.flesh)), ch, self.fps)
+            else:
+                settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
+                sol = FleshSolver(settings)
+                sol.build(ch, device, sheet=getattr(ch, "sheet", None))
             run = _Run(c, ch, sol, offset=np.asarray(c.position, float))
             from ..scene.usd_character import triangulate
 
@@ -704,7 +720,7 @@ class CharacterSolver:
             p = r.flesh.points() + r.offset
             lo.append(p.min(0))
             hi.append(p.max(0))
-            sp.append(float(np.linalg.norm(r.flesh.v.numpy(), axis=1).max(initial=0.0)))
+            sp.append(float(np.linalg.norm(r.flesh.velocities(), axis=1).max(initial=0.0)))
         return Regions(np.array(lo), np.array(hi), np.array(sp))
 
     def set_relevance(self, levels, policy: str = "freeze") -> bool:
@@ -865,7 +881,14 @@ class CharacterSolver:
         return run
 
     def state_arrays(self) -> list:
-        return [r.flesh.x for r in self.runs] + [r.flesh.v for r in self.runs]
+        """Tissue runs keep their state on the sims' Vulkan device and check it themselves (TissueSolver._read)."""
+        runs = [r for r in self.runs if r.obj.tier != "tissue"]
+        return [r.flesh.x for r in runs] + [r.flesh.v for r in runs]
+
+    def close(self) -> None:
+        for r in self.runs:
+            if hasattr(r.flesh, "close"):
+                r.flesh.close()
 
     def stats(self) -> dict:
         out = {}

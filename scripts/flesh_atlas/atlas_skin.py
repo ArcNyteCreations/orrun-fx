@@ -1,22 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Atlas skin (BodyParts3D 4.0, thin double wall with holes) as one closed surface: python atlas_skin.py isa.zip atlas_skin.npz.
+"""Atlas skin (BodyParts3D 4.0, thin double wall with holes) as one closed surface.
 
 The wall is thickened by two 2.5 mm voxels, flooded from outside and thinned again (72.5 litres, an adult body)."""
-import sys
-from pathlib import Path
-
 import numpy as np
 import scipy.ndimage as nd
 import trimesh
 import warp as wp
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "flesh-arm"))
-from build_arm import load  # noqa: E402
+from bp3d import load
 
 H, CLOSE = 2.5, 2  # mm, voxels
 
 
-def main(path, out):
+def closed_skin(path):
+    """(vertices [m], faces, height of the floor in the atlas [m])"""
     v, f = load(path, ["Skin"])["Skin"]
     lo = v.min(0) - 12
     dims = np.ceil((v.max(0) + 12 - lo) / H).astype(int)
@@ -33,9 +29,5 @@ def main(path, out):
     x = np.asarray(m.vertices) * 1e-3
     floor = x[:, 2].min()
     x[:, 2] -= floor  # feet on the ground, as the rig wants; add ``floor`` back for atlas coordinates
-    np.savez_compressed(out, v=x.astype(np.float32), f=np.asarray(m.faces, np.int32), floor=floor)
-    print("litres", round(float(solid.sum()) * H**3 * 1e-6, 1), "closed", m.is_watertight, "floor", floor)
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    print("litres", round(float(solid.sum()) * H**3 * 1e-6, 1), "closed", m.is_watertight)
+    return x, np.asarray(m.faces, np.int32), float(floor)

@@ -1,19 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Z-Anatomy's back and abdomen muscles moved into the BodyParts3D atlas: python extra.py isa.zip raw.npz extra.npz
+"""Z-Anatomy's back and abdomen muscles moved into the BodyParts3D atlas.
 
 Both sets show the same person, posed a little differently: each bone is laid on its twin (turned, moved, scaled), and the
 muscles follow the bones round them smoothly."""
-import sys
-from pathlib import Path
-
 import numpy as np
 import trimesh
+from bp3d import load
 from scipy.spatial import cKDTree
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "flesh-arm")]
-from build_arm import load  # noqa: E402
-from fit_atlas import Spline, whole  # noqa: E402
-from shapes import ORD  # noqa: E402
+from orrunfx.flesh.fit import Spline, whole
+from orrunfx.flesh.shapes import ORD
 
 TWINS = {"Sacrum": "Sacrum", "Body of sternum": "Body of sternum", **{f"Vertebra T{i + 1}": f"{o} thoracic vertebra" for i, o in enumerate(ORD)},
          **{f"Vertebra L{i + 1}": f"{o} lumbar vertebra" for i, o in enumerate(ORD[:5])}}
@@ -21,7 +17,8 @@ for s, side in (("l", "Left"), ("r", "Right")):
     TWINS |= {f"{n}.{s}": f"{side} {n.lower()}" for n in ("Humerus", "Scapula", "Hip bone", "Femur", "Clavicle", *(f"{o} rib" for o in ORD))}
 
 
-def main(zip_, raw, out):
+def on_twin_bones(zip_, raw, names):
+    """name -> (vertices [mm], faces) of the muscles, in the atlas"""
     d, twins = np.load(raw), load(zip_, list(TWINS.values()))
     pick = lambda v, f, n: trimesh.Trimesh(v, f, process=False).sample(n, seed=0)  # noqa: E731
     at, by = [], []
@@ -48,10 +45,6 @@ def main(zip_, raw, out):
         v, f = v + c + Spline(at[near], by[near] - c)(v), d[n + "|f"]
         if trimesh.Trimesh(v, f, process=False).volume < 0:  # mirrored in Z-Anatomy, so its faces point inwards
             f = f[:, ::-1]
-        data[name + "|v"], data[name + "|f"] = v.astype(np.float32), f
-        print(name, len(v), "points", data[name + "|v"].min(0).round(), data[name + "|v"].max(0).round())
-    np.savez_compressed(out, **data)
+        data[name] = v, f
+    return {n: data[n] for n in names}
 
-
-if __name__ == "__main__":
-    main(*sys.argv[1:4])
