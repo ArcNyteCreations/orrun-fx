@@ -29,6 +29,9 @@ Candle and torch read as bright flames at their real size beside ordinary lights
 3. Tests, docs, and before and after pictures. The Library's candle and torch pictures once PR 633 has merged.
 
 ## Out of scope
+A glow change without simulating again: like `look`, it counts as an edit of the domain, so the sim restarts and an old
+bake is not reused. Safe, but slow for tuning; both settings would be freed together.
+
 The combustion model, flame colour, sampling a flame as a light source, and what big fires look like.
 
 ## Acceptance
