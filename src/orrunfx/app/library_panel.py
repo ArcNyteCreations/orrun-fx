@@ -9,6 +9,7 @@ threads; the scene never waits for them.
 
 from __future__ import annotations
 
+import copy
 import os
 import tempfile
 import threading
@@ -16,6 +17,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QAbstractListModel, QMimeData, QModelIndex, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QImageReader, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -737,7 +739,7 @@ class LibraryPanel(QWidget):
         d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         def go():
-            pic = "" if kind in ("model", "sky") else self.view_picture()
+            pic = "" if kind in ("model", "sky") else self.view_picture(args.get("objects", ()))
             self.win.send_args("library_save", {**d.values(), "kind": kind, "picture": pic, **args})
 
         d.accepted.connect(go)
@@ -754,12 +756,27 @@ class LibraryPanel(QWidget):
         kind = "model" if file.lower().endswith(MODELS) else "sky"
         self.save(kind, f"Save {Path(file).name} to the library", Path(file).stem.replace("_", " "), file=file)
 
-    def view_picture(self) -> str:
-        """The shot as it is now, as a small picture file ("" when the view can't be read)."""
-        px = self.win.view_thumbnail()
-        if px.isNull():
+    def view_picture(self, names=()) -> str:
+        """The shot as it is now, as a small picture file ("" when the view can't be read). With ``names``, the camera
+        moves in on them for the picture (not in Rendered, which needs a while to clear)."""
+        from .view_image import view_image
+
+        vp = self.win.viewport
+        boxes = [(c.min(0), c.max(0)) for n in names if (c := vp.object_corners(n)) is not None]
+        live = vp.overlay_field
+        if live is not None and live.node in names:
+            boxes.append((live.lo, live.hi))
+        kept = vp.camera
+        try:
+            if boxes and vp.shading != "rendered":
+                vp.camera = copy.copy(kept)
+                vp.camera.frame(np.min([b[0] for b in boxes], 0), np.max([b[1] for b in boxes], 0))
+                vp.camera.distance *= 0.8
+            img = view_image(vp, 960, 640)
+        finally:
+            vp.camera = kept
+        if img.isNull():
             return ""
-        img = px.toImage()
         img.setDevicePixelRatio(1.0)
         w = min(img.width(), int(img.height() * 1.5))
         h = min(img.height(), int(w / 1.5))
@@ -767,7 +784,7 @@ class LibraryPanel(QWidget):
         img = img.scaled(480, 320, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         fd, name = tempfile.mkstemp(prefix="orrun-library-", suffix=".jpg")
         os.close(fd)
-        if not img.convertToFormat(QImage.Format.Format_RGB888).save(name, "JPG", 88):
+        if not img.convertToFormat(QImage.Format.Format_RGB888).save(name, quality=88):  # a .jpg by its name
             os.unlink(name)
             return ""
         self._temps.append(name)  # deleted once the command has read it

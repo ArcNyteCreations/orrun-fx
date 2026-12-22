@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PySide6.QtCore import QMimeData, QPointF, Qt
-from PySide6.QtGui import QDropEvent
+from PySide6.QtGui import QDropEvent, QImage
 from PySide6.QtWidgets import QApplication
 
 from orrunfx_testing import wait_until  # noqa: E402
@@ -94,7 +94,7 @@ def test_lighting_and_effects_by_the_button_are_one_undo_step(app, window):
 def test_save_then_drag_into_the_shot_lands_under_the_cursor(app, window, monkeypatch):
     w, p = window, window.library_panel
     w.select("crate")
-    monkeypatch.setattr(LP.LibraryPanel, "view_picture", lambda self: "")
+    monkeypatch.setattr(LP.LibraryPanel, "view_picture", lambda self, names=(): "")
     p.save_selected()
     d = p.findChild(LP.SaveDialog)
     assert d.name.text() == "crate"
@@ -246,6 +246,23 @@ def test_several_dropped_files_are_all_saved(app, window, tmp_path):
                            Qt.KeyboardModifier.NoModifier))
     idle(app, w)
     assert {"dawn sky", "dusk sky"} <= {r["name"] for r in p.rows.rows}
+
+
+def test_the_picture_of_a_saved_object_frames_it_and_leaves_the_view_alone(app, window):
+    w = window
+    vp = w.viewport
+    vp.camera.distance *= 6.0
+    before = (vp.camera, vp.camera.distance)
+    pic = w.library_panel.view_picture(["crate"])
+    near, far = QImage(pic), QImage(w.library_panel.view_picture())
+    assert (vp.camera, vp.camera.distance) == before
+    corner = [near.pixelColor(8, 8), far.pixelColor(8, 8)]
+
+    def covered(img, bg):
+        return sum(abs(img.pixelColor(x, y).lightness() - bg.lightness()) > 25 for x in range(0, img.width(), 8)
+                   for y in range(0, img.height(), 8))
+
+    assert near.width() > 100 and covered(near, corner[0]) > 3 * covered(far, corner[1])
 
 
 def test_late_answers_from_an_older_search_are_dropped(app, window):
