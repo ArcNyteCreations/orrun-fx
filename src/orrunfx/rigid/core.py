@@ -94,6 +94,7 @@ class RigidCore:
         self.debris = None  # rigid.debris.RigidDebris
         self.parity = 0
         self.sweeps = self.nb <= SWEEP_BODIES
+        self.any_asleep = False  # (kept by write): the kernels that wake bodies are left out while nobody sleeps
         self.colours = LATE  # solved in turn, see fit_colours
         self._recs: dict = {}
         self.b: dict = {}
@@ -215,7 +216,7 @@ class RigidCore:
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def _recording(self, h: float, steps: int = 1):
-        key = (h, self.parity, self.iterations, self.break_rounds, steps)
+        key = (h, self.parity, self.iterations, self.break_rounds, steps, self.any_asleep)
         rec = self._recs.get(key)
         if rec is not None:
             return rec
@@ -234,15 +235,17 @@ class RigidCore:
             rec.dispatch(k[name], n, PUSH.pack(address, h, par, a, b), barrier=barrier)
 
         go("rb_aabb", ng)
-        go("rb_alert", nb)
+        if self.any_asleep:
+            go("rb_alert", nb)
         go("rb_pair_mask", nb * ((ng + 31) // 32))
         go("rb_pair_count", nb + 1)
         self.scan.record(rec, self.b["pair_n"], self.b["pair_n"], nb + 1)
         go("rb_pair_write", nb + 1)
         go("rb_collide", cap)
-        go("rb_wake_mark", max(cap, nb))
-        go("rb_wake_apply", nb)
-        go("rb_predict", max(nb, m))
+        if self.any_asleep:
+            go("rb_wake_mark", max(cap, nb))
+            go("rb_wake_apply", nb)
+        go("rb_predict", max(nb, m), barrier=False)  # (the next one clears a list of its own)
         go("rb_adj_clear", nb + 1)
         go("rb_adj_count", cap)
         self.scan.record(rec, self.b["rev_n"], self.b["rev_at"], nb + 1)
@@ -250,7 +253,7 @@ class RigidCore:
         go("rb_adj_fill", cap)
         go("rb_adj_sort", nb)
         for r in range(COLOUR_ROUNDS):
-            go("rb_colour", nb, r, r & 1)
+            go("rb_colour", nb, r, r & 1, barrier=r < COLOUR_ROUNDS - 1)  # (nor does the clearing after it touch colours)
         half = COLOUR_ROUNDS & 1
         go("rb_order_clear", LATE + 1)
         go("rb_order_count", nb, 0, half)
@@ -285,20 +288,26 @@ class RigidCore:
             self.parity ^= n & 1
             steps -= n
 
-    def fit_colours(self) -> None:
+    def fit_colours(self, c: np.ndarray | None = None) -> None:
         """Record only as many colours as the bodies used lately, with some to spare (once a frame): on a GPU an empty
         dispatch costs as much as a small one. Bodies that need a later colour before the next frame are solved together."""
         if self.sweeps:
             return  # (an empty colour costs it nothing)
-        c = self.read("counters", np.int32)
+        c = self.read("counters", np.int32) if c is None else c
         need = min(LATE, max(int(c[5]), 0) + 2) if c[1] else LATE
-        if need > self.colours or need < self.colours - 5:  # (re-recording costs more than a few empty dispatches)
-            self.colours = min(LATE, 4 * math.ceil((need + 1) / 4))
+        if need > self.colours or need < self.colours - 3:  # (re-recording costs more than a few empty dispatches)
+            self.colours = min(LATE, 2 * math.ceil(need / 2))
             self.touch()
 
-    def grow(self) -> bool:
+    def end_frame(self) -> None:
+        """Once a frame: room for more contacts, and as many colours as the bodies use."""
+        c = self.read("counters", np.int32)
+        self.grow(c)
+        self.fit_colours(c)
+
+    def grow(self, c: np.ndarray | None = None) -> bool:
         """More room for pairs when the last steps came close to filling it (once a frame). True if it grew."""
-        need = int(self.read("counters", np.int32)[2])
+        need = int((self.read("counters", np.int32) if c is None else c)[2])
         if need <= 0.7 * self.cap:
             return False
         old_at, old, cap = self.read("pair_at", np.uint32), self.read("pair"), self.cap
@@ -346,6 +355,8 @@ class RigidCore:
 
     def write(self, name: str, a: np.ndarray, dtype=np.float32) -> None:
         raw = np.ascontiguousarray(np.asarray(a, dtype)).ravel().view(np.uint8)
+        if name == "held":
+            self.any_asleep = bool((raw.view(np.int32) & 1).any())
         size = self.b[name].size
         if raw.nbytes < size:
             raw = np.concatenate([raw, np.zeros(size - raw.nbytes, np.uint8)])

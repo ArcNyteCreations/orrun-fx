@@ -297,8 +297,7 @@ class SlangRigidSolver:
             assert self.sleep is not None
             self.sleep.frames_asleep += self.core.nb
             return
-        self.core.grow()
-        self.core.fit_colours()
+        self.core.end_frame()
         if self.sleep is not None:
             if self.sleep.end_frame(frame_dt) and self.debris is None and not self._frozen.any():
                 self._idle = self.core.read("force")[: 6 * self.core.nb].reshape(-1, 6)
