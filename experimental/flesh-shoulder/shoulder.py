@@ -62,6 +62,12 @@ class Shoulder(Arm):  # reuses J, report and carry
             m.tri = self.tri.astype(np.int32)
             m.tri_p = np.concatenate([np.linalg.inv(Dm).reshape(-1, 4), 0.5 * ln[:, None], np.tile([skin, skin, 0.0], (len(z), 1))], 1).astype(np.float32)
         self.m = m
+        # the upper arm bone, 4 mm in: the shoulder muscles slide over its ball instead of sinking into it
+        v, f = d["b2_v"].astype(np.float64), d["b2_f"]
+        n, vn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), np.zeros_like(v)
+        for k in range(3):
+            np.add.at(vn, f[:, k], n)
+        self.bone_pts, self.bone_tris = v - 0.004 * vn / np.linalg.norm(vn, axis=1, keepdims=True), f
         self.groups = int(self.muscle.max()) + 1
         self.weights = self._weights(d["tet"])
 
@@ -112,6 +118,10 @@ class Shoulder(Arm):  # reuses J, report and carry
             w = self.hold == i + 1
             out[w] = self.x[w] @ R.T + t
         return out
+
+    def bone(self, *a, **k):
+        R, t = self.bones(*a, **k)[HUMERUS - 1]
+        return self.bone_pts @ R.T + t
 
     def activation(self, a):
         act = np.zeros(self.groups, np.float32)

@@ -28,13 +28,13 @@ def main():
     for case in ENV("FLESH_CASES", "side,front").split(","):
         deg, axis, roll = CASES[case]
 
-        def pose(t):
+        def at(t):
             k = smooth(t / move)
-            return s.posed(np.radians(deg) * k, axis, np.radians(roll) * k)
+            return np.radians(deg) * k, axis, np.radians(roll) * k
 
         worst = []
         marks = range(1, frames + 1)
-        x, keep, tm = play(s, pose, lambda t: float(smooth(t / move)), frames, sub, newton, cg, marks)
+        x, keep, tm = play(s, lambda t: s.posed(*at(t)), lambda t: float(smooth(t / move)), frames, sub, newton, cg, marks, bone=lambda t: s.bone(*at(t)))
         for f in marks:
             worst.append(100 * float((s.J(keep[f]) <= 0).mean()) if f in keep else float("nan"))
         np.savez_compressed(OUT / f"flesh-shoulder-{case}.npz", x=x.astype(np.float32), **{f"f{k}": v.astype(np.float32) for k, v in keep.items() if k % 6 == 0})

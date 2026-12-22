@@ -27,11 +27,12 @@ def say(**k):
     print("FLESH " + json.dumps(k), flush=True)
 
 
-def play(arm, pose, act, frames, sub, newton, cg, watch=()):
-    """pose(t) -> node positions as the bones carry them, act(t) -> activation; t in frames."""
+def play(arm, pose, act, frames, sub, newton, cg, watch=(), bone=None):
+    """pose(t) -> node positions as the bones carry them, act(t) -> activation; t in frames. bone(t) -> points of a bone
+    surface tissue slides on (triangles arm.bone_tris)."""
     c = SolidCore(arm.m)
     c.newton_steps, c.cg_iterations = newton, cg
-    c.carry = True
+    c.carry, c.cmesh_mu = True, 0.0
     c.rest_min = float(ENV("FLESH_REST_MIN", "0.02"))
     c.redetect = ENV("FLESH_REDETECT", "0") == "1"
     c.contact_k = float(ENV("FLESH_CONTACT_K", "1000"))  # [N/m]
@@ -42,6 +43,9 @@ def play(arm, pose, act, frames, sub, newton, cg, watch=()):
             nxt = pose(f + (a + 1) / PARTS)
             c.set_activation(arm.activation(act(f + (a + 0.5) / PARTS)))
             c.set_kinematic(prev, nxt)
+            if bone is not None:  # stands still within a call, so take it from the middle of the motion
+                p, q = bone(f + a / PARTS), bone(f + (a + 1) / PARTS)
+                c.set_collider_mesh(0.5 * (p + q), arm.bone_tris if f + a == 0 else None, (q - p) * FPS * PARTS)
             c.step(1 / FPS / PARTS, sub // PARTS)
             prev = nxt
         x = c.positions()
