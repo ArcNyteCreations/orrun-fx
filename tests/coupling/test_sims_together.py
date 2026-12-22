@@ -129,8 +129,9 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     assert all(seen[k] > 0 for k in want), seen
     x = e.sim.solvers["cloth"].positions("sheet")
     assert 0.05 < x[:, 2].mean() < 0.3  # pressed under by the sand on it, but held off the floor
-    z = e.sim.solvers["rigid"].body_transforms()[0][2]
-    assert 0.12 < z < 0.28  # the crate floats
+    r = e.sim.solvers["rigid"]
+    z = r.body_transforms()[r.names.index("crate")][2]
+    assert 0.12 < z < 0.28, dict(zip(r.names, r.body_transforms()[:, 2], strict=True))  # the crate floats
 
 
 def smoky(**source):

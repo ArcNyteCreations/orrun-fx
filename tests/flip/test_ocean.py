@@ -127,12 +127,25 @@ def test_an_ocean_in_a_scene(vulkan):
     # the simulated piece is left out, but for the cells at its edge that the sea is drawn over
     assert not ((np.abs(mid[:, 0]) < 1.2) & (np.abs(mid[:, 1]) < 1.2)).any()
     # the drawn sea crosses the tank's drawn surface within the overlap: over it at the tank's edge, under it further in
-    used = np.unique(tris[(tris < len(pts) - 2 * _rim(tris)).all(1)])  # (without the rim that hangs down)
-    p = pts[used]
+    ocean, extent = e.sim.solvers["liquid"].c.ocean, 5.0
+
+    def rims(pts, tris):
+        p = pts[np.unique(tris[(tris < len(pts) - 2 * _rim(tris)).all(1)])]  # (without the rim that hangs down)
+        return p, 2.0 - np.abs(p[:, :2]).max(1)
+
+    p, d = rims(pts, tris)
     gap = s.liquid_surfaces["bay"].sample_sdf(p)
-    d = 2.0 - np.abs(p[:, :2]).max(1)
     assert d.max() == pytest.approx(0.75) and gap[np.abs(d) < 0.07].min() > 0
     assert (gap[d > 0.74] < 0).mean() > 0.95
+    assert np.abs(gap[(d > 0.3) & (d < 0.6)]).max() < 0.12  # half a cell: no lip there
+    # and follows it up and down (at other cell sizes the drawn water stands over the sea instead of under it)
+    free, _ = ocean.sheet(extent)
+    for up in (-0.2, 0.2):
+        q, _ = ocean.sheet(extent, top=lambda xy, z, up=up: z + up)
+        lift = (q - free)[:, 2]
+        off = np.abs(q[:, :2]).max(1) - 2.0
+        assert lift[np.abs(off) < 0.1] == pytest.approx(up, abs=1e-3)
+        assert np.abs(lift[off > 2.6]).max() < 1e-6
     assert e.sim.solvers["liquid"].stats()["asleep"] is False
     assert set(s.liquid_surfaces) >= {"bay"}
     sc = e.scene

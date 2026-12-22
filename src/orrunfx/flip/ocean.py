@@ -82,8 +82,9 @@ def group_speed(k, depth: float = 0.0):
 
 
 OVERLAP = 3  # cells the drawn sea reaches into the tank: at its edge the particles' surface rounds down
-SINK = 0.42  # cells the drawn tank's surface lies under the sea it stands for (measured: 0.3 at first, 0.45 later)
-EASE = 10.0  # cells round the tank over which the drawn sea comes down to it
+RING = 1.5  # cells inside the tank's sides where its drawn surface is measured (nearer them it rounds down)
+DIVE = 0.6  # cells the drawn sea goes under the tank's surface by the inner end of the overlap
+EASE = 10.0  # cells round the tank over which the drawn sea comes to the tank's height
 RIM = 3.0  # cells: how far the drawn sea's inner rim hangs down
 
 
@@ -417,9 +418,31 @@ class OceanTank:
         self.time += dt
         self.calls += 1
 
-    def sheet(self, extent: float, most: int = 560) -> tuple[np.ndarray, np.ndarray]:
+    def _edge_gap(self, xy, inside, top, sea) -> np.ndarray:
+        """How far the tank's drawn surface stands over the sea it stands for, for each of ``xy``: measured with ``top``
+        (``sea``: the sea's heights) in a ring just inside the tank's sides, a little smoothed, and taken from the ring's nearest place."""
+        dx = self.core.dx
+        n = [max(int(round(float(self.hi[a] - self.lo[a]) / dx)), 8) for a in range(2)]
+        gaps = []  # x low, x high, y low, y high side
+        for a in range(2):
+            t = np.linspace(self.lo[1 - a] + RING * dx, self.hi[1 - a] - RING * dx, n[1 - a])
+            for wall in (self.lo[a] + RING * dx, self.hi[a] - RING * dx):
+                p = np.empty((len(t), 2))
+                p[:, a], p[:, 1 - a] = wall, t
+                z = self.hi[2] + sea(p, True)
+                g = top(p, z) - z
+                ok = np.isfinite(g)
+                g = np.interp(t, t[ok], g[ok]) if ok.any() else np.zeros(len(t))
+                g = np.convolve(np.pad(g, 2, mode="edge"), np.full(5, 0.2), mode="valid")
+                gaps.append(np.interp(xy[:, 1 - a], t, g))
+        d = np.maximum(inside, 0.0)  # by how near each side is to the tank's nearest place, so that the corners blend
+        w = 1.0 / (d + 0.25 * dx) ** 2
+        return (np.stack(gaps, 1) * w).sum(1) / w.sum(1)
+
+    def sheet(self, extent: float, most: int = 560, top=None) -> tuple[np.ndarray, np.ndarray]:
         """Points and triangles of the sea's surface now, ``extent`` metres round the tank and OVERLAP cells into it: a
-        grid half a cell fine at the tank, coarser with distance, of about ``most`` points a side."""
+        grid half a cell fine at the tank, coarser with distance, of about ``most`` points a side. ``top(xy, z)``: the
+        height of the tank's drawn surface near ``z`` (nan: none there), which the sea then comes to at the tank."""
         dx = self.core.dx
         over = min(OVERLAP * dx, 0.25 * float((self.hi - self.lo)[:2].min()))
         axes = []
@@ -432,11 +455,15 @@ class OceanTank:
             axes.append((np.concatenate([(i - away)[:0:-1], np.linspace(i, o, m + 1), (o + away)[1:]]), n, m))
         (gx, nx, mx), (gy, ny, my) = axes
         xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
-        z = self.sampler(self.ocean, self.time, self.deep)(xy, True)
-        # it comes down to the tank's drawn surface outside, and dives under it over the overlap: no lip where they meet
-        out = np.maximum(self.lo[:2] - xy, xy - self.hi[:2])  # metres outside the tank, by axis (inside: below 0)
-        q = np.clip(1.0 - np.hypot(*np.maximum(out, 0.0).T) / (EASE * dx), 0.0, 1.0)
-        z = z - SINK * dx * (q * q * (3.0 - 2.0 * q) + np.clip(-out.max(1) / over, 0.0, 1.0))
+        sea = self.sampler(self.ocean, self.time, self.deep)
+        z = sea(xy, True)
+        # it comes to the tank's drawn surface outside, and dives under it over the overlap: no lip where they meet
+        inside = np.stack([xy[:, 0] - self.lo[0], self.hi[0] - xy[:, 0], xy[:, 1] - self.lo[1], self.hi[1] - xy[:, 1]], 1)
+        q = np.clip(1.0 - np.hypot(*np.maximum(-np.minimum(inside[:, ::2], inside[:, 1::2]), 0.0).T) / (EASE * dx), 0.0, 1.0)
+        near = q > 0.0
+        if top is not None:
+            z[near] += (q * q * (3.0 - 2.0 * q))[near] * self._edge_gap(xy[near], inside[near], top, sea)
+        z = z - DIVE * dx * np.clip(inside.min(1) / over, 0.0, 1.0)
         i, j = (g.ravel() for g in np.meshgrid(np.arange(len(gx) - 1), np.arange(len(gy) - 1), indexing="ij"))
         out = ~((i >= nx) & (i < nx + mx) & (j >= ny) & (j < ny + my))
         a = (i * len(gy) + j)[out]
