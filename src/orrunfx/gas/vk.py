@@ -451,12 +451,13 @@ class VkPressure:
         pl.add("gas_reduce", 64, g.addr, p=(tb,), i=(g.n_active, 0 if what == 3 else 1, slot, int(guard)),
                guard=guard)
 
-    def solve(self, kind, rhs, p) -> dict:
-        """Solve A p = rhs over FLUID voxels, starting from the values already in ``p``."""
+    def solve(self, kind, rhs, p, pockets: bool = True) -> dict:
+        """Solve A p = rhs over FLUID voxels, starting from the values already in ``p``. ``pockets`` False: the caller
+        knows no gas can be sealed in, which saves reading the voxel kinds back."""
         g = self.grid
         if g.threads == 0:
             return {"iterations": 0, "residual": 0.0}
-        kn = g.field_numpy("kind") if kind is g["kind"] else None
+        kn = g.field_numpy("kind") if pockets and kind is g["kind"] else None
         self.pinned = 0
         if kn is not None:
             pins = sealed_pockets(g, kn)
@@ -628,6 +629,7 @@ class VkGasSolver:
         self.time = 0.0
         self.steps = 0
         self.last: dict = {}
+        self._solids = True
         self._tb = SimpleNamespace(buf=None, n=0)
         self._ckpt_slots()
 
@@ -813,7 +815,7 @@ class VkGasSolver:
         pl.add("gas_divergence", n, g.addr, p=(g["kind"], g["u"], g["v"], g["w"], g["expansion"], g["rhs"]),
                i=(int(self.uses_expansion),))
         pl.run()
-        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"])
+        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"], self._sealed())
         pl.add("gas_subtract_gradient", n, g.addr, p=(g["kind"], g["pressure"], g["u"], g["v"], g["w"]))
         pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
         for c in self.channels.values():
@@ -967,7 +969,7 @@ class VkGasSolver:
         pl.add("gas_divergence", n, g.addr, p=(g["kind"], g["u"], g["v"], g["w"], g["expansion"], g["rhs"]),
                i=(int(self.uses_expansion),))
         pl.run()
-        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"])
+        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"], self._sealed())
         pl.add("gas_subtract_gradient", n, g.addr, p=(g["kind"], g["pressure"], g["u"], g["v"], g["w"]))
         pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
         return info
@@ -1162,10 +1164,17 @@ class VkGasSolver:
         g, n = self.grid, self.grid.threads
         for name in ("solid", "su", "sv", "sw"):
             pl.add("gas_fill", n, g.addr, p=(g[name],), s=(0.0,))
+        before = len(pl.items)
         for c in self.colliders:
             c(self, pl)
+        self._solids = len(pl.items) != before
         pl.add("gas_kinds", n, g.addr, p=(g["solid"], g["kind"]))
         pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
+
+    def _sealed(self) -> bool:
+        """Whether gas could be shut in: only by six closed sides or by solids that reach the active tiles (else it
+        meets the open air outside them). Reading the voxel kinds back and labelling them costs more than the solve."""
+        return self.s.closed == 63 or (self._solids and float(self._tile_values(0, [self.grid["solid"]]).max()) > 0.0)
 
     # -- read-out -------------------------------------------------------------
     def divergence(self) -> np.ndarray:

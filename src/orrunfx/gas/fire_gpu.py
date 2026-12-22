@@ -77,36 +77,60 @@ def profile(s, steps: int = 6) -> dict:
     return ms
 
 
-CASES = {
-    "camp_b1": dict(q_kw=60.0, size=(0.15, 0.15, 0.04), dx=0.0125, box=(0.6, 2.0)),
-    "camp_b2": dict(q_kw=60.0, size=(0.15, 0.15, 0.04), dx=0.0125, box=(0.6, 2.0), buoyancy=2.0),
-    "camp_coarse": dict(q_kw=60.0, size=(0.15, 0.15, 0.04), dx=0.025, box=(0.6, 2.0), buoyancy=1.0),
-    "torch": dict(q_kw=5.0, size=(0.035, 0.035, 0.02), dx=0.004, box=(0.3, 1.2), noise_size=0.02),
+CAMP = dict(q_kw=60.0, size=(0.15, 0.15, 0.04), box=(0.6, 2.0))
+CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is the air's
+    "camp_fast": dict(**CAMP, dx=0.025, split=True),
+    "camp_fast_plain": dict(**CAMP, dx=0.025, split=True, detail=0.0),
+    "camp_full": dict(**CAMP, dx=0.0125),
+    "torch_fast": dict(q_kw=5.0, size=(0.035, 0.035, 0.02), dx=0.008, box=(0.3, 1.2), noise_size=0.02, split=True),
     "candle": dict(q_kw=0.07, size=(0.003, 0.003, 0.004), dx=0.0005, box=(0.03, 0.12), shape=0, vorticity=0.0,
                    noise=0.0, smoke=0.0, temperature=900.0),
 }
+SECONDS = {"candle": 0.8, "camp_full": 2.0, "torch_fast": 2.0}
+
+
+def old_campfire() -> None:
+    """The campfire before this (Pyro Preset v4) for its time: burning anywhere hot, 2.5 cm voxels."""
+    from orrunfx.gas.settings import Channel, GasSettings, Source
+
+    s = vk.VkGasSolver(GasSettings(lo=(-1, -1, 0), hi=(1, 1, 3), dx=0.025, vorticity=0.4, pad=2, subgrid="deardorff",
+                                   scalar_advection="conservative"),
+                       [Channel("density"), Channel("temperature", decay=1.2, threshold=0.5), Channel("fuel"),
+                        Channel("flame", decay=10.0)])
+    s.reactions.append(vk.VkCombustion(max_temperature=1200.0, soot=0.25, expansion=1.0))
+    s.forces.append(vk.VkTurbulence(strength=6.0, size=0.12))
+    s.sources = [Source(shape=1, transform=(0, 0, 0.08, 0, 0, 0, 1), size=(0.25, 0.25, 0.08),
+                        values={"fuel": 1.0, "temperature": 700.0}, noise=0.7, noise_size=0.08)]
+    fg.run(s, 1.5)
+    report("old_campfire", s, 0.0, "")
+    s.close()
+
+
+def report(name: str, s, wall: float, what: str) -> None:
+    t = time.perf_counter()
+    for _ in range(20):
+        s.step(1 / 192)
+    step = (time.perf_counter() - t) / 20 * 1000
+    print(f"FIRE {name}: {what}{s.cg.n_active} tiles, air {s.grid.n_active}, {step:.1f} ms a step, pressure "
+          f"{s.last['pressure_iterations']} it, flux {s.last_flux_substeps}, ran {wall:.0f} s", flush=True)
+    p = profile(s)
+    tot = sum(v[0] for v in p.values())
+    print(f"  GPU {tot:.1f} ms a step: " + ", ".join(f"{k} {v[0]:.2f} ({v[1] / 6:.0f}x)" for k, v in
+                                                     sorted(p.items(), key=lambda q: -q[1][0])[:14]), flush=True)
 
 
 def main() -> int:
+    old_campfire()
     for name, c in CASES.items():
         t = time.perf_counter()
         s = fg.fire(**c)
-        secs = 1.5 if name == "candle" else 3.5
+        secs = SECONDS.get(name, 3.0)
         m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.4, 0.75, 1.0)])
         d = 2.0 * c["size"][0] * (1.128 if c.get("shape", 1) else 1.0)
-        wall = time.perf_counter() - t
-        t = time.perf_counter()
-        for _ in range(20):
-            s.step(1 / 192)
-        step = (time.perf_counter() - t) / 20 * 1000
-        print(f"FIRE {name}: height {m['height']:.3f} m (Heskestad {fg.heskestad(c['q_kw'], d):.3f}), {m['hz']:.2f} Hz "
-              f"({fg.puffing(d):.2f}), peak {m['peak_k']:.0f} K, {s.grid.n_active} tiles, {step:.1f} ms a step, "
-              f"{m['steps']} steps, pressure {s.last['pressure_iterations']} it, ran {wall:.0f} s", flush=True)
-        p = profile(s)
-        tot = sum(v[0] for v in p.values())
-        print(f"  GPU {tot:.1f} ms a step: " + ", ".join(f"{k} {v[0]:.2f} ({v[1] / 6:.0f}x)" for k, v in
-                                                         sorted(p.items(), key=lambda q: -q[1][0])[:14]), flush=True)
-        shot(name, m, c["dx"])
+        report(name, s, time.perf_counter() - t,
+               f"height {m['height']:.3f} m (Heskestad {fg.heskestad(c['q_kw'], d):.3f}), {m['hz']:.2f} Hz "
+               f"({fg.puffing(d):.2f}), peak {m['peak_k']:.0f} K, {m['steps']} steps, ")
+        shot(name, m, s.cg.dx)
         s.close()
     return 0
 
