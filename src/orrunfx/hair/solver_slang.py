@@ -18,6 +18,7 @@ import numpy as np
 
 from ..simkit import device as simdev
 from ..simkit.prims import HashGrid, Kernels, Mesh, buffer
+from ..simkit.readback import fetch
 from .cloth_contact import ClothBase
 from .contact import ContactParams
 from .heat import CHAR_FULL, CHAR_TIME, SINGE_ON, Heat
@@ -44,7 +45,7 @@ class SimArray:
         self.width = max(width, 1)
         a = np.ascontiguousarray(data, self.dtype)
         self.shape = (a.size // self.width,)
-        self.buf = SimpleNamespace(b=buffer(dev, a.nbytes, a if a.size else None))  # a type checkpoints do not walk
+        self.buf = SimpleNamespace(dev=dev, b=buffer(dev, a.nbytes, a if a.size else None))  # a type checkpoints do not walk
         self.dims: tuple = ()  # a grid's shape
         self.keep, self.saved = keep, np.zeros(0, self.dtype)  # (an array from the start: a restore fills arrays only)
 
@@ -53,7 +54,7 @@ class SimArray:
         return int(self.buf.b.device_address)
 
     def numpy(self) -> np.ndarray:
-        a = np.asarray(self.buf.b.to_numpy(), np.uint8).ravel()[: 4 * self.shape[0] * self.width].view(self.dtype).copy()
+        a = np.asarray(fetch(self.buf.dev, self.buf.b, 4 * self.shape[0] * self.width), np.uint8).view(self.dtype).copy()
         return a.reshape(-1, self.width) if self.width > 1 else a
 
     def assign(self, data) -> None:

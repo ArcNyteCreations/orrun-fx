@@ -12,6 +12,7 @@ from orrunfx.coupling import together_gate_gpu as gate
 
 COUNT = r"""
 import subprocess
+from pathlib import Path
 from orrunfx.simkit import vkreplay
 SUB = {"submits": 0, "gpu_ms": 0.0, "submit_ms": 0.0, "records": 0, "dispatches": 0}
 _submit, _end = vkreplay.Recording.submit, vkreplay.Recording.end
@@ -42,6 +43,68 @@ def clock():
         return repr(e)
 
 
+def names():
+    from orrunfx.simkit.prims import Kernels
+    return {k.handle: e for _, ks in Kernels._cache.values() for e, k in ks.items()}
+
+
+def by_kernel(drop, step, n=2):
+    # GPU ms a frame per kernel: every dispatch in a submit of its own (their sum is more than the frame's time)
+    rec, ms = vkreplay.Recording, {}
+    begin, dispatch, indirect = vkreplay.Replay.record, rec.dispatch, rec.dispatch_indirect
+
+    class Split:
+        def __init__(self, rp):
+            self.rp, self.jobs, self.dispatches, self.in_flight = rp, [], 0, False
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+        def dispatch(self, k, *a, **kw):
+            self.jobs.append((k, dispatch, a, kw))
+
+        def dispatch_indirect(self, k, *a, **kw):
+            self.jobs.append((k, indirect, a, kw))
+
+        def end(self):
+            return self
+
+        def submit(self, wait=True):
+            for k, how, a, kw in self.jobs:
+                r = rec(self.rp)
+                how(r, k, *a, **kw)
+                _end(r)
+                _submit(r)
+                key = names().get(k.handle, "?")
+                t = ms.setdefault(key, [0, 0.0])
+                t[0], t[1] = t[0] + 1, t[1] + r.gpu_ms()
+                r._free()
+
+    drop()
+    vkreplay.Replay.record = lambda self: Split(self)
+    try:
+        for _ in range(n):
+            step()
+    finally:
+        drop()
+        vkreplay.Replay.record = begin
+    return {k: [c // n, round(v / n, 3)] for k, (c, v) in sorted(ms.items(), key=lambda q: -q[1][1])[:22]}
+
+
+def host(step, n=6):
+    import cProfile
+    import pstats
+
+    p = cProfile.Profile()
+    p.enable()
+    for _ in range(n):
+        step()
+    p.disable()
+    st = pstats.Stats(p).stats
+    top = sorted(st.items(), key=lambda q: -q[1][2])[:14]
+    return {f"{Path(f).name}:{ln}:{fn}": [nc // n, round(1000 * tt / n, 2)] for (f, ln, fn), (_, nc, tt, _, _) in top}
+
+
 def profile(step, warm, n, extra=dict):
     for _ in range(warm):
         step()
@@ -66,6 +129,19 @@ def run(name: str, code: str, *args) -> None:
     print(f"PROFILE {name} {' '.join(map(str, args))} {json.dumps(out)}", flush=True)
 
 
+def detail(name: str, code: str, drop: str, *args) -> None:
+    run(name + " kernels", scene(code, f"""
+for _ in range(16):
+    step()
+def drop():
+    {drop}
+say(**by_kernel(drop, step))"""), *args)
+    run(name + " host", scene(code, """
+for _ in range(16):
+    step()
+say(**host(step))"""), *args)
+
+
 def scene(code: str, tail: str) -> str:
     """The gate's scene with another way of timing it."""
     return code[: code.rindex("say(")].rstrip() + "\n" + tail
@@ -87,19 +163,28 @@ say(ok=1)
 """
 
 
+def mixed(tail: str) -> str:
+    return gate.MIXED[: gate.MIXED.index("ts = []")] + "step = lambda: sim.step(1)\n" + tail
+
+
 def main() -> int:
     for mode in ("on", "off"):
         p = subprocess.run([sys.executable, "-c", gate.COMMON + COUNT + MIXED, mode], capture_output=True, text=True, timeout=1200)
         for line in p.stderr.splitlines():
             if line.startswith("RESULT-FRAME") or p.returncode:
                 print("PROFILE mixed", mode, line, flush=True)
-    for n in (8, 6, 4):
-        run("rigid slang", scene(gate.RIGID.replace("sys.argv[1]", '"slang"', 1), f"""
+    detail("mixed", mixed("say("), """for s in sim.solvers.values():
+        s.c._drop_recordings()""", "on")
+    slang = gate.RIGID.replace("sys.argv[1]", '"slang"', 1)
+    for n in (8, 4):
+        run("rigid slang", scene(slang, f"""
 sim.solvers["rigid"].core.iterations = {n}
 profile(step, 12, 24, lambda: dict(iterations={n}, colours=sim.solvers["rigid"].core.colours))"""))
+    detail("rigid", slang, 'sim.solvers["rigid"].core.touch()')
     run("rigid", scene(gate.RIGID, "profile(step, 12, 24)"), "newton")
     for engine in ("slang", "warp"):
         run("hair", scene(gate.HAIR, "profile(step, 5, 24)"), engine)
+    detail("hair", gate.HAIR, "s.sim.recs.clear()", "slang")
     return 0
 
 

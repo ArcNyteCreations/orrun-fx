@@ -120,5 +120,16 @@ The maximum particle speed never reaches 1 % of sqrt(g h) at rest: FLIP keeps a 
 layer, so the still-water gate is on the RMS speed.
 
 4090 (`src/orrunfx/flip/gate_gpu.py`, slang-render target=obelisk gpu=4090): Lobovsky et al. 2014 wall pressures
-(sensor 1 within 20 %), 1 M particles under 40 ms a substep, and the look shots. The Kleefsman 2005 obstacle case
-runs from `src/orrunfx/coupling/together_gate_gpu.py` (below).
+(sensor 1 within 20 %), 1 M particles under 40 ms a substep, and the look shots. 
+
+4080 (`src/orrunfx/coupling/together_gate_gpu.py`, slang-render target=moonhome app=true), 2026-12-22:
+
+| Case | Measure | Result | Limit |
+| --- | --- | --- | --- |
+| Kleefsman 2005, dam break against a box, 18 mm cells (0.87 M particles) | water reaches the box | 0.024 s late | 0.03 s |
+| | mean pressure at its foot (P1) while the water piles up, then runs back | 1.26 x, 1.13 x the measured | 0.75 to 1.25 |
+| | the same 8 cm higher (P3) | 0.90 x, 1.02 x | 0.75 to 1.25 |
+| Open sea, 16 m tank in 1 m waves for 20 s (1.4 M particles) | level against the sea's; shape of its middle | 5 cm; 6.5 cm | 8 cm |
+
+P1 while the water piles up misses its limit by a hundredth, at both cell sizes tried (1.23 at 27.5 mm). In the
+experiment P1 falls to P3's reading there, though it sits 8 cm lower; water at rest would read 0.15 rho g H more.

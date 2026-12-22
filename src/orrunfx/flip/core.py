@@ -24,6 +24,7 @@ import numpy as np
 from ..mpm.core import box_bounds, key_float
 from ..simkit import device as simdev
 from ..simkit.prims import Bvh, Kernels, Mesh, buffer
+from ..simkit.readback import fetch
 from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl_cells", "fl_sum", "fl_cg_init",
@@ -40,7 +41,7 @@ C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
 C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD, C_VITERS = 7, 12, 16, 20, 24, 28, 29, 30, 31
 C_GRID = 8
 N_COUNTS = 32
-MAX_RECORDINGS = 4
+MAX_RECORDINGS = 16  # by substeps a call: a splash runs through many, and recording one takes longer than running it
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
@@ -265,7 +266,7 @@ class FlipCore:
         """(B, 6) impulse and angular impulse (about each box's centre) the water gave each box in the last call."""
         if not self.n_box:
             return np.zeros((0, 6))
-        raw = self.bufs["box_imp"].to_numpy().view(np.int64)[: 6 * self.n_box]
+        raw = fetch(self.dev, self.bufs["box_imp"]).view(np.int64)[: 6 * self.n_box]
         return (raw.astype(np.float64) / self.iscale).reshape(-1, 6)
 
     def set_sheet(self, points, impulses) -> None:
@@ -292,7 +293,7 @@ class FlipCore:
         velocity there while it did."""
         if not self.n_sheet:
             return np.zeros(0), np.zeros((0, 3))
-        raw = self.bufs["sheet_out"].to_numpy().view(np.float32)[: 4 * self.n_sheet].reshape(-1, 4).astype(np.float64)
+        raw = fetch(self.dev, self.bufs["sheet_out"]).view(np.float32)[: 4 * self.n_sheet].reshape(-1, 4).astype(np.float64)
         cnt = raw[:, 3]
         u = np.where(cnt[:, None] > 0, raw[:, :3] / np.maximum(cnt, 1.0)[:, None], 0.0)
         return cnt / max(self.last_substeps, 1), u
@@ -340,7 +341,7 @@ class FlipCore:
 
     def sediment_dv(self) -> np.ndarray:
         """(n, 3) velocity the water gave each MPM particle in the last call, ``dv0`` included."""
-        return self.bufs["sed_dv"].to_numpy().view(np.float32)[: 3 * self.n_sed].reshape(-1, 3).copy()
+        return fetch(self.dev, self.bufs["sed_dv"]).view(np.float32)[: 3 * self.n_sed].reshape(-1, 3).copy()
 
     def set_still_air(self, on: bool) -> None:
         """Whether spray feels still air here (off while a gas solver does its air). Fine foam spray always does."""
@@ -517,7 +518,7 @@ class FlipCore:
                 self._mesh_built = True
                 self._recs.pop((k, float(dt)), None)
                 rec.free()
-            c = self.bufs["counts"].to_numpy().view(np.uint32)[:N_COUNTS]
+            c = fetch(self.dev, self.bufs["counts"]).view(np.uint32)[:N_COUNTS]
             if not c[C_OVERFLOW]:
                 break
             self._undo_call()
@@ -553,7 +554,7 @@ class FlipCore:
     # -- results ----------------------------------------------------------------------------------------------------
     def read(self, name: str) -> np.ndarray:
         w = dict(STATE)[name]
-        raw = self.bufs[name].to_numpy()
+        raw = fetch(self.dev, self.bufs[name])
         a = raw.view(np.uint32 if name == "flag" else np.float32)[: self.n * w].reshape(self.n, w).copy()
         return a[:, 0] if name == "flag" else a
 
@@ -564,9 +565,9 @@ class FlipCore:
 
     def read_phi(self) -> tuple[np.ndarray, np.ndarray]:
         """The phase field of the active blocks: cell coordinates (m, 3) and phase (m,)."""
-        nb = int(min(self.bufs["counts"].to_numpy().view(np.uint32)[C_PREV], self.cap))
-        bc = self.bufs["bcoord"].to_numpy().view(np.int32)[: 3 * nb].reshape(nb, 3)
-        phi = self.bufs["phi"].to_numpy().view(np.float32)[: 64 * nb]
+        nb = int(min(fetch(self.dev, self.bufs["counts"]).view(np.uint32)[C_PREV], self.cap))
+        bc = fetch(self.dev, self.bufs["bcoord"]).view(np.int32)[: 3 * nb].reshape(nb, 3)
+        phi = fetch(self.dev, self.bufs["phi"]).view(np.float32)[: 64 * nb]
         loc = np.stack(np.meshgrid(np.arange(4), np.arange(4), np.arange(4), indexing="ij"), -1)
         loc = loc.transpose(2, 1, 0, 3).reshape(64, 3)  # local index = x + 4 y + 16 z
         cells = (bc[:, None, :] * 4 + loc[None]).reshape(-1, 3)
@@ -577,17 +578,17 @@ class FlipCore:
         solve's unknown is P dt / rho)."""
         cells, _ = self.read_phi()
         nb = len(cells) // 64
-        cg = self.bufs["cg"].to_numpy().view(np.float32)[: 6 * 64 * nb].reshape(-1, 6)
-        liq = (self.bufs["cflag"].to_numpy().view(np.uint32)[: 64 * nb] & 1) != 0
+        cg = fetch(self.dev, self.bufs["cg"]).view(np.float32)[: 6 * 64 * nb].reshape(-1, 6)
+        liq = (fetch(self.dev, self.bufs["cflag"]).view(np.uint32)[: 64 * nb] & 1) != 0
         h = self._last_dt / max(self.last_substeps, 1)
         return cells[liq], cg[liq, 0] * self.density / h
 
     def block_bounds(self) -> tuple[np.ndarray, np.ndarray] | None:
         """World box round the active blocks (where the water is), or None with none."""
-        nb = int(min(self.bufs["counts"].to_numpy().view(np.uint32)[C_PREV], self.cap))
+        nb = int(min(fetch(self.dev, self.bufs["counts"]).view(np.uint32)[C_PREV], self.cap))
         if nb == 0:
             return None
-        bc = self.bufs["bcoord"].to_numpy().view(np.int32)[: 3 * nb].reshape(nb, 3)
+        bc = fetch(self.dev, self.bufs["bcoord"]).view(np.int32)[: 3 * nb].reshape(nb, 3)
         return self.origin + bc.min(0) * 4 * self.dx, self.origin + (bc.max(0) + 1) * 4 * self.dx
 
     def cell_centre(self, cells: np.ndarray) -> np.ndarray:
@@ -610,7 +611,7 @@ class FlipCore:
         self._clear_table()
 
     def active_blocks(self) -> int:
-        return int(min(self.bufs["counts"].to_numpy().view(np.uint32)[C_PREV], self.cap))
+        return int(min(fetch(self.dev, self.bufs["counts"]).view(np.uint32)[C_PREV], self.cap))
 
     def close(self) -> None:
         self._recs.clear()

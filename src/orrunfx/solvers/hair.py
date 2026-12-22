@@ -331,7 +331,7 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     """Coupling the scene's hair gets unless it names its own (files of format 22 and newer): smoke and wind blow it,
     water wets and carries it, and cloth lies on it and is held up by it."""
     hair = solvers.get("hair")
-    if not getattr(hair, "together", False) or any(r.target == "hair" for r in rules):
+    if hair is None or not getattr(hair, "together", False) or any(r.target == "hair" for r in rules):
         return []
     out = [{"source": k, "target": "hair", "mode": "field"} for k in ("gas", "fluid") if k in solvers]
     if "liquid" in solvers and all(hasattr(s, "sim") for s in hair.solvers.values()):

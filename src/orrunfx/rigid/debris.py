@@ -9,6 +9,7 @@ import struct
 import numpy as np
 
 from ..simkit.prims import buffer
+from ..simkit.readback import fetch
 
 POINTERS = "n_chunks n_dust size cx cv cr alive dx dv age count first".split()
 INFO = struct.Struct(f"<{len(POINTERS)}Q4i4f4f")
@@ -22,6 +23,7 @@ class RigidDebris:
         self.core, self.life = core, float(dust_life)
         self.chunk_capacity, self.dust_capacity = int(chunk_capacity), int(dust_capacity)
         nc, nd = self.chunk_capacity, self.dust_capacity
+        self.dev = core.dev
         make = lambda a, t: buffer(core.dev, max(16, np.asarray(a, t).nbytes), np.asarray(a, t).ravel())  # noqa: E731
         self.b = {"n_chunks": make(n_chunks, np.int32), "n_dust": make(n_dust, np.int32), "size": make(chunk_size, np.float32),
                   "cx": make(np.zeros(3 * nc), np.float32), "cv": make(np.zeros(3 * nc), np.float32),
@@ -37,7 +39,7 @@ class RigidDebris:
         core.touch()
 
     def _read(self, name: str, dtype=np.float32) -> np.ndarray:
-        return np.asarray(self.b[name].to_numpy(), np.uint8).ravel().view(dtype).copy()
+        return np.asarray(fetch(self.dev, self.b[name]), np.uint8).ravel().view(dtype).copy()
 
     def _write(self, name: str, a: np.ndarray) -> None:
         self.b[name].copy_from_numpy(a.view(np.uint8).ravel().copy())

@@ -17,6 +17,7 @@ import numpy as np
 
 from ..simkit import device as simdev
 from ..simkit.prims import Kernels, Scan, buffer
+from ..simkit.readback import fetch
 from .hull import Hull
 
 PAIR = 80  # floats per pair (rigid.slang)
@@ -282,9 +283,9 @@ class RigidCore:
         """Record only as many colours as the bodies used lately, with some to spare (once a frame): on a GPU an empty
         dispatch costs as much as a small one. Bodies that need a later colour before the next frame are solved together."""
         c = self.read("counters", np.int32)
-        want = min(LATE, 4 * math.ceil((max(int(c[5]), 0) + 2) / 4)) if c[1] else LATE
-        if want != self.colours:
-            self.colours = want
+        need = min(LATE, max(int(c[5]), 0) + 2) if c[1] else LATE
+        if need > self.colours or need < self.colours - 5:  # (re-recording costs more than a few empty dispatches)
+            self.colours = min(LATE, 4 * math.ceil((need + 1) / 4))
             self.touch()
 
     def grow(self) -> bool:
@@ -318,7 +319,7 @@ class RigidCore:
         if not self.ckpt_sizes:
             return
         parts = np.split(np.ascontiguousarray(self.ckpt, np.uint8).ravel(), np.cumsum(self.ckpt_sizes)[:-1])
-        if len(self.b["pair"].to_numpy()) != 2 * self.cap * PAIR * 4:  # the saved run had grown its pair list
+        if len(fetch(self.dev, self.b["pair"])) != 2 * self.cap * PAIR * 4:  # the saved run had grown its pair list
             self._pair_buffers()
         for name, raw in zip(STATE, parts, strict=False):
             self.write(name, raw, np.uint8)
@@ -333,7 +334,7 @@ class RigidCore:
 
     # -- state ------------------------------------------------------------------------------------------------------
     def read(self, name: str, dtype=np.float32) -> np.ndarray:
-        return np.asarray(self.b[name].to_numpy(), np.uint8).ravel().view(dtype).copy()
+        return np.asarray(fetch(self.dev, self.b[name]), np.uint8).ravel().view(dtype).copy()
 
     def write(self, name: str, a: np.ndarray, dtype=np.float32) -> None:
         raw = np.ascontiguousarray(np.asarray(a, dtype)).ravel().view(np.uint8)

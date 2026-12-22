@@ -22,6 +22,7 @@ import numpy as np
 
 from ..simkit import device as simdev
 from ..simkit.prims import Bvh, Kernels, Mesh, buffer
+from ..simkit.readback import fetch
 from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("mpm_reset", "mpm_mark", "mpm_args", "mpm_p2g", "mpm_grid", "mpm_g2p", "mpm_save", "mpm_load",
@@ -258,7 +259,7 @@ class MpmCore:
         call [N s, N m s]."""
         if not self.n_box:
             return np.zeros((0, 6))
-        raw = self.bufs["box_imp"].to_numpy().view(np.int64)[: 6 * self.n_box]
+        raw = fetch(self.dev, self.bufs["box_imp"]).view(np.int64)[: 6 * self.n_box]
         return (raw.astype(np.float64) / self.iscale).reshape(-1, 6)
 
     def set_parts(self, bricks, parts: np.ndarray) -> None:
@@ -313,7 +314,7 @@ class MpmCore:
         before it)."""
         if not self.n_tris:
             return np.zeros((0, 3))
-        raw = self.bufs["mesh_imp"].to_numpy().view(np.int64)[: 3 * self.n_verts]
+        raw = fetch(self.dev, self.bufs["mesh_imp"]).view(np.int64)[: 3 * self.n_verts]
         out = (raw.astype(np.float64) / self.iscale).reshape(-1, 3)
         out[: self.feel_from] = 0.0
         return out
@@ -396,7 +397,7 @@ class MpmCore:
                 self._mesh_built = True
                 self._recs.pop((k, float(dt)), None)  # the next call refits the tree it built
                 rec.free()
-            c = self.bufs["counts"].to_numpy().view(np.uint32)[:8]
+            c = fetch(self.dev, self.bufs["counts"]).view(np.uint32)[:8]
             if not c[C_OVERFLOW]:
                 break
             self._undo_call()
@@ -425,7 +426,7 @@ class MpmCore:
     # -- results ----------------------------------------------------------------------------------------------------
     def read(self, name: str) -> np.ndarray:
         w = {"x": 3, "v": 3, "C": 9, "F": 9, "plast": 2}[name]
-        return self.bufs[name].to_numpy().view(np.float32)[: self.n * w].reshape(self.n, w).copy()
+        return fetch(self.dev, self.bufs[name]).view(np.float32)[: self.n * w].reshape(self.n, w).copy()
 
     def write(self, name: str, arr: np.ndarray) -> None:
         a = np.ascontiguousarray(arr, np.float32).reshape(self.n, -1)
@@ -450,14 +451,14 @@ class MpmCore:
 
     def read_mat(self) -> np.ndarray:
         """Material slot of each particle, with the GONE bit of those that left the grid."""
-        return self.bufs["mat"].to_numpy().view(np.uint32)[: self.n].copy()
+        return fetch(self.dev, self.bufs["mat"]).view(np.uint32)[: self.n].copy()
 
     def gone(self) -> np.ndarray:
         """Which particles left the grid (fell past ``kill_z``): they stay where they crossed it, still."""
         return (self.read_mat() & GONE) != 0
 
     def active_blocks(self) -> int:
-        return int(min(self.bufs["counts"].to_numpy().view(np.uint32)[2], self.cap))
+        return int(min(fetch(self.dev, self.bufs["counts"]).view(np.uint32)[2], self.cap))
 
     def close(self) -> None:
         self._recs.clear()
