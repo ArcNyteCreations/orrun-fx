@@ -60,7 +60,7 @@ struct Rigid
     float* vprev;    // 3 per body: velocity a step earlier, for the first guess
     float* slept;    // 6 per body: the same when it fell asleep
     float* quiet;
-    int* held;       // bit 0 asleep, bit 1 frozen out of view
+    int* held;       // bit 0 asleep, bit 1 frozen out of view, bit 2 not there (broken up, or room for a part)
     int* island;
     int* wake;
     int* geom;       // 8 per geom: vertex start, count, face start, count, edge start, count, kind (1 = plane), 0
@@ -98,7 +98,9 @@ struct Rigid
     float* bvh_lo;   // 3 per body: aabb again, as the tree's builder reads boxes
     float* bvh_hi;
     int* counters;   // 0 events, 1 steps, 2 pairs asked for, 3 bodies left uncoloured (ever), 4 touching pairs,
-                     // 5 colours in use lately
+                     // 5 colours in use lately, 6 hits, 7 the step of the first one + 1
+    float* crush;    // 2 per body: the push [N] it breaks again under, 0 none does; steps a blow's peak is hidden in (rigid_crush.slang)
+    float* hits;
     Debris* debris;  // null: none
     Bvh* bvh;        // over the bodies' boxes; null: none is built
     void* shards;    // rigid_shards.slang; null: none
@@ -200,6 +202,7 @@ bool wanted(Rigid* s, int i, int j)
     float* a = s.aabb + 6 * i;
     float* b = s.aabb + 6 * j;
     if (a[0] > b[3] || b[0] > a[3] || a[1] > b[4] || b[1] > a[4] || a[2] > b[5] || b[2] > a[5]) return false;
+    if ((s.held[i] & 4) != 0 || (j < s.nb && (s.held[j] & 4) != 0)) return false;
     // two bodies at rest are left alone, unless something awake came near their island: if it wakes in this step,
     // it needs its floor and neighbours at once
     if (!moves(s, i) && !moves(s, j) && !alert(s, i) && !(j < s.nb && alert(s, j))) return false;

@@ -133,7 +133,7 @@ float nearest(Rigid* s, float3 p, float r, int skip, out int who, out float3 n)
     int j;
     float3 m;
     while (q.next(j))
-        if (j != skip)
+        if (j != skip && (s.held[j] & 4) == 0)
         {
             float g = to_shape(s, j, p, best, m);
             if (g < best) { best = g; who = j; n = m; }

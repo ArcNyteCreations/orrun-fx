@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Pieces that break again where something hits them (rigid/breaker.py; docs/plans/destruction-film.md B1-B5)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from orrunfx.scene.scene import Breakable, RigidBox, Scene
+from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+pytestmark = pytest.mark.usefixtures("vulkan")
+H = 1.0 / 1152
+
+
+def scene(speed=20.0, breaks=2, gravity=(0.0, 0.0, 0.0), **kw) -> Scene:
+    s = Scene()
+    s.settings.gravity = gravity
+    s.settings.sleep = False
+    s.rigid_boxes.append(RigidBox("ball", (0.02, -0.3, 1.02), (0.06, 0.06, 0.06), density=7000.0, velocity=(0.0, speed, 0.0)))
+    s.breakables.append(Breakable("slab", (0.0, 0.0, 1.0), (0.4, 0.05, 0.3), pieces=6, breaks=breaks, anchored=False, seed=3, **kw))
+    return s
+
+
+def solver(s: Scene) -> SlangRigidSolver:
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    return r
+
+
+def momentum(r) -> tuple[np.ndarray, float]:
+    c = r.core
+    on = (c.read("held", np.int32)[: c.nb] & 4) == 0
+    v = c.read("v").reshape(-1, 6)[on].astype(float)
+    return (c.mass[on, None] * v[:, :3]).sum(0), float(0.5 * (c.mass[on, None] * v[:, :3] ** 2).sum())
+
+
+def test_a_hit_breaks_a_piece_and_keeps_its_mass_and_momentum():
+    r = solver(scene())
+    c = r.core
+    mass = c.mass[: c.made].sum()
+    b = r.breaker
+    seen, whole = [], b._cut
+
+    def cut(*args):  # what the cut itself does (a hard blow loses some in the solver, whole or not)
+        before = momentum(r)
+        whole(*args)
+        seen.append((before, momentum(r)))
+
+    b._cut = cut
+    r.step_many(H, 60)
+    assert b.cuts and len(b.dead) == len(b.cuts)
+    on = (c.read("held", np.int32)[: c.nb] & 4) == 0
+    assert c.mass[on].sum() == pytest.approx(mass, rel=1e-5)
+    for (p0, e0), (p1, e1) in seen:
+        assert p1 == pytest.approx(p0, abs=1e-5 * np.linalg.norm(p0))
+        assert e1 <= e0 * (1 + 1e-5) + 0.01 * mass  # (turning becomes moving, no faster than 0.14 m/s here)
+    for cut in b.cuts:  # a part of the volume is a part of the piece
+        kids = [b.pieces[cut.first + i] for i in range(cut.count)]
+        assert sum(k.volume for k in kids) == pytest.approx(b.pieces[cut.body].volume, rel=0.02)
+        at = np.array(cut.at)
+        near = min(np.linalg.norm(k.centre - at) for k in kids)
+        assert near < 0.7 * b.pieces[cut.body].volume ** (1 / 3)
+    st = r.stats()["breakables"]["slab"]
+    assert st["pieces"] == on.sum() - 1 and st["broke_again"] == len(b.cuts)
+
+
+def test_a_soft_touch_and_a_slab_at_rest_break_nothing():
+    r = solver(scene(speed=0.05))
+    r.step_many(H, 300)
+    assert not r.breaker.cuts
+    r = solver(scene(speed=0.0, gravity=(0.0, 0.0, -9.81)))
+    r.core.write("x", np.concatenate([r.core.read("x").reshape(-1, 3)[:, :2], r.core.read("x").reshape(-1, 3)[:, 2:] - 0.699], 1))
+    r.step_many(H, 200)
+    assert not r.breaker.cuts
+
+
+def test_levels_and_room_are_the_limit():
+    r = solver(scene(speed=60.0, breaks=1))
+    r.step_many(H, 60)
+    assert r.breaker.cuts and max(r.breaker.level.values()) == 1
+    r = solver(scene(speed=60.0, breaks=4, max_pieces=14))
+    r.step_many(H, 60)
+    assert 0 < len(r.core.bodies) - r.core.made <= 14 - 4
+
+
+def test_a_run_repeats_and_batches_do_not_matter():
+    a, b = solver(scene()), solver(scene())
+    a.step_many(H, 48)
+    for _ in range(16):
+        b.step_many(H, 3)
+    assert a.breaker.cuts == b.breaker.cuts
+    assert np.array_equal(a.core.read("x"), b.core.read("x"))
+    a.reset()
+    assert not a.breaker.cuts
+    a.step_many(H, 48)
+    assert np.array_equal(a.core.read("x"), b.core.read("x"))
+
+
+def test_a_checkpoint_after_a_cut_resumes_to_the_bit():
+    a = solver(scene(shards=2000.0))
+    a.step_many(H, 36)
+    assert a.breaker.cuts
+    a.core.before_checkpoint()
+    a.shards.before_checkpoint()
+    kept = a.core.ckpt.copy(), list(a.core.ckpt_sizes), a.core.parity, a.shards.ckpt.copy()
+    a.step_many(H, 24)
+    b = solver(scene(shards=2000.0))
+    b.core.ckpt, b.core.ckpt_sizes, b.core.parity, b.shards.ckpt = kept
+    b.core.after_restore()
+    b.shards.after_restore()
+    b.step_many(H, 24)
+    assert a.breaker.cuts == b.breaker.cuts
+    assert np.array_equal(a.core.read("x"), b.core.read("x"))
+    assert np.array_equal(a.shards._read("state"), b.shards._read("state"))
+    assert np.array_equal(a.shards._read("x"), b.shards._read("x"))
+
+
+def test_the_engine_records_draws_and_exports_what_broke(tmp_path):
+    pytest.importorskip("pxr")
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.snapshot import snapshot
+    from orrunfx.destruction import cuts
+    from orrunfx.render import orrun
+
+    e = Engine()
+    e.scene.breakables, e.scene.rigid_boxes = [], []
+    e.create_object("rigid_box", "ball", position=[0.02, -0.3, 1.02], half_extents=[0.06] * 3, density=7000.0, velocity=[0, 30, 0])
+    e.create_object("breakable", "slab", position=[0, 0, 1], half_extents=[0.4, 0.05, 0.3], pieces=6, breaks=2, anchored="off", seed=3)
+    e.start_recording()
+    snaps = []
+    for _ in range(3):
+        e.step(1)
+        snaps.append(snapshot(e))
+    b = e.sim.solvers["rigid"].breaker
+    assert b.cuts and cuts.from_array(snaps[-1].cuts) == b.cuts
+    alive = cuts.tree_of(e.scene).alive(b.cuts)[0]
+    assert set(alive) == set(b.pieces) - b.dead
+    assert sum(p.volume for _, p in alive.values()) == pytest.approx(0.8 * 0.1 * 0.6, rel=0.02)
+    # a frame before the break, drawn with the parts of the one after it: each part where it was in its piece
+    tree = cuts.tree_of(e.scene)
+    whole = tree.poses(snaps[0].bodies, cuts.from_array(snaps[0].cuts) if snaps[0].cuts is not None else [], b.cuts)
+    assert np.isfinite(whole).all()
+    shot = orrun.Shot(e.scene, snaps[-1])
+    sc, notes = orrun.build_motion_scene(shot, 64, 36, 0.5, snaps[-2], None)
+    m = next(m for m in sc.meshes if m.name == "slab")
+    assert m.vertices_prev is not None and np.abs(m.vertices_prev - m.vertices).max() < 3.0
+    path = tmp_path / "a.usda"
+    e.export_cache(str(path))
+    from pxr import Usd
+
+    st = Usd.Stage.Open(str(path))
+    first = st.GetPrimAtPath("/World/slab/piece_0000")
+    assert first and len(list(st.GetPrimAtPath("/World/slab").GetChildren())) == len(b.pieces)

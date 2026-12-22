@@ -35,20 +35,22 @@ def _parts(b, br) -> list[int] | None:
     return [b.material(inner)]
 
 
-def pieces(br, fr) -> list:
-    """Every piece as drawn (``looks.RenderPiece``), kept with the fracture so a clip makes them once."""
+def pieces(br, fr, whole=None) -> list:
+    """Every piece as drawn (``looks.RenderPiece``), kept with the fracture so a clip makes them once. ``whole``: the
+    breakable's first fracture, when ``fr`` is one of its pieces broken again."""
     m = material_of(br)
+    whole = whole or fr
     grain = tuple(br.grain) if br.grain else None
     if grain is None and fr.style == "wood":  # as the fracture has it: along the longest side
-        lo = np.min([(p.vertices + p.centre).min(0) for p in fr.pieces], 0)
-        hi = np.max([(p.vertices + p.centre).max(0) for p in fr.pieces], 0)
+        lo = np.min([(p.vertices + p.centre).min(0) for p in whole.pieces], 0)
+        hi = np.max([(p.vertices + p.centre).max(0) for p in whole.pieces], 0)
         grain = tuple(np.eye(3)[int(np.argmax(hi - lo))])
     key = (fr.style, m.interior, grain, br.seed, repr(br.inside))
     kept = fr.__dict__.setdefault("_drawn", {})
     if key not in kept:
-        size = (fr.volume / max(len(fr.pieces), 1)) ** (1 / 3)
+        size = (whole.volume / max(len(whole.pieces), 1)) ** (1 / 3)
         area = 0.0
-        for p in fr.pieces:
+        for p in whole.pieces:
             v, f = p.vertices, p.faces[np.asarray(p.interior, bool)]
             area += 0.5 * np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum()
         edge = max(FINEST, size / 20, float(np.sqrt(8.0 * area / FACES)))

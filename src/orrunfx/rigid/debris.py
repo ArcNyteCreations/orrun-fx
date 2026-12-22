@@ -41,6 +41,14 @@ class RigidDebris:
         core.debris = self
         core.touch()
 
+    def set_bonds(self, n_chunks, n_dust, size, kind) -> None:
+        """What each bond's crack gives, once pieces broke again."""
+        for name, a, t in (("n_chunks", n_chunks, np.int32), ("n_dust", n_dust, np.int32), ("size", size, np.float32),
+                           ("bond_kind", kind, np.int32)):
+            self._write(name, np.asarray(a, t))
+
+    SAVED = STATE  # what a step changes
+
     def _read(self, name: str, dtype=np.float32) -> np.ndarray:
         return np.asarray(fetch(self.dev, self.b[name]), np.uint8).ravel().view(dtype).copy()
 

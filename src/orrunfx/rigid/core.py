@@ -28,7 +28,7 @@ TREE_BODIES = 512  # from this many on, pairs come from a bounding volume hierar
 BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
-            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters").split()  # fmt: skip
+            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters crush hits").split()  # fmt: skip
 INFO = struct.Struct(f"<{len(POINTERS) + 3}Q4i4f4f4f2i2f2i")
 PUSH = struct.Struct("<Qf3i")
 ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_tree_count", "rb_tree_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
@@ -38,6 +38,8 @@ ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_writ
 STATE = ("x", "lo", "q", "v", "force", "vprev", "slept", "quiet", "held", "island", "wake", "pair_at", "col", "blam", "broken",
          "broke_step", "load", "bforce", "peak", "counters")  # what a checkpoint has to hold
 MAX_EVENTS = 65536
+MAX_HITS = 512  # told in one step (rigid_crush.slang)
+GONE = 4  # held: not there, broken up or room for a part
 
 
 @dataclass
@@ -71,10 +73,11 @@ def _from_z(n) -> np.ndarray:
 
 class RigidCore:
     def __init__(self, bodies: list[Part], statics: list, bonds: Any = None, skip=(), gravity=(0.0, 0.0, -9.81), iterations: int = 8,
-                 pairs: int | None = None, device=None, tree: bool | None = None):
+                 pairs: int | None = None, device=None, tree: bool | None = None, room: int = 0, bond_room: int = 0):
         """``bonds``: a ``rigid.bonds.BondTable`` or None. ``skip``: (body, other geom, bond) triples whose shapes
         do not collide, for good (bond -1) or while that bond holds. ``tree``: find pairs through a
-        tree (None: from TREE_BODIES bodies on); the pairs are the same either way."""
+        tree (None: from TREE_BODIES bodies on); the pairs are the same either way. ``room``, ``bond_room``: bodies and
+        bonds that may come later, when pieces break again (rigid.breaker)."""
         from ..simkit.vkreplay import Replay
 
         self.dev = device or simdev.sim_device()
@@ -82,8 +85,11 @@ class RigidCore:
         self.k = Kernels.get(self.rp, "rigid.slang", ENTRIES)
         self.bodies, self.statics = bodies, statics
         self.bonds: Any = bonds
-        self.nb, self.ng = len(bodies), len(bodies) + len(statics)
-        self.nbond = len(bonds) if bonds is not None else 0
+        self.made = len(bodies)  # bodies from the start
+        self.nb = self.made + (int(room) if bodies else 0)
+        self.ng = self.nb + len(statics)
+        self.nbond = (len(bonds) if bonds is not None else 0) + (int(bond_room) if bodies else 0)
+        self.breaker: Any = None  # rigid.breaker.Breaker
         self.iterations = int(iterations)
         self.break_rounds = 2
         self.gravity = tuple(float(g) for g in gravity)
@@ -114,16 +120,30 @@ class RigidCore:
         a = np.ascontiguousarray(np.asarray(arr, dtype)).ravel()
         self.b[name] = buffer(self.dev, max(16, a.nbytes), a if a.size else None)
 
-    def _upload(self, skip) -> None:
-        nb, ng, m = self.nb, self.ng, self.nbond
+    def _set(self, name: str, arr, dtype) -> bool:
+        """New contents for a table: in place when it fits, else in a larger buffer (True: ``touch`` is due)."""
+        a = np.ascontiguousarray(np.asarray(arr, dtype)).ravel()
+        if name in self.b and a.nbytes <= self.b[name].size:
+            self.write(name, a, dtype)
+            return False
+        slack = np.zeros(len(a) // 2 if name in self.b else 0, dtype)
+        self._buf(name, np.concatenate([a, slack]), dtype)
+        return True
+
+    def set_shapes(self) -> bool:
+        """The bodies' and fixed shapes' hulls, masses and rest poses from ``bodies`` and ``statics`` (a None: no body)."""
+        nb, ng = self.nb, self.ng
         x, q = np.zeros((ng, 3), np.float32), np.tile(np.array([0, 0, 0, 1], np.float32), (ng, 1))
         geom, gsize = np.zeros((ng, 8), np.int32), np.zeros((ng, 8), np.float32)
         verts, faces, loops, loop, edges = [], [], [], [], []
         nv = nf = nl = ne = 0
-        self.mass = np.zeros(nb)
-        self.inertia = np.zeros((nb, 3, 3))
+        self.mass = np.ones(nb)
+        self.inertia = np.tile(np.eye(3), (nb, 1, 1))
         self.v0 = np.zeros((nb, 6), np.float32)
-        for i, g in enumerate([*self.bodies, *self.statics]):
+        spare = [None] * (nb - len(self.bodies))
+        for i, g in enumerate([*self.bodies, *spare, *self.statics]):
+            if g is None:
+                continue
             gsize[i, 6] = g.friction
             if isinstance(g, Plane):
                 x[i], q[i], geom[i, 6] = g.point, _from_z(g.normal), 1
@@ -148,31 +168,54 @@ class RigidCore:
         self.x0, self.q0 = x, q
         self.n_loop = nl
         cat = lambda a, w: np.concatenate(a) if a else np.zeros((1, w))  # noqa: E731
-        self._buf("x", x, np.float32)
-        self._buf("q", q, np.float32)
+        t = self.inertia
+        new = [self._set("mass", self.mass, np.float32),
+               self._set("inertia", np.stack([t[:, 0, 0], t[:, 1, 1], t[:, 2, 2], t[:, 0, 1], t[:, 0, 2], t[:, 1, 2]], 1), np.float32),
+               self._set("geom", geom, np.int32), self._set("gsize", gsize, np.float32),
+               self._set("verts", cat(verts, 3), np.float32), self._set("faces", cat(faces, 4), np.float32),
+               self._set("edges", cat(edges, 4), np.int32), self._set("loops", loops or [(0, 0)], np.int32),
+               self._set("loop", np.concatenate(loop) if loop else [0], np.int32)]  # fmt: skip
+        return any(new)
+
+    def set_skip(self, skip) -> bool:
+        rows = sorted((min(i, j), max(i, j), b) for i, j, b in skip)
+        at = np.searchsorted([r[0] for r in rows], np.arange(self.nb + 1)) if rows else np.zeros(self.nb + 1)
+        return any([self._set("skip_at", at, np.int32), self._set("skip", [r[1:] for r in rows] or [(0, 0)], np.int32)])
+
+    def set_bonds(self, data: np.ndarray) -> bool:
+        """Who the bonds in ``bonds`` hold and how (``data``, their rows of bdata)."""
+        m, n = self.nbond, len(self.bonds) if self.bonds is not None else 0
+        who = np.zeros((max(m, 1), 4), np.int32)
+        who[:, :2] = -1
+        rows = np.zeros((max(m, 1), 36), np.float32)
+        rows[:, 19:23] = 1.0
+        ends: list = []
+        if n:
+            a, b = self.bonds.a, self.bonds.b
+            who[:n, 0], who[:n, 1], who[:n, 2] = a, b, self.bonds.kind
+            rows[:n] = data[:n]
+            ends = sorted((int(e), c << 1 | side) for side, arr in enumerate((a, b)) for c, e in enumerate(arr) if e >= 0)
+        at = np.searchsorted([e[0] for e in ends], np.arange(self.nb + 1)) if ends else np.zeros(self.nb + 1)
+        return any([self._set("bond", who, np.int32), self._set("bdata", rows, np.float32), self._set("bond_at", at, np.int32),
+                    self._set("bond_of", [e[1] for e in ends] or [0], np.int32)])
+
+    def _upload(self, skip) -> None:
+        nb, ng, m = self.nb, self.ng, self.nbond
+        self.set_shapes()
+        self.held0 = np.where(np.arange(nb) < self.made, 0, GONE).astype(np.int32)
+        self._buf("x", self.x0, np.float32)
+        self._buf("q", self.q0, np.float32)
         self._buf("v", self.v0, np.float32)
         self._buf("xd", np.zeros((ng, 3)), np.float32)
         self._buf("lo", np.zeros((ng, 3)), np.float32)
-        for name, w in (("q0", 4), ("yx", 3), ("yq", 4), ("xt", 7), ("force", 6), ("vprev", 3), ("slept", 6), ("quiet", 1)):
+        for name, w in (("q0", 4), ("yx", 3), ("yq", 4), ("xt", 7), ("force", 6), ("vprev", 3), ("slept", 6), ("quiet", 1),
+                        ("crush", 2)):
             self._buf(name, np.zeros(max(nb, 1) * w), np.float32)
-        self._buf("mass", self.mass, np.float32)
-        t = self.inertia
-        self._buf("inertia", np.stack([t[:, 0, 0], t[:, 1, 1], t[:, 2, 2], t[:, 0, 1], t[:, 0, 2], t[:, 1, 2]], 1), np.float32)
-        self._buf("held", np.zeros(nb), np.int32)
+        self._buf("held", self.held0, np.int32)
         self._buf("island", np.arange(nb), np.int32)
         self._buf("wake", np.zeros(nb), np.int32)
-        self._buf("geom", geom, np.int32)
-        self._buf("gsize", gsize, np.float32)
-        self._buf("verts", cat(verts, 3), np.float32)
-        self._buf("faces", cat(faces, 4), np.float32)
-        self._buf("edges", cat(edges, 4), np.int32)
-        self._buf("loops", loops or [(0, 0)], np.int32)
-        self._buf("loop", np.concatenate(loop) if loop else [0], np.int32)
         self._buf("aabb", np.zeros(6 * ng), np.float32)
-        rows = sorted((min(i, j), max(i, j), b) for i, j, b in skip)
-        at = np.searchsorted([r[0] for r in rows], np.arange(nb + 1)) if rows else np.zeros(nb + 1)
-        self._buf("skip_at", at, np.int32)
-        self._buf("skip", [r[1:] for r in rows] or [(0, 0)], np.int32)
+        self.set_skip(skip)
         for name in ("pair_n", "rev_n", "rev_at"):
             self._buf(name, np.zeros(nb + 1), np.uint32)
         self._pair_buffers()
@@ -180,20 +223,15 @@ class RigidCore:
         self._buf("args", np.zeros(4 * (LATE + 1)), np.uint32)
         self._buf("col_n", np.zeros(LATE + 1), np.uint32)
         self._buf("order", np.zeros(nb), np.int32)
-        if m:
-            self._buf("bond", np.stack([self.bonds.a, self.bonds.b, self.bonds.kind, np.zeros(m)], 1), np.int32)
-            data, self.lam0 = self.bonds.rows(self.mass, self.inertia)
-        else:
-            data, self.lam0 = np.zeros((1, 36)), np.zeros((1, 8), np.float32)
-            self._buf("bond", np.zeros(4), np.int32)
-        ends = [(int(e), c << 1 | side) for side, arr in enumerate((self.bonds.a, self.bonds.b)) for c, e in enumerate(arr)
-                if e >= 0] if m else []  # fmt: skip
-        ends.sort()
-        self._buf("bond_at", np.searchsorted([e[0] for e in ends], np.arange(nb + 1)) if ends else np.zeros(nb + 1), np.int32)
-        self._buf("bond_of", [e[1] for e in ends] or [0], np.int32)
-        self._buf("bdata", data, np.float32)
+        self.lam0 = np.zeros((max(m, 1), 8), np.float32)
+        data = np.zeros((0, 36), np.float32)
+        n = len(self.bonds) if self.bonds is not None else 0
+        if n:
+            data, self.lam0[:n] = self.bonds.rows(self.mass, self.inertia)
+        self.set_bonds(data)
+        self.broken0 = (np.arange(m) >= n).astype(np.int32)
         self._buf("blam", self.lam0, np.float32)
-        self._buf("broken", np.zeros(m), np.int32)
+        self._buf("broken", self.broken0, np.int32)
         self._buf("broke_step", -np.ones(m), np.int32)
         for name, w in (("load", 1), ("bforce", 3), ("peak", 1)):
             self._buf(name, np.zeros(max(m, 1) * w), np.float32)
@@ -202,6 +240,7 @@ class RigidCore:
         self._buf("bvh_lo", np.zeros(3 * nb), np.float32)
         self._buf("bvh_hi", np.zeros(3 * nb), np.float32)
         self._buf("counters", np.zeros(8), np.int32)
+        self._buf("hits", np.zeros(8 * MAX_HITS), np.float32)
         self.scan = Scan(self.rp, nb + 1)
 
     def _pair_buffers(self) -> None:
@@ -296,6 +335,8 @@ class RigidCore:
                     go("rb_dual_bond", m)
             if m:
                 go("rb_break", m)
+        if self.breaker is not None:
+            rec.dispatch(self.breaker.k["rb_crush"], cap, PUSH.pack(address, h, par, 0, 0))
         go("rb_end", max(nb, 1))
         if self.debris is not None:
             go("rb_debris_place", 1)
@@ -306,11 +347,18 @@ class RigidCore:
 
     def step(self, dt: float, steps: int = 1) -> None:
         """Advance ``steps`` substeps of ``dt``, several to a submit: many short ones leave the GPU's clock low."""
+        if self.breaker is not None:
+            self.breaker.step(float(dt), steps)
+            return
         while self.nb and steps > 0:
             n = min(steps, BATCH)
-            self._recording(float(dt), n).submit()
-            self.parity ^= n & 1
+            self.run(float(dt), n)
             steps -= n
+
+    def run(self, h: float, steps: int) -> None:
+        """One submit of ``steps`` substeps (at most BATCH)."""
+        self._recording(h, steps).submit()
+        self.parity ^= steps & 1
 
     def fit_colours(self, c: np.ndarray | None = None) -> None:
         """Record only as many colours as the bodies used lately, with some to spare (once a frame): on a GPU an empty
@@ -353,6 +401,8 @@ class RigidCore:
         raws = [self.read(n, np.uint8) for n in STATE]
         raws.append(self.read("pair").reshape(2, -1)[last, : pairs * PAIR].copy().view(np.uint8))
         raws.append(self.read("events", np.int32)[: 4 * breaks].copy().view(np.uint8))
+        if self.breaker is not None:
+            raws.append(self.breaker.log().view(np.uint8).ravel())
         self.ckpt = np.concatenate(raws)
         self.ckpt_sizes = [int(r.nbytes) for r in raws]
 
@@ -360,6 +410,9 @@ class RigidCore:
         if not self.ckpt_sizes:
             return
         parts = np.split(np.ascontiguousarray(self.ckpt, np.uint8).ravel(), np.cumsum(self.ckpt_sizes)[:-1])
+        if self.breaker is not None:  # the bodies and bonds the state is of
+            log, of = parts.pop().copy().view(np.float64), dict(zip(STATE, parts, strict=False))
+            self.breaker.follow(log, *(of[n].copy().view(np.int32) for n in ("broken", "broke_step")))
         if len(fetch(self.dev, self.b["pair"])) != 2 * self.cap * PAIR * 4:  # the saved run had grown its pair list
             self._pair_buffers()
         for name, raw in zip(STATE, parts, strict=False):
@@ -388,11 +441,14 @@ class RigidCore:
 
     def reset(self) -> None:
         nb, m = self.nb, self.nbond
+        if self.breaker is not None:
+            self.breaker.follow(np.zeros(0))
         for name, a, t in (("x", self.x0, np.float32), ("q", self.q0, np.float32), ("v", self.v0, np.float32),
                            ("island", np.arange(nb), np.int32), ("col", -np.ones(2 * nb), np.int32),
-                           ("blam", self.lam0, np.float32), ("broke_step", -np.ones(m), np.int32)):  # fmt: skip
+                           ("blam", self.lam0, np.float32), ("broke_step", -np.ones(m), np.int32),
+                           ("held", self.held0, np.int32), ("broken", self.broken0, np.int32)):  # fmt: skip
             self.write(name, a, t)
-        for name in ("lo", "force", "vprev", "slept", "quiet", "held", "wake", "pair_at", "broken", "load", "bforce", "peak", "events", "counters"):
+        for name in ("lo", "force", "vprev", "slept", "quiet", "wake", "pair_at", "load", "bforce", "peak", "events", "counters"):
             self.write(name, np.zeros(0))
         self.parity = 0
         self.fit_colours()

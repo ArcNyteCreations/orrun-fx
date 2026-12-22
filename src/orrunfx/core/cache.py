@@ -117,8 +117,11 @@ class CacheRecorder:
         f = {"frame": sim.frame}
         if "rigid" in sim.solvers:
             f["bodies"] = sim.solvers["rigid"].body_transforms().copy()
-            from .snapshot import rubble
+            from .snapshot import cuts_of, rubble
 
+            cuts = cuts_of(sim.solvers["rigid"])
+            if cuts is not None:
+                f["cuts"] = cuts
             rub = rubble(sim.solvers["rigid"])
             if rub is not None:
                 c, f["dust"], _ = rub
@@ -443,24 +446,37 @@ class CacheRecorder:
         brs = [b for b in getattr(scene, "breakables", []) if b.solver == "rigid"]
         if not brs or not all("bodies" in f for f in self.frames):
             return
-        from ..destruction.build import break_up, inside_of, material_of
+        from ..destruction.build import inside_of, material_of
+        from ..destruction.cuts import from_array, tree_of
         from ..fields.inside import pattern_value
         from .usd_out import custom
 
         names = _unique_idents(used + [b.name for b in brs])[len(used):]
-        body = first
-        for b, ident in zip(brs, names, strict=True):
-            fr = break_up(b)
+        cuts = from_array(self.frames[-1]["cuts"]) if "cuts" in self.frames[-1] else []
+        born, died = {}, {}  # body -> the first frame it is there, the first it is not
+        for f in self.frames:
+            for c in from_array(f.get("cuts", ())):
+                died.setdefault(c.body, f["frame"])
+                for k in range(c.first, c.first + c.count):
+                    born.setdefault(k, f["frame"])
+        tree = tree_of(scene)
+        assert tree is not None
+        for b, ident, mine in zip(brs, names, tree.alive(cuts, ever=True), strict=True):
             mat = material_of(b)
             spec = inside_of(b)
             x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="breakable", material=mat.name, look=mat.look,
                                                           interior=mat.interior))
-            for p in fr.pieces:
-                k = body + p.index
+            start = min(mine)
+            for k, (_, p) in mine.items():
                 if k >= len(self.frames[0]["bodies"]):
                     break
-                px = w.prim(f"{x}/piece_{p.index:04d}", "Xform")
-                _pose(w, px, [(f["frame"], f["bodies"][k]) for f in self.frames])
+                px = w.prim(f"{x}/piece_{k - start if k not in born else k:04d}", "Xform")
+                there = [f for f in self.frames if born.get(k, f["frame"]) <= f["frame"] <= died.get(k, f["frame"])]
+                _pose(w, px, [(f["frame"], f["bodies"][k]) for f in there])
+                if k in born or k in died:
+                    seen = [f["frame"] for f in self.frames]
+                    w.attr(px, "visibility", "token", samples=[
+                        (i, "inherited" if born.get(k, i) <= i and i < died.get(k, i + 1) else "invisible") for i in seen])
                 m = w.prim(f"{px}/geo", "Mesh")
                 _topology(w, m, p.faces)
                 w.attr(m, "points", "point3f[]", p.vertices)
@@ -473,7 +489,6 @@ class CacheRecorder:
                     w.attr(sub, "elementType", "uniform token", "face")
                     w.attr(sub, "familyName", "uniform token", "materialBind")
                     w.attr(sub, "indices", "int[]", inner)
-            body += len(fr.pieces)
 
 
 def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:

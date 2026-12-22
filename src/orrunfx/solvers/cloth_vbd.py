@@ -1009,6 +1009,8 @@ class ClothSolver:
         ids = self._mirror_arr.get(source)
         if ids is None:
             return
+        if colliders.late:  # pieces that broke again: cloth meets the first ones only, and not where one is gone
+            colliders = colliders.first_only()
         if colliders.count != ids.shape[0]:
             raise ValueError(f"{source}: expected {ids.shape[0]} colliders, got {colliders.count}")
         if self.sleep_on and any(self.asleep.values()):

@@ -124,29 +124,83 @@ class SlangRigidSolver:
         self._easy = table is None and n > 0 and bool(mass.max() <= LIKE_MASSES * mass.min())
         if self._easy:
             iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
-        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, iterations)
+        from ..rigid.breaker import BONDS_PER_BODY, Breaker, room_of
+
+        by_name = {b.name: b for b in scene.breakables}
+        room = sum(room_of(by_name[bb.name], len(bb.fracture.pieces)) for bb in self.breakables if by_name[bb.name].breaks > 0)
+        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, iterations, room=room,
+                              bond_room=BONDS_PER_BODY * room)
         self._com = np.array(self._com, float).reshape(-1, 3)
         self._half = np.array(half, np.float32).reshape(-1, 3)
+        self._fixed = (self._com, self._half, list(self._planes))  # of the bodies there are from the start
         self._radii = np.array([np.linalg.norm(p.hull.verts, axis=1).max() for p in parts])
         self.glue = _Glue(self.core, table) if table is not None else None
-        self._views(mass)
+        self._views()
         self._colliders: Any = None
         self._mirrored = False  # the boxes handed out are where the bodies are now
-        self._burn = self._burn_table(n)
+        self._scene = scene
+        self.breaker = None
+        self._pad()
+        self._burn = self._burn_table(self.core.nb)
         self.sleep = SlangRigidSleep(self) if getattr(scene.settings, "sleep", False) and n else None
         self.debris = self._make_debris(scene, len(bonds))
         self.shards = self._make_shards(scene, table)
         self.cracks = self._make_cracks(scene, table)
+        if room:
+            self.breaker = self.core.breaker = Breaker(self.core, [(by_name[bb.name], bb) for bb in self.breakables], skip, self.max_dt,
+                                                       self._broke_up)
         self.reset()
 
-    def _views(self, mass: np.ndarray) -> None:
+    def _pad(self) -> None:
+        """The per-body tables with a row for every body there may be: those not there are specks where they last were."""
+        com, half, planes = self._fixed
+        core, n = self.core, self.core.nb
+        late = n - len(com)
+        self._com = np.concatenate([com, np.zeros((late, 3))])
+        self._half = np.concatenate([half, np.full((late, 3), 1.0e-5, np.float32)])
+        speck = box_planes((1.0e-5,) * 3)
+        self._planes = [*planes, *[speck] * late]
+        br = getattr(self, "breaker", None)
+        if br is not None:
+            for b in range(core.made, len(core.bodies)):
+                p = br.pieces[b]
+                self._com[b] = core.bodies[b].hull.com
+                self._half[b] = 0.5 * np.ptp(p.hull_vertices, axis=0)
+                self._planes[b] = hull_planes(p.hull_vertices)
+            for b in br.dead:
+                self._half[b], self._planes[b] = 1.0e-5, speck
+        self._radii = np.array([np.linalg.norm(p.hull.verts, axis=1).max() for p in core.bodies] + [1.0e-5] * (n - len(core.bodies)))
+
+    def _broke_up(self) -> None:
+        """Pieces broke again, or a checkpoint took that back: what is told of bodies and bonds follows."""
+        core = self.core
+        self._pad()
+        self._colliders, self._mirrored = None, False
+        self._burn = self._burn_table(core.nb)
+        if core.bonds is None:
+            return
+        self.glue = _Glue(core, core.bonds)
+        self.cracks = self._make_cracks(self._scene, core.bonds)
+        if self.shards is not None:
+            self.shards.set_bonds(*self._shard_rows(self._scene, core.bonds))
+        if self.debris is not None:
+            self.debris.set_bonds(*self._debris_rows(self._scene))
+
+    def _late_bonds(self) -> list:
+        """The bonds that came with pieces breaking again, as (breakable, their numbers), nothing for the others."""
+        if self.breaker is None:
+            return []
+        name = [b.group for b in self.breaker.bond_list[self.breaker.bonds0:]]
+        return [(bb, self.breaker.bonds0 + np.flatnonzero([n == bb.name for n in name])) for bb in self.breakables]
+
+    def _views(self) -> None:
         core = self.core
 
         def flags():
             return np.where(core.read("held", np.int32)[: core.nb] != 0, 2, 1).astype(np.int32)
 
         self.model = SimpleNamespace(
-            body_count=core.nb, body_mass=_View(lambda: mass.astype(np.float32)), gravity=_View(lambda: np.array([self._gravity])),
+            body_count=core.nb, body_mass=_View(lambda: core.mass.astype(np.float32)), gravity=_View(lambda: np.array([self._gravity])),
             body_inertia=_View(lambda: core.inertia.astype(np.float32)), body_com=_View(lambda: self._com.astype(np.float32)),
             body_flags=_View(flags))  # fmt: skip
         self.state_0 = SimpleNamespace(body_q=_View(self.body_transforms, self._set_q),
@@ -163,6 +217,11 @@ class SlangRigidSolver:
                 # charred from every side: through once the front reaches the middle of its thinnest side
                 rows[bb.first_body + p.index] = (m.char_rate, m.ignition, m.density * m.heat_of_combustion,
                                                  0.5 * float(np.ptp(p.hull_vertices, axis=0).min()))
+        if self.breaker is not None:
+            for b in range(self.core.made, len(self.core.bodies)):
+                own = self.breakables[self.breaker.owner[b]]
+                rows[b] = rows[own.first_body]
+                rows[b, 3] = 0.5 * float(np.ptp(self.breaker.pieces[b].hull_vertices, axis=0).min())
         return rows if rows[:, 0].any() else None
 
     def _add_breakables(self, scene: Scene, parts: list, half: list, skip: list) -> list:
@@ -212,16 +271,25 @@ class SlangRigidSolver:
         if not n_bonds or not self.breakables:
             return None
         from ..destruction.build import floor_height
-        from ..rigid.build import debris_table
         from ..rigid.debris import RigidDebris
 
-        chunks, dust, size = debris_table(scene, self.breakables, n_bonds)
+        chunks, dust, size, kind = self._debris_rows(scene)
         if not chunks.any() and not dust.any():
             return None
-        kind = np.zeros(n_bonds, np.int32)
+        return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
+
+    def _debris_rows(self, scene: Scene):
+        from ..rigid.build import debris_table
+
+        n = self.core.nbond
+        chunks, dust, size = debris_table(scene, self.breakables, n)
+        kind = np.zeros(n, np.int32)
         for i, bb in enumerate(self.breakables):
             kind[bb.bonds.start:bb.bonds.stop] = i
-        return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
+        for i, (bb, late) in enumerate(self._late_bonds()):
+            first = bb.bonds.start
+            chunks[late], dust[late], size[late], kind[late] = chunks[first], dust[first], 0.5 * size[first], i
+        return chunks, dust, size, kind
 
     def _make_cracks(self, scene: Scene, table):
         """Where each bond's crack is and the dust it holds (density times volume, gas/dust.py), for the gas to read."""
@@ -235,6 +303,8 @@ class SlangRigidSolver:
         for bb in self.breakables:
             r = slice(bb.bonds.start, bb.bonds.stop)
             dust[r] = PER_AREA * _share(by_name[bb.name]) * area[r]
+        for bb, late in self._late_bonds():
+            dust[late] = PER_AREA * _share(by_name[bb.name]) * area[late]
         return SimpleNamespace(a=np.asarray(table.a), b=np.asarray(table.b), anchor_a=np.asarray(table.anchor_a, float),
                                anchor_b=np.asarray(table.anchor_b, float), normal=np.asarray(table.normal_a, float),
                                area=area, dust=dust)
@@ -243,10 +313,19 @@ class SlangRigidSolver:
         """Shards of the cracks of breakables that ask for them (Breakable.shards)."""
         if table is None or not any(br.shards > 0 for br in scene.breakables if br.solver == self.name):
             return None
-        from ..rigid.build import shard_table
         from ..rigid.shards import RigidShards
 
-        return RigidShards(self.core, *shard_table(scene, self.breakables, np.asarray(table.area)), seed=scene.settings.seed)
+        n, facet, kind = self._shard_rows(scene, table)
+        # pieces that break again open about as much crack as there was
+        more = 2.0 if self.core.nbond > len(table) else 1.0
+        return RigidShards(self.core, n, facet, kind, seed=scene.settings.seed, room=int(more * n.sum()))
+
+    def _shard_rows(self, scene: Scene, table):
+        from ..rigid.build import shard_table
+
+        area = np.zeros(self.core.nbond)
+        area[: len(table)] = np.asarray(table.area)
+        return shard_table(scene, self.breakables, area, self._late_bonds())
 
     def reset(self) -> None:
         self._mirrored = False
@@ -372,6 +451,17 @@ class SlangRigidSolver:
                     "pieces": n, "bonds": len(bb.bonds), "broken": int(broken[bb.bonds.start:bb.bonds.stop].sum()),
                     "centre": cen.mean(axis=0).tolist(), "lowest": float(cen[:, 2].min()),
                 }
+            if self.breaker is not None:
+                gone = np.array(sorted(self.breaker.dead), int)
+                owner = np.array([self.breaker.owner.get(b, -1) for b in range(len(self.core.bodies))])
+                owner[gone] = -1
+                late = {bb.name: k for bb, k in self._late_bonds()}
+                for i, bb in enumerate(self.breakables):
+                    mine, r, o = np.flatnonzero(owner == i), late[bb.name], out["breakables"][bb.name]
+                    cen = q[mine, :3]
+                    o.update(pieces=len(mine), bonds=len(bb.bonds) + len(r), broken=o["broken"] + int(broken[r].sum()),
+                             centre=cen.mean(axis=0).tolist(), lowest=float(cen[:, 2].min()),
+                             broke_again=sum(c.breakable == i for c in self.breaker.cuts))
         if self.debris is not None:
             out["debris"] = self.debris.counts()
         if self.shards is not None:
@@ -436,6 +526,8 @@ class SlangRigidSolver:
                 wp.array(v, dtype=wp.spatial_vector, device=d), wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=d),
                 wp.array(self.model.body_mass.numpy(), dtype=float, device=d), **shapes,
                 burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None)  # fmt: skip
+            c.late = n - self.core.made
+            c.gone = tuple(sorted(self.breaker.dead)) if self.breaker is not None else ()
             return c
         c.transform.assign(q)
         c.velocity.assign(v)
@@ -443,6 +535,11 @@ class SlangRigidSolver:
 
     def apply_forces(self, batch: ForceBatch) -> None:
         f, t = batch.force.numpy().astype(np.float64), batch.torque.numpy().astype(np.float64)
+        if len(f) < self.core.nb:  # from a solver that knows only the first pieces
+            more = np.zeros((self.core.nb - len(f), 3))
+            f, t = np.concatenate([f, more]), np.concatenate([t, more])
+            if batch.added_mass is not None:
+                batch = ForceBatch(batch.force, batch.torque, wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu"))
         if batch.added_mass is not None:
             # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
             # fluid it drags along (see rigid_newton._stabilized_wrench); every equilibrium stays where it was

@@ -41,6 +41,7 @@ class Snapshot:
     # the same chunks for renders: x (K, 3), r (K,), v (K, 3) [m/s], q (K, 4), id (K,), the same all through
     # a shot, and kind (K,), the index of the breakable among those the rigid solver has
     chunks: dict | None = None
+    cuts: np.ndarray | None = None  # pieces that broke again so far (destruction.cuts.to_array), None: none can
     dust_age: np.ndarray | None = None  # each dust point's age, 0 new to 1 gone (D,)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
     # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
@@ -127,6 +128,14 @@ def rubble(rigid) -> tuple[dict, np.ndarray, np.ndarray] | None:
             np.concatenate([d[1] for d in dust]))
 
 
+def cuts_of(rigid) -> np.ndarray | None:
+    """The pieces of a rigid solver that broke again so far, as numbers (destruction/cuts.py); None: none did."""
+    from ..destruction.cuts import to_array
+
+    br = getattr(rigid, "breaker", None)
+    return to_array(br.cuts) if br is not None and br.cuts else None
+
+
 def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapshot:
     """The engine's frame for the viewport; ``full``: every fluid particle (final renders), not the view's share."""
     sim = engine.sim
@@ -139,6 +148,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.points_total = len(f.x)
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
+        s.cuts = cuts_of(sim.solvers["rigid"])
         s.joints = sim.solvers["rigid"].joint_points()
         rub = rubble(sim.solvers["rigid"])
         if rub is not None:

@@ -66,9 +66,9 @@ def debris_table(scene, breakables: list, n_bonds: int) -> tuple[np.ndarray, np.
     return chunks, dust, size
 
 
-def shard_table(scene, breakables: list, area: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def shard_table(scene, breakables: list, area: np.ndarray, late=()) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Per bond: shards its crack gives, (radius of a disc of the facet's area, smallest and largest shard, density) and
-    the number of its breakable (rigid.shards.RigidShards)."""
+    the number of its breakable (rigid.shards.RigidShards). ``late``: (breakable, bonds) of pieces that broke again."""
     from .shards import sizes
 
     n, facet, kind = np.zeros(len(area)), np.zeros((len(area), 4), np.float32), np.zeros(len(area), np.int32)
@@ -82,5 +82,12 @@ def shard_table(scene, breakables: list, area: np.ndarray) -> tuple[np.ndarray, 
         want = by_name[bb.name].shards * a
         n[r] = np.floor(want + np.random.default_rng(i + 17).random(len(a)))
         facet[r, 0], facet[r, 3], kind[r] = np.sqrt(a / np.pi), bb.material.density, i
+        facet[r, 1:3] = sizes(piece)
+    for i, (bb, r) in enumerate(late):
+        piece = 0.6 * (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
+        want = by_name[bb.name].shards * np.maximum(area[r], 0.0)
+        # (a number of its own for each bond, whichever came before it)
+        n[r] = np.floor(want + (r * 0.6180339887498949) % 1.0)
+        facet[r, 0], facet[r, 3], kind[r] = np.sqrt(np.maximum(area[r], 0.0) / np.pi), bb.material.density, i
         facet[r, 1:3] = sizes(piece)
     return n, facet, kind

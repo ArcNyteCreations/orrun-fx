@@ -271,21 +271,21 @@ def _pieces(b: _Builder) -> None:
     brk = [x for x in getattr(sc, "breakables", ()) if x.solver == "rigid"]
     if not brk:
         return
-    from ..destruction.build import break_up
+    from ..destruction import cuts
     from . import broken
 
     bodies = getattr(snap, "bodies", None)
-    first = sum(1 for x in sc.rigid_boxes if x.solver == "rigid")
-    for br in brk:
-        try:
-            fr = break_up(br)
-        except (ValueError, KeyError) as e:
-            b.notes.append(f"{br.name}: pieces not made ({e})")
-            continue
+    try:
+        tree = cuts.tree_of(sc)
+    except (ValueError, KeyError) as e:
+        b.notes.append(f"broken things not drawn: pieces not made ({e})")
+        return
+    now = cuts.from_array(snap.cuts) if getattr(snap, "cuts", None) is not None else []
+    for (br, whole, *_), mine in zip(tree.solids, tree.alive(now), strict=True):
         if br.name not in b.shot.hidden:
             verts, tris, parts, base = [], [], [], 0
-            for p, r in zip(fr.pieces, broken.pieces(br, fr), strict=True):
-                k = first + p.index
+            for k, (fr, p) in mine.items():
+                r = broken.pieces(br, fr, whole)[p.index]
                 xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
                 v = r.vertices @ _quat_matrix(xf[3:]).T + np.asarray(xf[:3], float)
                 verts.append(v)
@@ -294,7 +294,6 @@ def _pieces(b: _Builder) -> None:
                 base += len(v)
             if verts:
                 broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
-        first += len(fr.pieces)
     broken.chunks(b, brk)
     broken.dust(b, brk)
 
@@ -695,6 +694,23 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
     return notes
 
 
+def _broken_as(scene, snap, now):
+    """``snap`` with the pieces of the frame drawn (``now``), so what breaks again in between still has its motion."""
+    a, b = getattr(snap, "cuts", None), getattr(now, "cuts", None)
+    if snap is None or getattr(snap, "bodies", None) is None or (a is None and b is None):
+        return snap
+    from copy import copy
+
+    from ..destruction import cuts
+
+    had, cut = ([] if c is None else cuts.from_array(c) for c in (a, b))
+    out = copy(snap)
+    out.cuts = b
+    if len(cut) > len(had):
+        out.bodies = cuts.tree_of(scene).poses(snap.bodies, had, cut)
+    return out
+
+
 def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev_snap=None, next_snap=None):
     """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
     each thing's motion over a centred shutter of ``shutter`` frames. Returns (scene, notes)."""
@@ -706,7 +722,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
         if snap is None:
             sides.append(None)
             continue
-        other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
+        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None)
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)

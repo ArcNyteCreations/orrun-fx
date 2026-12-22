@@ -124,28 +124,59 @@ class Tree:
         self.piece: dict[int, F.Piece] = {self.start[k] + p.index: p for k, s in enumerate(self.solids) for p in s[1].pieces}
         self.owner = {self.start[k] + p.index: k for k, s in enumerate(self.solids) for p in s[1].pieces}
         self._cut: dict[Cut, F.Fracture] = {}
-        self._made: dict[int, F.Piece] = {}  # the parts of the cuts being followed, by body
 
-    def cut(self, c: Cut) -> F.Fracture:
-        """The fracture of one cut (its pieces are the bodies from ``c.first`` on)."""
-        fr = self._cut.get(c)
+    def make(self, c: Cut, whole: F.Piece) -> F.Fracture:
+        """The fracture of one cut of ``whole`` (its pieces are the bodies from ``c.first`` on)."""
+        key = replace(c, count=0)
+        fr = self._cut.get(key)
         if fr is None:
             _, _, style, base = self.solids[c.breakable]
-            fr = self._cut[c] = cut_piece(self._piece_of(c.body, c), style, base, c.at, c.parts, c.seed)
+            fr = self._cut[key] = cut_piece(whole, style, base, c.at, c.parts, c.seed)
         return fr
 
-    def _piece_of(self, body: int, before: Cut) -> F.Piece:
-        p = self._made.get(body)
-        return self.piece[body] if p is None else p
-
-    def alive(self, cuts: list[Cut]) -> list[dict[int, F.Piece]]:
-        """Per breakable: body -> piece, for every piece there is after ``cuts`` (in the order they happened)."""
-        self._made = {}
-        out = [{b: p for b, p in self.piece.items() if self.owner[b] == k} for k in range(len(self.solids))]
+    def alive(self, cuts: list[Cut], ever: bool = False) -> list[dict[int, tuple[F.Fracture, F.Piece]]]:
+        """Per breakable: body -> (fracture it came from, piece), for every piece there is after ``cuts`` (in the order
+        they happened). ``ever``: also those that broke up."""
+        out = [{b: (s[1], self.piece[b]) for b in self.owner if self.owner[b] == k} for k, s in enumerate(self.solids)]
         for c in cuts:
-            fr = self.cut(c)
-            out[c.breakable].pop(c.body, None)
+            mine = out[c.breakable]
+            fr = self.make(c, mine[c.body][1])
+            if not ever:
+                del mine[c.body]
             for p in fr.pieces:
-                self._made[c.first + p.index] = p
-                out[c.breakable][c.first + p.index] = p
+                mine[c.first + p.index] = (fr, p)
         return out
+
+
+    def poses(self, bodies: np.ndarray, had: list[Cut], cuts: list[Cut]) -> np.ndarray:
+        """``bodies`` of a moment with the cuts ``had``, with parts that came by later ``cuts`` put where they then were
+        in their pieces (motion blur across a break)."""
+        out = np.array(bodies, float)
+        every = self.alive(cuts, ever=True)
+        for c in cuts[len(had):]:
+            mine = every[c.breakable]
+            whole, at = mine[c.body][1], out[c.body]
+            for b in range(c.first, c.first + c.count):
+                d = mine[b][1].centre - whole.centre
+                t = 2.0 * np.cross(at[3:6], d)
+                out[b, :3], out[b, 3:] = at[:3] + d + at[6] * t + np.cross(at[3:6], t), at[3:]
+        return out
+
+
+_TREES: dict[tuple, Tree] = {}
+
+
+def tree_of(scene) -> Tree | None:
+    """The scene's rigid breakables with their pieces, kept from call to call while they stay as they are."""
+    from .build import break_up
+
+    brk = [b for b in getattr(scene, "breakables", ()) if b.solver == "rigid"]
+    if not brk:
+        return None
+    first = sum(1 for b in scene.rigid_boxes if b.solver == "rigid")
+    key = (first, *[(id(break_up(b)), b.seed) for b in brk])  # (the tree holds the fractures, so their ids stay theirs)
+    if key not in _TREES:
+        while len(_TREES) >= 4:
+            _TREES.pop(next(iter(_TREES)))
+        _TREES[key] = Tree(brk, first)
+    return _TREES[key]

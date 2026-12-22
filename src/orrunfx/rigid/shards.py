@@ -36,8 +36,8 @@ class RigidShards:
     def __init__(self, core, n, facet, kind, seed: int = 0, room: int = 0):
         """``n`` shards per bond, ``facet`` (bonds, 4) and ``kind`` as in the shader. ``room``: for how many in all."""
         n = np.asarray(n, float)
-        if n.sum() > MOST:
-            n = n * (MOST / n.sum())
+        self.thin = min(1.0, MOST / max(n.sum(), 1.0))
+        n = n * self.thin
         n = np.floor(n).astype(np.int32)
         self.core, self.dev, self.nbond = core, core.dev, len(n)
         self.capacity = max(int(max(room, n.sum())), 1)
@@ -72,6 +72,40 @@ class RigidShards:
             for _ in range(PILE_ROUNDS):
                 go(self.k["rb_shard_near"], n)
                 go(self.k["rb_shard_apply"], n)
+
+    SAVED = (*STATE, "count")  # what a step changes
+
+    def set_bonds(self, n, facet, kind) -> None:
+        """What each bond's crack gives, once pieces broke again (as many bonds as there is room for)."""
+        n = np.floor(np.asarray(n, float) * self.thin)
+        for name, a in (("n", n), ("facet", facet), ("bond_kind", kind)):
+            self._write(name, np.asarray(a, PER_BOND[name][1]))
+
+    def rehost(self, moved: dict, x: np.ndarray, q: np.ndarray) -> None:
+        """Shards waiting in the cracks of pieces that broke up wait on their nearest part. ``moved``: body -> (its
+        parts, where they are); ``x``, ``q``: the bodies' poses."""
+        state, host = self._read("state"), self._read("host")
+        on = np.isin(host, list(moved)) & (state > 0)
+        if not on.any():
+            return
+        at = self._read("x")
+        for p, (kids, kx) in moved.items():
+            i = np.flatnonzero(on & (host == p) & (state == 3))
+            if not len(i):
+                continue
+            turn = q[p] / np.linalg.norm(q[p])
+            t = 2.0 * np.cross(turn[:3], at[i])
+            world = x[p] + at[i] + turn[3] * t + np.cross(turn[:3], t)
+            to = np.argmin(np.linalg.norm(world[:, None] - kx[None], axis=2), axis=1)
+            d = world - kx[to]
+            t = 2.0 * np.cross(-turn[:3], d)
+            at[i], host[i] = d + turn[3] * t + np.cross(-turn[:3], t), kids[to]
+        lying = on & (state != 3)
+        host[lying] = -1
+        state[lying & (state == 2)] = 1
+        self._write("x", at)
+        self._write("host", host)
+        self._write("state", state)
 
     def _read(self, name: str) -> np.ndarray:
         w, t = PER_SHARD.get(name) or PER_BOND.get(name) or (1, np.int32)
