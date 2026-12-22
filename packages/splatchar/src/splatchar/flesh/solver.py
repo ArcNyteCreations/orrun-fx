@@ -754,7 +754,9 @@ class FleshSolver:
         self.rest_normals = n0.numpy().astype(np.float64)
         self.normal = v3(self.rest_normals)
         self.folds = None
-        if s.mode == "skinned" and s.fill_folds and sheet is None and not self.implants:
+        from . import folds
+
+        if s.mode == "skinned" and s.fill_folds and sheet is None and not self.implants and folds.available():
             from ..muscles import triangles
             from .folds import FoldFill
 

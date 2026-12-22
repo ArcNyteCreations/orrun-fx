@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+
 from splatchar.flesh.folds import FULL, RADIUS, REACH, FoldFill
 
 
@@ -51,6 +52,21 @@ def test_a_normal_that_turns_over_is_not_trusted():
     move[spot] *= -1.0
     got, n = FoldFill(p, f, up)(p, p + move, flipped)
     assert (got[spot, 2] > 0.002).all() and (n[spot, 2] > 0.99).all()
+
+
+def test_a_body_still_builds_without_scipy(monkeypatch):
+    from splatchar.arm import anatomy_arm
+    from splatchar.flesh import folds
+    from splatchar.flesh.solver import FleshSettings, FleshSolver
+
+    ch = anatomy_arm(splats=False)
+    for there in (True, False):
+        monkeypatch.setattr(folds, "available", lambda there=there: there)
+        s = FleshSolver(FleshSettings.preset("crowd"))
+        s.build(ch, "cpu")
+        s.set_pose(ch.skeleton.bind)
+        s.step_frame()
+        assert (s.folds is not None) == there
 
 
 def test_a_bent_knee_and_elbow_have_no_thrown_skin():

@@ -23,6 +23,13 @@ TURN = (0.3, 0.7)  # how far the field normal's cosine to the skin may drop from
 REACH = 3.0  # radii around an untrusted point that are solved with it
 
 
+def available() -> bool:
+    """SciPy solves it; a bare splatchar install (no SciPy) keeps the field's own movement."""
+    from importlib.util import find_spec
+
+    return find_spec("scipy") is not None
+
+
 class FoldFill:
     def __init__(self, rest: np.ndarray, tris: np.ndarray, field_normals: np.ndarray):
         import scipy.sparse as sp

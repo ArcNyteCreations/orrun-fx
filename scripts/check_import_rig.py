@@ -15,7 +15,12 @@ muscles and fat under the skin, as the Pose tool does, and edits its muscles as 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
+import shutil
+import sys
+import tempfile
 import time
 
 import numpy as np
@@ -41,9 +46,24 @@ def surface(q, f, e, rest, V0) -> dict:
             "stretch_p99_9": round(float(np.percentile(s, 99.9)), 3), "edges_over_3": int((s > 3).sum())}  # fmt: skip
 
 
+@contextlib.contextmanager
+def private_folder():
+    """A temporary folder that is gone afterwards, or said to be left: the body in it may be licensed."""
+    tmp = tempfile.mkdtemp(prefix="check-import-rig-")
+    try:
+        yield tmp
+    finally:
+        for _ in range(20):  # Windows holds a closed process's files a moment longer
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not os.path.exists(tmp):
+                break
+            time.sleep(0.5)
+        else:
+            print(f"NOT REMOVED, delete it by hand (it holds the body): {tmp}", file=sys.stderr)
+
+
 def anatomy(mesh: str, up: str, height: float) -> dict:
     """The package's own bones and muscles: how many, what they do to the posed skin, and whether they can be edited."""
-    import tempfile
     from pathlib import Path
 
     from splatchar.muscles import MuscleField
@@ -54,7 +74,7 @@ def anatomy(mesh: str, up: str, height: float) -> dict:
     from orrunfx.skeleton import body as B
     from orrunfx.skeleton import from_character
 
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with private_folder() as tmp:
         t0 = time.time()
         package, _ = import_package(mesh, "check", Path(tmp), up, height, look=False)
         ch = read_character(package)
