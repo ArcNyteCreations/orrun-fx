@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
+from .settings import ADVECTION, BOX, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
 from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, level_span, limit_tiles, sealed_pockets, tile_keys
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
@@ -49,10 +49,10 @@ SUBGRID = ("none", "deardorff")
 # Most substeps one step may take. Air that blew up (a flow map past its stable range) would otherwise ask for
 # millions and fill memory: the 4090 plume ran out of device memory, and a merge-queue runner was killed.
 MAX_SUBSTEPS = 64
-FUEL_INERT = 0.05  # share of a voxel taken up by unburnable gas per unit of fuel given off
+FUEL_PURE = 19.0  # fuel units in undiluted fuel gas (gas.slang FUEL_PURE)
+BED_FUEL = 8.7  # and in what hot wood gives off (14 MJ/kg)
 SWIRL_GAIN = 1.75  # noise potential to swirl speed, measured: gives the rms the energy asks for (test_split.py)
 SWIRL_TURN = 0.3  # how fast swirls change as they are carried (share of the gas speed over their size)
-BED_SPEED = 0.1  # m/s: how fast gas rises out of a fuel bed
 DIFFUSE_STEPS = 12  # most explicit mixing steps a gas step is split into (GasSettings.molecular)
 FINE_NU = 0.5 ** (4.0 / 3.0)  # eddy viscosity left below half-size voxels (energy falls as size^(2/3))
 HOT_NU = 3.0e-4  # m^2/s: air's own viscosity near a flame's temperature
@@ -1025,19 +1025,21 @@ class VkGasSolver:
                 rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * vol)
                 pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["temperature"],),
                        s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed))
-            if src.fire_power > 0.0 and "fuel" in self.channels:
+            if src.fire_power > 0.0 and "burnt" in self.channels:
+                # a bed or wick gives off hot gas of a fixed mixture (BED_FUEL, the rest cannot burn, no air), just fast
+                # enough to carry fire_power out of its top
                 v = source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed)
-                if v > 0.0:  # fuel units a second that give fire_power once burned (a unit heats air by fuel_heat K)
-                    rate = src.fire_power * 1000.0 / (air_density(self.s.ambient) * CP_AIR * v * self.fuel_heat)
-                    pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["fuel"],),
-                           s=(*pose, rate, dt, src.noise, freq, self.time), i=(src.shape, 1, src.seed))
-                    if "burnt" in self.channels:  # what wood gives off is mostly not fuel, and it holds no oxygen
-                        pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["burnt"],),
-                               s=(*pose, rate * FUEL_INERT, dt, src.noise, freq, self.time),
-                               i=(src.shape, 1, src.seed))
-                    if not any(src.velocity):  # a fuel bed holds the draught back: gas leaves it, wind does not cross it
+                if v > 0.0:
+                    for name, amount, noise in (("fuel", BED_FUEL, src.noise), ("burnt", 1.0 - BED_FUEL / FUEL_PURE, 0.0)):
+                        pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
+                               s=(*pose, amount, dt, noise, freq, self.time), i=(src.shape, 0, src.seed))
+                    if not any(src.velocity):
+                        hot = self.s.ambient + max(src.values.get("temperature", 0.0), 0.0)
+                        area = v / (2.0 * src.size[2] if src.shape == BOX else 4.0 / 3.0 * src.size[0])
+                        held = air_density(self.s.ambient) * CP_AIR * self.fuel_heat * BED_FUEL * self.s.ambient / hot
+                        rise = src.fire_power * 1000.0 / (area * held * (1.0 - 0.25 * src.noise))
                         pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
-                               s=(*pose, 0.0, 0.0, BED_SPEED, *src.spin), i=(src.shape,))
+                               s=(*pose, 0.0, 0.0, rise, *src.spin), i=(src.shape,))
             if src.inflow_turbulence > 0.0:
                 speed = inflow_speed(src, self.s)
                 length = 2.0 * float(max(src.size))

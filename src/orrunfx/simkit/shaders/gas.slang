@@ -634,9 +634,9 @@ ENTRY void gas_burn_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float air = clamp(1.0 - A.p[5][n] - f / FUEL_PURE, 0.0, 1.0);
     // mixing rate (FDS): the fastest of molecular mixing, subgrid eddies and buoyant acceleration across a voxel
     float dm = 2.0e-5 * pow((amb + t) / 293.0, 1.7);
-    float rate = max(dm * g.inv_dx * g.inv_dx, sqrt(max(A.s[11], 0.1) / g.dx) * 2.0);
+    float rate = max(dm * g.inv_dx * g.inv_dx, sqrt(0.5 * max(A.s[11], 0.1) / g.dx));
     if (A.i[0] != 0)
-        rate = max(rate, 0.8165 * A.p[6][n] / (A.s[10] * g.dx * 0.1 * g.dx));  // sqrt(2 k / 3) / dx, with C_u 0.1: FDS's 0.4 is for voxels a flame fits inside
+        rate = max(rate, 0.8165 * A.p[6][n] / (A.s[10] * g.dx * 0.4 * g.dx));  // sqrt(2 k / 3) / (0.4 dx)
     float ramp = clamp((t - A.s[0]) / A.s[1], 0.0, 1.0);
     // too little oxygen puts a flame out (13.5 % by volume in cold air, less the hotter it is)
     float lean = 0.64 * clamp(1.0 - t / 1400.0, 0.0, 1.0);

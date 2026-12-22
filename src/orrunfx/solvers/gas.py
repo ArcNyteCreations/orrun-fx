@@ -22,7 +22,7 @@ from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
 from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes, k_rasterize_fields
 from ..gas.solver import ADVECTION, SIDES, Channel, GasSettings, GasSolver, Source
 from ..gas.burning import BurningSolids
-from ..gas.settings import VELOCITY_ADVECTION
+from ..gas.settings import VELOCITY_ADVECTION, burning_channels
 from ..gas.sources import BOX, SPHERE
 from ..scene.scene import GasDomain, GasSource, Scene
 
@@ -125,8 +125,7 @@ class GasDomainSolver:
             st = replace(st, dx=2.0 * dom.voxel_size, split=True)
         if self.oxygen:
             st = replace(st, molecular=True)
-            channels = [channels[0], replace(channels[1], intensive=True), Channel("fuel", intensive=True),
-                        Channel("flame", diffuses=False), Channel("burnt", intensive=True)]
+            channels = burning_channels(dom.dissipation, dom.cooling)
         elif self.burns:
             channels += [Channel("fuel"), Channel("flame", decay=flame_decay(dom.flame_lifetime))]
         self.gas = vk.VkGasSolver(st, channels) if self.vk else GasSolver(st, channels, device=device)

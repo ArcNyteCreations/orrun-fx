@@ -22,7 +22,7 @@ def shot(name: str, m: dict, dx: float) -> None:
     for fr in sorted(m["frames"]):
         d = m["frames"][fr]
         c = d["flame"].shape[0] // 2
-        pans = [np.clip(d["light"] * 1.5, 0, 1) ** 0.45, d["temperature"][c] / 2200, d["fuel"][c] / 4, d["burnt"][c],
+        pans = [np.clip(d["light"] / max(m["light"], 1e-9), 0, 1) ** 0.45, d["temperature"][c] / 2200, d["fuel"][c] / 4, d["burnt"][c],
                 d["flame"][c] / 4, d["density"][c] / 2]
         im = np.concatenate([np.pad(np.clip(p, 0, 1).T[::-1], 2, constant_values=0.5) for p in pans], 1)
         rows.append(im)
@@ -129,7 +129,7 @@ def main() -> int:
         d = 2.0 * c["size"][0] * (1.128 if c.get("shape", 1) else 1.0)
         report(name, s, time.perf_counter() - t,
                f"height {m['height']:.3f} m (Heskestad {fg.heskestad(c['q_kw'], d):.3f}), {m['hz']:.2f} Hz "
-               f"({fg.puffing(d):.2f}), peak {m['peak_k']:.0f} K, {m['steps']} steps, ")
+               f"({fg.puffing(d):.2f}), peak {m['peak_k']:.0f} K, light {m['light']:.4f}, {m['steps']} steps, ")
         shot(name, m, s.cg.dx)
         s.close()
     return 0

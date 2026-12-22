@@ -94,3 +94,12 @@ class GasSettings:
     velocity_advection: str = "maccormack"
     flow_map_steps: int = 5
     flow_map_clamp: bool = True  # clamp the BFECC correction to the neighbours' range (as the paper's runs)
+
+
+def burning_channels(dissipation: float = 0.0, cooling: float = 0.0) -> list[Channel]:
+    """What burning with oxygen carries: smoke, heat, fuel, soot ("flame", ppm) and the share of the air used up. Air
+    that is only lukewarm and holds no smoke sleeps: it is most of a fire's plume and nothing in it shows."""
+    return [Channel("density", decay=dissipation, threshold=5e-3),
+            Channel("temperature", decay=cooling, threshold=40.0, intensive=True),
+            Channel("fuel", threshold=0.02, intensive=True), Channel("flame", threshold=0.01, diffuses=False),
+            Channel("burnt", threshold=0.1, intensive=True)]

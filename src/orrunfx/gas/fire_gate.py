@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 
-from .settings import Channel, GasSettings, Source
+from .settings import GasSettings, Source, burning_channels
 from .vk import VkGasSolver, VkOxygenCombustion, VkTurbulence
 
 LUM_K = 25690.0  # c2 / 560 nm: visible light of soot goes as exp(-LUM_K / T) (Wien)
@@ -32,8 +32,7 @@ def fire(q_kw: float, size, dx: float, box, *, shape: int = 1, temperature: floa
          vorticity: float = 0.2, smoke: float = 0.2, turbulence: float = 0.0, noise: float = 0.3,
          noise_size: float = 0.05, split: bool = False, detail: float = 1.0,
          **burning) -> VkGasSolver:
-    ch = [Channel("density"), Channel("temperature", threshold=0.5, intensive=True), Channel("fuel", intensive=True),
-          Channel("flame", diffuses=False), Channel("burnt", intensive=True)]
+    ch = burning_channels()
     s = VkGasSolver(GasSettings(lo=(-box[0], -box[0], 0.0), hi=(box[0], box[0], box[1]), dx=dx, buoyancy=buoyancy,
                                 vorticity=vorticity, scalar_advection="conservative", subgrid="deardorff",
                                 molecular=True, pad=1, split=split, detail=detail), ch)
@@ -78,18 +77,18 @@ def run(s, seconds: float, fps: float = 48.0, max_steps: int = 16, each=None) ->
             each(fr, n)
 
 
-def measure(s, seconds: float, settle: float, fps: float = 48.0, bright: float = 0.01, keep=()) -> dict:
-    """Flame height (reached half the time after ``settle`` s), puffing frequency, peaks and kept frames."""
-    tops, light, frames, peak, steps = [], [], {}, 0.0, 0
+def measure(s, seconds: float, settle: float, fps: float = 48.0, bright: float = 0.1, keep=()) -> dict:
+    """Flame height (reached half the time after ``settle`` s; a flame is what glows at least ``bright`` times the
+    brightest spot of a usual frame), puffing frequency, peaks and kept frames."""
+    glow, light, frames, peak, steps = [], [], {}, 0.0, 0
 
     def each(fr, n):
         nonlocal peak, steps
         steps += n
         d, o = dense(s, ("flame", "temperature"))
         im = picture(d["flame"], d["temperature"] + s.s.ambient, s.cg.dx)
-        rows = np.nonzero(im.max(0) > bright)[0]
         if fr >= settle * fps:
-            tops.append(o[2] + (rows[-1] + 1) * s.cg.dx if len(rows) else 0.0)
+            glow.append((o[2], im.max(0)))
             light.append(float(im.sum()))
             peak = max(peak, float(d["temperature"].max()) + s.s.ambient)
         if fr in keep:
@@ -98,11 +97,16 @@ def measure(s, seconds: float, settle: float, fps: float = 48.0, bright: float =
 
     run(s, seconds, fps, each=each)
     f = 0.0
+    top = float(np.median([g.max() for _, g in glow])) if glow else 0.0
+    tops = []
+    for z, g in glow:
+        rows = np.nonzero(g > max(bright * top, 1e-9))[0]
+        tops.append(z + (rows[-1] + 1) * s.cg.dx if len(rows) else 0.0)
     if len(light) > 16:
         x = np.asarray(tops) - np.mean(tops)
         spec = np.abs(np.fft.rfft(x * np.hanning(len(x)), 4 * len(x)))
         fr = np.fft.rfftfreq(4 * len(x), 1.0 / fps)
         ok = fr > 0.7
         f = float(fr[ok][np.argmax(spec[ok])])
-    return {"height": float(np.median(tops)) if tops else 0.0, "hz": f, "peak_k": peak, "steps": steps,
+    return {"height": float(np.median(tops)) if tops else 0.0, "hz": f, "peak_k": peak, "light": top, "steps": steps,
             "frames": frames}
