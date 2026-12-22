@@ -526,6 +526,7 @@ class RenderedView:
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
         self._ready: tuple | None = None  # (key, scene, notes, shortfall, exposure): a prepared scene for the GPU
         self._wait: tuple | None = None  # (key, since): a changed shot waiting to settle before it is prepared
+        self._film_kw: dict | None = None  # the texture settings the film preview's worker was started with
         self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
         self.prepared = 0  # scenes prepared off the window's thread (tests)
 
@@ -779,11 +780,14 @@ class RenderedView:
             self.notes = notes
             self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
             return
+        film = {"command": film_command()} if whole else False
         if self.sv is not None:
+            if whole and kw == self._film_kw:
+                film = self.sv.take_film() or film
             self.sv.release()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
+        self._film_kw = kw
         try:
-            film = {"command": film_command()} if whole else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure,
                                     view=self._want_colour[0], display=self._want_colour[1], renderer_kw=kw, film_preview=film, wait=False)
         except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash

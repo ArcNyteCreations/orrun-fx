@@ -108,6 +108,11 @@ All five items are in one PR, "Painter phase 2".
 
 Where a gate is measured otherwise than written above:
 
+- Final timed run on the RTX 4090 (run 51028147225, the housing): a stroke shows in Rendered after a median of 0.24 s at
+  8 texels a tile and 0.36 s at 32 (worst 0.26 and 0.56 s), and the window never stops for more than 0.04 s.
+- The last window stop (0.65 s at 32) was the still view's film preview: a second process that loaded the whole painted
+  scene onto the same GPU between two strokes. It now gets a new scene only after 1.5 s without one, and one worker
+  outlives the views. Whole-object changes (a fill, a filter, a library material) still take 34 to 68 s at 32.
 - L1 and L3 are timed by an agent's script (code mode), from the start of the script to the live Rendered view's first
   frame with the paint in it, finished on the GPU. Not from the mouse up, and since 2026-12-22 08:50 UTC not to a separate
   off-screen picture, which waits for a read-back that nobody painting waits for (about 0.2 s more). `tests/app/paint_mode_shots.py` fails its run when they are missed.
