@@ -48,3 +48,9 @@ the old burning and says so), learned upres, the magic presets' look.
 - Then what the timing shows: passes merged, tiles that hold no fire skipped, mixing substeps only where hot.
 - Quality is not traded: every speed change is checked against the plain fine-grid run (flame height, peak
   temperature, picture).
+
+## Merging with several volumes per scene
+
+Branch `claude/project-thread-hulqvr` (energy effects; its PR opens after 628 and 609) adds several volumes per scene and a free
+glow colour. It uses `VolInfo.dim.w` from bit 8 up and adds its glow around `vol_emit`; temperature to colour stays here. The
+soot's absorption also has to go into its `vol_run_many` and `vol_tr_one`: whichever of the two PRs merges second does that.
