@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Atlas shapes fitted inside another body (docs/plans/flesh-sim.md, step 3).
 
-    python fit_atlas.py isa.zip atlas_skin.npz woman|heavy out.npz
+    python fit_atlas.py isa.zip extra.npz atlas_skin.npz woman|heavy out.npz
 
 The import rig lays one template on both bodies: its joints and skin points pair them up. Shapes are first posed joint by
 joint, then warped smoothly until the skins agree; bones keep their shape (turned, moved and scaled as a whole)."""
@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "experimental" / "flesh-arm"), str(ROOT / "experimental" / "flesh-shoulder"), str(ROOT / "packages/splatchar/src"), str(ROOT / "src")]
 import splatchar.bodyrig as rig  # noqa: E402
 import splatchar.bodyrig.fit as rig_fit  # noqa: E402
-from build_arm import inside, load  # noqa: E402
-from shapes import BONES, GROUPS, MUSCLES, follows  # noqa: E402
+from build_arm import inside  # noqa: E402
+from shapes import BONES, GROUPS, MUSCLES, atlas, follows  # noqa: E402
 from splatchar.bodyrig.template import template  # noqa: E402
 
 HANDS = ("wrist", "thumb", "index", "middle", "ring", "pinky")
@@ -105,16 +105,16 @@ def whole(p, q):
     return r, s, np.linalg.norm(r - q, axis=1)
 
 
-def main(zip_, atlas, who, out):
-    d = np.load(atlas)
+def main(zip_, extra, skin_, who, out):
+    d = np.load(skin_)
     a = measure(d["v"].astype(float), d["f"], hands=False)
     m = np.load(ROOT / "tests/data/bodies/makehuman.npz")
     body, faces = m[f"{who}_points"].astype(float), m["faces"]
     b = measure(body, faces)
     w = Warp(a, b)
     print("skin gap mm after posing (median, 95 %%) %.1f %.1f, after the warp %.2f %.2f" % (*np.quantile(1e3 * w.gap, [0.5, 0.95]), *np.quantile(1e3 * w.left, [0.5, 0.95])))
-    parts = load(zip_, [*BONES, *MUSCLES])
-    skin, data = (body * 1e3, faces), {"skin": body, "faces": faces}
+    parts = atlas(zip_, extra)
+    skin, data = (body * 1e3, faces), {"skin": body, "faces": faces, "joints": np.array(b.joints), "bind": b.bind, "ji": b.joint_indices, "jw": b.joint_weights}
     rest, new, mesh = {}, {}, {}
     for name in [*BONES, *MUSCLES]:
         t = trimesh.Trimesh(*parts[name], process=True)
@@ -147,4 +147,4 @@ def main(zip_, atlas, who, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])

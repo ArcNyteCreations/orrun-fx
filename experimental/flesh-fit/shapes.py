@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The atlas shapes the body needs, and which skin each one follows. Hands, face, throat and pelvic floor are left out."""
+import numpy as np
+
 ORD = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth", "Eleventh", "Twelfth"]
 
 
@@ -52,13 +54,24 @@ LEG = _sides([
     "Medial head of left gastrocnemius", "Left soleus", "Left plantaris", "Left calcaneal tendon", "Left tibialis anterior", "Left tibialis posterior",
     "Left extensor digitorum longus", "Left extensor hallucis longus", "Left fibularis longus", "Left fibularis brevis", "Left flexor digitorum longus",
     "Left flexor hallucis longus", "Left abductor hallucis", "Left flexor digitorum brevis"])
-MUSCLES = [*TRUNK, *SHOULDER, *ARM, *HIP, *LEG]
+# not in BodyParts3D 4.0; from Z-Anatomy through extra.py
+EXTRA = _sides(["Left latissimus dorsi", "Left rectus abdominis", "Left internal abdominal oblique", "Left transversus abdominis",
+                "Left quadratus lumborum", "Left multifidus lumborum"])
+MUSCLES = [*TRUNK, *EXTRA, *SHOULDER, *ARM, *HIP, *LEG]
+
+
+def atlas(zip_, extra):
+    """name -> (vertices [mm], faces), both sources."""
+    from build_arm import load
+
+    parts, e = load(zip_, [n for n in [*BONES, *MUSCLES] if n not in EXTRA]), np.load(extra)
+    return parts | {n: (e[n + "|v"].astype(float), e[n + "|f"]) for n in EXTRA}
 
 
 def follows(name):
     """Whose skin a shape goes with: its own limb's, the trunk's, or the trunk's and one limb's."""
     side = "right" if "right" in name.lower() else "left"
-    for part, names in (("arm", ARM_BONES + ARM), ("shoulder", SHOULDER), ("leg", LEG_BONES + LEG), ("hip", HIP)):
+    for part, names in (("arm", ARM_BONES + ARM), ("shoulder", [*SHOULDER, "Left latissimus dorsi", "Right latissimus dorsi"]), ("leg", LEG_BONES + LEG), ("hip", HIP)):
         if name in names:
             return f"{side} {part}"
     return "trunk"

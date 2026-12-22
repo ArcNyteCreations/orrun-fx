@@ -74,8 +74,17 @@ bulk 1 MPa, skin 300 N/m, contact 4000 N/m, contact skips pairs under 12 mm at r
 | S2 | whole -0.6 %, every muscle within 5 % | whole -0.6 %; all within 5 % but the small coracobrachialis (40 ml), -7.7 % | pass |
 | S3 | 0.10 % | 0.43 % | pass |
 | S4 | 1.94x | 1.69x | pass |
-| S5 | 1.0 s a frame before these fixes; to be timed again | same | not confirmed |
+| S5 | 1.0 s a frame (RTX 4080, run 51098661981, 30 frames) | 1.0 s | pass |
 | S6 | armpit opens, no web, no hole | same | owner's eye |
+
+The same settings on the 4080 (run 51098661981, 30 frames): inside out 0.09 / 0.07 %, crossed 0.14 / 0.06 %, coracobrachialis
+-3.9 %, stretch 1.91 / 1.64x: every number mark passes. Five of the twelve sweep plays ran 6 times faster (0.17 s a frame)
+for the same work and the same result.
+
+Why (run 51108999726, clocks logged beside every frame): the card falls back to its idle clocks (210 to 1,000 MHz, memory
+405 to 810 MHz) in the middle of the run, because our many short dependent steps look like light load to the driver. At full
+clocks (2,790 MHz) the same frame takes 0.16 s; at idle clocks 1.0 s. So the real cost is 0.16 s, if the card can be kept
+awake. This likely slows every Slang sim that runs outside the viewport, cloth too.
 
 Left over: a few grid points still sit inside the arm bone (19 of them deeper than 2 mm, one 14 mm).
 

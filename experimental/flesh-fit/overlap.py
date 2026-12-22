@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""How much fitted shapes overlap, against the atlas itself: python overlap.py isa.zip fit.npz
+"""How much fitted shapes overlap, against the atlas itself: python overlap.py isa.zip extra.npz fit.npz
 
-The share of each shape's volume that is inside another one, on a 3 mm grid scaled with the body."""
+The share of each shape's volume that is inside another one, on a 4 mm grid scaled with the body."""
 import sys
 from pathlib import Path
 
 import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / k) for k in ("flesh-arm",)]
-from build_arm import inside, load  # noqa: E402
-from shapes import BONES, MUSCLES  # noqa: E402
+from build_arm import inside  # noqa: E402
+from shapes import BONES, MUSCLES, atlas  # noqa: E402
 
 
 def shares(parts, step):
@@ -28,14 +28,14 @@ def shares(parts, step):
     return out
 
 
-def main(zip_, fitted):
+def main(zip_, extra, fitted):
     d = np.load(fitted)
     fit = {k: (d[k + "|v"].astype(float) * 1e3, d[k + "|f"]) for k in [*BONES, *MUSCLES]}
-    atlas = shares(load(zip_, [*BONES, *MUSCLES]), 3.0)
-    new = shares(fit, 3.0 * 0.9)
+    old = shares(atlas(zip_, extra), 4.0)
+    new = shares(fit, 3.6)
     for k in MUSCLES:
-        print(f"{k}: in a muscle {100 * atlas[k][0]:.0f} -> {100 * new[k][0]:.0f} %, in bone {100 * atlas[k][1]:.0f} -> {100 * new[k][1]:.0f} %")
+        print(f"{k}: in a muscle {100 * old[k][0]:.0f} -> {100 * new[k][0]:.0f} %, in bone {100 * old[k][1]:.0f} -> {100 * new[k][1]:.0f} %")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])
