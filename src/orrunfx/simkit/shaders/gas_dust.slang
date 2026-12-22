@@ -45,3 +45,43 @@ ENTRY void gas_dust_push(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float* f = A.p[c[3]];
     f[m] = (f[m] + A.p[4][2 * n + 1]) / (1.0 + A.p[4][2 * n]);
 }
+
+// smoke where a piece has just moved in goes to the open voxels round it, from deeper inside to any voxel round it (a
+// second round brings that out): gathered, so the sum stays as it was. p0 field, p1 solid, p2 out
+static const int3 SIDE[6] = { int3(1, 0, 0), int3(-1, 0, 0), int3(0, 1, 0), int3(0, -1, 0), int3(0, 0, 1), int3(0, 0, -1) };
+void round_of(Grid* g, float* solid, int3 c, out int open, out int there)
+{
+    open = 0;
+    there = 0;
+    for (int a = 0; a < 6; a++)
+    {
+        int m = index_n(g, c.x + SIDE[a].x, c.y + SIDE[a].y, c.z + SIDE[a].z);
+        if (m < 0) continue;
+        there++;
+        if (solid[m] < 0.5) open++;
+    }
+}
+ENTRY void gas_dust_clear(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* f = A.p[0]; float* solid = A.p[1];
+    bool shut = solid[n] >= 0.5;
+    int open, there;
+    float sum = f[n];
+    if (shut)
+    {
+        round_of(g, solid, c, open, there);
+        if (there > 0) sum = 0.0;
+    }
+    for (int a = 0; a < 6; a++)
+    {
+        int3 e = c + SIDE[a];
+        int m = index_n(g, e.x, e.y, e.z);
+        if (m < 0 || solid[m] < 0.5 || f[m] <= 0.0) continue;
+        round_of(g, solid, e, open, there);
+        if (open > 0) { if (!shut) sum += f[m] / float(open); }
+        else sum += f[m] / float(there);
+    }
+    A.p[2][n] = sum;
+}

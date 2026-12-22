@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 
 
-ENTRIES = ("gas_dust_find", "gas_dust_add", "gas_dust_push")
+ENTRIES = ("gas_dust_find", "gas_dust_add", "gas_dust_push", "gas_dust_clear")
 KG = 0.1  # kg/m^3 at density 1: ten-micron dust then dims light as the renderers draw density 1
 PER_AREA = 0.7  # density times volume [m^3] a square metre of concrete's crack gives (0.07 kg/m^2)
 AT_ONCE, TRAIL, DONE = 0.5, 0.35, 1.6  # share given as it opens, s the rest fades over, s until all is out
@@ -152,6 +152,18 @@ class CrackDust:
                 np.add.at(self.given, p.k[ok], p.share[ok])
                 self.total += float(p.amount[ok].sum())
         self.age[opened] += dt
+
+    def clear(self, solver, pl) -> None:
+        """After the pieces' new places are walls: smoke they moved over goes to the air beside them."""
+        from ..simkit.prims import Kernels
+
+        g, r = solver.grid, solver.r
+        if self.total <= 0.0 or not g.n_active or getattr(solver, "cg", g) is not g:
+            return
+        r.k.update(Kernels.get(r.rp, "gas_dust.slang", ENTRIES))
+        for _ in range(3):
+            pl.add("gas_dust_clear", g.threads, g.addr, p=(g["density"], g["solid"], g["tmp_a"]))
+            pl.add("gas_copy", g.threads, g.addr, p=(g["tmp_a"], g["density"]))
 
     def _put(self, solver, pl, x, amount, v) -> None:
         g, r = solver.grid, solver.r

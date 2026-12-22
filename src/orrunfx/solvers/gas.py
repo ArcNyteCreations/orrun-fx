@@ -157,6 +157,7 @@ class GasDomainSolver:
         self.dust = CrackDust(rigid, seed=self.gas.s.seed)
         self.gas.forces.append(self.dust)
         self.gas.reactions.append(self.dust.react)
+        self.gas.colliders.append(self.dust.clear)
 
     def set_mixture(self, source: str, src) -> None:
         """Couple with a solver whose particles share the gas's cells (Coupler, mode "mixture")."""
