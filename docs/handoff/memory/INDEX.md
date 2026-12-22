@@ -77,7 +77,7 @@ listed (e.g. sims-off-warp, pr-flow-metrics, green-main, shipped-kernels, slang-
 | [sculpt-bricks](sculpt-bricks.md) | merged (PR 456, 2026-12-15) | Read for Sculpt-on-Rust-bricks decisions and the welding brush wish |
 | [simkit-phase0](simkit-phase0.md) | merged (2026-12-16; PRs 462, 468) | Why sims moved off Warp to Slang simkit; replay finding, gates, gotchas |
 | [sims-boxless](sims-boxless.md) | partly merged (P0 and B2a; rest moved in | Boxless sparse domains research and P0/B2a phases; outcome in sims-cache-boxless |
-| [sims-cache-boxless](sims-cache-boxless.md) | open (PR 595, auto-merge on, 2026-12-21) | Shared sim cache + boxless gas/MPM in one PR (595): flaws, gates, next |
+| [sims-cache-boxless](sims-cache-boxless.md) | merged (PR 595, 2026-12-22) | Shared sim cache + boxless gas/MPM in one PR (595): flaws, gates, next |
 | [sims-gas-flow-maps](sims-gas-flow-maps.md) | merged (PR 512, 2026-12-20) | Leapfrog Flow Maps for smoke on simkit: shipped opt-in, open stability work |
 | [sims-gas-volume](sims-gas-volume.md) | merged (PR 507, 2026-12-17) | Smoke/fire as a volume on simkit: LES, plume gate, look, status |
 | [sims-leads-2026-12-16](sims-leads-2026-12-16.md) | research done (2026-12-16); nothing adop | Verdicts on sim/tech leads researched 2026-12-16 (what not to adopt) |

@@ -36,7 +36,7 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 - Process: CI heals itself (don't nurse it); never skip a test to get green; every job needs `timeout-minutes`; don't merge main to catch up; one writer per area; push once per finished step.
 - Any work done also updates `docs/handoff/STATE.md` (your row) and the bundle: `python scripts/handoff_bundle.py`.
 
-**Move to the friend's project is NOT scheduled (owner 2026-12-21 20:24 UTC): full speed ahead.** Next: body import phase 2, Rust-audit speed-ups, then "sims work together" and weather once PR 595 merges; then stop.
+**Move to the friend's project is NOT scheduled (owner 2026-12-21 20:24 UTC): full speed ahead.** Running: body import phase 2, "sims work together", weather; then stop.
 
 ## Priority order (owner 2026-12-19, current)
 1 complete body (imported base + our rig/skin); 2 app UI works and is clean; 3 modeling soft + hard surface crisp; 4 "Map has to work"
@@ -45,12 +45,13 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 ## Open work now (details in STATE.md section 2)
 | Work | State | Next |
 |---|---|---|
-| PR 594 rigging foundation (skeleton schema, anim core) | MERGED 2026-12-21; main is scene format 21 | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
-| PR 595 sim cache + boxless sims | open, auto-merge on | after merge, start: "make sims work together" (one PR, ~50-60 d), "weather" (one PR, ~15 d) |
+| PR 594 rigging foundation (skeleton schema, anim core) | MERGED 2026-12-21; main is scene format 21 | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis fix in PR 602 (open) |
+| Sims: PR 595 sim cache + boxless | MERGED 2026-12-22 | running, no PRs yet: "make sims work together" (~50-60 d, also wires `scene_dirty_range`), "weather" (~15 d) |
 | PR 586 unified cloth solver | MERGED 2026-12-21 | follow-ups: free buckles on the cloth gate, nightly ZOZO compare, GPU clocks, warm-start training |
 | Texturing build (Substance-style painter for fields) | PR 599 open | one PR, ~16 agent days; 4 owner decisions unanswered |
-| Import-base (characters) | PR 585 merged | owner's verdict on the private skin/graft re-render is open; import phase 2 (joints + weights incl. hands) and breast tissue build are next steps |
-| PR 598 Rust audit (`docs/audit/RUST_AUDIT.md`), PR 601 its speed-ups | open | later ports: fracture inside test, sound mesh filling, retopology; owner call open on dropping numpy twins. PR 597 (compiled core required outside tests) MERGED |
+| Import-base (characters) | PR 585 merged; phase 2 (joints + weights incl. hands) = PR 603 open | owner's verdict on the private skin/graft re-render is open; then breast tissue build |
+| PR 598 Rust audit (`docs/audit/RUST_AUDIT.md`), PR 601 its speed-ups | 598 open, 601 MERGED | later ports: fracture inside test, sound mesh filling, retopology; owner call open on dropping numpy twins. PR 597 (compiled core required outside tests) MERGED |
+| Other open PRs | open | 605 Rendered view freeze + lighting presets, 606 software-Vulkan crash in the field reader, 572 CI quarantine (conflicts, no thread) |
 | Holds / later | | cloth as field (HOLD), modeling follow-ups, snow temperature (MPM has no temperature field), voice conversion, neural field, asset browser, splatchar retirement (own phase) |
 
 ## Infrastructure
