@@ -98,7 +98,8 @@ class Volume:
 # orrunfx.render.blender_pyro (single-scatter albedo 0.5, oil or wreckage smoke); "smoke" is pale wood smoke or
 # steam, albedo ~0.92, with Houdini Pyro's suggested warm absorption tint (sidefx.com/docs/houdini/pyro/shading).
 GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
-             "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
+             "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30)),
+             "dust": ((0.74, 0.70, 0.64), (0.36, 0.31, 0.26))}
 
 
 def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot") -> Volume:

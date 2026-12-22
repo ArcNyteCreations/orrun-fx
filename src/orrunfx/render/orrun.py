@@ -272,6 +272,7 @@ def _pieces(b: _Builder) -> None:
     if not brk:
         return
     from ..destruction.build import break_up
+    from . import broken
 
     bodies = getattr(snap, "bodies", None)
     first = sum(1 for x in sc.rigid_boxes if x.solver == "rigid")
@@ -282,18 +283,20 @@ def _pieces(b: _Builder) -> None:
             b.notes.append(f"{br.name}: pieces not made ({e})")
             continue
         if br.name not in b.shot.hidden:
-            mat = b.material(br.material)
-            verts, tris, base = [], [], 0
-            for p in fr.pieces:
+            verts, tris, parts, base = [], [], [], 0
+            for p, r in zip(fr.pieces, broken.pieces(br, fr), strict=True):
                 k = first + p.index
                 xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
-                v = np.asarray(p.vertices, float) @ _quat_matrix(xf[3:]).T + np.asarray(xf[:3], float)
+                v = r.vertices @ _quat_matrix(xf[3:]).T + np.asarray(xf[:3], float)
                 verts.append(v)
-                tris.append(np.asarray(p.faces, np.int64) + base)
+                tris.append(r.faces + base)
+                parts.append(r.part)
                 base += len(v)
             if verts:
-                b.mesh(br.name, np.concatenate(verts), np.concatenate(tris), mat)
+                broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
         first += len(fr.pieces)
+    broken.chunks(b, brk)
+    broken.dust(b, brk)
 
 
 def _sheets(b: _Builder) -> None:
@@ -653,13 +656,16 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
     Things whose shape changes between frames (a remeshed liquid surface) stay sharp. Returns notes."""
     scene.shutter = float(shutter)
     notes: list[str] = []
+    own = getattr(scene, "own_motion", {})  # meshes that know their motion (shards): id is their place in the scene
     for side, other in (("prev", prev), ("next", nxt)):
+        for i, ends in own.items():
+            setattr(scene.meshes[i], f"vertices_{side}", ends[side])
         if other is None:
             continue
         setattr(scene, f"camera_{side}", other.camera)
         mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
         for i, m in enumerate(scene.meshes):
-            o = mp.get(i)
+            o = mp.get(i) if i not in own else None
             if o is not None and np.array_equal(o.triangles, m.triangles):
                 setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
         fp = _pair(scene.fields, other.fields, lambda f: f.name)

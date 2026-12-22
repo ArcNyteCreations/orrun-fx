@@ -11,14 +11,14 @@ import numpy as np
 from ..simkit.prims import buffer
 from ..simkit.readback import fetch
 
-POINTERS = "n_chunks n_dust size cx cv cr alive dx dv age count first".split()
+POINTERS = "n_chunks n_dust size cx cv cr alive dx dv age count first cq cw kind bond_kind".split()
 INFO = struct.Struct(f"<{len(POINTERS)}Q4i4f4f")
-STATE = "cx cv cr alive dx dv age count".split()
+STATE = "cx cv cr alive cq cw kind dx dv age count".split()
 
 
 class RigidDebris:
     def __init__(self, core, n_chunks, n_dust, chunk_size, floor_z: float, seed: int = 0, chunk_capacity: int = 20000,
-                 dust_capacity: int = 100000, dust_life: float = 4.0):
+                                 dust_capacity: int = 100000, dust_life: float = 4.0, kind=None):
         n = len(n_chunks)
         self.core, self.life = core, float(dust_life)
         self.chunk_capacity, self.dust_capacity = int(chunk_capacity), int(dust_capacity)
@@ -30,7 +30,10 @@ class RigidDebris:
                   "cr": make(np.zeros(nc), np.float32), "alive": make(np.zeros(nc), np.int32),
                   "dx": make(np.zeros(3 * nd), np.float32), "dv": make(np.zeros(3 * nd), np.float32),
                   "age": make(-np.ones(nd), np.float32), "count": make(np.zeros(4), np.int32),
-                  "first": make(np.zeros(2 * n), np.uint32)}  # fmt: skip
+                  "first": make(np.zeros(2 * n), np.uint32),
+                  "cq": make(np.zeros(4 * nc), np.float32), "cw": make(np.zeros(3 * nc), np.float32),
+                  "kind": make(np.zeros(nc), np.int32),
+                  "bond_kind": make(np.zeros(n) if kind is None else kind, np.int32)}  # fmt: skip
         raw = INFO.pack(*[self.b[k].device_address for k in POINTERS], n, nc, nd, int(seed), *core.gravity, float(floor_z),
                         self.life, 0.0, 0.0, 0.0)  # fmt: skip
         self.info = buffer(core.dev, INFO.size, np.frombuffer(raw, np.uint8).copy())
@@ -51,7 +54,8 @@ class RigidDebris:
     def _used(self, count: np.ndarray) -> dict[str, int]:
         """Numbers in use in each pool (they fill from the front until they are full)."""
         c, d = min(int(count[0]), self.chunk_capacity), min(int(count[1]), self.dust_capacity)
-        return {"cx": 3 * c, "cv": 3 * c, "cr": c, "alive": c, "dx": 3 * d, "dv": 3 * d, "age": d, "count": 4}
+        return {"cx": 3 * c, "cv": 3 * c, "cr": c, "alive": c, "cq": 4 * c, "cw": 3 * c, "kind": c,
+                "dx": 3 * d, "dv": 3 * d, "age": d, "count": 4}
 
     def before_checkpoint(self) -> None:
         used = self._used(self._read("count", np.int32))
@@ -74,6 +78,11 @@ class RigidDebris:
         """Positions (N, 3), radii (N,) and velocities of the chunks thrown so far."""
         alive = self._read("alive", np.int32)[: self.chunk_capacity] > 0
         return self._read("cx").reshape(-1, 3)[alive], self._read("cr")[alive], self._read("cv").reshape(-1, 3)[alive]
+
+    def turns(self) -> tuple[np.ndarray, np.ndarray]:
+        """Each chunk's rotation (N, 4; x, y, z, w) and the index of the breakable it came off, in ``chunks`` order."""
+        alive = self._read("alive", np.int32)[: self.chunk_capacity] > 0
+        return self._read("cq").reshape(-1, 4)[alive], self._read("kind", np.int32)[alive]
 
     def dust(self) -> tuple[np.ndarray, np.ndarray]:
         """Positions (N, 3) of live dust and their age as a share of the dust's life (0 new, 1 gone)."""

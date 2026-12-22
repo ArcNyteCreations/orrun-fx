@@ -216,7 +216,10 @@ class SlangRigidSolver:
         chunks, dust, size = debris_table(scene, self.breakables, n_bonds)
         if not chunks.any() and not dust.any():
             return None
-        return RigidDebris(self.core, chunks, dust, size, floor_height(scene))
+        kind = np.zeros(n_bonds, np.int32)
+        for i, bb in enumerate(self.breakables):
+            kind[bb.bonds.start:bb.bonds.stop] = i
+        return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
 
     def reset(self) -> None:
         self._mirrored = False

@@ -38,6 +38,10 @@ class Snapshot:
     debris: np.ndarray | None = None  # debris chunk positions (K, 3)
     debris_size: float = 0.0  # their mean radius (m)
     dust: np.ndarray | None = None  # live dust points (D, 3)
+    # the same chunks for renders: x (K, 3), r (K,), v (K, 3) [m/s], q (K, 4) and kind (K,), the index of the breakable
+    # among those the rigid solver has
+    chunks: dict | None = None
+    dust_age: np.ndarray | None = None  # each dust point's age, 0 new to 1 gone (D,)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
     # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
     mpm: dict = field(default_factory=dict)
@@ -119,9 +123,12 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.joints = sim.solvers["rigid"].joint_points()
         deb = getattr(sim.solvers["rigid"], "debris", None)
         if deb is not None:
-            x, r, _ = deb.chunks()
+            x, r, v = deb.chunks()
             s.debris, s.debris_size = x, float(r.mean()) if len(r) else 0.0
-            s.dust = deb.dust()[0]
+            if hasattr(deb, "turns") and len(x):
+                q, kind = deb.turns()
+                s.chunks = {"x": x, "r": r, "v": v, "q": q, "kind": kind}
+            s.dust, s.dust_age = deb.dust()
     if "metal" in sim.solvers:
         m = sim.solvers["metal"]
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}

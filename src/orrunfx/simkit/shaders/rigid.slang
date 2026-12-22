@@ -31,6 +31,10 @@ struct Debris
     float* age;      // -1: not born
     int* count;      // chunks and dust thrown so far
     uint* first;     // per bond: 2, scratch
+    float* cq;       // 4: how a chunk is turned
+    float* cw;       // 3: its spin
+    int* kind;       // per chunk: which breakable it came off
+    int* bond_kind;  // per bond
     int nbond, ncap, dcap, seed;
     float gx, gy, gz, floor_z;
     float life, pad0, pad1, pad2;
@@ -1198,6 +1202,12 @@ void rb_debris_emit(uint3 tid: SV_DispatchThreadID)
         st3(d.cv, k, base + u * spread * lerp(0.3, 1.0, rnd(r)));
         d.cr[k] = d.size[c] * lerp(0.25, 1.0, rnd(r));
         d.alive[k] = 1;
+        d.kind[k] = d.bond_kind[c];
+        uint o = rank_of(k + 104729 * c + 13);  // a stream of its own: the turn must not change where chunks go
+        float3 ax = on_sphere(o);
+        float half_turn = 3.1415927 * rnd(o);
+        st4(d.cq, k, float4(ax * sin(half_turn), cos(half_turn)));
+        st3(d.cw, k, on_sphere(o) * min(0.5 * spread / max(d.cr[k], 1.0e-4), 60.0) * rnd(o));
     }
     for (int i = 0; i < d.n_dust[c]; ++i)
     {
@@ -1228,7 +1238,11 @@ void rb_debris_move(uint3 tid: SV_DispatchThreadID)
             f = l <= dv ? float2(0) : f * ((l - dv) / l);
             v = float3(f, up);
             if (length(v) < 1.0e-3) d.alive[i] = 2;
+            st3(d.cw, i, float3(-v.y, v.x, 0.0) / max(d.cr[i], 1.0e-4));  // on the ground it rolls
         }
+        float3 w = ld3(d.cw, i);
+        float4 q = ld4(d.cq, i);
+        st4(d.cq, i, normalize(q + 0.5 * h * qmul(float4(w, 0.0), q)));
         st3(d.cx, i, x);
         st3(d.cv, i, v);
     }

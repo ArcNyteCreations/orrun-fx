@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Broken things in a film render: pieces with real broken faces, shards and dust points (destruction/looks.py makes the
+shapes, render/orrun.py calls this)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..destruction import looks
+from ..destruction.build import inside_of, material_of
+from ..look import LIBRARY
+
+FACES = 1_000_000  # about the most triangles one breakable's broken faces are drawn in
+FINEST = 0.004  # m, shortest edge worth drawing there
+DUST_VOXEL = 0.03  # m, of the grid old scenes' dust points are drawn through
+DUST_MASS = 0.02  # density times volume [m^3] a dust point carries when new, at its breakable's dust setting
+
+
+def outer_look(b, br) -> str:
+    """The material the outside is drawn in: what the scene or the library calls the material itself, else its look."""
+    own = getattr(b.shot.look, "materials", None) or {}
+    return br.material if br.material in own or br.material in LIBRARY else material_of(br).look or br.material
+
+
+def _parts(b, br) -> list[int] | None:
+    """Material numbers of the inside's parts; None: the inside is the outside's stuff (glass, ice, foam)."""
+    inner = material_of(br).interior
+    own = getattr(b.shot.look, "materials", None) or {}
+    if inner in own:
+        return [b.material(inner)] * len(looks.PARTS.get(inner, (0,)))
+    if inner in looks.PARTS:
+        return [b.material(inner, colour=c, roughness=r) for _, c, r in looks.PARTS[inner]]
+    if not inner or inner in (br.material, material_of(br).look) or inner not in LIBRARY:
+        return None
+    return [b.material(inner)]
+
+
+def pieces(br, fr) -> list:
+    """Every piece as drawn (``looks.RenderPiece``), kept with the fracture so a clip makes them once."""
+    m = material_of(br)
+    grain = tuple(br.grain) if getattr(br, "grain", None) else None
+    key = (fr.style, m.interior, grain, br.seed, repr(br.inside))
+    kept = fr.__dict__.setdefault("_drawn", {})
+    if key not in kept:
+        size = (fr.volume / max(len(fr.pieces), 1)) ** (1 / 3)
+        area = 0.0
+        for p in fr.pieces:
+            v, f = p.vertices, p.faces[np.asarray(p.interior, bool)]
+            area += 0.5 * np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum()
+        edge = max(FINEST, size / 20, float(np.sqrt(8.0 * area / FACES)))
+        if fr.style not in looks.RELIEF and m.interior not in looks.PARTS:
+            edge = np.inf  # flat and of one colour: nothing to add
+        spec = inside_of(br)
+        kept[key] = [looks.render_piece(p, fr.style, m.interior, size, edge, grain, br.seed, spec) for p in fr.pieces]
+    return kept[key]
+
+
+def add(b, br, verts, tris, part) -> None:
+    """A breakable's meshes: the outside under its own name, broken faces as ``<name>.inside``, one per part."""
+    outer = b.material(outer_look(b, br))
+    mats = _parts(b, br)
+    if mats is None:
+        b.mesh(br.name, verts, tris, outer)
+        return
+    b.mesh(br.name, *_only(verts, tris[part < 0]), outer)
+    for k, mat in enumerate(mats):
+        b.mesh(f"{br.name}.inside" + (f".{k}" if k else ""), *_only(verts, tris[part == k]), mat)
+
+
+def _only(v, f):
+    used, back = np.unique(f, return_inverse=True)
+    return v[used], back.reshape(-1, 3)
+
+
+def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Points (N, V, 3) turned by the quaternions (N, 4)."""
+    u, w = q[:, None, :3], q[:, None, 3:]
+    t = 2.0 * np.cross(np.broadcast_to(u, v.shape), v)
+    return v + w * t + np.cross(np.broadcast_to(u, v.shape), t)
+
+
+def chunks(b, brk: list) -> None:
+    """The shards of every breakable, as shapes of its material (``<name>.shards``), with their own motion."""
+    c = getattr(b.shot.snap, "chunks", None)
+    if not c:
+        return
+    dt = 1.0 / float(b.shot.scene.settings.fps)
+    if not hasattr(b.sc, "own_motion"):
+        b.sc.own_motion = {}
+    for i, br in enumerate(brk):
+        mine = np.flatnonzero(c["kind"] == i)
+        if not len(mine) or br.name in b.shot.hidden:
+            continue
+        style, mats = material_of(br).style, _parts(b, br)
+        fine = len(mine) <= 20000
+        shapes = looks.shard_shapes(style, fine)
+        if mats is None:
+            mats = [b.material(outer_look(b, br))]
+        # the shape and colour a shard has stay with its number, so it keeps them through the clip
+        pick = (mine * 2654435761 >> 7) % (len(shapes) * len(mats))
+        for m, mat in enumerate(mats):
+            vs, fs, move, base = [], [], [], 0
+            for s, (v, f) in enumerate(shapes):
+                k = mine[pick == m * len(shapes) + s]
+                if not len(k):
+                    continue
+                w = _turn(c["q"][k].astype(float), v[None] * c["r"][k, None, None]) + c["x"][k, None]
+                vs.append(w.reshape(-1, 3))
+                move.append(np.repeat(c["v"][k] * dt, len(v), 0))
+                fs.append((f[None] + (base + np.arange(len(k)) * len(v))[:, None, None]).reshape(-1, 3))
+                base += len(k) * len(v)
+            if not vs:
+                continue
+            v, d = np.concatenate(vs), np.concatenate(move)
+            b.sc.own_motion[len(b.sc.meshes)] = {"prev": v - d, "next": v + d}
+            b.mesh(f"{br.name}.shards" + (f".{m}" if m else ""), v, np.concatenate(fs), mat)
+
+
+def dust(b, brk: list) -> None:
+    """Dust points (scenes whose dust is not in the gas) as a thin cloud: each a soft blob that spreads and fades."""
+    x, age = getattr(b.shot.snap, "dust", None), getattr(b.shot.snap, "dust_age", None)
+    if x is None or age is None or not len(x) or all(br.name in b.shot.hidden for br in brk):
+        return
+    if b.sc.volumes or b.shot.gas_volume is not None or b.shot.gas_grids is not None or b.shot.gas_vdb:
+        b.notes.append("dust points left out: the scene's one volume is taken (a dust cloud goes into the gas instead)")
+        return
+    from orrunrender.volume import Grid, pyro_volume
+    from scipy.ndimage import gaussian_filter
+
+    lo, hi = np.percentile(x, 0.2, axis=0) - 0.3, np.percentile(x, 99.8, axis=0) + 0.3
+    h = max(DUST_VOXEL, float(np.prod(hi - lo) / 6.0e6) ** (1 / 3))
+    n = (np.ceil((hi - lo) / h / 8).astype(int)) * 8
+    out = np.zeros(n, np.float32)
+    for a0, a1, spread in ((0.0, 0.15, 0.05), (0.15, 0.5, 0.09), (0.5, 1.01, 0.14)):  # m, a blob's reach as it ages
+        k = (age >= a0) & (age < a1)
+        g = np.zeros(n, np.float32)
+        i = np.floor((x[k] - lo) / h).astype(int)
+        ok = ((i >= 0) & (i < n)).all(1)
+        np.add.at(g, tuple(i[ok].T), (DUST_MASS * (1.0 - age[k][ok]) / h**3 * 1.0e-3).astype(np.float32))
+        out += gaussian_filter(g, spread / h)
+    t = np.argwhere(np.ones(n // 8, bool))
+    blocks = out.reshape(n[0] // 8, 8, n[1] // 8, 8, n[2] // 8, 8).transpose(0, 2, 4, 1, 3, 5).reshape(-1, 8, 8, 8)
+    keep = blocks.reshape(len(blocks), -1).max(1) > 1.0e-4
+    if keep.any():
+        b.sc.add_volume(pyro_volume({"density": Grid(t[keep].astype(np.int64), blocks[keep], h, tuple(map(float, lo)))},
+                                    0.0, look="dust"))
