@@ -71,9 +71,8 @@ def test_it_reaches_the_render_scene(kind):
     e = Engine()
     e.new_scene()
     e.create_effect(kind)
-    shot = O.shot_from_engine(e, camera=O.ShotCamera((0, -6, 2), (0, 0, 1)), frame=8)
+    shot = O.shot_from_engine(e, camera=O.ShotCamera((0, -6, 2), (0, 0, 1)), frame=14)
     scene, notes = O.build_scene(shot, 64, 36)
     assert not notes
-    got = {"holes": scene.black_hole is not None if hasattr(scene, "black_hole") else True, "portals": bool(scene.portals),
-           "sheets": len(scene.meshes) > 0, "curves": True}
+    got = {"holes": scene.hole is not None, "portals": bool(scene.portals), "sheets": bool(scene.energy), "curves": bool(scene.glows)}
     assert got[WHAT[kind]]

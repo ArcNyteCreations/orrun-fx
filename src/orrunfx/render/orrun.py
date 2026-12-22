@@ -97,6 +97,7 @@ class Shot:
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
+    notes: list = field(default_factory=list)  # what could not be read, for the artist (build_scene hands them on)
 
 
 # -- camera ---------------------------------------------------------------------------------------------------------
@@ -173,7 +174,7 @@ class _Builder:
 
         self.shot = shot
         self.sc = Scene()
-        self.notes: list[str] = []
+        self.notes: list[str] = list(shot.notes)
         self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
@@ -617,7 +618,10 @@ def _gas(b: _Builder) -> None:
     ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
     look = getattr(domains[0], "look", look) or look
     g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
-    b.volume({"glow": getattr(domains[0], "glow", None)}, g, look, ambient)
+    glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
+    if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
+        b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
+    b.volume({"glow": glows[0] if glows else None}, g, look, ambient)
     for d in domains:
         b._grow([d.lo, d.hi])
 
@@ -1162,10 +1166,8 @@ def shot_outputs(shot: Shot, engine) -> None:
     for k in engine.effect_outputs():
         try:
             geometry_items(shot, k, engine.geometry(k, frame=shot.frame))
-        except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders, the log says why
-            import logging
-
-            logging.getLogger(__name__).warning("effect output %s not rendered: %s", k, e)
+        except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders
+            shot.notes.append(f"{k}: this effect is missing from the picture ({e})")
 
 
 def displayed_items(shot: Shot, node: str, engine) -> None:
@@ -1173,6 +1175,10 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
     from ..core.effects import carried
 
     if any(k == node for k, _g in shot.effects):
+        return
+    bad = engine.node_status(shot.frame)["nodes"].get(node, {})
+    if bad.get("error") or bad.get("upstream_error"):
+        shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
         return
     geo = engine.geometry(node, frame=shot.frame)
     if geo is not None and not carried(geo, [g for _k, g in shot.effects]):

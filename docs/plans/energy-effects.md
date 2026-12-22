@@ -16,7 +16,7 @@ gas and objects are all bent. The disk is a glowing volume with a thickness and 
   and distortion of what is behind them.
 - Several volumes in one scene, each with its own look, and a free glow colour.
 - Gas built with nodes, simulated hair in headless renders, sparse sand grains.
-- Glow that lights the scene: points, curves and painted field glow are sampled as lights.
+- Glow that lights the scene: points, curves and energy surfaces are sampled as lights (painted field glow is not, see Status).
 - Glare on the finished picture (bloom and star streaks), off by default.
 - An **Effect Output** node: what is wired into it is drawn in the viewport and in finals, whatever node is displayed.
 
@@ -74,8 +74,13 @@ primitives (Blender export keeps what it had).
 
 - **Beside Cycles** (acceptance 5; `experimental/orrun-render/tools/slang/effects_vs_cycles.py`, Blender 5.3.1, 160 x 90, ours 32
   samples, Cycles 256): beam, whole picture 1.004 and lit surfaces 0.998 of Cycles; spark burst 1.019 and 1.021.
-- **One of each** (2): `tests/render/test_effects.py` (headless) and `tests/app/test_final_render.py` (the app's shot builder).
-- **GPU and CPU point code** (6): agree to 1e-6 relative on every node (`tests/core/test_effect_nodes.py`).
+- **One of each** (2): `tests/render/test_effects.py` (headless, leaving each out changes the pixels) and
+  `tests/app/test_final_render.py` (the shot the app's finals take).
+- **GPU and CPU point code** (6): agree to 1e-4 relative or better (`tests/core/test_effect_nodes.py`).
+- **Old scenes** (3): meshes, area and spot lamps, smoke and hair on skin render bit for bit as on the base commit (8 samples,
+  same seed, software Vulkan). One thing differs on purpose: a scene with both smoke and fog or clouds now draws both.
+- **Tolerances in the tests** are wider than written above where noise needs it: shadow radius 2 %, proxy lighting and light
+  through a portal 5 %, overlapping volumes 3 %.
 - **Changed from the plan: painted field glow is not sampled as a light.** It shows, and it lights the scene through path
   hits, which is right on average but noisier. A stand-in lamp on a solid surface sits half inside it and its own model shadows it,
   so the light would come out wrong; a proper fix samples the emission tiles themselves.

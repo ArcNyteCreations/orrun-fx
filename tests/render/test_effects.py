@@ -173,3 +173,76 @@ def test_the_viewport_outlines_a_black_holes_disk(engine):
     wire(engine, ("black_hole", "hole", {"position": [0, 0, 0], "radius": 0.5, "inner": 3.0, "outer": 10.0}))
     far = np.linalg.norm(build(engine.geometry("hole", frame=1.0), "hole").lines, axis=1)
     assert np.allclose(np.unique(np.round(far, 3)), (0.5, 1.5, 5.0))
+
+
+def test_a_broken_effect_is_reported(engine):
+    wire(engine, ("grid", "dots", {}), ("point_code", "bad", {"code": "@v = nothing"}))
+    _, notes = scene_of(engine)
+    assert any("bad_out" in n and "missing from the picture" in n for n in notes), notes
+
+
+def test_simulated_smoke_glows_in_the_colour_asked_for(engine):
+    engine.create_pyro(preset="smoke_column", name="smoke", scale=0.1, detail=0.5)
+    engine.step(2)
+    d = engine.scene.gas_domains[0]
+    d.glow = {"strength": 4.0, "source": "density", "colour": [0.0, 1.0, 0.2], "colour2": [0.5, 1.0, 0.5]}
+    sc, notes = scene_of(engine)
+    assert sc.volumes[0].glow == 4.0 and tuple(sc.volumes[0].glow_color) == (0.0, 1.0, 0.2), notes
+
+
+def test_every_effect_changes_the_picture(engine):
+    """The whole gate in one scene: take any one thing out of it (far away, so the same program runs) and the pixels change."""
+    pytest.importorskip("slangpy")
+    from orrunfx.core import vulkan_backend
+
+    if not vulkan_backend.pick().usable:
+        pytest.skip("no Vulkan here")
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.strands import Strands
+
+    everything(engine)
+    engine.create_node("gas_volume", "air", {"size": [0.8, 0.8, 0.8], "voxel": 0.1})
+    engine.create_node("gas_emit", "puff", {"center": [0.0, 0.0, 0.4], "size": [0.3, 0.3, 0.3]})
+    engine.connect("air", "geometry", "puff", "geometry")
+    engine.create_node("effect_output", "puff_out")
+    engine.connect("puff", "geometry", "puff_out", "geometry")
+
+    def shot():
+        s = O.shot_from_engine(engine, camera=O.ShotCamera((0, -5, 1.5), (0.4, 0, 0.8)))
+        s.strands.append(Strands(np.array([[-1.0, 0, 0], [-1.0, 0, 1.5]]), np.array([2]), np.full(2, 0.05), basis="linear", name="mane"))
+        s.snap.mpm_grains = {"dune": (np.random.default_rng(0).random((200, 3)).astype(np.float32) * 0.5, np.zeros(200, np.float32), 0.03)}
+        return s
+
+    def picture(s):
+        sc, _notes = O.build_scene(s, 40, 24)
+        r = FilmRenderer(sc, "vulkan")
+        r.render(4, seed=1)
+        return np.array(r.image("srgb"))
+
+    whole = picture(shot())
+    assert np.array_equal(picture(shot()), whole)  # so a difference below is the thing left out
+    names = [k for k, _g in shot().effects]
+    assert {"stars_out", "sparks_out", "beam_out", "shield_out", "door_out", "puff_out"} <= set(names)
+    away = np.array([0.0, 5000.0, 0.0])
+    for name in [*names, "mane", "dune"]:
+        s = shot()
+        if name == "mane":
+            s.strands[0].points = s.strands[0].points + away
+        elif name == "dune":
+            pos, *look = s.snap.mpm_grains["dune"]
+            s.snap.mpm_grains = {"dune": (pos + away.astype(np.float32), *look)}
+        elif name == "stars_out":
+            engine.set_node_param("stars", "brightness", 0.0)
+            s = shot()
+            engine.set_node_param("stars", "brightness", 1.0)
+        else:
+            s.effects = [(k, moved(g, away) if k == name else g) for k, g in s.effects]
+        assert not np.array_equal(picture(s), whole), f"{name} doesn't show in the render"
+
+
+def moved(geo, by):
+    out = geo.copy()
+    out.set_attrib("point", "P", np.asarray(geo.P) + by)
+    if out.has_attrib("detail", "gas_origin"):
+        out.set_attrib("detail", "gas_origin", np.asarray(geo.read("detail", "gas_origin")) + by)
+    return out

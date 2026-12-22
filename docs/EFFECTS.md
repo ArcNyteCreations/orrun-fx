@@ -27,6 +27,8 @@ set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)
 ## Building your own
 
 **Effect Output** is always drawn, in the viewport and in renders, whatever node is displayed. End each effect with one.
+A final render says so in its notes when an effect is broken and missing from the picture. A displayed node whose geometry
+goes on into an output is drawn once.
 
 - **Black Hole, Star Sky.** One black hole a scene. It does not spin, and light bends exactly as around a real one that
   does not. *Motion colour shift* is off by default, as in the film: on, the side of the disk that comes toward the
@@ -37,7 +39,7 @@ set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)
   nodes for a rim or a film over it, or leave them off for a clean opening. *Both ways* makes the far end an opening too.
 - **Energy Surface.** Turns any faces into a sheet of light: pattern, rim, a bright line where it touches things,
   distortion of what is behind it. Points wired into **Hits** send out rings.
-- **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire,
+- **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire (all gas domains share the first one's),
   **Gas Glow (Nodes)** for gas built with nodes.
 - **Curves.** Curve Shape, Lightning, Curve Resample, Curve Trim (animate *To* and it draws itself), Curve to Points,
   Curve Tube.
@@ -74,7 +76,7 @@ if @age > 0.5 * @life:
 
 A chain of point nodes becomes one program on the graphics card, and the points stay there between nodes. They are read
 back only when a node that needs them on the processor asks. Without a Vulkan device, or with fewer than 2,000 points, the same
-code runs in NumPy. Both use 32-bit numbers and agree to about one part in a million.
+code runs in NumPy. Both use 32-bit numbers and agree to one part in ten thousand or better.
 
 `ORRUNFX_POINTS=cpu` or `gpu` forces one; `ORRUNFX_POINTS_MB` (a quarter of the card, 1 to 4 GB) limits the graphics memory kept for them.
 

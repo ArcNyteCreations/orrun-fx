@@ -1374,7 +1374,11 @@ void film_body(uint3 tid)
                             rtmax = ls.dist * (1.0 - 1.0e-4);
                             nee_f = Col(0.0);  // hair_eval once the shadow ray is through (render.py's stream order)
                             nee_le = lamp_le_c(ls, lam);
+#if FEAT_GLOW || FEAT_ENERGY
                             nee_sc = mis_light(ls, ls.pdf, 1.0) / ls.pdf;
+#else
+                            nee_sc = ls.pdf / (ls.pdf * ls.pdf + 1.0);  // w / pdf, w = pdf^2 / (pdf^2 + 1)
+#endif
                             nee_lg = lamp_lg(ls.m);
                             nee_pd = pw_d;
                             nee_pg = pw_g;
