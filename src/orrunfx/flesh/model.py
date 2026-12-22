@@ -35,7 +35,7 @@ class TissueSettings:
     fat: float = 2.0e3  # [Pa] shear stiffness
     muscle: float = 8.0e3
     passive: float = 3.0e4  # [Pa] how hard a stretched muscle resists
-    volume: float = 1.0e6  # [Pa] how strongly volume is kept
+    volume: float = 3.0e6  # [Pa] how strongly volume is kept
     skin: float = 300.0  # [N/m] skin tension
     strength: float = 1.0  # of the muscles' pull
     flex: float = 1.0  # how much of the rig's effort shows
@@ -67,6 +67,16 @@ class TissueSettings:
             raise ValueError(f"flesh setting region is body, or left or right and one of {', '.join(REGIONS)}, not {s.region!r}")
         s.parts = checked(s.parts)
         return s
+
+
+def _tied(tet, live, held) -> np.ndarray:
+    """Which pieces hang together with a bone or the rim. One that is cut off all round would stay behind when the body moves."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    e = np.concatenate([tet[live][:, [0, k]] for k in (1, 2, 3)])
+    group = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(held),) * 2), directed=False)[1]
+    return np.isin(group[tet[:, 0]], group[held])
 
 
 def _smooth(t):
@@ -102,6 +112,7 @@ class TissueModel:
         held = (self.hold > 0)[d["tet"]].all(1)
         # joint space: a piece held by two bones slides in life, so it is left out instead of being crushed between them
         live = ~held & (np.where(h > 0, h, 999).min(1) >= h.max(1))
+        live &= _tied(d["tet"], live, self.hold > 0)
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live].astype(int), d["fill"][live].astype(np.float64)
         self.bust = Bust(d, live, self, s.parts) if "breast" in d and np.any(d["breast"]) else None
         firm, strong, grow = self._own(s.parts)
@@ -159,7 +170,7 @@ class TissueModel:
         for side in ("left", "right"):
             for part, name, top in (("humerus", "humerus", "ball"), ("thigh", "femur", "hip")):
                 c = self.bones.side[side][top]
-                if not ((c > lo).all() and (c < hi).all()):
+                if not (np.all(c > lo) and np.all(c < hi)):
                     continue
                 v, f = np.asarray(shapes[f"{side.title()} {name}"][0], float), shapes[f"{side.title()} {name}"][1]
                 nf, vn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), np.zeros_like(v)
@@ -208,12 +219,12 @@ def skinned(p, w, D) -> np.ndarray:
 
 def joint_weights(skin, ji, jw, joints: int, p, k: int = 40) -> np.ndarray:
     """(n, joints) weights of points from the skin round them."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     W = np.zeros((len(skin), joints))
     for c in range(ji.shape[1]):
         np.add.at(W, (np.arange(len(skin)), ji[:, c]), jw[:, c])
-    r, i = cKDTree(skin).query(p, k)
+    r, i = KDTree(skin).query(p, k)
     a = 1 / np.maximum(r, 1e-3) ** 2
     out = np.einsum("pk,pkj->pj", a, W[i])
     return out / out.sum(1, keepdims=True)

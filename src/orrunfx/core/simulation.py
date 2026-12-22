@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -231,7 +232,8 @@ class Simulation:
                 if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
                     part.press_on(solvers["character"])
         if any(c.tier == "tissue" for c in scene.characters):
-            solvers["character"].touch([solvers[k] for k in ("rigid", "anim") if k in solvers])
+            flesh: Any = solvers["character"]
+            flesh.touch([solvers[k] for k in ("rigid", "anim") if k in solvers])
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise
             for src, mode in (("rigid", "lagged"), ("anim", "one_way")):

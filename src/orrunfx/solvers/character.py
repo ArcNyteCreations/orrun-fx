@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 import threading
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -477,8 +478,8 @@ def _skin_count(ch) -> int:
 @dataclass
 class _Run:
     obj: Character
-    ch: object
-    flesh: object
+    ch: Any
+    flesh: Any
     frame: int = 0
     offset: np.ndarray = field(default_factory=lambda: np.zeros(3))
     world: np.ndarray | None = None  # this frame's joint world matrices

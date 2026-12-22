@@ -108,4 +108,6 @@ def prepare(ch, package: str, settings: TissueSettings, log=None) -> TissueModel
         t |= Groin(shapes, b.points, triangles(ch)).tissue(t)
         _save(path, **t)
         t = _load(path)
+        if t is None:
+            raise RuntimeError(f"The flesh of this body could not be read back from {path}")
     return TissueModel(t, shapes, ch.skeleton.joints, ch.skeleton.bind, t["rim_w"], settings)

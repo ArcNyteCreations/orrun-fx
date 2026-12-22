@@ -7,6 +7,8 @@ everywhere. Every action is one flesh command (flesh/commands.py), so it is one 
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -197,11 +199,11 @@ class FleshPanel(QWidget):
                 w.setVisible(k in lim)
             if k in lim:
                 lo, hi = lim[k]
-                x = own.get(k, usual(self.part)[k])
+                x = own.get(k, usual(self.part or "")[k])
                 row[1].setEnabled(idle and on)
                 row[1].setValue(round(STEPS * (x - lo) / (hi - lo)))
                 row[2].setText(f"{x:.2f}")
-        self.both.setVisible(bool(lim) and other_side(self.part) != self.part)
+        self.both.setVisible(bool(lim) and other_side(self.part or "") != self.part)
         self.usual_btn.setVisible(bool(lim))
         self.usual_btn.setEnabled(idle and on and bool(own))
 
@@ -358,9 +360,9 @@ class FleshPanel(QWidget):
             self._send("flesh_set", sliders={k: t})
 
     def _part_value(self, k: str) -> float:
-        lo, hi = limits(self.part)[k]
+        lo, hi = limits(self.part or "")[k]
         x = lo + (hi - lo) * self.part_rows[k][1].value() / STEPS
-        like = usual(self.part)[k]
+        like = usual(self.part or "")[k]
         return like if abs(x - like) < 0.6 * (hi - lo) / STEPS else round(x, 3)  # the usual value can be hit again
 
     def _part_slid(self, k: str) -> None:
@@ -373,7 +375,8 @@ class FleshPanel(QWidget):
     def _set_part(self, k: str) -> None:
         x = self._part_value(k)
         own = self.info.get("settings", {}).get("parts", {})
-        for n in (self.part, other_side(self.part)) if self.both.isChecked() else (self.part,):
+        part = self.part or ""
+        for n in (part, other_side(part)) if self.both.isChecked() else (part,):
             if abs(own.get(n, {}).get(k, usual(n)[k]) - x) > 1e-6:
                 self._send("flesh_part", part=self.part, values={k: x}, both=self.both.isChecked())
                 return
@@ -449,10 +452,11 @@ class FleshPanel(QWidget):
                 got = None
             if got is not None:
                 a, pts = got
-                view.flesh_layers = {self.name: {"skin": "skin" in on, **{k: (pts[k], a.tris[k]) for k in UNDER_SKIN if k in on}}}
+                shows: dict[str, Any] = {"skin": "skin" in on, **{k: (pts[k], a.tris[k]) for k in UNDER_SKIN if k in on}}
+                view.flesh_layers = {self.name: shows}
                 lit = a.part_tris(self.part) if self.part else None
                 if lit is not None:
-                    view.flesh_layers[self.name]["part"] = lit
+                    shows["part"] = lit
                 shown = view.characters().get(self.name, {}).get("mesh") if view.snapshot is not None else None
                 if not shown and self.name != self._framed and len(view.flesh_layers[self.name]) > 1:
                     self._framed = self.name  # nothing cooked, so nothing to look at yet: bring the body into the shot, once

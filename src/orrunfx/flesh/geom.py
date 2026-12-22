@@ -10,7 +10,7 @@ import warp as wp
 @wp.kernel
 def _winding(mesh: wp.uint64, p: wp.array(dtype=wp.vec3), inside: wp.array(dtype=wp.int32)):
     q = wp.mesh_query_point_sign_winding_number(mesh, p[wp.tid()], 1.0e6)
-    inside[wp.tid()] = wp.where(q.result and q.sign < 0.0, 1, 0)
+    inside[wp.tid()] = wp.where(q.result and q.sign < 0.0, 1, 0)  # ty: ignore[missing-attribute]
 
 
 def inside(mesh, pts) -> np.ndarray:

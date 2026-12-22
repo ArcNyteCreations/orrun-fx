@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 
 class Bind:
@@ -18,7 +18,7 @@ class Bind:
         """``reach``: how far outside its piece a point may lie (in piece sizes) and still count as covered."""
         points, x = np.asarray(points, float), np.asarray(x, float)
         self.rest, k = points, min(k, len(tet))
-        near = cKDTree(x[tet].mean(1)).query(points, k)[1].reshape(len(points), k)
+        near = KDTree(x[tet].mean(1)).query(points, k)[1].reshape(len(points), k)
         a = x[tet]
         inv = np.linalg.inv(np.stack([a[:, j] - a[:, 0] for j in (1, 2, 3)], 2))
         best, of, w = np.full(len(points), -np.inf), np.zeros(len(points), int), np.zeros((len(points), 4))

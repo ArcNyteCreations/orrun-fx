@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 import numpy as np
 
@@ -70,7 +71,7 @@ def judge(model, x) -> dict:
     change = {n: round(100 * (now[i] / size[i] - 1), 1) for i, n in enumerate(model.names) if size[i] > 0}
     big, small = ([n for i, n in enumerate(model.names) if size[i] > 0 and (size[i] >= SHOWS) == w] for w in (True, False))
     worst, thin = (max(k, key=lambda n: abs(change[n]), default="") for k in (big, small))
-    out = {"inside_out_pct": round(100 * float((J <= 0).mean()), 3), "crossed_pct": round(100 * len(crossed) / len(model.tri), 2),
+    out: dict[str, Any] = {"inside_out_pct": round(100 * float((J <= 0).mean()), 3), "crossed_pct": round(100 * len(crossed) / len(model.tri), 2),
            "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
            "muscle_pct": change.get(worst, 0.0), "muscle": worst,
            "small_muscle_pct": change.get(thin, 0.0), "small_muscle": thin}
@@ -102,7 +103,8 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
         worst = max(worst, 100 * float((solver.model.J(solver.nodes) <= 0).mean()))
         if progress:
             progress(k + 1, frames)
-    moved = (solver.nodes - solver.placed[0]) @ solver._root[2, :3]  # up and down, against where the bones carry it
+    own = np.unique(solver.model.tet)
+    moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
     return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes)}
 
 
@@ -134,7 +136,7 @@ def main(argv=None) -> None:
     ch, _ = build_character("body", d[a.points].astype(float), d[a.faces])
     keep = Path(a.keep or tempfile.mkdtemp()) / "body.usda"
     whole = {"substeps", "newton", "cg"}
-    sets = {k: int(v) if k in whole else float(v) for k, v in (s.split("=") for s in a.set)}
+    sets: dict[str, Any] = {k: int(v) if k in whole else float(v) for k, v in (s.split("=") for s in a.set)}
     model = prepare(ch, str(keep), TissueSettings(cell=a.cell * 1e-3, region=a.region, **sets), say)
     s = TissueSolver(model, ch)
     say(f"{len(model.tet):,} pieces, {len(model.tri):,} skin triangles, ready")

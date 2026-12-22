@@ -176,3 +176,13 @@ def test_a_box_that_takes_anothers_place_does_not_sweep_there():
     s.first_boxes, s.boxes_was, s.which = np.array(at(1.0, 2.0)), np.array(at(1.0, 2.0)), np.array([4, 7])
     s.set_boxes(at(1.1, 9.0), [4, 8])
     assert s.boxes_was[:, 0].tolist() == [1.0, 9.0] and s.boxes[:, 0].tolist() == [1.1, 9.0]
+
+
+def test_a_piece_cut_off_all_round_is_left_out():
+    from orrunfx.flesh.model import _tied
+
+    tet = np.array([[0, 1, 2, 3], [1, 2, 3, 4], [5, 6, 7, 8]])
+    held = np.zeros(9, bool)
+    held[0] = True
+    assert _tied(tet, np.array([True] * 3), held).tolist() == [True, True, False]
+    assert _tied(tet, np.array([False, True, True]), held).tolist()[1:] == [False, False]  # its only tie is no longer there

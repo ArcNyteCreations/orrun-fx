@@ -138,6 +138,24 @@ Step size, on the 4080 (run 51126049033, woman, 8 mm, 24 frames; "small" muscles
 
 Keeping volume harder, more solver rounds, and softer fat did not fix the squat.
 
+Volume stiffness (run 51156195983, 8 mm, 16 steps, both bodies). At 1 MPa four of ten body and pose pairs missed the 5 % mark
+for muscles (brachialis and biceps heads, 5.3 to 6.4 %). At 3 MPa, now the default, the three worst poses pass on both:
+
+| Pose | Woman: worst muscle, skin crossed | Heavy: worst muscle, skin crossed |
+| --- | --- | --- |
+| Arms hanging down | 2.1 %, 0.02 % | 3.2 %, 0.10 % |
+| Elbows bent | 3.6 %, 0.14 % | 4.4 %, 0.44 % |
+| Squat | 4.7 %, 0.27 % | 3.6 %, 0.07 % |
+
+A frame took 1.7 s (woman) and 2.4 s (heavy). Draft (12 mm, 8 steps, still at 1 MPa there) missed: 0.66 to 0.79 % of the skin
+crossed with arms down and in the squat, muscles 6 to 8 % in four poses. Draft is for a quick look, not for the marks.
+That run also showed 16 nodes in the woman's left armpit tied to no bone, which stayed behind when the arm moved. Such pieces are
+now left out.
+
+The FLESH screen's muscles are drawn, not simulated: they go with the bones deep down and with the simulated skin near it, and are
+kept 3 mm under the fat. Before that 6 to 10 % of their points showed through; now 0 standing and on the back, about 0.1 %
+of triangles lying on one side, and up to 1.4 % at a bent elbow, inside the crease.
+
 Known gap: small muscles near a strongly bent joint lose volume in the simulation (plantaris 36 to 49 % in the squat,
 pronator teres about 10 % at the elbow). They are one or two pieces thick at 8 mm, and no setting tried helps. The check
 judges muscles of 50 ml and more, which show in the skin, and reports the small ones beside them. This mark was changed after
@@ -152,10 +170,12 @@ push kept, at most 8 kPa. A 3 kPa band 3 cm wide round the thigh dents it 1.0 mm
 
 - Found from the skin's shape. The atlas' chest muscle is a trained man's (20 to 30 mm thick), and the first fit filled the
   breast with it: 8 mm of fat was left. Under a breast it is now held to 10 mm.
-- Soft tissue 150 Pa, skin 8 N/m, ligaments that tighten with travel, gravity when the chest leans.
+- Soft tissue 60 Pa, skin 2 N/m, ligaments that tighten with travel, gravity when the chest leans.
 - Marks (Norris 2020, PMC7365429; breasts of 540 ml a side; vertical travel on the chest): walking 3.6 / 2.6 / 1.4 cm and
   running 6.7 / 4.6 / 2.7 cm for bare, low and high support. `experimental/flesh-body/bust_check.py` measures them with an
   up-and-down of the trunk of 4 cm at 2 Hz and 8.6 cm at 2.7 Hz, which are assumed, not from the paper.
+- Result (same run, 560 ml a side, 8 mm): walking 3.0 / 2.2 / 1.5 cm and running 7.8 / 4.6 / 2.9 cm. Bare is 16 % under the mark
+  walking and 16 % over it running; more loss (16 instead of 12 a second) mends running (6.1) and spoils walking (2.2).
 - Lesson: strain damping in pieces this soft breaks down in fast motion. The loss is a force on the swing instead.
 
 ## Gravity, floors and boxes (2026-12-22, asked for by the owner)
@@ -166,6 +186,7 @@ push kept, at most 8 kPa. A 3 kPa band 3 cm wide round the thigh dents it 1.0 mm
   through the floor.
 - Woman, 12 mm, CPU: on the back 2 cm into a floor, nothing inside out and 0.01 % of the skin crossed; on one side 3 cm into it,
   0.05 % and 0.37 %. The deltoid under her loses 17 % there: 3 cm is more than it is thick (the test pose now uses 2 cm).
+- Final quality on the 4080, back / side: skin crossed 0.00 / 0.22 % (woman), 0.00 / 0.19 % (heavy), worst muscle 0.5 / 2.3 %.
 - One way: the flesh does not lift the body or push a box.
 
 ## Male genitals (2026-12-22, asked for by the owner)

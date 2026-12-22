@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from .atlas import Atlas, atlas
 from .breast import Chest
@@ -74,7 +74,7 @@ class Warp:
         for k, other in (("left", "right"), ("right", "left")):
             masks |= {f"{k} arm": use & (arm[k] > 0.5), f"{k} leg": use & (leg[k] > 0.5), f"{k} hip": use & off & (leg[other] < 0.3),
                       f"{k} shoulder": use & (arm[other] < 0.3) & (leg[k] + leg[other] < 0.3)}
-        self.near = {part: (cKDTree(a.skin[w]), np.nonzero(w)[0]) for part, w in masks.items()}
+        self.near = {part: (KDTree(a.skin[w]), np.nonzero(w)[0]) for part, w in masks.items()}
         posed, goal = self.pose(a.skin[use]), skin[use]
         pick = np.random.default_rng(0).permutation(thin(posed, 0.012))[:CENTRES]
         self.shift = Spline(posed[pick], goal[pick] - posed[pick])
@@ -122,7 +122,7 @@ def fit(points, faces, rigged=None, log=None) -> Fitted:
         new[name] = w(rest, follows(name))
         if name in ARM_END:
             bone, part, reach = ARM_END[name]
-            k = np.clip(1 - cKDTree(a.shapes[bone][0]).query(rest)[0] / reach, 0, 1)
+            k = np.clip(1 - KDTree(a.shapes[bone][0]).query(rest)[0] / reach, 0, 1)
             new[name] += (k * k * (3 - 2 * k))[:, None] * (w(rest, part) - new[name])
 
     # bones stay whole, and the muscles follow them there; the skin stays where it is
@@ -140,7 +140,7 @@ def fit(points, faces, rigged=None, log=None) -> Fitted:
     at, by = np.concatenate(at), np.concatenate(by)
     say("Fitting the muscles to the bones")
     for n in MUSCLES:
-        near = np.argpartition(cKDTree(new[n]).query(at)[0], NEAR)[:NEAR]
+        near = np.argpartition(KDTree(new[n]).query(at)[0], NEAR)[:NEAR]
         new[n] = new[n] + Spline(at[near], by[near])(new[n])
         f = a.shapes[n][1]
         scale[n] = float(volume(new[n], f) / volume(a.shapes[n][0], f))

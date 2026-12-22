@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The anatomy under a character's skin, for the FLESH screen's layers: real bones where the rig puts them, muscles as the
-bones carry them, and the fat, which follows the simulated skin. How muscles bulge shows in the skin, not here."""
+"""The anatomy under a character's skin, for the FLESH screen's layers: real bones where the rig puts them, and the
+muscles and fat between them and the simulated skin: muscles go with the bones deep down and with the skin near it, and never
+show through the fat. How muscles bulge shows in the skin, not here."""
 
 from __future__ import annotations
 
 import numpy as np
+from scipy.spatial import KDTree
 
 from . import setup
 from .breast import Chest
@@ -16,6 +18,9 @@ from .shapes import BONES, MUSCLES, PARTS, PASSIVE, of_bone
 from .tissue import ball_of
 
 UNDER = 0.003  # [m] fat starts this far under the skin
+COVER = 0.003  # [m] fat over a muscle or bone that lies right under the skin
+NEAR = 3  # skin points a muscle point goes with
+SLID = 0.08  # [m] a skin point this far off at rest is another part of the body
 SINK = 0.03  # [m] a breast's edge dives this deep, so it ends in the chest and not in the air
 BARE = ("head", "jaw", "eye", "neck", "wrist", "thumb", "index", "middle", "ring", "pinky", "foot", "talocrural", "subtalar", "transverse", "ball")
 
@@ -37,8 +42,6 @@ class Anatomy:
     what was picked."""
 
     def __init__(self, ch, package: str):
-        from scipy.spatial import cKDTree
-
         shapes = setup.shapes_of(setup.fitted(ch, package))
         self.names = {"bones": list(BONES), "muscles": [m for m in MUSCLES if not any(p in m.lower() for p in PASSIVE)]}
         self.rest, self.tris, self.of = {}, {}, {}
@@ -52,11 +55,21 @@ class Anatomy:
         self.pose = BonePose(shapes, ch.skeleton.joints, ch.skeleton.bind, balls)
         part = np.array([PARTS.index(of_bone(b)) for b in BONES])
         self.carry = {"bones": np.eye(len(PARTS))[part[self.of["bones"]]]}
-        d, i = cKDTree(self.rest["bones"]).query(self.rest["muscles"], 24)
+        d, i = KDTree(self.rest["bones"]).query(self.rest["muscles"], 24)
         w = 1 / np.maximum(d, 2e-3) ** 2
         W = np.einsum("pk,pkg->pg", w, self.carry["bones"][i])
         self.carry["muscles"] = W / W.sum(1, keepdims=True)
         self._fat(ch, shapes)
+        ends = self.ends = np.unique(self.faces)
+        self.under, n, fat = {}, self._normals(self.skin), np.isin(np.arange(len(self.skin)), self.tris["fat"])
+        for k in ("bones", "muscles"):
+            far, j = KDTree(self.skin[ends]).query(self.rest[k], NEAR)
+            j = ends[j]
+            other = np.einsum("pkc,pc->pk", n[j], n[j[:, 0]]) < 0.5  # deep in the body: skin on the far side of it
+            w = np.where(other, 0, 1 / np.maximum(far, 1e-3) ** 2)
+            j = np.where(other, j[:, :1], j)
+            deep = d[:, 0] / np.maximum(d[:, 0] + far[:, 0], 1e-6) if k == "muscles" else np.zeros(len(far))
+            self.under[k] = j, w / w.sum(1, keepdims=True), deep, fat[j[:, 0]]  # deep: 0 at the bone .. 1 at the skin; no fat on head, hands and feet
 
     def _fat(self, ch, shapes) -> None:
         import scipy.sparse as sp
@@ -120,18 +133,41 @@ class Anatomy:
         return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
 
     def at(self, world, offset=(0.0, 0.0, 0.0), skin=None, want=("bones", "muscles", "fat", "breasts")) -> dict[str, np.ndarray]:
-        """``skin``: the simulated skin's points as shown, when there are any; else the fat follows the rig."""
+        """``skin``: the simulated skin's points as shown, when there are any; else everything follows the rig."""
         B, o = self.pose(world), np.asarray(offset, float)
-        out = {k: (carried(p, self.carry[k], B) + o).astype(np.float32) for k, p in self.rest.items() if k in want}
-        if "fat" in want or "breasts" in want:
-            p = np.asarray(skin, float) if skin is not None and len(skin) == len(self.skin) else skinned(self.skin, self.W, np.asarray(world, float) @ self.inv) + o
+        out = {k: carried(p, self.carry[k], B) + o for k, p in self.rest.items() if k in want}
+        if set(want) - {"bones"}:
+            rig = skinned(self.skin, self.W, np.asarray(world, float) @ self.inv) + o
+            p = np.asarray(skin, float) if skin is not None and len(skin) == len(self.skin) else rig
+            gone = p - rig  # what the simulation did to the skin
             for _ in range(6):  # fat has none of the skin's fine detail
                 p = self.smooth @ p
             n = self._normals(p)
+            for k in {"muscles"} | ({"bones"} if "fat" in want else set()):
+                if k in want:
+                    out[k] = self._below(k, out[k], p, n, gone)
             for k, deep in (("fat", 0.0), ("breasts", SINK * (1 - self.over))):
                 if k in want:
-                    out[k] = (p - (UNDER + deep)[:, None] * n if k == "breasts" else p - UNDER * n).astype(np.float32)
-        return out
+                    out[k] = p - np.reshape(UNDER + deep, (-1, 1)) * n
+        return {k: v.astype(np.float32) for k, v in out.items()}
+
+    def _below(self, k: str, q, p, n, gone) -> np.ndarray:
+        """Points ``q`` moved along with the skin ``p`` above them, and kept under the fat."""
+        i, w, deep, fat = self.under[k]
+        over = lambda a: np.einsum("pk,pkc->pc", w, a[i])  # noqa: E731
+        q = q + deep[:, None] * over(gone)
+        up = over(n)
+        up /= np.maximum(np.linalg.norm(up, axis=1), 1e-9)[:, None]
+        depth = np.einsum("pkc,pc->pk", p[i] - q[:, None], up).min(1)
+        q = q - (np.maximum(UNDER + COVER - depth, 0) * fat)[:, None] * up
+        # at a bent joint a muscle slides along under the skin: once more, against the skin it now lies under
+        w = np.nonzero((depth < 0.02) & fat)[0]
+        j = self.ends[KDTree(p[self.ends]).query(q[w], 4, workers=-1)[1]]
+        same = np.linalg.norm(self.skin[j] - self.rest[k][w][:, None], axis=2) < SLID
+        w, j = w[same.any(1)], j[same.any(1), same.argmax(1)[same.any(1)]]
+        short = UNDER + COVER - np.einsum("pc,pc->p", p[j] - q[w], n[j])
+        q[w] -= np.maximum(short, 0)[:, None] * n[j]
+        return q
 
 
 def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("bones", "muscles", "fat", "breasts")) -> tuple[Anatomy, dict] | None:

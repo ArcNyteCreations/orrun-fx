@@ -11,7 +11,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from .geom import filled, inside, sample
 from .shapes import BONES, MUSCLES, PARTS, PASSIVE, ends, of_bone, of_joint
@@ -29,7 +29,7 @@ class RigWeights:
         part = np.array([PARTS.index(of_joint(str(n))) for n in joints])
         for k in range(ji.shape[1]):
             np.add.at(self.W, (np.arange(len(skin)), part[ji[:, k]]), jw[:, k])
-        self.tree = cKDTree(skin)
+        self.tree = KDTree(skin)
 
     def __call__(self, p):
         r, i = self.tree.query(p, 40)
@@ -41,7 +41,7 @@ class RigWeights:
 def ball_of(mesh, socket, reach=0.035):
     """Centre and radius of the round end of a long bone that sits in ``socket`` (points)."""
     p = sample(mesh, 60000)
-    near = p[np.argmin(cKDTree(socket).query(p)[0])]
+    near = p[np.argmin(KDTree(socket).query(p)[0])]
     c, r = near, reach
     for _ in range(12):
         q = p[np.linalg.norm(p - near, axis=1) < reach]
@@ -106,17 +106,17 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
     for i, n in enumerate(joints):
         joint.setdefault(of_joint(str(n)), bind[i, :3, 3])
     if region == "body":
-        lo, hi, mid, reach = skin.min(0), skin.max(0), None, np.inf
+        lo, hi, mid, reach = skin.min(0), skin.max(0), skin.mean(0), np.inf
     else:
         side, name = region.split()
         k, reach = REGIONS[name]
-        mid = balls[f"{side} {k}"][0] if f"{side} {k}" in balls else joint[f"{side} {k}"]
+        mid = np.asarray(balls[f"{side} {k}"][0] if f"{side} {k}" in balls else joint[f"{side} {k}"], float)
         lo, hi = np.maximum(mid - reach, skin.min(0)), np.minimum(mid + reach, skin.max(0))
     say("Filling the body with tissue")
     lo, dims, solid, walls = grid(skin, faces, h, lo - 2 * h, hi + 2 * h)
     centre = lambda c: lo + h * (c + 0.5)  # noqa: E731
     every = np.argwhere(solid)
-    keep = np.ones(len(every), bool) if mid is None else np.linalg.norm(centre(every) - mid, axis=1) < reach
+    keep = np.linalg.norm(centre(every) - mid, axis=1) < reach
     W = rig(centre(every))
     keep &= W[:, [PARTS.index(g) for g in PARTS if g == "skull" or g.endswith(("hand", "foot"))]].sum(1) < 0.5
     cells, wall = every[keep], [w[tuple(every[keep].T)] for w in walls]
@@ -131,7 +131,7 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
     for b in BONES:
         pts = sample(shape[b], 40000)
         if (pts.max(0) > cen.min(0) - h).all() and (pts.min(0) < cen.max(0) + h).all():
-            bone[of_bone(b)] |= np.isfinite(cKDTree(pts).query(cen, distance_upper_bound=0.45 * h)[0]) | inside(shape[b], cen)
+            bone[of_bone(b)] |= np.isfinite(KDTree(pts).query(cen, distance_upper_bound=0.45 * h)[0]) | inside(shape[b], cen)
     cage = cage_of(cen, cells[:, 2], part_pts["chest"], h)
     bone["chest"] |= cage
     off = h * np.concatenate([np.zeros((1, 3)), 0.28 * np.stack(np.meshgrid([-1, 1], [-1, 1], [-1, 1]), -1).reshape(-1, 3)])
@@ -142,7 +142,7 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
     muscle = np.where(votes.max(1) > 0, votes.argmax(1), -1)
     fill = np.minimum(votes.sum(1) / len(off), 1.0)
     of_muscle = lambda *k: np.isin(muscle, [i for i, m in enumerate(names) if any(q in m for q in k)])  # noqa: E731
-    deep = cKDTree(skin).query(cen)[0] > 2.1 * h  # no sliding cut may reach the skin
+    deep = KDTree(skin).query(cen)[0] > 2.1 * h  # no sliding cut may reach the skin
 
     say("Finding where tissue slides")
     # where tissue slides: blade on ribs, balls in their sockets, muscles over the balls
@@ -152,20 +152,20 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
         blade = bone[f"{s} scapula"] | of_muscle(*(f"{S} {m}" for m in ("subscapularis", "supraspinatus", "infraspinatus", "teres major", "teres minor")))
         chest = bone["chest"] | of_muscle(f"{S} serratus anterior", f"{S} pectoralis minor")
         if blade.any() and chest.any():
-            a, b = (cKDTree(cen[w]).query(cen)[0] for w in (blade, chest))
+            a, b = (KDTree(cen[w]).query(cen)[0] for w in (blade, chest))
             near = (np.maximum(a, b) < 0.025) & deep
             sc = part_pts[f"{s} scapula"]  # its inner edge, where the straps from the spine hold on
             sign = 1 if s == "left" else -1
             z = np.arange(sc[:, 2].min() + 0.006, sc[:, 2].max() - 0.01, 0.004)
             edge = np.array([q[np.argmin(sign * q[:, 0])] for q in (sc[np.abs(sc[:, 2] - k) < 0.004] for k in z) if len(q)])
-            hold_on = (cKDTree(edge).query(cen)[0] < 1.6 * h) | of_muscle(f"{S} rhomboid", f"{S} levator scapulae", f"of {s} trapezius")
+            hold_on = (KDTree(edge).query(cen)[0] < 1.6 * h) | of_muscle(f"{S} rhomboid", f"{S} levator scapulae", f"of {s} trapezius")
             rules.append(lambda i, j, a=a < b, ok=near & ~hold_on: (a[i] != a[j]) & ok[i] & ok[j])
         for k, sock, over in (("humerus", f"{s} scapula", (f"{S} subscapularis", f"{S} supraspinatus", f"{S} infraspinatus", f"{S} teres minor", f"of {s} deltoid")),
                               ("thigh", "pelvis", (f"{S} iliacus", f"{S} psoas", f"{S} gluteus minimus", f"{S} obturator", f"{S} rectus femoris"))):
             c, r = balls[f"{s} {k}"]
             axis = c - part_pts[f"{s} {k}"].mean(0)
             axis /= np.linalg.norm(axis)
-            socket = part_pts[sock][cKDTree(part_pts[sock]).query(c, 400)[1]].mean(0) - c
+            socket = part_pts[sock][KDTree(part_pts[sock]).query(c, 400)[1]].mean(0) - c
             v = cen - c
             head = bone[f"{s} {k}"] & (np.linalg.norm(v, axis=1) < 1.35 * r) & ((v @ axis > -0.2 * r) | (v @ socket > 0))
             slick = (bone[sock] | of_muscle(*over)) & (np.linalg.norm(v, axis=1) < 2.2 * r)
@@ -239,7 +239,7 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
         k = parts.index(of_bone(b_))
         pts = sample(shape[b_], 40000)
         if (pts.max(0) > x.min(0) - h).all() and (pts.min(0) < x.max(0) + h).all():
-            claim[:, k] |= np.isfinite(cKDTree(pts).query(x, distance_upper_bound=0.45 * h)[0]) | inside(shape[b_], x)
+            claim[:, k] |= np.isfinite(KDTree(pts).query(x, distance_upper_bound=0.45 * h)[0]) | inside(shape[b_], x)
     for k, p in enumerate(parts):
         has = np.zeros(len(x), bool)
         has[node[bone[p]].ravel()] = True
@@ -271,7 +271,7 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
     fib, along = np.zeros((len(tet), 3)), np.zeros(len(tet))
     m_of = muscle[of]
     G = np.linalg.inv(np.stack([x[tet[:, k]] - x[tet[:, 0]] for k in (1, 2, 3)], 1))
-    trees = {k: cKDTree(v) for k, v in part_pts.items()}
+    trees = {k: KDTree(v) for k, v in part_pts.items()}
     pulls = np.array([not any(k in m.lower() for k in PASSIVE) for m in names])
     for i, m in enumerate(names):
         w = np.nonzero(m_of == i)[0]
@@ -289,7 +289,7 @@ def build(shape, skin, faces, joints, bind, ji, jw, cell: float = 0.008, region:
             t = (mv - mv.mean(0)) @ np.linalg.svd(mv - mv.mean(0), full_matrices=False)[2][0]
             t *= np.sign(np.corrcoef(t, -mv[:, 2])[0, 1])  # from the top down
             tips = [mv[t <= np.quantile(t, 0.04)], mv[t >= np.quantile(t, 0.96)]]
-        ta, tb = (cKDTree(q).query(x[nn])[0] for q in tips)
+        ta, tb = (KDTree(q).query(x[nn])[0] for q in tips)
         fa, fb = (q <= 1.0 * h for q in (ta, tb))
         fa, fb = fa & (ta <= tb), fb & (tb < ta)
         guess = ta / np.maximum(ta + tb, 1e-9)

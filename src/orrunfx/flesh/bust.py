@@ -18,12 +18,12 @@ LIMITS = {"size": (0.7, 1.3), "firmness": (0.4, 4.0), "support": (0.0, 1.0), "bo
 USUAL = {"size": 1.0, "firmness": 1.0, "support": 0.0, "bounce": 1.0}  # a part that says nothing
 GROIN_LIMITS, GROIN_USUAL = ({k: v for k, v in q.items() if k != "size"} for q in (LIMITS, USUAL))
 LARGEST = 1.1e-3  # [m^3] a breast is never made larger than this
-TISSUE = 150.0  # [Pa] shear stiffness
+TISSUE = 60.0  # [Pa] shear stiffness
 VOLUME = 9.0e3  # [Pa] how strongly volume is kept: soft pieces kept harder than this lock up and stop swinging
-SKIN = 8.0  # [N/m]
+SKIN = 2.0  # [N/m]
 HOLD = (0.5, 2.4)  # [Hz] how fast the ligaments alone would swing it: bare, and in firm support
-LOSS = 10.0  # [1/s] how fast a swing dies away: near half of critical damping
-TRAVEL = (0.017, 0.006)  # [m] where the ligaments go tight: bare, and in firm support
+LOSS = 12.0  # [1/s] how fast a swing dies away: near half of critical damping
+TRAVEL = (0.012, 0.006)  # [m] where the ligaments go tight: bare, and in firm support
 
 
 class Bust:

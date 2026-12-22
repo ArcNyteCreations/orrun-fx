@@ -7,6 +7,8 @@ follows the rig as usual."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -107,7 +109,7 @@ class TissueSolver:
             qa = a[3:7] if a[3:7] @ b[3:7] >= 0 else -a[3:7]
             q = Rotation.from_quat((1 - w) * qa + w * b[3:7])
             v = R.T @ (b[:3] - a[:3]) * self.fps
-            out.append(shape_record(S_BOX, R.T @ ((1 - w) * a[:3] + w * b[:3] - t), (back * q).as_quat(), size * b[7:], v, mu=FLOOR_MU))
+            out.append(shape_record(S_BOX, R.T @ ((1 - w) * a[:3] + w * b[:3] - t), _after(back, q).as_quat(), size * b[7:], v, mu=FLOOR_MU))
         return np.array(out, np.float32).reshape(-1, SHAPE)
 
     def _touched(self, x) -> bool:
@@ -117,8 +119,9 @@ class TissueSolver:
         return self._deep > 0 or any((np.abs(Rotation.from_quat(b[3:7]).inv().apply(p - b[:3])) < b[7:]).all(1).any() for b in self.boxes)
 
     def close(self) -> None:
-        if getattr(self, "core", None) is not None:
-            self.core.close()
+        core = getattr(self, "core", None)
+        if core is not None:
+            core.close()
         self.core = None
 
     def set_pose(self, world, activation: dict | None = None, prims=None) -> None:
@@ -250,12 +253,16 @@ def bend(a, b, w: float, parents) -> np.ndarray:
     return out
 
 
+def _after(a: Rotation, b: Rotation) -> Rotation:
+    """Turn ``b`` first, then ``a``."""
+    both: Any = a * b
+    return both
+
+
 def blend(a, b, w: float) -> np.ndarray:
     """Joint matrices between two poses: turns on the shortest arc, places in a straight line."""
-    from scipy.spatial.transform import Rotation
-
     R0, R1 = Rotation.from_matrix(a[:, :3, :3]), Rotation.from_matrix(b[:, :3, :3])
     out = np.asarray(b, float).copy()
-    out[:, :3, :3] = (R0 * Rotation.from_rotvec(w * (R0.inv() * R1).as_rotvec())).as_matrix()
+    out[:, :3, :3] = _after(R0, Rotation.from_rotvec(w * _after(R0.inv(), R1).as_rotvec())).as_matrix()
     out[:, :3, 3] = (1 - w) * a[:, :3, 3] + w * b[:, :3, 3]
     return out
