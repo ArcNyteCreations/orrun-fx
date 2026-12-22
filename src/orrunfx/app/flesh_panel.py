@@ -144,6 +144,10 @@ class FleshPanel(QWidget):
             grid.addWidget(s, i, 1)
             grid.addWidget(v, i, 2)
         lay.addLayout(grid)
+        self.floor_box = QCheckBox("Floor presses")
+        self.floor_box.setToolTip("The ground flattens the flesh that lies on it")
+        self.floor_box.toggled.connect(lambda x: None if self._loading else self._send("flesh_set", settings={"floor": bool(x)}))
+        lay.addWidget(self.floor_box)
 
     def _part_rows(self, lay) -> None:
         lay.addWidget(_head("One part"))
@@ -290,6 +294,8 @@ class FleshPanel(QWidget):
                 s.setEnabled(idle and on)
                 s.setValue(round(STEPS * d.get("sliders", {}).get(k, 0.5)))
                 self.values[k].setText(f"{s.value() / STEPS:.2f}")
+            self.floor_box.setEnabled(idle and on)
+            self.floor_box.setChecked(bool(d.get("settings", {}).get("floor", True)))
             for m, (said, fix, run) in self.tests.items():
                 label, r = MOVES[m][0], d.get("tests", {}).get(m)
                 run.setEnabled(idle and on)

@@ -903,6 +903,8 @@ def a_benches(r, w):
                 r.choice(list(p.layers.values())).click()
             elif k < 0.8:
                 p.sliders[r.choice(list(p.sliders))].setValue(r.randint(0, 100))
+                if r.random() < 0.2:
+                    p.floor_box.click()
             elif k < 0.85:
                 r.choice([p.draft_btn, p.final_btn]).click()
             elif k < 0.95:  # one muscle or breast: pick it, move one of its sliders, or put it back

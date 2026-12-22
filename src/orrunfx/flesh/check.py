@@ -21,11 +21,14 @@ MOVES = {
     "down": ("Arms hanging down", (("l_uparm", (0, 1, 0), 34), ("r_uparm", (0, -1, 0), 34))),
     "elbow": ("Elbows bent", (("l_lowarm", "hinge", 110), ("r_lowarm", "hinge", 110))),
     "squat": ("Squat", (("l_upleg", (1, 0, 0), -95), ("r_upleg", (1, 0, 0), -95), ("l_lowleg", (1, 0, 0), 110), ("r_lowleg", (1, 0, 0), 110))),
+    "back": ("Lying on the back", (("root", (1, 0, 0), -90),)),
+    "lying": ("Lying on one side", (("l_uparm", (1, 0, 0), -90), ("root", (0, 1, 0), 90))),
 }
 FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
         "front": ("clavicular_part_of_deltoid", "coracobrachialis"),
         "elbow": ("long_head_of_biceps_brachii", "short_head_of_biceps_brachii", "brachialis__s1", "brachialis__s2", "brachioradialis"),
         "squat": ("rectus_femoris", "vastus_lateralis", "vastus_medialis", "vastus_intermedius")}  # fmt: skip
+LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "volume_pct": 2.0, "muscle_pct": 5.0}
 
@@ -80,12 +83,18 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
     solver.reset()
     sk = solver.character.skeleton
     act = {f"{m}.{s}": 1.0 for m in FLEX.get(move, ()) for s in "LR"}
-    solver.set_pose(sk.bind)
+    solver.floor, first = None, sk.bind
+    if move in LIES:  # the shot starts lying down: gravity and the floor do the rest
+        first = pose(sk, move, 1.0)
+        root = solver._follow(first)
+        x = solver.model.pose(np.linalg.inv(root) @ first)[0] @ root[2, :3] + root[2, 3]
+        solver.floor = float(x.min()) + LIES[move]
+    solver.set_pose(first)
     solver.step_frame()
     worst, ms = 0.0, []
     for k in range(frames):
         t = time.perf_counter()
-        w = min(1.0, (k + 1) / (0.8 * frames))
+        w = min(1.0, (k + 1) / (0.8 * frames)) if move not in LIES else 1.0
         w = w * w * (3 - 2 * w)
         solver.set_pose(pose(sk, move, w), {m: a * w for m, a in act.items()})
         solver.step_frame()
@@ -93,7 +102,8 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
         worst = max(worst, 100 * float((solver.model.J(solver.nodes) <= 0).mean()))
         if progress:
             progress(k + 1, frames)
-    return {"move": move, "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes)}
+    moved = (solver.nodes - solver.placed[0]) @ solver._root[2, :3]  # up and down, against where the bones carry it
+    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes)}
 
 
 def main(argv=None) -> None:

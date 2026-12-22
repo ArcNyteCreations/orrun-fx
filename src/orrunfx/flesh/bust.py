@@ -20,7 +20,6 @@ SKIN = 8.0  # [N/m]
 HOLD = (0.5, 2.4)  # [Hz] how fast the ligaments alone would swing it: bare, and in firm support
 LOSS = 10.0  # [1/s] how fast a swing dies away: near half of critical damping
 TRAVEL = (0.017, 0.006)  # [m] where the ligaments go tight: bare, and in firm support
-GRAVITY = np.array([0.0, 0.0, -9.81])
 
 
 class Bust:
@@ -89,9 +88,9 @@ class Bust:
     def start(self) -> None:
         self.v = None
 
-    def carry(self, core, nodes, a, b, dt: float, root, chest) -> np.ndarray:
-        """Moves the ligaments' hold from the chest at ``a`` to ``b``; returns the forces on all nodes [N]: gravity where the
-        chest leans away from how it hung at rest, the loss of the swing, and what ``bounce`` takes from it. The loss is a force
+    def carry(self, core, nodes, a, b, dt: float) -> np.ndarray:
+        """Moves the ligaments' hold from the chest at ``a`` to ``b``; returns the forces on all nodes [N]: the loss of
+        the swing, and what ``bounce`` takes from it. The loss is a force
         and not the tissue's own damping, which breaks down in soft pieces that move fast."""
         at = self.at
         far = np.linalg.norm(nodes[at] - a[at], axis=1) / self.travel
@@ -101,7 +100,6 @@ class Bust:
         push = np.zeros_like(v) if self.v is None else (v - self.v) / dt
         swing = np.zeros_like(v) if self.v is None else core.velocities().astype(float)[at] - self.v
         self.v = v
-        lean = root.T @ GRAVITY - chest @ GRAVITY
         f = np.zeros((self.n, 3))
-        f[at] = (self.mass * self.amount)[:, None] * (lean + (1 - self.bounce)[:, None] * push - 2 * LOSS * swing)
+        f[at] = (self.mass * self.amount)[:, None] * ((1 - self.bounce)[:, None] * push - 2 * LOSS * swing)
         return f

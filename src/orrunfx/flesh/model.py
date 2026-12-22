@@ -18,11 +18,12 @@ from .tissue import EDGE, REGIONS
 GAP, INSET = 0.002, 0.004  # [m] two touching skins open this much each; the solid bones sit this far inside the real ones
 BELLY = (0.12, 0.35)  # along a muscle, from each end: no pull before the first, full pull after the second (tendon ends)
 SHORTEST = 0.6  # a muscle pulls down to this share of its rest length
+GRAVITY = np.array([0.0, 0.0, -9.81])  # [m/s^2]
 PULL = 1.5e5  # [Pa] full effort at rest length pulls 0.4 x this
 
 
 LIMITS = {"cell": (0.004, 0.02), "fat": (100, 1e5), "muscle": (100, 1e6), "passive": (0, 1e6), "volume": (1e4, 1e8), "skin": (0, 1e4), "strength": (0, 4),
-          "flex": (0, 2), "smooth": (0, 1), "substeps": (4, 64), "newton": (1, 16), "cg": (5, 500)}
+          "flex": (0, 2), "gravity": (0, 2), "smooth": (0, 1), "substeps": (4, 64), "newton": (1, 16), "cg": (5, 500)}
 
 
 @dataclass
@@ -38,6 +39,8 @@ class TissueSettings:
     skin: float = 300.0  # [N/m] skin tension
     strength: float = 1.0  # of the muscles' pull
     flex: float = 1.0  # how much of the rig's effort shows
+    gravity: float = 1.0  # how much the flesh shifts when the body leans or lies down
+    floor: bool = True  # the ground (z = 0) flattens the flesh that lies on it
     smooth: float = 1.0  # smoothing of squeezed skin folds, 0..1
     substeps: int = 8  # per frame
     newton: int = 2
@@ -53,6 +56,8 @@ class TissueSettings:
         for k, (lo, hi) in LIMITS.items():
             if not lo <= getattr(s, k) <= hi:
                 raise ValueError(f"flesh setting {k} must be between {lo:g} and {hi:g}, not {getattr(s, k)!r}")
+        if not isinstance(s.floor, bool):
+            raise ValueError(f"flesh setting floor is true or false, not {s.floor!r}")
         for k in ("substeps", "newton", "cg"):
             if getattr(s, k) != int(getattr(s, k)):
                 raise ValueError(f"flesh setting {k} is a whole number, not {getattr(s, k)!r}")
@@ -169,7 +174,7 @@ class TissueModel:
     def pose(self, world) -> tuple[np.ndarray, np.ndarray]:
         """(every node as the bones carry it, the solid bones' points) for the rig's joint matrices."""
         B = self.bones(world)
-        self.chest = B["chest"][0]
+        self.down = sum(self.carry[:, i, None] * (B[p][0] @ GRAVITY) for i, p in enumerate(PARTS))
         x = carried(self.x, self.carry, B)
         if len(self.rim):
             D = np.asarray(world, float) @ self.inv
@@ -179,6 +184,11 @@ class TissueModel:
             R, t = B[PARTS[i]]
             bone[self.bone_of == i] = self.bone_pts[self.bone_of == i] @ R.T + t
         return x, bone
+
+    def lean(self, root, gravity=GRAVITY) -> np.ndarray:
+        """The force on every node [N] in the pose of the last ``pose``, in the frame ``root``: the scene's ``gravity``, less the one its
+        shape already hangs under (Earth's), which turned with the bones that carry it. Nothing while the body stands as it was made."""
+        return self.settings.gravity * self.m.mass[:, None] * (root.T @ np.asarray(gravity, float) - self.down)
 
     def J(self, x) -> np.ndarray:
         """Volume of every piece against its rest volume."""

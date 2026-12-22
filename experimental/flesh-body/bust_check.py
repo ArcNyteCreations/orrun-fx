@@ -83,7 +83,7 @@ def travel(model: TissueModel, gait: str, seconds: float = 1.6) -> dict:
     for k in range(int(seconds * FPS) * PARTS):
         a, b = x + at(k * dt) * up, x + at((k + 1) * dt) * up
         c.set_kinematic(a, b)
-        c.set_external_forces(b_.carry(c, nodes, a, b, dt, np.eye(3), np.eye(3)))
+        c.set_external_forces(b_.carry(c, nodes, a, b, dt))
         c.step(dt, max(1, s.substeps // PARTS))
         if k % PARTS == PARTS - 1:
             nodes = c.positions().astype(float)

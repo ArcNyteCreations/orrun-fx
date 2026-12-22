@@ -116,3 +116,16 @@ def test_support_holds_harder_and_no_breast_means_no_ligaments(chest):
     assert (held.bust.k > bare.bust.k).all() and (held.bust.travel < bare.bust.travel).all()
     d = {k: v for k, v in chest[0].items() if k not in ("breast", "breast_at", "breast_deep")}
     assert model((d, *chest[1:])).bust is None
+
+
+@pytest.mark.slow
+def test_gravity_is_only_what_changed_since_the_body_was_made(chest):
+    m = model(chest)
+    m.pose(np.asarray(chest[3], float))
+    assert np.abs(m.lean(np.eye(3))).max() < 1e-9 * m.m.mass.max() + 1e-12  # standing as it was made
+    back = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])  # the whole body lies on its back
+    f, w = m.lean(back), m.m.mass > 0
+    want = back.T @ [0, 0, -9.81] - [0, 0, -9.81]
+    np.testing.assert_allclose(f[w] / m.m.mass[w][:, None], np.tile(want, (w.sum(), 1)), atol=1e-2)
+    assert not f[~w].any()
+    np.testing.assert_allclose(m.lean(np.eye(3), (0, 0, 0))[w][:, 2] / m.m.mass[w], 9.81, atol=1e-2)  # no gravity: it lifts

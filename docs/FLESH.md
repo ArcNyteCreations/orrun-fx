@@ -27,6 +27,7 @@ Where muscle shows through the fat, it lies right under the skin.
 | Muscle firmness | Relaxed to rock hard |
 | Fat softness | Lean and tight to very soft |
 | Skin tension | Loose to tight |
+| Gravity | How much the flesh shifts when the body leans or lies down. A standing body does not sag: it was made hanging |
 | Fold smoothing | Off keeps every crease the simulation makes |
 
 ## One part
@@ -44,8 +45,16 @@ full chest muscle. A breast is never made larger than 1.1 litres.
 
 ## Test poses
 
-Arms to the side, forward, down, elbows bent, squat. Each plays on the flesh, measures it, says in words what is wrong, and
+Arms to the side, forward, down, elbows bent, squat, lying on the back and on one side (2 cm into a floor). Each plays on the flesh, measures it, says in words what is wrong, and
 offers a fix. Nothing in the scene changes.
+
+## Lying down, and things that press
+
+Gravity is the scene's own setting, seen against the way the body hung when it was made: lying on the back, breasts and belly
+settle toward the floor. The ground (z = 0) flattens the flesh that lies on it, and rigid and animated boxes dent it (the 16
+nearest). Pose the body so that it lies a centimetre or two into the floor or the box; the flesh gives by that much. It is one
+way: the flesh does not lift the body or hold a box back. **Floor presses** switches the ground off for a body that is meant to
+stand below it.
 
 ## For scripts and agents
 

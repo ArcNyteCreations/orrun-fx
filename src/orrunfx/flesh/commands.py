@@ -23,6 +23,7 @@ SLIDERS = {
     "firmness": ("Muscle firmness", "muscle", 2.0e3, 3.2e4, "Relaxed to rock hard"),
     "softness": ("Fat softness", "fat", 8.0e3, 5.0e2, "Lean and tight to very soft"),
     "skin": ("Skin tension", "skin", 75.0, 1200.0, "Loose to tight"),
+    "gravity": ("Gravity", "gravity", None, 2.0, "How much fat shifts when the body leans or lies down"),
     "smooth": ("Fold smoothing", "smooth", None, 1.0, "Off keeps every crease the simulation makes"),
 }
 # what a test pose missed -> (words, settings times this, what that does)

@@ -50,3 +50,32 @@ def test_a_shot_carries_on_from_a_checkpoint(engine):
     b.step(2)
     got, _ = checkpoint.snapshot(b)
     assert [k for k in want if k not in got or not np.array_equal(want[k], got[k], equal_nan=want[k].dtype.kind in "fc")] == []
+
+
+def test_a_box_dents_the_arm_and_comes_back_out(engine):
+    from orrunfx.flesh.setup import prepare
+    from orrunfx.flesh.model import TissueSettings
+    from orrunfx.flesh.solver import TissueSolver
+    from orrunfx.solvers.character import load_character
+
+    c = engine.scene.characters[0]
+    ch = load_character(c)
+    m = prepare(ch, c.package, TissueSettings.of(c.flesh))
+    free = m.hold == 0
+    top = m.x[free][m.x[free][:, 2].argmax()]  # the upper side of the arm
+    half = np.array([0.03, 0.03, 0.03])
+    box = lambda deep: [[*(top + [0, 0, half[2] - deep]), 0, 0, 0, 1, *half]]  # noqa: E731
+    s = TissueSolver(m, ch, boxes=box(-0.02))
+    s.set_pose(ch.skeleton.bind)
+    s.step_frame()
+    was = s.nodes.copy()
+    for k in range(8):
+        s.set_boxes(box(-0.02 + 0.03 * min(1, (k + 1) / 5)))
+        s.step_frame()
+    inside = lambda x: (half - np.abs(x[free] - box(0.01)[0][:3])).min(1).max()  # noqa: E731
+    assert inside(was) > 0.005 and inside(s.nodes) < 0.002, (inside(was), inside(s.nodes))
+    for _ in range(8):
+        s.set_boxes(box(-0.02))
+        s.step_frame()
+    assert np.abs(s.nodes - was).max() < 0.004
+    s.close()

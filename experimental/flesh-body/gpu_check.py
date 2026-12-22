@@ -24,6 +24,9 @@ for more in (["LOSS=12", "SKIN=3", "TISSUE=100", "TRAVEL=0.012,0.006"], SOFT, ["
 for support in (0.5, 1.0):
     call(*bust, "--tune", *SOFT, "--set", f"support={support}")
 for who in ("woman", "heavy"):
-    print("BODY", who, flush=True)
-    call("-m", "orrunfx.flesh.check", ROOT / "tests/data/bodies/makehuman.npz", f"{who}_points", "faces", "--keep", OUT / "flesh-keep" / who,
-         "--moves", "down,elbow,squat", "--set", "substeps=16", "volume=3e6")
+    for moves, more in (("down,elbow,squat", ["volume=3e6"]), ("side,back,lying", [])):
+        print("BODY", who, more, flush=True)
+        call("-m", "orrunfx.flesh.check", ROOT / "tests/data/bodies/makehuman.npz", f"{who}_points", "faces", "--keep", OUT / "flesh-keep" / who,
+             "--moves", moves, "--set", "substeps=16", *more)
+print("BODY woman, draft", flush=True)
+call("-m", "orrunfx.flesh.check", ROOT / "tests/data/bodies/makehuman.npz", "woman_points", "faces", "--keep", OUT / "flesh-keep/woman", "--cell", "12")

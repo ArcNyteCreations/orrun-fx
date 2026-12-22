@@ -77,6 +77,18 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def first_boxes(scene: Scene, origin) -> np.ndarray:
+    """(n, 10) centre, turn (xyzw) and half size of the scene's boxes when the shot starts, seen from ``origin``: the
+    MOST_BOXES nearest."""
+    from scipy.spatial.transform import Rotation
+
+    out = [[*b.position, 0, 0, 0, 1, *b.half_extents] for b in scene.rigid_boxes]
+    out += [[*b.keys[0].position, *Rotation.from_euler("xyz", b.keys[0].rotation, degrees=True).as_quat(), *b.half_extents] for b in scene.animated_boxes if b.keys]
+    q = np.array(out, float).reshape(-1, 10)
+    q[:, :3] -= origin
+    return q[np.sort(np.argsort(np.linalg.norm(q[:, :3], axis=1), kind="stable")[:MOST_BOXES])]
+
+
 def rig_flesh(tier: str, flesh: dict) -> dict:
     """The settings the Pose tool's quick skin takes from a character: none from simulated flesh, whose names it does not know."""
     return {} if tier == "tissue" else dict(flesh)
@@ -505,6 +517,7 @@ BOX_SAMPLES = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z 
                         if (x, y, z) != (0, 0, 0)], np.float32)  # fmt: skip
 CONTACT_HZ = 25.0  # a resting box bobs on the skin at about this rate
 CONTACT_DAMPING = 0.7  # of critical
+MOST_BOXES = 16  # boxes that can touch one character's simulated flesh at a time
 SKIN_THICKNESS = 0.002  # metres of contact skin around the surface
 SKIN_FRICTION = 0.6
 
@@ -582,6 +595,7 @@ class CharacterSolver:
         from splatchar.flesh.solver import FleshSettings, FleshSolver
 
         self.fps = float(scene.settings.fps)
+        self._solid: list = []
         self.device = device
         self.runs = []
         for c in scene.characters:
@@ -591,7 +605,10 @@ class CharacterSolver:
                 from ..flesh.setup import prepare
                 from ..flesh.solver import TissueSolver
 
-                sol = TissueSolver(prepare(ch, c.package, TissueSettings.of(c.flesh)), ch, self.fps)
+                own = TissueSettings.of(c.flesh)
+                at = np.asarray(c.position, float)
+                sol = TissueSolver(prepare(ch, c.package, own), ch, self.fps, -float(at[2]) if own.floor else None,
+                                   first_boxes(scene, at), scene.settings.gravity)
             else:
                 settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
                 sol = FleshSolver(settings)
@@ -695,6 +712,23 @@ class CharacterSolver:
             out[name] = (now, self.skin_mesh(name)[0], run.triangles)
         return out
 
+    def touch(self, sources: list) -> None:
+        """Solvers whose boxes dent simulated flesh (rigid boxes and animated ones)."""
+        self._solid = sources
+
+    def _boxes_now(self, run: _Run) -> None:
+        """Tell the run where the boxes nearest to it are."""
+        n = len(run.flesh.first_boxes)
+        cols = [b for s in self._solid if (b := s.colliders()) is not None and b.count] if n else []
+        if not cols:
+            return
+        q, half = (np.concatenate([getattr(b, k).numpy() for b in cols]).astype(float) for k in ("transform", "half_extents"))
+        q[:, :3] -= run.offset
+        far = np.linalg.norm(q[:, :3] - run.world[0, :3, 3], axis=1) - np.linalg.norm(half, axis=1)
+        near = np.sort(np.argsort(far, kind="stable")[:n])
+        if len(near) == n:
+            run.flesh.set_boxes(np.concatenate([q, half], 1)[near])
+
     def press_flesh(self, contact) -> None:
         """What cloth pressed on a character's skin (coupling.body.BodyContact): felt from its next frame on."""
         self._run(contact.name).flesh.press(contact)
@@ -706,6 +740,8 @@ class CharacterSolver:
         root = root_at(run.obj, t)
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
+        if run.obj.tier == "tissue":
+            self._boxes_now(run)
 
     def advance_to(self, t: float) -> None:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""

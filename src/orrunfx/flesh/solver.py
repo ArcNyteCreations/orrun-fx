@@ -8,9 +8,11 @@ follows the rig as usual."""
 from __future__ import annotations
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from ..coupling.body import PRESSURE_CAP, vertex_areas_normals
-from .model import TissueModel, skinned
+from ..solid.model import S_BOX, S_PLANE, SHAPE, shape_record
+from .model import GRAVITY, TissueModel, skinned
 from .muscles import effort_map, efforts
 from .setup import triangles
 from .skin import Bind, Relax
@@ -18,12 +20,17 @@ from .skin import Bind, Relax
 PARTS = 4  # calls per frame: bones move in a straight line within a call, so a frame is cut into smooth pieces
 CONTACT_K = 4000.0  # [N/m]
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
+FLOOR_MU = 0.5  # friction of skin on a floor or a box
+DROP = 0.05  # [m] a floor the body starts on comes up from this far below it
 RAMP = 12  # frames to reach a first pose that is not the rest pose
 
 
 class TissueSolver:
-    def __init__(self, model: TissueModel, ch, fps: float = 24.0):
-        """``ch``: the splatchar character the tissue was made for."""
+    def __init__(self, model: TissueModel, ch, fps: float = 24.0, floor: float | None = None, boxes=None, gravity=GRAVITY):
+        """``ch``: the splatchar character the tissue was made for. ``floor``: how high the ground lies in its world [m].
+        ``boxes`` (n, 10): centre, turn (xyzw) and half size of the solid boxes that may touch it, where the shot starts."""
+        self.gravity = tuple(float(g) for g in gravity)
+        self.floor, self.first_boxes = floor, np.zeros((0, 10)) if boxes is None else np.asarray(boxes, float).reshape(-1, 10)
         self.model, self.fps, self.character = model, float(fps), ch
         body = ch.body
         self.rest = np.asarray(body.points, float)
@@ -49,15 +56,17 @@ class TissueSolver:
         self.goal_effort = self.effort.copy()
         self.x = self.rest.copy()
         self.v = np.zeros_like(self.rest)
-        self.pushed, self._pushing = np.zeros_like(self.rest), False  # what cloth presses on the skin [N]
+        self.pushed = np.zeros_like(self.rest)  # what cloth presses on the skin [N]
         self.nodes = self.model.x.copy()
         self.frame, self._started = 0, False
+        self.boxes, self.boxes_was, self._size = self.first_boxes.copy(), self.first_boxes.copy(), 1.0
         self.chest_v = np.zeros((0, 3))  # the breasts' hold's speed at the last checkpoint
 
     def _open(self):
         from ..solid.core import SolidCore
 
         s = self.model.settings
+        self.model.m.shapes = self._shapes(1.0, 0.0)
         c = self.core = SolidCore(self.model.m)
         c.newton_steps, c.cg_iterations = s.newton, s.cg
         c.carry, c.cmesh_mu = True, 0.0
@@ -77,6 +86,32 @@ class TissueSolver:
         if self.model.bust:
             self.model.bust.v = self.chest_v.copy() if len(self.chest_v) else None
 
+    # -- solid things that dent the flesh ------------------------------------------------------------------------------
+    def set_boxes(self, boxes) -> None:
+        """Where the boxes are at the end of the next frame (as in ``__init__``, the same number of them)."""
+        self.boxes = np.asarray(boxes, float).reshape(self.first_boxes.shape)
+
+    def _shapes(self, w: float, size: float = 1.0) -> np.ndarray:
+        """The floor and the boxes ``w`` of the way through the frame, in the body's own frame. ``size`` 0..1 brings them in:
+        a floor from below and boxes from nothing, so a body that starts in touch with them is not hit."""
+        R, t = self._root[:3, :3], self._root[:3, 3]
+        back, out = Rotation.from_matrix(R.T), []
+        if self.floor is not None:
+            out.append(shape_record(S_PLANE, R.T @ (np.array([0.0, 0.0, self.floor - (1 - size) * DROP]) - t), back.as_quat(), mu=FLOOR_MU))
+        for a, b in zip(self.boxes_was, self.boxes, strict=True):
+            qa = a[3:7] if a[3:7] @ b[3:7] >= 0 else -a[3:7]
+            q = Rotation.from_quat((1 - w) * qa + w * b[3:7])
+            v = R.T @ (b[:3] - a[:3]) * self.fps
+            out.append(shape_record(S_BOX, R.T @ ((1 - w) * a[:3] + w * b[:3] - t), (back * q).as_quat(), size * b[7:], v, mu=FLOOR_MU))
+        return np.array(out, np.float32).reshape(-1, SHAPE)
+
+    def _touched(self, x) -> bool:
+        """Do the nodes ``x`` (body's own frame) reach into the floor or a box?"""
+        p = x @ self._root[:3, :3].T + self._root[:3, 3]
+        if self.floor is not None and p[:, 2].min() < self.floor:
+            return True
+        return any((np.abs(Rotation.from_quat(b[3:7]).inv().apply(p - b[:3])) < b[7:]).all(1).any() for b in self.boxes)
+
     def close(self) -> None:
         if getattr(self, "core", None) is not None:
             self.core.close()
@@ -87,16 +122,21 @@ class TissueSolver:
         self.goal_effort = self.model.settings.flex * efforts(self.rows, self.rig_names, activation)
 
     def step_frame(self) -> None:
+        if not self._started:
+            self._root = self._follow(self.goal)
         c = self.core or self._open()
         if not self._started:  # the body starts at rest: walk it to the shot's first pose before the shot begins
             self._started = True
-            self._root = self._follow(self.goal)
-            far = np.abs(self.goal - self._root @ self.world).max() > 1e-6 or self.goal_effort.any()
+            leans = np.abs(self._root[:3, :3].T @ self.gravity - GRAVITY).max() > 0.2  # it lies or leans as a whole: gravity finds it another shape
+            touched = self._touched(self.model.pose(np.linalg.inv(self._root) @ self.goal)[0])
+            far = leans or touched or np.abs(self.goal - self._root @ self.world).max() > 1e-6 or self.goal_effort.any()
             a, e = self.world, self.effort
             for k in range(RAMP if far else 0):
                 w = (k + 1) / RAMP
                 w = w * w * (3 - 2 * w)
+                self._size = w
                 self._advance(c, blend(a, np.linalg.inv(self._root) @ self.goal, w), (1 - w) * e + w * self.goal_effort)
+            self._size = 1.0
             if far or self.model.grown:  # a muscle of another size: let the body take its new shape
                 for _ in range(RAMP // 2):
                     self._advance(c, self.world, self.effort)
@@ -104,6 +144,7 @@ class TissueSolver:
         else:
             old = self.x
             self._advance(c, np.linalg.inv(self._root) @ self.goal, self.goal_effort)
+        self.boxes_was = self.boxes.copy()
         self._read(c)
         self.v = (self.x - old) * self.fps if self.frame else np.zeros_like(self.x)
         self.frame += 1
@@ -131,19 +172,18 @@ class TissueSolver:
 
     def _advance(self, c, world, effort) -> None:
         s, old, e0 = self.model.settings, self.world, self.effort
-        bust, push = self.model.bust, None
-        if self.pushed.any() or self._pushing:
-            self._pushing = bool(self.pushed.any())
-            push = self._push_nodes()
-            c.set_external_forces(push)
+        bust, push = self.model.bust, self._push_nodes() if self.pushed.any() else 0.0
         for k in range(PARTS):
             nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS))
             w = (k + 0.5) / PARTS
+            if len(c.shapes):
+                c.set_shapes(self._shapes((k + 1) / PARTS, self._size))
             c.set_activation(((1 - w) * e0 + w * effort)[: self.model.groups].astype(np.float32))
             c.set_kinematic(self.placed[0], nxt[0])
+            f = self.model.lean(self._root[:3, :3], self.gravity) + push
             if bust:
-                f = bust.carry(c, self.nodes, self.placed[0], nxt[0], 1 / self.fps / PARTS, self._root[:3, :3], self.model.chest)
-                c.set_external_forces(f if push is None else f + push)
+                f = f + bust.carry(c, self.nodes, self.placed[0], nxt[0], 1 / self.fps / PARTS)
+            c.set_external_forces(f)
             if len(nxt[1]):
                 rate = self.fps * PARTS
                 c.set_collider_mesh(0.5 * (self.placed[1] + nxt[1]), None if self._solid_set else self.model.bone_tris, (nxt[1] - self.placed[1]) * rate)
