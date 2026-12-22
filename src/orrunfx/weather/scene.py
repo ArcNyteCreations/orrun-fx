@@ -5,6 +5,7 @@ and the checks that refuse weather the solver could not build."""
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -12,6 +13,7 @@ from ..scene.scene import WEATHER_FALL, FieldCollider, Scene, Weather
 from .sounding import KINDS, Sounding, build
 
 MAX_GROUND = 1024  # columns a side
+FINE = 18.0  # [m] a landscape's snow is drawn in columns no wider than this
 MAX_SKY_CELLS = 2_000_000_000  # of the whole box; only awake tiles cost memory
 
 
@@ -138,6 +140,16 @@ def ground_height(surfaces: list, w: Weather) -> np.ndarray:
     for dist, bounds in surfaces:
         h = np.maximum(h, height_map(dist, bounds, lo_xy, cell, (n, n), float(w.ground_center[2])))
     return h
+
+
+def fine_ground_height(surfaces: list, w: Weather) -> np.ndarray | None:
+    """``ground_height`` in columns narrower than a landscape's own shape needs, to draw snow on it: None where the
+    patch's own columns do (``FINE``)."""
+    lo_xy, cell, n = ground_grid(w)
+    k = min(math.ceil(cell / FINE), MAX_GROUND // n)
+    if not surfaces or k < 2 or cell <= FINE:
+        return None
+    return ground_height(surfaces, replace(w, ground_cell=cell / k))
 
 
 def land_height(surfaces: list, w: Weather) -> np.ndarray | None:

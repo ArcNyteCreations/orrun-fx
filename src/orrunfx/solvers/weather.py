@@ -57,6 +57,8 @@ class WeatherSolver:
         self.celsius = float(low["T"][0]) - 273.15
         self.lo_xy, self.cell, n = WS.ground_grid(w)
         self.height = WS.ground_height(surfaces, w) if w.ground else None
+        self._drawn = SimpleNamespace(made={}, fine=WS.fine_ground_height(surfaces, w) if w.ground else None)  # (not
+        # checkpointed)
         if w.clouds:
             from .gas import _sims_vulkan
 
@@ -66,7 +68,6 @@ class WeatherSolver:
                 self.air = VkWeather(WS.settings_of(w), WS.land_height(surfaces, w))
             else:
                 self.note = f"weather {w.name!r}: simulated clouds need a Vulkan device; only the ground and the rain run"
-        self._drawn = SimpleNamespace(made={})  # (not checkpointed)
         self.reset()
 
     def reset(self) -> None:
@@ -181,7 +182,8 @@ class WeatherSolver:
             old, store = self._drawn.made.get(suffix, (None, None))
             there = bool(depth.max() > 0)
             if old is None or np.abs(depth - old).max() > share * REDRAW * self.cell or there != bool(old.max() > 0):
-                store = make(self.g, self.lo_xy, self.w.name + suffix) if there else None
+                more = {"fine": self._drawn.fine} if suffix == SNOW and self._drawn.fine is not None else {}
+                store = make(self.g, self.lo_xy, self.w.name + suffix, **more) if there else None
                 self._drawn.made[suffix] = (depth.copy(), store)
             out.append(store)
         return tuple(out)

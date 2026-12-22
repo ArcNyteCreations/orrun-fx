@@ -371,13 +371,16 @@ def _read(a: np.ndarray, gx, gy) -> np.ndarray:
     return (a[j, i] * (1 - s) + a[j, i + 1] * s) * (1 - t) + (a[j + 1, i] * (1 - s) + a[j + 1, i + 1] * s) * t
 
 
+SOLID = 3.0  # cells a landscape's snow reaches into it: a thinner sheet loses its shape between the bricks' samples
 CLIFF = 3.0  # neighbouring columns this many cells apart in height are two surfaces, not one slope
 
 
-def layer_store(top: np.ndarray, there: np.ndarray, base: np.ndarray, lo_xy, cell: float, name: str):
+def layer_store(top: np.ndarray, there: np.ndarray, base: np.ndarray, lo_xy, cell: float, name: str,
+                skin: float = 1.1):
     """A brick store of the layer between ``base`` and ``top`` [m] where ``there`` (0..1) is over a half: None when
     it is nowhere. ``lo_xy``: the corner of column (0, 0). A table top and the floor beside it are separate sheets:
-    nothing is drawn down the drop between them."""
+    nothing is drawn down the drop between them. ``skin``: how far
+    it reaches into the ground [cells]."""
     from scipy.ndimage import distance_transform_edt, maximum_filter, minimum_filter
 
     from ..unified.bricks import BrickStore
@@ -385,7 +388,7 @@ def layer_store(top: np.ndarray, there: np.ndarray, base: np.ndarray, lo_xy, cel
     if not (there > 0.5).any():
         return None
     ny, nx = base.shape
-    skin, gone = 1.1 * cell, 2.2 * cell
+    skin, gone = skin * cell, (skin + 1.1) * cell
     # past the layer's edge its top dives under its own (buried) underside, so its rim closes on what it lies on
     edge = np.where(there > 0.0, top * there + (base - gone) * (1.0 - there), base - gone)
     cliff = CLIFF * cell
@@ -449,13 +452,26 @@ def layer_store(top: np.ndarray, there: np.ndarray, base: np.ndarray, lo_xy, cel
     return BrickStore.from_distance(distance, (a, b), cell, name=name, dense_top=False, edges=None)
 
 
-def snow_store(g: Ground, lo_xy, name: str = "snow"):
+def snow_store(g: Ground, lo_xy, name: str = "snow", fine: np.ndarray | None = None):
+    """The snow as a brick store. ``fine``: the ground's height in columns a whole number of times narrower, for a
+    landscape whose own shape between two columns is more than the snow is deep."""
     from scipy.ndimage import gaussian_filter
 
     d = g.depth()
     there = np.clip(d / 0.004 - 0.25, 0.0, 1.0)  # a skin under a millimetre is not a layer yet
     soft = np.minimum(gaussian_filter(d, 0.7), 2.0 * d)  # (columns are samples of a soft surface, not steps)
-    return layer_store(g.height + np.maximum(soft, 0.002), there, g.height, lo_xy, g.s.cell, name)
+    base, cell, soft, skin = g.height, g.s.cell, np.maximum(soft, 0.002), 1.1
+    if fine is not None:
+        k = len(fine) // len(base)
+        x = (np.arange(len(fine)) + 0.5) / k - 0.5
+        X, Y = np.meshgrid(x, x)
+        base, cell, soft, there = fine, cell / k, _read(soft, X, Y), _read(there, X, Y)
+        skin = SOLID
+        # a ridge between two samples stands higher than the straight line between them: the snow lies on the ridge
+        q = np.pad(base, 1, mode="edge")
+        bend = np.abs(q[2:, 1:-1] - 2.0 * base + q[:-2, 1:-1]) + np.abs(q[1:-1, 2:] - 2.0 * base + q[1:-1, :-2])
+        soft = soft + np.minimum(0.25 * bend, soft) * (there > 0.0)
+    return layer_store(base + soft, there, base, lo_xy, cell, name, skin)
 
 
 def puddle_store(g: Ground, lo_xy, name: str = "puddles"):

@@ -67,6 +67,7 @@ class WeatherSettings:
     evaporate: float = 1.0
     subgrid_cv: float = 0.1
     pad: int = 2
+    reach: float = 4000.0  # past the box's open sides, dry air stirs only this near to a cloud or its rain [m]
     max_tiles: int = 60_000
     pressure_tolerance: float = 1.0e-4
     pressure_iterations: int = 200
@@ -193,7 +194,38 @@ class VkWeather(VkGasSolver):
             boxes.append((np.array([lo[0], lo[1], lo[2] + s.lift_layer[0]]),
                           np.array([hi[0], hi[1], min(lo[2] + s.lift_layer[1], hi[2])]) - 1e-3 * s.dx))
         self.forces = [_Boxes(boxes)] if boxes else []
-        return super().wanted_tiles()
+        return self._near(super().wanted_tiles())
+
+    def _near(self, tiles: np.ndarray) -> np.ndarray:
+        """``tiles`` without those that lie outside the box and far from any cloud: the waves a storm sends out cross
+        the whole sky for hours, and would keep all of it awake."""
+        g, s = self.grid, self.w
+        if not len(tiles):
+            return tiles
+        from scipy.spatial import KDTree
+
+        keep = ((tiles[:, :2] >= 0) & (tiles[:, :2] < np.array(g.tiles_shape)[:2])).all(1)
+        if keep.all():
+            return tiles
+        wet = np.zeros((0, 2), np.int64)
+        if g.n_active:
+            v = np.maximum(self._tile_values(0, [g["qc"]]) / self.channels["qc"].threshold,
+                           self._tile_values(0, [g["qp"]]) / self.channels["qp"].threshold)
+            wet = np.unique(g.active_tiles()[v > 1.0][:, :2], axis=0)
+        if len(wet):
+            r = s.pad + s.reach / (TILE * s.dx)
+            far, _ = KDTree(wet).query(tiles[~keep][:, :2], distance_upper_bound=r + 1e-6)
+            keep[~keep] = np.isfinite(far)
+        return tiles[keep]
+
+    def update_tiles(self) -> dict:
+        try:
+            return super().update_tiles()
+        except RuntimeError as e:
+            if "createBuffer" not in str(e) and "out of memory" not in str(e).lower():
+                raise
+            raise RuntimeError(f"weather: the graphics card is out of memory at {self.grid.n_active:,} tiles of air; raise "
+                               "the voxel size, shrink the sky or lower Max Tiles") from e
 
     # -- step -----------------------------------------------------------------------------------------------------
     def _p(self, *p) -> list:

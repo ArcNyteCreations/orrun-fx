@@ -151,3 +151,22 @@ def test_wind_drops_more_snow_behind_a_low_ridge_than_before_it():
         g.step(600.0, 0.0, 5.0 / 3600.0, -5.0, (6.0, 0.0), 9.0, 4.0)  # (falls steeply enough to reach all of it)
     d = g.depth().mean(0)
     assert d[66:72].mean() > 1.2 * d[48:54].mean()
+
+
+def test_snow_covers_a_landscape_whose_shape_is_finer_than_the_columns():
+    """Mountains: between two wide columns the rock stands metres above the straight line; no stripes of it may show."""
+    def rock(x, y):
+        return 80.0 * np.sin(x / 300.0) * np.cos(y / 360.0) + 14.0 * np.sin(x / 31.0 + y / 40.0)
+
+    n, cell, k = 48, 32.0, 2
+    at = lambda m, c: rock(*np.meshgrid((np.arange(m) + 0.5) * c, (np.arange(m) + 0.5) * c))  # noqa: E731
+    g = G.Ground(at(n, cell), G.GroundSettings(cell=cell, hollows=0.0))
+    g.start(0.0, 2.5)
+    p = np.random.default_rng(0).uniform(3 * cell, (n - 3) * cell, (4000, 2))
+    p = np.column_stack([p, rock(p[:, 0], p[:, 1])])
+
+    def bare(store):
+        return float((store.distance(p) > 0.0).mean())
+
+    assert bare(G.snow_store(g, (0.0, 0.0))) > 0.2  # what it was
+    assert bare(G.snow_store(g, (0.0, 0.0), fine=at(k * n, cell / k))) < 0.05

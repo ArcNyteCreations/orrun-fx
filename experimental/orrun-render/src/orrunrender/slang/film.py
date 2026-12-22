@@ -650,7 +650,7 @@ class FilmRenderer(SlangRenderer):
 
         vols = getattr(scene, "volumes", [])
         self.has_vol = bool(vols)
-        self.vol_white = any(getattr(v, "look", "") == "cloud" for v in vols)  # (absorbs nothing)
+        self.vol_white = any(getattr(v, "look", "") in volume_mod.WHITE_LOOKS for v in vols)  # (absorbs nothing)
         if not vols:
             return
         t = volume_mod.upload(vols[0], us)

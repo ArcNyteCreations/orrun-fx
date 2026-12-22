@@ -108,7 +108,10 @@ def test_clouds_grow_and_resume_the_same(engine):
     engine.step(4)
     s = snapshot(engine)
     assert s.cloud_volume is not None and s.cloud_volume["look"] == "cloud" and s.gas_volume is None
-    base = s.cloud_volume["translation"][2] + s.cloud_volume["voxel_size"] * 8 * s.cloud_volume["tiles"][:, 2].min()
+    v = s.cloud_volume
+    row = v["tiles"][:, 2, None] * 8 + np.arange(8)  # heights of the voxels, tile by tile
+    lit = np.asarray(v["density"]).reshape(-1, 8, 8, 8).max(axis=(1, 2)) > 1e-4
+    base = v["translation"][2] + v["voxel_size"] * row[lit].min()
     assert base > 300.0
     arrays, scalars = checkpoint.snapshot(engine.sim)
     engine.step(3)

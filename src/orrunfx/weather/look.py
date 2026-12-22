@@ -114,7 +114,7 @@ def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1) -> d
     qp = g.values("qp")
     wet = rain_share(w.temperature())
     s = extinction(qc, qp * wet, qp * (1.0 - wet), rho, droplet) * SIMILARITY
-    s[~((c >= 0) & (c < np.array(g.shape))).all(axis=1)] = 0.0
+    s[(c[:, 2] < 0) | (c[:, 2] >= g.shape[2])] = 0.0  # (the sides are open: clouds sail on past the sky's box)
     keep = s > THIN
     if not keep.any():
         return None

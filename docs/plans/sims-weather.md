@@ -45,11 +45,12 @@ sims work together").
 - **A1 sounding**: hydrostatic to 1e-4; the storm sounding's CAPE inside 1500-3000 J/kg (counted without the weight
   of the condensed water, as Weisman and Klemp do); cloud base (LCL) known.
 - **A2 dry bubble** (Bryan and Fritsch 2002, 20 x 10 km): w max at 1000 s within 15 % of 14.54 m/s, theta' max within
-  10 % of 2.07 K. *Measured (104 m cells): w 13.08 (-10 %, pass); theta' 1.75 (-15 %, MISSED). The carrying scheme never
+  10 % of 2.07 K. *Measured (104 m cells): w 13.08 (-10 %, pass); theta' 1.75 (-15 %, MISSED). At 52 m on the RTX 4080: w 14.34 (-1 %), theta' 1.90 (-8 %), pass. The carrying scheme never
   makes new extremes, so it cannot pass the 2.0 K it starts with, and the thin warm cap loses a further 12 %. Kept,
   because water must never go negative; the GPU run at 52 m shows how it closes.*
 - **A3 moist bubble** (same paper, saturated air): w max within 15 % of 15.71 m/s. 208 m cells in the nightly test have a
-  20 % band; 104 m cells on the GPU use this one.
+  20 % band; 104 m cells on the GPU use this one. *Measured (RTX 4080): 14.07 at 104 m (-10 %), 15.39 at 52 m
+  (-2 %), pass.*
 - **A4 constant density**: the anelastic solve equals the gas solver's when rho0 is constant (bitwise matrix, field
   difference under 1e-5 relative); weighted divergence after projection under the solver tolerance.
 - **A5 water budget**: vapour + cloud + rain in the air + rain on the ground constant to 1e-4 relative while nothing

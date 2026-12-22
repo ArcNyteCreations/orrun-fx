@@ -518,6 +518,7 @@ def _gas(b: _Builder) -> None:
         b._grow([d.lo, d.hi])
 
 
+DROP_SHUTTER = 1.0 / 250.0  # [s] falling drops smear over this when motion blur is off
 HAZE_REACH = 600.0  # [m] the falling drops' haze is drawn this far round the camera
 FLAKE = (0.93, 0.94, 0.96)
 
@@ -547,8 +548,9 @@ def _weather(b: _Builder) -> None:
     if w.get("snow_out", 0.0) > 0.0 and b.shot.ground is not None:
         c1, _, rough, _ = w["snow_look"]
         n = w["height"].shape[0] * w["cell"]
-        (x0, y0), r, z = w["lo_xy"], FLOOR_REACH, float(w["height"][0, 0]) + w["snow_out"]
-        x1, y1 = x0 + n, y0 + n
+        (x0, y0), r, z = w["lo_xy"], FLOOR_REACH, float(w["height"][0, 0]) + 0.98 * w["snow_out"]
+        k = 2.0 * w["cell"]  # tucked in under the rim of the simulated snow: no crack between them
+        x1, y1, x0, y0 = x0 + n - k, y0 + n - k, x0 + k, y0 + k
         sheets = [((x0 - r, y0 - r), (x1 + r, y0)), ((x0 - r, y1), (x1 + r, y1 + r)), ((x0 - r, y0), (x0, y1)),
                   ((x1, y0), (x1 + r, y1))]
         v = np.array([[x, y, z] for (a, c), (d, e) in sheets for x, y in ((a, c), (d, c), (d, e), (a, e))])
@@ -572,9 +574,11 @@ def _weather(b: _Builder) -> None:
     if b.shot.cloud_volume is None and not smoke and not b.sc.volumes:
         from orrunrender.fog import KOSCHMIEDER, fog_volume
 
-        far = np.full(3, HAZE_REACH)
-        b.sc.add_volume(fog_volume(eye - far, eye + far, KOSCHMIEDER / FL.haze(w), color=(1.0, 1.0, 1.0),
-                                   anisotropy=0.6))
+        thick = FL.haze(w)
+        far = np.full(3, min(HAZE_REACH, 6.0 / thick))
+        fog = fog_volume(eye - far, eye + far, KOSCHMIEDER / thick, color=(1.0, 1.0, 1.0), anisotropy=0.6)
+        fog.look = "haze"
+        b.sc.add_volume(fog)
     fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
     for d in FL.in_sight(w, eye, np.asarray(cam.target, float) - eye, FL.view_cone(cam.fov, b.aspect)):
         pts, tris, vel = FL.mesh(d, w["seed"])
@@ -584,6 +588,8 @@ def _weather(b: _Builder) -> None:
         # (the frame in its name: its motion is its own, never paired with another frame's drops)
         m = b.sc.add_mesh(f"{w['name']}.{d.kind} {b.shot.frame}"[:NAME_LIMIT], pts, tris, mat)
         m.vertices_prev, m.vertices_next = pts - vel / fps, pts + vel / fps
+        if b.sc.shutter <= 0.0:  # motion blur is off: only the drops smear, a frozen drop is a speck nobody sees
+            b.sc.shutter = DROP_SHUTTER * fps
 
 
 def _floor(b: _Builder) -> None:
@@ -760,9 +766,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     view = settings.view if view is None else view  # the scene's colour management (format 14)
     display = settings.display if display is None else display
     scene.max_bounces = int(settings.max_bounces)
-    if any(getattr(v, "look", "") == "cloud" for v in scene.volumes):
-        from orrunrender.volume import CLOUD_BOUNCES
+    from orrunrender.volume import CLOUD_BOUNCES, WHITE_LOOKS
 
+    if any(getattr(v, "look", "") in WHITE_LOOKS for v in scene.volumes):
         scene.max_bounces = max(scene.max_bounces, CLOUD_BOUNCES)
     spectral = bool(settings.spectral)
     layers_wanted = exr is not None and not spectral

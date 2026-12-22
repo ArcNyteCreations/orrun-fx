@@ -24,6 +24,7 @@ evaporates under the cloud and lands on the ground.
 - **Miniatures.** Weather is simulated at full size. For a cloud the size of a room, simulate it at its real size and
   scale what you export: a cloud `s` times smaller has to move `sqrt(s)` times slower to look the same.
 - The box `lo`..`hi` says where clouds may be and where rain is counted; it is not a wall sideways. Its floor and top are.
+  A storm sails on with the wind and is still drawn; past the box, dry air is only simulated within 4 km of a cloud.
 - **`land`** makes the surface part of the ground the wind flows over. Moist wind over a ridge rains mostly on the near
   side; behind a narrow ridge real rain spills over, and so does this.
 - `export_clouds_vdb` writes the clouds as a fog volume: `density` in 1/m; draw it with density 1, white scattering, no
@@ -45,7 +46,8 @@ column (`ground_cell`), so what stands under a roof stays dry and clear of snow,
 - **Lit** and **Rendered** draw clouds as volumes, wet ground (darker, smoother), puddles, snow, and the drops and flakes
   round the camera. Drops too far off to be seen one by one are haze.
 - **In Lit, rain is drawn stronger than real.** A real drop smeared over an exposure is only a few percent opaque. Final
-  renders draw the drops themselves: turn on motion blur for streaks.
+  renders draw the drops themselves: with motion blur off they still smear over 1/250 s, and motion blur
+  with a longer shutter gives longer streaks.
 - Lit dims the key light where clouds cover the sun, by one number for the whole view; final renders cast real shadows.
 - A scene has one volume in final renders: smoke wins over clouds, clouds over fog. The render notes say what was left out.
 - While the view moves, Rendered shows the ground dry and without clouds; both come with the still picture.
@@ -54,7 +56,7 @@ column (`ground_cell`), so what stands under a roof stays dry and clear of snow,
 Checked in `tests/weather` (the gates are in [plans/sims-weather.md](plans/sims-weather.md)): water is conserved, cloud base
 sits where the sky's moisture puts it, drops carry the asked rate, and clouds are as bright in Lit as in final renders within
 10 % (a thin, front-lit cloud comes out up to a quarter bright in Lit). Against the published rising-bubble tests (Bryan and
-Fritsch 2002; run with `python -m orrunfx.weather.benchmark`), the updraught is 10 % slow at 104 m voxels and the warm cap's peak 15 % cool: peaks a few voxels
+Fritsch 2002; run with `python -m orrunfx.weather.benchmark`), the updraught is 10 % slow at 104 m voxels (1 % at 52 m) and the warm cap's peak 15 % cool (8 % at 52 m): peaks a few voxels
 wide are softened. There is no ice or hail apart from snow, no lightning, no Coriolis force and no sunlight heating.
 
 ## Sources

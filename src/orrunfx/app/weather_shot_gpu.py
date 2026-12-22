@@ -22,14 +22,14 @@ from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 
 # name -> (what stands there, weather preset, its changes, light preset, eye, target, vertical field of view, frame)
 SHOTS = {
-    "yard_rain": ("yard", "rain", {"fall_rate": 12.0, "start_wet": 10.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "yard_rain": ("yard", "rain", {"fall_rate": 25.0, "start_wet": 10.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "yard_snow": ("yard", "snowfall", {"start_snow": 0.12}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
     "yard_after": ("yard", "after_rain", {"start_wet": 14.0}, "golden_hour", (5.6, -6.4, 1.3), (0.3, 0.6, 0.9), 38.0, 1),
     "range_fair": ("range", "fair", {"cell": 50.0, "head_start": 25.0, "land": True, "ground": False}, "clear_noon",
                    (-5200.0, -5600.0, 2300.0), (200.0, 0.0, 1100.0), 45.0, 1),
     "range_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5}, "clear_noon",
                    (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 700.0), 45.0, 1),
-    "storm": ("plain", "storm", {"head_start": 40.0}, "golden_hour", (-26_000.0, -22_000.0, 60.0), (0.0, 0.0, 4800.0), 38.0, 1),
+    "storm": ("plain", "storm", {"head_start": 30.0}, "golden_hour", (-26_000.0, -22_000.0, 60.0), (0.0, 0.0, 4800.0), 38.0, 1),
 }
 
 
@@ -91,6 +91,14 @@ def shot(name: str) -> int:
     w.show()
     failures: list = []
     w.worker.failed.connect(failures.append)
+
+    def crashed(frame: int, resumed: int, log: str) -> None:
+        failures.append(f"the sim crashed after frame {frame}")
+        if os.path.isfile(log):
+            with open(log, encoding="utf-8", errors="replace") as f:
+                print("SIM LOG", f.read()[-6000:], flush=True)
+
+    w.worker.simCrashed.connect(crashed)
     _wait(app, 3.0)
     surface = {"yard": yard, "range": mountains, "plain": lambda send: ""}[place](w.send)
     extra: dict = {"yard": {"center": [0.4, 0.0, 0.0], "size": 9.0}}.get(place, {})
@@ -110,6 +118,13 @@ def shot(name: str) -> int:
             break
     w.slider.setValue(frame)
     _wait(app, 10.0)
+    cloud = getattr(w.viewport.snapshot, "cloud_volume", None)
+    if place == "plain" and cloud is not None:  # a storm sails: look at where it is now, from as far off
+        h, tiles = cloud["voxel_size"], np.asarray(cloud["tiles"], float)
+        weight = np.asarray(cloud["density"]).reshape(len(tiles), -1).mean(1)
+        mid = np.average((tiles + 0.5) * 8.0 * h, axis=0, weights=weight) + np.asarray(cloud["translation"])
+        target = np.array([mid[0], mid[1], target[2]])
+        print(f"{name}: clouds round {mid.round()}, {len(tiles)} tiles of {8 * h:.0f} m", flush=True)
     cam.target, cam.distance, cam.fov = np.asarray(target, float), float(np.linalg.norm(d)), math.radians(fov)
     cam.yaw, cam.pitch = math.atan2(d[1], d[0]), math.asin(-d[2] / cam.distance)
     w.viewport.show_grid = False
@@ -165,7 +180,7 @@ def storm_time() -> int:
     for cell in (200.0, 100.0):
         e = Engine()
         e.create_weather(preset="storm")
-        for k, v in {"cell": cell, "head_start": 25.0, "max_tiles": 400_000, "time_scale": 60.0}.items():
+        for k, v in {"cell": cell, "head_start": 25.0, "max_tiles": 200_000, "time_scale": 60.0}.items():
             e.set_param("weather", k, v)
         t = time.time()
         e.step(1)
@@ -194,7 +209,7 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else ("bubbles", "storm_time", *SHOTS):
+    for part in parts.split(",") if parts else ("range_fair", "yard_rain", "yard_snow", "range_snow", "storm", "yard_after", "storm_time", "bubbles"):
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)

@@ -103,6 +103,7 @@ GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
              "cloud": ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0))}  # water droplets: all of the light is scattered
 # a look whose density grid is not smoke: (extinction per unit density [1/m], anisotropy)
 LOOK_MEDIUM = {"cloud": (1.0, 0.6)}  # weather/look.py: the grid is the extinction itself
+WHITE_LOOKS = ("cloud", "haze")  # media that absorb nothing ("haze": falling rain and snow, as fog)
 CLOUD_BOUNCES = 1024  # nothing is absorbed: a path scatters until it leaves (some 20 times on average, a few 500)
 
 

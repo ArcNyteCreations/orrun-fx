@@ -298,3 +298,23 @@ def test_wind_wakes_the_air_over_hills_without_any_heat():
     for _ in range(5):
         w.step(5.0)
     assert np.abs(w.grid.values("w")).max() > 0.5
+
+
+# -- a storm that sails out of its box -------------------------------------------------------------------------------
+def test_clouds_past_the_box_are_drawn_and_far_dry_air_sleeps():
+    from orrunfx.weather.look import volume
+
+    s = vk.WeatherSettings(lo=(-1600.0, -1600.0, 0.0), hi=(1600.0, 1600.0, 3200.0), dx=100.0, sounding=S.build("clear"),
+                           reach=1600.0)
+    w = vk.VkWeather(s)
+    tiles = np.array([[x, 1, 1] for x in range(12)], np.int32)  # 4 in the box, then 8 past its open side
+    w.grid.set_tiles(tiles)
+    x = w.grid.voxel_coords()[:, 0]
+    w.put("theta", np.full(len(x), 0.2))  # waves everywhere
+    w.put("qc", np.where((x >= 40) & (x < 44), 1e-3, 0.0))  # one cloud, in tile 5
+    v = volume(w, detail=0.0)
+    assert v is not None
+    east = v["translation"][0] + v["voxel_size"] * 8 * (v["tiles"][:, 0].max() + 1)
+    assert east > 1600.0
+    kept = np.unique(w._near(tiles)[:, 0])
+    assert set(range(6)) <= set(kept.tolist()) and kept.max() == 5 + s.pad + 2  # the box, and 1600 m past the cloud

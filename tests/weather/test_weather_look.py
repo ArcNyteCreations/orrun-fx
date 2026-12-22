@@ -116,8 +116,9 @@ def test_the_film_shot_draws_the_clouds_and_the_snow_beyond_the_patch():
     sc, _ = O.build_scene(shot, 64, 36)
     assert [v.look for v in sc.volumes] == ["cloud"]
     beyond = next(m for m in sc.meshes if "beyond" in m.name).vertices
-    assert (beyond[:, 2] == np.float32(0.1)).all() or np.allclose(beyond[:, 2], 0.1)
-    assert not ((np.abs(beyond[:, :2]) < 1.59).all(1)).any()
+    # just under the simulated snow's top, and a little way in under its rim, so no crack shows between them
+    assert (beyond[:, 2] < 0.1).all() and np.allclose(beyond[:, 2], 0.1, rtol=0.03)
+    assert not ((np.abs(beyond[:, :2]) < 1.59 - 2.0 * _weather()["cell"]).all(1)).any()
 
 
 @pytest.fixture(scope="module")
