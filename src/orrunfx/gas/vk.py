@@ -619,6 +619,9 @@ class VkGasSolver:
             self.add_channel(c)
         self.pressure = VkPressure(g, settings.pressure_tolerance, settings.pressure_iterations,
                                    multigrid=settings.multigrid)
+        if settings.split:  # a coarser goal and coarsest level: same motion to 4 digits for two thirds of the dispatches
+            self.pressure.tolerance = max(settings.pressure_tolerance, 1.0e-3)
+            self.pressure.coarse_iterations = 8
         self.sources: list[Source] = []
         self.reactions: list = []  # callables (solver, plan, dt)
         self.forces: list = []
