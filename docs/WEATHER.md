@@ -18,7 +18,7 @@ the heat that sets free lifts it further. Cloud water gathers into rain, or snow
 evaporates under the cloud and lands on the ground.
 
 - **`cell` is the cost.** Halving it is 8 times the voxels and twice the steps. 100 m shows fair-weather clouds, 200 m a
-  storm. `detail` adds billows finer than the voxels when the cloud is drawn; it moves no water.
+  storm. `detail` cuts billows finer than the voxels into the cloud when it is drawn; it moves water by a few voxels at most, and only in the picture.
 - **`head_start`** is simulated before the first frame, so a grown storm takes a while to appear.
 - **`time_scale`** runs the weather faster than the shot. Drops near the camera always fall in real time.
 - **Miniatures.** Weather is simulated at full size. For a cloud the size of a room, simulate it at its real size and

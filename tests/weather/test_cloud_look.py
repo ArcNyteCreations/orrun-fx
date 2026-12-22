@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""How clouds are drawn (weather/look.py, app/vk/shaders/gas_view.slang): the added detail keeps each voxel's water,
+"""How clouds are drawn (weather/look.py, app/vk/shaders/gas_view.slang): the added detail keeps the water,
 and the viewport's cloud is as bright as a path-traced one."""
 
 import cloud_reference as ref  # beside this file
@@ -12,12 +12,36 @@ from orrunfx.weather import look
 FRONT, BACK, SIDE, HEAD_ON = (0.3, -1, 0.6), (-0.35, 1, 0.45), (1, -0.15, 0.5), (0, -1, 0.02)
 
 
-def test_detail_keeps_the_water_of_every_voxel():
-    a = ref.blob(20.0)[:, :, :32]
-    f = look.refine(a, 0.8, (3, -5, 7), 1, (0.3, 1.7, 0.0))
-    np.testing.assert_allclose(look._means(f), a, rtol=1e-3, atol=1e-6)
+def _fine_total(d):
+    return float(np.asarray(d, np.float64).sum()) / 8.0
+
+
+def test_detail_moves_water_only_a_few_voxels():
+    from scipy.ndimage import uniform_filter
+
+    a = np.pad(ref.blob(20.0), 6)
+    f = look.refine(a, 0.6, (3, -5, 7), 1, (0.3, 1.7, 0.0))  # (the default detail)
+    assert _fine_total(f) == pytest.approx(float(a.sum()), rel=0.03)
+    was, now = uniform_filter(a, 9), uniform_filter(look._means(f), 9)
+    assert np.abs(now - was).max() < 0.12 * was.max()
     plain = look.refine(a, 0.0, (3, -5, 7), 1, (0, 0, 0))
-    assert (f - plain)[a.max() * 0.5 < plain].std() > 0.1 * a.max()  # and there is detail
+    edge = (plain > 0.1 * a.max()) & (plain < 0.6 * a.max())
+    assert (f - plain)[edge].std() > 0.15 * a.max()  # and there is detail
+
+
+def test_leaves_refine_as_the_whole_box_does():
+    a = np.zeros((96, 96, 64), np.float32)
+    b = ref.blob(20.0)
+    a[20 : 20 + b.shape[0], 28 : 28 + b.shape[1], 12 : 12 + b.shape[2]] = b[:76, :68, :52]
+    v = look.sparse(a, (-16, 40, 8), 1.0, (0.0, 0.0, 0.0))
+    t, d = look.refine_leaves(v["tiles"], v["density"], 0.7, 3, (0.4, 0.0, 0.0))
+    whole = look.refine(np.where(a > look.THIN, a, 0.0), 0.7, (-16, 40, 8), 3, (0.4, 0.0, 0.0))
+    w = look.sparse(whole, (-32, 80, 16), 0.5, (0.0, 0.0, 0.0))
+    k, q = np.lexsort(t.T), np.lexsort(w["tiles"].T)
+    np.testing.assert_array_equal(t[k], w["tiles"][q])
+    even = _fine_total(d) / _fine_total(whole)  # (one factor evens out the total)
+    np.testing.assert_allclose(d[k], even * w["density"][q], rtol=1e-3, atol=1e-4)
+    assert _fine_total(d) == pytest.approx(float(a.sum()), rel=1e-4)
 
 
 def test_detail_drifts_with_the_wind():

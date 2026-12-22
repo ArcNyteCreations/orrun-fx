@@ -209,7 +209,7 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else ("range_fair", "yard_rain", "yard_snow", "range_snow", "storm", "yard_after", "storm_time", "bubbles"):
+    for part in parts.split(",") if parts else ("storm", "range_fair", "yard_rain", "yard_snow", "range_snow", "yard_after", "bubbles", "storm_time"):
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)
