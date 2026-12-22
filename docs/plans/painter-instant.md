@@ -39,3 +39,24 @@ the next step there), and the new renderer a change of detail needs.
 - Render Image cooks the fine paint first, on the window's thread (it holds for as long as that takes), and says so when that
   fails. Pressed in the moment before the quick picture shows, it still renders what is on screen: the paint before the change.
 - A change of detail still makes a new renderer.
+- The window's stops and much of the wait had one cause: SlangPy's read-back memory is not cached by the CPU on NVIDIA under
+  Windows, so results came back at 0.2 GB/s with Python's lock held. `simkit/vkreplay.py` `ReadBack` reads through cached
+  memory with the lock free (24 MB: 0.12 s before, about 0.005 s for the copy now).
+- The rest: a cook asks for Python's lock back sooner (`quick._brisk`), the glass works its footprint out only when it moves,
+  the still view rests while new paint is on its way, and a material's images are read side by side.
+
+Measured on the RTX 4090, housing at 32 texels a tile, by code mode (run 51178033547; "before" is `painter-whole-cook.md`):
+
+| Change | Before | Shows | Longest stop | Fine paint |
+|---|---|---|---|---|
+| Fill | 12.7 s | 1.17 s | 0.08 s | 8.1 s |
+| Smart material | 7.7 s | 0.76 s | 0.05 s | 5.0 s |
+| Library material | 12.7 s | 1.00 s | 0.06 s | 7.7 s |
+| Filter | 11.7 s | 0.94 s | 0.05 s | 7.6 s |
+| A filter's value | - | 0.93 s | 0.05 s | 7.3 s |
+
+- **Q1 missed for the fill** (1.07 and 1.17 s in the last two runs), met for the rest; the aim of 0.5 s is missed.
+- **Q2** met for single changes (0.106 s once, with three changes in a row).
+- **Q4 missed for one of three** changes made in a row: 1.49 s, as the fine cook was in a long step; the others 0.95 and 0.77 s.
+- **Q3 and Q5** hold by tests, and in an independent check 186 fine cooks came out the same. **Q6** holds: strokes 0.25 s at 8
+  texels and 0.37 s at 32 (median), stops 0.06 s.
