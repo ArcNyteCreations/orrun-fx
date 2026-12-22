@@ -129,7 +129,7 @@ def test_nipple_size_and_the_fade_at_the_edge(pair):
     def height(V, r, size):  # the tip above the ring of skin round it, in the patch's own direction
         ring = V[np.abs(r - 0.5 * TR.NIPPLE * size) < 0.002]
         n = np.linalg.svd(ring - ring.mean(0))[2][2]
-        return np.abs((V[r < 0.004 * size] - ring.mean(0)) @ n).max()
+        return np.abs((V[r < 0.009 * size] - ring.mean(0)) @ n).max()
 
     (V, r, _), (V7, r7, rep7) = look(1.0), look(0.7)
     assert rep7["points_in_region"] > 0 and rep7["open_edges_added"] == 0 and rep7["turned_over"] <= 1
@@ -191,6 +191,34 @@ def test_fine_triangles_grow_gradually_into_a_coarse_body(pair):
     fine = TR.transfer(pair[0], pair[3], m, detail=0.001, part="nipples")[1]
     assert rep["points_in_region"] == pytest.approx(fine["points_in_region"], rel=0.25)
     assert rep["open_edges_added"] == 0
+
+
+def test_nipple_height_follows_size_and_not_the_skin_at_the_edge(monkeypatch):
+    """On a source with fine skin texture the height is the same left and right, grows with ``size``, and hardly
+    changes when the patch's edge falls a few millimetres elsewhere. The hard rim this guards against failed only on the
+    owner's real bodies: these made-up ones pass either way."""
+    V, F = B.torso(0.002, **B.TAKE)
+    wave = np.sin(2 * np.pi * V[:, 0] / 0.007 + 1) * np.sin(2 * np.pi * V[:, 1] / 0.006)
+    V = V + S.vertex_normals(V, F) * (0.0003 * wave * (V[:, 2] > 0))[:, None]
+    a, m = body(*B.torso(0.009, **B.KEEP)), B.match(B.places(**B.KEEP), B.places(**B.TAKE))
+    mp = W.lay_match(a, body(V, F), m)
+    tips = np.array([m["points"][f"{w}_nipple"]["a"] for w in ("left", "right")])
+
+    def heights(size):
+        got = TR.transfer(a, mp, m, detail=0.001, part="nipples", size=size)[0]
+        X, out = got.V[np.unique(got.F)], []
+        for tip in tips:
+            d = np.linalg.norm(X - tip, axis=1)
+            ring = X[np.abs(d - 0.0145 * size) < 0.0015]
+            n = np.linalg.svd(ring - ring.mean(0))[2][2]
+            out.append(np.abs((X[d < 0.009 * size] - ring.mean(0)) @ n).max())
+        return np.array(out)
+
+    full, small = heights(1.0), heights(0.7)
+    assert abs(full[0] / full[1] - 1) < 0.1 and abs(small[0] / small[1] - 1) < 0.1
+    np.testing.assert_allclose(small / full, 0.7, atol=0.07)
+    monkeypatch.setattr(TR, "NIPPLE", 0.036)
+    np.testing.assert_allclose(heights(1.0), full, rtol=0.08)
 
 
 def test_the_fold_lands_within_the_limit(pair):

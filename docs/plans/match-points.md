@@ -29,6 +29,9 @@ the other, says how far off it is at points it never saw, and moves one region's
    What moves is the whole breasts, or "nipples only": 4 cm of skin round each tip, so the body keeps its own breasts.
    The nipples have a size (80 % is 80 % as large as the source's). A small patch in the middle of plain skin would show
    where the source's fine relief stops, so its relief fades to nothing over the outer 40 % of the patch.
+   The relief is measured from the source's own smooth skin, drawn from the skin round the patch averaged over 5 mm. Tied
+   to every point of the edge, that smooth skin took its slope from the last pores there: on the owner's bodies the
+   nipples came out 4.1 and 5.6 mm high in place of 7.9 and 8.1.
    Round the region the body's own triangles are cut too, coarser and coarser outwards (a side may be a quarter as long
    as its distance from the region), without moving the surface. Before, the fine patch met the large triangles directly
    and the long thin ones between them showed as spikes in smooth shading (owner, 2026-12-22, on the 85 % nipples).

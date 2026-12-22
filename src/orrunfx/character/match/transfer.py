@@ -35,6 +35,9 @@ SIZES = (0.4, 1.25)
 FINEST = 0.0005  # m
 SMOOTHEST = 3  # steps, each four times the triangles
 GROW = 0.25  # how much longer an edge may be per metre away from the region: small triangles grow into A's own
+# m: B's smooth skin under a nipple is drawn from the skin round the patch, averaged over this length at full size. Tied to
+# every point of the patch's edge it took its slope from the last pore there, and the nipple came out up to half as high
+SOFT = 0.0047
 RINGS = 0.03  # m of A's skin outside the region that the correction is tied to
 
 
@@ -85,6 +88,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     """(A's mesh with the region taken from B, report). ``detail``: edge length inside, metres; default B's own.
     ``part``: how much of it, one of PARTS. ``size``: nipples only, 0.8 makes them 80 % as large as B's.
     ``smooth``: A's own coarse triangles are first cut into four and rounded this many times, everywhere."""
+    from scipy.sparse import diags
     from scipy.sparse.linalg import splu
 
     if part != "nipples" and size != 1.0:
@@ -169,11 +173,13 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     c[fr] = solve(-(rest @ c[~fr]))
     x2 = x.copy()
     x2[fr] = q[fr] + c[fr]
-    if patches:  # A's own skin drawn smoothly across the patch, and B's relief above it fading out
+    if patches:  # A's own skin drawn smoothly across the patch, and B's relief above its own smooth skin, fading out
         base = solve(-(rest @ x[~fr]))
+        weight = np.where(fr, 0.0, S.laplacian(x, H)[1] / (SOFT * size) ** 4)
+        under = splu((B + diags(weight)).tocsc()).solve(weight[:, None] * q)[fr]
         start = KDTree(x).query(tips)[1]
         far = np.clip((S.walk(x, H, start, NIPPLE * size)[fr] / (NIPPLE * size) - FADE) / (1 - FADE), 0, 1)
-        x2[fr] = base + (1 - far * far * (3 - 2 * far))[:, None] * (x2[fr] - base)
+        x2[fr] = base + (1 - far * far * (3 - 2 * far))[:, None] * (q[fr] - under)
     X2 = X.copy()
     X2[use[fr]] = x2[fr]
     V = np.concatenate([a.V, P[len(a.V):] / sc])
