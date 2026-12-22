@@ -136,6 +136,7 @@ class SlangRigidSolver:
         self.sleep = SlangRigidSleep(self) if getattr(scene.settings, "sleep", False) and n else None
         self.debris = self._make_debris(scene, len(bonds))
         self.shards = self._make_shards(scene, table)
+        self.cracks = self._make_cracks(scene, table)
         self.reset()
 
     def _views(self, mass: np.ndarray) -> None:
@@ -221,6 +222,22 @@ class SlangRigidSolver:
         for i, bb in enumerate(self.breakables):
             kind[bb.bonds.start:bb.bonds.stop] = i
         return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
+
+    def _make_cracks(self, scene: Scene, table):
+        """Where each bond's crack is and the dust it holds (density times volume, gas/dust.py), for the gas to read."""
+        from ..gas.dust import PER_AREA, _share
+
+        if table is None:
+            return None
+        area = np.maximum(np.asarray(table.area, float), 0.0)
+        dust = np.zeros(len(area))
+        by_name = {b.name: b for b in scene.breakables}
+        for bb in self.breakables:
+            r = slice(bb.bonds.start, bb.bonds.stop)
+            dust[r] = PER_AREA * _share(by_name[bb.name]) * area[r]
+        return SimpleNamespace(a=np.asarray(table.a), b=np.asarray(table.b), anchor_a=np.asarray(table.anchor_a, float),
+                               anchor_b=np.asarray(table.anchor_b, float), normal=np.asarray(table.normal_a, float),
+                               area=area, dust=dust)
 
     def _make_shards(self, scene: Scene, table):
         """Shards of the cracks of breakables that ask for them (Breakable.shards)."""

@@ -560,6 +560,11 @@ def _gas(b: _Builder) -> None:
         grids = read_vdb(b.shot.gas_vdb)
     sc = b.shot.scene
     domains = [d for d in getattr(sc, "gas_domains", ()) if d.name not in b.shot.hidden]
+    if grids and not domains:  # the dust of things that break has air of its own
+        from ..gas.dust import domain
+
+        own = domain(sc) if not getattr(sc, "gas_domains", ()) else None
+        domains = [own] if own is not None and own.name not in b.shot.hidden else []
     if not grids or not domains:
         if domains and getattr(b.shot.snap, "gas_points", None) is not None and len(b.shot.snap.gas_points):
             b.notes.append("smoke and fire: bake the scene to render them (finals read the baked grids)")

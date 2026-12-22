@@ -33,6 +33,20 @@ render.
 6. **Tearing metal.** After Pfaff et al. 2014, from the paper: where a sheet's plastic stretch nears `tear_strain`, its
    triangles are split; past it the sheet opens along the edge nearest to square with the pull.
 
+7. **A fissure that runs along a path** (the owner, 2026-12-22: a character stomps and a crack runs through the ground
+   towards a spot they choose, probably along a spline). Films steer the crack and simulate the rest: Double Negative
+   drew curves over the Yellowstone runway of "2012" and peeled the ground open along them (CGW, Nov 2009); ILM's Jedha
+   wave was animated clusters handed to the solver piece by piece (SIGGRAPH 2017); Houdini artists grow a mask along a
+   curve that releases pieces (80.lv). So:
+   - a `Fissure` on a ground breakable: path (points of a spline; the last is the target), width and depth along it,
+     speed with ease in and out, jaggedness, side branches, lift of the edges;
+   - it starts at a frame, or when a named foot or body strikes the start harder than a set force; the strike itself
+     cracks the ground round it (part 4);
+   - the ground is cut finely along the path and coarsely away from it. A front runs along the path: glue behind it
+     lets go, pieces beside it are pushed apart and up, then left to the solver (never steered again), so edges
+     crumble and fall in. Shards and dust come out of the same cracks as everywhere else;
+   - ground away from the path stays held, so a large ground costs what its crack costs.
+
 ## Out of scope
 Dust and shards pushing pieces back (their mass is under 1 % of the pieces'); tearing of sheets against themselves
 (sheet-to-sheet contact); painting spots with the painter's brushes; guided sims; a USD schema for torn rebar.
@@ -55,8 +69,12 @@ needed. The Breakable node gets version 2 with them on.
   used to bounce off.
 - **C1** a yielding bond bends, then breaks; a rebar-held chunk hangs from its wall. **C2** a weak spot breaks first.
   **C3** a breakable is still until `active_from`.
+- **F1** the front is where the speed curve puts it, to one piece, and nothing ahead of it has let go. **F2** the crack
+  ends at the target. **F3** ground more than the set reach from the path does not move. **F4** a strike over the set force
+  starts it on that substep; a softer one does not. **F5** once let go, a piece gets no force but physics.
 - **T1** a fast slug rips a hole through a plate and leaves with less speed; a slow one only dents it. **T2** area and mass
   are kept to 0.1 % by refining and splitting. **T3** with tearing off, results are bit-identical to before.
 - **O1** files from every older format build and give the same pieces and bonds as before.
-- **H1** (MoonHome) hero shot in the app: reinforced concrete wall, glass pane, steel plate; stills and a clip for the owner.
+- **H1** (MoonHome) hero shot in the app: reinforced concrete wall, glass pane, steel plate; stills and a clip for the owner. **H2** a character stomps and a
+  fissure runs along a bent path to a mark; a clip for the owner.
 - A fresh-subagent check against this file, reported in the PR.

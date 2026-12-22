@@ -219,7 +219,9 @@ class Simulation:
             from ..solvers.field_collider import FieldColliderSolver
 
             solvers["field"] = FieldColliderSolver()
-        if scene.gas_domains:
+        from ..gas import dust as crack_dust
+
+        if scene.gas_domains or crack_dust.wanted(scene):
             from ..solvers.gas import GasDomainSolver
 
             gas = GasDomainSolver()
@@ -247,7 +249,7 @@ class Simulation:
             elif name == "cloth" and auto_unified:
                 solvers[name] = self._build_auto_unified(s, scene, cloth_substeps)
             else:
-                s.build(scene, self.device)
+                s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
         gas_named = any(r.target == "gas" and r.mode.value != "mixture" for r in rules)  # the scene's own say
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
@@ -260,6 +262,11 @@ class Simulation:
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
             # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
+        if "gas" in solvers and "rigid" in solvers and crack_dust.wanted(scene):
+            solvers["gas"].set_dust(solvers["rigid"])
+            if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
+                    gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
+                rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
             for dst in ("fluid", "gas", "cloth"):
