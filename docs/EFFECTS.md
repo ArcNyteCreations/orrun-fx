@@ -5,7 +5,7 @@ in the still Rendered view and in final renders. Lit and Solid views show their 
 
 ## Ready effects
 
-**Add > Energy effects** (or the palette, or `create_effect` from a script) adds one as a subnet: ordinary nodes with
+**Add > Energy Effects** (or the palette, or `create_effect` from a script) adds one as a subnet: ordinary nodes with
 the main settings on the subnet itself. Open it to change how it works.
 
 | Effect | What it is | Main settings |

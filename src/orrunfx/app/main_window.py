@@ -829,7 +829,7 @@ class MainWindow(QMainWindow):
             if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
                 a.setEnabled(False)
                 a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_effect_menu = QMenu("Energy effects")
+        self.add_effect_menu = QMenu("Energy Effects")
         self.add_effect_menu.setIcon(icon("force_force"))
         for key, fx in EFFECTS.items():
             a = self.add_effect_menu.addAction(fx.label, lambda k=key: self.add_effect(k))
