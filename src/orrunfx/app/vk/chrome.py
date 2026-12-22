@@ -192,7 +192,7 @@ class ChromeLayer(QObject):
         en.tex, en.ink, en.tiles = None, (0, 0, 0, 0), None
         if len(ink_r[0]):  # only the inked part goes to the GPU (an L's picture is mostly empty box)
             y0, y1, x0, x1 = ink_r[0][0], ink_r[0][-1] + 1, ink_c[0][0], ink_c[0][-1] + 1
-            a = np.ascontiguousarray(a[y0:y1, x0:x1])
+            a = a[y0:y1, x0:x1].copy()  # (not ascontiguousarray: it keeps a one-row cut's strides, which slangpy refuses)
             en.tex = device.create_texture(format=spy.Format.rgba8_unorm, width=x1 - x0, height=y1 - y0,
                                            usage=spy.TextureUsage.shader_resource, data=a)
             en.ink = (int(x0), int(y0), int(x1), int(y1))
