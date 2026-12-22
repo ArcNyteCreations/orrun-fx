@@ -163,3 +163,49 @@ def test_resume_over_a_change_of_tiles(vulkan):
         b.step()
     for name in ("x", "v", "flag"):
         assert np.array_equal(a.solvers["liquid"].c.read(name), b.solvers["liquid"].c.read(name)), name
+
+
+def test_a_stone_sinks_out_of_the_full_water(vulkan):
+    """It takes no simulated water along to the deep, and falls at the speed its drag allows, not freely."""
+    s, liq = _sea([RigidBox("stone", position=(0, 0, -9.0), half_extents=(0.25,) * 3, density=2000.0)])
+    z = [_pose(s)[2]]
+    for _ in range(48):
+        s.step()
+        z.append(_pose(s)[2])
+    assert not liq.c.ocean.active
+    # terminal: (2000 - 1000) g V = 1/2 1000 Cd A v^2
+    v = math.sqrt(2 * 9.81 * 0.5 / 1.05)
+    assert (z[-7] - z[-1]) * 4 == pytest.approx(v, rel=0.05)
+
+
+def test_the_sea_meets_the_patch(vulkan):
+    """J1: across the join the drawn sea and the drawn water have the same height and slope where one goes under the
+    other, and the sea lies over the water's own edge."""
+    from orrunfx.flip import sheet as S
+    from orrunfx.solvers.liquid import SEA
+
+    s, liq = _sea([RigidBox("crate", position=(0, 0, 0.0), half_extents=(0.4,) * 3, density=500.0)], wind=9.0,
+                  fetch=2.0, ocean_extent=20.0)
+    for _ in range(8):
+        s.step()
+    dx = liq.c.dx
+    water = liq.surface_stores()["sea"]
+    pts, _ = liq.sea_meshes()["sea" + SEA]
+    first, mask = liq.c.ocean.cell_mask()
+    from scipy.ndimage import distance_transform_edt, map_coordinates
+
+    pts = pts[np.abs(pts[:, :2] - pts[:, :2].mean(0)).max(1) < 12]
+    d = np.where(mask, distance_transform_edt(mask) - 0.5, 0.0)
+    at = map_coordinates(d, (pts[:, :2] / dx - first - 0.5).T, order=1, cval=0.0)
+
+    def gap(p):  # metres the sheet is over the water there
+        return np.asarray(water.sample_sdf(p.astype(np.float64)), np.float64)
+
+    over = gap(pts[(at > 0.6) & (at < 2.4)])
+    assert len(over) > 200 and 0.0 < np.quantile(over, 0.02) and np.quantile(over, 0.98) < 0.05 * dx
+    cross = pts[(at > 2.6) & (at < 3.4)]
+    assert np.quantile(np.abs(gap(cross)), 0.98) < 0.05 * dx
+    # slopes: over a cell round the crossing, the gap changes by less than tan(3 degrees)
+    inner = gap(pts[(at > 3.4) & (at < 4.0)])
+    assert abs(np.median(inner) - np.median(gap(cross))) / (0.7 * dx) < math.tan(math.radians(3))
+    assert S.CROSS == 3.0

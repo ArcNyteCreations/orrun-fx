@@ -500,7 +500,7 @@ def _mpm(b: _Builder) -> None:
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
-    from ..solvers.liquid import FOAM, FOAM_COLOUR, SEA, body_of
+    from ..solvers.liquid import CAPS, FOAM, FOAM_COLOUR, SEA, body_of
 
     seas = getattr(snap, "seas", None) or {}
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
@@ -510,7 +510,8 @@ def _liquid(b: _Builder) -> None:
             b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(look))
     for name, (pts, tris) in seas.items():
         if body_of(name) not in b.shot.hidden:
-            b.mesh(name, pts, tris, b.material(DEEP_WATER))
+            white = name.endswith(CAPS)
+            b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):

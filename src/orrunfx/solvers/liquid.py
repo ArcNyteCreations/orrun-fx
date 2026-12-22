@@ -35,6 +35,7 @@ MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s
 SPRAY = "::spray"  # surface_stores' key of a body's spray droplets: its name and this
 FOAM = "::foam"  # and of its foam and bubbles
 SEA = "::sea"  # and of the open sea drawn round an ocean tank
+CAPS = "::caps"  # the foam on it (flip/whitecaps.py)
 FOAM_COLOUR = (0.86, 0.9, 0.92)
 SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
 SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
@@ -48,8 +49,8 @@ ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam",
 
 
 def body_of(name: str) -> str:
-    """The water a surface store belongs to (its own name, or its spray's, foam's or sea's)."""
-    return name.removesuffix(SPRAY).removesuffix(FOAM).removesuffix(SEA)
+    """The water a surface store belongs to (its own name, or its spray's, foam's, sea's or whitecaps')."""
+    return name.removesuffix(SPRAY).removesuffix(FOAM).removesuffix(SEA).removesuffix(CAPS)
 
 
 class _Points:
@@ -94,9 +95,11 @@ class _Handover:
         self.surface_stores: dict = {}
         self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
         self.field_version = None
+        self.caps = SimpleNamespace(by={})  # (not checkpointed) the whitecaps' own tables
         self.shores = SimpleNamespace(by={})  # (not checkpointed) per big field part in open water: (what it was made from, the water it asks for)
 
 
+CD = 1.05  # drag of a cube face on (Hoerner 1965), for things the full water does not hold
 SHORE = 6.0  # tiles: a field part wider than this gets full water along its shore only, not all over
 
 
@@ -383,6 +386,33 @@ class LiquidSolver:
                 out += got
         return [n for n in out if n is not None]
 
+    def _adrift(self, b: np.ndarray, planes: np.ndarray):
+        """(row, force, torque) on each box that is in the sea but not in its full water (it sank out of it, or there
+        was no room for more): the weight of the water it takes the place of, and drag by its speed through it."""
+        patches = self.c.ocean
+        look = patches.source.look(patches.time)
+        c, r, v, w = b[:, :3].astype(np.float64), _half_sizes(b[:, 3:7], b[:, 7:10]), b[:, 10:13], b[:, 13:16]
+        rho, g = self.c.density, -float(self.c.gravity[2])
+        under = np.clip((look(c[:, :2]) - c[:, 2] + r[:, 2]) / np.maximum(2.0 * r[:, 2], 1e-9), 0.0, 1.0)
+        for k in np.nonzero((under > 0.0) & (b[:, 19] > 0) & ~patches.holds(c, r))[0]:
+            size = 2.0 * b[k, 7:10].astype(np.float64)
+            vol = float(np.prod(size)) * self._filled(planes[int(b[k, 17]) : int(b[k, 17] + b[k, 18])], b[k, 7:10]) * under[k]
+            speed, spin = float(np.linalg.norm(v[k])), float(np.linalg.norm(w[k]))
+            area = vol ** (2.0 / 3.0)
+            most = 1.0 / (2.0 * MAX_HOLD)  # (a light thing's drag must not turn it round within a step)
+            drag = min(0.5 * CD * area * speed, vol * most)
+            turn = min(0.05 * CD * area * vol ** (2.0 / 3.0) * vol ** (1.0 / 3.0) * spin, 0.1 * vol ** (5.0 / 3.0) * most)
+            yield k, rho * (np.array([0.0, 0.0, g * vol]) - drag * v[k]), -rho * turn * w[k]
+
+    @staticmethod
+    def _filled(planes: np.ndarray, half) -> float:
+        """The share of the box of half extents ``half`` that is inside ``planes`` (n . x <= d)."""
+        if not len(planes):
+            return 1.0
+        t = (np.arange(12) + 0.5) / 6.0 - 1.0
+        p = np.stack(np.meshgrid(t, t, t, indexing="ij"), -1).reshape(-1, 3) * np.asarray(half, np.float64)
+        return float((p @ planes[:, :3].T <= planes[:, 3] + 1e-9).all(1).mean())
+
     def _shore(self, f, k: int, at, lo, hi) -> list:
         """A big field part (an island, a cliff) asks for water only where its side meets the surface."""
         from ..flip.patches import Need
@@ -551,6 +581,10 @@ class LiquidSolver:
         tq = np.zeros((n, 3), np.float32)
         np.add.at(f, body, imp[src, :3] / self._t.dt)
         np.add.at(tq, body, imp[src, 3:] / self._t.dt)
+        if self.open:
+            for k, force, torque in self._adrift(*rec):
+                f[body[k]] += force
+                tq[body[k]] += torque
         out = ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device))
         self._t.last_forces[source] = out
         return out
@@ -608,7 +642,17 @@ class LiquidSolver:
             s = tank.sheet(float(b.ocean_extent), b.lo, b.hi, top=top)
         else:
             s = tank.sheet(float(b.ocean_extent), top=top)
-        return {name + SEA: (s.points, s.triangles)}
+        out = {name + SEA: (s.points, s.triangles)}
+        if self.open and b.whitecaps > 0:
+            t = self._t
+            if t.caps.by.get("of") is not tank.source:
+                from ..flip.whitecaps import Whitecaps
+
+                t.caps.by = {"of": tank.source, "caps": Whitecaps(tank.source.ocean, float(b.whitecaps))}
+            pts, tris = t.caps.by["caps"].mesh(s, tank.time, 0.5 * (np.asarray(b.lo) + np.asarray(b.hi)))
+            if len(tris):
+                out[name + CAPS] = (pts, tris)
+        return out
 
     def _drawn(self, x: np.ndarray) -> np.ndarray:
         """Which particles the simulated water's surface is drawn from: those of the patch and the layer round it (so
@@ -726,7 +770,8 @@ def check_scene(scene: Scene) -> None:
         if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height,
                                          b.viscosity, b.tension, b.contact_angle,
                                          b.foam, b.foam_life, b.ocean_wind, b.ocean_fetch,
-                                         b.ocean_direction, b.ocean_depth, b.ocean_extent)):
+                                         b.ocean_direction, b.ocean_depth, b.ocean_extent, b.ocean_reach,
+                                         b.whitecaps)):
             raise ValueError(f"water {b.name!r}: box, velocity and values must be finite")
         if not b.cell > 0:
             raise ValueError(f"water {b.name!r}: cell must be more than 0")
@@ -738,15 +783,17 @@ def check_scene(scene: Scene) -> None:
             raise ValueError(f"water {b.name!r}: thickness and surface tension cannot be negative")
         if b.foam < 0 or not b.foam_life > 0:
             raise ValueError(f"water {b.name!r}: foam cannot be negative and has to last more than 0 seconds")
+        if not 0.0 < b.contact_angle < 180.0:
+            raise ValueError(f"water {b.name!r}: contact angle must be between 0 and 180 degrees")
         if b.ocean_wind > 0:
             if b.shape != "box" or scene.tank is not None or sum(o.solver == b.solver for o in scene.liquid_bodies) > 1:
                 raise ValueError(f"water {b.name!r}: a piece of the ocean is a box, the only water of its solver, in a "
                                  "scene without a tank")
-            if not b.ocean_fetch > 0 or b.ocean_depth < 0 or b.ocean_extent < 0:
-                raise ValueError(f"water {b.name!r}: the wind's run must be more than 0, the sea's depth and the part "
-                                 "drawn not negative")
-        if not 0.0 < b.contact_angle < 180.0:
-            raise ValueError(f"water {b.name!r}: contact angle must be between 0 and 180 degrees")
+            if not b.ocean_fetch > 0 or min(b.ocean_depth, b.ocean_extent, b.ocean_reach, b.whitecaps) < 0:
+                raise ValueError(f"water {b.name!r}: the wind's run must be more than 0, the sea's depth, the part "
+                                 "drawn, the full water round things and the whitecaps not negative")
+            if scene.settings.open_water:
+                continue  # (its box is not what is simulated)
         # every body is seeded at its solver's finest cell (build), not its own
         cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
         first = next(o for o in scene.liquid_bodies if o.solver == b.solver)

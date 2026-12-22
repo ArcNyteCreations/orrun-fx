@@ -867,11 +867,12 @@ class LiquidBody:
     thin as the grid allows), ``tension`` [N/m] pulls its surface tight (water 0.072; it only shows on drops and
     ripples a few cells across), and ``contact_angle`` [degrees] is how it then meets walls: under 90 it wets them,
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
-    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 cuts the body out
-    of a wind-blown sea (flip/ocean.py): its box is the piece simulated, its top still water's level, and the sides and
-    floor move as the waves do; the wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
+    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 makes it a
+    wind-blown sea (flip/ocean.py): the box's top is still water's level, and full water places itself round the things
+    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 25
+    (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
-    the box."""
+    the box, with ``whitecaps`` (1: as much of it as such a wind covers)."""
 
     name: str
     shape: str = "box"
@@ -896,6 +897,7 @@ class LiquidBody:
     ocean_depth: float = 0.0
     ocean_extent: float = 50.0
     ocean_reach: float = 0.0
+    whitecaps: float = 1.0
 
 
 @dataclass

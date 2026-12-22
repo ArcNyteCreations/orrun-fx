@@ -31,6 +31,7 @@ class Sheet:
     x: np.ndarray  # the grid's lines
     y: np.ndarray
     kept: np.ndarray  # (len(x) - 1, len(y) - 1) quads drawn
+    shows: np.ndarray  # those of them that are not under the simulated water
 
 
 def _steps(length: float, first: float, grow: float, widest: float) -> np.ndarray:
@@ -164,15 +165,16 @@ def build(surface, dx: float, lo, hi, first=(0, 0), mask: np.ndarray | None = No
         z -= dx * np.minimum(OVER * (t / 1.5) ** 2 + (DIP / 4.0) * np.clip(inside - CROSS, 0.0, None) ** 2, 1.0)
     nx, ny = len(gx), len(gy)
     i, j = np.meshgrid(np.arange(nx - 1), np.arange(ny - 1), indexing="ij")
-    kept = np.ones((nx - 1, ny - 1), bool)
+    kept = shows = np.ones((nx - 1, ny - 1), bool)
     if some:
         c = np.stack(np.meshgrid(0.5 * (gx[1:] + gx[:-1]), 0.5 * (gy[1:] + gy[:-1]), indexing="ij"), -1).reshape(-1, 2)
-        kept = (at(d, c, -1e9) <= INSIDE).reshape(nx - 1, ny - 1)
+        deep = at(d, c, -1e9).reshape(nx - 1, ny - 1)
+        kept, shows = deep <= INSIDE, deep < CROSS - 1.0
     a = (i * ny + j)[kept]
     tris = np.concatenate([np.stack([a, a + ny, a + ny + 1], 1), np.stack([a, a + ny + 1, a + 1], 1)])
     pts = np.column_stack([xy, z])
     pts, tris = _hang(pts, tris, kept, ny, RIM * dx)
-    return Sheet(pts.astype(np.float32), tris.astype(np.int32), gx, gy, kept)
+    return Sheet(pts.astype(np.float32), tris.astype(np.int32), gx, gy, kept, shows)
 
 
 def _hang(pts, tris, kept, ny: int, down: float):

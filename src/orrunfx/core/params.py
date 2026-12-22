@@ -234,7 +234,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                help="Fresh water's foam goes in 1 to 3 seconds, the sea's stays 5 to 20"),
         "ocean_wind": ParamSpec("Ocean wind", "m/s", 0.0, 60.0, 0.0, 30.0, 0.5, 1,
                                 help="Over 0 the water is a piece of open sea with this wind's waves (10 fresh, 20 a "
-                                     "gale); its top is still water's level. Waves need a box a wave or so wide"),
+                                     "gale); its box only says where still water's level is (its top) and where "
+                                     "the sea is drawn round. Full water comes by itself where something floats"),
         "ocean_fetch": ParamSpec("Wind's run", "km", 0.05, 5000.0, 1.0, 500.0, 1.0, 1,
                                  help="How far the wind has blown over the water: longer makes higher, longer waves"),
         "ocean_direction": ParamSpec("Wind direction", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 0,
@@ -243,6 +244,12 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                  help="Shallow water lowers and steepens the waves; 0 is deep sea"),
         "ocean_extent": ParamSpec("Sea drawn", "m", 0.0, 5000.0, 0.0, 200.0, 1.0, 1,
                                   help="How far the open sea is drawn round the simulated piece"),
+        "ocean_reach": ParamSpec("Full water round things", "m", 0.0, 500.0, 0.0, 50.0, 0.5, 1,
+                                 help="How far round each thing in the sea water is fully simulated; 0 picks it by "
+                                      "the thing's size"),
+        "whitecaps": ParamSpec("Whitecaps", "", 0.0, 10.0, 0.0, 3.0, 0.1, 2,
+                               help="Foam where the open sea's waves break: 1 covers as much of it as this wind does "
+                                    "at sea, 0 none"),
         "ground": ParamSpec("Ground", toggle=True,
                             help="The ground (z = 0) holds the water when there is no tank"),
         "kill_height": ParamSpec("Kill height", "m", -100_000.0, 100_000.0, -200.0, 0.0, 1.0, 1,

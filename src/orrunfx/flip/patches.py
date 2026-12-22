@@ -516,6 +516,14 @@ class Patches:
             self._build()
             self._write_info(len(self._now.layer))
 
+    def holds(self, centre: np.ndarray, half: np.ndarray) -> np.ndarray:
+        """Which boxes are in simulated water: their middle over an active tile, their top over its floor."""
+        i = np.floor(centre[:, :2] / self.size).astype(np.int64) - self.at
+        ok = ((i >= 0) & (i < self.floor.shape)).all(1)
+        out = np.zeros(len(centre), bool)
+        out[ok] = centre[ok, 2] + half[ok, 2] > self.floor[i[ok, 0], i[ok, 1]]
+        return out
+
     # -- drawing -----------------------------------------------------------------------------------------------------
     def cell_mask(self) -> tuple[np.ndarray, np.ndarray]:
         """(first cell, mask of the cell columns that are simulated), with a margin of a tile."""

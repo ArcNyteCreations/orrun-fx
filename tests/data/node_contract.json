@@ -2163,6 +2163,7 @@
    "ocean_direction": 0.0,
    "ocean_extent": 50.0,
    "ocean_fetch": 50.0,
+   "ocean_reach": 0.0,
    "ocean_wind": 0.0,
    "seed": 0,
    "shape": "box",
@@ -2172,7 +2173,8 @@
     0.0,
     0.0
    ],
-   "viscosity": 0.0
+   "viscosity": 0.0,
+   "whitecaps": 1.0
   }
  },
  "liquid_solver@1": {
