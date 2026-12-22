@@ -5,6 +5,7 @@ Solves the chest only: the tissue round the breasts, its cut edge carried by the
 
 import argparse
 import pickle
+from pathlib import Path
 
 import numpy as np
 
@@ -15,6 +16,40 @@ from orrunfx.solid.core import SolidCore
 
 FPS, PARTS = 24.0, 4
 GAITS = {"walk": (2.0, 0.020), "run": (2.7, 0.043)}  # steps a second, half the trunk's up and down [m]
+
+
+BODIES = Path(__file__).resolve().parents[2] / "tests/data/bodies/makehuman.npz"
+
+
+def made(who: str, cell: float, keep: Path):
+    """(tissue, shapes, joints, bind) of a free test body, kept in ``keep``. "full" is the woman with larger breasts, the size
+    the measurements are for."""
+    from splatchar.bodyrig import rig_mesh
+
+    from orrunfx.flesh import tissue
+    from orrunfx.flesh.breast import Chest
+    from orrunfx.flesh.fit import fit
+    from orrunfx.flesh.model import joint_weights
+
+    path = keep / f"bust-{who}-{round(cell * 1e4)}.pkl"
+    if path.exists():
+        return pickle.loads(path.read_bytes())
+    with np.load(BODIES) as d:
+        p, f = d[("woman" if who == "full" else who) + "_points"].astype(float), d["faces"]
+    r = rig_mesh(p, f)
+    shapes = fit(p, f, r).shapes
+    if who == "full":
+        for s in (1, -1):
+            d = np.hypot((p[:, 0] - s * 0.080) / 0.072, (p[:, 2] - 1.232) / np.where(p[:, 2] > 1.232, 0.10, 0.062))
+            p[:, 1:] -= np.array([0.050, 0.012]) * (np.clip(1 - d**2, 0, 1) ** 0.8 * (p[:, 1] < -0.05))[:, None]
+    ji, jw = np.asarray(r.joint_indices), np.asarray(r.joint_weights, float)
+    t = tissue.build(shapes, p, f, list(r.joints), r.bind, ji, jw, cell, "body")
+    t["rim_w"] = joint_weights(p, ji, jw, len(r.joints), t["x"][t["rim"]])
+    t |= Chest(shapes, p, f).tissue(t)
+    keep.mkdir(parents=True, exist_ok=True)
+    out = t, shapes, list(r.joints), r.bind
+    path.write_bytes(pickle.dumps(out))
+    return out
 
 
 def chest_only(t: dict, reach: float = 0.05) -> dict:
@@ -62,21 +97,21 @@ def travel(model: TissueModel, gait: str, seconds: float = 1.6) -> dict:
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
-    a.add_argument("tissue")
-    a.add_argument("fit")
+    a.add_argument("body", choices=("full", "woman", "heavy"))
+    a.add_argument("--cell", type=float, default=0.012)
+    a.add_argument("--substeps", type=int, default=8)
+    a.add_argument("--keep", type=Path, default=Path("slang-out/flesh-keep"))
     a.add_argument("--set", nargs="*", default=[], help="size=1.2 support=0.5 ... for both breasts")
     a.add_argument("--tune", nargs="*", default=[], help="TISSUE=250 SKIN=25 ...: numbers of flesh/bust.py to try")
     a.add_argument("--gaits", default="walk,run")
     a = a.parse_args()
-    with open(a.fit, "rb") as f:
-        F, r, *_ = pickle.load(f)
     for k, v in (q.split("=") for q in a.tune):
-        setattr(bust, k, type(getattr(bust, k))(float(v)) if not isinstance(getattr(bust, k), tuple) else tuple(float(q) for q in v.split(",")))
+        setattr(bust, k, tuple(float(q) for q in v.split(",")) if isinstance(getattr(bust, k), tuple) else float(v))
     part = {k: float(v) for k, v in (q.split("=") for q in a.set)}
-    with np.load(a.tissue) as d:
-        t = chest_only({k: d[k] for k in d.files})
-    m = TissueModel(t, F.shapes, r.joints, r.bind, t["rim_w"], TissueSettings.of({"cell": 0.012, "parts": {n: part for n in NAMES}}))
+    t, shapes, joints, bind = made(a.body, a.cell, a.keep)
+    t = chest_only(t)
+    m = TissueModel(t, shapes, joints, bind, t["rim_w"], TissueSettings.of({"cell": a.cell, "substeps": a.substeps, "parts": {n: part for n in NAMES}}))
     for g in a.gaits.split(","):
         q = travel(m, g)
-        print(a.tune, part, len(m.tet), "pieces", "ml", np.round(np.array(m.bust.volume) * 1e6), g, "up cm", q["up"].round(2), "forward", q["forward"].round(2),
+        print("BUST", a.body, a.cell, a.substeps, a.tune, part, len(m.tet), "pieces", "ml", np.round(np.array(m.bust.volume) * 1e6), g, "up cm", q["up"].round(2), "forward", q["forward"].round(2),
               "shift", q["shift"].round(2), "least volume", round(q["J"], 2), flush=True)

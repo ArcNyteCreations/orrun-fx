@@ -1,26 +1,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The whole-body flesh check on a real card with several settings. slang-render cmd=experimental/flesh-body/gpu_check.py app=true"""
+"""The whole-body flesh check on a real card at final quality, and how far breasts travel there with several settings.
+slang-render cmd=experimental/flesh-body/gpu_check.py app=true"""
+
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = [str(ROOT / "src"), str(ROOT / "packages/splatchar/src")]
+ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "packages/splatchar/src")])}
 OUT = ROOT / "slang-out"
 OUT.mkdir(exist_ok=True)
-BODY = [str(ROOT / "tests/data/bodies/makehuman.npz"), "woman_points", "faces", "--keep", str(OUT / "flesh-keep"), "--moves", "elbow,squat"]
-for i, sets in enumerate((["volume=4e6"], ["substeps=16"], ["volume=4e6", "substeps=16"], ["volume=4e6", "newton=4", "cg=80"], ["fat=1000"])):
-    print("TIMING", *sets, flush=True)
-    subprocess.run([sys.executable, "-m", "orrunfx.flesh.check", *BODY, "--out", str(OUT / f"flesh-try-{i}.npz"), "--set", *sets],
-                   timeout=1500, env={**os.environ, "PYTHONPATH": os.pathsep.join(SRC)})
-    import base64
-    import zlib
 
-    import numpy as np
 
-    d = np.load(OUT / f"flesh-try-{i}.npz")
-    for m in ("elbow", "squat"):  # the skin itself, for a picture made elsewhere: 0.1 mm steps
-        raw = base64.b64encode(zlib.compress(np.round(d[m] * 1e4).astype(np.int16).tobytes(), 9)).decode()
-        for k in range(0, len(raw), 8000):
-            print(f"SKIN {i} {m} {raw[k:k + 8000]}", flush=True)
+def call(*args) -> None:
+    subprocess.run([sys.executable, *map(str, args)], timeout=1500, env=ENV)
+
+
+base = ["VOLUME=9000", "SKIN=8", "TISSUE=150", "HOLD=0.5,2.8", "TRAVEL=0.017,0.006"]
+bust = [ROOT / "experimental/flesh-body/bust_check.py", "full", "--cell", "0.008", "--substeps", "16", "--keep", OUT / "flesh-keep"]
+for more in ([], ["LOSS=0.3"], ["LOSS=0.5"], ["TRAVEL=0.012,0.005"], ["VOLUME=20000"], ["TISSUE=200", "LOSS=0.3"]):
+    call(*bust, "--tune", *base, *more)
+for support in (0.5, 1.0):
+    call(*bust, "--tune", *base, "LOSS=0.3", "--set", f"support={support}")
+for who in ("woman", "heavy"):
+    print("BODY", who, flush=True)
+    call("-m", "orrunfx.flesh.check", ROOT / "tests/data/bodies/makehuman.npz", f"{who}_points", "faces", "--keep", OUT / "flesh-keep" / who,
+         "--set", "substeps=16", "--out", OUT / f"flesh-{who}.npz")
