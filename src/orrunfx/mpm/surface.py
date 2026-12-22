@@ -73,6 +73,8 @@ class ParticleSurface:
         self.far = FAR * self.spacing
         dims = np.clip(np.ceil((hi - lo) / self.R).astype(int) + 2, 1, 128)
         self.grid = HashGrid(core.rp, *[int(d) for d in dims], max(self.n, 1))
+        dims = np.clip(np.ceil((hi - lo) / self.far).astype(int) + 2, 3, 128)  # (3: a query's cells are all different)
+        self.wide = HashGrid(core.rp, *[int(d) for d in dims], max(self.n, 1))
         self.aniso = bool(aniso)
         self.reach = self.R * (STRETCH ** (2.0 / 3.0) if self.aniso else 1.0)
         self.xbar = buffer(core.dev, 12 * max(self.n, 1))
@@ -128,11 +130,11 @@ class ParticleSurface:
 
     def _surf_args(self, m: int = 0, pts=None, out=None, rest=None) -> None:
         x0 = self.core.bufs["x0"].device_address + 12 * self.first
-        raw = struct.pack("<4Q i 5f Q i f 3Q", self.xbar.device_address if self.aniso else self.x_addr,
+        raw = struct.pack("<4Q i 5f Q i f 4Q", self.xbar.device_address if self.aniso else self.x_addr,
                           self.grid.info.device_address, (self.core.bufs["x"] if pts is None else pts).device_address,
                           (self._count if out is None else out).device_address, m, self.R, self.r, self.rho0,
                           self.deep, self.far, self.G.device_address, int(self.aniso), self.reach, self.x_addr, x0,
-                          (self._count if rest is None else rest).device_address)
+                          (self._count if rest is None else rest).device_address, self.wide.info.device_address)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def build_grid(self) -> None:
@@ -151,6 +153,7 @@ class ParticleSurface:
             self._go([("surf_aniso", n, self.args.device_address)])
             rec = self.core.rp.record()
             self.grid.record_build(rec, self.xbar, n, self.R)
+        self.wide.record_build(rec, self.xbar if self.aniso else SimpleNamespace(device_address=self.x_addr), n, self.far)
         rec.end()
         rec.submit()
         rec.free()

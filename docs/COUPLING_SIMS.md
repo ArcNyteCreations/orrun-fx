@@ -16,6 +16,9 @@ clock (`coupling/scheduler.py`) and the pairs below are connected by default. A 
 | Hair in water | one way: it gets wet, floats and is carried; the water does not feel it | `hair/wet.py` |
 | Cloth on hair | both ways with a cloth solver that takes forces | `hair/cloth_contact.py` |
 
+Cloth in water pushes on the water that is really there: each point's push is shared out by the water its neighbouring
+faces carry, and the drag it feels falls with it, so a wet edge in a thin splash neither launches the splash nor follows it.
+
 Clothes pressing into a character's skin is not in the list: it changes which cloth solver runs, so a scene asks for it
 (below). Hair does not touch rigid bodies, sand or field parts; it rests on the body it grows from.
 

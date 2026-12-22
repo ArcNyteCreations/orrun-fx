@@ -81,16 +81,17 @@ def test_a_stack_stands_and_a_heavy_box_rests_on_a_light_one():
     assert np.abs(state(c)[0][:, 2] - [0.1, 0.4]).max() < 3e-3  # 400 times its weight
 
 
-def test_like_masses_need_half_the_iterations():
+@pytest.mark.parametrize("h", [H, 2.0 * H])
+def test_like_masses_need_half_the_iterations_and_steps(h):
     """What solvers/rigid_slang.py relies on for loose bodies whose masses are within LIKE_MASSES of each other."""
     from orrunfx.solvers.rigid_slang import LIKE_MASSES
 
-    c = run(RigidCore([part((0, 0, 0.1 + 0.2 * k)) for k in range(8)], [Plane()], iterations=4), 2.0)
+    c = run(RigidCore([part((0, 0, 0.1 + 0.2 * k)) for k in range(8)], [Plane()], iterations=4), 2.0, h)
     x = state(c)[0]
-    assert np.abs(x[:, :2]).max() < 2e-3 and np.abs(x[:, 2] - (0.1 + 0.2 * np.arange(8))).max() < 5e-3
+    assert np.abs(x[:, :2]).max() < 1e-3 and np.abs(x[:, 2] - (0.1 + 0.2 * np.arange(8))).max() < 2e-3
     bodies = [part((0, 0, 0.1), density=100.0), part((0, 0, 0.4), (0.2, 0.2, 0.2), density=100.0 * LIKE_MASSES / 8)]
-    c = run(RigidCore(bodies, [Plane()], iterations=4), 1.0)
-    assert np.abs(state(c)[0][:, 2] - [0.1, 0.4]).max() < 3e-3
+    c = run(RigidCore(bodies, [Plane()], iterations=4), 1.0, h)
+    assert np.abs(state(c)[0][:, 2] - [0.1, 0.4]).max() < 1e-3
 
 
 def test_no_drop_gains_energy():

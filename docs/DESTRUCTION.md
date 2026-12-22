@@ -22,7 +22,9 @@ Modeling for it: [SIM_READY_MODELING.md](SIM_READY_MODELING.md).
 2025), written from the paper: each body solves its own 6x6 system against its contacts, bonds and joints, colour by
 colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. Files saved
 before format 22, and machines without a Vulkan device, use Newton with the glue solve after it, as described under
-"Newton" below (`settings.rigid_engine`: `slang` or `newton`).
+"Newton" below (`settings.rigid_engine`: `slang` or `newton`). Loose bodies whose masses are within 10x of each other get
+4 iterations a substep, and 12 substeps a frame instead of 24 while no other sim is in the shot; all others get 8 and 24: a
+heavy body on a light one needs them.
 
 ### 1. Material fracture (`destruction/fracture.py`)
 
