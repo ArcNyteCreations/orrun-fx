@@ -49,8 +49,9 @@ def overlapping_hulls(hulls: list, min_volume: float = 1.0e-9) -> list[tuple[int
     return out
 
 
-def debris_table(scene, breakables: list, n_bonds: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per bond: debris chunks, dust points and chunk size [m] thrown out where it breaks (none for joints)."""
+def debris_table(scene, breakables: list, n_bonds: int, plain: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per bond: debris chunks, dust points and chunk size [m] thrown out where it breaks (none for joints).
+    ``plain``: for a solver that has no shards or dust cloud, so everything gets these instead."""
     from ..destruction.materials import CHUNKS_PER_BREAK, DUST_PER_BREAK, dust_share
 
     chunks, dust = np.zeros(n_bonds, np.int32), np.zeros(n_bonds, np.int32)
@@ -60,8 +61,8 @@ def debris_table(scene, breakables: list, n_bonds: int) -> tuple[np.ndarray, np.
         br = by_name[bb.name]
         piece = (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
         r = slice(bb.bonds.start, bb.bonds.stop)
-        chunks[r] = 0 if br.shards > 0 else int(round(CHUNKS_PER_BREAK * br.debris))
-        dust[r] = 0 if br.dust_cloud > 0 else int(round(DUST_PER_BREAK * dust_share(bb.material.name) * br.dust))
+        chunks[r] = 0 if br.shards > 0 and not plain else int(round(CHUNKS_PER_BREAK * br.debris))
+        dust[r] = 0 if br.dust_cloud > 0 and not plain else int(round(DUST_PER_BREAK * dust_share(bb.material.name) * br.dust))
         size[r] = 0.08 * piece
     return chunks, dust, size
 

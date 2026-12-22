@@ -83,3 +83,28 @@ def test_a_tube_is_closed_and_as_thick_as_asked():
     assert (n == 2).all()
     vol = np.einsum("ij,ij->i", v[f[:, 0]], np.cross(v[f[:, 1]], v[f[:, 2]])).sum() / 6
     assert vol == pytest.approx(np.pi * 0.01**2 * 1.04, rel=0.12)
+
+
+def test_bars_and_a_torn_plate_go_into_the_usd_cache(tmp_path):
+    pytest.importorskip("pxr.UsdGeom")
+    from pxr import Usd, UsdGeom
+
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("breakable", "slab", position=[0, 0, 0.6], half_extents=[0.4, 0.05, 0.4], pieces=6, rebar=0.25, shards=0, breaks=0,
+                    debris=0, dust=0)
+    e.create_object("metal_sheet", "plate", position=[3, 0, 1], size=[0.6, 0.6], rotation=[90, 0, 0], thickness=0.0015, tear=1.0)
+    e.create_object("rigid_box", "slug", position=[3, -0.12, 1], half_extents=[0.06] * 3, density=7800, velocity=[0, 40, 0])
+    e.start_recording(str(tmp_path / "r.ofxc"))
+    e.step(2)
+    e.export_cache(str(tmp_path / "c.usda"))
+    st = Usd.Stage.Open(str(tmp_path / "c.usda"))
+    bars = UsdGeom.BasisCurves(st.GetPrimAtPath("/World/breakRebar"))
+    n = bars.GetCurveVertexCountsAttr().Get(2)
+    assert len(n) >= 4 and sum(n) == len(bars.GetPointsAttr().Get(2)) and len(bars.GetWidthsAttr().Get(2)) == len(n)
+    plate = UsdGeom.Mesh(st.GetPrimAtPath("/World/plate"))
+    first, last = (len(plate.GetFaceVertexCountsAttr().Get(k)) for k in (0, 2))
+    assert last > first  # it was split where it tore
+    for k in (0, 1, 2):
+        assert max(plate.GetFaceVertexIndicesAttr().Get(k)) < len(plate.GetPointsAttr().Get(k))

@@ -89,7 +89,7 @@ def test_a_breaking_wall_makes_sound_from_its_pieces(tmp_path):
     rep = e.destruction_sound(1.0, str(tmp_path), max_modes=8)
     assert rep["breaks"] > 0 and rep["impacts"] > 0
     assert any(k.startswith("wall/") for k in rep["stems"])  # pieces ring with their own stems
-    assert rep["materials"]["wall/0"] == "concrete" and rep["materials"]["ram"] == "steel"
+    assert {m for k, m in rep["materials"].items() if k.startswith("wall/")} == {"concrete"} and rep["materials"]["ram"] == "steel"
     assert (tmp_path / "mix.wav").exists()
     with pytest.raises(CommandError, match="seconds"):
         e.destruction_sound(0)

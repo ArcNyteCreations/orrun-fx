@@ -410,6 +410,17 @@ def _breakable(ctx, inputs, p):
     return {"objects": Bundle(breakables=(b,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+# version 2: cracks throw shards, and a piece that is hit hard breaks again there (docs/DESTRUCTION.md). The dust cloud
+# stays off: it brings a gas simulation with it, which costs more than all the rest
+@node("breakable", "Breakable", "source", "geometry", outputs=[OBJ_OUT], makes="breakable", version=2, upgrade=dict,
+      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS | {"shards": 400.0, "breaks": 1},
+      summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces, and again where it is hit")
+def _breakable_v2(ctx, inputs, p):
+    """A solid that breaks: cut into pieces in its material's pattern, glued until forces break the glue. Cracks throw
+    shards; Dust cloud adds dust that hangs in the air; a piece hit hard enough breaks again round the hit."""
+    return _breakable(ctx, inputs, p)
+
+
 @node("tank", "Tank", "source", "attribute", outputs=[OBJ_OUT],
       params={"lo": ParamSpec("Min corner", **_VEC, help="Lower corner of the tank"),
               "hi": ParamSpec("Max corner", **_VEC, help="Upper corner of the tank")},

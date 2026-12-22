@@ -24,8 +24,10 @@ def inside(solver, x):
     core = solver.core
     n = core.nb
     pos, q = core.read("x")[: 3 * n].reshape(n, 3), core.read("q")[: 4 * n].reshape(n, 4)
+    there = (core.read("held", np.int32)[:n] & 4) == 0  # not broken up into others, nor room for such
     deep = np.full(len(x), -np.inf)
-    for i, part in enumerate(core.bodies):
+    for i in np.flatnonzero(there):
+        part = core.bodies[i]
         u, w = -q[i, :3], q[i, 3]
         d = x - pos[i]
         t = 2 * np.cross(u, d)

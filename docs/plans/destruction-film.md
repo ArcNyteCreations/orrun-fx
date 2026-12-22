@@ -53,7 +53,8 @@ Dust and shards pushing pieces back (their mass is under 1 % of the pieces'); te
 
 ## Old scenes
 Every new setting on `Breakable` and `MetalSheet` defaults to off, so saved scenes run as saved and no format step is
-needed. The Breakable node gets version 2 with them on.
+needed. The Breakable node gets version 2 with shards and breaking again on. The dust cloud stays off by default (measured
+on a CPU: 1 s a frame without it, over 12 s with it, because it is a gas simulation), and on for a slab the fissure makes.
 
 ## Acceptance (automated, lavapipe unless marked)
 - **P1** a film render of a broken wall has shard pixels and inside-material pixels (Cryptomatte), and dust changes it.

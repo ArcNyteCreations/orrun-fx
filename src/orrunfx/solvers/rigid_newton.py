@@ -266,7 +266,7 @@ class NewtonRigidSolver:
             return None
         from ..destruction.debris import Debris
 
-        chunks, dust, size = debris_table(scene, self.breakables, n_bonds)
+        chunks, dust, size = debris_table(scene, self.breakables, n_bonds, plain=True)
         if not chunks.any() and not dust.any():
             return None
         return Debris(chunks, dust, size, device, D_floor(scene), scene.settings.gravity)

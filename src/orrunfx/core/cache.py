@@ -122,6 +122,9 @@ class CacheRecorder:
             cuts = cuts_of(sim.solvers["rigid"])
             if cuts is not None:
                 f["cuts"] = cuts
+            bars = sim.solvers["rigid"].bar_lines() if hasattr(sim.solvers["rigid"], "bar_lines") else None
+            if bars is not None:
+                f["bars"] = bars
             rub = rubble(sim.solvers["rigid"])
             if rub is not None:
                 c, f["dust"], _ = rub
@@ -244,6 +247,7 @@ class CacheRecorder:
             w.attr(g, "xformOpOrder", "uniform token[]", ["xformOp:scale"])
         self._breakables_usd(w, scene, len(boxes), taken())
         self._debris_usd(w)
+        self._rebar_usd(w)
         self._sheets_usd(w, scene, taken())
         self._cloth_usd(w, scene, taken())
         self._hardware_usd(w, scene, taken())
@@ -429,6 +433,20 @@ class CacheRecorder:
             w.attr(m, "primvars:displayColor:interpolation", "uniform token", "constant")
             w.attr(m, "points", "point3f[]", samples=[(fr, mm[0]) for fr, mm in per_frame])
 
+    def _rebar_usd(self, w) -> None:
+        """The steel bars in breaking things as animated BasisCurves: a snapped bar is two curves from then on."""
+        from .usd_out import custom
+
+        got = [(f["frame"], f["bars"]) for f in self.frames if len(f.get("bars", {}).get("n", ()))]
+        if not got:
+            return
+        c = w.prim("/World/breakRebar", "BasisCurves", custom(orrunfx="rebar"))
+        w.attr(c, "type", "uniform token", "linear")
+        w.attr(c, "curveVertexCounts", "int[]", samples=[(k, b["n"]) for k, b in got])
+        w.attr(c, "points", "point3f[]", samples=[(k, b["x"]) for k, b in got])
+        w.attr(c, "widths", "float[]", samples=[(k, 2 * np.asarray(b["r"])) for k, b in got])
+        w.attr(c, "widths:interpolation", "uniform token", "uniform")
+
     def _debris_usd(self, w) -> None:
         """Debris chunks and dust as animated Points ("debris" with each chunk's width, "dust" with a fine
         constant width); pyro and renderers take them from here."""
@@ -514,7 +532,7 @@ def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(v, float), np.asarray(f, int)
 
 
-_FIXED = ["tank", "Looks", "breakDebris", "breakDust"]  # prims written under these names whatever the scene
+_FIXED = ["tank", "Looks", "breakDebris", "breakDust", "breakRebar"]  # prims written under these names whatever the scene
 
 
 def _pose(w, prim: str, poses: list) -> None:
@@ -648,7 +666,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("chunks", "skins", "joints", "sheets", "sheet_tris", "cloth", "hardware")
+_GROUPS = ("chunks", "bars", "skins", "joints", "sheets", "sheet_tris", "cloth", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:

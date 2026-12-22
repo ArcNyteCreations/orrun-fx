@@ -23,6 +23,16 @@ ACROSS = 50  # voxels along the thing that breaks, in a gas domain of the dust's
 
 
 def wanted(scene) -> bool:
+    from ..simkit.device import sim_device
+
+    if getattr(scene.settings, "rigid_engine", "slang") != "slang":
+        return False  # Newton's bodies throw the plain dust points instead
+    if not any(getattr(b, "dust_cloud", 0) > 0 for b in getattr(scene, "breakables", ())):
+        return False
+    try:
+        sim_device()
+    except Exception:  # noqa: BLE001 - no usable GPU driver: Newton takes the bodies then (core/simulation.py)
+        return False
     return any(b.solver == "rigid" and b.dust_cloud > 0 and _share(b) > 0 for b in getattr(scene, "breakables", ()))
 
 

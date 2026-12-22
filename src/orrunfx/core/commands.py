@@ -1446,7 +1446,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 half = [*(0.5 * (hi - lo))[:2].tolist(), 0.6 * width]
                 made = g.add_node("breakable", g.unique_id("ground"), {
                     "position": [*(0.5 * (lo + hi))[:2].tolist(), float(line[:, 2].min()) - half[2]], "half_extents": half,
-                    "material": "concrete", "pieces": 1})
+                    "material": "concrete", "pieces": 1, "dust_cloud": 1.0})
                 g.connect(made, "objects", self._ensure_solver(g, "rigid"), "objects")
             path = curve
             if path is None:

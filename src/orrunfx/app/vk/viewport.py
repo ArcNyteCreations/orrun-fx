@@ -316,6 +316,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_boxes()
             self._draw_pieces()
             self._draw_joints()
+            self._draw_rebar()
             self._draw_sheets()
             self._draw_seas()
         self._draw_characters(what, surfels=False)
@@ -526,6 +527,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                    first=start + n_out, count=n_in,
                                    inside=values if ringed else None,
                                    keep=("pieces-in:" + b.name, (verts,)) if ringed else keep)
+
+    def _draw_rebar(self):
+        c = getattr(self.snapshot, "bars", None) if self.snapshot is not None else None
+        if not c or not len(c["n"]):
+            return
+        from ...destruction.rebar import tube
+
+        vs, fs, base, at = [], [], 0, 0
+        for n, r in zip(c["n"], c["r"], strict=True):
+            if n > 1:
+                v, f = tube(c["x"][at:at + n], float(r), 6)
+                vs.append(v)
+                fs.append(f + base)
+                base += len(v)
+            at += n
+        if vs:
+            v, f = np.ascontiguousarray(np.concatenate(vs), np.float32), np.concatenate(fs)
+            self._mesh(v, CV.vertex_normals(v, f), f, base=(0.33, 0.2, 0.14))
 
     def _draw_joints(self):
         pts = getattr(self.snapshot, "joints", None) if self.snapshot is not None else None
