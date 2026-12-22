@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Pieces that break again while the shot runs (Breakable.breaks; docs/DESTRUCTION.md).
+
+The rigid solver finds which piece is hit too hard and where; ``cut_piece`` breaks that piece into cells centred on the
+hit, in the material's own pattern (Mueller, Chentanez and Kim 2013 put a pattern at the impact the same way). A cut is
+kept as a ``Cut``, a few numbers: whoever draws, bakes or sounds the pieces makes the same ones from it (``Tree``)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from . import fracture as F
+
+
+@dataclass(frozen=True)
+class Cut:
+    """One piece broken again. ``at``: where, in the solid's rest position; ``first``: the body its first part became, the
+    others follow it. ``time``: when [s]."""
+
+    breakable: int  # among the rigid solver's
+    body: int
+    first: int
+    parts: int  # asked for; ``count`` came out
+    count: int
+    at: tuple[float, float, float]
+    seed: int
+    time: float
+
+    def row(self) -> list[float]:
+        return [self.breakable, self.body, self.first, self.parts, self.count, *self.at, self.seed, self.time]
+
+
+COLUMNS = 10
+
+
+def to_array(cuts: list[Cut]) -> np.ndarray:
+    return np.array([c.row() for c in cuts], np.float64).reshape(-1, COLUMNS)
+
+
+def from_array(a) -> list[Cut]:
+    return [Cut(int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4]), (float(r[5]), float(r[6]), float(r[7])), int(r[8]),
+                float(r[9])) for r in np.asarray(a, np.float64).reshape(-1, COLUMNS)]
+
+
+def cut_piece(p: F.Piece, style: str, base: F.FractureSettings, at, parts: int, seed: int) -> F.Fracture:
+    """``p`` broken into about ``parts`` round ``at`` (rest position). Faces it had keep being outside or inside."""
+    v = p.vertices + p.centre
+    size = float(p.volume) ** (1 / 3)
+    s = replace(base, pieces=int(parts), seed=int(seed), impact=tuple(float(x) for x in at), impact_focus=1.6, detail=0.0,
+                detail_size=0.0, padding=min(base.padding, 0.01 * size), min_volume=0.004 * float(p.volume))
+    fr = F.fracture(v, p.faces, style, s)
+    if np.asarray(p.interior).any():
+        _keep_inside(p, fr)
+    return fr
+
+
+def _planes(v, f) -> tuple[np.ndarray, np.ndarray]:
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+    return n, np.einsum("ij,ij->i", n, v[f[:, 0]])
+
+
+def _keep_inside(p: F.Piece, fr: F.Fracture) -> None:
+    """A part's face that was a face of ``p`` is inside or outside as that one was: found by its plane, then its place."""
+    from scipy.spatial import cKDTree
+
+    old_v = p.vertices + p.centre
+    n, d = _planes(old_v, p.faces)
+    size = float(p.volume) ** (1 / 3)
+    mid = old_v[p.faces].mean(1)
+    d = d - n @ p.centre  # near zero at the piece, so one scale does
+    # the plane decides; the place only between faces of one plane
+    tree = cKDTree(np.concatenate([n, d[:, None] / size, 0.02 * (mid - p.centre) / size], 1))
+    inside = np.asarray(p.interior, bool)
+    for q in fr.pieces:
+        mine = np.flatnonzero(~np.asarray(q.interior, bool))
+        if not len(mine):
+            continue
+        v = q.vertices + q.centre
+        m, e = _planes(v, q.faces[mine])
+        e = e - m @ p.centre
+        c = v[q.faces[mine]].mean(1)
+        _, k = tree.query(np.concatenate([m, e[:, None] / size, 0.02 * (c - p.centre) / size], 1))
+        q.interior[mine[inside[k]]] = True
+
+
+def shares(parts: list[F.Piece], centre, normal, area: float, slack: float) -> tuple[np.ndarray, np.ndarray]:
+    """How a bond of the piece that broke is split: the area each part has on the bonded face, (P,), and that area's
+    centre, (P, 3). ``slack``: how rough the face may be [m]."""
+    a, cen = np.zeros(len(parts)), np.zeros((len(parts), 3))
+    reach = 1.35 * np.sqrt(max(area, 1e-12) / np.pi) + slack
+    for i, q in enumerate(parts):
+        v = q.vertices + q.centre
+        n, _ = _planes(v, q.faces)
+        mid = v[q.faces].mean(1)
+        off = mid - centre
+        h = off @ normal
+        on = (n @ normal > 0.6) & (np.abs(h) < slack) & (np.linalg.norm(off - np.outer(h, normal), axis=1) < reach)
+        if on.any():
+            t = v[q.faces[on]]
+            w = 0.5 * np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+            a[i], cen[i] = w.sum(), (mid[on] * w[:, None]).sum(0) / max(w.sum(), 1e-30)
+    if a.sum() <= 0:  # nothing lies on it (a hollow, a sliver): the nearest part holds on
+        i = int(np.argmin([np.linalg.norm(q.centre - centre) for q in parts]))
+        a[i], cen[i] = area, centre
+    return a * (area / a.sum()), cen
+
+
+class Tree:
+    """The pieces of a scene's breakables after any number of cuts, made as they are asked for and kept."""
+
+    def __init__(self, breakables: list, first_body: int):
+        from .build import break_up, material_of, settings_of
+
+        self.solids, self.start = [], []
+        body = first_body
+        for br in breakables:
+            fr = break_up(br)
+            self.solids.append((br, fr, material_of(br).style, settings_of(br)))
+            self.start.append(body)
+            body += len(fr.pieces)
+        self.piece: dict[int, F.Piece] = {self.start[k] + p.index: p for k, s in enumerate(self.solids) for p in s[1].pieces}
+        self.owner = {self.start[k] + p.index: k for k, s in enumerate(self.solids) for p in s[1].pieces}
+        self._cut: dict[Cut, F.Fracture] = {}
+        self._made: dict[int, F.Piece] = {}  # the parts of the cuts being followed, by body
+
+    def cut(self, c: Cut) -> F.Fracture:
+        """The fracture of one cut (its pieces are the bodies from ``c.first`` on)."""
+        fr = self._cut.get(c)
+        if fr is None:
+            _, _, style, base = self.solids[c.breakable]
+            fr = self._cut[c] = cut_piece(self._piece_of(c.body, c), style, base, c.at, c.parts, c.seed)
+        return fr
+
+    def _piece_of(self, body: int, before: Cut) -> F.Piece:
+        p = self._made.get(body)
+        return self.piece[body] if p is None else p
+
+    def alive(self, cuts: list[Cut]) -> list[dict[int, F.Piece]]:
+        """Per breakable: body -> piece, for every piece there is after ``cuts`` (in the order they happened)."""
+        self._made = {}
+        out = [{b: p for b, p in self.piece.items() if self.owner[b] == k} for k in range(len(self.solids))]
+        for c in cuts:
+            fr = self.cut(c)
+            out[c.breakable].pop(c.body, None)
+            for p in fr.pieces:
+                self._made[c.first + p.index] = p
+                out[c.breakable][c.first + p.index] = p
+        return out
