@@ -81,3 +81,45 @@ def test_missing_frames_are_a_clear_error(gas, tmp_path):
     a = bp.args(["--dir", str(gas), "--out", str(tmp_path / "f"), "--frames", "99"])
     with pytest.raises(RuntimeError, match="were written"):
         bp.build(a)
+
+
+def test_soot_glows_as_much_as_planck_says(tmp_path):
+    """A slab of hot soot seen straight on: (1 - exp(-k d)) of black-body light at its temperature, relative between two
+    temperatures as in the app's own renderers (burning with oxygen, docs/PYRO.md)."""
+    n, light = 16, {}
+    tiles = np.array([[i, j, k] for i in (-1, 0) for j in (-1, 0) for k in (0, 1)])
+    one = np.ones((len(tiles), 8, 8, 8), np.float32)
+    for kelvin in (1500.0, 1800.0):
+        folder = tmp_path / f"t{kelvin:.0f}"
+        folder.mkdir()
+        write_vdb(folder / "gas_0001.vdb", [VdbGrid("density", tiles, one * 1e-6, 0.05, (0, 0, 0)),
+                                            VdbGrid("temperature", tiles, one * (kelvin - 293.15), 0.05, (0, 0, 0)),
+                                            VdbGrid("flame", tiles, one * 0.1, 0.05, (0, 0, 0))])
+        (folder / "pyro.json").write_text(json.dumps({
+            "format": "orrunfx-pyro-1", "domain": "fire", "lo": [-0.4, -0.4, 0.0], "hi": [0.4, 0.4, 0.8], "voxel_size": 0.05,
+            "ambient": 293.15, "fps": 24, "burns": True, "fire": "soot", "frames": [{"frame": 1, "file": "gas_0001.vdb"}]}))
+        a = bp.args(["--dir", str(folder), "--out", str(tmp_path / "x_####"), "--frames", "1", "--device", "CPU"])
+        bp.build(a)
+        sc = bpy.context.scene
+        for o in list(sc.objects):
+            if o.type in ("LIGHT", "MESH"):
+                bpy.data.objects.remove(o)
+        sc.world = None
+        cam = sc.camera
+        cam.data.type, cam.data.ortho_scale = "ORTHO", 0.2
+        cam.animation_data_clear()
+        cam.constraints.clear()
+        cam.rotation_mode, cam.rotation_euler, cam.location = "XYZ", (np.pi / 2, 0.0, 0.0), (0.0, -3.0, 0.4)
+        r = sc.render
+        r.resolution_x = r.resolution_y = n
+        r.resolution_percentage = 100
+        r.image_settings.file_format, r.image_settings.color_depth = "OPEN_EXR", "32"
+        r.filepath = str(tmp_path / f"p{kelvin:.0f}.exr")
+        sc.cycles.samples, sc.cycles.use_denoising = 32, False
+        bpy.ops.render.render(write_still=True)
+        im = bpy.data.images.load(r.filepath)
+        px = np.array(im.pixels[:]).reshape(n, n, -1)[..., :3].mean((0, 1))
+        light[kelvin] = float(px @ (0.2126, 0.7152, 0.0722))
+    want = bp.FIRE_EXPOSURE * (1.0 - np.exp(-bp.SOOT_K * 0.1 * 0.8))
+    assert light[1800.0] == pytest.approx(want, rel=0.1)
+    assert light[1800.0] / light[1500.0] == pytest.approx(np.exp(bp.LUM_K * (1 / 1500 - 1 / 1800)), rel=0.05)
