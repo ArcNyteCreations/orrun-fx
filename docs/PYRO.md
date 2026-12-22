@@ -72,6 +72,11 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
   Temperature, fuel and burnt are shares of the gas: swelling does not thin them (`gas_undilute`).
 - **Burning.** `min(fuel, what the air can burn)` at FDS's mixing rate (the fastest of molecular mixing, subgrid eddies
   and buoyancy across a voxel), out below 13.5 % oxygen when cool. The gas swells by its real temperature rise.
+- **Hot gas is light** (`GasSettings.light_gas`): a pressure slope pushes gas at 1500 K five times as hard as cold air, which
+  is what rolls a fire's edge into puffs; gas of one density only stands as a column. The projection keeps constant
+  coefficients and takes the difference from the last steps' pressure (Dodd and Ferrante 2014, `gas_light_push`). A hot ball
+  let go in still air takes off at 1.25 g (its weight says 1.14 g in endless air, 1.16 g in the test's box), against 0.55 g
+  without it (`tests/gas/test_light_gas.py`).
 - **Soot** forms in hot fuel short of air, burns off at the edge, and turns to smoke once it stops glowing. It radiates
   its heat away, which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
