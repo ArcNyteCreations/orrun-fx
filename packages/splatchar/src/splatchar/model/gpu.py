@@ -235,6 +235,8 @@ def _frame_z(z: np.ndarray) -> np.ndarray:
 
 def _shape_params(n: dict) -> tuple:
     k = n["kind"]
+    if n.get("flat") and float(n.get("round", 0.0)) > 0:
+        raise NotImplementedError("a flat-bevelled box or cylinder has no GPU program yet")
     if k == "box":
         return (*n["size"], float(n.get("round", 0.0)))
     if k == "sphere":

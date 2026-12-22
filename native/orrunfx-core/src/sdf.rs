@@ -63,6 +63,8 @@ pub enum Shape {
     Box {
         half: [f64; 3],
         r: f64,
+        /// r bevels the edges instead of rounding them.
+        flat: bool,
     },
     Sphere {
         radius: f64,
@@ -71,6 +73,7 @@ pub enum Shape {
         radius: f64,
         height: f64,
         r: f64,
+        flat: bool,
     },
     Torus {
         major: f64,
@@ -274,6 +277,11 @@ fn pattern(s: &str) -> Result<u8, String> {
     })
 }
 
+/// Whether a box's or cylinder's edges are bevelled flat instead of rounded.
+fn flat(n: &Value) -> bool {
+    n.get("flat").and_then(Value::as_bool).unwrap_or(false)
+}
+
 impl Program {
     /// Parse the JSON program `orrunfx.unified.sdf_native.compile_model` writes. Children come before their
     /// parents, so a program can't loop.
@@ -301,6 +309,7 @@ impl Program {
                 "box" => Node::Shape(Shape::Box {
                     half: fv::<3>(&n["half"])?,
                     r: f(n, "r")?,
+                    flat: flat(n),
                 }),
                 "sphere" => Node::Shape(Shape::Sphere {
                     radius: f(n, "radius")?,
@@ -319,6 +328,7 @@ impl Program {
                     radius: f(n, "radius")?,
                     height: f(n, "height")?,
                     r: f(n, "r")?,
+                    flat: flat(n),
                 }),
                 "torus" => Node::Shape(Shape::Torus {
                     major: f(n, "major")?,
@@ -943,7 +953,18 @@ fn shape(s: &Shape, p: &[f64; 3]) -> f64 {
         Shape::Mesh(m) => m.distance(*p),
         Shape::Sweep(s) => s.distance(*p),
         Shape::Nurbs(s) => s.distance(*p),
-        Shape::Box { half, r } => {
+        Shape::Box {
+            half,
+            r,
+            flat: true,
+        } if *r > 0.0 => {
+            let q = [0, 1, 2].map(|a| p[a].abs() - half[a]);
+            let cut = (q[0] + q[1]).max(q[1] + q[2]).max(q[0] + q[2]) + r;
+            q[0].max(q[1])
+                .max(q[2])
+                .max(cut * std::f64::consts::FRAC_1_SQRT_2)
+        }
+        Shape::Box { half, r, .. } => {
             let q = [
                 p[0].abs() - (half[0] - r),
                 p[1].abs() - (half[1] - r),
@@ -953,7 +974,18 @@ fn shape(s: &Shape, p: &[f64; 3]) -> f64 {
                 - r
         }
         Shape::Sphere { radius } => len3(*p) - radius,
-        Shape::Cylinder { radius, height, r } => {
+        Shape::Cylinder {
+            radius,
+            height,
+            r,
+            flat: true,
+        } if *r > 0.0 => {
+            let (a, b) = (len2(p[0], p[1]) - radius, p[2].abs() - 0.5 * height);
+            a.max(b).max((a + b + r) * std::f64::consts::FRAC_1_SQRT_2)
+        }
+        Shape::Cylinder {
+            radius, height, r, ..
+        } => {
             let d = [
                 len2(p[0], p[1]) - (radius - r),
                 p[2].abs() - (0.5 * height - r),

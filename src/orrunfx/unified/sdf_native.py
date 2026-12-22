@@ -240,12 +240,12 @@ def compile_model(model, meshes: list | None = None) -> str | None:
                 e = {"kind": "union", "children": kids, "blend": "sharp", "radius": 0.0, "margin": 1e-5}
         elif k == "box":
             half = 0.5 * np.asarray(n["size"], np.float64)
-            e.update(half=half.tolist(), r=min(float(n.get("round", 0.0)), float(half.min())))
+            e.update(half=half.tolist(), r=min(float(n.get("round", 0.0)), float(half.min())), flat=bool(n.get("flat")))
         elif k == "sphere":
             e["radius"] = float(n["radius"])
         elif k == "cylinder":
             rad, h = float(n["radius"]), float(n["height"])
-            e.update(radius=rad, height=h, r=min(float(n.get("round", 0.0)), rad, 0.5 * h))
+            e.update(radius=rad, height=h, r=min(float(n.get("round", 0.0)), rad, 0.5 * h), flat=bool(n.get("flat")))
         elif k == "torus":
             e.update(major=float(n["major"]), minor=float(n["minor"]))
         elif k == "capsule":

@@ -4,7 +4,8 @@
 Node kinds
 ----------
 Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees XYZ), scale}:
-    box {size, round}, sphere {radius}, cylinder {radius, height, round}, torus {major, minor},
+    box {size, round, flat}, sphere {radius}, cylinder {radius, height, round, flat} (flat: round is a bevel),
+    torus {major, minor},
     capsule {a, b, radius}, cone {radius1, radius2, height},
     profile {points (2D), mode: extrude {depth} | revolve, round},
     cage {cage: Cage dict, levels, round}: Catmull-Clark of a poly cage; round (optional) grows it that much
@@ -711,11 +712,11 @@ class Recipe:
     def _shape(self, nid: str, n: dict, q: np.ndarray) -> np.ndarray:
         k = n["kind"]
         if k == "box":
-            return sdf.box(q, n["size"], n.get("round", 0.0))
+            return sdf.box(q, n["size"], n.get("round", 0.0), bool(n.get("flat")))
         if k == "sphere":
             return sdf.sphere(q, n["radius"])
         if k == "cylinder":
-            return sdf.cylinder(q, n["radius"], n["height"], n.get("round", 0.0))
+            return sdf.cylinder(q, n["radius"], n["height"], n.get("round", 0.0), bool(n.get("flat")))
         if k == "torus":
             return sdf.torus(q, n["major"], n["minor"])
         if k == "capsule":
@@ -1374,6 +1375,15 @@ def _local_corners(n: dict) -> np.ndarray:
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "external":
         lo, hi = (np.asarray(v, np.float64) for v in external(n["ref"]).bounds())
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    elif k == "halfspace" and np.count_nonzero(n["normal"]) == 1:  # square to an axis: it ends there
+        lo, hi = np.full(3, -1.0e3), np.full(3, 1.0e3)
+        ax = int(np.flatnonzero(n["normal"])[0])
+        end = float(n.get("offset", 0.0))
+        if n["normal"][ax] > 0:
+            hi[ax] = min(end, 1.0e3)
+        else:
+            lo[ax] = max(-end, -1.0e3)
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)

@@ -615,6 +615,9 @@ class MainWindow(QMainWindow):
         self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
         self.sculpt_mode.attach()
         self.sculpt_panel = None  # its box, made with the Stage frame
+        from .cut_mode import CutMode
+
+        self.cut_mode = CutMode(self)  # the live cutter and Edit Bevel; last in, so its keys win while it is live
         from .draw_modes import CurveMode, RetopoMode
 
         self.curve_mode = CurveMode(self)  # Curve mode: Field Splines drawn and edited on the view
@@ -2079,6 +2082,7 @@ class MainWindow(QMainWindow):
         self.add_menu.popup(QCursor.pos())
 
     def set_tool(self, tool: str) -> None:
+        self.cut_mode.cancel()  # another tool gives a live cutter up
         if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
             self.cloth_tool = None
             self._cloth_first = None
@@ -4356,6 +4360,13 @@ class MainWindow(QMainWindow):
                     hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
                          "C switches round and chamfer while either tool is on")
               for m in self.BEVEL_MODES],
+            Entry("Draw cut: change the last cutter", "Tool", self.reopen_cutter, "L",
+                  hint="The picked cutter, or the last one put in, live again: move, keys, click to confirm"),
+            *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
+                ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
+                ("round", "Bevel every edge: round", "Rounds every outside edge of the shown field"),
+                ("chamfer_inside", "Bevel every inside corner: flat", "A flat bevel in every inside corner"),
+                ("fillet", "Bevel every inside corner: round", "A round fillet in every inside corner"))],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
                   else "Panel line: follow the stroke", "Tool", self._toggle_panel_loop),
             *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
@@ -6232,12 +6243,13 @@ class MainWindow(QMainWindow):
 
     def _handle_dragging(self) -> bool:
         v = self.viewport
-        return getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
+        return (getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
+                or self.cut_mode.cut is not None)
 
     # -- field modeling tools (F4): Pull, Bevel, Slot, Loop Cut on the displayed field ---------------------
     # the tools' (label, tip) rows; defined once in fields.tools (the shelf's Fields tab reads the same rows)
     FIELD_TOOLS = {k: (label, tip) for k, (label, tip, _icon) in FIELD_TOOL_ROWS.items()}
-    DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
+    DRAW_SHAPES = ("box", "circle", "ngon", "lasso", "custom")
 
     def set_plug_tool(self, plug: str, size: float | None = None) -> None:
         """The Plug tool with a plug from the library and its size in metres."""
@@ -6251,6 +6263,31 @@ class MainWindow(QMainWindow):
         self.set_field_tool("plug")
 
     BEVEL_MODES = ("round", "chamfer", "smooth")
+
+    def reopen_cutter(self) -> None:
+        """The picked cutter, or the last one, live again in the view (L while Draw Cut is on)."""
+        self.set_field_tool("draw")
+        self.cut_mode.reopen()
+        self.viewport.setFocus()
+
+    def bevel_every_edge(self, kind: str) -> None:
+        """A Field Filter after the shown field that bevels every outside edge or inside corner, round or flat."""
+        disp = self.engine.scene.graph.get("display")
+        f = self.engine.field(disp) if disp else None
+        if f is None:
+            self.notice("Show a field node first (its display flag), then bevel its edges", 4000)
+            return
+        self.send("field_bevel_all", node=disp, kind=kind, width=self._sensible_width(f))
+
+    @staticmethod
+    def _sensible_width(f) -> float:
+        """A bevel you can see and still change: a fiftieth of the part's middle side, in tidy numbers."""
+        import numpy as np
+
+        lo, hi = f.bounds()
+        w = float(np.sort(np.asarray(hi) - np.asarray(lo))[1]) / 50.0
+        step = 10.0 ** np.floor(np.log10(max(w, 1e-6)))
+        return float(max(round(w / step), 1) * step)
 
     def set_bevel_mode(self, mode: str | None = None) -> None:
         """The Bevel and Bevel Edge profile: round, chamfer or smooth (seams only); None switches round and
@@ -6386,6 +6423,9 @@ class MainWindow(QMainWindow):
         if shape is not None:
             if shape not in self.DRAW_SHAPES:
                 raise ValueError(f"unknown shape {shape!r}")
+            if shape == "custom" and self.cut_mode.custom is None:
+                self.cut_mode.take_shape()  # the last cutter's outline, if there is one
+                shape = "custom" if self.cut_mode.custom is not None else st["shape"]
             st["shape"] = shape
         if mode is not None:
             if mode not in self.DRAW_MODES:
@@ -6420,6 +6460,9 @@ class MainWindow(QMainWindow):
 
         if kind == "draw":
             self._draw_cut_preview(fd)
+            return
+        if kind == "editbevel":
+            self.cut_mode.bevel_drag(fd)
             return
         if kind is None:  # cancelled
             self.viewport.field_preview = None
@@ -6501,35 +6544,25 @@ class MainWindow(QMainWindow):
             text = f"Loop cut\nstroke {mm(length)} mm"
         self._field_dims(fd, text)
 
-    def _draw_args(self, fd: dict) -> dict:
-        st = self.field_tool_settings
-        return {"node": fd["node"], "origin": fd["origin"], "direction": fd["direction"], "shape": st["shape"],
-                "points": fd["points"], "depth": st["cut_depth"], "mode": st["mode"], "sides": int(st["sides"]),
-                "grid": st["grid"], "corner_radius": st["corner_radius"], "inset_width": st["inset_width"],
-                "frame": float(self.slider.value())}
-
     def _draw_cut_preview(self, fd: dict) -> None:
         """While a Draw Cut drag moves: the outline on the face and its live dimensions."""
-        from ..fields import gestures as GS
         from ..fields.model import FieldError
 
-        live = self.viewport.overlay_field
-        if live is None:
+        if self.viewport.overlay_field is None:
             return
-        a = self._draw_args(fd)
+        st = self.field_tool_settings
         try:
-            got = GS.draw_cut(live.field, self.engine.scene.graph, a["origin"], a["direction"], a["shape"],
-                              a["points"], a["depth"], a["mode"], a["sides"], a["grid"], a["corner_radius"])
+            got = self.cut_mode.drawn(fd)
         except FieldError as e:
             self.viewport.field_preview = None
             self.status_left.setText(str(e))
             return
         self.viewport.field_preview = got["outline"]
         mm = lambda v: f"{v * 1000:.1f}"  # noqa: E731
-        size = (f"⌀ {mm(got['width'])}" if a["shape"] in ("circle", "ngon")
+        size = (f"⌀ {mm(got['width'])}" if st["shape"] in ("circle", "ngon")
                 else f"{mm(got['width'])} × {mm(got['height'])}")
-        self._field_dims(fd, f"{a['mode'].title()} {a['shape']}\n{size} mm\n{mm(a['depth'])} mm "
-                             f"{'high' if a['mode'] in ('join', 'make') else 'deep'}")
+        self._field_dims(fd, f"{st['mode'].title()} {st['shape']}\n{size} mm\n{mm(st['cut_depth'])} mm "
+                             f"{'high' if st['mode'] in ('join', 'make') else 'deep'}")
 
     def _field_gesture(self, kind: str, fd: dict) -> None:
         """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
@@ -6564,14 +6597,17 @@ class MainWindow(QMainWindow):
                     "frame": frame}
         elif kind == "draw":
             self.viewport.field_preview = None
-            if len(fd.get("points", ())) < (3 if self.field_tool_settings["shape"] == "lasso" else 2):
-                return
-            args = self._draw_args(fd)
+            if len(fd.get("points", ())) >= (3 if self.field_tool_settings["shape"] == "lasso" else 2):
+                self.cut_mode.begin(fd)  # it stays live: the mouse sets its depth, a click confirms it
+            return
+        elif kind == "editbevel":
+            self.cut_mode.bevel_release(fd)
+            return
         else:
             args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
                     "frame": frame}
         self._preview_pending = None
-        cmd = {"draw": "field_draw_cut", "edgebevel": "field_bevel_edge", "panel": "field_panel_line"}.get(
+        cmd = {"edgebevel": "field_bevel_edge", "panel": "field_panel_line"}.get(
             kind, f"field_{kind}")
         self.send_args(cmd, args)
         self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
@@ -6664,7 +6700,12 @@ class MainWindow(QMainWindow):
     def _preview_handle(self, node: str, values: dict, frame: float) -> None:
         """Live preview of the displayed node while a handle is dragged, cooked on a copy of the graph (the
         content-keyed cache makes untouched nodes free). At most 30 previews a second; the last one always runs."""
-        self._preview_pending = (node, values, frame)
+        fps = self.engine.scene.settings.fps
+        self._preview_change(lambda g: g.set_values_at(node, values, frame, fps), frame)
+
+    def _preview_change(self, change, frame: float) -> None:
+        """The same for any change to the graph: ``change(graph)`` is made on the copy."""
+        self._preview_pending = (change, frame)
         wait = 1 / 30 - (time.monotonic() - getattr(self, "_preview_t", 0.0))
         if wait <= 0:
             self._flush_preview()
@@ -6681,16 +6722,17 @@ class MainWindow(QMainWindow):
         pending, self._preview_pending = getattr(self, "_preview_pending", None), None
         if pending is None or not self._handle_dragging():
             return
-        node, values, frame = pending
+        change, frame = pending
         self._preview_t = time.monotonic()
         engine = self.engine
-        disp = engine.scene.graph.get("display")
-        if not disp or disp not in engine.scene.graph["nodes"]:
-            return
         data = copy.deepcopy(engine.scene.graph)
         try:
-            G.Graph(data).set_values_at(node, values, frame, engine.scene.settings.fps)
-        except (G.GraphError, ValueError):
+            change(G.Graph(data))
+        except (G.GraphError, ValueError, KeyError) as e:
+            self.status_left.setText(str(e))
+            return
+        disp = data.get("display")  # a new cutter moves the display along, on the copy
+        if not disp or disp not in data["nodes"]:
             return
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
@@ -6715,6 +6757,8 @@ class MainWindow(QMainWindow):
             if mesh is not False and mesh is not None:
                 self.viewport.overlay_display = mesh
             self.viewport.update()
+            if live is not None:  # while the mouse rests, the sharp edges come in
+                QTimer.singleShot(250, self, lambda: self._bake_fine(live) if self.viewport.overlay_field is live else None)
 
         self.geo_jobs.submit("handle", work, apply)
 
@@ -6761,9 +6805,8 @@ class MainWindow(QMainWindow):
         from .field_store import live_field
 
         def apply(fine):
-            cur = self.viewport.overlay_field
-            if (fine is not None and cur is not None and cur.field is live.field and cur.node == live.node
-                    and not self._handle_dragging()):
+            cur = self.viewport.overlay_field  # still the same field: a drag that went on shows another by now
+            if fine is not None and cur is not None and cur.field is live.field and cur.node == live.node:
                 self.viewport.overlay_field = fine
                 self.viewport.update()
 

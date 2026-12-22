@@ -45,20 +45,26 @@ float4 rec(int i, int k) {
     return V.recs.Load(int3(j % ES, j / ES, 0));
 }
 
-float edge_dist(int slot, int3 c, float3 rel, out float gap) {
-    gap = 1e30;
-    if (V.has_edges == 0) return 1e30;
+// the sharp edge's record in cell c of a level-0 brick, or -1
+int edge_find(int slot, int3 c) {
     float4 r = V.ranges.Load(int3(slot % ES, slot / ES, 0));
     int a = int(r.x), n = int(r.y);
-    if (n == 0) return 1e30;
+    if (n == 0) return -1;
     int want = c.z * 64 + c.y * 8 + c.x, b = a + n;
     while (a < b) {
         int m = (a + b) / 2;
         if (int(rec(m, 3).x) < want) a = m + 1; else b = m;
     }
-    if (a >= int(r.x) + n) return 1e30;
+    if (a >= int(r.x) + n) return -1;
+    return int(rec(a, 3).x) == want ? a : -1;
+}
+
+float edge_dist(int slot, int3 c, float3 rel, out float gap) {
+    gap = 1e30;
+    if (V.has_edges == 0) return 1e30;
+    int a = edge_find(slot, c);
+    if (a < 0) return 1e30;
     float4 h = rec(a, 3);
-    if (int(h.x) != want) return 1e30;
     int cnt = int(h.y);
     bool use_min = h.z > 0.5;
     float d = 0.0;
@@ -141,9 +147,75 @@ float3 smooth_normal(float3 x, float e) {
     float a = sdf_exact(x + w * float3(1, -1, -1)), b = sdf_exact(x + w * float3(-1, -1, 1));
     float c = sdf_exact(x + w * float3(-1, 1, -1)), g = sdf_exact(x + w * float3(1, 1, 1));
     float bend = abs(a + b + c + g) / (4.0 * w);
-    if (bend > 0.05) return N;
+    if (bend > 0.025) return N;
     float3 W = normalize(float3(1, -1, -1) * a + float3(-1, -1, 1) * b + float3(-1, 1, -1) * c + float3(1, 1, 1) * g);
-    return normalize(lerp(W, N, smoothstep(0.015, 0.05, bend)));
+    return normalize(lerp(W, N, smoothstep(0.007, 0.025, bend)));
+}
+
+// The record of the sharp edge in the level-0 cell that holds p, or -1.
+int edge_record(float3 p, out float3 centre) {
+    float c = V.origin.w;
+    float3 g = (p - V.origin.xyz) / c;
+    int3 b = int3(floor(g / 8.0));
+    int3 ib = b - V.lev_lo[0].xyz;
+    centre = float3(0.0);
+    if (any(ib < int3(0)) || any(ib >= V.lev_dim[0].xyz)) return -1;
+    int slot = V.index.Load(int4(ib + int3(0, 0, V.lev_lo[0].w), 0));
+    if (slot < 0) return -1;
+    int3 ci = clamp(int3(floor(g - float3(b) * 8.0)), int3(0), int3(7));
+    centre = V.origin.xyz + (float3(b * 8 + ci) + 0.5) * c;
+    return edge_find(slot, ci);
+}
+
+// Beside a sharp edge the reads above reach over it and round its shading off by a cell to each side, which on a narrow
+// bevel is all of it. The edge's cells know the true planes that meet there: x takes the plane it lies on, mixed over the
+// eight cells round it (so a face that curves away from its edge stays smooth), and with the plane across the edge over
+// one pixel (px) only.
+float3 crease_normal(float3 x, float3 N, float px) {
+    if (V.has_edges == 0) return N;
+    float cell = V.origin.w, most = 0.0;
+    int a[8];
+    float w[8];
+    float3 at[8];
+    int first = -1;
+    float3 f = frac((x - V.origin.xyz) / cell - 0.5);
+    for (int i = 0; i < 8; ++i) {
+        float3 s = float3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
+        float3 t = lerp(1.0 - f, f, s);
+        w[i] = t.x * t.y * t.z;
+        a[i] = edge_record(x + (s - f) * cell, at[i]);
+        if (a[i] >= 0 && w[i] > most) { most = w[i]; first = i; }
+    }
+    if (first < 0) return N;
+    float best = 0.25 * cell, other = 1e30;
+    float3 M = N, O = N;
+    int mine = -1, cnt = int(rec(a[first], 3).y);
+    for (int k = 0; k < cnt; ++k) {
+        float4 p = rec(a[first], k);
+        float d = abs(dot(p.xyz, x - at[first]) - p.w);
+        if (d < best && dot(p.xyz, N) > 0.3) { best = d; M = p.xyz; mine = k; }
+    }
+    if (mine < 0) return N;
+    for (int k = 0; k < cnt; ++k) {
+        float4 p = rec(a[first], k);
+        float d = abs(dot(p.xyz, x - at[first]) - p.w) / max(length(p.xyz - M), 1e-3);
+        if (k != mine && d < other) { other = d; O = p.xyz; }
+    }
+    float3 sum = float3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        if (a[i] < 0) continue;
+        float like = 0.8;
+        float3 n = float3(0.0);
+        int c = int(rec(a[i], 3).y);
+        for (int k = 0; k < c; ++k) {
+            float3 q = rec(a[i], k).xyz;
+            if (dot(q, M) > like) { like = dot(q, M); n = q; }
+        }
+        if (like > 0.8) { sum += w[i] * n; total += w[i]; }
+    }
+    float3 S = normalize(lerp(N, sum / max(total, 1e-6), saturate(2.0 * total)));
+    return normalize(lerp(O, S, 0.5 + 0.5 * smoothstep(0.0, px, other)));
 }
 
 // The normal of a surface seen along -Vv. At an outline it is averaged with the hidden side's and can point a little
@@ -409,7 +481,8 @@ DepthTargets field_fs(BoxOut i) {
     float3 x = o + tt * d;
     t.depth = depth_of(x);
     if (mode == 4) return t;
-    float3 N = smooth_normal(x, max(0.5 * cell0, 0.5 * V.pixel * tt));
+    float e = max(0.5 * cell0, 0.5 * V.pixel * tt);
+    float3 N = crease_normal(x, smooth_normal(x, e), V.pixel * tt);
     float3 Vv = -d;
     N = facing(N, Vv);
     float3 Nv = view_normal(N);

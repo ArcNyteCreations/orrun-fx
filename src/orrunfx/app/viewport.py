@@ -744,6 +744,7 @@ class ViewportControls:
             if e.button() != Qt.LeftButton:
                 return
             fd, self.field_drag = self.field_drag, None
+            self.field_label = None
             self.update()
             if self.on_field_gesture and (fd["kind"] == "plug" or fd["end"] is not None or abs(fd["amount"]) > 0):
                 self.on_field_gesture(fd["kind"], fd)
@@ -991,7 +992,7 @@ class ViewportControls:
     def paint_field_label(self, p) -> None:
         """The live dimensions of a field tool drag (BoxCutter-style): a small glass tag beside the cursor."""
         lab = self.field_label
-        if not lab or self.field_drag is None:
+        if not lab:
             return
         text, (x, y) = lab
         from PySide6.QtGui import QFont, QFontMetricsF
@@ -1048,6 +1049,8 @@ class ViewportControls:
             fd["end"] = fd["points"][-1]
         elif fd["kind"] == "pull":
             fd["amount"] = -dy * unit * fine
+        elif fd["kind"] == "editbevel":  # right or up: wider
+            fd["amount"] = (dx - dy) * unit * 0.5 * fine
         elif fd["kind"] in ("bevel", "edgebevel"):
             fd["amount"] = math.hypot(dx, dy) * unit * 0.5 * fine
         else:

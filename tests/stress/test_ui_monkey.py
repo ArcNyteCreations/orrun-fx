@@ -638,6 +638,17 @@ def a_window(r, w):
                     fd["points"] = [[float(c[0]) + dx, float(c[1]) + dy, top]
                                     for dx, dy in ((0, 0), (0.05, 0.03), (0.0, 0.06))[: r.choice([2, 3])]]
                 w._field_gesture(kind, fd)  # a miss or a refused gesture lands in the log, never a crash
+                cm = w.cut_mode
+                if cm.cut is not None:  # Draw Cut leaves a live cutter: move, press its keys, then confirm or give up
+                    for _ in range(r.randrange(6)):
+                        cm.key(r.choice("XJABQCTVRGE12Y")) if r.random() < 0.6 else cm._mouse(
+                            (r.uniform(0, 600), r.uniform(0, 400)), Qt.KeyboardModifier.NoModifier)
+                    if cm.cut is not None:
+                        r.choice([cm.confirm, cm.confirm_through, cm.cancel, cm.pause])()
+            if r.random() < 0.3:
+                w.reopen_cutter()
+            if r.random() < 0.2:
+                w.bevel_every_edge(r.choice(["chamfer", "round", "chamfer_inside", "fillet"]))
             w.set_tool("select")
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()

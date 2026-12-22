@@ -59,7 +59,7 @@ def _need(ctx, inputs, name="field") -> FieldModel:
     return f
 
 
-def _shape(name, label, params, defaults, make, doc, summary=""):
+def _shape(name, label, params, defaults, make, doc, summary="", **version):
     """Register a shape node: its own sizes plus a centre and rotation."""
     params = {**params, "center": _CENTER, "rotation": _ROT}
     defaults = {**defaults, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)}
@@ -72,7 +72,7 @@ def _shape(name, label, params, defaults, make, doc, summary=""):
         return _build(ctx, rn)
 
     cook.__doc__ = doc
-    node(name, label, "field", "field", outputs=[FIELD_OUT], params=params, defaults=defaults, summary=summary)(cook)
+    node(name, label, "field", "field", outputs=[FIELD_OUT], params=params, defaults=defaults, summary=summary, **version)(cook)
 
 
 # -- shapes ---------------------------------------------------------------------------------------
@@ -126,6 +126,28 @@ _shape("field_half_space", "Field Half Space",
        "Everything below a plane (local Z up). Use it to slice: intersect, or subtract it. It is endless, so "
        "Field to Mesh needs set bounds if it is not cut by a bounded shape.",
        summary="Everything below a plane[, moved {offset}]")  # fmt: skip
+
+
+_EDGES = ParamSpec("Edge shape", choices=("round", "flat"), help="round: a fillet of the radius; flat: a sharp-edged bevel, the "
+                                                                  "radius wide along each face")
+_shape("field_box", "Field Box",
+       {"size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.01, 4.0, 0.01, 4, vector=True, help="Full width, depth, height"),
+        "corner_radius": _len("Corner radius", "Rounds or bevels every edge and corner (0 keeps them sharp)", 0.0, (0.0, 0.2)),
+        "corner_style": _EDGES},
+       {"size": (1.0, 1.0, 1.0), "corner_radius": 0.0, "corner_style": "round"},
+       lambda p: {"kind": "box", "size": [float(v) for v in p["size"]], "round": float(p["corner_radius"]),
+                  **({"flat": True} if p["corner_style"] == "flat" else {})},
+       "A box with exact sharp, rounded or flat-bevelled edges.",
+       summary="A {size} box[, edges {corner_style} {corner_radius}]", version=2, upgrade=dict)  # fmt: skip
+_shape("field_cylinder", "Field Cylinder",
+       {"radius": _len("Radius", "Radius of the round side"), "height": _len("Height", "Length along its axis (local Z)"),
+        "edge_radius": _len("Edge radius", "Rounds or bevels the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2)),
+        "edge_style": _EDGES},
+       {"radius": 0.25, "height": 1.0, "edge_radius": 0.0, "edge_style": "round"},
+       lambda p: {"kind": "cylinder", "radius": float(p["radius"]), "height": float(p["height"]),
+                  "round": float(p["edge_radius"]), **({"flat": True} if p["edge_style"] == "flat" else {})},
+       "A capped cylinder along local Z with sharp, rounded or flat-bevelled rims; rotate it to bore along another axis.",
+       summary="A cylinder of radius {radius}, {height} long", version=2, upgrade=dict)  # fmt: skip
 
 
 # -- operations -----------------------------------------------------------------------------------
@@ -375,6 +397,61 @@ def _outline(ctx, inputs, p):
     if t_:
         rn["transform"] = t_
     return _build(ctx, rn)
+
+
+@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT], version=2, upgrade=dict,
+      params={"shape": ParamSpec("Shape", choices=("box", "circle", "ngon", "lasso"),
+                                 help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
+              "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
+                                help="Width (local X) and height (local Y) of the box; the circle's and n-gon's "
+                                     "diameter is the width. Z is the thickness, centred on the drawing plane"),
+              "sides": ParamSpec("Sides", "", 3, 256, 3, 16, 1, 0, integer=True, help="Corners of the n-gon"),
+              "points": ParamSpec("Outline", text=True, max_len=200_000,
+                                  help="Lasso only: the drawn outline as [[u, v], ...] in metres, in local X and Y"),
+              "corner_radius": _len("Slab rounding", "Rounds every edge of a plain slab (no corners, floor bevel, "
+                                                     "wall, copies or mirror set)", 0.0, (0.0, 0.05)),
+              "corner": _len("Corners", "Size of the outline's corners: a radius, or how far a flat cut goes back "
+                                        "along each side", 0.0, (0.0, 0.05)),
+              "corner_style": ParamSpec("Corner shape", choices=("round", "flat"), help="round: an arc; flat: a bevel"),
+              "cap": _len("Floor bevel", "Bevels the far end: a pocket's floor or a boss's top", 0.0, (0.0, 0.05)),
+              "cap_style": ParamSpec("Floor shape", choices=("round", "flat"), help="round: a fillet; flat: a bevel"),
+              "cap_end": ParamSpec("Floor side", choices=("bottom", "top"),
+                                   help="Which end the floor bevel is on: bottom for a cut, top for a boss"),
+              "wall": _len("Wall", "Keeps only a wall this thick inside the outline (0: solid)", 0.0, (0.0, 0.05)),
+              "turn": ParamSpec("Turn", "deg", -3600.0, 3600.0, -180.0, 180.0, 1.0, 2,
+                                help="Turns the outline in the drawing plane; copies and mirror keep the plane's axes"),
+              "copies": ParamSpec("Copies", choices=("none", "line", "ring"),
+                                  help="line: a row, one step apart; ring: round a centre"),
+              "count": ParamSpec("Count", "", 1, 64, 1, 16, 1, 0, integer=True, help="How many, with the first one"),
+              "step": ParamSpec("Step", **_V, help="Line: from one copy to the next, in the drawing plane"),
+              "ring_at": ParamSpec("Ring centre", **_V, help="Ring: its centre, from the outline's own"),
+              "mirror": ParamSpec("Mirror", choices=("none", "x", "y", "xy"),
+                                  help="Adds the mirrored cutter across the mirror point, along these axes"),
+              "mirror_at": ParamSpec("Mirror point", **_V, help="Where the mirror planes cross, from the outline's centre"),
+              "proud": _len("Stands past the face", "How much of the thickness is on the outer side of the face it was "
+                                                    "drawn on (kept so the cutter can be opened again)", 0.0, (0.0, 0.1)),
+              "center": _CENTER, "rotation": _ROT},
+      defaults={"shape": "box", "size": (0.1, 0.1, 0.02), "sides": 6, "points": "", "corner_radius": 0.0, "corner": 0.0,
+                "corner_style": "round", "cap": 0.0, "cap_style": "flat", "cap_end": "bottom", "wall": 0.0, "turn": 0.0,
+                "copies": "none", "count": 3, "step": (0.05, 0.0, 0.0), "ring_at": (0.0, 0.0, 0.0), "mirror": "none",
+                "mirror_at": (0.0, 0.0, 0.0), "proud": 0.0, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)},
+      summary="A {shape} cutter, {size}[, corners {corner}][, floor bevel {cap}][, wall {wall}]")  # fmt: skip
+def _outline_v2(ctx, inputs, p):
+    """A whole cutter drawn on a plane (the live cutter's node): a box, circle, n-gon or any lasso as thick as Z, with
+    round or flat corners, a floor bevel, a wall, copies in a row or a ring, and a mirror. Cut, join or inset it with
+    the usual field nodes."""
+    from ..fields import cutter as CT
+
+    if CT.plain(p):
+        return _outline(ctx, inputs, p)
+    try:
+        rn, parts = CT.recipe(p, ctx.node_id, outline_points)
+    except (ValueError, TypeError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    t = _xf(p)
+    if t:
+        rn["transform"] = t
+    return _build(ctx, rn, parts=parts)
 
 
 @node("field_edge_bevel", "Field Edge Bevel", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
