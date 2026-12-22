@@ -113,3 +113,30 @@ def test_bevelling_every_edge_refuses_nonsense():
     for bad in ({"kind": "wavy", "width": 0.01}, {"width": 0.0}, {"width": True}):
         with pytest.raises(CommandError):
             e.field_bevel_all("part", **bad)
+
+
+def test_a_pockets_corners_are_mitred():
+    e = Engine()
+    e.create_node("field_box", "part", {"size": [0.4, 0.3, 0.1]})
+    e.create_node("field_box", "pocket", {"size": [0.1, 0.08, 0.1], "center": [0, 0, 0.05]})
+    e.create_node("field_boolean", "b", {"mode": "subtract"})
+    e.connect("part", "field", "b", "a")
+    e.connect("pocket", "field", "b", "b")
+    e.set_node_flag("b", "display")
+    f = e.field(e.field_bevel_all("b", 0.01)["node"])
+    p = np.random.default_rng(5).uniform([-0.08, -0.07, 0.035], [0.08, 0.07, 0.05], (100_000, 3))
+    grown = np.clip(0.01 - (0.05 - p[:, 2]), 0, None)  # the mouth is wider by what is left of the bevel
+    void = (np.abs(p[:, 0]) < 0.05 + grown) & (np.abs(p[:, 1]) < 0.04 + grown)
+    d = f.distance(p)
+    assert not (((d > 0) != void) & (np.abs(d) > 2e-5)).any()
+
+
+def test_a_wide_bevel_costs_no_more_than_a_narrow_one():
+    _, f = make("field_box", {"size": [0.4, 0.3, 0.25]}, "chamfer", 0.1)
+    recipe = f.recipe()
+    from splatchar.model import band
+
+    tiles = sum(len(band.get(n["band"]).tiles) for n in recipe.nodes.values() if n["kind"] == "band")
+    u = np.linspace(0, 0.1, 50)
+    assert np.abs(f.distance(np.stack([0.2 - u, 0 * u, 0.025 + u], 1))).max() < 5e-5
+    assert tiles < 20_000

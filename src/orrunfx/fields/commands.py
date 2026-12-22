@@ -867,6 +867,8 @@ class FieldGestureCommands:
 
         if mode not in LC.MODES:
             raise _err(f"mode must be one of {', '.join(LC.MODES)}")
+        if node not in (self.scene.graph or {"nodes": {}})["nodes"]:
+            raise _err(f"no node {node!r}: the part this cutter was drawn on is gone")
         out: dict = {}
         self._edit(f"{mode} on {node}", lambda g: out.update(LC.insert(g, node, dict(params), mode, float(depth),
                                                                        float(inset_width))))
@@ -1012,7 +1014,14 @@ class FieldGestureCommands:
             new = BE.values(graph, b, width, style)
         except FieldError as e:
             raise _err(str(e)) from None
-        self._set_params(f"{'remove' if width == 0 else 'change'} the bevel on {b.node}", b.node, new)
+
+        def change(g):
+            if set(new) - set(g.nodes[b.node]["params"]):  # from an older scene, where it could only be round
+                g.upgrade_node(b.node)
+            for k, v in new.items():
+                g.set_param(b.node, k, v)
+
+        self._edit(f"{'remove' if width == 0 else 'change'} the bevel on {b.node}", change)
         return {"node": b.node, "what": b.what, "width": b.width if width is None else float(width),
                 "style": style or b.style}
 

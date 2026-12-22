@@ -615,9 +615,6 @@ class MainWindow(QMainWindow):
         self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
         self.sculpt_mode.attach()
         self.sculpt_panel = None  # its box, made with the Stage frame
-        from .cut_mode import CutMode
-
-        self.cut_mode = CutMode(self)  # the live cutter and Edit Bevel; last in, so its keys win while it is live
         from .draw_modes import CurveMode, RetopoMode
 
         self.curve_mode = CurveMode(self)  # Curve mode: Field Splines drawn and edited on the view
@@ -628,6 +625,10 @@ class MainWindow(QMainWindow):
 
         self.paint_mode = PaintMode(self)  # Paint mode: brushes, layers and folders on the shown field
         self.paint_mode.attach()
+        from .cut_mode import CutMode
+
+        self._preview_run = 0
+        self.cut_mode = CutMode(self)  # the live cutter and Edit Bevel; last in, so its keys win while it is live
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -5005,6 +5006,7 @@ class MainWindow(QMainWindow):
     # -- outliner ----------------------------------------------------------------------------
     def _refresh_scene(self) -> None:
         scene = self.engine.scene
+        self.cut_mode.scene_changed()
         self._show_repeatable(scene.settings.repeatable)
         if not self.pending:
             self._reserved.clear()
@@ -6025,6 +6027,7 @@ class MainWindow(QMainWindow):
         self._bake_fine(live)
         self._refresh_handles()
         self._sync_field_shelf()
+        self.cut_mode.refreshed()
         self.viewport.update()
 
     # -- viewport handles ------------------------------------------------------------------------------------
@@ -6442,6 +6445,8 @@ class MainWindow(QMainWindow):
         """Make a field modeling tool the left mouse button's job on the displayed field node."""
         if kind not in self.FIELD_TOOLS:
             raise ValueError(f"unknown field tool {kind!r}")
+        if self.edit_mode.mode != "object":  # these tools work in Object mode: the others keep the mouse
+            self.edit_mode.set_mode("object")
         self.set_tool("select")  # leaves cloth tools and resets the toolbar
         self.viewport.tool, self.viewport.field_kind = "field", kind
         for b in self.tool_buttons.values():
@@ -6736,6 +6741,7 @@ class MainWindow(QMainWindow):
             return
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
+        run = self._preview_run
 
         def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
             live, err, is_field = self._live_field_of(engine, disp, frame, data, field_view)
@@ -6751,7 +6757,7 @@ class MainWindow(QMainWindow):
             live, mesh, err = result
             if err:
                 self._log("error", f"field view: {err}", {})
-            if not self._handle_dragging():
+            if not self._handle_dragging() or run != self._preview_run:
                 return  # the drag ended (or was cancelled) while this cooked
             self.viewport.overlay_field = live
             if mesh is not False and mesh is not None:

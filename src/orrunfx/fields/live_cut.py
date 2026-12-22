@@ -76,6 +76,8 @@ class LiveCut:
         n = graph["nodes"].get(cutter)
         if n is None or n["type"] != "field_outline":
             raise FieldError(f"{cutter!r} is not a drawn cutter (a Field Outline node)")
+        if n.get("anim") or n.get("expr"):
+            raise FieldError(f"{cutter!r} has keyframes or expressions: change those in the Lens")
         p = {**CT.DEFAULTS, **n["params"]}
         user, mode = _use(graph, cutter)
         t, proud = float(p["size"][2]), float(p["proud"])
@@ -83,6 +85,8 @@ class LiveCut:
             proud = max(t - 2.0 * float(graph["nodes"][user]["params"]["depth"]), 0.0)
         elif not proud and mode != "make":
             proud = min(0.01 * extent, 0.5 * t)
+        if proud >= t:  # made thinner by hand than it stands out
+            proud = 0.5 * t
         R = sdf.rotation_matrix(p["rotation"])
         out = -1.0 if mode in ("join", "make") else 1.0
         at = _v3(p["center"]) + out * (0.5 * t - proud) * R[:, 2]
@@ -93,6 +97,18 @@ class LiveCut:
         return cls(user, at, R, p, depth, mode, proud, width, cutter)
 
     # -- what it is now --------------------------------------------------------------------------------------------
+    def fitted(self, name: str) -> float:
+        """``corner`` or ``cap`` as wide as there is room for now: they come back when the cut grows again."""
+        w, h = self.p["size"][:2]
+        if name == "cap":
+            return min(self.p["cap"], self.depth, 0.49 * min(w, h))
+        if self.p["corner"] <= 0:
+            return 0.0
+        from ..core.field_nodes import outline_points
+
+        pts = CT.base_points(self.p, outline_points)
+        return 0.0 if pts is None else min(self.p["corner"], CT.corner_limit(pts, self.p["corner_style"]))
+
     def params(self) -> dict:
         """The Field Outline node's parameters."""
         from splatchar.model.gesture import _euler_xyz
@@ -103,7 +119,8 @@ class LiveCut:
             lo, t = -2.0 * self.depth, 2.0 * self.depth + self.lift
         elif self.mode == "make":
             lo, t = 0.0, self.depth
-        p = {**self.p, "size": [self.p["size"][0], self.p["size"][1], t], "proud": 0.0 if self.mode == "make" else self.lift,
+        p = {**self.p, "corner": self.fitted("corner"), "cap": self.fitted("cap"),
+             "size": [self.p["size"][0], self.p["size"][1], t], "proud": 0.0 if self.mode == "make" else self.lift,
              "cap_end": "top" if self.mode in ("join", "make") else "bottom",
              "center": [float(v) for v in self.at + (lo + 0.5 * t) * self.R[:, 2]], "rotation": _euler_xyz(self.R)}
         if self.mode == "inset":
@@ -148,7 +165,7 @@ class LiveCut:
         rows = [f"{self.mode.title()} {p['shape']}", f"{shape} × {mm(self.depth)} mm"]
         for k, word in (("corner", "Corners"), ("cap", "Floor")):
             if p[k] > 0 or self.drive == k:
-                rows.append(f"{word} {p[k + '_style']} {mm(p[k])} mm")
+                rows.append(f"{word} {p[k + '_style']} {mm(self.fitted(k))} mm")
         if p["wall"] > 0 or self.drive == "wall":
             rows.append(f"Wall {mm(p['wall'])} mm")
         if p["copies"] != "none":
@@ -268,11 +285,24 @@ class LiveCut:
         p = self.params()
         if self.cutter is None:
             return insert(g, self.node, p, self.mode, self.depth, self.inset_width)
+        if g.nodes[self.cutter].get("version", 1) < 2:  # from an older scene: it takes the new node's settings
+            g.upgrade_node(self.cutter)
         for k, v in p.items():
             g.set_param(self.cutter, k, v)
         n = g.nodes.get(self.node)
         if n is not None and n["type"] == "field_boolean" and self.mode in ("cut", "join"):
-            g.set_param(self.node, "mode", "union" if self.mode == "join" else "subtract")
+            want = "union" if self.mode == "join" else "subtract"
+            if n["params"].get("mode") != want:
+                rest = [lk for lk in g.links if lk["to"] == self.node and lk["in"] == "b" and lk["from"] != self.cutter]
+                if rest:  # the other cutters in there stay as they are: this one moves to a boolean of its own
+                    from .commands import _insert_after
+
+                    g.disconnect(self.cutter, "field", self.node, "b")
+                    b = g.add_node("field_boolean", g.unique_id(f"{self.node}_{self.mode}", numbered=True), {"mode": want})
+                    _insert_after(g, self.node, b, "a")
+                    g.connect(self.cutter, "field", b, "b")
+                    return {"outline": self.cutter, "boolean": b}
+                g.set_param(self.node, "mode", want)
         elif n is not None and n["type"] == "field_groove":
             g.set_param(self.node, "depth", self.depth)
         return {"outline": self.cutter, **({"boolean": self.node} if n is not None and n["type"] == "field_boolean" else {})}

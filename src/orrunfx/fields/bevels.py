@@ -124,7 +124,10 @@ def _stops(f, run: dict, cell: float, slack: float) -> list[tuple[np.ndarray, np
     """The planes (point, normal the bevel is kept on) at a run's ends: the wall an edge runs into, or a little past an
     end in the open, where there is nothing to cut."""
     out = []
-    for at, way in run["ends"]:
+    for k, (at, way) in enumerate(run["ends"]):
+        if k in run["mitres"]:
+            out.append((at, run["mitres"][k][0]))
+            continue
         if f.distance((at + 0.05 * cell * way)[None])[0] > 0.01 * cell:
             out.append((at + slack * way, -way))
             continue
@@ -134,6 +137,25 @@ def _stops(f, run: dict, cell: float, slack: float) -> list[tuple[np.ndarray, np
         n = _normals(f, q[None], 0.01 * cell)[0]
         out.append((at, n if n @ way < -0.3 else -way))
     return out
+
+
+def _mitres(runs: list[dict], cell: float) -> None:
+    """Where two edges meet at a corner that turns into the part, as round a pocket's mouth, each bevel goes on past its
+    end up to the plane halfway between them. Puts the plane's normal (kept on the run's side) and how far a bevel
+    one wide reaches past the end, in ``run["mitres"]`` by the end's number."""
+    for r in runs:
+        r["mitres"] = {}
+    ends = [(r, i, *e, int(np.argmin(np.linalg.norm(r["x"] - e[0], axis=1)))) for r in runs for i, e in enumerate(r["ends"])]
+    for k, (r, i, at, way, x) in enumerate(ends):
+        for s, _, at2, way2, x2 in ends[k + 1:] + ends[:k]:
+            if s is r or np.linalg.norm(at - at2) > 0.6 * cell:
+                continue
+            for mine, o in ((r["n0"][x], r["n1"][x]), (r["n1"][x], r["n0"][x])):
+                if max(mine @ s["n0"][x2], mine @ s["n1"][x2]) < _CREASE or -way2 @ o < 0.05:
+                    continue  # no face in common, or a corner that sticks out: there both cuts simply go on
+                n = way2 - way
+                half = 0.5 * np.linalg.norm(n)  # the sine of half the corner's angle
+                r["mitres"][i] = (n / (2 * half), 1.0 / max(half, 0.25))
 
 
 def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
@@ -153,7 +175,8 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     runs = edge_runs(g, (near + i0) * cell, cell)
     # edges that run the same way rarely meet: taken together they fill the fewest stores (three for a box)
     runs.sort(key=lambda r: (int(np.argmax(np.abs(r["t"]).mean(0))), -len(r["x"])))
-    fine = 0.5 * cell
+    _mitres(runs, cell)
+    fine = max(0.5 * cell, width / 16)  # a bevel is flat across: a wide one needs no finer grid
     size = SPAN * fine
     loc = np.stack(np.meshgrid(*[np.arange(TILE)] * 3, indexing="ij"), -1).reshape(-1, 3)
     stores: list = []
@@ -161,7 +184,7 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     for run in runs:
         x = run["x"]
         tree = cKDTree(x)
-        far = 1.2 * width + 2 * fine
+        far = max([1.2, *(1.1 * m[1] for m in run["mitres"].values())]) * width + 2 * fine
         lo, hi = (np.floor(v / size).astype(np.int64) for v in (x.min(0) - far, x.max(0) + far))
         t = np.stack(np.meshgrid(*[np.arange(lo[a], hi[a] + 1) for a in range(3)], indexing="ij"), -1).reshape(-1, 3)
         t = t[tree.query((t.astype(np.float64) + 0.5) * size, distance_upper_bound=far + 0.87 * size, workers=-1)[0]
@@ -174,7 +197,7 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
         t, vals, v = t[some], vals[some], v.reshape(len(t), -1, 3)[some]
         stop = np.full(vals.shape, np.inf)
         for at, n in _stops(g, run, cell, 2 * fine):
-            by = np.linalg.norm(v - at, axis=-1) < 3 * width + 2 * size
+            by = np.linalg.norm(v - at, axis=-1) < 5 * width + 2 * size
             stop = np.where(by.any(1)[:, None], np.minimum(stop, (v - at) @ n), stop)
         keys = {(int(k[0]), int(k[1]), int(k[2])) for k in t}
         at = next((i for i, h in enumerate(held) if not h & keys), None)

@@ -128,7 +128,7 @@ def test_a_cut_stays_live_and_shows_itself_until_a_click(hand):
     assert w.engine.scene.graph["display"] == "plate"
 
 
-@pytest.mark.parametrize("how", ["esc", "right", "tool", "undo"])
+@pytest.mark.parametrize("how", ["esc", "right", "tool", "undo", "mode"])
 def test_giving_up_leaves_the_part_alone(hand, how):
     w, v = hand.w, hand.v
     before = copy.deepcopy(w.engine.scene.graph)
@@ -141,8 +141,11 @@ def test_giving_up_leaves_the_part_alone(hand, how):
         QTest.mouseClick(v, Qt.RightButton, Qt.NoModifier, QPoint(300, 300))
     elif how == "undo":
         QTest.keyClick(v, Qt.Key_Z, Qt.ControlModifier)
+    elif how == "mode":
+        assert w.edit_mode.set_mode("edit")
     else:
         w.set_tool("select")
+    assert w.cut_mode.cut is None and v.overlay_field.node == "plate"  # at once, not when the view is cooked again
     assert w.cut_mode.cut is None and v.field_label is None and v.field_preview is None
     hand.wait(lambda: v.overlay_field.field.distance(np.array([[0.0, 0.0, 0.019]]))[0] < 0)
     assert w.engine.scene.graph == before
@@ -211,8 +214,8 @@ def test_edit_bevel_drags_switches_and_removes(hand):
 
 
 def test_a_panel_takes_fewer_actions_than_before(hand):
-    """Gate 11: a pocket with cut corners and a bevelled floor, a ring of four through holes, a raised pad, and flat
-    bevels over all of it."""
+    """Gate 11: a pocket with cut corners and a bevelled floor, four mirrored through holes, and a flat bevel on every
+    edge of it all. (F4b's panel of 12 commands has other parts: the counts show the order of size, not a race.)"""
     w = hand.w
     hand.drag((-0.08, -0.06, TOP), (0.08, 0.06, TOP))
     for k in (Qt.Key_B, Qt.Key_Q):
@@ -220,6 +223,7 @@ def test_a_panel_takes_fewer_actions_than_before(hand):
     hand.click((0.08, 0.06, TOP))
     hand.wait(lambda: len(hand.nodes()) == 3 and not w.busy)
     w.set_draw_cut(shape="circle", mode="cut")
+    hand.actions += 1
     hand.wait(lambda: w.viewport.overlay_field is not None)
     hand.drag((0.16, 0.11, TOP), (0.17, 0.11, TOP))
     hand.key(Qt.Key_1)
@@ -233,3 +237,28 @@ def test_a_panel_takes_fewer_actions_than_before(hand):
     hand.actions += 1
     hand.wait(lambda: any(n["type"] == "field_filter" for n in hand.nodes().values()) and not w.busy)
     assert hand.actions < 12
+
+
+def test_no_key_reaches_the_scene_and_a_changed_part_ends_the_cut(hand):
+    w = hand.w
+    w.pick_node("plate")
+    hand.drag((-0.05, -0.05, TOP), (0.05, 0.03, TOP))
+    for k in (Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_F, Qt.Key_BracketLeft):
+        hand.key(k)
+    assert "plate" in hand.nodes() and w.cut_mode.cut is not None and not w.pending
+    w.send("set_node_param", name="plate", param="corner_radius", value=0.004)
+    hand.wait(lambda: w.cut_mode.cut is None)
+    assert w.viewport.field_label is None and w.viewport.field_preview is None
+
+
+def test_the_next_cut_can_be_drawn_before_the_last_one_has_landed(hand):
+    w = hand.w
+    hand.drag((-0.15, -0.1, TOP), (-0.1, -0.05, TOP))
+    hand.move(hand.px((-0.1, -0.05, TOP)) + QPoint(0, 30))
+    hand.wait(lambda: w.viewport.overlay_field.node != "plate")
+    hand.key(Qt.Key_Return)
+    hand.drag((0.05, 0.0, TOP), (0.1, 0.05, TOP))
+    hand.wait(lambda: len(hand.nodes()) == 3 and not w.busy)
+    assert w.cut_mode.cut is not None
+    hand.key(Qt.Key_Return)
+    hand.wait(lambda: len(hand.nodes()) == 4 and not w.busy)

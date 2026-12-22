@@ -23,7 +23,7 @@ SEAMS = {"round": "round", "chamfer": "flat", "smooth": "smooth"}
 @dataclass
 class Bevel:
     """One bevel in the graph: the ``node`` that holds it, ``what`` it is in words, its ``width`` (m) and ``style``
-    (round, flat, or another seam's name). ``at`` tells ``values`` where on the node it is."""
+    (round, flat or smooth). ``at`` tells ``values`` where on the node it is."""
 
     node: str
     what: str
@@ -51,8 +51,8 @@ def bevels_of(graph: dict, node: str) -> list[Bevel]:
         n = graph["nodes"][k]
         t, p = n["type"], n["params"]
         num = lambda name, p=p: float(p.get(name) or 0.0) if not isinstance(p.get(name), (dict, str)) else 0.0  # noqa: E731
-        if t == "field_boolean" and p.get("seam", "sharp") != "sharp" and num("radius") > 0:
-            out.append(Bevel(k, "seam", num("radius"), SEAMS.get(p["seam"], p["seam"]), ("seam",)))
+        if t == "field_boolean" and p.get("seam") in SEAMS and num("radius") > 0:
+            out.append(Bevel(k, "seam", num("radius"), SEAMS[p["seam"]], ("seam",)))
         elif t == "field_box" and num("corner_radius") > 0:
             out.append(Bevel(k, "every edge of the box", num("corner_radius"), p.get("corner_style", "round"),
                              ("size", "corner_radius", "corner_style")))
@@ -95,8 +95,6 @@ def values(graph: dict, b: Bevel, width: float | None = None, style: str | None 
         return {"radius": width, **({"seam": "chamfer" if style == "flat" else "round"} if style else {})}
     if b.at[0] == "size":
         _, size, how = b.at
-        if style and how not in p:
-            raise FieldError(f"{b.node} is from an older scene and can only be round: upgrade the node first")
         return {size: max(width, 0.0), **({how: style} if style else {})}
     if b.at[0] == "filter":
         inside = p["filter"] in ("fillet", "chamfer_inside")

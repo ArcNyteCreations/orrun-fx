@@ -49,7 +49,27 @@ def corner_limit(pts: np.ndarray, style: str) -> float:
     use = np.tan(0.5 * np.clip(turn, 0.0, 3.0)) if style == "round" else (turn > 0.1).astype(float)
     need = use + np.roll(use, -1)
     ok = need > 1e-6
-    return 0.999 * float((size[ok] / need[ok]).min()) if ok.any() else 0.0
+    r = 0.999 * float((size[ok] / need[ok]).min()) if ok.any() else 0.0
+    if style == "flat" or _fits(pts, r):
+        return r
+    lo, hi = 0.0, r  # a thin neck: no rounder than half of it, or the outline would turn inside out there
+    for _ in range(30):
+        m = 0.5 * (lo + hi)
+        lo, hi = (m, hi) if _fits(pts, m) else (lo, m)
+    return 0.98 * lo
+
+
+def _fits(pts: np.ndarray, r: float) -> bool:
+    """Whether the polygon moved in by ``r`` is still ``r`` away from every side of the first."""
+    q = inset(pts, r)
+    b = np.roll(q, -1, 0) - q
+    a = np.roll(pts, -1, 0) - pts
+    if ((a * b).sum(1) < 0).any():
+        return False
+    q = np.concatenate([q + s * b for s in (0.0, 0.25, 0.5, 0.75)])
+    t = np.clip(((q[:, None] - pts) * a).sum(-1) / (a * a).sum(-1), 0.0, 1.0)
+    d = np.linalg.norm(q[:, None] - pts - t[..., None] * a, axis=-1).min(1)
+    return bool((d > 0.999 * r).all())
 
 
 def cut_corners(pts: np.ndarray, size: float) -> np.ndarray:

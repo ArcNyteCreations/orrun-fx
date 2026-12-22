@@ -325,6 +325,8 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
         loop = uv - mid
         keep = np.r_[True, np.linalg.norm(np.diff(loop, axis=0), axis=1) > 1e-9]  # snapping can stack points
         loop = loop[keep]
+        while len(loop) > 1 and np.linalg.norm(loop[-1] - loop[0]) <= 1e-9:  # drawn back to where it began
+            loop = loop[:-1]
         if len(loop) < 3:
             raise FieldError("the lasso is too small for the grid")
         w, h = np.ptp(loop, axis=0)

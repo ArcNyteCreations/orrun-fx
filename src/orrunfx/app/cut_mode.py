@@ -33,6 +33,8 @@ class CutMode(QObject):
         self._anchor = (0.0, 0.0)
         self._mods = None
         self._swallow = False  # the release that belongs to a press we took
+        self._part = None  # the view and the scene as they were before the cut went live
+        self._scene: dict = {}
         self.view.installEventFilter(self)
 
     @property
@@ -109,6 +111,9 @@ class CutMode(QObject):
 
     # -- live ------------------------------------------------------------------------------------------------------
     def go_live(self, cut: LC.LiveCut, pos) -> None:
+        import copy
+
+        self._part, self._scene = self.view.overlay_field, copy.deepcopy(self.win.engine.scene.graph)
         self.cut, self.paused, self.moved, self.pos = cut, False, False, tuple(pos)
         self._regrab()
         self.show()
@@ -171,7 +176,8 @@ class CutMode(QObject):
         """The outline, the tag and the real cut."""
         cut, v = self.cut, self.view
         v.field_preview = cut.outlines()
-        self.win._field_dims({"cursor": self.pos}, cut.text() + ("\nPaused (Tab)" if self.paused else ""))
+        more = "\nPaused (Tab)" if self.paused else "\nSpace: right through" if self._goes_through() else ""
+        self.win._field_dims({"cursor": self.pos}, cut.text() + more)
 
         def change(g):
             out = cut.put(g)
@@ -203,13 +209,18 @@ class CutMode(QObject):
         self._regrab()
         self.show()
 
-    def confirm(self) -> None:
+    def _goes_through(self) -> bool:
+        return not self.moved and self.cut.cutter is None and self.cut.mode in ("cut", "slice")
+
+    def confirm(self, through: bool = False) -> None:
         """One undo step with what the view shows."""
         cut = self.cut
         self._end()
         st = self.win.field_tool_settings
         if cut.cutter is None:
-            st["cut_depth"], st["mode"] = cut.depth, cut.mode
+            st["mode"] = cut.mode
+            if not through:
+                st["cut_depth"] = cut.depth  # the next cut starts as deep
             args = {"node": cut.node, "params": cut.params(), "mode": cut.mode, "depth": cut.depth,
                     "inset_width": cut.inset_width}  # fmt: skip
             self.win.send_args("field_cut_live", args)
@@ -223,23 +234,43 @@ class CutMode(QObject):
 
     def confirm_through(self) -> None:
         """Space: done; before the mouse has set a depth, right through the part."""
-        cut = self.cut
-        if not self.moved and cut.cutter is None and cut.mode in ("cut", "slice"):
-            cut.through(self.win.engine._gesture_field(cut.node, float(self.win.slider.value())))
-        self.confirm()
+        through = self._goes_through()
+        if through:
+            self.cut.through(self.win.engine._gesture_field(self.cut.node, float(self.win.slider.value())))
+        self.confirm(through)
 
     def cancel(self) -> None:
         """Nothing changes, and the view goes back to the part."""
         if self.cut is None:
             return
         self._end()
+        self.view.overlay_field = self._part  # at once: the next shape is drawn on the part, not on the preview
         self.win.status_left.setText("Cut given up")
         self.win._refresh_flags()
+
+    def scene_changed(self) -> None:
+        """After any change to the scene: a live cut whose part (or cutter) is gone or was changed is given up."""
+        if self.cut is None or self.win.pending:  # the cut before this one may still be on its way in
+            return
+        now, was = self.win.engine.scene.graph["nodes"], self._scene["nodes"]
+        for k in {self.cut.node, self.cut.cutter or self.cut.node}:
+            if k in now and now[k] == was.get(k, now[k]):
+                continue
+            self._end()
+            self.win.notice("The part changed, so the live cut was given up", 4000)
+            return
+
+    def refreshed(self) -> None:
+        """The view was cooked again (another frame): the live cut goes back into it."""
+        if self.cut is not None:
+            self._part = self.view.overlay_field
+            self.show()
 
     def _end(self) -> None:
         self.cut, self.paused = None, False
         self.view.field_preview = self.view.field_label = None
         self.win._preview_pending = None
+        self.win._preview_run += 1  # one still cooking is not shown any more
         self.view.update()
 
     # -- Edit Bevel ------------------------------------------------------------------------------------------------
@@ -405,8 +436,10 @@ class CutMode(QObject):
                 return self.cancel
             if k == Qt.Key.Key_Tab:
                 return self.pause
-            # every other letter does nothing: a tool's key must not start something else under a live cutter
-            return (lambda: self.key(letter)) if letter else None
+            if Qt.Key.Key_F1 <= k <= Qt.Key.Key_F35 or k in (Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt):
+                return None
+            # every other key does nothing: Delete or a tool's letter must not change the scene under a live cutter
+            return lambda: self.key(letter) if letter else None
         if mods & CTRL or v.tool != "field":
             return None
         if self._drawing():

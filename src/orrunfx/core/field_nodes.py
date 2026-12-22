@@ -138,7 +138,8 @@ _shape("field_box", "Field Box",
        lambda p: {"kind": "box", "size": [float(v) for v in p["size"]], "round": float(p["corner_radius"]),
                   **({"flat": True} if p["corner_style"] == "flat" else {})},
        "A box with exact sharp, rounded or flat-bevelled edges.",
-       summary="A {size} box[, edges {corner_style} {corner_radius}]", version=2, upgrade=dict)  # fmt: skip
+       summary="A {size} box[, edges {corner_style} {corner_radius}]", version=2,
+       upgrade=lambda p: {**p, "corner_style": "round"})  # fmt: skip
 _shape("field_cylinder", "Field Cylinder",
        {"radius": _len("Radius", "Radius of the round side"), "height": _len("Height", "Length along its axis (local Z)"),
         "edge_radius": _len("Edge radius", "Rounds or bevels the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2)),
@@ -147,7 +148,8 @@ _shape("field_cylinder", "Field Cylinder",
        lambda p: {"kind": "cylinder", "radius": float(p["radius"]), "height": float(p["height"]),
                   "round": float(p["edge_radius"]), **({"flat": True} if p["edge_style"] == "flat" else {})},
        "A capped cylinder along local Z with sharp, rounded or flat-bevelled rims; rotate it to bore along another axis.",
-       summary="A cylinder of radius {radius}, {height} long", version=2, upgrade=dict)  # fmt: skip
+       summary="A cylinder of radius {radius}, {height} long", version=2,
+       upgrade=lambda p: {**p, "edge_style": "round"})  # fmt: skip
 
 
 # -- operations -----------------------------------------------------------------------------------
@@ -399,7 +401,13 @@ def _outline(ctx, inputs, p):
     return _build(ctx, rn)
 
 
-@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT], version=2, upgrade=dict,
+def _outline_v1_to_v2(p: dict) -> dict:
+    from ..fields.cutter import DEFAULTS
+
+    return {**DEFAULTS, "corner": 0.0, **p}
+
+
+@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT], version=2, upgrade=_outline_v1_to_v2,
       params={"shape": ParamSpec("Shape", choices=("box", "circle", "ngon", "lasso"),
                                  help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
               "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
