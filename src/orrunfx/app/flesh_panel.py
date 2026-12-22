@@ -316,6 +316,12 @@ class FleshPanel(QWidget):
             self.busy = ""
         self.reload()
 
+    def selected(self) -> None:
+        """Another object is selected: work on that character."""
+        if self.isVisible() and self._character() != self.name:
+            self.part = None
+            self.reload()
+
     def showEvent(self, e):
         super().showEvent(e)
         self.reload()
@@ -380,16 +386,26 @@ class FleshPanel(QWidget):
         """A click in the view with the skin off: the part under it, or none."""
         a = next(iter(self._held.values()), None)
         layers = self.win.viewport.flesh_layers.get(self.name, {})
-        if a is None or layers.get("skin", True) or not self.info.get("on"):
+        if a is None or self.name in self.win.viewport.hidden or layers.get("skin", True) or not self.info.get("on"):
             return False
         from .picking import ray_triangle_hit
 
         hits = [(*h, k) for k in UNDER_SKIN if k in layers and (k != "fat" or "breasts" not in layers) and (h := ray_triangle_hit(o, d, *layers[k]))]
         part = a.part_at(min(hits)[2], min(hits)[1]) if hits else None
-        if part is None:
+        if part is None or self._in_front(o, d) < min(hits)[0]:
             return False
         self.pick(part)
         return True
+
+    def _in_front(self, o, d) -> float:
+        """How far along a click the nearest garment or solid body is."""
+        from .picking import object_boxes, ray_obb, ray_triangle_hit
+
+        view, scene = self.win.viewport, self.win.engine.scene
+        solid = {b.name for b in scene.rigid_boxes}
+        far = [h[0] for c in view.cloth().values() if (h := ray_triangle_hit(o, d, c["points"], c["triangles"]))]
+        far += [t for n, c, R, half in object_boxes(scene, view.snapshot, view.hidden) if n in solid and (t := ray_obb(o, d, c, R, half)) is not None]
+        return min(far, default=float("inf"))
 
     def test(self, moves: list | None) -> None:
         self._send("flesh_test", "Playing the test poses…", moves=moves)

@@ -8,6 +8,7 @@ to look at. A character with flesh is baked, dressed and rendered like any other
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ..core import progress
@@ -25,7 +26,8 @@ SLIDERS = {
     "smooth": ("Fold smoothing", "smooth", None, 1.0, "Off keeps every crease the simulation makes"),
 }
 # what a test pose missed -> (words, settings times this, what that does)
-FIXES = {"inside_out_pct": ("Some tissue turned inside out", {"substeps": 2}, "Take smaller steps"),
+FIXES = {"broke_down": ("The simulation broke down", {"substeps": 2}, "Take smaller steps"),
+         "inside_out_pct": ("Some tissue turned inside out", {"substeps": 2}, "Take smaller steps"),
          "crossed_pct": ("Skin passes through itself", {"substeps": 2}, "Take smaller steps"),
          "stretch_p99": ("Skin stretched to more than twice its size", {"fat": 0.5}, "Soften the fat"),
          "volume_pct": ("The body changes volume", {"volume": 4}, "Keep volume harder"),
@@ -42,7 +44,7 @@ def slider_at(key: str, value: float) -> float:
     import math
 
     _, _, lo, hi, _ = SLIDERS[key]
-    t = value / hi if lo is None else math.log(value / lo) / math.log(hi / lo)
+    t = value / hi if lo is None else math.log(max(value, min(lo, hi)) / lo) / math.log(hi / lo)
     return min(1.0, max(0.0, t))
 
 
@@ -87,25 +89,22 @@ class FleshCommands:
         names = ", ".join(c.name for c in self.scene.characters) or "none yet"
         raise _err(f"no character named {name!r} (there are: {names})")
 
+    @contextmanager
+    def _flesh_step(self):
+        """Every change inside is one undo step."""
+        last = self._undo[-1] if self._undo else None
+        yield
+        new = next((i + 1 for i in range(len(self._undo) - 1, -1, -1) if self._undo[i] is last), 0)  # a full history drops old steps
+        del self._undo[new + 1:]
+
     def _flesh_put(self, name: str, tier: str, flesh: dict) -> None:
         """Tier and settings together, one undo step."""
         c = self._flesh_character(name)
-        if c.tier != tier and (c.flesh or flesh):
-            self._flesh_swap(name, tier, flesh)
-        elif c.tier != tier:
-            self.set_param(name, "tier", tier)
-        elif c.flesh != flesh:
-            self.set_param(name, "flesh", flesh)
-
-    def _flesh_swap(self, name: str, tier: str, flesh: dict) -> None:
-        """Between tiers whose settings have other names: through no settings at all."""
-        at = len(self._undo)
-        if self._flesh_character(name).flesh:
-            self.set_param(name, "flesh", {})
-        self.set_param(name, "tier", tier)
-        if flesh:
-            self.set_param(name, "flesh", flesh)
-        del self._undo[at + 1:]
+        with self._flesh_step():
+            if c.tier != tier:
+                self.set_param(name, "tier", tier)  # drops the settings: they have other names
+            if self._flesh_character(name).flesh != flesh:
+                self.set_param(name, "flesh", flesh)
 
     def flesh_info(self, name: str) -> dict[str, Any]:
         """How far a character's flesh is set up: on or off, why it can't be (``refusal``), whether its anatomy is fitted and
@@ -156,18 +155,18 @@ class FleshCommands:
         why = setup.refusal(ch)
         if why:
             raise _err(f"{name} can't have simulated muscle and skin: {why}")
-        flesh = {**(c.flesh if c.tier == "tissue" else {}), **QUALITY[quality]}
+        on = c.tier == "tissue"
+        flesh = {**(c.flesh if on else {}), **QUALITY[quality]}
         try:
             setup.prepare(ch, c.package, TissueSettings.of(flesh), _steps())
         except ValueError as e:  # not a body the rig can measure, or a bad setting
             raise _err(f"could not set up the flesh of {name}: {e}") from None
-        at = len(self._undo)
-        if c.tier != "tissue":
-            self.__dict__.setdefault("_flesh_was", {})[name] = (c.tier, dict(c.flesh), c.activation)
-        self._flesh_put(name, "tissue", flesh)
-        if c.activation != "motion" and not c.muscles:  # nobody keyed a muscle: they flex with the motion by themselves
-            self.set_param(name, "activation", "motion")
-        del self._undo[at + 1:]
+        if not on:  # what flesh_remove goes back to
+            flesh["before"] = {"tier": c.tier, "flesh": dict(c.flesh), "activation": c.activation}
+        with self._flesh_step():
+            self._flesh_put(name, "tissue", flesh)
+            if c.activation != "motion" and not c.muscles:  # nobody keyed a muscle: they flex with the motion by themselves
+                self.set_param(name, "activation", "motion")
         return self.flesh_info(name)
 
     def flesh_set(self, name: str, sliders: dict | None = None, settings: dict | None = None) -> dict[str, Any]:
@@ -238,7 +237,10 @@ class FleshCommands:
                 def say(k, n, i=i, m=m):
                     progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
 
-                r = check.run(solver, m, int(frames), say)
+                try:
+                    r = check.run(solver, m, int(frames), say)
+                except RuntimeError:  # out of range: a finding like any other, and the other poses still run
+                    r = {"move": m, "misses": ["broke_down"]}
                 r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": {q: _held(q, x * getattr(s, q)) for q, x in FIXES[k][1].items()}} for k in r["misses"]]
                 got[m] = r
         finally:
@@ -252,10 +254,9 @@ class FleshCommands:
         the fitted anatomy stays on disk). One undo step."""
         c = self._flesh_character(name)
         if c.tier == "tissue":
-            tier, flesh, activation = getattr(self, "_flesh_was", {}).get(name, ("hero", {}, c.activation))
-            at = len(self._undo)
-            self._flesh_put(name, tier, flesh)
-            if c.activation != activation:
-                self.set_param(name, "activation", activation)
-            del self._undo[at + 1:]
+            was = {"tier": "hero", "flesh": {}, "activation": c.activation, **c.flesh.get("before", {})}
+            with self._flesh_step():
+                self._flesh_put(name, was["tier"], dict(was["flesh"]))
+                if c.activation != was["activation"]:
+                    self.set_param(name, "activation", was["activation"])
         return self.flesh_info(name)

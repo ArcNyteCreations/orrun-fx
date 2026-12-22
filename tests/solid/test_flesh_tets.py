@@ -84,11 +84,7 @@ def test_free_muscle_shortens_to_the_worked_out_length(core_cls):
 
 def test_same_run_as_a_separate_double_precision_solver(core_cls):
     """A dynamic bend with muscle pull, step by step, against numpy + scipy Newton (docs/plans/flesh-arm-test.md)."""
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).parents[2] / "experimental" / "flesh-arm"))
-    from reference import Reference
+    from flesh_reference import Reference
 
     m = model(8e3, 5e5, nx=2, ny=2, nz=6)
     m.set_fibres(np.arange(len(m.tet)), np.tile([0.1, 0, 1.0], (len(m.tet), 1)), 0, 1e5, 0.6, 3e4)

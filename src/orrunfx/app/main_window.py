@@ -2312,6 +2312,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(False)
         self._fill_props()
         self._refresh_handles()
+        self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
         """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
@@ -5443,6 +5444,7 @@ class MainWindow(QMainWindow):
             self._refresh_anim()
         self.show_props("object")
         self._refresh_handles()
+        self.flesh_panel.selected()
         for i in range(self.outliner.topLevelItemCount()):
             g = self.outliner.topLevelItem(i)
             for k in range(g.childCount()):

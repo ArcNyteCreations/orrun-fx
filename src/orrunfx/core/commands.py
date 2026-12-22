@@ -1157,6 +1157,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 except KeyError as e:
                     raise CommandError(str(e)) from None
             self._checkpoint(f"set {name}.{param}")
+            if isinstance(obj, Character) and param == "tier" and value != obj.tier and "tissue" in (value, obj.tier):
+                obj.flesh = {}  # simulated flesh has settings of its own names: neither solver knows the other's
             setattr(obj, param, value)
             self._invalidate()
             return self.get_object(name)

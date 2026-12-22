@@ -77,6 +77,11 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def rig_flesh(tier: str, flesh: dict) -> dict:
+    """The settings the Pose tool's quick skin takes from a character: none from simulated flesh, whose names it does not know."""
+    return {} if tier == "tissue" else dict(flesh)
+
+
 def character_store(c: Character) -> dict:
     """The character's channels as an animation store (owner = its name, frames at ``c.fps``)."""
     return {"channels": {f"{c.name}/{p}": ch for p, ch in (c.channels or {}).items()}, "layers": []}
@@ -768,6 +773,8 @@ class CharacterSolver:
         for run in self.runs:
             if run.obj.name in thawed and run.frame < self._target:
                 run.frame = self._target
+                if run.obj.tier == "tissue":
+                    run.flesh.reset()  # simulated flesh feels the jump as motion: start it again in the pose of now
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
                 moved = True
@@ -943,12 +950,15 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     one = copy.deepcopy(c)
     scene.characters = [one]
     solver = CharacterSolver()
-    solver.build(scene, device)
-    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
-    n = int(math.ceil((last + after) * fps)) if last > 0 else 0
-    frames = [solver.skin_mesh(c.name)[0]]
-    for f in range(1, n + 1):
-        solver.advance_to(f / fps)
-        frames.append(solver.skin_mesh(c.name)[0])
-    tris = solver.runs[0].triangles
+    try:
+        solver.build(scene, device)
+        last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+        n = int(math.ceil((last + after) * fps)) if last > 0 else 0
+        frames = [solver.skin_mesh(c.name)[0]]
+        for f in range(1, n + 1):
+            solver.advance_to(f / fps)
+            frames.append(solver.skin_mesh(c.name)[0])
+        tris = solver.runs[0].triangles
+    finally:
+        solver.close()  # simulated flesh holds a whole solver on the graphics card
     return np.arange(len(frames)) / fps, np.stack(frames), np.asarray(tris), SKIN_FRICTION

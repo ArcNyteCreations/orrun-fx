@@ -138,8 +138,8 @@ jobs:
           # nightly run all of them. A skipped required job counts as passed. Shared test setup runs them all.
           shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
-          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields)/' audio
-          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/' zozo
+          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|flesh)/' audio
+          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields|flesh)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
           want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore

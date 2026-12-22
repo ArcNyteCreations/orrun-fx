@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import zipfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -56,7 +58,7 @@ def _load(path: Path) -> dict | None:
     try:
         with np.load(path, allow_pickle=False) as d:
             return {k: d[k] for k in d.files}
-    except (OSError, ValueError, KeyError, EOFError):  # none yet, or half a file: make it again
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):  # none yet, or half a file: make it again
         return None
 
 

@@ -13,7 +13,7 @@ from .bust import Bust
 from .parts import MUSCLE_USUAL, checked
 from .pose import BonePose, carried
 from .shapes import PARTS
-from .tissue import EDGE
+from .tissue import EDGE, REGIONS
 
 GAP, INSET = 0.002, 0.004  # [m] two touching skins open this much each; the solid bones sit this far inside the real ones
 BELLY = (0.12, 0.35)  # along a muscle, from each end: no pull before the first, full pull after the second (tendon ends)
@@ -49,10 +49,17 @@ class TissueSettings:
 
     @classmethod
     def of(cls, values: dict) -> TissueSettings:
-        s = cls(**values)
+        s = cls(**{k: v for k, v in values.items() if k != "before"})  # "before": what switching the flesh off goes back to
         for k, (lo, hi) in LIMITS.items():
             if not lo <= getattr(s, k) <= hi:
                 raise ValueError(f"flesh setting {k} must be between {lo:g} and {hi:g}, not {getattr(s, k)!r}")
+        for k in ("substeps", "newton", "cg"):
+            if getattr(s, k) != int(getattr(s, k)):
+                raise ValueError(f"flesh setting {k} is a whole number, not {getattr(s, k)!r}")
+            setattr(s, k, int(getattr(s, k)))
+        side, _, joint = str(s.region).partition(" ")
+        if s.region != "body" and not (side in ("left", "right") and joint in REGIONS):
+            raise ValueError(f"flesh setting region is body, or left or right and one of {', '.join(REGIONS)}, not {s.region!r}")
         s.parts = checked(s.parts)
         return s
 
