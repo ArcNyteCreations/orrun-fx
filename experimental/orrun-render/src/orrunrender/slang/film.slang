@@ -22,6 +22,7 @@ import spectral;
 import hair;
 import hole;
 import glow;
+import portal;
 
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
@@ -67,10 +68,13 @@ import glow;
 #ifndef FEAT_STARS  // stars behind everything (hole.py Stars)
 #define FEAT_STARS 0
 #endif
+#ifndef FEAT_PORTAL  // see-through portals (portal.py)
+#define FEAT_PORTAL 0
+#endif
 // Scenes with a black hole or glowing points and curves split the directions at a surface by the density its BSDF samples
 // them with: above SHARP_PDF (a mirror, polished metal, glass) only the BSDF's own rays bring light, and those are bent
 // and see small glowing things themselves; below it rays go straight and the usual light samples (MIS) hold.
-#define SHARP_SPLIT (FEAT_HOLE != 0 || FEAT_STARS != 0 || FEAT_GLOW != 0 || FEAT_ENERGY != 0)
+#define SHARP_SPLIT (FEAT_HOLE != 0 || FEAT_STARS != 0 || FEAT_GLOW != 0 || FEAT_ENERGY != 0 || FEAT_PORTAL != 0)
 #ifndef SHARP_PDF
 #define SHARP_PDF 10.0
 #endif
@@ -92,6 +96,47 @@ float mis_light(LampSample ls, float pl, float pb)
 #endif
     return pl * pl / (pl * pl + pb * pb);
 }
+
+#if FEAT_PORTAL
+#ifndef PORTAL_SHARE
+#define PORTAL_SHARE 0.4  // light samples at a surface that look for light through a portal
+#endif
+// the chance that a light sample takes the way a path ray took, ``passed`` portals after its last vertex (0 or 1)
+float portal_sel(int passed, int samples)
+{
+    if (samples == 0) return 1.0;
+    return passed == 0 ? 1.0 - PORTAL_SHARE : PORTAL_SHARE / float(portal_n());
+}
+static const int PORTAL_MAX = 48;  // portals one path passes (two that face each other never end)
+
+// A light sample at a surface: straight, or through way ``via`` (>= 0). Then ``ls`` is as seen from the far side, where the
+// surface's image is, and near_o, near_wi, near_t lead from the surface to the disc; its density is of the whole choice.
+LampSample portal_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float3 n_pick, inout uint rng, out int via,
+                       out float3 near_o, out float3 near_wi, out float near_t)
+{
+    via = -1;
+    float u = randf(rng);
+    LampSample ls;
+    if (u >= PORTAL_SHARE)
+    {
+        ls = sample_lamp(ul, origin, back, n_side, n_pick);
+        ls.pdf *= 1.0 - PORTAL_SHARE;
+        near_o = ls.o;
+        near_wi = ls.wi;
+        near_t = ls.dist * (1.0 - 1.0e-4);
+        return ls;
+    }
+    int n = portal_n();
+    via = min(int(u / PORTAL_SHARE * float(n)), n - 1);
+    ls = sample_lamp(ul, portal_point(via, origin), portal_point(via, back), portal_turn(via, n_side), portal_turn(via, n_pick));
+    near_o = portal_unpoint(via, ls.o);
+    near_wi = portal_unturn(via, ls.wi);
+    near_t = portal_at(via, near_o, near_wi);
+    if (near_t <= RAY_EPS || near_t * portal_scale(via) >= ls.dist) ls.pdf = 0.0;
+    ls.pdf *= PORTAL_SHARE / float(n);
+    return ls;
+}
+#endif
 
 // A path's colour: RGB (render_kernel) or four hero wavelengths (render_spectral_kernel, XYZ out)
 #if FEAT_SPEC
@@ -686,6 +731,18 @@ void film_body(uint3 tid)
         // region, 2 = a step of the bent path from hx (horizon radii from the hole) along hv
         int hole_leg = 0;
         int en_n = 0;  // energy surfaces this path went through
+        // portals: how many this path ray went through, the path's last vertex as seen from where the ray is now, whether that
+        // vertex took light samples through portals; and the way its light sample goes, with the rest of it beyond
+        float3 mo = o;
+        float3 mn = float3(0.0);
+#if FEAT_PORTAL
+        int pt_n = 0, pt_all = 0;
+        int pt_nee = 0;
+        float pt_min = 0.0;
+        int via = -1;
+        float3 via_o = float3(0.0), via_d = float3(0.0);
+        float via_t = 0.0;
+#endif
 #if FEAT_HOLE
         bool hole_new = true;  // a new path ray: how it meets the hole is not known yet
         bool hole_bent = false;
@@ -815,6 +872,10 @@ void film_body(uint3 tid)
                     }
                 }
 #endif
+#if FEAT_PORTAL
+                if (st == ST_NEE && nee_on == 1 && portal_trace(ro, rdir, RAY_EPS, q.kind != 0 ? q.t : rtmax).i >= 0)
+                    nee_on = 0;  // a portal in the way: what is behind it is not reached
+#endif
                 if (FILM_STATS == 2)
                 {
                     float dt = float(getRealtimeClock().x - t_q);
@@ -833,6 +894,19 @@ void film_body(uint3 tid)
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
             if (st == ST_PATH) thin_hit = 0;
             bool cut = hole_leg > 0;  // this piece of the path ray ends at its hit distance though nothing solid is there
+#if FEAT_PORTAL
+            PortalHit ph;
+            ph.i = -1;
+            if (st == ST_PATH)
+            {
+                ph = portal_trace(ro, rdir, pt_min, q.kind != 0 ? q.t : rtmax);
+                if (ph.i >= 0)
+                {
+                    q = hit_none(ph.t);
+                    cut = true;
+                }
+            }
+#endif
 #if FEAT_ENERGY
             EnergyHit eh;
             eh.tri = -1;
@@ -840,6 +914,9 @@ void film_body(uint3 tid)
             if (st == ST_PATH && (bounce == 0 || sharp(pdf_bsdf)) && en_n < 64)
             {
                 float far = q.kind != 0 ? q.t : rtmax;
+#if FEAT_PORTAL
+                if (ph.i >= 0) far = ph.t;
+#endif
                 eh = energy_trace(ro, rdir, rtmin, far);
                 if (eh.tri >= 0)
                 {
@@ -847,6 +924,10 @@ void film_body(uint3 tid)
                     rtmax -= eh.t;
                     q = hit_none(eh.t);
                     cut = true;
+#if FEAT_PORTAL
+                    ph.i = -1;  // the sheet first
+                    pt_min = 0.0;
+#endif
                 }
             }
 #endif
@@ -977,6 +1058,9 @@ void film_body(uint3 tid)
 #if FEAT_GLOW
                                     if (qe.kind == 0 && glow_trace(xe, wi, 0.0, dist * (1.0 - 1.0e-4), true, true).prim >= 0) qe.kind = 5;
 #endif
+#if FEAT_PORTAL
+                                    if (qe.kind == 0 && portal_trace(xe, wi, RAY_EPS, dist * (1.0 - 1.0e-4)).i >= 0) qe.kind = 5;
+#endif
                                     if (qe.kind == 0)  // unblocked (thin see-through sheets block here)
                                     {
                                         LampSample els;
@@ -1029,7 +1113,11 @@ void film_body(uint3 tid)
                         Col c = beta * mat_le(lm, lam) * lamp_factor(lm, o, d);
                         if (vev.kind != 0) c = c * 0.0;
                         float cos_l = abs(dot(lq.normal, d));
+                        #if FEAT_PORTAL
+                        float pdf_l = tri_light_pdf(mo, mn, lp, length(o + d * lq.t - mo), cos_l) * portal_sel(pt_n, pt_nee);
+#else
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
+#endif
                         c = c * mis_bsdf(pdf_bsdf, pdf_l);
 #if FEAT_VOL && VOL_EQUI
                         if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
@@ -1163,14 +1251,49 @@ void film_body(uint3 tid)
                     continue;
                 }
 #endif
+#if FEAT_PORTAL
+                if (st == ST_PATH && ph.i >= 0)  // through a portal, and on
+                {
+                    if (pt_all >= PORTAL_MAX)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    pt_n += 1;
+                    pt_all += 1;
+                    // what no light sample reaches is this ray's alone: it counts whole, and sees small glowing things itself
+                    if (pt_n > 1 || pt_nee == 0) pdf_bsdf = 1.0e30;
+                    prev_vol = 0;
+                    o = portal_point(ph.i, o + d * h.t);
+                    d = portal_turn(ph.i, d);
+                    mo = portal_point(ph.i, mo);
+                    mn = portal_turn(ph.i, mn);
+                    ro = o;
+                    rdir = d;
+                    rtmin = 0.0;
+                    rtmax = 1.0e30;
+                    pt_min = RAY_EPS;
+#if FEAT_HOLE
+                    hole_new = true;
+                    hole_leg = 0;
+#endif
+                    trace = true;
+                    continue;
+                }
+#endif
                 if (st == ST_PATH && h.kind == 0)
                 {
+#if FEAT_PORTAL
+                    float pdf_mis = pdf_bsdf / portal_sel(pt_n, pt_nee);
+#else
+                    float pdf_mis = pdf_bsdf;
+#endif
 #if FEAT_SPEC
                     Col c = beta * env_emit4(lam, d);
 #else
                     Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
 #endif
-                    if (la.env_dim.x != 0) c = c * (sharp(pdf_bsdf) ? 1.0 : env_mis(bounce, pdf_bsdf, d));
+                    if (la.env_dim.x != 0) c = c * (sharp(pdf_bsdf) ? 1.0 : env_mis(bounce, pdf_mis, d));
 #if FEAT_STARS
                     if (bounce == 0 || sharp(pdf_bsdf))
                     {
@@ -1188,9 +1311,9 @@ void film_body(uint3 tid)
                     if (la.sun_on != 0 && bounce > 0 && dot(d, la.sun_dir.xyz) >= la.sun_dir.w)
                     {
 #if FEAT_SPEC
-                        Col cs2 = beta * sun_emit4(lam) * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_bsdf));
+                        Col cs2 = beta * sun_emit4(lam) * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
 #else
-                        Col cs2 = beta * la.sun_rgb.xyz * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_bsdf));
+                        Col cs2 = beta * la.sun_rgb.xyz * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
 #endif
                         add_light(radiance, cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
                     }
@@ -1288,7 +1411,11 @@ void film_body(uint3 tid)
                         if (bounce > 0)
                         {
                             float cos_l = abs(dot(h.normal, d));
+                            #if FEAT_PORTAL
+                            float pdf_l = tri_light_pdf(mo, mn, h.prim, length(o + d * h.t - mo), cos_l) * portal_sel(pt_n, pt_nee);
+#else
                             float pdf_l = tri_light_pdf(o, n_prev, h.prim, h.t, cos_l);
+#endif
                             c = c * mis_bsdf(pdf_bsdf, pdf_l);
 #if FEAT_VOL && VOL_EQUI
                             if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
@@ -1432,10 +1559,16 @@ void film_body(uint3 tid)
                         nee_on = 0;
                         if (any_light)
                         {
+                            #if FEAT_PORTAL
+                            LampSample ls = portal_lamp(ul, origin, x - ng * eps, ng, n_pick, rng, via, via_o, via_d, via_t);
+                            float3 lwi = via_d;
+#else
                             LampSample ls = sample_lamp(ul, origin, x - ng * eps, ng, n_pick);
+                            float3 lwi = ls.wi;
+#endif
                             if (ls.pdf > 0.0)
                             {
-                                BsdfEval ev = closures_eval(cl, ls.wi);
+                                BsdfEval ev = closures_eval(cl, lwi);
                                 if (ev.f.x + ev.f.y + ev.f.z + ev.f.w > 0.0 && !sharp(ev.pdf))
                                 {
                                     float tr = 1.0;
@@ -1444,6 +1577,15 @@ void film_body(uint3 tid)
                                     ro = ls.o;
                                     rdir = ls.wi;
                                     rtmax = ls.dist * (1.0 - 1.0e-4);
+#if FEAT_PORTAL
+                                    if (via >= 0)  // first as far as the disc
+                                    {
+                                        ro = via_o;
+                                        rdir = via_d;
+                                        rtmax = via_t * (1.0 - 1.0e-4);
+                                        via_t = ls.dist * (1.0 - 1.0e-4) - via_t * portal_scale(via);
+                                    }
+#endif
                                     nee_f = col4(ev.f);
                                     nee_le = lamp_le_c(ls, lam);
                                     nee_sc = tr * w / ls.pdf;
@@ -1509,11 +1651,29 @@ void film_body(uint3 tid)
                                               randf(rng), lam, FEAT_SPEC, true).tr;
                     }
 #endif
+#if FEAT_PORTAL
+                    if (via >= 0)  // as far as the disc: now on from the other one
+                    {
+                        nee_b = nee_b * col4(vtr);
+                        ro = portal_point(via, ro + rdir * portal_at(via, ro, rdir));
+                        rdir = portal_turn(via, rdir);
+                        rtmin = 0.0;
+                        rtmax = via_t;
+                        t_skip = 0.0;
+                        via = -1;
+                        hair_skip = -1;
+                        trace = true;
+                        continue;
+                    }
+#endif
                     Col c = nee_b * col4(vtr) * nee_f * nee_le * nee_sc;
                     add_light(radiance, c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
                 }
                 nee_on = 0;
                 t_skip = 0.0;
+#if FEAT_PORTAL
+                via = -1;
+#endif
                 if (LAMB_NEE > 1 && nee_next == AFTER_LAMB)
                 {
                     if (lamb_k + 1 < LAMB_NEE)  // the vertex's next light sample
@@ -1862,8 +2022,13 @@ void film_body(uint3 tid)
                 {
                     float4 ulk = ul;
                     if (LAMB_NEE > 1 && lamb_k > 0) ulk = float4(randf(rng), randf(rng), randf(rng), randf(rng));
+                    #if FEAT_PORTAL
+                    LampSample ls = portal_lamp(ulk, origin, origin, float3(0.0), n, rng, via, via_o, via_d, via_t);
+                    float cos_x = dot(n, via_d);
+#else
                     LampSample ls = sample_lamp(ulk, origin, origin, float3(0.0), n);
                     float cos_x = dot(n, ls.wi);
+#endif
                     if (ls.pdf > 0.0 && cos_x > 0.0)
                     {
                         float tr = 1.0;
@@ -1875,6 +2040,15 @@ void film_body(uint3 tid)
                         rdir = ls.wi;
                         rtmin = RAY_EPS;
                         rtmax = ls.dist * (1.0 - 1.0e-4);
+#if FEAT_PORTAL
+                        if (via >= 0)  // first as far as the disc
+                        {
+                            ro = via_o;
+                            rdir = via_d;
+                            rtmax = via_t * (1.0 - 1.0e-4);
+                            via_t = ls.dist * (1.0 - 1.0e-4) - via_t * portal_scale(via);
+                        }
+#endif
                         rshadow = R.g_thin != 0 ? 0 : 1;
                         nee_b = beta;
                         nee_f = albedo;
@@ -1902,6 +2076,13 @@ void film_body(uint3 tid)
                 st = ST_PATH;
                 ro = o;
                 rdir = d;
+#if FEAT_PORTAL
+                mo = o;
+                mn = n_prev;
+                pt_n = 0;
+                pt_min = RAY_EPS;
+                pt_nee = PORTAL_SHARE > 0.0 && (nee_next == AFTER_PRIN || nee_next == AFTER_LAMB) ? 1 : 0;
+#endif
                 rtmin = hair_skip >= 0 ? 0.0 : RAY_EPS;
                 rtmax = 1.0e30;
                 rshadow = 0;

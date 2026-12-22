@@ -32,6 +32,7 @@ import numpy as np
 
 from .glare import Glare
 from .hole import BlackHole, Stars
+from .portal import Portal
 from .principled import Principled
 from .skin import SkinParams
 from .strands import Strands
@@ -489,6 +490,7 @@ class Scene:
     hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
     glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)
     energy: list = field(default_factory=list)  # glow.EnergySurface: see-through sheets that add light (film mode)
+    portals: list = field(default_factory=list)  # portal.Portal: discs that show another place (film mode)
     stars: Stars | None = None  # added to the world where the camera or a sharp reflection sees it (film mode)
     # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
     # it; scenes saved without the key load as "absorbing" so they render as they did)
@@ -744,6 +746,7 @@ class Scene:
             "strands": [],
             "hole": None if self.hole is None else asdict(self.hole),
             "stars": None if self.stars is None else asdict(self.stars),
+            "portals": [{"here": p.here.tolist(), "there": p.there.tolist(), "both_ways": p.both_ways} for p in self.portals],
         }
         for i, st in enumerate(self.strands):
             arrays.update({f"strands{i}_p": st.points, f"strands{i}_c": st.counts, f"strands{i}_w": st.widths,
@@ -839,6 +842,8 @@ class Scene:
         for key, cls in (("hole", BlackHole), ("stars", Stars)):
             if meta.get(key):
                 setattr(scene, key, cls(**{k: tuple(v) if isinstance(v, list) else v for k, v in meta[key].items()}))
+        scene.portals = [Portal(np.asarray(p["here"]), np.asarray(p["there"]), bool(p["both_ways"]))
+                         for p in meta.get("portals", [])]
         for key in ("glows", "energy"):
             for i, d in enumerate(meta.get(key, [])):
                 from .glow import EnergySurface, Glows

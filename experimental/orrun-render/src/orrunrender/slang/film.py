@@ -75,6 +75,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_en_s": np.zeros((6, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
+        "g_portal": np.zeros((1, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -714,6 +715,14 @@ class FilmRenderer(SlangRenderer):
             a["g_bb_tab"] = volume_mod.bb_table()
         if self.has_stars:
             a["g_stars"] = stars.rows()
+        portals = list(getattr(scene, "portals", ()) or ())
+        self.has_portals = bool(portals)
+        if portals:
+            from ..portal import MAX_PORTALS, rows
+
+            if len(portals) > MAX_PORTALS:
+                raise ValueError(f"at most {MAX_PORTALS} portals in a scene; this one has {len(portals)}")
+            a["g_portal"] = rows(portals)
 
     def _glow(self, scene, a: dict) -> None:
         """Particles, curves and energy surfaces (glow.py)."""
@@ -838,6 +847,7 @@ class FilmRenderer(SlangRenderer):
                 "FEAT_HAIR": int(self.n_pieces > 0), "FEAT_WET": int(getattr(self, "has_wet", False)),
                 "FEAT_HOLE": int(getattr(self, "has_hole", False)), "FEAT_STARS": int(getattr(self, "has_stars", False)),
                 "FEAT_GLOW": int(getattr(self, "has_glow", False)), "FEAT_ENERGY": int(getattr(self, "has_energy", False)),
+                "FEAT_PORTAL": int(getattr(self, "has_portals", False)),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 
@@ -878,6 +888,9 @@ class FilmRenderer(SlangRenderer):
         if self.sharp_pdf != 10.0:
             src += f"#define SHARP_PDF {float(self.sharp_pdf)!r}\n"
             name += f"_sh{float(self.sharp_pdf)!r}"
+        if self.portal_share is not None:
+            src += f"#define PORTAL_SHARE {float(self.portal_share)!r}\n"
+            name += f"_ps{float(self.portal_share)!r}"
         if getattr(self, "vol_white", False):
             src += "#define FILM_VOL_RR 0\n"
             name += "_vw"
@@ -914,6 +927,7 @@ class FilmRenderer(SlangRenderer):
     # scenes with a black hole, stars or glowing things: a surface sampled more sharply than this finds light by its own
     # rays only (film.slang SHARP_SPLIT). -1: every surface does, a slow reference without stand-ins for what glows
     sharp_pdf = 10.0
+    portal_share: float | None = None  # light samples that look through portals (0: only paths do: slow, for tests)
     film_stats = 0  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:
         """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""

@@ -230,6 +230,7 @@ struct SceneRes
     // a black hole and the stars behind everything (orrunrender/hole.py BlackHole.rows, Stars.rows; hole.slang)
     StructuredBuffer<float4> g_hole;
     StructuredBuffer<float4> g_stars;
+    StructuredBuffer<float4> g_portal;    // see-through portals (portal.slang)
     // spectral tables: CIE 1931 per nm (xyz), D65 per nm
     StructuredBuffer<float4> g_cmf;
     StructuredBuffer<float> g_d65;
