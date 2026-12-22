@@ -16,6 +16,7 @@ import os
 
 import numpy as np
 
+from ...weather.falling import view_cone
 from .geometry import look_at
 from .raster import State, film_block_defaults, vk_proj
 
@@ -113,6 +114,16 @@ class FilmPass:
             cols = (w.color, w.color, w.color)
         return tuple(tuple(k * c for c in col) for col in cols)
 
+    def cloud_sky(self) -> tuple[float, float, float]:
+        """The sky's light on clouds: in its own blue, which makes up for the warmth of the sun on them."""
+        w = self.look.world
+        if w.kind == "sky":
+            from ...look import lighting as LG
+
+            return LG.sky_colour(LG.sky_settings(w))
+        zen, hor, _ = self.sky()
+        return ((zen[0] + hor[0]) / 2, (zen[1] + hor[1]) / 2, (zen[2] + hor[2]) / 2)
+
     # -- targets -----------------------------------------------------------------------------------------------
     def _targets(self, w: int, h: int, shadow_n: int) -> None:
         import slangpy as spy
@@ -202,7 +213,7 @@ class FilmPass:
         vk_p = vk_proj(proj)
         floor = self.look.floor or self.look.material("concrete")
         f4 = spy.float4
-        block = film_block_defaults(spy, self.t["shadow"], R.shadow_sampler())
+        block = film_block_defaults(spy, self.t["shadow"], R.shadow_sampler(), R.no_wet_map())
         block.update({
             "light_vp": spy.float4x4(light_vp.astype(np.float32)),
             "inv_view_proj": spy.float4x4(np.linalg.inv(vk_p @ view).astype(np.float32)),
@@ -216,8 +227,13 @@ class FilmPass:
             "ground_albedo": f4(*floor.base_color, 1.0 if view_widget.show_grid else 0.0),
             "proj_xy": f4(float(proj[0, 0]), float(proj[1, 1]), 1.0 / W, 1.0 / H),
             "shadow_texel": 1.0 / shadow_n, "shadow_offset": shadow_offset(radius, shadow_n),
-            "exposure": float(self.look.exposure_scale()), "fade": max(1.5, cam.distance * 1.2) * 4.0,
+            "exposure": float(self.look.exposure_scale() * 2.0 ** view_widget.weather_view.stops()), "fade": max(1.5, cam.distance * 1.2) * 4.0,
             "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": 1})
+        weather = view_widget.weather_view
+        block.update(weather.wet_block(spy, self.dev), haze=weather.haze())
+        key = self.key_col()  # (clouds are lit by the whole key; what lies under them by what gets through)
+        block["sun_ground"] = weather.sun_share(centre, L)
+        block["key_col"] = f4(*(c * block["sun_ground"] for c in key), 0)
         R.end()  # the widget's pass: Lit draws into its own targets first
         saved = (R._frame, R._viewport, R.size, R._formats)
         R.film_block = block
@@ -256,12 +272,29 @@ class FilmPass:
             R.end()
             # 3. the liquid: sphere depths and thickness, smoothed, shaded over the scene into comp
             self._fluid(enc, pts if count else None, pradius, view, proj)
-            # 3b. smoke and fire: a volume marched over comp up to the scene's depth (gas_volume.py)
+            # 3b. weather: the clouds, or the haze of falling drops; then the drops round the camera
+            mid = tuple((a + b) / 2 for a, b in zip(zen, hor, strict=True))
+            weather.draw_clouds(enc, self.t["comp"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye,
+                                L, key, self.cloud_sky(), linear=True, floor=tuple(floor.base_color))
+            if block["haze"] > 0.0:
+                R.begin_targets(enc, [self.t["comp"]], self.t["fdepth"], load=True)
+                R._draw("haze", State(blend=True, depth_test=False, depth_write=False), 3, {},
+                        {"Z": {"depth": self.t["depth"]}})
+                R.end()
+            forward = np.asarray(cam.target, float) - eye
+            cone = view_cone(cam.fov, W / H)
+            if weather.drops(eye, forward, cone) or weather.flashes():
+                R.begin_targets(enc, [self.t["comp"], self.t["nrm"]], self.t["depth"], load=True)
+                R.set_camera(view, proj, eye, L)
+                weather.draw_bolts(eye, lit=True)
+                weather.draw_falling(eye, forward, cone, lit=True)
+                R.end()
+            # 3c. smoke and fire: a volume marched over comp up to the scene's depth (gas_volume.py)
             vol = view_widget.gas_volume()
             if vol is not None:
                 view_widget._gas_pass().draw(
                     enc, vol, self.t["comp"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye, L,
-                    self.key_col(), tuple((a + b) / 2 for a, b in zip(zen, hor, strict=True)), linear=True,
+                    key, mid, linear=True,
                     floor=tuple(floor.base_color))
             # 4. the near glass over comp, then AgX into the widget's target
             if tank_model is not None:

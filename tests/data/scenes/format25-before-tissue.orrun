@@ -1,7 +1,7 @@
 {
  "format": {
   "name": "orrun-scene",
-  "version": 24,
+  "version": 25,
   "app": "0.1.0-rc.1"
  },
  "settings": {
@@ -36,6 +36,7 @@
  "snaps": [],
  "gas_domains": [],
  "gas_sources": [],
+ "weathers": [],
  "mpm_domains": [],
  "mpm_bodies": [],
  "liquid_bodies": [],

@@ -283,7 +283,7 @@ class LibraryPanel(QWidget):
         for label, key in VIEWS:
             self._rail_row(label, ("view", key))
         for key, (label, _s) in SRC.KINDS.items():
-            self._rail_row("Smoke, fire" if key == "effect" else label, ("kind", key))
+            self._rail_row("Effects" if key == "effect" else label, ("kind", key))
         self.rail.setCurrentRow(0)
         self.rail.currentRowChanged.connect(self._railed)
         mid.addWidget(self.rail)
