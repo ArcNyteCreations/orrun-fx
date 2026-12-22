@@ -149,13 +149,18 @@ def albedo_at(w, pts):
     return c / 255.0 if c.max(initial=0.0) > 1.5 else c
 
 
-def main() -> dict:
+def need_vulkan():
+    """Leave with the words tests/app/test_paint_mode.py skips on when no paint can be cooked on this machine."""
     try:
         from orrunfx.simkit import device
 
         device.sim_device()
     except Exception as e:  # noqa: BLE001 - hosted Windows runners have no Vulkan driver at all
         raise SystemExit(f"no Vulkan device for the paint kernels: {e}") from None
+
+
+def main() -> dict:
+    need_vulkan()
     w = MainWindow(layout="stage")
     said = []
     plain = w.notice

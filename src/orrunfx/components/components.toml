@@ -307,6 +307,7 @@ pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-
 "orrunfx.components.hf" = "the component downloader's Hugging Face side (file lists and model files)"
 "orrunfx.components.store" = "resolves GitHub release assets for components"
 "orrunfx.paint.ai" = "Paint > AI texture: sends depth/normal pictures only to the image backend the person set up (their ComfyUI or local server, or a hosted API they ticked consent for); downloads no component"
+"orrunfx.paint.library" = "Paint > Free materials: reads Poly Haven's and ambientCG's public lists, and downloads the maps (CC0) of a material only when the person or an agent picks it; kept in ~/.orrunfx/paint/library"
 "orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrun FX is out; downloads nothing"
 
 # ---------------------------------------------------------------------------------------------------

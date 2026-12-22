@@ -230,11 +230,14 @@ def live_field(node: str, field, fine: bool = True) -> LiveField | None:
     bakes coarser until it fits. None for no field, or one with no surface (nothing to draw)."""
     if field is None:
         return None
+    from ..core.field_nodes import unpainted
+
+    shape = unpainted(field)  # paint never moves the surface: a brush stroke packs nothing
     cells = VIEW_CELLS if fine else QUICK_CELLS
     while True:
         store = bake(field, cells, fine)
         try:
-            packed = field.cached(("bricks_gl", int(cells), bool(fine)), lambda s=store: pack(s))
+            packed = shape.cached(("bricks_gl", int(cells), bool(fine)), lambda s=store: pack(s))
         except NoSurface:
             return None
         except TooBig:
@@ -244,17 +247,19 @@ def live_field(node: str, field, fine: bool = True) -> LiveField | None:
             continue
         live = LiveField(node, field, store, packed, fine)
         if fine:
-            field.cached(("live_fine",), lambda: live)
+            shape.cached(("live_fine",), lambda: live)
         return live
 
 
 def shown_live(field, node: str) -> LiveField | None:
     """The full bake of ``field`` if one was made already (a refresh keeps it instead of the quick one), for
     ``node``: two nodes can yield the same field object, and the bake names the node a modeling drag edits."""
-    live = getattr(field, "_cache", {}).get(("live_fine",))
-    if live is None or live.node == node:
+    from ..core.field_nodes import unpainted
+
+    live = getattr(unpainted(field), "_cache", {}).get(("live_fine",)) if field is not None else None
+    if live is None or (live.node == node and live.field is field):
         return live
-    return LiveField(node, live.field, live.store, live.packed, live.fine)
+    return LiveField(node, field, live.store, live.packed, live.fine)
 
 
 def ray_hit(live: LiveField, o, d) -> float | None:

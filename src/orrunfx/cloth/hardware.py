@@ -125,7 +125,7 @@ def _gltf_parts(path: str) -> tuple[dict, list[bytes]]:
 
 
 _GLTF_TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
-_GLTF_WIDTH = {"SCALAR": 1, "VEC3": 3}
+_GLTF_WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}
 
 
 def _gltf_accessor(doc: dict, buffers: list[bytes], i: int) -> np.ndarray:

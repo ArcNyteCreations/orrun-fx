@@ -28,10 +28,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.commands import CommandError
+from ..core.match_commands import MATCH_COMMANDS
 from ..mcp.live import CALL_TIMEOUT, LiveServer
 from .theme import TOKENS
 
 PAUSED = "the artist has paused agents in the orrun-fx app (Agent panel); ask them to turn agents back on"
+
 # commands that only read: they never stop playback or clear the cooked frames
 READ_PREFIXES = ("get_", "describe_", "list_")
 READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache", "save_scene", "export_cache", "start_recording", "add_marker", "remove_marker",
@@ -39,7 +41,8 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          "compare_images", "graph_image", "dump_ui", "api_info", "search_api", "api_docs",
          # network layout (node networks N2): boxes, notes and dots never cook
          "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box",
-         "set_sticky_note", "delete_sticky_note"}
+         "set_sticky_note", "delete_sticky_note",
+         *MATCH_COMMANDS}  # matched points between body files never change the simulation
 
 
 def changes_scene(name: str) -> bool:

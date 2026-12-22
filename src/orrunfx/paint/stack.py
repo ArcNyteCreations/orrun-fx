@@ -36,7 +36,7 @@ DEPTH = 4  # paint.slang DEPTH: folders inside folders
 BLEND = ("normal", "multiply", "add", "subtract", "screen", "overlay", "detail")
 MASK_OP = ("multiply", "add", "subtract", "max", "min", "replace")
 PATTERNS = ("linear", "turned", "milled", "weld")
-CPU_SOURCES = ("triplanar", "planar", "cylindrical", "text")  # paint.fills: images read on the CPU
+CPU_SOURCES = ("triplanar", "planar", "cylindrical", "text", "tex")  # paint.fills, paint.textures: read on the CPU
 PROFILES = ("noise", "periodic")
 
 
@@ -78,14 +78,19 @@ def with_metal(layers: list) -> list:
             sp = ly.channels["specular"]
             m = None
             if "value" in sp:
-                m = {"value": float(np.clip((float(sp["value"]) - 0.5) * 2.0, 0.0, 1.0))}
+                m = {"value": float(np.clip((_one(sp["value"]) - 0.5) * 2.0, 0.0, 1.0))}
             elif "noise" in sp:
-                m = {"noise": sp["noise"], "lo": float(np.clip((float(sp.get("lo", 0.0)) - 0.5) * 2, 0, 1)),
-                     "hi": float(np.clip((float(sp.get("hi", 1.0)) - 0.5) * 2, 0, 1))}
+                m = {"noise": sp["noise"], "lo": float(np.clip((_one(sp.get("lo", 0.0)) - 0.5) * 2, 0, 1)),
+                     "hi": float(np.clip((_one(sp.get("hi", 1.0)) - 0.5) * 2, 0, 1))}
             if m is not None:
                 ly.channels = {**ly.channels, "metal": m}
         out.append(ly)
     return out
+
+
+def _one(v) -> float:
+    """A one-number channel's amount from a source that may give three (a texture node's range)."""
+    return float(np.ravel(v)[0])
 
 
 def _octaves(radius: float, scale: float, octaves: int) -> int:
@@ -110,18 +115,21 @@ DATA_ALIGN = 256  # paint.slang DATA_ALIGN
 class Compiled:
     """A stack as instructions (``code``, (k, 32) float32) and the per-sample arrays they read (``data``)."""
 
-    def __init__(self, samples, layers: list, features=None, projections=None, strokes=None, fills=None):
+    def __init__(self, samples, layers: list, features=None, projections=None, strokes=None, fills=None,
+                 filters=None, fresh=None):
         self.s = samples
+        self.filters = filters  # (filter layer, below, push) -> channel -> values (paint.replay keeps what it reads)
         self.strokes = strokes  # paint layer -> (painted, alpha) per sample (paint.strokes.rasterise), or None
         self.fills = fills  # (channel, source spec) -> (values, alpha) for the CPU fill sources (paint.fills)
         self.rows: list[list[float]] = []
         self.data: list[np.ndarray] = []
         self.size = 0
+        self.fresh: list = [] if fresh is None else fresh  # samples whose kept masks this cook has cleared
         self.extra: list[np.ndarray] = []  # bake slots past the four SDF bakes (parts, curved faces)
         self.want: set[str] = set()
         self.features = features  # name -> feature mask spec (paint.features), resolved by the caller
         self.projections = projections or {}  # id(spec) -> (n, 4) rgba per sample
-        self.radius = float(np.median(samples.radius)) if len(samples) else 0.0
+        self.radius = samples.median_radius
         base = samples.base()
         self.base = base
         self._row([5, self._put(np.concatenate([np.asarray(base[c], np.float64).reshape(len(samples), -1)
@@ -140,29 +148,105 @@ class Compiled:
                 self._row([6])
                 self._emit(ly.children, depth + 1)
                 self._row([1, float(ly.opacity)])
-                for mk in ly.masks:
-                    if mk.enabled:
-                        self._mask(mk)
+                self._masks(ly.masks)
                 self._row([7])
                 continue
+            got = self._filter(ly) if ly.kind == "filter" else None
             self._row([1, float(ly.opacity)])
-            for mk in ly.masks:
-                if mk.enabled:
-                    self._mask(mk)
-            if ly.kind == "fill":
+            self._masks(ly.masks)
+            if got is not None:
+                for ch, v in got.items():
+                    self._row([4, CHANNELS.index(ch), BLEND.index("normal"), self._put(v), v.shape[1], -1.0])
+            elif ly.kind == "fill":
                 for ch, spec in ly.channels.items():
                     self._fill(ch, spec, ly.blend_mode(ch))
             else:
                 if "strokes" in ly.meta and not ly.painted:
                     if self.strokes is None:
                         raise StackError("a paint layer's strokes need the field's samples (a Field Paint node)")
-                    ly.painted, ly.alpha = self.strokes(ly)
+                    kept: list = []
+
+                    def below(kept=kept):  # what lies under the layer, when a stroke asks
+                        if not kept:
+                            kept.append(self.run())
+                        return kept[0]
+
+                    ly.painted, ly.alpha = self.strokes(ly, below)
                 for ch, vals in ly.painted.items():
                     self._check_channel(ch)
                     v = np.asarray(vals, np.float64).reshape(len(self.s), -1)
                     a = ly.alpha.get(ch)
                     self._row([4, CHANNELS.index(ch), BLEND.index(ly.blend_mode(ch)), self._put(v), v.shape[1],
                                self._put(np.asarray(a, np.float64)) if a is not None else -1.0])
+
+    def _filter(self, ly) -> dict[str, np.ndarray]:
+        """What filter layer ``ly`` makes of the picture under it."""
+        from . import filters as F
+
+        spec = ly.spec
+        now = self.run()
+        n = len(self.s)
+        below = {c: np.asarray(now[c]).reshape(n, -1) for c in spec["channels"]}
+        if spec["op"] not in F.SPATIAL:
+            got = {c: F.point(spec, v) for c, v in below.items()}
+        elif self.filters is not None:
+            got = self.filters(ly, below, lambda: self._push(spec))
+        else:
+            got = over_all(self.s, spec, below, None, lambda: self._push(spec))
+        return {c: F.settle(c, v) for c, v in got.items()}
+
+    def _push(self, spec: dict) -> np.ndarray:
+        """A warp's push at every sample, each axis -1 to 1."""
+        noise = {"scale": float(spec["scale"]), "octaves": int(spec["octaves"])}
+        calls = Calls(self)
+        off = [calls.run(self.s, "height", {"noise": {**noise, "seed": int(spec["seed"]) + 13 * k}, "lo": 0.0, "hi": 1.0})
+               for k in range(3)]
+        return np.clip(2.0 * np.stack(off, 1) - 1.0, -1.0, 1.0)
+
+    def _masks(self, masks: list) -> None:
+        on = [m for m in masks if m.enabled]
+        last = max((i for i, m in enumerate(on) if m.kind == "filter"), default=-1)
+        if last >= 0:  # what comes before a filter is worked out on its own, filtered, and starts the mask
+            self._row([2, 0, MASK_OP.index("replace"), 0.0, 1.0, 0.0, 0.0, 1.0, self._put(self._filtered(on[: last + 1]))])
+        for m in on[last + 1:]:
+            self._mask(m)
+
+    def _filtered(self, masks: list) -> np.ndarray:
+        """The value of masks that end in a filter, per sample. No brush stroke changes them, so a cook of only some
+        tiles reads what the last whole one made."""
+        import json
+
+        from . import filters as F
+        from .textures import Moved
+
+        s = self.s
+        moved = isinstance(s, Moved)  # inside a warped texture: the surface's own, read where the warp points
+        while isinstance(s, Moved):
+            s = s._s
+        rows = getattr(s, "index", None)
+        W = s if rows is None else s.whole
+        key = json.dumps([[m.kind, m.params, m.op, m.lo, m.hi, m.contrast, m.invert, m.opacity] for m in masks],
+                         sort_keys=True, default=str)
+        if rows is None and s not in self.fresh:
+            s.filtered.clear()  # a whole cook: an image may have changed on disk
+            self.fresh.append(s)
+        if key not in W.filtered:
+            if rows is not None:
+                raise F.NeedsWhole
+            sub = Compiled(s, _flat(masks[:-1]), self.features, self.projections, self.strokes, self.fills,
+                           None, self.fresh)
+            v = np.clip(sub.run()["height"], 0.0, 1.0)[:, None]
+            f = masks[-1]
+            spec = F.check(f.params, mask=True)
+            out = F.spatial(s, spec, v, None, lambda: sub._push(spec)) if spec["op"] in F.SPATIAL else F.point(spec, v)
+            out = np.clip(out[:, 0], 0.0, 1.0)
+            out = np.clip((out - f.lo) / max(f.hi - f.lo, 1e-9), 0.0, 1.0)
+            out = 1.0 - out if f.invert else out
+            W.filtered[key] = (v[:, 0] + f.opacity * (out - v[:, 0])).astype(np.float32)
+        got = W.filtered[key]
+        if moved:
+            return F.read(W, got[:, None], self.s.positions, self.s.normals)[:, 0]
+        return got if rows is None else got[rows]
 
     # -- building ------------------------------------------------------------------------------------------------
     def _row(self, vals: list) -> None:
@@ -231,11 +315,10 @@ class Compiled:
             q = [scale, _octaves(self.radius, scale, int(p.get("octaves", 4))), float(p.get("roughness", 0.5)),
                  int(p.get("seed", 0)), _fade(self.radius, scale)]
         elif k == "height":
-            s = self.s
             axis = np.asarray(p.get("axis", (0, 0, 1)), np.float64)
             axis = axis / max(np.linalg.norm(axis), 1e-12)
-            h = s.positions @ axis if len(s) else np.zeros(1)
-            head[1], q = 7, [*axis, float(p.get("start", np.min(h))), float(p.get("end", np.max(h)))]
+            lo, hi = self.s.heights(axis)
+            head[1], q = 7, [*axis, float(p.get("start", lo)), float(p.get("end", hi))]
         elif k == "facing":
             d = np.asarray(p.get("direction", (0, 0, 1)), np.float64)
             d = d / max(np.linalg.norm(d), 1e-12)
@@ -266,6 +349,15 @@ class Compiled:
             if rgba is None:
                 raise StackError("a projection mask without its image (paint_project_image makes both)")
             q = [self._put(rgba[:, 3])]
+        elif k == "flood":
+            if self.features is None:
+                raise StackError("a flood mask needs the field (a Field Paint node's input)")
+            head[1], q = 0, [self._put(self.features({"flood": p})["values"])]
+        elif k == "texture":
+            from .textures import luma
+
+            v, a = self._texture("albedo", p["source"])
+            head[1], q = 0, [self._put(luma(v) * (a if a is not None else 1.0))]
         elif k == "part":
             raise StackError("part masks on bricks: use a feature mask with the part's name")
         else:  # udim: bricks have no UVs
@@ -309,15 +401,25 @@ class Compiled:
             col = srgb_to_acescg(rgba[:, :3]) if ch == "albedo" else rgba[:, :1].repeat(3, 1)
             self._row([4, CHANNELS.index(ch), BLEND.index(mode), self._put(col), 3, -1.0])
         elif any(k in spec for k in CPU_SOURCES):
-            if self.fills is None:
+            if self.fills is None and "tex" not in spec:
                 raise StackError("image fills need the field's samples (a Field Paint node)")
-            v, a = self.fills(ch, spec)
+            v, a = self._texture(ch, spec) if "tex" in spec else self.fills(ch, spec)  # ty: ignore[not-callable]
             v = np.asarray(v, np.float64).reshape(len(self.s), -1)
+            if v.shape[1] == 3 and WIDTH.get(ch, 1) == 1:
+                v = v[:, :1]
             self._row([4, CHANNELS.index(ch), BLEND.index(mode), self._put(v), v.shape[1],
                        self._put(np.asarray(a, np.float64)) if a is not None else -1.0])
         else:
             raise StackError(f"channel {ch!r}: {sorted(spec)} isn't a source brick paint has (value, noise, bump, "
                              f"grooves, projection, {', '.join(CPU_SOURCES)})")
+
+    def _texture(self, ch: str, spec: dict):
+        from .textures import evaluate as tex
+
+        try:
+            return tex(self.s, ch, spec, Calls(self))
+        except (KeyError, TypeError) as e:
+            raise StackError(f"a texture's settings: {e!r}") from None
 
     # -- running -------------------------------------------------------------------------------------------------
     def run(self) -> dict[str, np.ndarray]:
@@ -344,16 +446,77 @@ class Compiled:
         return {c: (o[:, SLOT[c]:SLOT[c] + 3] if WIDTH.get(c, 1) == 3 else o[:, SLOT[c]]) for c in CHANNELS}
 
 
+def _flat(masks: list) -> list:
+    """Layers whose height is what ``masks`` come to."""
+    from splatchar.paint.layers import Layer
+
+    return [Layer(channels={"height": {"value": v}}, blend={"height": "normal"}, masks=m) for v, m in ((0.0, []), (1.0, masks))]
+
+
+def over_all(W, spec: dict, below: dict, rows, push) -> dict[str, np.ndarray]:
+    """A blur, sharpen or warp of channels ``below`` (channel -> (n, w) on all samples ``W``), on ``rows``."""
+    from .filters import spatial
+
+    v = np.concatenate([np.asarray(x, np.float64) for x in below.values()], 1)
+    got, out, k = spatial(W, spec, v, rows, push), {}, 0
+    for c, x in below.items():
+        out[c] = got[:, k:k + x.shape[1]]
+        k += x.shape[1]
+    return out
+
+
+class Calls:
+    """What a texture graph (paint.textures) asks of the stack it sits in: its plain sources, masks and images."""
+
+    def __init__(self, c: Compiled):
+        self.c = c
+
+    def _stack(self, samples, layers: list, ch: str) -> np.ndarray:
+        c = self.c
+        sub = Compiled(samples, layers, c.features, c.projections, c.strokes, c.fills, c.filters, c.fresh)
+        return sub.run()[ch]
+
+    def run(self, samples, ch: str, spec: dict) -> np.ndarray:
+        """A plain source laid flat on channel ``ch``."""
+        from splatchar.paint.layers import Layer
+
+        return self._stack(samples, [Layer(channels={ch: spec}, blend={ch: "normal"})], ch)
+
+    def masks(self, samples, masks: list) -> np.ndarray:
+        from splatchar.paint.layers import Mask
+
+        from .generators import expand_masks
+
+        return self._stack(samples, _flat([Mask(**m) for m in expand_masks(masks)]), "height")
+
+    def project(self, spec: dict) -> np.ndarray:
+        rgba = self.c.projections.get(_pkey(spec))
+        if rgba is None:
+            raise StackError("a projected image without its samples")
+        return rgba
+
+    @staticmethod
+    def colour(ch: str, rgba: np.ndarray) -> np.ndarray:
+        from splatchar.paint.colors import srgb_to_acescg
+
+        return srgb_to_acescg(rgba[:, :3]) if ch == "albedo" else rgba[:, :1].repeat(3, 1)
+
+    def fill(self, samples, ch: str, spec: dict):
+        if self.c.fills is None:
+            raise StackError("image fills need the field's samples (a Field Paint node)")
+        return self.c.fills(ch, spec, samples)
+
+
 def _pkey(p: dict) -> str:
     import json
 
     return json.dumps({k: p[k] for k in sorted(p) if k != "rgba"}, sort_keys=True, default=str)
 
 
-def evaluate(samples, layers: list, features=None, projections=None, strokes=None, fills=None
-             ) -> dict[str, np.ndarray]:
+def evaluate(samples, layers: list, features=None, projections=None, strokes=None, fills=None,
+             filters=None) -> dict[str, np.ndarray]:
     """The stack's channels per sample, on the GPU (``layers``: Layers and Folders, bottom first)."""
-    return Compiled(samples, layers, features, projections, strokes, fills).run()
+    return Compiled(samples, layers, features, projections, strokes, fills, filters).run()
 
 
 def evaluate_reference(samples, layers: list) -> dict[str, np.ndarray]:

@@ -5,8 +5,7 @@
 name: supply-chain
 
 on:
-  schedule:
-    - cron: "23 7 * * 1"  # Mondays
+  # Mondays: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
   pull_request:
     paths: ["uv.lock", "native/**/Cargo.lock", "native/orrunfx-core/deny.toml", ".github/workflows/supply-chain.yml"]

@@ -3,8 +3,7 @@ name: components
 # Every file in components.toml must still be on its server with the size and sha256 we pinned, so the
 # setup window never meets a moved or changed download first. Runs weekly and when the list changes.
 on:
-  schedule:
-    - cron: "23 6 * * 1"
+  # Mondays: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   pull_request:
     paths:
       - src/orrunfx/components/**

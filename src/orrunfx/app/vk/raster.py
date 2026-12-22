@@ -339,11 +339,15 @@ class Raster:
     def mesh(self, pos, nrm, idx=None, *, model=None, base=(1, 1, 1), veil: float = 0.0, inside=None,
              first: int = 0, count: int | None = None, state: State = OPAQUE, flat: bool = False,
              keep: tuple | None = None, prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0),
-             heat: tuple | None = None) -> None:
+             heat: tuple | None = None, rgb=None, tint=(0.0, 0.0, 0.0, 0.0)) -> None:
         """Triangles (``idx`` rows, or every three of ``pos``) lit as Solid (or flat), ``veil`` see-through.
         ``keep`` = (name, owner): the vertex buffers stay while ``owner``'s arrays are the same objects.
         ``first`` / ``count``: a range of the index (or vertex) list. ``heat`` = (min, max): ``inside`` is then a
-        value per vertex drawn on Heatmap's ramp over that range (no rings)."""
+        value per vertex drawn on Heatmap's ramp over that range (no rings). ``rgb``: a colour per vertex (V, 3)
+        uint8 sRGB instead of ``base``, with ``tint`` (r, g, b, share) laid over it."""
+        if rgb is not None and heat is None:
+            q = np.asarray(rgb, np.uint32)
+            inside = (q[:, 0] | q[:, 1] << 8 | q[:, 2] << 16).astype(np.float32)
         if heat is not None:
             keep, extra = None, (0.0, -1.0, float(heat[0]), float(heat[1]))
         if keep is not None:
@@ -361,8 +365,10 @@ class Raster:
         n = (np.asarray(idx).size if idx is not None else len(pos)) if count is None else count
         d = {"model": np.eye(4) if model is None else model, "base": (*base[:3], 1.0 - veil), "first": first,
              "indexed": int(bi is not None),
-             "stripes": (2 if heat is not None else 1) if bv is not None else 0, "lighting_override": int(flat),
+             "stripes": (2 if heat is not None else 3 if rgb is not None else 1) if bv is not None else 0, "lighting_override": int(flat),
              "pos": bp, "nrm": bn, "extra": extra}
+        if rgb is not None:
+            d["tint"] = tint
         if bi is not None:
             d["idx"] = bi
         if bv is not None:

@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 21
+FORMAT_VERSION = 22
 
 
 class FormatError(ValueError):
@@ -240,6 +240,12 @@ def _character_channels(c: dict, fps: float) -> None:
     c["fps"] = fps
 
 
+def _v21_to_v22(d: dict) -> dict:
+    """Format 22: ``matches``, matched points between two body files (docs/plans/match-points.md). Older files have
+    none. Nothing is written."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -262,6 +268,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
+    21: ("matched points between bodies (none in older files)", _v21_to_v22),
 }
 
 

@@ -2,6 +2,7 @@
 """B15 on Stage: sims play in their own process by default. A crash in it shows a toast with the frame and the
 log, play carries on from the last checkpoint, and nothing in the app reads the engine's own sim."""
 
+import functools
 import os
 
 import pytest
@@ -11,6 +12,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx.app import worker
 from orrunfx.app.main_window import MainWindow
 from orrunfx.app.worker import sim_process_default
 
@@ -40,6 +42,8 @@ def test_a_crash_shows_a_toast_with_the_frame_and_log_and_play_carries_on(app, t
     monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")
     monkeypatch.setenv("ORRUNFX_TEST_CRASH_AT", "3")  # the sim process aborts at frame 3, like a solver segfault
     monkeypatch.delenv("ORRUNFX_SIM_PROCESS", raising=False)
+    # no free-RAM reserve: on a runner short of memory the guard stops play before frame 3, so nothing crashes
+    monkeypatch.setattr(worker, "SimProcess", functools.partial(worker.SimProcess, reserve=0))
     w = MainWindow(end_frame=12)
     try:
         assert w.worker.sim_process

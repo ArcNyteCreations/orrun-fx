@@ -4,7 +4,7 @@ name: ci-doctor
 # every 15 minutes it cancels and re-runs a job stuck far past its usual time, re-runs once a run that failed
 # for an outside reason (lost runner, apt/download error, crash), turns "flaky test" warnings into `flaky`
 # issues (= quarantined on PRs, still run nightly), keeps one `ci-broken` issue while ANY workflow is red on
-# main, and starts a nightly by hand when the schedule missed it.
+# main, and starts nightly.yml when its cron lines did not arrive in time.
 # Once a day it writes the CI health report to the "CI health" issue.
 # No workflow_run or pull_request_target (tests/cloud/test_runner_security.py), GitHub's runners only.
 on:

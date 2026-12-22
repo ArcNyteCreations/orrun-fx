@@ -16,8 +16,7 @@ on:
     paths: ["pyproject.toml", "packages/splatchar/pyproject.toml", "docker/gpu-runner/**", ".github/workflows/gpu-image.yml"]
   pull_request:
     paths: ["docker/gpu-runner/**", ".github/workflows/gpu-image.yml"]
-  schedule:
-    - cron: "17 6 * * 1"  # weekly, keeps the GitHub runner inside them current
+  # Mondays: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
 
 permissions:

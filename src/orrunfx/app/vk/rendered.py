@@ -22,6 +22,7 @@ the Vulkan viewport is the app's view.
 
 from __future__ import annotations
 
+import logging
 import math
 import sys
 import time
@@ -525,12 +526,14 @@ class RenderedView:
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
         self._ready: tuple | None = None  # (key, scene, notes, shortfall, exposure): a prepared scene for the GPU
         self._wait: tuple | None = None  # (key, since): a changed shot waiting to settle before it is prepared
+        self._film_kw: dict | None = None  # the texture settings the film preview's worker was started with
+        self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
         self.prepared = 0  # scenes prepared off the window's thread (tests)
 
     def drop(self) -> None:
         self.cancel()
         if self.sv is not None:
-            self.sv.close()  # the film preview's worker (returns at once) and device
+            self.sv.release()  # the film preview's worker (returns at once) and device
         self.sv = None
         self.key = None
         self.failed = None
@@ -651,12 +654,15 @@ class RenderedView:
             self.drop()
             return None
         key, make, settle, exposure = spec
+        stroke = self.sv is not None and _only_paint(self.key, key)
+        if stroke:
+            settle = 0.0  # a brush stroke: shown at once
         changed = self.key is None or not _same_key(self.key, key) or self._stale
         if changed and not (self.failed is not None and _same_key(self.failed, key)):
             if sync:
                 self.cancel()
                 self._stale = False
-                self._adopt(key, *self._make(make(), width, height), exposure)
+                self._adopt(key, *self._make(make(), width, height, fits=stroke), exposure)
             elif self._ready is not None:
                 ready, self._ready = self._ready, None
                 self._stale = False
@@ -664,7 +670,7 @@ class RenderedView:
             elif self._prep is None or not (self._prep.get("compiling") or _same_key(self._prep["key"], key)):
                 # while the programs compile (minutes) no other scene is built beside the waiting one, however often
                 # the shot changes (playback); the latest is prepared once that one draws
-                self._start(key, make, settle, width, height, exposure)
+                self._start(key, make, settle, width, height, exposure, fits=stroke)
         if self.sv is None:
             return None
         if colour != self._colour:  # Render Settings colour changed: only the display pass
@@ -674,9 +680,13 @@ class RenderedView:
         self.info = self.sv.encode(enc)
         return self.sv.image_texture
 
-    def _make(self, build, width: int, height: int):
-        """(scene, notes, shortfall): the scene and whether the GPU has room for it. Runs on any thread."""
+    def _make(self, build, width: int, height: int, fits: bool = False):
+        """(scene, notes, shortfall): the scene and whether the GPU has room for it. Runs on any thread.
+        ``fits``: this scene's size is already on the GPU (only its paint changed), so nobody asks: asking runs a
+        program, about 0.1 s of every brush stroke."""
         sc, notes = build()
+        if fits:
+            return sc, list(notes), None
         adapter = None
         try:
             adapter = self.dev.info.adapter_name if self.dev is not None else None
@@ -684,7 +694,8 @@ class RenderedView:
             pass
         return sc, list(notes), vram_shortfall(sc, width, height, adapter)
 
-    def _start(self, key, make, settle: float, width: int, height: int, exposure: float = 0.0) -> None:
+    def _start(self, key, make, settle: float, width: int, height: int, exposure: float = 0.0,
+               fits: bool = False) -> None:
         """Prepare ``key``'s scene on a worker thread. A shot that changed while a renderer is up waits ``settle``
         s of holding still first (playback, a scrub or a drag in the outliner never start a job a frame)."""
         import threading
@@ -713,7 +724,7 @@ class RenderedView:
 
         def run():
             try:
-                out = self._make(build, width, height)
+                out = self._make(build, width, height, fits=fits)
                 if out[2] is None and out[0] is not None and can_warm():
                     out = self._warmed(out, job, colour)
             except Exception as e:  # noqa: BLE001 - the window says why and stays Solid
@@ -764,11 +775,19 @@ class RenderedView:
             return
         whole = self.film_preview and can_bake()  # the still view's film preview: film mode on a hardware GPU
         kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
+        if self.sv is not None and self._retiled(sc, exposure):
+            self.key, self.failed, self.status = key, None, None
+            self.notes = notes
+            self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
+            return
+        film = {"command": film_command()} if whole else False
         if self.sv is not None:
-            self.sv.close()
+            if whole and kw == self._film_kw:
+                film = self.sv.take_film() or film
+            self.sv.release()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
+        self._film_kw = kw
         try:
-            film = {"command": film_command()} if whole else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure,
                                     view=self._want_colour[0], display=self._want_colour[1], renderer_kw=kw, film_preview=film, wait=False)
         except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash
@@ -782,9 +801,25 @@ class RenderedView:
         self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
         self._wants()
 
+    def _retiled(self, sc, exposure: float) -> bool:
+        """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke).
+        Anything it can't take, or a failure, is a new renderer's job."""
+        sv = self.sv
+        if sv is None:
+            return False
+        try:
+            if not sv.retile(sc):
+                return False
+        except Exception as e:  # noqa: BLE001 - a new renderer draws it, or says why not
+            logging.getLogger(__name__).warning("Rendered: painted tiles not taken in place: %s", e)
+            return False
+        sv.rf.exposure = float(exposure)
+        self.retiled += 1
+        return True
+
     def _fail(self, key, why: str) -> None:
         if self.sv is not None:
-            self.sv.close()
+            self.sv.release()
         self.sv = None
         self.key = None
         self.failed = key
@@ -841,6 +876,14 @@ def register() -> bool:
         return False
     VM.register_renderer(_REGISTERED)
     return True
+
+
+def _only_paint(old, key) -> bool:
+    """Two scene keys that differ in nothing but the paint on their fields."""
+    if old is None or key is None or len(old) != len(key) or old[0] != "fields":
+        return False
+    return all(a is b or (getattr(a, "unpainted", None) is not None and getattr(b, "unpainted", None) is not None)
+               for a, b in zip(old, key, strict=True))
 
 
 def _same_key(old, key) -> bool:
