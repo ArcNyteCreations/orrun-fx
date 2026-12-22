@@ -101,7 +101,7 @@ def evaluate(samples, ch: str, spec: dict, call) -> tuple[np.ndarray, np.ndarray
         lo, hi = float(t["in_low"]), float(t["in_high"])
         span = hi - lo if abs(hi - lo) > 1e-9 else 1e-9
         x = np.clip((a - lo) / span, 0.0, 1.0) ** (1.0 / float(t["gamma"]))
-        return float(t["walllow"]) + (float(t["wallhigh"]) - float(t["walllow"])) * x, alpha
+        return float(t["out_low"]) + (float(t["out_high"]) - float(t["out_low"])) * x, alpha
     if op == "hue":
         return hue(a, float(t["hue"]), float(t["saturation"]), float(t["brightness"])), alpha
     if op == "ramp":

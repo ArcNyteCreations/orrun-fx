@@ -725,6 +725,22 @@
    "stack": "[]"
   }
  },
+ "field_paint@2": {
+  "inputs": [
+   "field",
+   "layers"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "detail": 0,
+   "resolution": 256,
+   "show": "picture",
+   "show_layer": "",
+   "stack": "[]"
+  }
+ },
  "field_profile@1": {
   "inputs": [
    "geometry"
@@ -1977,6 +1993,472 @@
   ],
   "params": {}
  },
+ "mask_ao@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "occluded": true,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_cavity@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_cavity_grime@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.6,
+   "contrast": 0.5,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_constant@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0,
+   "value": 1.0
+  }
+ },
+ "mask_curvature@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "side": "convex",
+   "strength": 1.0
+  }
+ },
+ "mask_data@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "data": "{\"kind\": \"constant\", \"params\": {\"value\": 1.0}}",
+   "enabled": true
+  }
+ },
+ "mask_dirt@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "breakup": 0.5,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "scale": 0.05,
+   "seed": 1,
+   "spread": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_drips@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "direction": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "enabled": true,
+   "invert": false,
+   "length": 0.05,
+   "op": "multiply",
+   "seed": 3,
+   "strength": 1.0,
+   "wander": 0.3,
+   "width": 0.004
+  }
+ },
+ "mask_dust@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "breakup": 0.4,
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "scale": 0.03,
+   "seed": 2,
+   "spread": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_edge_wear@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "breakup": 0.6,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "scale": 0.02,
+   "seed": 0,
+   "sharpness": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_facing@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "power": 1.0,
+   "strength": 1.0
+  }
+ },
+ "mask_facing_soft@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "spread": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_feature@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "name": "",
+   "op": "multiply",
+   "strength": 1.0,
+   "width": 0.002
+  }
+ },
+ "mask_feature_id@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "enabled": true,
+   "invert": false,
+   "name": "",
+   "op": "multiply",
+   "strength": 1.0,
+   "width": 0.002
+  }
+ },
+ "mask_filter@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 1.0,
+   "contrast": 0.0,
+   "enabled": true,
+   "filter": "blur",
+   "gamma": 1.0,
+   "hi": 1.0,
+   "in_high": 1.0,
+   "in_low": 0.0,
+   "invert": false,
+   "lo": 0.0,
+   "octaves": 3,
+   "op": "multiply",
+   "out_high": 1.0,
+   "out_low": 0.0,
+   "push": 0.005,
+   "scale": 0.03,
+   "seed": 0,
+   "size": 0.005,
+   "strength": 1.0
+  }
+ },
+ "mask_flood@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "anchor": "{}",
+   "angle": 30.0,
+   "by": "angle",
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "point": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "strength": 1.0
+  }
+ },
+ "mask_gradient@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "auto": true,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "end": 1.0,
+   "fade": 0.0,
+   "invert": false,
+   "op": "multiply",
+   "start": 0.0,
+   "strength": 1.0
+  }
+ },
+ "mask_height@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "auto": true,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "contrast": 0.0,
+   "enabled": true,
+   "end": 1.0,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "start": 0.0,
+   "strength": 1.0
+  }
+ },
+ "mask_noise@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "octaves": 4,
+   "op": "multiply",
+   "roughness": 0.5,
+   "scale": 0.05,
+   "seed": 0,
+   "strength": 1.0
+  }
+ },
+ "mask_region@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "contrast": 0.0,
+   "enabled": true,
+   "falloff": 0.0,
+   "half": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "radius": 0.1,
+   "shape": "ball",
+   "strength": 1.0
+  }
+ },
+ "mask_texture@1": {
+  "inputs": [
+   "mask",
+   "texture"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_thickness@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_thin@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
  "merge@1": {
   "inputs": [
    "objects"
@@ -2112,6 +2594,199 @@
   ],
   "outputs": [],
   "params": {}
+ },
+ "paint_fill@1": {
+  "inputs": [
+   "layers",
+   "mask",
+   "albedo",
+   "roughness",
+   "metal",
+   "specular",
+   "normal",
+   "height",
+   "emission",
+   "opacity",
+   "coat",
+   "anisotropy",
+   "tangent"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "albedo": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "anisotropy": 0.0,
+   "blend": "auto",
+   "blends": "{}",
+   "coat": 0.0,
+   "emission": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "enabled": true,
+   "height": 0.0,
+   "meta": "{}",
+   "metal": 0.0,
+   "name": "Fill",
+   "normal": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "opacity": 1.0,
+   "roughness": 0.5,
+   "see_through": 1.0,
+   "set_albedo": true,
+   "set_anisotropy": false,
+   "set_coat": false,
+   "set_emission": false,
+   "set_height": false,
+   "set_metal": false,
+   "set_normal": false,
+   "set_opacity": false,
+   "set_roughness": false,
+   "set_specular": false,
+   "set_tangent": false,
+   "specular": 0.5,
+   "tangent": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "paint_filter@1": {
+  "inputs": [
+   "layers",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "amount": 1.0,
+   "brightness": 1.0,
+   "enabled": true,
+   "filter": "blur",
+   "gamma": 1.0,
+   "hue": 0.0,
+   "in_high": 1.0,
+   "in_low": 0.0,
+   "meta": "{}",
+   "name": "Filter",
+   "octaves": 3,
+   "on_albedo": true,
+   "on_anisotropy": false,
+   "on_coat": false,
+   "on_emission": false,
+   "on_height": false,
+   "on_metal": true,
+   "on_normal": false,
+   "on_opacity": false,
+   "on_roughness": true,
+   "on_specular": false,
+   "on_tangent": false,
+   "opacity": 1.0,
+   "out_high": 1.0,
+   "out_low": 0.0,
+   "push": 0.005,
+   "saturation": 1.0,
+   "scale": 0.03,
+   "seed": 0,
+   "size": 0.005
+  }
+ },
+ "paint_folder@1": {
+  "inputs": [
+   "layers",
+   "inside",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "enabled": true,
+   "meta": "{}",
+   "name": "Folder",
+   "opacity": 1.0
+  }
+ },
+ "paint_path@1": {
+  "inputs": [
+   "layers",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "albedo": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "anisotropy": 0.0,
+   "closed": false,
+   "coat": 0.0,
+   "emission": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "enabled": true,
+   "flow": 1.0,
+   "frames": "",
+   "hardness": 0.8,
+   "height": 0.0,
+   "meta": "{}",
+   "metal": 0.0,
+   "more": "{}",
+   "name": "Path",
+   "opacity": 1.0,
+   "points": "[]",
+   "radius": 0.005,
+   "roughness": 0.5,
+   "see_through": 1.0,
+   "set_albedo": true,
+   "set_anisotropy": false,
+   "set_coat": false,
+   "set_emission": false,
+   "set_height": false,
+   "set_metal": false,
+   "set_opacity": false,
+   "set_roughness": false,
+   "set_specular": false,
+   "smooth": true,
+   "spacing": 0.25,
+   "specular": 0.5,
+   "tip": "round"
+  }
+ },
+ "paint_strokes@1": {
+  "inputs": [
+   "layers",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "blend": "auto",
+   "blends": "{}",
+   "enabled": true,
+   "frames": "",
+   "meta": "{}",
+   "name": "Paint",
+   "opacity": 1.0,
+   "strokes": "[]"
+  }
  },
  "particle_attract@1": {
   "inputs": [
@@ -2789,6 +3464,262 @@
    ],
    "channels": true,
    "size": 512.0
+  }
+ },
+ "tex_blend@1": {
+  "inputs": [
+   "a",
+   "b",
+   "factor"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "factor": 0.5,
+   "mode": "normal"
+  }
+ },
+ "tex_bump@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "octaves": 3,
+   "scale": 0.01,
+   "seed": 0,
+   "strength": 0.3
+  }
+ },
+ "tex_cells@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "kind": "distance",
+   "random": 1.0,
+   "scale": 0.02,
+   "seed": 0
+  }
+ },
+ "tex_data@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "data": "{\"value\": 0.5}"
+  }
+ },
+ "tex_direction@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {}
+ },
+ "tex_grooves@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "axis": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "band": 8.0,
+   "bands": 0.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "feed": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "jitter": 0.15,
+   "low": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pattern": "linear",
+   "pitch": 0.0008,
+   "profile": "auto",
+   "radius": 0.05,
+   "seed": 0,
+   "streak": 0.03,
+   "strength": 0.1
+  }
+ },
+ "tex_hue@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "brightness": 1.0,
+   "hue": 0.0,
+   "saturation": 1.0
+  }
+ },
+ "tex_image@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "directx": false,
+   "high": 1.0,
+   "image": "",
+   "low": 0.0,
+   "offset": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 0.5,
+   "sharpness": 4.0,
+   "strength": 1.0
+  }
+ },
+ "tex_levels@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "gamma": 1.0,
+   "in_high": 1.0,
+   "in_low": 0.0,
+   "out_high": 1.0,
+   "out_low": 0.0
+  }
+ },
+ "tex_mask@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {}
+ },
+ "tex_math@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "op": "multiply",
+   "value": 1.0
+  }
+ },
+ "tex_noise@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "low": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "octaves": 4,
+   "roughness": 0.5,
+   "scale": 0.05,
+   "seed": 0
+  }
+ },
+ "tex_position@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0
+  }
+ },
+ "tex_ramp@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "at": 0.5,
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "low": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "middle": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  }
+ },
+ "tex_value@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "value": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  }
+ },
+ "tex_warp@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "amount": 0.01,
+   "octaves": 3,
+   "scale": 0.05,
+   "seed": 0
   }
  },
  "transform@1": {

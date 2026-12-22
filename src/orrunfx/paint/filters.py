@@ -85,7 +85,7 @@ def reach(spec: dict, h: float) -> float:
     """How far from a change the filter's result can change (``h``: the samples' spacing)."""
     if spec["op"] == "warp":
         return float(np.sqrt(3.0)) * spec["amount"] + 4.0 * h
-    return 5.0 * max(spec["size"], h) + 4.0 * h if spec["op"] in ("blur", "sharpen") else 0.0
+    return 3.5 * max(spec["size"], h) + 3.0 * h if spec["op"] in ("blur", "sharpen") else 0.0
 
 
 # -- along the surface -----------------------------------------------------------------------------------------------------
