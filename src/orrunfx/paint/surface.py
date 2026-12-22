@@ -66,16 +66,18 @@ def _dab_rows(dabs) -> np.ndarray:
     return d
 
 
-def ensure_layout(store, model=None, r: int = DEFAULT_R) -> None:
+def ensure_layout(store, model=None, r: int = DEFAULT_R, mesh: tuple | None = None) -> None:
     """Give a store with no surface tiles a tile layout (a flat grey colour channel) from its field's mesh, so
-    paint has texels to land on. ``model``: the field it was baked from (its exact distance and gradient)."""
+    paint has texels to land on. ``model``: the field it was baked from (its exact distance and gradient); ``mesh``:
+    that field's ``surface_mesh`` when it is there already."""
     L0 = store.levels[0]
     if L0.facing is not None and L0.ntiles:
         return
-    from ..unified.budget import surface_samples
+    from ..unified.budget import samples_on, surface_mesh
 
-    src = model if model is not None else store
-    p, f = surface_samples(src, store, BRICK * store.cell / r / 2.0)
+    if mesh is None:
+        mesh = surface_mesh(model if model is not None else store, store)
+    p, f = samples_on(mesh, store, BRICK * store.cell / r / 2.0)
     store.bake_tiles(TileChannel("colour", "bc7", r, "srgb"), p, f, np.full((len(p), 3), 128.0), iters=0)
 
 

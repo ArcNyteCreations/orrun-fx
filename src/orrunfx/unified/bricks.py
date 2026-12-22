@@ -800,12 +800,12 @@ class BrickStore:
         blk = np.asarray(img, np.float32).reshape(-1, k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(-1, 16, 3)
         return BC.CODECS[ch.codec][2](blk).reshape(-1, k * k, BC.CODECS[ch.codec][0])
 
-    def put_blocks(self, ch: TileChannel, blocks: np.ndarray, batch: int = 4096) -> None:
+    def put_blocks(self, ch: TileChannel, blocks: np.ndarray, batch: int = 1024) -> None:
         """A tile channel from the encoded blocks of every level-0 tile, in tile order: the same bytes on every level
-        as ``put_texels`` of all the texels gives, with only ``batch`` tiles decoded at a time."""
+        as ``put_texels`` of all the texels gives, with only a few runs of ``batch`` tiles decoded at a time."""
         self.put_all_blocks([(ch, blocks)], batch)
 
-    def put_all_blocks(self, put: list, batch: int = 4096) -> None:
+    def put_all_blocks(self, put: list, batch: int = 1024) -> None:
         """``put_blocks`` of several (channel, blocks), their coarser levels worked out side by side."""
         from concurrent.futures import ThreadPoolExecutor
 
@@ -815,7 +815,7 @@ class BrickStore:
             self.tile_channels[ch.name] = ch
             self.levels[0].tiles[ch.name] = np.asarray(blocks, np.uint8).reshape(-1, BC.CODECS[ch.codec][0])
             self.levels[0]._decoded.pop(ch.name, None)
-        with ThreadPoolExecutor(min(len(put), 4)) as pool:
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
             for lv in range(1, len(self.levels)):
                 P, F = self.levels[lv], self.levels[lv - 1]
                 bits = (F.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
@@ -829,20 +829,23 @@ class BrickStore:
                 ends = np.searchsorted(up[order], np.arange(0, P.ntiles + batch, batch))
                 cc = F.coord[bi].astype(np.int64)
 
-                def halve(ch, F=F, P=P, f=f, up=up, order=order, ends=ends, cc=cc) -> np.ndarray:
-                    k, nbytes = ch.r // 4, BC.CODECS[ch.codec][0]
-                    out = np.empty((P.ntiles, k * k, nbytes), np.uint8)
-                    out[:] = self.encode_texels(ch, np.broadcast_to(np.asarray(ch.default, np.float32)[:3], (1, ch.r * ch.r, 3)))
-                    for a, b in zip(ends[:-1], ends[1:], strict=True):
-                        kids = np.sort(order[a:b])
-                        if len(kids):
-                            img, key = self._halved(ch, cc[kids], f[kids], self._decode_tiles(F, ch, kids), up[kids])
-                            out[key] = self.encode_texels(ch, img.reshape(len(key), ch.r * ch.r, 3))
-                    return out.reshape(-1, nbytes)
+                def halve(job, F=F, P=P, f=f, up=up, order=order, cc=cc) -> tuple:
+                    ch, a, b = job
+                    kids = np.sort(order[a:b])
+                    img, key = self._halved(ch, cc[kids], f[kids], self._decode_tiles(F, ch, kids), up[kids])
+                    return ch.name, key, self.encode_texels(ch, img.reshape(len(key), ch.r * ch.r, 3))
 
-                for (ch, _), tiles in zip(put, list(pool.map(halve, [ch for ch, _ in put])), strict=True):
-                    P.tiles[ch.name] = tiles
-                    P._decoded.pop(ch.name, None)
+                done = {}
+                for ch, _ in put:
+                    k, nbytes = ch.r // 4, BC.CODECS[ch.codec][0]
+                    done[ch.name] = out = np.empty((P.ntiles, k * k, nbytes), np.uint8)
+                    out[:] = self.encode_texels(ch, np.broadcast_to(np.asarray(ch.default, np.float32)[:3], (1, ch.r * ch.r, 3)))
+                jobs = [(ch, a, b) for ch, _ in put for a, b in zip(ends[:-1], ends[1:], strict=True) if b > a]
+                for name, key, blocks in pool.map(halve, jobs):
+                    done[name][key] = blocks
+                for name, out in done.items():
+                    P.tiles[name] = out.reshape(-1, out.shape[-1])
+                    P._decoded.pop(name, None)
 
     def patch_texels(self, name: str, ti: np.ndarray, img: np.ndarray) -> None:
         """New texels (stored values, (t, r*r, c)) for the level-0 tiles numbered ``ti`` of a channel the store already

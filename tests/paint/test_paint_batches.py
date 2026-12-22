@@ -310,3 +310,54 @@ def test_anisotropy_kept_another_way_still_cooks(monkeypatch):
     for stack in ([{"channels": {"roughness": {"value": 0.3}}}], half):
         _same(PN.paint_field(f, PN.parse(stack), 48, 8, stack), PN.paint_field(f, PN.parse(stack), 48, 8))
     assert not ran
+
+
+@pytest.mark.parametrize("op", ["smudge", "soften", "clone"])
+def test_strokes_that_move_paint_cook_in_batches(monkeypatch, tmp_path, op):
+    """Such a stroke reads past a batch: it is played on its own tiles first, and the batches take it from there."""
+    from orrunfx.paint import node as PN
+
+    f, full = _box(size=[0.2, 0.16, 0.1], corner_radius=0.02), _stacks(tmp_path)["strokes"]
+    move = {"dabs": [[x, 0.0, 0.05, 0.012, 0.5, 1.0] for x in (-0.02, -0.01, 0.0, 0.01)], "op": op, "strength": 0.8}
+    if op == "clone":
+        move["from"] = [0.03, 0.02, 0.0]
+    full[-1]["strokes"] = [*full[-1]["strokes"], move, _dab(0.0, 0.0, 0.006)]
+    ran = _batches(monkeypatch, 1024)
+    fill = [*full, {"channels": {"metal": {"value": 1.0}}, "opacity": 0.5}]
+    for stack in (full, fill, [HUE, *full]):  # new, with what is kept, and with something else under the stroke
+        ran.clear()
+        _same(PN.paint_field(f, PN.parse(stack), 48, 16, stack), PN.paint_field(f, PN.parse(stack), 48, 16))
+        assert len(ran) > 3
+
+
+def test_an_image_above_leaves_what_lies_under_it_kept(tmp_path):
+    from orrunfx.paint.replay import keys
+
+    stacks = _stacks(tmp_path)
+    smudge = {"kind": "paint", "strokes": [{"dabs": [[0, 0, 0.05, 0.01, 0.5, 1.0]], "op": "smudge"}]}
+    image = stacks["image"][0]
+    path = image["channels"]["albedo"]["triplanar"]["image"]
+    own = keys([*stacks["wear"], smudge], [])
+    at = str(len(stacks["wear"]))
+    assert keys([*stacks["wear"], smudge, image], [(path, 1, 1)])[at][0] == own[at][0]
+    under = [keys([image, smudge], [(path, t, 1)])["1"][0] for t in (1, 2)]
+    assert under[0] != under[1]  # the image under it was edited
+
+
+def test_changing_the_detail_keeps_the_bricks(monkeypatch):
+    from orrunfx.paint import node as PN
+    from orrunfx.unified.bricks import BrickStore
+
+    f, stack = _box(size=[0.15, 0.1, 0.1]), [{"channels": {"roughness": {"value": 0.3}}}]
+    want = {}
+    for r in (8, 16):
+        PN._BARE.clear()
+        PN._SAMPLES.clear()
+        want[r] = PN.paint_field(f, PN.parse(stack), 48, r)
+    PN._BARE.clear()
+    made, bake = [], BrickStore.from_field
+    monkeypatch.setattr(BrickStore, "from_field", classmethod(lambda _c, *a, **k: (made.append(1), bake(*a, **k))[1]))
+    for r in (8, 16, 8):
+        PN._SAMPLES.clear()
+        _same(PN.paint_field(f, PN.parse(stack), 48, r), want[r])
+    assert len(made) == 1

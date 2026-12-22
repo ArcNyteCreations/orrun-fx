@@ -186,6 +186,7 @@ DETAILS = (8, 16, 32)  # texels a tile side the Field Paint node can paint at (`
 TEXEL_BUDGET = 16_000_000  # auto detail stays under this many texels
 _SAMPLES: list = []  # (key, BrickSamples): the last fields painted, so a new stroke skips the surface and bakes
 _KEEP = 2
+_BARE: list = []  # ((field, resolution), its bricks with no tiles, its mesh) of the last fields baked
 
 
 def instances_of(field, resolution: int, r: int | None = None):
@@ -194,7 +195,8 @@ def instances_of(field, resolution: int, r: int | None = None):
     mesh."""
     from ..core.import_nodes import store_instances, textured_parts
     from ..unified.bricks import BrickStore
-    from .surface import DEFAULT_R, ensure_layout
+    from ..unified.budget import surface_mesh
+    from .surface import DEFAULT_R, _copy_store, ensure_layout
 
     parts = textured_parts(field)
     if parts is not None:
@@ -206,8 +208,17 @@ def instances_of(field, resolution: int, r: int | None = None):
     ext = float(np.max(np.asarray(hi) - np.asarray(lo)))
     if not ext > 0:
         raise ValueError("the field is empty")
-    st = BrickStore.from_field(field, ext / int(resolution), name="paint")
-    ensure_layout(st, field, int(r) if r else DEFAULT_R)
+    # the bricks and the mesh are the same at every detail: kept bare, so changing the detail only lays out tiles
+    key = (field.key(), int(resolution)) if callable(getattr(field, "key", None)) else None
+    had = next((x for x in _BARE if key is not None and x[0] == key), None)
+    if had is None:
+        bare = BrickStore.from_field(field, ext / int(resolution), name="paint")
+        had = (key, bare, surface_mesh(field, bare) if not bare.levels[0].ntiles else None)
+        if key is not None:
+            _BARE.insert(0, had)
+            del _BARE[_KEEP:]
+    st = _copy_store(had[1])
+    ensure_layout(st, field, int(r) if r else DEFAULT_R, had[2])
     return [(st, np.eye(3, 4))]
 
 
@@ -432,12 +443,12 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
                 except NeedsWhole:
                     pass
                 replay.index = None
-    if stores is None and replay is not None and s.ours() and not reads_past(stack) and not replay.pending():
+    if stores is None and replay is not None and s.ours() and not reads_past(stack):
         try:
             stores = _in_batches(field, s, layers, cell, dab_mapper(field), replay)
         except NeedsWhole:
             pass
-        replay.index = None
+        replay.index = replay.ahead = replay.rows = None
     if stores is None:
         stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field), replay))
         s.gpu.settle()  # here, not in the next brush stroke
@@ -469,8 +480,15 @@ def reads_past(d) -> bool:
 def _in_batches(field, s, layers: list, cell: float, mapper, replay) -> list:
     """The stores of a whole cook, made a run of tiles at a time: a layer costs only the runs it reaches, and no array
     is as long as the object. One batch is encoded on another thread while the next is worked out."""
-    from .surface import Batches
+    from .filters import NeedsWhole
+    from .surface import Batches, TileSamples
 
+    first = None  # the tiles of the strokes that move paint: played on those before the batches
+    if moving := replay.pending():
+        tiles = _with_pickups(s, moving, s.tiles_near(_reach(moving, mapper)), mapper)
+        if len(tiles) > PARTIAL * len(s.tile_starts()):
+            raise NeedsWhole
+        first = TileSamples(s, tiles)
     s.filtered.clear()  # as a whole cook does: an image may have changed on disk
     s.under.clear()
     where: dict = {}
@@ -490,6 +508,8 @@ def _in_batches(field, s, layers: list, cell: float, mapper, replay) -> list:
     out = Batches(s)
     s.hold = True
     try:
+        if first is not None:
+            replay.play_ahead(first.index, lambda: _evaluate(field, first, layers, cell, mapper, replay))
         _run_batches(field, s, layers, cell, once, replay, out)
     finally:
         s.let_go()
@@ -554,7 +574,8 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
         if replay is None or id(ly.meta) not in at:
             return rasterise(s, ly.meta.get("strokes", []), move, below)
         begin, rest = replay.start(at[id(ly.meta)])
-        painted, alpha = rasterise(s, rest, move, below, begin)
+        painted, alpha = rasterise(s, replay.alone(at[id(ly.meta)], rest), move, below, begin)
+        replay.join(at[id(ly.meta)], painted, alpha, len(s))
         replay.done(at[id(ly.meta)], painted, alpha)
         return painted, alpha
 
