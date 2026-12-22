@@ -85,3 +85,5 @@ What it lacked against real storms (Stull ch. 14; Thunderscapes; Gayet et al. 20
 `trigger_count` 7), time and room for a flat ice top (40 min, 40 km), a wide flat underside, ice that looks unlike water
 (bigger crystals, soft streaks instead of billows), and rain (packed ice now falls as soft hail). A 500 m trial: ice top 966
 km2 and 13 mm of rain after 40 min, against 123 km2 and 1 mm at 20 min for the old preset.
+MoonHome run 51016839399 (2e467d7, 300 m voxels, 3,504 tiles): 40 minutes of storm in 280 s, film shot 68 to 165 s. After it, the
+triggers moved upwind (`DRIFT`): the rain's middle after 40 min went from 11 km downwind to 0.2 km along the wind (500 m trial).

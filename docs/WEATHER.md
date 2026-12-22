@@ -22,6 +22,7 @@ evaporates under the cloud and lands on the ground.
 - **A storm is a cluster.** `trigger_count` warm lumps start it: one big one and smaller ones round it, whose towers merge.
   With 1 you get a lone tower. Its flat top of ice spreads after 30 to 40 minutes (`head_start`); with little
   `wind_shear` it spreads all round, with much it is blown out to one side.
+  It starts upwind, so that it stands over the middle of the sky when the shot opens.
 - **Water billows, ice does not.** Cloud droplets are drawn crisp and lumpy, falling snow (which an anvil is made of) and
   rain as soft streaks, and the underside of a cloud flat.
 - **`darkness`** makes thick cloud dark and leaves thin edges bright, as storm clouds look (0.6 in `storm`). It is a look:

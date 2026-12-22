@@ -25,7 +25,7 @@ WEATHER_PRESETS: dict[str, Preset] = {
         _w(sky="fair", ground=False, ground_heat=250.0, ground_moisture=500.0)),
     "storm": Preset(
         "Thunderstorm", "A cluster of storm towers under one wide top of ice, 12 km high, with the rain it drops.",
-        _w(sky="storm", lo=(-20_000.0, -20_000.0, 0.0), hi=(20_000.0, 20_000.0, 16_000.0), cell=300.0, wind=0.0,
+        _w(sky="storm", lo=(-32_000.0, -32_000.0, 0.0), hi=(32_000.0, 32_000.0, 16_000.0), cell=300.0, wind=0.0,
            wind_shear=12.0, ground_heat=0.0, ground_moisture=0.0, trigger_warm=2.5, trigger_radius=6000.0,
            trigger_height=1400.0, trigger_count=7, head_start=40.0, fall="clouds", darkness=0.6)),
     "rain": Preset(

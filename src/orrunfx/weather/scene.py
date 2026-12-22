@@ -14,6 +14,7 @@ from .sounding import KINDS, Sounding, build
 
 MAX_GROUND = 1024  # columns a side
 FINE = 18.0  # [m] a landscape's snow is drawn in columns no wider than this
+DRIFT = 0.4  # a storm sails with the wind at the ground plus this share of the shear (measured on the storm preset)
 MAX_SKY_CELLS = 2_000_000_000  # of the whole box; only awake tiles cost memory
 
 
@@ -30,11 +31,17 @@ def sounding_of(w: Weather) -> Sounding:
 
 def triggers(w: Weather, mid) -> tuple:
     """The warm lumps that start a storm: the big one in the middle, and ``trigger_count`` - 1 smaller and weaker ones
-    scattered round it. Storms grow in clusters: towers of every age that share one ice top (Weisman and Klemp 1986)."""
+    scattered round it, upwind by as far as they sail during the head start (``DRIFT``), so that the grown storm stands
+    over the middle of the sky. Storms grow in clusters: towers of every age that share one ice top (Weisman and Klemp 1986)."""
     from .vk import Bubble
 
     if w.trigger_warm <= 0.0:
         return ()
+    speed = (w.wind + DRIFT * w.wind_shear) * 60.0 * w.head_start
+    turn = math.radians(w.wind_direction)
+    side = 0.35 * min(w.hi[0] - w.lo[0], w.hi[1] - w.lo[1])  # (they still have to start well inside the box)
+    back = round(min(max(speed, -side), side) / w.cell) * w.cell
+    mid = (mid[0] - back * math.cos(turn), mid[1] - back * math.sin(turn))
     rng = np.random.default_rng(w.seed + 77)
     out = []
     for k in range(w.trigger_count):

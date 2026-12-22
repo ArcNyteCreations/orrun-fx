@@ -211,9 +211,11 @@ def test_a_cluster_of_triggers_is_one_big_one_with_smaller_ones_round_it():
 
     w = build("storm", "w")
     b = settings_of(w).bubbles
-    assert len(b) == w.trigger_count > 1 and b[0].centre[:2] == (0.0, 0.0)
+    assert len(b) == w.trigger_count > 1
+    x, y = b[0].centre[:2]  # upwind, by as far as the storm sails while it grows
+    assert x == pytest.approx(-0.4 * 12.0 * 2400.0, abs=w.cell) and y == pytest.approx(0.0)
     for q in b[1:]:
         assert q.radius[0] < b[0].radius[0] and q.warm < b[0].warm
-        assert w.trigger_radius <= np.hypot(*q.centre[:2]) <= 2.4 * w.trigger_radius
+        assert w.trigger_radius <= np.hypot(q.centre[0] - x, q.centre[1] - y) <= 2.4 * w.trigger_radius
     w.trigger_count = 1
     assert settings_of(w).bubbles == b[:1]
