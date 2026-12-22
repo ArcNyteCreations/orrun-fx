@@ -40,8 +40,8 @@ render.
    curve that releases pieces (80.lv). So:
    - a `Fissure` on a ground breakable: path (points of a spline; the last is the target), width and depth along it,
      speed with ease in and out, jaggedness, side branches, lift of the edges;
-   - it starts at a frame, or when a named foot or body strikes the start harder than a set force; the strike itself
-     cracks the ground round it (part 4);
+   - it starts at a set frame, and the ground round its start cracks outward on that frame. The stomp is animated; no
+     foot or force is simulated to set it off (the owner, 2026-12-22 18:21 UTC);
    - the ground is cut finely along the path and coarsely away from it. A front runs along the path: glue behind it
      lets go, pieces beside it are pushed apart and up, then left to the solver (never steered again), so edges
      crumble and fall in. Shards and dust come out of the same cracks as everywhere else;
@@ -70,8 +70,8 @@ needed. The Breakable node gets version 2 with them on.
 - **C1** a yielding bond bends, then breaks; a rebar-held chunk hangs from its wall. **C2** a weak spot breaks first.
   **C3** a breakable is still until `active_from`.
 - **F1** the front is where the speed curve puts it, to one piece, and nothing ahead of it has let go. **F2** the crack
-  ends at the target. **F3** ground more than the set reach from the path does not move. **F4** a strike over the set force
-  starts it on that substep; a softer one does not. **F5** once let go, a piece gets no force but physics.
+  ends at the target. **F3** ground more than the set reach from the path does not move. **F4** nothing lets go
+  before the start frame, and the ground round the start cracks on it. **F5** once let go, a piece gets no force but physics.
 - **T1** a fast slug rips a hole through a plate and leaves with less speed; a slow one only dents it. **T2** area and mass
   are kept to 0.1 % by refining and splitting. **T3** with tearing off, results are bit-identical to before.
 - **O1** files from every older format build and give the same pieces and bonds as before.
