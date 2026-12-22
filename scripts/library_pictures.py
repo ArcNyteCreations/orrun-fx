@@ -131,7 +131,9 @@ def gas_box(e: Engine):
 def effect(e: Engine, key: str) -> None:
     import numpy as np
 
-    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5)  # half the detail is more than a small picture shows
+    # half the detail is more than a small picture shows. A flame glows by its thickness: a candle's, a centimetre
+    # across, is too faint to see in a final render, so its picture is of one twelve times the size
+    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5, scale=12.0 if key == "candle" else 1.0)
     e.step(FRAMES.get(key, 48))
     box = gas_box(e)
     if box is None:
