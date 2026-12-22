@@ -55,7 +55,8 @@ def test_drag_follows_relative_wind_and_air_density():
 
 def jet_scene(field_rule=None):
     sc = Scene(settings=Settings(device="cpu"))
-    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=()))
+    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=(),
+                     pad=1, max_tiles=64))  # open sides: without a budget the jet outside the old box takes minutes
     sc.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 12.0),
                      temperature=0.0))
     return sc

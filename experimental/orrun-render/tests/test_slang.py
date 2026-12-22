@@ -75,6 +75,34 @@ def test_render_picture_rebuilds_after_device_drop():
     assert np.array_equal(a, b)
 
 
+def _still_scenes():
+    from orrunrender.bench.slang_scenes import groom_sun
+    from orrunrender.skin import SkinParams
+
+    skin = _fr1("diffuse")
+    skin.materials[0].subsurface, skin.materials[0].skin = 1.0, SkinParams()
+    return {"diffuse": (_fr1("diffuse"), ""), "glossy": (_fr1("glossy"), "PT_PRINCIPLED"), "skin": (skin, "PT_SSS"),
+            "hair": (groom_sun(300, 48, 48), "PT_STRANDS"), "thin": (_plate_scene("thin"), "PT_PRINCIPLED PT_THIN")}
+
+
+def test_a_still_keeps_the_code_its_scene_uses():
+    import orrunrender.slang as SR
+
+    for name, (scene, uses) in _still_scenes().items():
+        on = {k for k, v in SR.SlangRenderer(scene, still=True).still_switches().items() if v}
+        assert on == set(uses.split()), name
+
+
+@pytest.mark.parametrize("name", ["glossy", "hair"])
+def test_a_still_draws_the_same_picture_with_the_unused_code_left_out(name):
+    """render_picture's program (still=True) leaves out what the scene has none of: same bits as the full one.
+    (Two scenes: each full program takes minutes to compile without a GPU. All were compared on 2026-12-22.)"""
+    import orrunrender.slang as SR
+
+    scene, _uses = _still_scenes()[name]
+    assert np.array_equal(SR.SlangRenderer(scene).render(4, seed=3), SR.SlangRenderer(scene, still=True).render(4, seed=3))
+
+
 # -- FR8 strands (hair) ----------------------------------------------------------------------------------------
 def _close(w, s, frac=0.01, mean=2e-4):
     assert w.shape == s.shape

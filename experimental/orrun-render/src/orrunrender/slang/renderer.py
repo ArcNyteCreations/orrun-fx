@@ -285,13 +285,16 @@ class SlangRenderer:
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
                  field_lod: bool = False, field_lod_px: float = 1.0, textures: str = "full",
-                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None):
+                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None, still: bool = False):
         """``textures``: the surface tiles' memory tier. "full" (the default): texel tiles, 14 bytes a texel.
         "neural": every store's colour, roughness/metal, occlusion and normal tiles as neural texture compression
         (ntc.py; ~0.9 bytes a texel), baked now where the cache has no model (minutes a store). "auto": full unless
         the texel tiles pass ``texture_budget`` bytes (default ``ORRUN_TEXTURE_BUDGET_MB``, else 2048 MB); then the
         largest stores that have a cached neural model go neural until under it. Stores still over it without a
-        model are listed in ``ntc_wanted`` (the app bakes them in the background, ntc.model_for)."""
+        model are listed in ``ntc_wanted`` (the app bakes them in the background, ntc.model_for).
+
+        ``still``: this renderer only ever draws ``scene`` as given, off screen, so its program leaves out what the
+        scene has none of (still_constants). The picture is the same; the driver compiles far less."""
         from orrunrender import field as F
         from orrunrender import field_layout as G
         from orrunrender import field_tiles as FT
@@ -299,6 +302,7 @@ class SlangRenderer:
         from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
+        self._still = still
         if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
             self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
             scene = self._geo.scene
@@ -701,7 +705,22 @@ class SlangRenderer:
         self.keep += blases + [il]
 
     def _program(self):
+        if self._still:
+            return self.link([self.dev.load_module("pt.slang")], ["pt_main"], [self.still_constants()])
         return self.load_program("pt.slang", ["pt_main"])
+
+    def still_switches(self) -> dict[str, bool]:
+        """pt.slang's link-time switches for this scene (``still``): False for what it has none of."""
+        return {"PT_LIVE": False, "PT_STRANDS": self.n_pieces > 0,
+                "PT_PRINCIPLED": any(m.bsdf is not None for m in self.scene.materials),
+                "PT_SSS": bool(self.has_sss), "PT_THIN": bool(self.flags["g_thin"])}
+
+    def still_constants(self):
+        """The module exporting ``still_switches``."""
+        b = self.still_switches()
+        return self.dev.load_module_from_source(
+            "pt_still_" + "".join(str(int(v)) for v in b.values()),
+            "".join(f"export static const bool {k} = {'true' if v else 'false'};\n" for k, v in b.items()))
 
     # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
     def ntc_constants(self):
@@ -711,10 +730,10 @@ class SlangRenderer:
         return self.dev.load_module_from_source(f"ntc_mode_{self.ntc_mode}",
                                                 f"export static const int NTC_MODE = {self.ntc_mode};\n")
 
-    def link(self, modules: list, entries: list):
-        """link_program over ``modules`` (entry points named in the first) with the neural tier's mode."""
+    def link(self, modules: list, entries: list, extra: list = ()):
+        """link_program over ``modules`` (entry points named in the first) with the neural tier's mode and ``extra``."""
         c = self.ntc_constants()
-        mods = list(modules) + ([c] if c is not None else [])
+        mods = list(modules) + list(extra) + ([c] if c is not None else [])
         return self.dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
 
     def load_program(self, file: str, entries: list):
@@ -1019,6 +1038,7 @@ def render_picture(scene, spp: int = 64, seed: int = 0, api: str | None = None, 
     try:  # the FR1 core when it covers the scene (smaller kernel), else film mode
         SlangRenderer._check(None, scene)
         cls = SlangRenderer
+        kw = {**kw, "still": True}
     except ValueError:
         cls = FilmRenderer
     for attempt in range(retries + 1):

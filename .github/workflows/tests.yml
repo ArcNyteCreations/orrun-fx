@@ -304,7 +304,7 @@ jobs:
           COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-        run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+        run: python -m pytest -q -n auto --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)
@@ -435,7 +435,7 @@ jobs:
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
           # quick check on PRs (no slow simulations); main and the nightly run it all
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
-        run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+        run: python -m pytest -q -n auto --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)  # PRs, queue: limits only warn
         env:

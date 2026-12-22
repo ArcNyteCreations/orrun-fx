@@ -3,6 +3,7 @@
 * ``ORRUNFX_PR_TIER=1``: deselect what a PR leaves to main and the nightly. ``ORRUNFX_PR_SKIP`` holds the
   measured list (newline-separated ids, ``module::`` for a whole module), from the ``where`` job.
 * ``ORRUNFX_SHARD=k/n`` with ``ORRUNFX_DURATIONS_MAP=<map>``: keep only shard ``k``'s modules.
+  A map alone also puts the longest modules first (CI passes xdist ``--no-loadscope-reorder`` to keep that order).
 * ``ORRUNFX_DURATIONS_OUT=<folder>``: write each test's setup and call seconds there (one file per xdist
   worker), for main's durations map.
 """
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orrunfx.cloud.pr_tier import deselected, module_of, module_seconds, shards
+from orrunfx.cloud.pr_tier import deselected, longest_first, module_of, module_seconds, shards
 
 
 def _on(name: str) -> bool:
@@ -33,20 +34,25 @@ class TierPlugin:
         self._shard(config, items)
 
     def _shard(self, config, items):
-        spec = os.environ.get("ORRUNFX_SHARD", "")
-        if not spec:
+        """Keep this shard's modules and start the longest first. Without a map (a run by hand) the order stays."""
+        spec, path = os.environ.get("ORRUNFX_SHARD", ""), os.environ.get("ORRUNFX_DURATIONS_MAP", "")
+        if not spec and not path:
             return
-        k, n = (int(x) for x in spec.split("/"))
         try:
-            durations = json.loads(Path(os.environ.get("ORRUNFX_DURATIONS_MAP", "")).read_text(encoding="utf-8"))
+            durations = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             durations = {}
-        plan = shards(module_seconds([i.nodeid for i in items], durations), n)
-        drop = [i for i in items if plan.get(module_of(i.nodeid)) != k]
-        if drop:
-            config.hook.pytest_deselected(items=drop)
-            items[:] = [i for i in items if plan.get(module_of(i.nodeid)) == k]
-        self.shard = f"shard {k}/{n}: {len(items)} tests"
+        seconds = module_seconds([i.nodeid for i in items], durations)
+        if spec:
+            k, n = (int(x) for x in spec.split("/"))
+            plan = shards(seconds, n)
+            drop = [i for i in items if plan.get(module_of(i.nodeid)) != k]
+            if drop:
+                config.hook.pytest_deselected(items=drop)
+                items[:] = [i for i in items if plan.get(module_of(i.nodeid)) == k]
+            self.shard = f"shard {k}/{n}: {len(items)} tests"
+        if durations:
+            items[:] = [items[i] for i in longest_first([i.nodeid for i in items], seconds)]
 
     def _tier(self, config, items):
         if not _on("ORRUNFX_PR_TIER"):

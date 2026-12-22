@@ -78,7 +78,9 @@ these; set them lower if the job cap drops again). On main and nightly Linux is 
 coverage and the test times, which need the whole suite; 120-minute limit there) and Windows is 3 parts
 (`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
 modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
-times map (the `where` job passes the exact cache key), so each test runs in exactly one part. The required
+times map (the `where` job passes the exact cache key), so each test runs in exactly one part. A part starts its
+longest modules first (`pr_tier.longest_first`, with xdist's `--no-loadscope-reorder`), so an 8-minute test never
+starts last while the other workers sit idle. The required
 checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Python 3.13` are small result jobs
 that pass only when every part passed.
 
