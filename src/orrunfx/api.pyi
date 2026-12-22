@@ -3465,14 +3465,17 @@ def publish_character(name: str, path: str = '') -> dict[str, Any]:
     [group: char_body; changes the scene (undoable)]
     """
 
-def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None) -> dict[str, Any]:
+def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None, look: bool = True, skin_mm: float = 0.0) -> dict[str, Any]:
     """
     Make a posable character from a finished body mesh (OBJ, glTF/GLB or USD) that has no skeleton. Its shape
     is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
     and its skin gets weights, fingers included. The body must stand in an A-pose or T-pose with open hands,
     fingers apart, and hands and arms clear of the body. height_m: the person's height in metres (0: the file's own
     size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,
-    hand_fit_p90_mm). About 20 s. One undo step.
+    hand_fit_p90_mm). look also brings the file's textures and materials: skin becomes our skin, eyes, teeth and
+    clothes keep their maps, see-through parts (cornea, lashes, hair cards) are left out and named under "look".
+    skin_mm: the skin's detail size, 0.3 to 4 (0: 1 mm; finer needs far more memory and time). About 20 s, and one
+    to three minutes more for the textures. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """
@@ -4533,6 +4536,78 @@ def remove_light(name: str) -> dict:
     Remove a lamp. One undo step.
 
     [group: lighting; changes the scene (undoable)]
+    """
+
+
+# --- match -----------------------------------------------------------------------------------------------
+
+def match_start(name: str, keep: str, take: str, points: str = 'chest') -> dict:
+    """
+    Start matching two body files (OBJ, glTF, GLB): ``keep`` is the body whose mesh stays, ``take`` the one a
+    shape comes from. ``points`` picks the list of spots to place. Nothing is copied into the scene.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_set_point(match: str, point: str, side: str, position: list[float]) -> dict:
+    """
+    Place (or move) one named point: ``side`` "a" is the body that stays, "b" the source; ``position`` is on
+    its skin, in the file's own coordinates. get_match lists the names.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_remove_point(match: str, point: str, side: str = '') -> dict:
+    """
+    Take a point off body "a" or "b", or off both.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_remove(match: str) -> dict:
+    """
+    Forget a match and its points (the body files stay).
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def match_set_height(match: str, side: str, height: float) -> dict:
+    """
+    Say how tall a body is, in metres, when its file's units were read wrong.
+
+    [group: match; changes the scene (undoable)]
+    """
+
+def get_match(match: str = '') -> dict:
+    """
+    A match: its bodies, every spot on its list (name, what to click, where it is placed) and
+    the next one to place. Without a name, the names of all matches.
+
+    [group: match; reads only]
+    """
+
+def match_check(match: str) -> dict:
+    """
+    Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
+    from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
+    of the body that stays). Over 5 mm at any of them fails, and so does a breast with no clear fold, where nothing
+    can be checked (``unchecked``). ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+    smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles.
+
+    [group: match; reads only]
+    """
+
+def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 'breasts', size: float = 1.0, smooth: int = 0) -> dict:
+    """
+    Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
+    ``out`` (never over an existing one). Its points, UVs and materials outside the region stay
+    exactly the same, and its polygons beyond a ring of finer triangles round it; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
+    ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
+    (0.4 to 1.25) makes them smaller or larger.
+    ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
+    skin matches the finer patch; fingers, toes and ears keep their triangles. Then every point has a new number. Refused when the check fails, unless ``even_if_off``.
+
+    [group: match; reads only]
     """
 
 

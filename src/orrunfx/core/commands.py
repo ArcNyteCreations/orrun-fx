@@ -97,6 +97,7 @@ from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
+from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
@@ -266,7 +267,7 @@ def _check_types(method, args, kwargs) -> None:
 
 # arguments that name a file or folder: a device there (Windows "con", /dev/zero) would block or never end
 FILE_ARGS = frozenset({"path", "assembly", "blend", "folder", "frames_file", "data_dir", "save_dir", "out",
-                       "out_dir", "output"})
+                       "out_dir", "output", "keep", "take"})
 _WIN_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{d}{i}" for d in ("COM", "LPT")
                                                                               for i in range(10))})
 
@@ -468,7 +469,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -3263,7 +3264,7 @@ def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
         a, b = Scene.load(path).to_dict(), scene.to_dict()
-        for k in ("render", "lighting"):  # final render settings and the lights never change the simulation
+        for k in ("render", "lighting", "matches"):  # final render settings, lights and matched points never change the simulation
             a.pop(k, None)
             b.pop(k, None)
         return a == b
@@ -3387,6 +3388,8 @@ for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
 for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
     setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
+for _name in MATCH_COMMANDS:  # matched points: each one is an undo step; checking and moving a shape write no scene
+    setattr(Engine, _name, _guarded(mutates=_name not in MATCH_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
@@ -3415,5 +3418,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

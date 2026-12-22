@@ -61,7 +61,8 @@ def test_pr_test_jobs_rerun_once_and_time_out_hung_tests():
         assert "--reruns 1" in jobs[name]["env"]["PYTEST_CI"] and "--timeout=" in jobs[name]["env"]["PYTEST_CI"]
         runs = [s["run"] for s in jobs[name]["steps"] if "pytest" in s.get("run", "")]
         assert runs and all("$PYTEST_CI" in r for r in runs), name
-        assert jobs[name]["env"]["ORRUNFX_QUARANTINE"] == "${{ needs.where.outputs.quarantine }}"
+        q = jobs[name]["env"]["ORRUNFX_QUARANTINE"]  # skipped on PRs and in the queue only: nightly runs them
+        assert "needs.where.outputs.quarantine" in q and "pull_request" in q and "merge_group" in q
         assert "schedule" in jobs[name]["env"]["ORRUNFX_STRICT_TIMING"]  # speed limits fail only nightly
     # the PC's Windows CPU job must not open CUDA contexts beside the GPU runner's job (PR 43's 45-minute hang)
     win = [s for s in jobs["test-windows"]["steps"] if "pytest" in s.get("run", "")]
@@ -78,7 +79,7 @@ def test_the_gpu_job_honours_the_quarantine_except_nightly():
     lookup = next(s for s in start["steps"] if s.get("id") == "quarantine")["run"]
     assert "labels=flaky" in lookup and "Flaky test: " in lookup
     q = test["env"]["ORRUNFX_QUARANTINE"]
-    assert "needs.start.outputs.quarantine" in q and "schedule" in q and "inputs.nightly" in q
+    assert "needs.start.outputs.quarantine" in q and "inputs.nightly" in q
     # every GPU pytest reruns a failure once, except the gpu_repeat gates, whose every run must pass
     assert all("--reruns 1" in s["run"] for s in test["steps"]
                if "pytest -q --gpu -p no:cacheprovider" in s.get("run", "") and "gpu_repeat" not in s["run"])
@@ -107,14 +108,6 @@ def test_doctor_runs_on_githubs_runners_without_relying_on_cron():
     assert wake["if"].startswith("always()") and wake["permissions"] == {"actions": "write"}
     assert set(wake["needs"]) == set(tests["jobs"]) - {"doctor"}
     assert "ci-doctor.yml/dispatches" in wake["steps"][0]["run"]
-
-
-def test_every_nightly_the_doctor_may_start_accepts_a_hand_start():
-    for name, (file, inputs) in d.NIGHTLIES.items():
-        data = yaml.safe_load((ROOT / ".github/workflows" / file).read_text(encoding="utf-8"))
-        on = data.get("on", data.get(True))
-        assert data["name"] == name and "schedule" in on and "workflow_dispatch" in on, file
-        assert set(inputs) <= set((on["workflow_dispatch"] or {}).get("inputs") or {}), file
 
 
 WALL_CLOCK_ASSERT = re.compile(r"assert\b[^\n]*(time\.time\(\)|perf_counter\(\)|monotonic\(\)|_timed\()")
@@ -521,7 +514,8 @@ def test_red_on_main_sees_every_workflow_including_files_that_never_start():
         _run(5, "gpu-tests", "failure", 10, event="pull_request", branch="x"),  # a PR: not main
         _run(6, "look-test", "failure", 10, event="workflow_dispatch"),  # hand-run experiment
         _run(7, "ui-stress", "failure", 12),
-        _run(8, "mutation", "failure", 13, event="workflow_dispatch"),  # a nightly the doctor started
+        _run(8, "mutation", "failure", 13, event="workflow_dispatch", actor={"login": "github-actions[bot]"}),  # nightly.yml
+        _run(14, "slang-render", "failure", 13, event="workflow_dispatch", actor={"login": "someone"}),  # a thread's check
         _run(9, "gpu-image", "failure", 14),  # just re-run by the doctor
         _run(10, "windows-app", "startup_failure", 15),
         _run(11, "components-clean-install", "success", 20, event="workflow_dispatch", workflow_id=55),  # fixed, run by hand
@@ -541,37 +535,38 @@ def test_red_summary_says_why():
     assert "`ubuntu-latest stress` failed in step `Stress` (tests)" in s and "test_monkey[5105]" in s
 
 
-def test_missed_nightlies():
-    last = {"tests": _iso(60 * 25), "gpu-tests": _iso(60 * 27), "ui-stress": None}
-    assert d.missed_nightlies(last, NOW) == ["gpu-tests", "ui-stress"]
-
-
 def _wf_runs(created):
     return {"workflow_runs": [{"created_at": created}]}
 
 
-def test_tick_opens_one_issue_for_any_red_workflow_and_starts_missed_nightlies():
+def test_tick_opens_one_issue_for_any_red_workflow_and_starts_a_missed_nightly():
     runs = [_run(1, ".github/workflows/components-clean-install.yml", "failure", 5),
             _run(2, "tests", "success", 10)]
-    fresh = _wf_runs(_iso(60))
     fake = FakeGitHub({
         "actions/runs?": {"workflow_runs": runs},
         "actions/runs/1/jobs": {"jobs": []},
         "actions/runs/2/jobs": {"jobs": []},
-        "actions/workflows/tests.yml/runs": fresh,
-        "actions/workflows/ui-stress.yml/runs": fresh,
-        "actions/workflows/mutation.yml/runs": fresh,
-        "actions/workflows/gpu-tests.yml/runs": {"workflow_runs": []},  # never ran: start it
+        "actions/workflows/nightly.yml/runs": {"workflow_runs": []},  # no cron line arrived: start it
         "commits/": {"check_runs": []},
         "issues?": [],
     })
-    notes = d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    notes = d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW + dt.timedelta(hours=6), wait_cancel_s=0)
     issue = next(b for m, p, b in fake.writes if p == "issues")
     assert issue["title"] == d.BROKEN_ISSUE and issue["labels"] == ["ci-broken"]
     assert "components-clean-install.yml" in issue["body"] and "never started" in issue["body"]
     dispatches = [(p, b) for m, p, b in fake.writes if p.endswith("/dispatches")]
-    assert dispatches == [("actions/workflows/gpu-tests.yml/dispatches", {"ref": "main", "inputs": {"nightly": "true"}})]
-    assert any(n.startswith("broken:") for n in notes) and any(n.startswith("nightly: gpu-tests") for n in notes)
+    assert dispatches == [("actions/workflows/nightly.yml/dispatches", {"ref": "main"})]
+    assert any(n.startswith("broken:") for n in notes) and any(n.startswith("nightly:") for n in notes)
+
+
+def test_a_nightly_is_not_retried_outside_its_hours():
+    bot = {"actor": {"login": "github-actions[bot]"}, "head_repository": {"full_name": "o/r"}}
+    fake = FakeGitHub({"actions/runs?": {"workflow_runs": [_run(1, "gpu-tests", "failure", 10, event="workflow_dispatch", **bot)]},
+                       "actions/runs/1/jobs": {"jobs": [_job(id=21, failed_step="Install")]},
+                       "issues?": [], "commits/": {"check_runs": []},
+                       "actions/workflows/nightly.yml/runs": {"workflow_runs": []}})
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)  # 22:00 Pacific
+    assert not any("rerun" in p for m, p, b in fake.writes)
 
 
 def test_tick_closes_the_issue_when_every_workflow_is_green():

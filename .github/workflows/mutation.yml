@@ -4,8 +4,7 @@ name: mutation
 # coupling scheduler (a >= becomes >, a 1 becomes 2, ...) and runs the tests. A mutant that
 # survives marks code the tests run but do not really check. Report only: it never blocks a PR.
 on:
-  schedule:
-    - cron: "41 7 * * *"  # nightly
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
 
 permissions:

@@ -1028,7 +1028,7 @@ class SlangRenderer:
                 self.shells.append(sh)
             groups[id(sh)].append(i)
         for sh in self.shells:  # the rest shell must hold every carried surface (no relief on Slang yet: FR6)
-            for i in groups[id(sh)]:
+            for i in groups[id(sh)] if not sh.trims else ():
                 inst = scene.fields[i]
                 cov = sh.coverage(inst.bricks, inst.matrix, relief=0.0, margin=0.05 * inst.bricks.cell_at(0),
                                   samples=200000)

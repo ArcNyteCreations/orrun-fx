@@ -352,6 +352,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 return tuple(dim * x for x in c)
         return rgb
 
+    def _own_colours(self, kind: str, name: str) -> bool:
+        """Whether the view mode shows an object in colours of its own (Solid and Lit do)."""
+        return self._film is not None or not (self._veil_flat or self.mode_colour(kind, name) is not None)
+
     def _model_heat(self, key: str, verts) -> tuple[np.ndarray, tuple[float, float]] | None:
         """Heatmap's temperature per vertex of a model (world-space ``verts``) and the scale, or None."""
         if self.shading != "heatmap" or self.heat_quantity != "temperature" or self.snapshot is None:
@@ -555,8 +559,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     base = tuple(0.5 * b for b in base)
                 elif name == self.selected:
                     base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
+                own = {}
+                look = c.get("look")
+                if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
+                    tris = look.live(tris)
+                    veil = 0.5 if name in ghosts else 0.25 if name == self.selected else 0.0
+                    own = {"rgb": look.rgb, "tint": (*(_rgb("char.clay") if name in ghosts else _rgb("active")), veil)}
                 self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
-                           **self._film_material("clay"),
+                           **own, **self._film_material("clay"),
                            base=self._colour(base, "character", name, selected=name == self.selected,
                                              dim=0.5 if name in ghosts else 1.0))
         if "surfels" in what and surfels:

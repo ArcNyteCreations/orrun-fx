@@ -38,7 +38,7 @@ from typing import Any, Protocol
 import numpy as np
 
 # Never change a simulation: the final render, the lights, where nodes sit, markers on the timeline.
-SIM_IGNORED = ("render", "lighting", "node_layout", "markers")
+SIM_IGNORED = ("render", "lighting", "matches", "node_layout", "markers")
 NODE_IGNORED = ("pos", "label", "comment", "color", "collapsed", "flags_ui")
 SECONDS_KEYS = ("keys",)  # lists of {"time": s, ...}
 SECONDS_TIMES = ("release", "release_time", "engage_time", "start")  # one time in seconds (None: never)

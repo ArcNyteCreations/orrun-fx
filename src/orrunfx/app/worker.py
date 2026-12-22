@@ -322,5 +322,5 @@ class SimWorker(QObject):
 
 
 def _sans_render(d: dict) -> dict:
-    """A scene dict without its final render settings and lighting (they never change the simulation)."""
-    return {k: v for k, v in d.items() if k not in ("render", "lighting")}
+    """A scene dict without its final render settings, lighting and matched points (they never change the simulation)."""
+    return {k: v for k, v in d.items() if k not in ("render", "lighting", "matches")}

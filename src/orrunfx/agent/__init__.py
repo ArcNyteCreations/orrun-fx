@@ -96,6 +96,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+    # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
+    "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
+              "match_check", "match_transfer"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
     "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",

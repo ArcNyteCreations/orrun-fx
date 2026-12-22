@@ -54,7 +54,13 @@ its skin gets weights, fingers included. How it works and what was measured:
   refused with the reason. Eyes, teeth and lashes may be pieces of their own; head, trunk, arms and legs may be split
   along texture seams but must meet.
 - The result reports the fit: `fit_p90_mm` and `hand_fit_p90_mm` (gap between our measuring body and the skin).
-- Texture coordinates and materials of the file are not read.
+- The file's textures and materials come along (`look=False` leaves them out), in one to three minutes more. Skin
+  becomes our own skin (melanin, blood and so on), baked at 1 mm; `skin_mm` goes down to 0.3 for close-ups, at a much
+  higher cost in memory and time. Eyes, teeth, nails and clothes keep their colour, roughness and normal maps.
+  See-through parts (cornea, tear line, lashes, hair cards) are left out and named in the result.
+- The look is kept in the package's `look` folder and follows every pose. Renders and the Rendered view draw it in
+  full; the other views show one colour per mesh point. How it was checked:
+  [the plan](../plans/import-body-textures.md).
 
 `orrunfx.solvers.character.CharacterSolver` runs one `FleshSolver` per character, one flesh frame per
 scene frame. It is time-driven (`advance_to`), so it never slows the other solvers' substeps, and it is
