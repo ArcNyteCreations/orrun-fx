@@ -135,17 +135,7 @@ def parse(d: dict) -> Op:
 
 # -- where the surface is -------------------------------------------------------------------------------------------
 def _field(lg, key, base_fn):
-    from .gens import Correction
-
-    w = lg.works.get(key)
-    corr = Correction(w, lg.base) if w is not None else None
-
-    def f(q):
-        q = np.asarray(q, np.float64).reshape(-1, 3)
-        d = np.asarray(base_fn(q), np.float64).reshape(-1)
-        return d + corr.sample(q) if corr is not None else d
-
-    return f
+    return lg.field(key, base_fn)
 
 
 def surface_blocks(f, cell: float, lo, hi, near: float = 2.0):

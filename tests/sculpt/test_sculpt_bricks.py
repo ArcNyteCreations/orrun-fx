@@ -30,6 +30,11 @@ def _ball(p):
     return np.linalg.norm(np.asarray(p, np.float64).reshape(-1, 3), axis=1) - R
 
 
+def _plane(p):
+    """What the Project brush goes to: the space under z = 0.11."""
+    return np.asarray(p, np.float64).reshape(-1, 3)[:, 2] - 0.11
+
+
 def _arc(n=13, half=0.03):
     return [[x, 0.0, float(np.sqrt(R * R - x * x)), 1.0] for x in np.linspace(-half, half, n)]
 
@@ -49,8 +54,8 @@ def _both(d: dict, mask_first: dict | None = None):
     if mask_first:
         RB.replay(Canvas(CELL), Lazy(CELL, _ball), Stroke.from_dict(mask_first), mask)
         GS.replay(lg, None, Stroke.from_dict(mask_first), _ball)
-    RB.replay(g, Lazy(CELL, _ball), st, mask)
-    GS.replay(lg, None, st, _ball)
+    RB.replay(g, Lazy(CELL, _ball), st, mask, target=_plane)
+    GS.replay(lg, None, st, _ball, target=Lazy(CELL, _plane))
     p = _points()
     new = lg.grids()[None].sample(p) if None in lg.works else np.zeros(len(p))
     return g.sample(p), new
@@ -63,7 +68,7 @@ CASES = [{"brush": b} for b in BRUSHES if b != "mask"] + [
     {"brush": "draw", "stamp": "noise"}, {"brush": "draw", "stamp": "pores"}, {"brush": "draw", "stamp": "scales"},
     {"brush": "draw", "stamp": "ridges"}, {"brush": "draw", "cavity": 0.6}, {"brush": "inflate", "invert": True},
     {"brush": "boolean", "shape": "cube"}, {"brush": "layer", "height": 0.002}, {"brush": "draw", "symmetry": "x"},
-    {"brush": "clay", "pressure_radius": True},
+    {"brush": "clay", "pressure_radius": True}, {"brush": "project", "invert": True},
 ]  # fmt: skip
 
 

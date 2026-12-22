@@ -16,8 +16,9 @@ from .brushes import Stroke, StrokeError
 from .layer import TARGETS
 
 SCULPT_COMMANDS = ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
-                   "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract")
-SCULPT_READS = ("sculpt_layers", "sculpt_body", "sculpt_marks")
+                   "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract", "sculpt_health",
+                   "sculpt_remeasure")
+SCULPT_READS = ("sculpt_layers", "sculpt_body", "sculpt_marks", "sculpt_health")
 REGION_MAX = 60_000  # balls in an extract or slice region
 LAYER_SETTINGS = ("opacity", "tissue", "driver", "cell", "name")
 
@@ -51,6 +52,11 @@ class SculptCommands:
             if lk["to"] == node and lk["in"] == "field":
                 return lk["from"]
         return None
+
+    def _onto(self, node: str | None, graph: dict | None = None) -> list[str]:
+        """The nodes a Sculpt Layer's Project strokes go to, in wire order."""
+        links = (graph or self.scene.graph).get("links", [])
+        return [lk["from"] for lk in links if lk["to"] == node and lk["in"] == "project onto"]
 
     def _stack(self, node: str) -> list[str]:
         """The Sculpt Layer nodes ending at ``node`` (the layer stack), first to last."""
@@ -137,17 +143,20 @@ class SculptCommands:
         return {"layer": layer, **settings}
 
     def sculpt_stroke(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None,
-                      driver: str | None = None, new_layer: bool = False) -> dict:
+                      driver: str | None = None, new_layer: bool = False,
+                      project_onto: list[str] | None = None) -> dict:
         """Add one stroke to a Sculpt Layer: ``stroke`` is {brush, radius, strength, dabs: [[x, y, z, pressure],
         ...] in world space as the view shows the field now, invert, falloff, symmetry ("x"), radial, stamp, height,
         cavity, ...} (docs/SCULPT_MODE.md). It goes into ``layer``, or into ``node`` when that is a Sculpt Layer, or
         into a new layer after ``node`` (with ``tissue`` and ``driver``; ``new_layer`` asks for one even when ``node`` is a
         Sculpt Layer). On a Character Body the dabs are moved back into the
         layer's rest frames, so the stroke stays where it was made when the body is posed again; a layer with a
-        driver joint records the joint's angle now as the stroke's key (a pose corrective)."""
-        plan = self._stroke_plan(node, stroke, layer, tissue, driver, new_layer)
+        driver joint records the joint's angle now as the stroke's key (a pose corrective). A "project" stroke
+        moves the surface onto other field nodes' surfaces: name them in ``project_onto`` (they are wired into the
+        layer and stay its targets); ``invert`` lets it only push outward."""
+        plan = self._stroke_plan(node, stroke, layer, tissue, driver, new_layer, project_onto)
         gens_text = self._stroke_gens(plan["target"] or node, plan["f"], plan["body"], plan["p"],
-                                      plan["frames_text"], plan["text"])  # fmt: skip
+                                      plan["frames_text"], plan["text"], plan["onto"])  # fmt: skip
         change, out = self._stroke_change(node, plan, gens_text)
         try:
             self._edit(f"Sculpt: {plan['brush'].replace('_', ' ')}", change)
@@ -185,11 +194,56 @@ class SculptCommands:
         strokes.append(data)
         plan.update(data=data, text=json.dumps(strokes, separators=(",", ":")), count=len(strokes), brush=data["op"])
         gens_text = self._stroke_gens(plan["target"] or node, plan["f"], plan["body"], plan["p"],
-                                      plan["frames_text"], plan["text"])  # fmt: skip
+                                      plan["frames_text"], plan["text"], plan["onto"])  # fmt: skip
         change, out = self._stroke_change(node, plan, gens_text)
         label = data["op"].replace("_", " ") + (f" {data['mode']}" if "mode" in data else "")
         self._edit(f"Sculpt: {label}", change)
         return {**out, "strokes": plan["count"]}
+
+    def sculpt_health(self, node: str, samples: int = 20000) -> dict:
+        """Whether the distances round a field's surface are true ones, which trims, bevels, offsets, collisions and
+        the view all rely on: {"within": the share of points within 3 cells of the surface where the field changes
+        by 0.8 to 1.2 metres a metre, "steepest": its 99th percentile within a cell of the surface (1 is perfect),
+        "healthy": bool, "old_strokes": strokes from before new strokes re-measured theirs, "cell": m}. For a Sculpt
+        Layer it looks where the layer's strokes are, for another field node everywhere on its surface."""
+        from . import health as H
+
+        n = self._node(node)
+        f = self.field(node)
+        if f is None:
+            raise _err(f"{node!r} does not output a field")
+        box, old, cell, bend = None, 0, 0.0, None
+        if n["type"] == "sculpt_layer":
+            p, under = n["params"], self._upstream(node)
+            low = self.field(under) if under else None
+            if low is not None and json.loads(p.get("strokes") or "[]"):
+                spec, _key, cell, state = self._stroke_state(node, low, self._body_of(low), p, p.get("frames", ""),
+                                                             p["strokes"], self._onto(node))  # fmt: skip
+                old = sum(isinstance(s, Stroke) and s.brush != "mask" and not s.remeasure for s in spec.strokes)
+                bs = [g.bounds() for g in state.grids().values() if g.bounds() is not None]
+                if bs and self._body_of(low) is None:  # a body's layer keeps its rest frames: look everywhere
+                    box = np.min([b[0] for b in bs], 0), np.max([b[1] for b in bs], 0)
+                    bend = low.distance
+        return {**H.measure(f, cell, box, bend, max(1000, min(int(samples), 200_000))), "old_strokes": old}
+
+    def sculpt_remeasure(self, layer: str) -> dict:
+        """Bring a Sculpt Layer from before 2026-12-22 up to date (one undo step): its strokes replay leaving true
+        distances behind, which can move what later strokes did by a fraction of a cell."""
+        n = self._node(layer)
+        if n["type"] != "sculpt_layer":
+            raise _err(f"{layer!r} is not a Sculpt Layer node")
+        strokes = json.loads(n["params"].get("strokes") or "[]")
+        old = [d for d in strokes if "op" not in d and d.get("brush") != "mask" and not d.get("remeasure")]
+        if old:
+            for d in old:
+                d["remeasure"] = True
+
+            def change(g):
+                g.set_param(layer, "strokes", json.dumps(strokes, separators=(",", ":")))
+                g.set_param(layer, "gens", "")
+
+            self._edit("Re-measure the sculpt layer", change)
+        return {"layer": layer, "strokes": len(old)}
 
     def sculpt_marks(self, node: str, limit: int = 20000) -> dict:
         """Where a Sculpt Layer's mask and face sets are, for the view to draw: up to ``limit`` points on the
@@ -204,7 +258,8 @@ class SculptCommands:
         if f is None:
             return {"points": [], "mask": [], "set": [], "hidden": []}
         p = n["params"]
-        *_, state = self._stroke_state(node, f, self._body_of(f), p, p.get("frames", ""), p.get("strokes") or "[]")
+        *_, state = self._stroke_state(node, f, self._body_of(f), p, p.get("frames", ""), p.get("strokes") or "[]",
+                                         self._onto(node))
         keys = set(state.mask.blocks) | set(state.sets.blocks)
         pts, ms, ss = [], [], []
         cell = state.cell
@@ -351,7 +406,8 @@ class SculptCommands:
         if f is None:
             raise _err(f"there is no field under {node!r}")
         p = n["params"]
-        *_, state = self._stroke_state(node, f, self._body_of(f), p, p.get("frames", ""), p.get("strokes") or "[]")
+        *_, state = self._stroke_state(node, f, self._body_of(f), p, p.get("frames", ""), p.get("strokes") or "[]",
+                                         self._onto(node))
         marks = self.sculpt_marks(node, limit=10**9)
         P = np.asarray(marks["points"], np.float64).reshape(-1, 3)
         if face_set:
@@ -412,21 +468,22 @@ class SculptCommands:
         return body_of(f)
 
     def _sculpt_preview(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None,
-                        driver: str | None = None, new_layer: bool = False) -> tuple[dict, str, dict]:
+                        driver: str | None = None, new_layer: bool = False,
+                        project_onto: list[str] | None = None) -> tuple[dict, str, dict]:
         """The graph as it would be with ``stroke`` added (sculpt_stroke's arguments), for the view to show a
         stroke while it is drawn: (graph data, the node to show, the plan for _sculpt_dirty). Nothing is cooked into the scene or undo; the
         layer replays only this stroke (the state before it is remembered, layer.cook), so the last preview of a
         stroke is the same cook the finished stroke makes. Not a tool (the app calls it off the UI thread)."""
         from ..core import nodegraph as G
 
-        plan = self._stroke_plan(node, stroke, layer, tissue, driver, new_layer)
+        plan = self._stroke_plan(node, stroke, layer, tissue, driver, new_layer, project_onto)
         g = G.Graph.fork(self.scene.graph)
         change, out = self._stroke_change(node, plan, None)
         change(g)
         shown = g.data.get("display") or out["layer"] or node
         return g.data, shown, plan
 
-    def _stroke_plan(self, node, stroke, layer, tissue, driver, new_layer) -> dict:
+    def _stroke_plan(self, node, stroke, layer, tissue, driver, new_layer, project_onto=None) -> dict:
         """sculpt_stroke's checks and data: the target layer, its params, the field under it and the new strokes
         text (dabs moved into the layer's rest frames on a body)."""
         from ..core.sculpt_nodes import body_of
@@ -456,6 +513,21 @@ class SculptCommands:
         if f is None:
             raise _err(f"there is no field under {target or node!r} to sculpt")
         body = body_of(f)
+        wired = self._onto(target)
+        onto = wired + [t for t in dict.fromkeys(project_onto or ()) if t not in wired]
+        if st.brush == "project":
+            if not onto:
+                raise _err("the Project brush needs something to project onto: name other field nodes in project_onto "
+                           "(Sculpt mode: Project Onto)")
+            for t in onto:
+                self._node(t)
+                if t == (target or node) or self.field(t) is None:
+                    raise _err(f"cannot project onto {t!r}: pick another node that outputs a field")
+        strokes = json.loads(p.get("strokes") or "[]")
+        # New strokes leave true distances behind (Stroke.remeasure). A layer from before that keeps adding its
+        # strokes the way it always did, so it looks as it was saved; sculpt_remeasure brings it up to date.
+        st.remeasure = st.remeasure or all(d.get("remeasure") for d in strokes if "op" not in d and
+                                           d.get("brush") != "mask")
         data = st.to_dict()
         frames_text = p.get("frames", "")
         if body is not None:
@@ -474,13 +546,12 @@ class SculptCommands:
                 ang = joint_angle(state, drv)
                 if ang > 1.0:
                     data["key"] = round(ang, 2)
-        strokes = json.loads(p.get("strokes") or "[]")
         strokes.append(data)
         return {"target": target, "p": p, "f": f, "body": body, "data": data, "frames_text": frames_text,
-                "text": json.dumps(strokes, separators=(",", ":")), "count": len(strokes), "brush": st.brush}
+                "text": json.dumps(strokes, separators=(",", ":")), "count": len(strokes), "brush": st.brush,
+                "onto": onto}
 
-    @staticmethod
-    def _stroke_change(node: str, plan: dict, gens_text: str | None):
+    def _stroke_change(self, node: str, plan: dict, gens_text: str | None):
         """The graph change that adds a planned stroke (``gens_text`` None: the stored bricks are left as they
         are; they no longer match the strokes, so the layer replays). Returns (change, out)."""
         target, p, text, frames_text = plan["target"], plan["p"], plan["text"], plan["frames_text"]
@@ -497,6 +568,10 @@ class SculptCommands:
                     g.set_param(nid, "driver", p["driver"])
                 _insert_after(g, node, nid, "field")
                 out["layer"] = nid
+            have = self._onto(nid, g.data)
+            for t in plan["onto"]:
+                if t not in have:
+                    g.connect(t, g.type_of(t).outputs[0].name, nid, "project onto")
             g.set_param(nid, "strokes", text)
             if frames_text != p.get("frames", ""):
                 g.set_param(nid, "frames", frames_text)
@@ -505,21 +580,22 @@ class SculptCommands:
 
         return change, out
 
-    def _stroke_gens(self, who: str, f, body, p: dict, frames_text: str, text: str) -> str:
+    def _stroke_gens(self, who: str, f, body, p: dict, frames_text: str, text: str, onto=()) -> str:
         """Replay the layer with its new stroke (only the new stroke: the state before it is remembered; a live
         stroke the view already made is remembered whole) and hold its brick generations, so the undo step and the
         saved scene keep them. Returns the node's new ``gens`` parameter."""
         from ..unified.gen import remember
         from . import layer as LY
 
-        spec, key, cell, state = self._stroke_state(who, f, body, p, frames_text, text)
+        spec, key, cell, state = self._stroke_state(who, f, body, p, frames_text, text, onto)
         for g in state.all_gens():
             self._gens.setdefault(g.hash(), g)
             remember(g)
         return LY.stored_text(spec, key, cell, state)
 
-    def _stroke_state(self, who: str, f, body, p: dict, frames_text: str, text: str):
-        """The layer's state (LayerGens) with strokes ``text``: (spec, base key, cell, state)."""
+    def _stroke_state(self, who: str, f, body, p: dict, frames_text: str, text: str, onto=()):
+        """The layer's state (LayerGens) with strokes ``text``: (spec, base key, cell, state). ``onto``:
+        the nodes its Project strokes go to."""
         from ..core.sculpt_nodes import body_state, plain_state
         from . import layer as LY
 
@@ -527,10 +603,11 @@ class SculptCommands:
               "gens": p.get("gens", "")}  # fmt: skip
         try:
             spec = LY.parse(text)
+            fields = [t for t in (self.field(n) for n in onto) if t is not None]
             if body is None:
-                state, key, cell = plain_state(f, pp, spec)
+                state, key, cell = plain_state(f, pp, spec, fields)
             else:
-                state, key, cell, _fr, _t = body_state(who, body, pp, spec)
+                state, key, cell, _fr, _t = body_state(who, body, pp, spec, fields)
         except (StrokeError, ValueError) as e:
             raise _err(str(e)) from None
         return spec, key, cell, state
@@ -542,7 +619,7 @@ class SculptCommands:
         from .gens import _core
 
         *_, state = self._stroke_state(plan["target"] or node, plan["f"], plan["body"], plan["p"],
-                                       plan["frames_text"], plan["text"])  # fmt: skip
+                                       plan["frames_text"], plan["text"], plan["onto"])  # fmt: skip
         work = state.work(plan["data"].get("key"))
         if before is None:
             return work, None

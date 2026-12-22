@@ -452,6 +452,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<sculpt::SculptStroke>()?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(sculpt::sculpt_layer_distance, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_changed, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;

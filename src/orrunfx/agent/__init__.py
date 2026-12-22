@@ -69,7 +69,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
              "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
              "field_skin_adjust", "field_health"),
     "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
-               "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract"),
+               "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract", "sculpt_health", "sculpt_remeasure"),
     "curves": ("curve_new", "curve_edit", "curve_points"),
     "welding": ("weld_heat_tint",),
     "retopo": ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report"),

@@ -412,7 +412,9 @@ class Recipe:
             from . import band as B
 
             cur = list(self._eval(child, p, ids, track))
-            cur[0] = cur[0] + B.get(n["band"]).sample(p)
+            st = B.get(n["band"])
+            # a store that measured its own surface needs the distance under it (Orrun FX's sculpt layers)
+            cur[0] = cur[0] + (st.sample(p, cur[0]) if getattr(st, "wants_child", False) else st.sample(p))
             if n.get("owner"):  # a layer of its own (an ice coat): its faces belong to the owner shape
                 cur[1] = np.full(N, ids[n["owner"]], np.int64)
                 if track:  # in the owner's frame (a speck at its centre, unturned)
@@ -1012,7 +1014,11 @@ class Recipe:
             return lo - a, hi + a
         if k == "band":  # a correction can move the surface out by at most its reach
             a = max(float(n.get("reach", 0.0)), 0.0)
-            return lo - a, hi + a
+            lo, hi = lo - a, hi + a
+            if n.get("box") is not None:  # and one built farther than its pages hold says where it is
+                b = np.asarray(n["box"], np.float64)
+                lo, hi = np.minimum(lo, b[0]), np.maximum(hi, b[1])
+            return lo, hi
         if k == "deform":
             from . import deform as DF
 

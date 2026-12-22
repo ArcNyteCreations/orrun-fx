@@ -17,7 +17,7 @@ import numpy as np
 
 from ..fields.model import FieldError, FieldModel
 from .field_nodes import FIELD_IN, FIELD_OUT, _need
-from .nodegraph import GraphError, node
+from .nodegraph import GraphError, Socket, node
 from .params import ParamSpec
 
 TEMPLATES = ("arm", "full_body")
@@ -126,7 +126,8 @@ def _character_body(ctx, inputs, p):
     return {"field": _body_field(who, SculptedBody(state))}
 
 
-@node("sculpt_layer", "Sculpt Layer", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("sculpt_layer", "Sculpt Layer", "field", "field",
+      inputs=[FIELD_IN, Socket("project onto", "field", multi=True)], outputs=[FIELD_OUT],
       params={"strokes": ParamSpec("Strokes", text=True, max_len=20_000_000,
                                    help="Sculpt mode's strokes as data, in order (brush, radius, strength, dabs); "
                                         "they re-apply whenever anything upstream changes (docs/SCULPT_MODE.md)"),
@@ -151,7 +152,8 @@ def _character_body(ctx, inputs, p):
       summary="A sculpt layer: brush strokes that land on a tissue and re-apply when anything upstream changes")
 def _sculpt_layer(ctx, inputs, p):
     """One layer of Sculpt mode strokes. On a plain field, the strokes become a correction to its distance; on a
-    Character Body, they land on the layer's tissue and follow it when the body is posed, flexed or resized."""
+    Character Body, they land on the layer's tissue and follow it when the body is posed, flexed or resized. Project
+    strokes go to the surface of the fields wired into "project onto" (the nearest one), and follow them."""
     from ..sculpt import layer as LY
     from ..sculpt.brushes import StrokeError
 
@@ -163,10 +165,11 @@ def _sculpt_layer(ctx, inputs, p):
         raise GraphError(f"node {who!r}: {e}") from None
     body = body_of(f)
     opacity = float(p["opacity"])
+    onto = [t for t in inputs.get("project onto") or [] if t is not None]
     if body is None:
         if not spec.strokes:
             return {"field": f}
-        state, _key, _cell = plain_state(f, p, spec)
+        state, _key, _cell = plain_state(f, p, spec, onto)
         made = LY.band_node(f.root, state, opacity)
         if made is None:
             return {"field": f}
@@ -175,20 +178,29 @@ def _sculpt_layer(ctx, inputs, p):
             return {"field": FieldModel.build(who, nd, [f])}
         except FieldError as e:
             raise GraphError(f"node {who!r}: {e}") from None
-    return {"field": _body_field(who, body.with_layer(_body_layer(who, body, spec, p, opacity)))}
+    return {"field": _body_field(who, body.with_layer(_body_layer(who, body, spec, p, opacity, onto)))}
 
 
-def plain_state(f: FieldModel, p: dict, spec):
+def onto_fn(spec, onto):
+    """The distance to the nearest of the fields the layer's Project strokes go to (world points -> metres), named in
+    ``spec.onto``; None when it has no Project strokes or nothing to project onto."""
+    if not onto or not any(getattr(s, "brush", "") == "project" for s in spec.strokes):
+        return None
+    spec.onto = "|".join(t.key() for t in onto)
+    return lambda q: np.min([np.asarray(t.distance(q), np.float64).reshape(-1) for t in onto], axis=0)
+
+
+def plain_state(f: FieldModel, p: dict, spec, onto=()):
     """A Sculpt Layer's state on a plain field ``f`` with params ``p``: (LayerGens, base key, cell)."""
     from ..sculpt import layer as LY
 
     lo, hi = f.bounds()
     cell = float(p.get("cell") or 0.0) or LY.auto_cell(lo, hi, p.get("tissue", "surface"))
     key = f.key()
-    return LY.cook(spec, key, f.distance, cell, stored=p.get("gens", "")), key, cell
+    return LY.cook(spec, key, f.distance, cell, stored=p.get("gens", ""), target=onto_fn(spec, onto)), key, cell
 
 
-def body_state(who: str, body, p: dict, spec):
+def body_state(who: str, body, p: dict, spec, onto=()):
     """A Sculpt Layer's state on a body: (LayerGens, base key, cell, frames, tissue). Strokes are kept in the
     layer's rest frames, so they are replayed on the body at rest (its lengths, no pose, no flex): a new pose or
     flex then only moves the layer (BodyLayer.sample), it never replays it."""
@@ -216,15 +228,17 @@ def body_state(who: str, body, p: dict, spec):
     from ..sculpt.gens import BODY_BAND
 
     key = f"{rest.key()}|{tissue}|{fkey}|band{BODY_BAND:g}"
-    st = LY.cook(spec, key, lambda q: rest.sdf(to_now(q)), cell, gate_fn, stored=p.get("gens", ""), band=BODY_BAND)
+    to = onto_fn(spec, onto)
+    st = LY.cook(spec, key, lambda q: rest.sdf(to_now(q)), cell, gate_fn, stored=p.get("gens", ""), band=BODY_BAND,
+                 target=None if to is None else (lambda q: to(to_now(q))))
     return st, key, cell, frames, tissue
 
 
-def _body_layer(who, body, spec, p, opacity):
+def _body_layer(who, body, spec, p, opacity, onto=()):
     from ..sculpt import layer as LY
     from ..sculpt.body import BodyLayer
 
-    state, _key, cell, frames, tissue = body_state(who, body, p, spec)
+    state, _key, cell, frames, tissue = body_state(who, body, p, spec, onto)
     grids = {k: g for k, g in state.grids().items() if not g.empty()}
     reach = max((g.extent() for g in grids.values()), default=0.0)
     return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]), LY.support(spec, cell, reach))

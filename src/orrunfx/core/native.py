@@ -729,6 +729,7 @@ COMPILED_ONLY: dict[str, str] = {
     "SculptStroke": "orrunfx.sculpt.gens",
     "sculpt_correction": "orrunfx.sculpt.gens",
     "sculpt_correction_stats": "orrunfx.sculpt.gens",
+    "sculpt_layer_distance": "orrunfx.sculpt.gens",
     "sculpt_changed": "orrunfx.sculpt.gens",
 }
 
