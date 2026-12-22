@@ -83,11 +83,11 @@ def wall(out: Path) -> dict:
 
     e = Engine()
     e.create_object("breakable", "wall", position=[0, 0, 1.25], half_extents=[1.6, 0.11, 1.25], material="concrete", pieces=140,
-                    impact=[0.1, -0.11, 1.3], impact_focus=1.2, shards=1500, dust_cloud=1.0, breaks=2, max_pieces=900, bend=0.02,
+                    impact=[0.1, 0.11, 1.3], impact_focus=1.2, shards=1500, dust_cloud=1.0, breaks=2, max_pieces=900, bend=0.02,
                     rebar=0.28, rebar_size=0.014)  # fmt: skip
-    e.create_object("rigid_box", "ram", position=[0.1, -0.6, 1.3], half_extents=[0.16] * 3, density=7800, velocity=[0, 14, 0])
+    e.create_object("rigid_box", "ram", position=[0.1, 0.6, 1.3], half_extents=[0.16] * 3, density=7800, velocity=[0, -14, 0])
     e.apply_light_preset("golden_hour", subject="wall")
-    return _clip(e, out, "wall", 48, {"eye": [-3.4, 4.6, 1.5], "target": [0.1, 0.5, 1.05], "fov": 36}, (3, 8, 20, 48))
+    return _clip(e, out, "wall", 48, {"eye": [-3.4, -4.6, 1.5], "target": [0.1, -0.5, 1.05], "fov": 38}, (3, 8, 20, 48))
 
 
 def glass(out: Path) -> dict:
@@ -95,10 +95,10 @@ def glass(out: Path) -> dict:
 
     e = Engine()
     e.create_object("breakable", "pane", position=[0, 0, 0.8], half_extents=[0.6, 0.005, 0.8], material="glass", pieces=160,
-                    impact=[0.05, 0, 0.95], impact_focus=1.6, shards=6000, breaks=1, max_pieces=700)
-    e.create_object("rigid_box", "slug", position=[0.05, -0.5, 0.95], half_extents=[0.04] * 3, density=7800, velocity=[0, 20, 0])
+                    impact=[0.05, 0, 0.95], impact_focus=1.6, shards=6000, breaks=1, max_pieces=700, strength=0.1)
+    e.create_object("rigid_box", "slug", position=[0.05, 0.5, 0.95], half_extents=[0.1] * 3, density=7800, velocity=[0, -16, 0])
     e.apply_light_preset("golden_hour", subject="pane")
-    return _clip(e, out, "glass", 24, {"eye": [-1.5, 2.3, 1.1], "target": [0, 0.3, 0.7], "fov": 34}, (1, 4, 24))
+    return _clip(e, out, "glass", 36, {"eye": [-1.9, -2.9, 1.1], "target": [0, -0.3, 0.75], "fov": 38}, (1, 4, 12, 36))
 
 
 def plate(out: Path) -> dict:
@@ -107,10 +107,10 @@ def plate(out: Path) -> dict:
     e = Engine()
     e.create_object("metal_sheet", "plate", position=[0, 0, 1.0], size=[1.8, 1.8], rotation=[90, 0, 0], resolution=0.05,
                     thickness=0.002, tear=1.0, tear_size=0.01)
-    e.create_object("breakable", "wedge", position=[0, -0.42, 1.0], half_extents=[0.18] * 3, rotation=[45, 0, 35.26],
-                    material="sheet_steel", anchored="off", pieces=1, velocity=[0, 22, 0], shards=0, breaks=0)
+    e.create_object("breakable", "wedge", position=[0, 0.42, 1.0], half_extents=[0.18] * 3, rotation=[45, 0, 35.26],
+                    material="sheet_steel", anchored="off", pieces=1, velocity=[0, -22, 0], shards=0, breaks=0)
     e.apply_light_preset("golden_hour", subject="plate")
-    return _clip(e, out, "plate", 24, {"eye": [-1.7, 2.9, 1.7], "target": [0, 0.2, 1.0], "fov": 34}, (1, 2, 4, 24))
+    return _clip(e, out, "plate", 24, {"eye": [-1.7, -2.9, 1.7], "target": [0, -0.2, 1.0], "fov": 34}, (1, 2, 4, 24))
 
 
 LAND = 14  # frame the foot comes down on

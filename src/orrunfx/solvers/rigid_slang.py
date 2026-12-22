@@ -17,6 +17,7 @@ import warp as wp
 from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_planes
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
 from ..destruction.rebar import GROUP as REBAR
+from ..destruction.rebar import LOOSE, STRETCH
 from ..rigid.bonds import BondTable
 from ..rigid.core import GONE, MAX_EVENTS, WAITS, Part, Plane, RigidCore
 from ..rigid.hull import box, convex_hull
@@ -319,7 +320,7 @@ class SlangRigidSolver:
 
     def bar_lines(self) -> dict | None:
         """The bars as they are now, for drawing: ``x`` (N, 3) points, ``n`` how many each run has, ``r`` its radius. A
-        snapped bar is two runs."""
+        snapped bar is two runs, and so is one in a piece that broke again into parts that went apart."""
         if not self.bars:
             return None
         x, q = (a.astype(float) for a in self._poses())
@@ -329,7 +330,9 @@ class SlangRigidSolver:
         for c in self.bars:
             body = np.array([self._part_at(b, p) for b, p in zip(c.body, c.at, strict=True)])
             p = x[body] + _rotate(q[body], np.array(c.at) - rest[body])
-            cut = [0, *[k for k, i in enumerate(c.link) if i >= 0 and broken[i]], len(p)]
+            drawn = np.linalg.norm(np.diff(p, axis=0), axis=1) - np.linalg.norm(np.diff(c.at, axis=0), axis=1)
+            apart = np.concatenate([[False], (np.diff(body) != 0) & (drawn > 3 * STRETCH * LOOSE * 2 * c.radius)])
+            cut = [0, *[k for k, i in enumerate(c.link) if k and (apart[k] or (i >= 0 and broken[i]))], len(p)]
             for a, b in zip(cut[:-1], cut[1:], strict=True):
                 pts.append(p[a:b])
                 count.append(b - a)

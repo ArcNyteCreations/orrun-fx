@@ -56,7 +56,7 @@ class FractureSettings:
     detail: float = 0.0  # interior detail: noise height as a share of the piece size (0 = flat cuts)
     detail_size: float = 0.0  # edge length of the detail mesh [m]; 0 = a sixth of the average piece size
     padding: float = 0.002  # collision proxies are pulled in this far [m]
-    min_volume: float = 0.0  # pieces smaller than this [m^3] are merged into a neighbour; 0 = 1e-4 of the solid
+    min_volume: float = 0.0  # pieces smaller than this [m^3] are merged into a neighbour; 0 = 1e-4 of the solid, less above 5,000
     # wood growth rings (world): pith point, pith direction, ring width [m]. Pieces then split along rays from
     # the pith and along ring boundaries, as logs check and split (FS5)
     rings: tuple[float, ...] | None = None
@@ -352,7 +352,7 @@ def _cell(solid, seeds: np.ndarray, i: int, among: np.ndarray | None = None):
     order = np.argsort(dist)
     v, _ = _arrays(cell)
     reach = float(np.max(np.linalg.norm(v - si, axis=1))) if len(v) else 0.0
-    cuts = []
+    cuts, before = [], cell.volume()
     for j, d in zip(ids[order].tolist(), dist[order], strict=True):
         if j == i:
             continue
@@ -362,11 +362,13 @@ def _cell(solid, seeds: np.ndarray, i: int, among: np.ndarray | None = None):
             continue
         n = (seeds[j] - si) / d
         off = float(np.dot(n, 0.5 * (si + seeds[j])))
-        before = cell.volume()
+        if len(v) and float((v @ n).max()) <= off:  # all of the cell is on its own side already
+            continue
         cut = cell.trim_by_plane(tuple(-n), -off)
-        if cut.volume() < before - 1e-12 * max(before, 1.0):
+        left = cut.volume()
+        if left < before - 1e-12 * max(before, 1.0):
             cuts.append((j, n, off))
-            cell = cut
+            cell, before = cut, left
             if cell.is_empty():
                 return cell, cuts
             v, _ = _arrays(cell)
@@ -488,14 +490,16 @@ def _segment_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray
 # -- the whole break -------------------------------------------------------------------------------
 
 
-def _facet_faces(v, f, n, off, tol):
-    """Faces of a cell lying on the plane n . x = off with outward normal +n."""
-    c = v[f].mean(axis=1)
+def _face_planes(v, f):
+    """Centre, unit normal and area of each face of a cell."""
     nn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     area2 = np.linalg.norm(nn, axis=1)
-    nn = nn / np.maximum(area2, 1e-30)[:, None]
-    on = (np.abs(c @ n - off) < tol) & (nn @ n > 0.99)
-    return on, 0.5 * area2
+    return v[f].mean(axis=1), nn / np.maximum(area2, 1e-30)[:, None], 0.5 * area2
+
+
+def _facet_faces(c, nn, n, off, tol):
+    """Which faces (``_face_planes``) lie on the plane n . x = off with outward normal +n."""
+    return (np.abs(c @ n - off) < tol) & (nn @ n > 0.99)
 
 
 def _boundary_segments(f_sub: np.ndarray, v: np.ndarray):
@@ -547,7 +551,8 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
 
     size = float(np.linalg.norm(np.ptp(v, axis=0)))
     tol = 1e-5 * max(size, 1e-3)
-    min_vol = s.min_volume or 1e-4 * total_vol
+    # (above 5,000 pieces the usual limit would be the size of a piece and more)
+    min_vol = s.min_volume or total_vol * (1e-4 if s.pieces <= 5000 else 0.1 / s.pieces)
 
     # pieces: connected parts of every cell, mapped back to world space
     raw = []  # (cell index, vertices world, faces, cuts in world)
@@ -574,8 +579,9 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
     facet_info = []  # per part: {other cell: (on mask, area, centre)}
     for i, pw, pf, cuts, vol in pieces_geo:
         info = {}
+        middles, normals, areas = _face_planes(pw, pf)
         for j, n, off in cuts:
-            on, areas = _facet_faces(pw, pf, n, off, tol)
+            on = _facet_faces(middles, normals, n, off, tol)
             if on.any():
                 a = float(areas[on].sum())
                 cen = (pw[pf[on]].mean(axis=1) * areas[on, None]).sum(axis=0) / max(a, 1e-30)
@@ -617,10 +623,14 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
                 if area > 0:
                     neighbours.append((ka, kb, area, both))
 
+    of: list[list[tuple]] = [[] for _ in pieces_geo]  # each part's own neighbours
+    for nb in neighbours:
+        of[nb[0]].append(nb)
+        of[nb[1]].append(nb)
     for ka in sorted(range(len(pieces_geo)), key=lambda k: pieces_geo[k][4]):
         if pieces_geo[ka][4] >= min_vol:
             continue
-        best = max((nb for nb in neighbours if ka in nb[:2]), key=lambda nb: nb[2], default=None)
+        best = max(of[ka], key=lambda nb: nb[2], default=None)
         if best is not None:
             other = best[1] if best[0] == ka else best[0]
             groups[root(ka)] = root(other)

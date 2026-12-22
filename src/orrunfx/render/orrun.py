@@ -949,6 +949,9 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
         disp = engine.node_status(shot.frame).get("display")
     except Exception:  # noqa: BLE001 - no graph: nothing displayed
         disp = None
+    if disp and any(e["from"] == disp and e["in"] == "curve" and engine.scene.graph["nodes"][e["to"]]["type"] == "fissure"
+                    for e in engine.scene.graph["links"]):
+        disp = None  # the line a crack follows is a guide to edit, not a thing in the picture
     if disp:
         f = None
         try:

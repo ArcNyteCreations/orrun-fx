@@ -303,3 +303,16 @@ def test_waiting_ground_is_not_frozen_so_it_gets_its_push(vulkan):
     r.step_many(1 / 1152, 480)
     r.set_relevance(None)
     assert np.abs(r.core.read("v").reshape(-1, 6)[: r.core.nb][waits, 2]).max() > 0.1
+
+
+def test_the_line_the_crack_follows_is_not_in_the_picture(vulkan):
+    from orrunfx.core.commands import Engine
+    from orrunfx.render import orrun as O
+
+    e = Engine()
+    curve = e.curve_new("path", [[-2, 0, 0], [2, 0.5, 0]])["node"]
+    camera = O.ShotCamera((0, -4, 2), (0, 0, 0))
+    assert [f.name for f in O.shot_from_engine(e, camera=camera).fields] == [curve]  # by itself it is a thing to see
+    e.create_fissure(curve=curve, start=12, width=0.3)
+    e.build()
+    assert O.shot_from_engine(e, camera=camera).fields == []

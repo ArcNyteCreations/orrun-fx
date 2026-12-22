@@ -76,6 +76,22 @@ def test_chunks_hang_from_a_wall_on_its_bars():
     assert tied.core.read("bdata").reshape(-1, 36)[:n, 26].max() > 1e-4  # for good
 
 
+def test_a_bar_is_not_drawn_across_a_gap_no_steel_could_span():
+    """A piece that broke again and flew off leaves its bar's points on two parts, with no link between them to snap."""
+    r = slab(rebar=0.12, rebar_size=0.008)
+    whole = r.bar_lines()
+    x = r.core.read("x").reshape(-1, 3).copy()
+    on = np.array(r.bars[0].body)
+    far = on[len(on) // 2]
+    x[far] += (0.0, 0.0, 3.0)
+    r.core.write("x", x)
+    now = r.bar_lines()
+    ends = np.cumsum(now["n"])
+    step = np.linalg.norm(np.diff(now["x"], axis=0), axis=1)
+    step[ends[:-1] - 1] = 0.0  # from one run to the next nothing is drawn
+    assert len(now["n"]) > len(whole["n"]) and step.max() < 1.0
+
+
 def test_a_tube_is_closed_and_as_thick_as_asked():
     v, f = rebar.tube(np.array([[0, 0, 0], [0.5, 0, 0], [1.0, 0.2, 0]]), 0.01)
     e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)

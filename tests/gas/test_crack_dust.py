@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Dust of breaking things in the gas (gas/dust.py): what cracks give is what the air gets."""
 
+import numpy as np
 import pytest
 
 pytest.importorskip("slangpy")
@@ -65,3 +66,45 @@ def test_a_scene_with_only_dust_can_be_written_out_as_gas(vulkan, tmp_path):
     out = e.export_gas_sequence(str(tmp_path / "gas"), end=1)
     assert out["frames"] == [1] and (tmp_path / "gas" / "pyro.json").exists()
     assert why_not(SimpleNamespace(engine=e, _baking=None), "gas") == ""
+
+
+def test_looking_a_frame_ahead_for_blur_leaves_the_gas_as_it_was(vulkan):
+    """A step ahead and back (motion blur) from before the gas first moved: what follows is what a run without
+    looking ahead gives."""
+    from orrunfx.core import checkpoint
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import GasDomain, GasSource, Scene
+
+    def sim():
+        s = Scene()
+        s.gas_domains.append(GasDomain("air", (-1.0, -1.0, 0.0), (1.0, 1.0, 2.0), voxel_size=1 / 12))
+        s.gas_sources.append(GasSource("puff", center=(0.8, 0.8, 0.3), size=(0.2, 0.2, 0.2), velocity=(6.0, 6.0, 0.0)))
+        return Simulation(s)
+
+    a, b = sim(), sim()
+    for _ in range(4):
+        state = checkpoint.snapshot(a)
+        a.step(2)
+        checkpoint.restore(a, *state)
+        a.step()
+        b.step()
+    ga, gb = (x.solvers["gas"].gas for x in (a, b))
+    assert ga.grid._top == gb.grid._top
+    assert np.array_equal(ga.grid._lin, gb.grid._lin)
+    assert np.allclose(ga.grid.values("density"), gb.grid.values("density"), atol=1e-5)
+
+
+def test_the_block_map_comes_back_from_the_tiles():
+    """A checkpoint keeps the arrays, not a map keyed by places: with several blocks, some of them freed."""
+    from orrunfx.gas.vk import VkGrid
+
+    g = VkGrid.__new__(VkGrid)
+    g._top, g._leaf, g._block_free = {}, np.zeros((0, 4096), np.int32), []
+    c = np.array([[0, 0, 0], [1, 2, 3], [20, 0, 0], [-1, 5, 40], [21, 1, 0]])
+    g._leaf_put(c, np.arange(5))
+    g._leaf_put(c[:2], -1)  # the first block is empty again
+    g._coord = c.astype(np.int32)
+    want = dict(g._top)
+    g._top = {(9, 9, 9): 0}
+    g.find_blocks()
+    assert g._top == want and len(want) == 2
