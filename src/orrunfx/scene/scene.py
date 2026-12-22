@@ -164,6 +164,16 @@ class Breakable:
     solver: str = "rigid"
     sound_material: str = "auto"
     inside: str = ""  # rings or layers (JSON): {"kind", "origin", "axis", "spacing"}
+    # film-quality breaking (docs/DESTRUCTION.md), all off by default so older files break as they did
+    shards: float = 0.0  # shards per square metre of crack; above 0 they replace the chunks of ``debris``
+    dust_cloud: float = 0.0  # dust each crack gives to the air as smoke does (x the material's own amount)
+    breaks: int = 0  # how many times a piece may break again where it is hit hard enough
+    max_pieces: int = 0  # room for the pieces that makes; 0: four times ``pieces``
+    bend: float = 0.0  # how far the glue gives before it breaks, as a share of a piece's size (0: it snaps)
+    rebar: float = 0.0  # m between steel bars inside, both ways across the thickness; 0: none
+    rebar_size: float = 0.012  # m, their diameter
+    active_from: int = 0  # frame from which it moves; held still before
+    spots: str = ""  # weak and strong places (JSON): [{"at": [x, y, z], "radius", "strength", "pieces"}], world, metres
 
 
 @dataclass

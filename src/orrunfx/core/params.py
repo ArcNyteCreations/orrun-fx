@@ -369,6 +369,27 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                             help="Small chunks thrown out where the glue breaks (times the usual amount; 0 for none)"),
         "dust": ParamSpec("Dust", "", 0.0, 20.0, 0.0, 5.0, 0.1, 2,
                           help="Dust puffed out where the glue breaks (times the material's usual amount; 0 for none)"),
+        "shards": ParamSpec("Shards", "/m²", 0.0, 20000.0, 0.0, 3000.0, 50.0, 0,
+                            help="Small shards each square metre of crack gives. They bounce off the pieces and pile "
+                                 "up; above 0 they replace Debris"),
+        "dust_cloud": ParamSpec("Dust cloud", "", 0.0, 20.0, 0.0, 5.0, 0.1, 2,
+                                help="Dust that hangs in the air as real smoke does, from every crack (times the "
+                                     "material's usual amount; 0 for none). It replaces Dust"),
+        "breaks": ParamSpec("Breaks again", "", 0, 4, 0, 3, 1, 0, integer=True,
+                            help="How many times a piece may break again, centred on where it is hit"),
+        "max_pieces": ParamSpec("Most pieces", "", 0, 50000, 0, 5000, 10, 0, integer=True,
+                                help="Room for pieces that break again; 0 = four times Pieces"),
+        "bend": ParamSpec("Bend", "", 0.0, 1.0, 0.0, 0.2, 0.005, 3,
+                          help="How far pieces pull apart or turn before they let go, as a share of a piece's size; "
+                               "0 = they snap"),
+        "rebar": ParamSpec("Rebar spacing", "m", 0.0, 10.0, 0.0, 0.5, 0.01, 3,
+                           help="Distance between steel bars inside it; they bend and hold chunks together. 0 = none"),
+        "rebar_size": ParamSpec("Rebar size", "m", 0.001, 0.1, 0.004, 0.04, 0.001, 4, help="Thickness of the steel bars"),
+        "active_from": ParamSpec("Active from", "", 0, 1000000, 0, 500, 1, 0, integer=True,
+                                 help="Frame from which it can move and break; it is held still before"),
+        "spots": ParamSpec("Spots", text=True, max_len=16384,
+                           help="Weak and strong places (JSON list; each: at, radius in metres, strength times the "
+                                "usual, pieces times as many)"),
         "glue": ParamSpec("Glue", choices=("on", "off"), help="on: pieces hold together until forces break them; "
                                                               "off: they fall apart at once"),
         "anchored": ParamSpec("Anchored", choices=("on", "off"),

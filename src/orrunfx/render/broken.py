@@ -86,7 +86,7 @@ def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:
 def chunks(b, brk: list) -> None:
     """The shards of every breakable, as shapes of its material (``<name>.shards``), with their own motion."""
     c = getattr(b.shot.snap, "chunks", None)
-    if not c:
+    if not c or not len(c["x"]):
         return
     dt = 1.0 / float(b.shot.scene.settings.fps)
     if not hasattr(b.sc, "own_motion"):
@@ -101,7 +101,7 @@ def chunks(b, brk: list) -> None:
         if mats is None:
             mats = [b.material(outer_look(b, br))]
         # the shape and colour a shard has stay with its number, so it keeps them through the clip
-        pick = (mine * 2654435761 >> 7) % (len(shapes) * len(mats))
+        pick = (c["id"][mine].astype(np.int64) * 2654435761 >> 7) % (len(shapes) * len(mats))
         for m, mat in enumerate(mats):
             vs, fs, move, base = [], [], [], 0
             for s, (v, f) in enumerate(shapes):

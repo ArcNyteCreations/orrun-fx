@@ -140,11 +140,15 @@
    "objects"
   ],
   "params": {
+   "active_from": 0,
    "anchored": "on",
+   "bend": 0.0,
+   "breaks": 0,
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
    "dust": 1.0,
+   "dust_cloud": 0.0,
    "glue": "on",
    "grain": [
     0.0,
@@ -164,19 +168,24 @@
    "impact_focus": 0.0,
    "inside": "",
    "material": "concrete",
+   "max_pieces": 0,
    "pieces": 40,
    "position": [
     0.0,
     0.0,
     0.5
    ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
    "rotation": [
     0.0,
     0.0,
     0.0
    ],
    "seed": 0,
+   "shards": 0.0,
    "sound_material": "auto",
+   "spots": "",
    "strength": 1.0,
    "style": "auto",
    "velocity": [

@@ -49,7 +49,8 @@ _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity"
 ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
-                "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
+                "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
+                                                             "active_from", "spots"), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
@@ -359,7 +360,10 @@ _BREAKABLE_DEFAULTS = {
     "material": "concrete", "density": 0.0, "velocity": (0.0, 0.0, 0.0), "pieces": 40, "style": "auto", "seed": 0,
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
+    "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
+    "active_from": 0, "spots": "",
 }  # fmt: skip
+_BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots")
 
 
 def breakable_from_params(name: str, p: dict) -> Breakable:
@@ -372,6 +376,7 @@ def breakable_from_params(name: str, p: dict) -> Breakable:
         grain=tuple(p["grain"]) if any(p["grain"]) else None, detail=p["detail"], strength=p["strength"],
         debris=p.get("debris", 1.0), dust=p.get("dust", 1.0), glue=p["glue"] == "on", anchored=p["anchored"] == "on",
         sound_material=p["sound_material"], inside=p.get("inside", ""),
+        **{k: p.get(k, _BREAKABLE_DEFAULTS[k]) for k in _BREAKING},
     )
 
 
@@ -385,7 +390,7 @@ def breakable_params(b: Breakable) -> dict:
         "grain": b.grain if b.grain is not None else (0.0, 0.0, 0.0), "detail": b.detail, "strength": b.strength,
         "debris": b.debris, "dust": b.dust, "glue": "on" if b.glue else "off",
         "anchored": "on" if b.anchored else "off",
-        "sound_material": b.sound_material, "inside": b.inside,
+        "sound_material": b.sound_material, "inside": b.inside, **{k: getattr(b, k) for k in _BREAKING},
     }  # fmt: skip
 
 

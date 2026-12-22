@@ -38,8 +38,8 @@ class Snapshot:
     debris: np.ndarray | None = None  # debris chunk positions (K, 3)
     debris_size: float = 0.0  # their mean radius (m)
     dust: np.ndarray | None = None  # live dust points (D, 3)
-    # the same chunks for renders: x (K, 3), r (K,), v (K, 3) [m/s], q (K, 4) and kind (K,), the index of the breakable
-    # among those the rigid solver has
+    # the same chunks for renders: x (K, 3), r (K,), v (K, 3) [m/s], q (K, 4), id (K,), the same all through
+    # a shot, and kind (K,), the index of the breakable among those the rigid solver has
     chunks: dict | None = None
     dust_age: np.ndarray | None = None  # each dust point's age, 0 new to 1 gone (D,)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
@@ -108,6 +108,25 @@ def _gather_view(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), step: i
     spd[i] = wp.length(v[i * step])
 
 
+def rubble(rigid) -> tuple[dict, np.ndarray, np.ndarray] | None:
+    """Everything small a rigid solver's cracks threw out: (chunks as ``Snapshot.chunks``, dust points, their ages), or
+    None when it throws nothing."""
+    pools = [d for d in (getattr(rigid, "debris", None), getattr(rigid, "shards", None)) if d is not None]
+    if not pools:
+        return None
+    parts, base = [], 0
+    for d in pools:
+        x, r, v = d.chunks()
+        n = len(x)
+        q, kind = d.turns() if hasattr(d, "turns") else (np.tile(np.float32([0, 0, 0, 1]), (n, 1)), np.zeros(n, np.int32))
+        ids = d.ids() if hasattr(d, "ids") else np.arange(n)
+        parts.append({"x": x, "r": r, "v": v, "q": q, "kind": kind, "id": ids + base})
+        base += 1 << 24
+    dust = [d.dust() for d in pools]
+    return ({k: np.concatenate([p[k] for p in parts]) for k in parts[0]}, np.concatenate([d[0] for d in dust]),
+            np.concatenate([d[1] for d in dust]))
+
+
 def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapshot:
     """The engine's frame for the viewport; ``full``: every fluid particle (final renders), not the view's share."""
     sim = engine.sim
@@ -121,14 +140,11 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
         s.joints = sim.solvers["rigid"].joint_points()
-        deb = getattr(sim.solvers["rigid"], "debris", None)
-        if deb is not None:
-            x, r, v = deb.chunks()
-            s.debris, s.debris_size = x, float(r.mean()) if len(r) else 0.0
-            if hasattr(deb, "turns") and len(x):
-                q, kind = deb.turns()
-                s.chunks = {"x": x, "r": r, "v": v, "q": q, "kind": kind}
-            s.dust, s.dust_age = deb.dust()
+        rub = rubble(sim.solvers["rigid"])
+        if rub is not None:
+            s.chunks, s.dust, s.dust_age = rub
+            r = s.chunks["r"]
+            s.debris, s.debris_size = s.chunks["x"], float(r.mean()) if len(r) else 0.0
     if "metal" in sim.solvers:
         m = sim.solvers["metal"]
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}

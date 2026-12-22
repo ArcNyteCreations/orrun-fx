@@ -117,11 +117,13 @@ class CacheRecorder:
         f = {"frame": sim.frame}
         if "rigid" in sim.solvers:
             f["bodies"] = sim.solvers["rigid"].body_transforms().copy()
-            deb = getattr(sim.solvers["rigid"], "debris", None)
-            if deb is not None:
-                x, r, _ = deb.chunks()
-                f["debris"] = (x.copy(), r.copy())
-                f["dust"] = deb.dust()[0].copy()
+            from .snapshot import rubble
+
+            rub = rubble(sim.solvers["rigid"])
+            if rub is not None:
+                c, f["dust"], _ = rub
+                f["debris"] = (c["x"], c["r"])
+                f["chunks"] = {k: c[k] for k in ("v", "q", "kind", "id")}
         if "fluid" in sim.solvers:
             f["points"] = sim.solvers["fluid"].positions().copy()
         if "character" in sim.solvers:
@@ -623,7 +625,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("skins", "joints", "sheets", "cloth", "hardware")
+_GROUPS = ("chunks", "skins", "joints", "sheets", "cloth", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:

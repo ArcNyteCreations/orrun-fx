@@ -235,7 +235,9 @@ PANELS = {
     "breakable": (("Transform", ("position", "half_extents", "rotation")),
                   ("Material", ("material", "density", "velocity")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
-                  ("Glue", ("glue", "strength", "anchored")), ("Debris", ("debris", "dust")),
+                  ("Breaks Again", ("breaks", "max_pieces")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots")),
+                  ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
     "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)

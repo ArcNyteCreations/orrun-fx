@@ -101,6 +101,7 @@ struct Rigid
                      // 5 colours in use lately
     Debris* debris;  // null: none
     Bvh* bvh;        // over the bodies' boxes; null: none is built
+    void* shards;    // rigid_shards.slang; null: none
     int nb, ng, nbond, cap;
     float gx, gy, gz, margin;
     float alpha, gamma, rho0, ramp;

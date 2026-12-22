@@ -135,6 +135,7 @@ class SlangRigidSolver:
         self._burn = self._burn_table(n)
         self.sleep = SlangRigidSleep(self) if getattr(scene.settings, "sleep", False) and n else None
         self.debris = self._make_debris(scene, len(bonds))
+        self.shards = self._make_shards(scene, table)
         self.reset()
 
     def _views(self, mass: np.ndarray) -> None:
@@ -221,6 +222,15 @@ class SlangRigidSolver:
             kind[bb.bonds.start:bb.bonds.stop] = i
         return RigidDebris(self.core, chunks, dust, size, floor_height(scene), kind=kind)
 
+    def _make_shards(self, scene: Scene, table):
+        """Shards of the cracks of breakables that ask for them (Breakable.shards)."""
+        if table is None or not any(br.shards > 0 for br in scene.breakables if br.solver == self.name):
+            return None
+        from ..rigid.build import shard_table
+        from ..rigid.shards import RigidShards
+
+        return RigidShards(self.core, *shard_table(scene, self.breakables, np.asarray(table.area)), seed=scene.settings.seed)
+
     def reset(self) -> None:
         self._mirrored = False
         self._idle = None  # the forces every body sleeps under, once all of them do (step has nothing to do then)
@@ -232,6 +242,8 @@ class SlangRigidSolver:
         self.core.reset()
         if self.debris is not None:
             self.debris.reset()
+        if self.shards is not None:
+            self.shards.reset()
         if self.sleep is not None:
             self.sleep.reset()
 
@@ -302,7 +314,7 @@ class SlangRigidSolver:
             return
         self.core.end_frame()
         if self.sleep is not None:
-            if self.sleep.end_frame(frame_dt) and self.debris is None and not self._frozen.any():
+            if self.sleep.end_frame(frame_dt) and self.debris is None and self.shards is None and not self._frozen.any():
                 self._idle = self.core.read("force")[: 6 * self.core.nb].reshape(-1, 6)
         if self._frozen.any():
             self.frozen_frames += int(self._frozen.sum())
@@ -345,6 +357,10 @@ class SlangRigidSolver:
                 }
         if self.debris is not None:
             out["debris"] = self.debris.counts()
+        if self.shards is not None:
+            both = out.setdefault("debris", {})
+            for k, v in self.shards.counts().items():
+                both[k] = both.get(k, 0) + v
         if self.sleep is not None:
             out["sleep"] = self.sleep.stats()
         if self._frozen.any() or self.frozen_frames:
