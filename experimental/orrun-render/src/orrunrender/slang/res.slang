@@ -223,9 +223,10 @@ struct SceneRes
     StructuredBuffer<float> g_vol_temp;
     StructuredBuffer<float> g_vol_flame;
     StructuredBuffer<float4> g_bb_tab;
-    // rain on surfaces (scene.WetMap): [0] corner xy, columns a unit, wet past the map; [1] columns nx, ny, column size
+    // rain on surfaces (scene.WetMap): [0] corner xy, columns a unit, wet past the map; [1] columns nx, ny, column size;
+    // [2] time [s] and rain [mm/h] that rings the puddles
     StructuredBuffer<float4> g_wet_info;
-    StructuredBuffer<float2> g_wet;       // per column: top height, wet 0..1
+    StructuredBuffer<float2> g_wet;       // per column: top height, wet 0..1, on to 2 in a puddle
     // spectral tables: CIE 1931 per nm (xyz), D65 per nm
     StructuredBuffer<float4> g_cmf;
     StructuredBuffer<float> g_d65;

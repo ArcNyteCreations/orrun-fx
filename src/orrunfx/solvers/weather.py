@@ -168,7 +168,7 @@ class WeatherSolver:
             return None
         from ..weather.look import volume
 
-        return volume(self.air, self.w.droplet_size * 1e-6, self.w.detail, 2 if full else 1)
+        return volume(self.air, self.w.droplet_size * 1e-6, self.w.detail, 2 if full else 1, self.w.darkness)
 
     def layers(self) -> tuple:
         """(snow, puddles) as brick stores, None for each that is not there. Made again only when they changed."""
@@ -192,12 +192,12 @@ class WeatherSolver:
         """What the drawing needs besides volumes and stores: what falls (rates in mm/h, wind, time) and the map of wet
         ground."""
         out = {"name": self.w.name, "rain": float(self.rate[0]), "snow": float(self.rate[1]), "wind": self.wind,
-               "time": float(shot_time), "seed": int(self.w.seed)}
+               "time": float(shot_time), "seed": int(self.w.seed), "streaks": float(self.w.streaks)}
         if self.g is not None:
             h = self.g.height
             rim = np.concatenate([h[0], h[-1], h[:, 0], h[:, -1]])  # level all round: a floor, that goes on outside
             out.update(lo_xy=tuple(self.lo_xy), cell=float(self.cell), height=self.g.height.astype(np.float32),
-                       wet=np.where(self.g.depth() > 0.0, 0.0, self.g.wetness()).astype(np.float32), flat=float(np.ptp(rim)) < 1e-4,
+                       wet=np.where(self.g.depth() > 0.0, 0.0, self.g.sheen()).astype(np.float32), flat=float(np.ptp(rim)) < 1e-4,
                        snow_out=0.0)
             if out["flat"]:  # as deep as the open floor inside
                 out["snow_out"] = float(np.median(self.g.depth()[np.abs(h - h[0, 0]) < 1e-4]))

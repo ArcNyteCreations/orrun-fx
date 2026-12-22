@@ -233,6 +233,24 @@ class Ground:
         """0 dry .. 1 soaked: how far the surface looks wet (water film, puddles and melting snow's edge)."""
         return np.clip(self.film / FILM, 0.0, 1.0)
 
+    def sheen(self) -> np.ndarray:
+        """``wetness`` as it is drawn: crowns of the floor are damp, dips soaked, and from 1 up to 2 a puddle spreads
+        into a mirror. Towards the map's rim it evens out to what lies beyond."""
+        from scipy.ndimage import gaussian_filter
+
+        wet = self.wetness()
+        if not (self.relief < 0.0).any():
+            return wet
+        low = np.clip(gaussian_filter(-self.relief, 0.15 / self.s.cell) / (0.5 * self.s.hollows), 0.0, 1.0)
+        n = np.arange(max(self.height.shape))
+        ny, nx = self.height.shape
+        rim = np.minimum(np.minimum(n[:nx], nx - 1 - n[:nx])[None], np.minimum(n[:ny], ny - 1 - n[:ny])[:, None])
+        rim = np.clip(rim * self.s.cell / min(1.0, 0.1 * nx * self.s.cell), 0.0, 1.0)
+        mean = float(np.median(low[self.level]))
+        wet = wet * np.where(self.level, CROWN + (1.0 - CROWN) * (mean + (low - mean) * rim), 1.0)
+        t = np.clip(self.puddles() / SHORE, 0.0, 1.0) * (self.relief < 0.0)
+        return wet + (2.0 - wet) * t * t * (3.0 - 2.0 * t)
+
     def budget(self) -> dict:
         """Totals [mm x columns]: what fell equals the rest."""
         return {"fell": float(self.fell.sum()), "kept_out": self.kept_out, "film": float(self.film.sum()), "puddles": float(self.pool.sum() * 1e3),
@@ -330,8 +348,13 @@ class Ground:
 # ---------------------------------------------------------------------------------------------------------------
 # how wet ground looks (the same numbers in app/vk/shaders/film.slang and orrunrender's film.slang)
 WET_ROUGH = 0.25  # roughness of a soaked surface: its film of water still follows the bumps
+WATER_ROUGH = 0.03  # of standing water
 _R_IN = 0.02  # reflected by the film at normal incidence
 _R_BACK = 1.0 - (1.0 - 0.066) / 1.333**2  # share of the light coming back up that the film sends down again
+
+
+CROWN = 0.55  # a soaked floor's high spots: the water runs off them
+SHORE = 0.003  # [m] water this deep hides the floor's own roughness
 
 
 def porous(rough):
@@ -341,15 +364,16 @@ def porous(rough):
 
 
 def wet_albedo(albedo, wet, rough):
-    """Albedo of a surface ``wet`` 0..1 (Lekner and Dorf 1988): light scattered back is partly caught under the film
+    """Albedo of a surface ``wet`` 0..1 (more is a puddle, as dark as soaked; Lekner and Dorf 1988): light scattered back is partly caught under the film
     and goes through the surface again, so every colour deepens, dark ones the most."""
-    a = np.asarray(albedo, float)
+    a, wet = np.asarray(albedo, float), np.minimum(wet, 1.0)
     soaked = (1.0 - _R_IN) * a * (1.0 - _R_BACK) / (1.0 - _R_BACK * a)
     return a + (soaked - a) * wet * porous(rough)
 
 
 def wet_rough(rough, wet):
-    return rough + (np.minimum(WET_ROUGH, rough) - rough) * wet
+    r = rough + (np.minimum(WET_ROUGH, rough) - rough) * np.minimum(wet, 1.0)
+    return r + (np.minimum(WATER_ROUGH, rough) - r) * np.clip(np.asarray(wet) - 1.0, 0.0, 1.0)
 
 
 def wet_outside(w: dict) -> float:
@@ -475,9 +499,7 @@ def snow_store(g: Ground, lo_xy, name: str = "snow", fine: np.ndarray | None = N
 
 
 def puddle_store(g: Ground, lo_xy, name: str = "puddles"):
-    d = g.puddles()
-    # Added hollows only stand for a flat floor's unevenness: their water lies on the floor that is drawn, as a sheet.
-    # Real hollows (and added ones that overflow) show the level the water stands at.
-    sheet = np.where(g.relief < 0.0, 0.0015 + np.minimum(d, 0.0015), 0.0)
-    top = g.height + np.maximum(d + g.relief, sheet)
-    return layer_store(top, np.clip(d / 0.002, 0.0, 1.0), g.height, lo_xy, g.s.cell, name)
+    """Water that stands above the ground as it is drawn. Added hollows only stand for a flat floor's unevenness: the
+    puddles in them are part of the wet floor (``Ground.sheen``), only real hollows are filled with a body of water."""
+    d = np.maximum(g.puddles() + g.relief, 0.0)
+    return layer_store(g.height + d, np.clip(d / 0.002, 0.0, 1.0), g.height, lo_xy, g.s.cell, name)

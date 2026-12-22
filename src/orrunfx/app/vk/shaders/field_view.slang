@@ -446,7 +446,7 @@ DepthTargets field_fs(BoxOut i) {
                 return t;
             }
         }
-        wet_surface(albedo, rough, wet_at(x, N) * (1.0 - metallic));
+        wet_surface(albedo, rough, N, x, wet_at(x, N) * (1.0 - metallic));
         t.color = float4(shade_m(albedo, rough, metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
         return t;
     }

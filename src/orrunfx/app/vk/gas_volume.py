@@ -152,7 +152,7 @@ class GasVolumePass:
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
             ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
             medium=look_medium(str(vol.get("look", "soot"))),
-            cloud=int(vol.get("look") == "cloud"),
+            cloud=int(vol.get("look") == "cloud"), dark=float(vol.get("dark", 0.0)),
             flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0))
         self._vol = vol
         self._light_key = None
@@ -176,7 +176,7 @@ class GasVolumePass:
             "oct": spy.float4(min(albedo, 0.5), 4.0 if albedo > 0.8 else 3.0,
                               1.0 if i.flags & 2 and not i.cloud else 0.0, 0.0),
             "misc": spy.float4(scale, i.ambient, 1.0 if self.software else STEP_VOXELS, 0.0),
-            "mode": 0, "cloud": i.cloud, "parity": 0, "relax": 1.0, "many": b.many,
+            "mode": 0, "cloud": i.cloud, "parity": 0, "relax": 1.0, "dark": i.dark, "many": b.many,
         }
         vals.update(extra)
         for k, x in vals.items():

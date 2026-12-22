@@ -27,7 +27,7 @@ WEATHER_PRESETS: dict[str, Preset] = {
         "Thunderstorm", "A storm tower growing to 10 km, with the rain it drops on the ground.",
         _w(sky="storm", lo=(-10_000.0, -10_000.0, 0.0), hi=(10_000.0, 10_000.0, 14_400.0), cell=200.0, wind=3.0,
            wind_shear=20.0, ground_heat=0.0, ground_moisture=0.0, trigger_warm=3.0, trigger_radius=3000.0,
-           head_start=18.0, fall="clouds")),
+           head_start=18.0, fall="clouds", darkness=0.6)),
     "rain": Preset(
         "Rain", "Steady rain on wet ground, with puddles in the hollows. No clouds are simulated.",
         _w(sky="rain", clouds=False, fall="rain", fall_rate=8.0, wind=2.0, start_wet=6.0)),

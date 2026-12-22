@@ -18,6 +18,8 @@ import numpy as np
 G_WATER, G_DRAWN = 0.85, 0.6
 SIMILARITY = (1.0 - G_WATER) / (1.0 - G_DRAWN)
 RAIN_RADIUS, SNOW_RADIUS = 0.5e-3, 40.0e-6  # [m]
+DARKEST = 0.12  # light lost at each drawn scattering at darkness 1: a look, real water loses none. Thick cloud falls
+# to a third of its brightness, thin cloud hardly changes
 THIN = 2.0e-5  # 1/m drawn: less than this is clear air (200 km of it halve the light by less than a tenth)
 MAX_FINE = 40_000_000  # voxels of the refined clouds; past it the detail drops a step
 NOISE_N = 64
@@ -130,9 +132,11 @@ def extinction(qc: np.ndarray, qr: np.ndarray, qs: np.ndarray, rho: np.ndarray, 
     return 1.5e-3 * rho * (qc / droplet + qr / RAIN_RADIUS + qs / SNOW_RADIUS)
 
 
-def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1) -> dict | None:
+def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1,
+           darkness: float = 0.0) -> dict | None:
     """This moment's clouds and rain shafts as a volume in the renderers' sparse layout (the same dict as
-    ``solvers.gas.GasDomainSolver.volume``): ``density`` is the extinction to draw [1/m], look ``cloud``."""
+    ``solvers.gas.GasDomainSolver.volume``): ``density`` is the extinction to draw [1/m], look ``cloud``,
+    ``dark`` the share of light lost at every scattering (``darkness`` 0..1 of ``DARKEST``)."""
     from .sounding import rain_share
     from .vk import QC, RHO
 
@@ -162,7 +166,7 @@ def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1) -> d
             break
         t, d = refine_leaves(t, d, detail, w.w.seed, drift, level)
         dx, drift = dx * 0.5, drift * 2.0
-    return _leaves(t, d, dx, origin) if len(t) else None
+    return {**_leaves(t, d, dx, origin), "dark": DARKEST * darkness} if len(t) else None
 
 
 def _leaves(t, d, dx: float, origin) -> dict:

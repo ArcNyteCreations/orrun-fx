@@ -80,11 +80,8 @@ def test_rain_and_snow_without_clouds(engine):
     engine.create_weather(preset="rain", size=6.0)
     engine.step(3)
     s = snapshot(engine)
-    assert s.weather["rain"] == 8.0 and s.weather["snow"] == 0.0 and s.weather["wet"].min() > 0.99
-    assert list(s.liquid_surfaces) == ["weather.puddles"] and s.cloud_volume is None
-    p = np.random.default_rng(0).uniform([-3, -3, -0.01], [3, 3, 0.02], (20_000, 3))
-    wet = p[s.liquid_surfaces["weather.puddles"].sample_sdf(p) < 0.0]
-    assert len(wet) and wet[:, 2].max() < 0.004  # a sheet of water on the floor
+    assert s.weather["rain"] == 8.0 and s.weather["snow"] == 0.0 and s.weather["wet"].min() > 0.5 and s.weather["wet"].max() > 1.9
+    assert not s.liquid_surfaces and s.cloud_volume is None  # puddles on a flat floor are in the wet map
 
     engine.new_scene()
     engine.create_weather(preset="snowfall", size=6.0)

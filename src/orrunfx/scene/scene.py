@@ -919,6 +919,8 @@ class Weather:
     start_snow: float = 0.0
     droplet_size: float = 10.0
     detail: float = 0.6
+    darkness: float = 0.0
+    streaks: float = 1.5
     max_tiles: int = 60_000
     cfl: float = 1.0
     max_steps: int = 40

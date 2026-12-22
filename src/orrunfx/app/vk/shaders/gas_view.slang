@@ -55,6 +55,7 @@ struct GasView {
     int cloud;    // 1: a cloud (light bounces on without loss: diffusion, gas_many, instead of octaves)
     int parity;   // gas_many: the half of the voxels this sweep updates
     float relax;  // gas_many: over-relaxation
+    float dark;   // clouds: share of the light lost at every scattering
 };
 ParameterBlock<GasView> V;
 
@@ -209,8 +210,10 @@ void gas_light(uint3 tid : SV_DispatchThreadID) {
 
 // Light that has bounced many times in a cloud: the diffusion approximation (Stam 1995; Koerner et al. 2014) on the
 // voxels, red-black over-relaxation. Fluence phi: div(D grad phi) = -source, D = 1 / (3 sigma_tr), sigma_tr = (1 - g)
-// sigma, nothing absorbed; a clear neighbour is vacuum (Marshak: a quarter of the fluence leaves through the face
+// sigma (1 - (1 - dark) g with ``dark`` lost at every scattering, which drains the fluence); a clear neighbour is vacuum (Marshak: a quarter of the fluence leaves through the face
 // both ways, J = phi / 2). The source is the first transport collision of the key, the sky and the ground's light.
+float transport_share() { return 1.0 - (1.0 - V.dark) * V.col.w; }
+
 static const float CLEAR_TAU = 0.004;  // a voxel thinner than this (transport optical depth) counts as clear air
 
 [shader("compute")]
@@ -222,12 +225,12 @@ void gas_many(uint3 tid : SV_DispatchThreadID) {
     int3 l = int3(k / 32, (k / 4) % 8, 0);
     l.z = 2 * (k % 4) + ((l.x + l.y + V.parity) & 1);
     int n = r * 512 + (l.x * 8 + l.y) * 8 + l.z;
-    float scale = V.misc.x * ext_grey() * V.org.w * (1.0 - V.col.w);  // transport optical depth of a voxel per density
+    float scale = V.misc.x * ext_grey() * V.org.w * transport_share();  // transport optical depth of a voxel per density
     float ti = V.dens[n] * scale;
     if (ti < CLEAR_TAU) return;
     int3 v = V.tiles[r].xyz * 8 + l;
     float4 sum = float4(0.0);
-    float diag = 0.0;
+    float diag = V.dark * ti / transport_share();
     for (int q = 0; q < 6; q++) {
         int3 o = int3(0);
         o[q >> 1] = (q & 1) * 2 - 1;
@@ -240,7 +243,7 @@ void gas_many(uint3 tid : SV_DispatchThreadID) {
     }
     // the light's first transport collision in this voxel, from the light at its middle (2 sinh(t / 2): its mean
     // over the voxel; at most e times the middle's)
-    float g1 = 1.0 - V.col.w;
+    float g1 = transport_share();
     float4 lt = V.light[n];
     float4 src = float4(pow(lt.x, g1), 6.2831853 * pow(lt.y, g1), 6.2831853 * pow(lt.z, g1), 0.0)
                  * min(2.0 * sinh(0.5 * min(ti, 8.0)), 2.7);
@@ -400,9 +403,10 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
                 // all that bounced on, seen through the transport extinction (light that only bent a little on its way
                 // out still gets out), and what bent once or a few times from the light's own direction
                 float4 mny = read_many(c) / (4.0 * PI);
-                Ls += pow(T, float3(1.0 - g)) * (1.0 - pow(tr, float3(1.0 - g)))
+                float g1 = transport_share();
+                Ls += (1.0 - V.dark) * pow(T, float3(g1)) * (1.0 - pow(tr, float3(g1)))
                       * (CLOUD_KEY.x * V.key_col.rgb * mny.x + CLOUD_SKY.x * (V.sky.rgb * mny.y + V.ground.rgb * mny.z));
-                Ls += sqrt(T) * (1.0 - sqrt(tr))
+                Ls += (1.0 - V.dark) * sqrt(T) * (1.0 - sqrt(tr))
                       * (CLOUD_KEY.y * V.key_col.rgb * hg(cosv, g * CLOUD_KEY.z) * sqrt(lt4.x)
                          + 0.5 * CLOUD_SKY.y * (V.sky.rgb * sqrt(lt4.y) + V.ground.rgb * sqrt(lt4.z)));
                 T *= tr;

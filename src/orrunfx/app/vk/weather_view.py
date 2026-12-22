@@ -16,7 +16,6 @@ from ...weather.ground import wet_outside
 VIEW_DROPS = 20_000  # drawn at once: past it the reach shrinks
 STREAK = 1.0 / 125.0  # [s] a drop is smeared over
 RAIN_ALPHA, SNOW_ALPHA = 0.3, 0.95
-NEAR = 80.0  # of its own sizes: nearer drops are left out
 FLAT_RAIN, FLAT_SNOW = (0.72, 0.80, 0.90), (0.96, 0.97, 1.0)  # Solid and the other flat views (display colours)
 
 
@@ -93,8 +92,6 @@ class WeatherView:
         for d in self.drops(eye, forward, half_angle):
             if not len(d.pos):
                 continue
-            keep = np.linalg.norm(d.pos - eye, axis=1) > NEAR * d.size  # (one on the lens would hide the scene)
-            d = FL.Drops(d.kind, d.pos[keep], d.vel[keep], d.size[keep], d.index[keep])
             half = 0.5 * STREAK * d.vel
             ends = np.stack([d.pos - half, d.pos + half], 1).reshape(-1, 3)
             snow = d.kind == "snow"
@@ -132,5 +129,6 @@ class WeatherView:
                                      usage=spy.TextureUsage.shader_resource, data=data)
             self._wet = (w, {"wet_map": tex, "wet_lo": spy.float4(*w["lo_xy"], 1.0 / w["cell"], w["cell"]),
                              "wet_n": spy.int4(data.shape[1], n, 1, 0), "wet_out": float(wet_outside(w)),
+                             "ripple": spy.float2(w["time"], w["rain"]),
                              "snow_out": float(w["snow_out"] > 0.0), "snow_col": spy.float4(*snow_albedo(w))})
         return self._wet[1]

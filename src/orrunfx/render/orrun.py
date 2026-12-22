@@ -518,7 +518,8 @@ def _gas(b: _Builder) -> None:
         b._grow([d.lo, d.hi])
 
 
-DROP_SHUTTER = 1.0 / 250.0  # [s] falling drops smear over this when motion blur is off
+DROP_SHUTTER = 1.0 / 250.0  # [s] snowflakes smear over this when motion blur is off
+RAIN_STREAK = 1.0 / 100.0  # [s] a raindrop is drawn as the streak it falls in this time (or the shot's shutter)
 HAZE_REACH = 600.0  # [m] the falling drops' haze is drawn this far round the camera
 FLAKE = (0.93, 0.94, 0.96)
 
@@ -544,7 +545,7 @@ def _weather(b: _Builder) -> None:
     from ..weather.ground import wet_outside
 
     if "wet" in w and float(w["wet"].max()) > 0.0:
-        b.sc.wet = WetMap(w["height"], w["wet"], tuple(w["lo_xy"]), w["cell"], wet_outside(w))
+        b.sc.wet = WetMap(w["height"], w["wet"], tuple(w["lo_xy"]), w["cell"], wet_outside(w), w["time"], w["rain"])
     if w.get("snow_out", 0.0) > 0.0 and b.shot.ground is not None:
         c1, _, rough, _ = w["snow_look"]
         n = w["height"].shape[0] * w["cell"]
@@ -566,7 +567,9 @@ def _weather(b: _Builder) -> None:
             if b.sc.volumes:
                 b.sc.volumes.clear()
                 b.notes.append("fog left out: the clouds are the scene's one volume")
-            b.sc.add_volume(pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud"))
+            clouds = pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud")
+            clouds.color = (1.0 - float(b.shot.cloud_volume.get("dark", 0.0)),) * 3
+            b.sc.add_volume(clouds)
     if not b.shot.falling or w["rain"] + w["snow"] <= 0.0:
         return
     cam = _camera_of(b)
@@ -580,15 +583,17 @@ def _weather(b: _Builder) -> None:
         fog.look = "haze"
         b.sc.add_volume(fog)
     fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
-    for d in FL.in_sight(w, eye, np.asarray(cam.target, float) - eye, FL.view_cone(cam.fov, b.aspect)):
-        pts, tris, vel = FL.mesh(d, w["seed"])
+    for d in FL.in_sight(w, eye, np.asarray(cam.target, float) - eye, FL.view_cone(cam.fov, b.aspect),
+                         bold=w.get("streaks", 1.0)):
+        rain = d.kind == "rain"
+        pts, tris, vel = FL.mesh(d, w["seed"], max(RAIN_STREAK, b.sc.shutter / fps) if rain else 0.0)
         if not len(tris):
             continue
-        mat = b.material(WATER) if d.kind == "rain" else b.material("stone", colour=FLAKE, roughness=0.9)
+        mat = b.material(WATER) if rain else b.material("stone", colour=FLAKE, roughness=0.9)
         # (the frame in its name: its motion is its own, never paired with another frame's drops)
         m = b.sc.add_mesh(f"{w['name']}.{d.kind} {b.shot.frame}"[:NAME_LIMIT], pts, tris, mat)
         m.vertices_prev, m.vertices_next = pts - vel / fps, pts + vel / fps
-        if b.sc.shutter <= 0.0:  # motion blur is off: only the drops smear, a frozen drop is a speck nobody sees
+        if b.sc.shutter <= 0.0 and not rain:  # motion blur is off: only the drops smear, a frozen drop is a speck nobody sees
             b.sc.shutter = DROP_SHUTTER * fps
 
 

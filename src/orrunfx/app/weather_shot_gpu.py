@@ -4,9 +4,9 @@ published bubble tests at 104 m and 52 m, the time a grown storm takes per frame
 as the window shows it, and the film render of the same view). Docs: docs/plans/sims-weather.md, docs/WEATHER.md.
 
 Pictures go to the log as base64 JPEG lines ("WEATHER_SHOT <name> <part>/<parts> <data>"). ``python weather_shot_gpu.py`` runs
-everything, each part in its own process; ``--part NAME`` one part (bubbles, storm_time, or a name in ``SHOTS``).
+the pictures most likely to change, each in its own process; ``--part NAME`` one part (bubbles, storm_time, or a name in ``SHOTS``).
 ``ORRUNFX_SHOT_DIR`` also writes files, ``ORRUNFX_SHOT_SIZE`` and ``ORRUNFX_SHOT_SPP`` set the film render (spp 0: none),
-``ORRUNFX_SHOT_PARTS`` picks parts."""
+``ORRUNFX_SHOT_PARTS`` picks parts (weather/benchmark.py runs the bubbles alone)."""
 
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ SHOTS = {
     "range_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5}, "clear_noon",
                    (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 700.0), 45.0, 1),
     "storm": ("plain", "storm", {"head_start": 30.0}, "golden_hour", (-26_000.0, -22_000.0, 60.0), (0.0, 0.0, 4800.0), 38.0, 1),
+    # from the ground under its edge, the sun behind it
+    "storm_dark": ("plain", "storm", {"head_start": 30.0}, "golden_hour", (-15_000.0, -12_000.0, 40.0), (0.0, 0.0, 4200.0), 50.0, 1),
 }
 
 
@@ -105,7 +107,11 @@ def shot(name: str) -> int:
     w.send("create_weather", preset=preset, surface=surface, **extra)
     for k, v in change.items():
         w.send("set_param", name="weather", param=k, value=v)
-    w.send("apply_light_preset", name=light, set_view=True)
+    if name == "storm_dark":
+        w.send("apply_light_preset", name=light, set_view=True, eye=[-eye[0], -eye[1], eye[2]])
+        w.send("set_lighting", world={"sun_elevation": 16.0})
+    else:
+        w.send("apply_light_preset", name=light, set_view=True)
     _wait(app, 5.0)
     cam = w.viewport.camera
     d = np.asarray(target, float) - np.asarray(eye, float)
@@ -209,7 +215,7 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else ("storm", "range_fair", "yard_rain", "yard_snow", "range_snow", "yard_after", "bubbles", "storm_time"):
+    for part in parts.split(",") if parts else ("yard_rain", "yard_after", "storm_dark", "yard_snow", "storm"):
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)

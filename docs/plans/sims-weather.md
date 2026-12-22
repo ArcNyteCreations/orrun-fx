@@ -73,3 +73,8 @@ sims work together").
   a step (3,484 tiles); at 100 m cells 5.9 s a frame of 2 steps (20,341 tiles). About half of a step is the shared pressure
   solve waiting on the card. Lit frames 40 ms (storm), 74 ms (fair clouds); final render of the storm 248 s at 256 samples.*
 - Real-app shots shown to the owner before merge. Fresh-subagent check against this file, result in the PR.
+
+## Owner's look, round 1 (2026-12-22)
+Snow and clouds approved. Changed: rain is drawn as clear streaks with splashes and rings in puddles (real motion blur left
+it invisible); puddles on a flat floor are part of the wet floor instead of a plate of water with a rim; `darkness` for
+storm clouds (viewport within 20 % of a path-traced reference). `darkness` and `streaks` are looks, not physics.

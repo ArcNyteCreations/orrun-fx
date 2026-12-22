@@ -110,6 +110,15 @@ def test_the_viewport_cloud_under_a_sky_is_as_bright_as_a_path_traced_one(view, 
     assert got == pytest.approx(want, rel=0.10)
 
 
+@pytest.mark.parametrize("sun, key, sky", [(FRONT, np.pi, 0.0), (BACK, np.pi, 0.0)])
+def test_a_dark_cloud_is_as_dark_as_a_path_traced_one(view, sun, key, sky):
+    a, dark = ref.blob(60.0), 0.04
+    vol = look.sparse(a, (0, 0, 0), ref.VS, (0, 0, 0))
+    white, got = (view({**vol, "dark": k}, sun, key, sky).mean() for k in (0.0, dark))
+    assert got == pytest.approx(ref.render(a, sun, key, sky, spp=8, dark=dark).mean(), rel=0.2)
+    assert got < 0.8 * white
+
+
 @pytest.fixture(scope="module")
 def film(view):
     pytest.importorskip("orrunrender")

@@ -25,6 +25,9 @@ REACH = {"rain": 4000.0, "snow": 1500.0}  # a drop is drawn this many of its siz
 SIZES = {"rain": np.array([0.4, 0.7, 1.0, 1.4, 1.9, 2.6, 3.5, 5.0, 8.0]),
          "snow": np.array([0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0, 30.0, 40.0])}  # edges of the size classes [mm]
 MAX_DROPS = 60_000
+LENS = {"rain": 300.0, "snow": 80.0}  # nearer than this many of its sizes a drop is on the lens
+BIG = 4.0  # splashes [1/m^2/s] for every mm/h
+SPLASH_LIFE, SPLASH_CELL = 0.12, 0.15  # [s], [m]
 LEAST = 1e-3  # mm/h: less than this is nothing falling
 BOX_DROPS = 40_000  # drops of a class in one box when it falls HEAVY
 HEAVY = {"rain": 50.0, "snow": 5.0}  # mm/h
@@ -188,18 +191,73 @@ def under_cover(d: Drops, height: np.ndarray, lo_xy, cell: float) -> np.ndarray:
     return hidden
 
 
-def in_sight(w: dict, eye, forward, half_angle: float, cap: int = MAX_DROPS) -> list[Drops]:
+def _noise(*ints) -> np.ndarray:
+    """0..1 from whole numbers, the same every time."""
+    h = np.zeros(np.broadcast_shapes(*(np.shape(i) for i in ints)), np.uint64)
+    for i in ints:
+        h = (h ^ (np.asarray(i, np.int64).astype(np.uint64) + np.uint64(0x9E3779B97F4A7C15))) * np.uint64(0xBF58476D1CE4E5B9)
+        h ^= h >> np.uint64(29)
+    return (h >> np.uint64(11)).astype(np.float64) / 2.0**53
+
+
+def splashes(w: dict, eye, forward, half_angle: float, reach: float = 9.0) -> Drops:
+    """The crowns of droplets that raindrops throw up where they land, within ``reach`` metres: big drops (over some
+    1.5 mm, about ``BIG`` a square metre a second for every mm/h) each fling a ring of droplets a few centimetres up
+    (speeds after Allen 1988: about a fifth of the drop's own)."""
+    none = Drops("rain", np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0), np.zeros(0, np.int64))
+    if w["rain"] < LEAST or "height" not in w:
+        return none
+    eye, f = np.asarray(eye, float), np.asarray(forward, float) / np.linalg.norm(forward)
+    s = SPLASH_CELL
+    lo, hi = np.floor((eye[:2] - reach) / s).astype(int), np.ceil((eye[:2] + reach) / s).astype(int)
+    i, j = (a.ravel() for a in np.meshgrid(np.arange(lo[0], hi[0]), np.arange(lo[1], hi[1]), indexing="ij"))
+    seed, turn = w["seed"], w["time"] / SPLASH_LIFE + _noise(w["seed"], i, j)
+    n = np.floor(turn).astype(np.int64)
+    k = _noise(seed + 1, i, j, n) < BIG * w["rain"] * SPLASH_LIFE * s * s
+    i, j, n, age = i[k], j[k], n[k], ((turn - n) * SPLASH_LIFE)[k]
+    x, y = (i + _noise(seed + 2, i, j, n)) * s, (j + _noise(seed + 3, i, j, n)) * s
+    h, cell, (x0, y0) = w["height"], w["cell"], w["lo_xy"]
+    a, b = np.floor((x - x0) / cell).astype(int), np.floor((y - y0) / cell).astype(int)
+    on = (a >= 0) & (b >= 0) & (a < h.shape[1]) & (b < h.shape[0])
+    z = np.where(on, h[np.clip(b, 0, h.shape[0] - 1), np.clip(a, 0, h.shape[1] - 1)], h[0, 0] if w["flat"] else np.nan)
+    p = np.stack([x, y, z], 1)
+    q = p - eye
+    r = np.linalg.norm(q, axis=1)
+    k = np.isfinite(z) & (r < reach) & (q @ f > r * math.cos(min(half_angle, math.pi)) - 0.1)
+    came = Drops("rain", p[k] + [0.0, 0.0, 2e-3], np.tile([*w["wind"], -7.0], (int(k.sum()), 1)), r[k], n[k])
+    k = np.flatnonzero(k)[~under_cover(came, h, (x0, y0), cell)]
+    if not len(k):
+        return none
+    m = np.arange(8)[None]
+    i, j, n, t = i[k, None], j[k, None], n[k, None], age[k, None]
+    round_ = 2.0 * math.pi * (m + _noise(seed + 4, i, j, n, m)) / 8.0
+    out, up = 0.3 + 0.5 * _noise(seed + 5, i, j, n, m), 0.35 + 0.6 * _noise(seed + 6, i, j, n, m)
+    pos = np.stack([out * np.cos(round_) * t, out * np.sin(round_) * t, up * t - 4.905 * t * t], -1)
+    vel = np.stack([out * np.cos(round_), out * np.sin(round_), np.broadcast_to(up - 9.81 * t, out.shape)], -1)
+    size = (0.4 + 0.7 * _noise(seed + 7, i, j, n, m)) * 1e-3
+    keep = pos[..., 2] > 0.0
+    index = (((i & 0xFFFF) << 24) + ((j & 0xFFFF) << 8) + m + (1 << 50))[keep]
+    return Drops("rain", (pos + p[k][:, None])[keep], vel[keep], size[keep], index)
+
+
+def in_sight(w: dict, eye, forward, half_angle: float, cap: int = MAX_DROPS, bold: float = 1.0) -> list[Drops]:
     """The rain and snow of ``w`` (solvers.weather.WeatherSolver.view) in the view cone, without the drops that a roof or
-    the ground keeps out."""
+    the ground keeps out, and the splashes where rain lands. ``bold``: raindrops this many times their size, seen from
+    as much further off. Drops on the lens, that would hide the scene, are left out."""
     out = []
     for kind in ("rain", "snow"):
         if w[kind] < LEAST:
             continue
-        d = falling(kind, w[kind], w["wind"], w["time"], eye, forward, half_angle, w["seed"], cap)
+        big = bold if kind == "rain" else 1.0
+        d = falling(kind, w[kind], w["wind"], w["time"], eye, forward, half_angle, w["seed"], cap, big)
+        keep = np.linalg.norm(d.pos - eye, axis=1) > LENS[kind] * big * d.size
+        d = Drops(kind, d.pos[keep], d.vel[keep], d.size[keep] * big, d.index[keep])
         if "height" in w and len(d.pos):
             keep = ~under_cover(d, w["height"], w["lo_xy"], w["cell"])
             d = Drops(kind, d.pos[keep], d.vel[keep], d.size[keep], d.index[keep])
         out.append(d)
+        if kind == "rain" and len((s := splashes(w, eye, forward, half_angle)).pos):
+            out.append(Drops(kind, s.pos, s.vel, s.size * big, s.index))
     return out
 
 
@@ -243,9 +301,10 @@ def _flake(seed: int):
     return v / np.linalg.norm(v, axis=1).max(), np.array(F, np.int64)
 
 
-def mesh(d: Drops, seed: int = 0):
+def mesh(d: Drops, seed: int = 0, streak: float = 0.0):
     """(points, triangles, velocity per point) of the drops as shapes: rain as drops flattened by the air they fall
-    through (Pruppacher and Beard 1970), snow as small aggregates of crystals."""
+    through (Pruppacher and Beard 1970), or with ``streak`` as clear needles as long as they fall in that many seconds
+    (they carry their blur in their shape, so their velocity is 0); snow as small aggregates of crystals."""
     if not len(d.pos):
         return np.zeros((0, 3)), np.zeros((0, 3), np.int64), np.zeros((0, 3))
     if d.kind == "rain":
@@ -254,6 +313,9 @@ def mesh(d: Drops, seed: int = 0):
         shape = np.repeat(v[None], len(d.pos), 0) * np.concatenate([np.ones((1, 1, 2)), np.ones((1, 1, 1))], 2)
         shape[..., 2:] *= flat
         P = d.pos[:, None] + 0.5 * d.size[:, None, None] * shape
+        if streak > 0.0:
+            P += np.sign(v[:, 2])[None, :, None] * 0.5 * streak * d.vel[:, None]
+            d = Drops(d.kind, d.pos, np.zeros_like(d.vel), d.size, d.index)
         n, F = len(v), f
         T = (F[None] + (np.arange(len(d.pos)) * n)[:, None, None]).reshape(-1, 3)
     else:

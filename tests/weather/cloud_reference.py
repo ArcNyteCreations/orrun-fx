@@ -47,8 +47,9 @@ def _to_sun(a, p, sun, rng):
     return T
 
 
-def render(a, sun, key: float, sky: float, px: int = 16, spp: int = 24, seed: int = 0) -> np.ndarray:
-    """(px, px) radiance over black: a sun of irradiance ``key`` from ``sun``, a sky of radiance ``sky`` overhead."""
+def render(a, sun, key: float, sky: float, px: int = 16, spp: int = 24, seed: int = 0, dark: float = 0.0) -> np.ndarray:
+    """(px, px) radiance over black: a sun of irradiance ``key`` from ``sun``, a sky of radiance ``sky`` overhead;
+    ``dark`` of the light is lost at every scattering."""
     rng = np.random.default_rng(seed)
     top = a.max()
     sun = np.asarray(sun, float) / np.linalg.norm(sun)
@@ -73,6 +74,13 @@ def render(a, sun, key: float, sky: float, px: int = 16, spp: int = 24, seed: in
         i = np.flatnonzero(rng.random(len(pix)) < _density(a, o) / top)
         if not len(i):
             continue
+        live = rng.random(len(i)) >= dark  # (a lost path ends here)
+        gone, i = i[~live], i[live]
+        if len(gone):
+            keep = np.ones(len(pix), bool)
+            keep[gone] = False
+            o, d, pix, hit = o[keep], d[keep], pix[keep], hit[keep]
+            i = (np.cumsum(keep) - 1)[i]
         w = d[i]
         if key > 0.0:
             ph = (1 - G * G) / (4 * np.pi * (1 + G * G - 2 * G * (w @ sun)) ** 1.5)

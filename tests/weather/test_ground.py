@@ -170,3 +170,14 @@ def test_snow_covers_a_landscape_whose_shape_is_finer_than_the_columns():
 
     assert bare(G.snow_store(g, (0.0, 0.0))) > 0.2  # what it was
     assert bare(G.snow_store(g, (0.0, 0.0), fine=at(k * n, cell / k))) < 0.05
+
+
+def test_puddles_on_a_flat_floor_are_part_of_the_wet_floor():
+    g = G.Ground(np.zeros((80, 80)), G.GroundSettings(cell=0.1, hollows=0.01, seed=1))
+    g.start(wet=8.0)
+    w, d = g.sheen(), g.puddles()
+    assert w.max() == pytest.approx(2.0, abs=1e-6) and w.min() > 0.5
+    assert (w[d == 0.0] <= 1.0 + 1e-9).all() and (w[d > G.SHORE] > 1.99).all()
+    assert np.abs(np.diff(w[d == 0.0])).max() < 0.5  # damp, no hard edge
+    assert G.puddle_store(g, (0.0, 0.0)) is None  # no plate of water on top of it
+    assert G.wet_rough(0.8, 2.0) == pytest.approx(G.WATER_ROUGH) and G.wet_albedo(0.3, 2.0, 0.8) == G.wet_albedo(0.3, 1.0, 0.8)

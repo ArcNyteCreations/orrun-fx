@@ -69,7 +69,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol": np.zeros(1, VOL_DT), "g_vol_leaf": np.full(1, -1, np.int32), "g_vol_maj": np.zeros(1, np.float32),
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
-        "g_wet_info": np.zeros((2, 4), np.float32), "g_wet": np.zeros((1, 2), np.float32),
+        "g_wet_info": np.zeros((3, 4), np.float32), "g_wet": np.zeros((1, 2), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -679,7 +679,8 @@ class FilmRenderer(SlangRenderer):
         if self.has_wet:
             h = np.asarray(w.height, np.float32)
             a["g_wet"] = np.stack([h, np.asarray(w.wet, np.float32)], -1).reshape(-1, 2)
-            a["g_wet_info"] = np.array([[*w.lo_xy, 1.0 / w.cell, w.outside], [h.shape[1], h.shape[0], w.cell, 0.0]],
+            a["g_wet_info"] = np.array([[*w.lo_xy, 1.0 / w.cell, w.outside], [h.shape[1], h.shape[0], w.cell, 0.0],
+                                         [w.time, w.rain, 0.0, 0.0]],
                                        np.float32)
 
     # -- acceleration structures ------------------------------------------------------------------------------------

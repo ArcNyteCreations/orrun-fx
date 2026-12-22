@@ -441,7 +441,8 @@ class EnvMap:
 
 @dataclass
 class WetMap:
-    """Rain on surfaces, seen from above: per column the height of the topmost surface and how wet it is (0..1). What
+    """Rain on surfaces, seen from above: per column the height of the topmost surface and how wet it is (0..1,
+    and on to 2 where a puddle stands: a level mirror, ringed by ``rain`` mm/h at ``time`` seconds). What
     lies more than a column and a half lower than its column's top is under cover and stays dry. Film mode darkens and
     smooths wet dielectric surfaces (film.slang ``wet_at``)."""
 
@@ -450,6 +451,8 @@ class WetMap:
     lo_xy: tuple[float, float]  # the corner of column (0, 0)
     cell: float
     outside: float = 0.0  # how wet everything past the map is
+    time: float = 0.0
+    rain: float = 0.0
 
 
 @dataclass

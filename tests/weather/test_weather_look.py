@@ -96,10 +96,12 @@ def test_a_film_shot_gets_drops_that_move_haze_and_wet_ground():
     w = _weather(rain=20.0, height=h, wet=np.ones((32, 32), np.float32))
     shot = O.Shot(scene=None, snap=_snap(w), camera=O.ShotCamera((0.0, -1.4, 1.0), (0.0, 1.0, 1.0)))
     sc, notes = O.build_scene(shot, 64, 36)
-    (m,) = [m for m in sc.meshes if m.name.startswith("weather.rain")]
-    fall = (m.vertices_next - m.vertices_prev) * 24.0 / 2.0
-    assert (fall[:, 2] < -1.5).all() and np.allclose(fall[:, 0], 1.0)
+    m, splash = [m for m in sc.meshes if m.name.startswith("weather.rain")]
+    assert np.array_equal(m.vertices_next, m.vertices_prev)  # a streak is its own blur
     v = m.vertices
+    long = np.ptp(v.reshape(-1, 12, 3), axis=1)
+    assert (long[:, 2] > 1.5 * O.RAIN_STREAK).all() and np.allclose(long[:, 0], O.RAIN_STREAK, atol=0.012)
+    assert ((splash.vertices[:, 2] < 0.15) | (splash.vertices[:, 2] > 1.95)).all()
     assert len(v) and not ((np.abs(v[:, :2]) < 0.75).all(1) & (v[:, 2] < 1.8)).any()  # none under the roof
     assert sc.wet is not None and len(sc.volumes) == 1
     hidden, _ = O.build_scene(O.with_settings(shot, hidden=frozenset({"weather"})), 64, 36)

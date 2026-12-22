@@ -40,6 +40,7 @@ struct Film {
     float4 wet_lo;  // xy: corner of column (0, 0), z: columns a metre, w: column size
     int4 wet_n;  // xy: columns, z: on
     float wet_out;  // past the map
+    float2 ripple;  // seconds of the shot, mm/h of rain that falls on the puddles
     float haze;  // extinction of the falling drops, 1/m
     float sun_ground;  // share of the key light that gets through the clouds
     float snow_out;  // 1: the flat floor goes on under snow past the map
@@ -151,6 +152,7 @@ float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark
 // ---------------------------------------------------------------- wet surfaces (weather/ground.py has the same numbers)
 bool past_map(float2 g) { return any(g < -0.5) || any(g > float2(G.wet_n.xy) - 0.5); }
 
+// 0 dry .. 1 soaked, and on to 2 in a puddle
 float wet_at(float3 x, float3 N) {
     if (G.wet_n.z == 0) return 0.0;
     float2 g = (x.xy - G.wet_lo.xy) * G.wet_lo.z - 0.5;
@@ -168,10 +170,54 @@ float wet_at(float3 x, float3 N) {
     return w * smoothstep(0.1, 0.6, N.z);
 }
 
-void wet_surface(inout float3 albedo, inout float rough, float wet) {  // Lekner and Dorf 1988
+// Rings that raindrops make in standing water: tilt of the surface at x [m] at time t [s] with ``rate`` mm/h falling.
+// Every cell of three grids has a drop now and then; its ring runs out at 0.22 m/s and dies in half a second.
+// (the same function in app/vk/shaders/film.slang and orrunrender's film.slang)
+uint ring_hash(int3 c, uint k)
+{
+    uint h = uint(c.x) * 0x8da6b343u ^ uint(c.y) * 0xd8163841u ^ uint(c.z) * 0xcb1ab31fu ^ k * 0x9e3779b9u;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+    return h;
+}
+
+float2 ripple_tilt(float2 x, float t, float rate)
+{
+    static const float LIFE = 0.5, SPEED = 0.22;
+    float2 tilt = float2(0.0);
+    if (rate <= 0.0) return tilt;
+    float share = 1.0 - exp(-rate / 12.0);
+    for (int g = 0; g < 3; g++)
+    {
+        float size = 0.11 + 0.05 * float(g);
+        int2 home = int2(floor(x / size));
+        for (int k = 0; k < 9; k++)
+        {
+            int2 c = home + int2(k % 3 - 1, k / 3 - 1);
+            float turn = t / LIFE + float(ring_hash(int3(c, g), 7u) & 0xffffu) / 65536.0;
+            int n = int(floor(turn));
+            uint h = ring_hash(int3(c, g + 8 * n), 1u);
+            if (float(h & 0xffu) / 256.0 >= share) continue;
+            float age = turn - float(n);
+            float2 at = (float2(c) + float2(float((h >> 8) & 0xfffu), float(h >> 20)) / 4096.0) * size;
+            float2 d = x - at;
+            float r = max(length(d), 1e-4), s = (r - SPEED * LIFE * age) / 0.009;
+            tilt += d / r * (0.35 * (1.0 - age) * (1.0 - age) * sin(3.6 * s) * exp(-s * s));
+        }
+    }
+    return tilt;
+}
+
+void wet_surface(inout float3 albedo, inout float rough, inout float3 N, float3 x, float wet) {  // Lekner and Dorf 1988
+    float pool = clamp(wet - 1.0, 0.0, 1.0);
+    wet = min(wet, 1.0);
     float3 soaked = 0.98 * albedo * (1.0 - 0.4744) / (1.0 - 0.4744 * albedo);
     albedo = lerp(albedo, soaked, wet * smoothstep(0.3, 0.7, rough));
-    rough = lerp(rough, min(0.25, rough), wet);
+    rough = lerp(lerp(rough, min(0.25, rough), wet), min(0.03, rough), pool);
+    if (pool > 0.0) {  // still water lies level; rain rings it (rings smaller than a pixel would only sparkle)
+        float d = length(x - F.eye.xyz);
+        float2 t = ripple_tilt(x.xy, G.ripple.x, G.ripple.y) / (1.0 + d * d / 60.0);
+        N = normalize(lerp(N, float3(-t, 1.0), pool));
+    }
 }
 
 // ---------------------------------------------------------------- sky and ground
@@ -198,7 +244,7 @@ float4 ground_fs(GridOut i) : SV_Target0 {
     float sh = shadow_at(i.world, N, L);
     float3 albedo = G.ground_albedo.rgb;
     float rough = 0.85;
-    wet_surface(albedo, rough, wet_at(i.world, N));
+    wet_surface(albedo, rough, N, i.world, wet_at(i.world, N));
     float3 c = shade_m(albedo, rough, 0.0, N, V, L, G.key_col.rgb, sh);
     if (G.snow_out > 0.0 && past_map(((i.world.xy - G.wet_lo.xy) * G.wet_lo.z - 0.5 * float2(G.wet_n.xy)) * 1.01
                                      + 0.5 * float2(G.wet_n.xy) - 0.5))  // (starts a little inside: no seam)
@@ -222,7 +268,7 @@ float4 lit_fs(MeshOut i) : SV_Target0 {
     float3 albedo = (G.linear_base > 0.5 || D.extra.z > 0.5) ? base : pow(base, float3(2.2));
     float rough = D.extra.x > 0.0 ? D.extra.x : G.rough;
     float metallic = D.extra.y >= 0.0 ? D.extra.y : G.metallic;
-    wet_surface(albedo, rough, wet_at(i.wpos, N) * (1.0 - metallic));
+    wet_surface(albedo, rough, N, i.wpos, wet_at(i.wpos, N) * (1.0 - metallic));
     return float4(shade_m(albedo, rough, metallic, N, V, L, G.key_col.rgb, shadow_at(i.wpos, N, L)), 1.0);
 }
 

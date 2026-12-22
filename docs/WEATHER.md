@@ -19,6 +19,8 @@ evaporates under the cloud and lands on the ground.
 
 - **`cell` is the cost.** Halving it is 8 times the voxels and twice the steps. 100 m shows fair-weather clouds, 200 m a
   storm. `detail` cuts billows finer than the voxels into the cloud when it is drawn; it moves water by a few voxels at most, and only in the picture.
+- **`darkness`** makes thick cloud dark and leaves thin edges bright, as storm clouds look (0.6 in `storm`). It is a look:
+  real water takes no light away, a real storm is dark because you stand under it or the sun is behind it.
 - **`head_start`** is simulated before the first frame, so a grown storm takes a while to appear.
 - **`time_scale`** runs the weather faster than the shot. Drops near the camera always fall in real time.
 - **Miniatures.** Weather is simulated at full size. For a cloud the size of a room, simulate it at its real size and
@@ -38,16 +40,19 @@ column (`ground_cell`), so what stands under a roof stays dry and clear of snow,
   `hollows` sets how deep the dips are that puddles stand in.
 - Snow lands where the sky reaches, slides off slopes steeper than it can hold, drifts into the lee of obstacles in strong
   wind and melts above freezing.
-- Snow and puddles are field models, drawn like every other surface.
+- Snow and water in real hollows are field models, drawn like every other surface. Puddles on a flat floor are part of the
+  wet floor: soaked where it dips, damp on its crowns, a level mirror where water stands.
 - **Animated objects give no shelter** and catch no snow; only `surface` or field colliders without keys do.
 - On a flat floor the wet or snowy ground goes on past the patch. Over a model it ends with the patch.
 
 ## What you see
 - **Lit** and **Rendered** draw clouds as volumes, wet ground (darker, smoother), puddles, snow, and the drops and flakes
-  round the camera. Drops too far off to be seen one by one are haze.
-- **In Lit, rain is drawn stronger than real.** A real drop smeared over an exposure is only a few percent opaque. Final
-  renders draw the drops themselves: with motion blur off they still smear over 1/250 s, and motion blur
-  with a longer shutter gives longer streaks.
+  round the camera. Drops too far off to be seen one by one are haze. Rain throws up small splashes where it lands and
+  rings the puddles.
+- **Rain is drawn stronger than real.** A real drop smeared over an exposure is only a few percent opaque, and filmed rain is
+  lit from behind to show at all. Here every drop is a clear streak as long as it falls in 1/100 s, or in the shutter's
+  time with motion blur on. `streaks` sets how thick the streaks are in renders and how far off they are seen (1: the real
+  drop's width).
 - Lit dims the key light where clouds cover the sun, by one number for the whole view; final renders cast real shadows.
 - A scene has one volume in final renders: smoke wins over clouds, clouds over fog. The render notes say what was left out.
 - While the view moves, Rendered shows the ground dry and without clouds; both come with the still picture.
