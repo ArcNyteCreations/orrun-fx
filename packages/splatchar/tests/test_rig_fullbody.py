@@ -90,6 +90,8 @@ def test_out_of_reach_keeps_the_feet(body):
         assert lim.allowed(r.q)
         assert _pins_off(lim, r, r.pins) < 2e-3
         assert (_where(lim, r, DRAG[name]) - start) @ d > 0.1  # it leans as far as it can, it does not freeze
+        r = F.pull(lim, q0, DRAG[name], start + 4.0 * d, pins, firm=[p.joint for p in pins])  # flat, whatever is asked
+        assert lim.allowed(r.q) and _pins_off(lim, r, pins) < 2e-3
 
 
 def test_reaching_the_floor_bends_the_knees():

@@ -488,6 +488,15 @@ class _AfterStop(QObject):
         self.deleteLater()
 
 
+def _bent(old, keys: list) -> bool:
+    """Did a key of a channel get another curve type or other handles (not just another place or a breakdown mark)?"""
+    def shape(k):
+        return _K.interp(k), {n: v for n, v in _K.extras(k).items() if n != "k"}
+
+    was = {round(k[0], 6): shape(k) for k in (old["keys"] if isinstance(old, dict) else old)}
+    return any(was.get(round(k[0], 6), shape(k)) != shape(k) for k in keys)
+
+
 class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
@@ -2973,6 +2982,7 @@ class MainWindow(QMainWindow):
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
         self.scene_dope.sheet.on_mirror = self._mirror_key
+        self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
         bl.addWidget(self.scene_dope, 1)
@@ -5738,7 +5748,12 @@ class MainWindow(QMainWindow):
     def _scene_keys(self, edits: dict) -> None:
         """The Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
         if any(owner in self._bodies for owner, _ in edits):
-            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()})
+            bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
+                           and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
+            if any(self.engine.scene.find(o).blend != "curves" for o in bent):
+                self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
+            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
+                             **({"blend": "curves"} if bent else {}))
             return
         out = []
         for (node, chan), keys in edits.items():
@@ -7296,8 +7311,7 @@ class MainWindow(QMainWindow):
         else:
             self.notice("A joint's curve takes keys only (no expressions)", 5000)
             return
-        shape = {round(k[0], 6): (_K.interp(k), {**_K.extras(k), "k": None}) for k in old}
-        bent = any(round(k[0], 6) in shape and shape[round(k[0], 6)] != (_K.interp(k), {**_K.extras(k), "k": None}) for k in keys)
+        bent = _bent(old, keys)
         c = self.engine.scene.find(name)
         if bent and c.blend != "curves":
             self.notice(f"{name} now plays its curves as drawn", 5000)

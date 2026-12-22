@@ -288,13 +288,17 @@ class CurveEditor(QWidget):
         if pos.y() < self._plot().top():
             self.frameRequested.emit(round(self.from_px(pos)[0]))
             return
-        side = self.handle_at(pos)
+        side, hit = self.handle_at(pos), self.key_at(pos)
+        if side is not None and hit is not None:  # keys close together: whichever is nearer the mouse
+            k, h = self.channels[hit[0]]["keys"][hit[1]], self.handles()[side]
+            q = self.to_px(k[0], k[1], hit[0])
+            if math.hypot(q.x() - pos.x(), q.y() - pos.y()) <= math.hypot(h.x() - pos.x(), h.y() - pos.y()):
+                side = None
         if side is not None and self.selected is not None:
             chan, i = self.selected
             alone = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self._bend = (chan, i, side, [_K.copy(k) for k in self.channels[chan]["keys"]], alone)
             return
-        hit = self.key_at(pos)
         self.selected = hit
         if hit:
             chan, i = hit

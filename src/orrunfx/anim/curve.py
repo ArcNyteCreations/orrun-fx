@@ -214,7 +214,13 @@ def with_handle(ks, i: int, side: str, dx: float, dy: float, align: bool = True)
         if not ends:
             continue
         ex = K.extras(ks[j])
-        ht = ("aligned" if align else "free") if j == i else ("aligned" if ex.get("ht") == "aligned" else "free")
+        if j == i:
+            ht = "aligned" if align else "free"
+        elif ex.get("ht") in ("aligned", "free"):
+            ht = ex["ht"]
+        else:  # in line now: it stays so when it is dragged later
+            (lx, ly), (rx, ry) = mine.get("hl", (0.0, 0.0)), mine.get("hr", (0.0, 0.0))
+            ht = "aligned" if abs(lx * ry - ly * rx) <= 1e-6 * (1.0 + math.hypot(lx, ly) * math.hypot(rx, ry)) else "free"
         ex.update({n: [float(v[0]), float(v[1])] for n, v in mine.items()}, ht=ht)
         ks[j] = K.make(K.frame(ks[j]), K.value(ks[j]), "bezier" if j in touched else K.interp(ks[j]), **ex)
     return ks

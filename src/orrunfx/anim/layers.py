@@ -14,6 +14,7 @@ from . import curve as C
 from . import store as S
 
 NEAR = 1e-3  # frames: the same key
+SHORTEST = 1.0  # frames: a live span shorter than this has nothing between its keys
 LOCKED = 0.05  # a stack that lets less than this of the keys through cannot be edited through
 
 
@@ -25,6 +26,12 @@ def check(layers: list) -> list[dict]:
     names = [ly["name"] for ly in out]
     if len(set(names)) != len(names):
         raise S.StoreError(f"two layers share a name: {names}")
+    for ly in out:
+        for p, ch in ly["channels"].items():
+            for k in C.channel_parts(ch)[0]:
+                v = k["v"] if isinstance(k, dict) else k[1]
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise S.StoreError(f"layer {ly['name']!r}, {p}: a key holds one number; got {v!r}")
     return out
 
 
@@ -67,8 +74,28 @@ def follow(live: list, old: list[float], new: list[float]) -> list[dict]:
         if a is None or b is None or b - a < NEAR:
             continue
         cuts = [a, *(x for x in new if a + NEAR < x < b - NEAR), b]
-        spans |= set(zip(cuts, cuts[1:], strict=False))
+        spans |= {(x, y) for x, y in zip(cuts, cuts[1:], strict=False) if y - x >= SHORTEST}
     return [{"start": a, "end": b} for a, b in sorted(spans)]
+
+
+def follow_contacts(contacts: list, old: list[float], new: list[float]) -> list[dict]:
+    """What the animator said is held or free, after the keys went from frames ``old`` to ``new`` (sorted): an end that sat
+    on a key goes with it."""
+    if not contacts or len(old) != len(new) or all(abs(a - b) < NEAR for a, b in zip(old, new, strict=True)):
+        return contacts
+
+    def to(f: float) -> float:
+        return next((b for a, b in zip(old, new, strict=True) if abs(a - f) < NEAR), f)
+
+    moved = [dict(x, start=to(x["start"]), end=to(x["end"])) for x in contacts]
+    return [m if m["end"] - m["start"] > NEAR else x for m, x in zip(moved, contacts, strict=True)]
+
+
+def reach(layers: list) -> tuple[float, float] | None:
+    """The first and last frame the playing layers have a key on (None: no keys)."""
+    fs = [k["f"] if isinstance(k, dict) else k[0] for ly in layers if not ly.get("mute")
+          for ch in ly["channels"].values() for k in C.channel_parts(ch)[0]]  # fmt: skip
+    return (float(min(fs)), float(max(fs))) if fs else None
 
 
 def rescale(layers: list, factor: float) -> list[dict]:

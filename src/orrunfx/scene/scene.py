@@ -680,7 +680,7 @@ class Character:
                     object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
                                                  for x in getattr(self, n)])  # fmt: skip
             return
-        was = [k.time * self.fps for k in self.keys] if self.live and name in ("keys", "channels") else None
+        was = [k.time * self.fps for k in self.keys] if (self.live or self.contacts) and name in ("keys", "channels") else None
         object.__setattr__(self, name, value)
         if name in ("keys", "muscles"):
             self._channels_from_view()
@@ -691,6 +691,7 @@ class Character:
 
             now = sorted(k.time * self.fps for k in self.keys)
             object.__setattr__(self, "live", AL.follow(self.live, sorted(was), now))
+            object.__setattr__(self, "contacts", AL.follow_contacts(self.contacts, sorted(was), now))
 
     def _channels_from_view(self) -> None:
         from ..anim import character as AC

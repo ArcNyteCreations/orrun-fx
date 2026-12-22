@@ -445,10 +445,11 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
 class Drag:
     """One drag from grab to release: each ``move`` starts where the last one ended, stays near the pose the drag
     started from, and lets the heels lift when the legs can fold no further with the feet flat (a deep crouch goes
-    onto the balls of the feet, as a person's does)."""
+    onto the balls of the feet, as a person's does). ``firm``: pinned joints that stay flat whatever is asked."""
 
-    def __init__(self, lim, q0, joint: str, pins: list[Pin] | None = None, offset=(0.0, 0.0, 0.0), **kw):
+    def __init__(self, lim, q0, joint: str, pins: list[Pin] | None = None, offset=(0.0, 0.0, 0.0), firm=(), **kw):
         self.lim, self.joint, self.offset, self.kw = lim, joint, tuple(offset), kw
+        self.firm = frozenset(firm)
         q = np.array(lim.vector(q0) if isinstance(q0, dict) else q0, float)
         self.home = q if lim.allowed(q) else np.asarray(lim.project(q), float).reshape(-1)
         self.q, self.shift = self.home.copy(), np.zeros(3)
@@ -461,7 +462,7 @@ class Drag:
     def move(self, target, iters: int = 6) -> Result:
         r = self._solve(target, iters)
         if r.error > LIFT and not self.toes:
-            pins = _heels_free(self.lim, self.home, self.pins)
+            pins = _heels_free(self.lim, self.home, self.pins, self.firm)
             if pins is not None:
                 flat, self.pins, self.toes = self.pins, pins, True
                 r2 = self._solve(target, iters)
@@ -477,11 +478,12 @@ class Drag:
                     start=self.shift, iters=iters, **self.kw)  # fmt: skip
 
 
-def _heels_free(lim, home, pins) -> list[Pin] | None:
+def _heels_free(lim, home, pins, firm=frozenset()) -> list[Pin] | None:
     """The same pins with each flat foot held by its ball (the joint below the ankle) instead; None when no pinned
     foot has one."""
     ball = {lim.sk.joints[b.effector]: b.joints[b.joints.index(b.effector) + 1] for b in limbs(lim)
             if b.kind == "leg" and b.joints.index(b.effector) + 1 < len(b.joints) - 1}  # fmt: skip
+    ball = {j: b for j, b in ball.items() if j not in firm}
     if not any(p.joint in ball and p.facing is not None for p in pins):
         return None
     R, t = lim.world(np.asarray(home, float)[None])
@@ -497,10 +499,11 @@ def _heels_free(lim, home, pins) -> list[Pin] | None:
     return out
 
 
-def pull(lim, q0, joint: str, target, pins: list[Pin] | None = None, *, offset=(0.0, 0.0, 0.0), **kw) -> Result:
+def pull(lim, q0, joint: str, target, pins: list[Pin] | None = None, *, offset=(0.0, 0.0, 0.0), firm=(),
+         **kw) -> Result:  # fmt: skip
     """A drag whose target is given at once (a command, a script) instead of by a moving hand. A far target is walked
     to in steps, as a person would drag it, so a deep crouch is found as surely as a small lean."""
-    d = Drag(lim, q0, joint, pins, offset, **kw)
+    d = Drag(lim, q0, joint, pins, offset, firm, **kw)
     r = drag(lim, d.q, joint, target, d.pins, offset=offset, **kw)
     if r.error <= 10 * TOL:
         return r

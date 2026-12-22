@@ -2603,9 +2603,10 @@ def anim_inbetween(name: str, start: float | None = None, end: float | None = No
 
 def anim_bake(name: str, start: float | None = None, end: float | None = None, every: int = 1) -> dict[str, Any]:
     """
-    Turn what plays on character ``name`` from ``start`` to ``end`` (default the first to the last key) into
-    ordinary pose keys, one every ``every`` frames: live in-betweens and layers go into the keys, so they can be
-    changed by hand. Layers that reach outside the range stay for the rest of the shot. One undo step.
+    Turn what plays on character ``name`` from ``start`` to ``end`` (default the first to the last key, of its
+    poses and of the layers that play) into ordinary pose keys, one every ``every`` frames: live in-betweens and
+    layers go into the keys, so they can be changed by hand. Muted layers stay as they are; layers that play bake
+    over the whole motion only. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
@@ -2646,8 +2647,8 @@ def physics_ghost(name: str, start: float | None = None, end: float | None = Non
 
 def physics_accept(name: str, start: float | None = None, end: float | None = None, weight: float = 1.0) -> dict[str, Any]:
     """
-    Put the physics ghost's correction on character ``name``'s layer "physics" (replacing the last one), at
-    ``weight`` 0..1. The keys stay as they are: fade, mute or remove the layer with anim_layer. Nothing to
+    Put the physics ghost's correction on character ``name``'s layer "physics", at ``weight`` 0..1. Over part of
+    the motion it fades out towards the rest, which keeps what was accepted there before. The keys stay as they are: fade, mute or remove the layer with anim_layer. Nothing to
     correct: nothing changes (``accepted`` False). One undo step.
 
     [group: anim; changes the scene (undoable)]

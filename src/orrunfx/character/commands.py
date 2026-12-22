@@ -303,7 +303,9 @@ class CharacterCommands:
             return {"root": list(replaced["root"])}
         from ..solvers.character import root_at
 
-        root = root_at(self._find(name), float(time))
+        from .motion import without_layers
+
+        root = root_at(without_layers(self._find(name)), float(time))
         return {} if root is None else {"root": [round(float(x), 6) for x in root]}
 
     def _rig_key_at(self, name: str, time: float) -> tuple[list[dict], dict]:
@@ -665,7 +667,12 @@ class CharacterCommands:
             raise CommandError(f"pose {pose_name!r} does not fit this body: {e}") from None
         cross = lib_owner is not obj
         if a < 1.0 or cross:
-            q0 = control.dofs_of(lim, self.char_rig_pose(name, time)["euler"])
+            from ..solvers.character import pose_at
+            from .motion import without_layers
+
+            # the pose under the layers: they play on top of the key this makes
+            under = pose_at(without_layers(self._find(name)), float(time), lim)
+            q0 = control.dofs_of(lim, {j: [float(x) for x in v] for j, v in under.items()})
             if cross:  # joints the other body does not have (or never turned) keep this body's angles
                 have = {lim.sk.index(j) for j in lib[pose_name] if j in lim.sk.joints}
                 keep = np.array([int(j) not in have for j in lim._dof_joint])

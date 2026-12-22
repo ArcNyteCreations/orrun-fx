@@ -213,6 +213,7 @@ class RigControls:
     # ---------------------------------------------------------------- state
     def set_on(self, on: bool) -> None:
         self.on = bool(on)
+        self.tweening = False
         if not self.on:
             self._clear_flesh()
         self.w._refresh_handles()
@@ -254,6 +255,8 @@ class RigControls:
         if obj.get("kind") != "character":
             self._clear_flesh()
             return []
+        if self.tweening and sel != self.name:  # another body was picked with the slider still held
+            self.tweening = False
         if not (self.dragging or self.tweening):
             try:
                 self.load(sel, obj)
@@ -504,14 +507,14 @@ class RigControls:
 
         assert self.lim is not None
         pins = [FB.pin_here(self.lim, self.q, j) for j in sorted(self.held() - {part}, key=self.lim.sk.index)]
-        return FB.Drag(self.lim, self.q, part, pins)
+        return FB.Drag(self.lim, self.q, part, pins, firm=set(self.pins))
 
     def cancel(self) -> None:
         if self.dragging and getattr(self, "_q0", None) is not None:
             self.q = self._q0
             self._set_root(self._r0)
             self._update()
-        self.dragging, self._pull = False, None
+        self.dragging, self.tweening, self._pull = False, False, None
 
     # ---------------------------------------------------------------- Pose panel actions
     def key(self) -> None:

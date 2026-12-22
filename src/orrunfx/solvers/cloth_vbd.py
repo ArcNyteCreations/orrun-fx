@@ -303,7 +303,7 @@ class ClothSolver:
         if "character" in sources:  # a character that holds still (rule character -> cloth)
             two_way = any(r["source"] == "character" and r["target"] == self.name and r.get("mode") == "lagged"
                           for r in scene.coupling)
-            from .character import character_frames
+            from .character import character_frames, moves_until
 
             for c in scene.characters:
                 if self._meets_live(c, two_way):
@@ -311,7 +311,7 @@ class ClothSolver:
                     continue
                 if two_way:
                     raise ValueError(f"cloth pressing on character {c.name!r} needs the unified cloth solver")
-                if len(c.keys) > 1:
+                if moves_until(c) > 0.0:
                     raise ValueError(f"character {c.name!r} moves; cloth on a moving character needs the zozo backend")
                 times, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
                 tri_ids = index32(tris, "character triangles", ravel=True)

@@ -121,6 +121,7 @@ class DopeModel:
         self.selected: set[KeyId] = set()
         self.only: str | None = None  # Only selected: this owner's rows alone
         self.search = ""
+        self.crowded = False  # the last move or scale was refused: two keys would have landed on one frame
         self._cache: dict = {}  # rows, and merged keys of group rows (dropped when the keys change)
 
     # -- data ------------------------------------------------------------------------------------
@@ -378,6 +379,7 @@ class DopeModel:
 
     def _remap(self, fn: Callable[[float], float], snap: bool, copy: bool = False) -> dict[tuple[str, str], list]:
         out = {}
+        self.crowded = False
 
         def to(f: float) -> float:
             return float(round(fn(f))) if snap else fn(f)
@@ -386,7 +388,7 @@ class DopeModel:
             ride = {} if copy else self._riding(c, to)
             if not ride and not any((c.node, c.chan, f) in self.selected for f in c.frames):
                 continue
-            moved = {}
+            moved, taken = {}, set()
             for k in c.keys:
                 if k[0] in ride:
                     f = float(round(ride[k[0]])) if snap else ride[k[0]]
@@ -394,6 +396,10 @@ class DopeModel:
             for k in c.keys:  # the moved keys first: one lands on (replaces) a key already on that frame
                 if (c.node, c.chan, k[0]) in self.selected:
                     f = to(k[0])
+                    if f in taken:  # one of the two would be lost
+                        self.crowded = True
+                        return {}
+                    taken.add(f)
                     moved[f] = _K.make(f, k[1], k[2], **_K.extras(k))
             for k in c.keys:  # unselected keys stay unless a moved key took their frame
                 stays = copy or ((c.node, c.chan, k[0]) not in self.selected and k[0] not in ride)
@@ -455,6 +461,7 @@ class SceneDopeSheet(QWidget):
         self.row_scroll = 0
         self._drag: dict | None = None
         self.on_changed: Callable[[], None] = lambda: None  # the tool row's count follows the selection
+        self.on_refused: Callable[[str], None] = lambda _why: None  # the window says why an edit was not made
         self._sprites: dict = {}
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
@@ -740,6 +747,9 @@ class SceneDopeSheet(QWidget):
     # -- mouse and keys -----------------------------------------------------------------------------
     def _send(self, edits: dict, **after) -> None:
         if not edits:
+            if self.model.crowded:
+                self.model.crowded = False
+                self.on_refused(NAMES["crowded"])
             return
         self.model.after(edits, snap=self.snap, **after)
         self.on_keys(edits)

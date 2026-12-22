@@ -222,3 +222,44 @@ def test_ghost_says_what_is_off_and_accept_puts_it_on_a_layer(app, window):
     wait(app, lambda: not hero(w).layers)
     w.rig.set_ghost(False)
     assert w.rig.ghost_text() == "" and w.rig.ghost_shapes() == []
+
+
+def test_a_held_slider_never_leaves_the_pose_stuck(app, window):
+    """The card can be built anew, or the tool put away, while the slider is down: the body still follows the playhead."""
+    w = window
+    w.engine.pose_key("hero", 0)
+    w.engine.pose_key("hero", 24, pose={"upperarm.L": {"flex": 60.0}})
+    for let_go in (lambda: refill(w), w.rig.cancel, lambda: (w.rig.set_on(False), w.rig.set_on(True))):
+        w.slider.setValue(12)
+        wait(app, lambda: not w.busy)
+        refill(w)
+        s = find(w, QSlider, "tween")
+        s.setSliderDown(True)
+        s.setValue(90)
+        assert w.rig.tweening
+        let_go()
+        assert not w.rig.tweening
+        w.slider.setValue(24)
+        w._refresh_handles()
+        at_end = w.rig.positions["hand.L"].copy()
+        w.slider.setValue(0)
+        w._refresh_handles()
+        assert np.linalg.norm(w.rig.positions["hand.L"] - at_end) > 0.1
+
+
+def test_a_curve_type_picked_in_the_sheet_plays_on_a_character(app, window):
+    w = window
+    w.engine.pose_key("hero", 0)
+    w.engine.pose_key("hero", 24, pose={"upperarm.L": {"flex": 60.0}})
+    w._refresh_dope()
+    sheet = w.scene_dope.sheet
+    sheet.model.select_all()
+    sheet.move_keys(2)
+    wait(app, lambda: not w.busy and hero(w).keys[0].time > 0)
+    assert hero(w).blend != "curves"  # keys that only move play as they did
+    sheet.model.select_all()
+    sheet.set_interp("constant")
+    wait(app, lambda: hero(w).blend == "curves")
+    assert abs(w.engine.char_rig_pose("hero", 20 / 24)["pose"].get("upperarm.L", {}).get("flex", 0.0)) < 1.0
+    w.engine.undo()
+    assert hero(w).blend != "curves"

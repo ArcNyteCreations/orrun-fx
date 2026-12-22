@@ -155,6 +155,7 @@ def _between(panel: PropPanel, rig) -> None:
     mode.setCurrentIndex(max(0, mode.findData(rig.tween_mode)))
     lay.addWidget(mode, 1)
     lay = _row(panel)
+    rig.tweening = False  # a slider held while the card is built anew never says it was let go
     slider = QSlider(Qt.Orientation.Horizontal)
     slider.setObjectName("rig_tween")
     slider.setToolTip(NAMES["tween_tip"])

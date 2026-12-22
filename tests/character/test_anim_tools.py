@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import time
 
 import numpy as np
 import pytest
 
 pytest.importorskip("splatchar")
+
+from orrunfx_testing import check_speed
 
 from orrunfx.character import motion as M
 from orrunfx.core.commands import CommandError, Engine
@@ -135,6 +138,15 @@ def test_live_is_repeatable_and_follows_its_keys(shift):
     assert max(np.abs(after[j] - a[j]).max() for j in a) > 0.5
     lo, hi = scene_dirty_range(before, e.scene)
     assert lo <= 0.0 and hi >= 20.0
+    # a key past the live span: the frames outside what is reported play to the last bit as before
+    for f in (32, 40):
+        e.char_rig_key("hero", f / FPS, {"upperarm.L": {"flex": 30.0}})
+    before = copy.deepcopy(e.scene)
+    e.char_rig_key("hero", 40 / FPS, {"upperarm.L": {"flex": 60.0}})
+    lo, hi = scene_dirty_range(before, e.scene)
+    x, y = (M.sample(c, np.arange(50.0), rig_limits(c.package)) for c in (before.find("hero"), hero(e)))
+    moved = np.flatnonzero((x.q != y.q).any(1) | (x.root != y.root).any(1))
+    assert len(moved) and lo > 0.0 and lo <= moved[0] and moved[-1] <= hi
 
 
 def test_a_change_outside_a_live_span_leaves_it_alone(shift):
@@ -553,3 +565,230 @@ def test_a_drag_in_mid_jump_does_not_hold_the_feet_in_the_air(engine):
     held = lambda f: engine.pose_drag("hero", "hand.R", [0.0, -0.1, 0.1], frame=f, relative=True, key=False)["held"]  # noqa: E731
     assert held(20) == []
     assert held(8) == ["foot.L", "foot.R"]
+
+
+# ---------------------------------------------------------------- what a review found (2026-12-22)
+def _played(e, frames):
+    c = hero(e)
+    return M.sample(c, frames, rig_limits(c.package))
+
+
+def test_a_key_beside_another_in_a_live_span_still_plays(engine):
+    e = engine
+    e.scene.settings.fps = 60
+    e.pose_key("hero", 0, pose={})
+    e.pose_key("hero", 60, pose={"upperarm.L": {"flex": 40.0}}, live=True)
+    e.pose_key("hero", 1, pose={})  # 0.4 of a character frame after the first
+    assert all(x["end"] - x["start"] >= 1.0 for x in hero(e).live)
+    e.char_rig_pose("hero", 0.3 / 60)
+
+
+def test_accepting_part_of_a_motion_leaves_the_rest_alone(engine):
+    e = engine
+    for f, y in ((0, 0.0), (30, 0.3), (60, 0.0), (90, 0.3)):
+        e.pose_key("hero", f, pose={}, root=[0, y, 0, 0])
+    was = _played(e, [0.0, 5.0, 45.0, 60.0, 90.0])
+    assert e.physics_accept("hero", 10, 40)["accepted"]
+    now = _played(e, [0.0, 5.0, 45.0, 60.0, 90.0])
+    assert np.abs(now.joints - was.joints).max() < 1e-9
+    part = _played(e, [20.0, 25.0])
+    e.physics_accept("hero", 50, 85)  # another part: the first stays
+    assert np.abs(_played(e, [20.0, 25.0]).joints - part.joints).max() < 1e-6
+
+
+def test_bake_keeps_muted_layers_and_reaches_as_far_as_the_playing_ones(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={}, root=[0, 0, 0, 0])
+    e.pose_key("hero", 20, pose={}, root=[0, 0, 0, 0])
+    e.anim_layer("hero", "off", channels={"root.x": [[0, 0.5, "linear"]]}, mute=True)
+    e.anim_layer("hero", "rise", channels={"root.z": [[0, 0.0, "linear"], [30, 0.3, "linear"]]})
+    e.anim_bake("hero")
+    assert [ly["name"] for ly in hero(e).layers] == ["off"]
+    assert _played(e, [30.0, 31.0]).root[0, 2] == pytest.approx(0.3, abs=1e-6)
+
+
+def test_bake_of_curves_keeps_joints_at_rest_at_rest(engine):
+    e = engine
+    for f, v in ((0, 90.0), (20, 0.0), (40, 0.0), (60, 90.0)):
+        e.anim_set_key("hero/shin.L.rx", f, v)
+    hero(e).blend = "curves"
+    before = _played(e, np.arange(0.0, 61.0, 5.0)).q
+    e.anim_bake("hero", 20, 40)
+    assert np.abs(_played(e, np.arange(0.0, 61.0, 5.0)).q - before).max() < 0.5
+
+
+def test_part_of_the_live_spans_can_be_filled_or_baked(engine):
+    e = engine
+    for f in (0, 20, 40):
+        e.pose_key("hero", f, pose={"upperarm.L": {"flex": float(f)}})
+    e.anim_inbetween("hero")
+    e.anim_inbetween("hero", 10, 40)
+    assert [(x["start"], x["end"]) for x in hero(e).live] == [(0, 20), (20, 40)]
+    e.anim_bake("hero", 10, 20)
+    assert [(x["start"], x["end"]) for x in hero(e).live] == [(0, 10), (20, 40)]
+
+
+def test_older_key_commands_do_not_count_layers_twice(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={}, root=[0, 0, 0.1, 0])
+    e.pose_key("hero", 24, pose={}, root=[0, 0, 0.1, 0])
+    e.anim_layer("hero", "lift", channels={"root.z": [[0, 0.1, "linear"]]})
+    e.anim_set_key("hero/upperarm.L.rx", 12, 30.0)
+    e.char_rig_key("hero", 0.25, {"upperarm.L": {"flex": 10.0}})
+    assert _played(e, [6.0, 12.0]).root[:, 2] == pytest.approx([0.2, 0.2], abs=1e-6)
+
+
+def test_floor_under_the_feet_follows_the_layers(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={}, root=[0, 0, 0, 0])
+    e.pose_key("hero", 24, pose={}, root=[0, 0, 0, 0])
+    look = lambda: e.pose_drag("hero", "hand.R", [0, -0.05, 0], frame=0, relative=True, key=False)["held"]  # noqa: E731
+    assert look() == ["foot.L", "foot.R"]
+    e.anim_layer("hero", "step", channels={"root.z": [[0, 0.3, "linear"]]})
+    assert look() == ["foot.L", "foot.R"]
+
+
+def test_feet_asked_to_stay_stay_flat(engine):
+    e = engine
+    e.pose_key("hero", 10, pose={})
+    before = where(e, "foot.L", 10)
+    r = e.pose_drag("hero", "hand.R", [0, -0.35, -0.6], frame=10, relative=True, pins=["foot.L", "foot.R"])
+    assert r["held"] == ["foot.L", "foot.R"] and r["pin_moved"] < 0.002
+    assert np.linalg.norm(where(e, "foot.L", 10) - before) < 0.002
+
+
+def test_a_hold_over_part_of_a_live_span_holds(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={}, root=[0, 0, 0, 0])
+    e.pose_key("hero", 24, pose={"upperarm.L": {"flex": 80.0}}, root=[0, -0.4, 0, 0])
+    e.anim_inbetween("hero")
+    e.pose_pin("hero", "hand.L", 5, 12, "hold")
+    e.pose_pin("hero", "foot.L", 5, 15, "hold")
+    c, lim = hero(e), rig_limits(hero(e).package)
+    tr = M.sample(c, np.arange(0.0, 25.0), lim)
+    for j, a, b in (("hand.L", 5, 12), ("foot.L", 5, 15)):
+        p = tr.joints[a : b + 1, lim.sk.index(j)]
+        assert np.linalg.norm(p - p[0], axis=1).max() < 0.004, j
+    step = np.linalg.norm(np.diff(tr.joints[:, lim.sk.index("foot.L")], axis=0), axis=1)
+    assert step.max() < 0.12  # it catches up in stride, no jump
+
+
+def test_holds_move_with_the_keys_they_sit_on(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={})
+    e.pose_key("hero", 24, pose={"upperarm.L": {"flex": 40.0}}, live=True)
+    e.pose_pin("hero", "foot.L", 0, 24, "hold")
+    ch = e.anim_channels("hero")
+    edits = {f"hero/{t}": [[f + 10, v, i] for f, v, i in (k[:3] for k in ks)] for t, ks in hero(e).channels.items()}
+    assert ch and edits
+    e.anim_edit_keys({**edits, "hero/pose": [[10, 0.0, "smooth"]]})
+    assert [(x["start"], x["end"]) for x in hero(e).contacts] == [(10, 34)]
+    assert [(x["start"], x["end"]) for x in hero(e).live] == [(10, 34)]
+
+
+def test_a_hold_on_a_joint_the_body_has_not_is_passed_over(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={})
+    hero(e).contacts = [{"joint": "l_foot", "start": 0.0, "end": 10.0, "state": "hold"}]
+    assert e.pose_drag("hero", "hand.R", [0, -0.05, 0], frame=2, relative=True)["held"] == ["foot.L", "foot.R"]
+
+
+def test_one_undo_step_when_the_history_is_full(engine):
+    e = engine
+    e.create_object("rigid_box", "crate")
+    crate = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "rigid_box")
+    e.set_keyframe(crate, "position", 0, 0.0, component="x")
+    e.pose_key("hero", 0, pose={"upperarm.L": {"flex": 5.0}})
+    e.undo_limit = 3
+    for f in (30, 40, 50):
+        e.pose_key("hero", f, pose={})
+    was = copy.deepcopy(hero(e).channels)
+    e.anim_edit_keys({f"{crate}/position.x": [[5, 1.0, "smooth"]], "hero/root.x": [[0, 0.1, "smooth"]]})
+    assert len(e._undo) == 3
+    e.undo()
+    assert hero(e).channels == was
+    assert [k[0] for k in e.get_animation(crate)["channels"]["position.x"]["keys"]] == [0]
+
+
+def test_deleting_one_limb_of_a_pose_eases_between_its_other_keys(engine):
+    e = engine
+    arm = lambda s, v: {f"upperarm.{s}": {"flex": v}}  # noqa: E731
+    e.char_rig_key("hero", 0.0, arm("L", 10.0))
+    e.char_rig_key("hero", 0.5, {**arm("L", 10.0), **arm("R", 40.0)})
+    e.char_rig_key("hero", 1.0, {**arm("L", 10.0), **arm("R", 40.0)})
+    right = {t: ks for t, ks in hero(e).channels.items() if t.startswith("upperarm.R.")}
+    e.anim_edit_keys({f"hero/{t}": [k for k in ks if abs(k[0] - 12) > 0.1] for t, ks in right.items()})
+    assert e.char_rig_pose("hero", 0.5)["pose"]["upperarm.R"]["flex"] == pytest.approx(20.0, abs=1.0)
+
+
+def test_part_of_a_pose_in_an_older_shot_is_refused(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 10.0}})
+    e.char_rig_key("hero", 0.5, {"upperarm.L": {"flex": 10.0}, "upperarm.R": {"flex": 40.0}})
+    hero(e).blend = "euler"
+    right = {t: ks for t, ks in hero(e).channels.items() if t.startswith("upperarm.R.")}
+    with pytest.raises(CommandError, match="older shot"):
+        e.anim_edit_keys({f"hero/{t}": [[18, k[1], k[2]] for k in ks] for t, ks in right.items()})
+
+
+def test_a_key_after_a_live_span_dirties_the_span(engine):
+    from orrunfx.core.simcache import _list_frame
+
+    e = engine
+    for f, y in ((0, 0.0), (20, -0.2), (40, -0.4)):
+        e.pose_key("hero", f, pose={}, root=[0, y, 0, 0])
+    e.anim_inbetween("hero")
+    a = dataclasses.asdict(hero(e))
+    was = _played(e, np.arange(0.0, 41.0)).joints
+    e.anim_set_key("hero/root.y", 40, -0.2)
+    b = dataclasses.asdict(hero(e))
+    moved = np.abs(_played(e, np.arange(0.0, 41.0)).joints - was).max((1, 2)) > 1e-9
+    assert _list_frame("characters", [a], [b], 24.0) <= np.flatnonzero(moved)[0]
+
+
+def test_a_layer_alone_moves_the_body_for_the_cloth(engine):
+    from orrunfx.solvers.character import moves_until
+
+    e = engine
+    e.pose_key("hero", 0, pose={})
+    assert moves_until(hero(e)) == 0.0
+    e.anim_layer("hero", "rise", channels={"root.z": [[0, 0.0, "linear"], [24, 0.2, "linear"]]})
+    assert moves_until(hero(e)) == pytest.approx(1.0)
+    e.anim_layer("hero", "rise", mute=True)
+    assert moves_until(hero(e)) == 0.0
+
+
+def test_bad_layers_and_spans_are_refused(engine):
+    e = engine
+    e.pose_key("hero", 0, pose={})
+    for field, bad in (("live", [[0, 24]]), ("layers", [{"name": "x", "channels": 3}]), ("contacts", [{"start": 0, "end": 5}])):
+        with pytest.raises(CommandError):
+            e.set_param("hero", field, bad)
+    with pytest.raises(CommandError):
+        e.anim_layer("hero", "lift", channels={"root.z": [[0, [1.0, 2.0, 3.0], "linear"]]})
+    e.char_rig_pose("hero", 0.0)
+
+
+def test_many_live_characters_keep_their_in_betweens(engine, biped):
+    e = engine
+    for i in range(12):
+        e.create_object("character", f"c{i}", package=biped, tier="far")
+        e.pose_key(f"c{i}", 0, pose={})
+        e.pose_key(f"c{i}", 10, pose={"upperarm.L": {"flex": 5.0 + i}}, live=True)
+    cs = [e.scene.find(f"c{i}") for i in range(12)]
+    first = [M.version(c) for c in cs]
+    assert [M.version(c) for c in cs] == first and len(set(first)) == 12
+
+
+def test_a_mid_drag_solve_keeps_up_with_the_hand(biped):
+    from splatchar.rig import fullbody as FB
+
+    lim = rig_limits(biped)
+    q = np.zeros(lim.D)
+    d = FB.Drag(lim, q, "hand.R")
+    took = []
+    for i in range(1, 41):
+        t = time.perf_counter()
+        d.move(d.start + np.array([0.0, -0.35, -0.5]) * i / 40)
+        took.append(time.perf_counter() - t)
+    check_speed(float(np.median(took)) < 0.033, f"a mid-drag solve took {1000 * np.median(took):.1f} ms (limit 33 ms)")

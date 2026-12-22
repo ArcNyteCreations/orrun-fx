@@ -958,6 +958,20 @@ class CharacterSolver:
         return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 
+def moves_until(c: Character) -> float:
+    """Seconds up to which the character's keys or layers move it; 0 when it stands still."""
+    from ..anim.curve import channel_parts
+    from ..anim.keys import frame
+
+    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+    for ly in getattr(c, "layers", None) or []:
+        for ch in () if ly.get("mute") else ly["channels"].values():
+            fs = [frame(k) for k in channel_parts(ch)[0]]
+            if len(fs) > 1:
+                last = max(last, max(fs) / float(c.fps))
+    return last
+
+
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
     (ZOZO takes moving colliders as keyframes): (times (K,), frames (K, V, 3), triangles (T, 3), friction).
@@ -972,7 +986,7 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     scene.characters = [one]
     solver = CharacterSolver()
     solver.build(scene, device)
-    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+    last = moves_until(c)
     n = int(math.ceil((last + after) * fps)) if last > 0 else 0
     frames = [solver.skin_mesh(c.name)[0]]
     for f in range(1, n + 1):

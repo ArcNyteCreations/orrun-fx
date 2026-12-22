@@ -86,10 +86,12 @@ class AnimCommands:
         if any(abs(k.time - t) < 1e-9 for k in obj.keys):
             return
         from ..scene.scene import PoseKey
+        from ..character.motion import without_layers
         from ..solvers.character import pose_at, root_at
 
-        pose = {j: (float(v[0]), float(v[1]), float(v[2])) for j, v in pose_at(obj, t).items()}
-        obj.keys = sorted([*obj.keys, PoseKey(t, pose, root_at(obj, t))], key=lambda k: k.time)
+        bare = without_layers(obj)  # layers play on top of the key again
+        pose = {j: (float(v[0]), float(v[1]), float(v[2])) for j, v in pose_at(bare, t).items()}
+        obj.keys = sorted([*obj.keys, PoseKey(t, pose, root_at(bare, t))], key=lambda k: k.time)
 
     def _check_character_value(self, path: str, target: str, value: Any) -> None:
         from ..anim import character as AC

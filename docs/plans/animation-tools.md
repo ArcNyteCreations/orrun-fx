@@ -19,8 +19,8 @@ shows where the weight would really go; every key is in one sheet. Each of these
   (x, y, z), analytic Jacobian, any body plan. Terms: drag goal, pins, balance (centre of mass over the support
   polygon), stay near the start pose. Every accepted step passes `JointLimits`. No learned model: those need
   retraining per skeleton. The drag target gives way before a pin does.
-- **T2 Mass** from the body itself where the package has it, else from segment lengths by published segment shares;
-  one function, `body_mass(lim)`, used by balance, ghost and scores.
+- **T2 Mass** from the body itself (its muscles, fat and bones where the package has them, else its skin's volume);
+  as built there is no table of published segment shares behind it. One function, `body_mass(lim)`, used by balance, ghost and scores.
 - **T3 Layers play on characters** through a new optional `Character.layers` (same layer shape as the store, channel
   names without the owner). Scene layers that older files hold for a character stay ignored, so old shots play as
   saved. Scene format goes up one version (next free number at merge) with a no-op migration and a fixture.
@@ -31,7 +31,9 @@ shows where the weight would really go; every key is in one sheet. Each of these
   stand in one spot at both keys stay on it. Contacts the animator states are `Character.contacts`.
 - **T5 Physics ghost**: contacts from height and speed with per-span overrides; flight spans get the ballistic path
   through their take-off and landing; contact spans keep the centre of mass over the support. It never edits keys.
-  Accept writes a layer `physics` with a weight. States are ok / off / stale, shown by colour AND label.
+  Accept writes a layer `physics` with a weight. States are ok / off, shown by colour AND label (the window also says
+  stale while a new check runs). Accept lowers an off-balance stand but does not always cure it: the lean it may add
+  is capped (`LEAN_MOST`), a bigger fix is the animator's call.
 - **T6 One dope sheet** model over the scene store: groups (character > limb > joint; node > channel), search,
   summary row, breakdown keys, physics bar.
 - **T7 Interface to flesh and sims unchanged**: `pose_at`, `root_at` and `character_pose` keep their signatures. Layers
@@ -41,7 +43,7 @@ shows where the weight would really go; every key is in one sheet. Each of these
 Commands (group `anim`): `pose_drag`, `pose_pin`, `anim_tween`, `anim_inbetween`, `anim_bake`, `anim_layer`,
 `physics_ghost`, `physics_accept`, `anim_contacts`, `anim_score` (foot slide, balance, limits, jerk, flight error).
 UI: Pose tool with pins and hips, slider row, ghost toggle and bar, the merged sheet, character curves with handles.
-Docs: RIG_MODE.md, ANIMATION.md, SCENE_FORMAT.md, api stubs. New UI actions join the monkey test.
+Docs: ANIMATION.md (RIG_MODE.md points there), SCENE_FORMAT.md, api stubs. New UI actions join the monkey test.
 
 ## Out of scope
 Curve-driven face rig; learned in-betweens or correctives; Kimodo; root pitch/roll (flips: the root track has yaw

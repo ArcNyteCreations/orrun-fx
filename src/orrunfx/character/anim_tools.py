@@ -45,7 +45,7 @@ def held_joints(c, lim, f: float, q, root) -> list[str]:
     down = feet_down(c, lim, q, root)
     names = dict.fromkeys(j for j in FB.planted(lim, q) if j in down)
     for x in c.contacts:
-        if x["start"] - SNAP <= f <= x["end"] + SNAP:
+        if x["joint"] in lim.sk.joints and x["start"] - SNAP <= f <= x["end"] + SNAP:
             if x["state"] == "hold":
                 names.setdefault(x["joint"], None)
             else:
@@ -121,6 +121,17 @@ def _pose_sets(chans: dict, rest: list[float]) -> dict[float, frozenset]:
     return {f: frozenset(v) for f, v in out.items()}
 
 
+def _one_kind(ks: list, given: list) -> list:
+    """The keys ``ks`` of a channel, where those filled in for a pose at rest take the curve type all the ``given`` have."""
+    from ..anim import keys as K
+
+    kinds = {K.interp(k) for k in given}
+    if len(kinds) != 1 or kinds == {"bezier"}:
+        return ks
+    kind, mine = kinds.pop(), {round(K.frame(k), 3) for k in given}
+    return [k if round(K.frame(k), 3) in mine else K.make(K.frame(k), K.value(k), kind) for k in ks]
+
+
 def _breaks_poses(chans: dict, rest: list[float], new: dict) -> bool:
     """Would the edit split a whole-pose key (some of its channels moved, others not)? Such keys only play per joint."""
     from ..anim import keys as K
@@ -129,6 +140,8 @@ def _breaks_poses(chans: dict, rest: list[float], new: dict) -> bool:
     then = _pose_sets({**chans, **{t: ks for t, ks in new.items() if t != REST}},
                       [K.frame(k) for k in new[REST]] if REST in new else rest)  # fmt: skip
     whole = set(was.values())
+    if any(had - then[f] for f, had in was.items() if f in then):  # part of a pose went, the rest stayed
+        return True
     return any(v not in whole for f, v in then.items() if was.get(f) != v)
 
 
@@ -270,7 +283,7 @@ class AnimTools:
             for j, p in items:
                 names[str(j)] = None if p is None else _point(f"pins[{j!r}]", p)
             for x in c.contacts:
-                if x["state"] == "hold" and x["start"] - SNAP <= f <= x["end"] + SNAP:
+                if x["joint"] in lim.sk.joints and x["state"] == "hold" and x["start"] - SNAP <= f <= x["end"] + SNAP:
                     names.setdefault(x["joint"], None)
         out = []
         for j, p in names.items():
@@ -316,7 +329,10 @@ class AnimTools:
             _, t = lim.world(q[None])
             here = turn(root[3]) @ t[0, lim.sk.index(joint)] + root[:3] + np.asarray(c.position, float)
             target = target + here
-        r = FB.pull(lim, q, joint, self._tools_in(c, root, target), held, balance=bool(balance))
+        # feet that merely stand may go onto their toes in a deep crouch; what was asked to stay, stays flat
+        firm = {str(j) for j in pins or ()} | {x["joint"] for x in c.contacts
+                                               if x["state"] == "hold" and x["start"] - SNAP <= f <= x["end"] + SNAP}  # fmt: skip
+        r = FB.pull(lim, q, joint, self._tools_in(c, root, target), held, firm=firm, balance=bool(balance))
         root = root + [*(turn(root[3]) @ r.shift), 0.0]
         out = {"name": name, "frame": float(frame), "joint": joint, "left": round(r.error, 5),
                "pin_moved": round(r.pin_error, 5), "pose": lim.as_pose(r.q), "root": [round(float(x), 6) for x in root],
@@ -413,40 +429,49 @@ class AnimTools:
         pairs = [(x, y) for x, y in zip(ks, ks[1:], strict=False) if x >= lo - SNAP and y <= hi + SNAP and y - x >= 2.0]
         if on and not pairs:
             raise _err("no two neighbouring keys at least 2 frames apart in that range")
-        live = [x for x in c.live if x["end"] <= lo + SNAP or x["start"] >= hi - SNAP]
+        if not pairs:  # off, for a range inside one span: that span
+            pairs = [(lo, hi)]
+        live = [x for x in c.live if all(x["end"] <= a + SNAP or x["start"] >= b - SNAP for a, b in pairs)]
         if on:
             live += [{"start": x, "end": y} for x, y in pairs]
         self._tools_write(f"{'live' if on else 'keyed'} in-betweens {name}", c, live=live)
         return {"name": name, "live": [[x["start"] / s, x["end"] / s] for x in c.live]}
 
     def anim_bake(self, name: str, start: float | None = None, end: float | None = None, every: int = 1) -> dict[str, Any]:
-        """Turn what plays on character ``name`` from ``start`` to ``end`` (default the first to the last key) into
-        ordinary pose keys, one every ``every`` frames: live in-betweens and layers go into the keys, so they can be
-        changed by hand. Layers that reach outside the range stay for the rest of the shot. One undo step."""
+        """Turn what plays on character ``name`` from ``start`` to ``end`` (default the first to the last key, of its
+        poses and of the layers that play) into ordinary pose keys, one every ``every`` frames: live in-betweens and
+        layers go into the keys, so they can be changed by hand. Muted layers stay as they are; layers that play bake
+        over the whole motion only. One undo step."""
         from ..scene.scene import PoseKey
         from .commands import _key_poses
         from .motion import frame_range, sample
+        from ..anim import layers as AL
 
         c, lim, s = self._tools_on(name)
         if int(every) < 1:
             raise _err("every: 1 or more frames")
+        ends = [*(k.time * c.fps for k in c.keys), *(AL.reach(c.layers) or ())]
+        if start is None and len(ends) > 1:
+            start = min(ends) / s
+        if end is None and len(ends) > 1:
+            end = max(ends) / s
         a, b = self._tools_span(c, start, end, s)
         fr = frame_range(c, a, b)
-        whole = (a is None or a <= min(k.time for k in c.keys) * c.fps + SNAP) and (
-            b is None or b >= max(k.time for k in c.keys) * c.fps - SNAP)  # fmt: skip
-        if c.layers and not whole:
+        whole = fr[0] <= min(ends) + SNAP and fr[-1] >= max(ends) - SNAP
+        if not whole and any(not ly.get("mute") for ly in c.layers):
             raise _err("layers bake over the whole motion only: leave start and end out, or remove the layers first")
         inner = np.arange(math.ceil(fr[0] / s - 1e-6), math.floor(fr[-1] / s + 1e-6) + 1, int(every)) * s
         fr = np.array([fr[0], *(f for f in inner if fr[0] + SNAP < f < fr[-1] - SNAP), fr[-1]])
         tr = sample(c, fr, lim)
         moves = bool(tr.root.any()) or any(k.root is not None for k in c.keys)
-        eulers = _key_poses(lim, tr.q, c.blend == "channels")
+        eulers = _key_poses(lim, tr.q, c.blend in ("channels", "curves"))
         keys = [k for k in c.keys if not fr[0] - SNAP <= k.time * c.fps <= fr[-1] + SNAP]
         keys += [PoseKey(float(f) / c.fps, {j: _three(v) for j, v in e.items()}, _four(r) if moves else None)
                  for f, e, r in zip(fr, eulers, tr.root, strict=True)]  # fmt: skip
-        live = [x for x in c.live if x["end"] <= fr[0] + SNAP or x["start"] >= fr[-1] - SNAP]
+        parts = [(x["start"], min(x["end"], fr[0])) for x in c.live] + [(max(x["start"], fr[-1]), x["end"]) for x in c.live]
+        live = [{"start": x, "end": y} for x, y in parts if y - x >= AL.SHORTEST]  # what was not baked stays live
         self._tools_write(f"bake {name}", c, keys=sorted(keys, key=lambda k: k.time), live=live,
-                          layers=[] if whole else c.layers)  # fmt: skip
+                          layers=[ly for ly in c.layers if ly.get("mute")])  # fmt: skip
         return {"name": name, "keys": len(c.keys), "baked": len(fr)}
 
     # ------------------------------------------------------------------ many keys at once
@@ -491,6 +516,9 @@ class AnimTools:
             c = self._find(owner)
             chans, how = dict(c.channels), blend or c.blend
             rest = [k.time * c.fps for k in c.keys if not k.pose and k.root is None]
+            if c.blend == "euler" and _breaks_poses(chans, rest, new):
+                raise _err(f"{owner} has an older shot's in-betweens (blend 'euler'), where part of a pose key cannot be "
+                           "edited alone: edit whole poses, or set its blend to 'limits' first")  # fmt: skip
             if c.blend == "limits" and (blend or _breaks_poses(chans, rest, new)):
                 keys = [{"time": k.time, "pose": {j: list(v) for j, v in k.pose.items()},
                          **({} if k.root is None else {"root": list(k.root)})} for k in c.keys]  # fmt: skip
@@ -500,7 +528,7 @@ class AnimTools:
                                              tuple(k["root"]) if "root" in k else None)
                              for k in _per_joint(_rig_limits(c.package), keys)]  # fmt: skip
                 chans, how = dict(full.channels), blend or "channels"
-                new = {t: _merged(c.channels.get(t), chans.get(t), ks) for t, ks in new.items()}
+                new = {t: _one_kind(_merged(c.channels.get(t), chans.get(t), ks), ks) for t, ks in new.items()}
                 rest = []
             elif REST in new:
                 rest = [K.frame(k) for k in new[REST]]
@@ -516,14 +544,13 @@ class AnimTools:
                 else:
                     chans.pop(t, None)
             fresh[owner] = (chans, how, rest)
-        first = len(self._undo)
+        last = self._undo[-1] if self._undo else None
         if nodes:
             self.set_keyframes_many(nodes)
         if fresh:
-            n = sum(len(x) for x in chars.values())
-            self._checkpoint(f"edit keys in {n + len(nodes)} channel{'s' if n + len(nodes) != 1 else ''}")
-            if nodes and len(self._undo) > first + 1:
-                self._undo.pop()  # one step for both
+            n = sum(len(x) for x in chars.values()) + len(nodes)
+            if not nodes or not self._undo or self._undo[-1] is last:  # one step for nodes and characters together
+                self._checkpoint(f"edit keys in {n} channel{'s' if n != 1 else ''}")
             for owner, (chans, how, rest) in fresh.items():
                 self._edit_character_keys(self._find(owner), chans, how, rest)
                 self._tools_done(self._find(owner))
@@ -540,16 +567,17 @@ class AnimTools:
         full = [k for k in trial.keys if k.pose or k.root is not None]
         there = [k.time for k in full]
         full += [PoseKey(f / c.fps, {}, None) for f in rest if all(abs(f / c.fps - t) * c.fps > SNAP for t in there)]
-        live = c.live
+        live, contacts = c.live, c.contacts
         old = sorted(k.time * c.fps for k in c.keys)
-        c.live = []
+        c.live, c.contacts = [], []
         c.keys, c.muscles = [], {}
         c.blend = how
         c.channels = chans
         c.keys = sorted(full, key=lambda k: k.time)
         from ..anim import layers as AL
 
-        c.live = AL.follow(live, old, sorted(k.time * c.fps for k in c.keys))
+        now = sorted(k.time * c.fps for k in c.keys)
+        c.live, c.contacts = AL.follow(live, old, now), AL.follow_contacts(contacts, old, now)
 
     # ------------------------------------------------------------------ layers
     def anim_layer(self, name: str, layer: str, weight: float | None = None, mute: bool | None = None,
@@ -614,8 +642,8 @@ class AnimTools:
 
     def physics_accept(self, name: str, start: float | None = None, end: float | None = None,
                        weight: float = 1.0) -> dict[str, Any]:  # fmt: skip
-        """Put the physics ghost's correction on character ``name``'s layer "physics" (replacing the last one), at
-        ``weight`` 0..1. The keys stay as they are: fade, mute or remove the layer with anim_layer. Nothing to
+        """Put the physics ghost's correction on character ``name``'s layer "physics", at ``weight`` 0..1. Over part of
+        the motion it fades out towards the rest, which keeps what was accepted there before. The keys stay as they are: fade, mute or remove the layer with anim_layer. Nothing to
         correct: nothing changes (``accepted`` False). One undo step."""
         from .motion import PHYSICS, ghost_layer
 

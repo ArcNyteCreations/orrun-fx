@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..anim import curve as C
+from ..anim import keys as K
 from ..anim import layers as AL
 
 G = 9.81
@@ -41,7 +43,9 @@ OFF_FLIGHT = 0.02  # metres the centre of mass may stray from its ballistic path
 OFF_BALANCE = 0.04  # metres the push may come from outside the feet
 TOUCH = 2e-3  # metres: a smaller correction leaves the pose alone
 LIVE_KEPT = 2048  # spans kept worked out (about 40 kB each)
-VERSIONS_KEPT = 8  # versions of characters' keys told apart without looking at the poses again
+VERSIONS_KEPT = 8  # versions of one character's keys told apart without looking at the poses again
+BODIES_KEPT = 256  # characters whose versions are kept
+FADE = 8  # frames over which a correction accepted on part of a motion fades into the rest
 SETTLE = 0.02  # the ghost's pose is done when a step gains less than this share of what is left
 GHOST_ITERS = 30
 CALM = tuple(math.comb(8, i) / 256.0 for i in range(9))  # frames either side that even out the ghost on the ground
@@ -81,26 +85,30 @@ def turn(yaw: float) -> np.ndarray:
 # ------------------------------------------------------------------ what plays
 _LIVE: OrderedDict = OrderedDict()  # a span of one version of the keys
 _SOLVED: OrderedDict = OrderedDict()  # what a span came to, by the poses it was worked out from
-_VERSIONS: list[tuple] = []
+_VERSIONS: OrderedDict[str, list[tuple]] = OrderedDict()  # by character
 _COUNT = itertools.count()
 _LIVE_LOCK = threading.RLock()
 
 
 def _span_at(c, f: float) -> dict | None:
-    return next((s for s in c.live if s["start"] <= f <= s["end"]), None)
+    return next((s for s in c.live if s["start"] <= f <= s["end"] and s["end"] - s["start"] >= AL.SHORTEST), None)
 
 
 def version(c) -> int:
     """A number for what the character's keys say now; the same keys always get the same one while it is kept."""
     now = (c.channels, c.contacts, [k.time for k in c.keys])
     with _LIVE_LOCK:
-        for i, (was, n) in enumerate(_VERSIONS):
+        mine = _VERSIONS.setdefault(c.name, [])
+        _VERSIONS.move_to_end(c.name)
+        while len(_VERSIONS) > BODIES_KEPT:
+            _VERSIONS.popitem(last=False)
+        for i, (was, n) in enumerate(mine):
             if was == now:
-                _VERSIONS.insert(0, _VERSIONS.pop(i))
+                mine.insert(0, mine.pop(i))
                 return n
-        _VERSIONS.insert(0, (copy.deepcopy(now), next(_COUNT)))
-        del _VERSIONS[VERSIONS_KEPT:]
-        return _VERSIONS[0][1]
+        mine.insert(0, (copy.deepcopy(now), next(_COUNT)))
+        del mine[VERSIONS_KEPT:]
+        return mine[0][1]
 
 
 def _kept(store: OrderedDict, key, make):
@@ -129,7 +137,8 @@ def _live_span(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def warm(c) -> None:
     """Work out every live span an edit changed."""
     for span in c.live[-LIVE_KEPT:]:
-        _live_span(c, span, _limits(c))
+        if span["end"] - span["start"] >= AL.SHORTEST:
+            _live_span(c, span, _limits(c))
 
 
 def _live_at(c, f: float, lim) -> tuple[np.ndarray, np.ndarray] | None:
@@ -196,6 +205,12 @@ def played_root(c, t: float, lim=None) -> tuple[float, float, float, float] | No
             r[i] = a * r[i] + b
         root = (r[0], r[1], r[2], r[3])
     return root
+
+
+def without_layers(c):
+    """The character as its keys and live in-betweens alone play: what a command that writes keys from what it reads has
+    to read, or the layers would count twice."""
+    return dataclasses.replace(c, layers=[]) if c.layers else c
 
 
 def under_layers(c, f: float, euler: dict, root) -> tuple[dict, list | None]:
@@ -314,10 +329,10 @@ _FLOORS: dict[tuple, float] = {}
 
 def feet_down(c, lim, q, root) -> set[str]:
     """The feet that are at the floor the character's keys stand on, in the pose ``q`` at ``root``."""
-    n = (version(c), c.package)
+    n = (version(c), c.package, float(c.fps), c.blend, repr(c.live), repr(c.layers))
     if n not in _FLOORS:
         ks = sorted({k.time * c.fps for k in c.keys})
-        if len(_FLOORS) >= VERSIONS_KEPT:
+        if len(_FLOORS) >= BODIES_KEPT:
             _FLOORS.clear()
         _FLOORS[n] = floor_of(lim, sample(c, ks if len(ks) > 1 else [*(ks or [0.0]), (ks or [0.0])[0] + 1.0], lim), c)
     tr = track(lim, np.array([0.0]), c.fps, np.asarray(q, float)[None], np.asarray(root, float)[None])
@@ -423,10 +438,12 @@ def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     Q, R = tr.q.copy(), _smooth_root(c, fr, tr.root)
     said = {x["joint"]: x["state"] for x in c.contacts
             if x["start"] <= span["start"] and x["end"] >= span["end"] and x["joint"] in lim.sk.joints}  # fmt: skip
+    part = tuple(sorted((x["joint"], x["state"], x["start"], x["end"]) for x in c.contacts if x["joint"] in lim.sk.joints
+                        and x["joint"] not in said and x["start"] < span["end"] and x["end"] > span["start"]))  # fmt: skip
     poses = hashlib.sha1(b"".join(np.ascontiguousarray(x).tobytes() for x in (fr, Q, R))).digest()
-    key = (*_body_of(c, lim), float(c.fps), tuple(sorted(said.items())), poses)
+    key = (*_body_of(c, lim), float(c.fps), tuple(sorted(said.items())), part, poses)
     with _LIVE_LOCK:
-        Q, R = _kept(_SOLVED, key, lambda: _solve_span(c, lim, fr, Q, R, said))
+        Q, R = _kept(_SOLVED, key, lambda: _solve_span(c, lim, fr, Q, R, said, part))
     return fr, Q, R
 
 
@@ -451,8 +468,9 @@ def plant(c, lim, f: float, a, b, q: np.ndarray, root: np.ndarray) -> tuple[np.n
     return r.q, root + [*(turn(root[3]) @ r.shift), 0.0]
 
 
-def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
-    """The poses ``Q`` and path ``R`` with the feet that stand at both ends held or stepping, inside the limits."""
+def _solve_span(c, lim, fr, Q, R, said: dict, part: tuple = ()) -> tuple[np.ndarray, np.ndarray]:
+    """The poses ``Q`` and path ``R`` with the feet that stand at both ends held or stepping, inside the limits. ``part``:
+    (joint, state, start, end) said about some of the frames only."""
     from splatchar.rig import fullbody as FB
 
     ends = track(lim, fr[[0, -1]], c.fps, Q[[0, -1]], R[[0, -1]])
@@ -461,7 +479,7 @@ def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
     standing = {f.joint for f in feet(lim) if (_clearance(lim, ends, f).min(1) - floor <= 0.03 * height).all()}
     held = sorted((standing | {j for j, s in said.items() if s == "hold"}) - {j for j, s in said.items() if s == "free"},
                   key=lim.sk.index)  # fmt: skip
-    if not held or len(fr) < 3:
+    if not (held or part) or len(fr) < 3:
         return Q, R
     ball = {f.joint: f.ids[1] for f in feet(lim) if len(f.ids) > 2}
     move = np.linalg.norm(ends.joints[1] - ends.joints[0], axis=1)
@@ -473,12 +491,11 @@ def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
     # feet take their steps in turn; four or more go in pairs, opposite corners together
     groups = [movers] if len(movers) < 2 else [movers[::2], movers[1::2]]
     window = {j: (i / len(groups), (i + 1) / len(groups)) for i, g in enumerate(groups) for j in g}
-    for n in range(1, len(fr) - 1):
-        w = (fr[n] - fr[0]) / (fr[-1] - fr[0])
-        back = turn(-R[n, 3])
-        pins = []
-        for j in held:
-            pa, pb, Ra, Rb = at[j]
+    paths: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # {joint: (N, 3) places, (N, 3, 3) turns}
+    for j in held:
+        pa, pb, Ra, Rb = at[j]
+        P, T = np.zeros((len(fr), 3)), np.zeros((len(fr), 3, 3))
+        for n, w in enumerate((fr - fr[0]) / (fr[-1] - fr[0])):
             a, b = window.get(j, (0.0, 1.0))
             u = min(1.0, max(0.0, (w - a) / (b - a)))
             s = _ease((u - STEP_CLEAR) / (1.0 - 2.0 * STEP_CLEAR)) if j in window else _ease(u)
@@ -486,7 +503,13 @@ def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
             if j in window:
                 d = float(np.linalg.norm(pb - pa))
                 p = p + [0.0, 0.0, min(max(STEP_LIFT * d, STEP_LIFT_MIN), STEP_LIFT_MAX) * math.sin(math.pi * u) ** 0.75]
-            pins.append(FB.Pin(j, tuple(back @ (p - R[n, :3])), back @ _slerp(Ra, Rb, s)))
+            P[n], T[n] = p, _slerp(Ra, Rb, s)
+        paths[j] = P, T
+    if part:
+        _said_in_part(lim, fr, track(lim, fr, c.fps, Q, R), part, paths, ball)
+    for n in range(1, len(fr) - 1):
+        back = turn(-R[n, 3])
+        pins = [FB.Pin(j, tuple(back @ (P[n] - R[n, :3])), back @ T[n]) for j, (P, T) in paths.items()]
         r = FB.drag(lim, Q[n], None, pins=pins, balance=False)
         if r.pin_error > FB.PIN_TOL:  # a joint in the way: let the heels up before letting the feet slide
             free = FB._heels_free(lim, Q[n], pins)
@@ -495,6 +518,41 @@ def _solve_span(c, lim, fr, Q, R, said: dict) -> tuple[np.ndarray, np.ndarray]:
         Q[n] = r.q
         R[n, :3] += turn(R[n, 3]) @ r.shift
     return Q, R
+
+
+def _said_in_part(lim, fr, raw: Track, part: tuple, paths: dict, ball: dict) -> None:
+    """Bend the ``paths`` of a span to what was said about some of its frames: a held joint stays where it is when the
+    hold begins (or where the key after it has it, when the hold runs on to that key) and joins its path again by the end
+    of the span; a joint let go leaves its path for where the keys alone have it, and comes back."""
+    t0, t1 = float(fr[0]), float(fr[-1])
+    for joint, state, start, end in part:
+        name = next((p for p in (joint, lim.sk.joints[ball[joint]] if joint in ball else joint) if p in paths), joint)
+        j = lim.sk.index(name)
+        if name not in paths:
+            if state == "free":
+                continue
+            paths[name] = raw.joints[:, j].copy(), raw.turns[:, j].copy()
+        P, T = paths[name]
+        a, b = max(start, t0), min(end, t1)
+        on = np.flatnonzero((fr >= a - 1e-6) & (fr <= b + 1e-6))
+        if not len(on):
+            continue
+        if state == "free":
+            for n in on:
+                w = math.sin(math.pi * (fr[n] - a) / max(b - a, 1e-6)) ** 2
+                P[n], T[n] = P[n] + w * (raw.joints[n, j] - P[n]), _slerp(T[n], raw.turns[n, j], w)
+            continue
+        stay = len(fr) - 1 if end >= t1 - 1e-6 else int(on[0])
+        P0, T0, first, last = P[stay].copy(), T[stay].copy(), P[on[0]].copy(), P[on[-1]].copy()
+        for n in range(1, len(fr) - 1):
+            if n < on[0] and stay != on[0]:  # on its way to where it will be held
+                w = _ease((fr[n] - t0) / (fr[on[0]] - t0))
+                P[n], T[n] = P[n] + w * (P0 - first), _slerp(T[n], T0, w)
+            elif on[0] <= n <= on[-1]:
+                P[n], T[n] = P0, T0
+            elif n > on[-1]:
+                w = 1.0 - _ease((fr[n] - fr[on[-1]]) / (t1 - fr[on[-1]]))
+                P[n], T[n] = P[n] + w * (P0 - last), _slerp(T[n], T0, w)
 
 
 # ------------------------------------------------------------------ the physics ghost
@@ -676,7 +734,23 @@ def ghost_layer(c, start=None, end=None, weight: float = 1.0, lim=None) -> tuple
     if not ch:
         return None, g
     fr = g.track.frames
-    channels = {p: [[float(f), float(v), "linear"] for f, v in zip(fr, vs, strict=True)] for p, vs in ch.items()}
+    old = next((ly for ly in c.layers if ly["name"] == PHYSICS and not ly.get("mute")), None)
+    ends = [*(k.time * c.fps for k in c.keys), *(AL.reach(c.layers) or ())]
+    u = np.ones(len(fr))  # a part of the motion: the correction fades out where the rest goes on without it
+    if fr[0] > min(ends, default=fr[0]) + 1e-3:
+        u = np.minimum(u, [_ease((f - fr[0]) / FADE) for f in fr])
+    if fr[-1] < max(ends, default=fr[-1]) - 1e-3:
+        u = np.minimum(u, [_ease((fr[-1] - f) / FADE) for f in fr])
+    channels = {}
+    keep = float(old["weight"]) / weight if old is not None and weight > 0.0 and (u < 1.0).any() else 0.0
+    for p in sorted({*ch, *(old["channels"] if old is not None and keep else ())}):
+        vs, rest = u * ch.get(p, np.zeros(len(fr))), []
+        if old is not None and keep and p in old["channels"]:  # what was accepted elsewhere before stays
+            was = old["channels"][p]
+            vs = vs + (1.0 - u) * keep * np.array([float(C.sample(was, float(f))[0]) for f in fr])
+            rest = [[K.frame(k), keep * K.value(k), "linear"] for k in C.channel_parts(was)[0]
+                    if not fr[0] - 1e-3 <= K.frame(k) <= fr[-1] + 1e-3]  # fmt: skip
+        channels[p] = sorted([*rest, *([float(f), float(v), "linear"] for f, v in zip(fr, vs, strict=True))])
     return {"name": PHYSICS, "mode": "add", "weight": float(weight), "mute": False, "channels": channels}, g
 
 

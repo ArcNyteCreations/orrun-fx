@@ -72,6 +72,20 @@ def test_box_select_move_snap_and_collisions():
     assert hit == [[0.0, 1.0, "constant"], [20.0, 2.0, "linear"]]
 
 
+def test_keys_never_land_on_each_other(app):
+    """Scaling or snapping two picked keys onto one frame would lose one of them: nothing changes, and the sheet says so."""
+    m = _model()
+    m.box([("node", "box", "")], -1, 99, add=False)
+    assert m.scale(0.01, pivot=10.0) == {} and m.crowded
+    panel, ruler, got = _panel(app, NODES, end=100)
+    said = []
+    panel.sheet.on_refused = said.append
+    panel.sheet.model.select_all()
+    panel.sheet.scale(0.01)
+    assert said and "same frame" in said[0] and not got
+    panel.close()
+
+
 def test_scale_round_the_playhead_and_keep_the_selection():
     m = _model()
     m.select(("chan", "ball", "radius"), 10.0, add=False)
@@ -244,8 +258,30 @@ def test_curves_handles_bend_the_curve(app):
     one = drag("hr", 0, -60, Qt.ShiftModifier)
     assert all(abs(evaluate_keys(one, f) - evaluate_keys(keys, f)) < 1e-9 for f in (3.0, 6.0, 9.0, 23.0))
     assert evaluate_keys(one, 14.0) > evaluate_keys(keys, 14.0) + 0.3
+    # a key close to the end of a handle is still a key to grab
+    show(keys)
+    c.selected = ("a", 1)
+    f, v = c.from_px(c.handles()["hr"], "a")
+    ks = [*new[:2], [round(f, 3), v, "smooth"], *keys[2:]]
+    show(ks)
+    c.selected = ("a", 1)
+    p = c.to_px(ks[2][0], ks[2][1], "a").toPoint()
+    assert c.handle_at(p) or c.key_at(p) == ("a", 2)
+    QTest.mouseClick(c, Qt.LeftButton, pos=p)
+    assert c.selected == ("a", 2)
     c.close()
 
+
+def test_a_handle_made_by_hand_leaves_its_neighbours_smooth():
+    from orrunfx.anim import keys as K
+    from orrunfx.anim.curve import with_handle
+
+    keys = [[0, 0.0, "smooth"], [10, 5.0, "smooth"], [20, 3.0, "smooth"], [30, 0.0, "smooth"]]
+    new = with_handle(keys, 1, "hr", 4.0, 2.0)
+    assert all(K.extras(k).get("ht") != "free" for k in new)
+    split = with_handle(new, 1, "hr", 4.0, -2.0, align=False)
+    assert K.extras(split[1])["ht"] == "free"
+    assert K.extras(with_handle(split, 2, "hl", -4.0, 1.0)[1])["ht"] == "free"  # a corner made on purpose stays
 
 # -- characters in the sheet ---------------------------------------------------------------------------------
 def _hero():
