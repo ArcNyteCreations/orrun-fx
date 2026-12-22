@@ -18,8 +18,8 @@ import numpy as np
 
 from . import fold as FO
 from . import surface as S
-from .mesh import BodyMesh
-from .wrap import BodyMap, similarity
+from .mesh import BodyMesh, smoother
+from .wrap import BodyMap, Skin, similarity
 
 FOLD = "fold"  # the found fold straight below that nipple
 # the region goes out from each centre by these shares of the distance to the anchors round it: past the fold and the
@@ -32,6 +32,7 @@ PARTS = ("breasts", "nipples")
 FADE = 0.6  # of the patch's radius: from here outwards the relief fades
 SIZES = (0.4, 1.25)
 FINEST = 0.0005  # m
+SMOOTHEST = 3  # steps, each four times the triangles
 RINGS = 0.03  # m of A's skin outside the region that the correction is tied to
 
 
@@ -78,16 +79,23 @@ def region(skin, match: dict, guides: tuple, part: str = "breasts", size: float 
 
 
 def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, part: str = "breasts",
-             size: float = 1.0) -> tuple[BodyMesh, dict]:
+             size: float = 1.0, smooth: int = 0) -> tuple[BodyMesh, dict]:
     """(A's mesh with the region taken from B, report). ``detail``: edge length inside, metres; default B's own.
-    ``part``: how much of it, one of PARTS. ``size``: nipples only, 0.8 makes them 80 % as large as B's."""
+    ``part``: how much of it, one of PARTS. ``size``: nipples only, 0.8 makes them 80 % as large as B's.
+    ``smooth``: A's own coarse triangles are first cut into four and rounded this many times, everywhere."""
     from scipy.sparse.linalg import splu
 
     if part != "nipples" and size != 1.0:
         raise ValueError("size is for nipples only")
     if not SIZES[0] <= size <= SIZES[1]:
         raise ValueError(f"size is {SIZES[0]:g} to {SIZES[1]:g}")
+    if not 0 <= smooth <= SMOOTHEST:
+        raise ValueError(f"smooth is 0 to {SMOOTHEST}")
     skin, sc = m.a, match["a"]["scale"]
+    given = len(a.F)
+    if smooth:
+        a = smoother(a, smooth)
+        skin = Skin(a, sc, np.array([p["a"] for p in match["points"].values() if "a" in p]) * sc)
     patches = part == "nipples"
     hold = region(skin, match, m.guides, part, size)[skin.F]
     inside = hold.any(1) if patches else hold.all(1)  # a patch fades out inside whole triangles: no ragged edge
@@ -162,7 +170,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     out = replace(a, V=V, F=F, poly=poly, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=a.M if M is None else M)
     n0, n1 = S.face_normals(X, G), S.face_normals(X2, G)
     report = {"detail_mm": round(1e3 * detail, 2), "size": size,
-              "triangles": [len(a.F), len(F)], "points_in_region": int(free.sum()),
+              "triangles": [given, len(F)], "smooth": smooth, "points_in_region": int(free.sum()),
               "edge_turn_before_deg": _edge_turn(G, reg, n0), "edge_turn_after_deg": _edge_turn(G, reg, n1),
               "moved_max_mm": round(1e3 * float(np.linalg.norm(X2 - X, axis=1).max()), 2),
               "correction_max_mm": round(1e3 * float(np.linalg.norm(c[fr], axis=1).max()), 2),

@@ -2024,6 +2024,7 @@ def a_match_points(r, w):
     elif op == "move" and mw.move_btn.isEnabled():  # the button opens a file dialog; the path is given here
         mw.part.setCurrentIndex(r.randrange(mw.part.count()))
         mw.nipple_size.setValue(r.randrange(40, 126))
+        mw.smooth.setChecked(r.random() < 0.3)
         mw.move_shape(str(Path(_test_bodies()[0]).with_name(f"out{r.randrange(10**6)}.obj")))
     elif op == "picker" and mw.picker.count():
         mw.picker.activated.emit(mw.picker.currentIndex())

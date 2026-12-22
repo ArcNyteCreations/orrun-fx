@@ -182,12 +182,14 @@ class MatchCommands:
         return copy.deepcopy(self._match_map(self._match(match))[2])
 
     def match_transfer(self, match: str, out: str, even_if_off: bool = False, part: str = "breasts",
-                       size: float = 1.0) -> dict:
+                       size: float = 1.0, smooth: int = 0) -> dict:
         """Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
         ``out`` (never over an existing one). Its points, UVs, materials and polygons wholly outside the region stay
         exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
         ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
-        (0.4 to 1.25) makes them smaller or larger. Refused when the check fails, unless ``even_if_off``."""
+        (0.4 to 1.25) makes them smaller or larger.
+        ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
+        skin matches the finer patch; then every point and polygon is new. Refused when the check fails, unless ``even_if_off``."""
         from ..character.match import mesh as MM
         from ..character.match import transfer as TR
 
@@ -197,6 +199,8 @@ class MatchCommands:
             raise _err(f"part is one of {', '.join(TR.PARTS)}")
         if not TR.SIZES[0] <= size <= TR.SIZES[1] or (part != "nipples" and size != 1.0):
             raise _err(f"size is {TR.SIZES[0]:g} to {TR.SIZES[1]:g}, for part 'nipples' only")
+        if not 0 <= smooth <= TR.SMOOTHEST:
+            raise _err(f"smooth is 0 to {TR.SMOOTHEST}")
         if p.suffix.lower() != ".obj":
             raise _err("out is a new .obj file")
         if p.exists():
@@ -209,7 +213,7 @@ class MatchCommands:
                 why = f"no clear fold was found under the {' and '.join(answer['unchecked'])} breast"
             raise _err(f"the check failed: {why}. Fix the points, or use even_if_off to look at it anyway")
         try:
-            body, report = TR.transfer(a, mp, m, part=part, size=size)
+            body, report = TR.transfer(a, mp, m, part=part, size=size, smooth=smooth)
             MM.write_obj(p, body, Path(m["a"]["path"]).parent)
         except (OSError, ValueError) as e:
             raise _err(str(e)) from None

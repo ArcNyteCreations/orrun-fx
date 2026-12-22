@@ -20,6 +20,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -416,12 +417,16 @@ class MatchPoints(QWidget):
         self.nipple_size.setAccessibleName("Nipple size")
         self.nipple_size.setToolTip("How large the nipples come out, next to the source's own")
         self.nipple_size.setEnabled(False)
+        self.smooth = QCheckBox("Smooth the body")
+        self.smooth.setToolTip("Rounds the whole body's coarse triangles, so its skin matches the moved part. "
+                               "The new file has 16 times as many")
         self.part.currentIndexChanged.connect(lambda: self.nipple_size.setEnabled(self.part.currentData() == "nipples"))
         self.move_btn = QPushButton("Move Shape…")
         self.move_btn.clicked.connect(lambda: self.move_shape())
         foot.addWidget(self.check_btn)
         foot.addWidget(self.part)
         foot.addWidget(self.nipple_size)
+        foot.addWidget(self.smooth)
         foot.addWidget(self.move_btn)
         lay.addLayout(foot)
         # the main window's own keys do not reach a second window
@@ -624,7 +629,8 @@ class MatchPoints(QWidget):
         if path:
             path = path if path.lower().endswith(".obj") else f"{path}.obj"
             self._work("match_transfer", "Moving the shape…", out=path, even_if_off=not self.answer["passed"],
-                       part=self.part.currentData(), size=self.nipple_size.value() / 100 if self.nipple_size.isEnabled() else 1.0)
+                       part=self.part.currentData(), size=self.nipple_size.value() / 100 if self.nipple_size.isEnabled() else 1.0,
+                       smooth=2 if self.smooth.isChecked() else 0)
 
     # -- the engine's answers ----------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:

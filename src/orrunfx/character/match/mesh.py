@@ -5,7 +5,7 @@ goes out again is the artist's, with only the changed region different."""
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -205,6 +205,7 @@ def write_obj(path: str | Path, body: BodyMesh, source_dir: str | Path | None = 
         lines.append(f"mtllib {p.as_posix()}")
     lines += [f"v {x!r} {y!r} {z!r}" for x, y, z in body.V.tolist()]
     lines += [f"vt {u!r} {v!r}" for u, v in body.VT.tolist()]
+    lines.append("s 1")  # shade smoothly: without it many apps show every triangle flat
     F, FT, M, last = (body.F + 1).tolist(), (body.FT + 1).tolist(), body.M.tolist(), -1
     for i, n in _polygons(body):
         if M[i] != last:
@@ -220,6 +221,29 @@ def write_obj(path: str | Path, body: BodyMesh, source_dir: str | Path | None = 
     finally:
         part.unlink(missing_ok=True)
     return path
+
+
+def smoother(body: BodyMesh, steps: int) -> BodyMesh:
+    """The same body with every triangle cut into four, ``steps`` times, and rounded (Loop subdivision). Loop alone
+    shrinks a body a little, so the coarse points are first moved out until the smooth skin passes through them."""
+    from ..scan_skin import loop_subdivide
+
+    for _ in range(steps):
+        pairs, inv = np.unique(np.stack([body.F.ravel(), body.FT.ravel()], 1), axis=0, return_inverse=True)
+        key = np.asarray(pairs, np.int64)
+        T = inv.reshape(-1, 3)
+        VT = body.VT if len(body.VT) else np.zeros((1, 2))
+        want, uv, n = body.V[key[:, 0]], VT[key[:, 1]], len(key)
+        size = float(np.ptp(want, axis=0).max()) or 1.0  # loop_subdivide welds at 1e-7, meant for metres
+        want = want / size
+        P = want
+        for _ in range(4):
+            P = P + 0.8 * (want - loop_subdivide(P, T, uv)[0][:n])
+        V, F, U = loop_subdivide(P, T, uv)
+        plain = np.tile(body.FT.min(1) < 0, 4)
+        body = replace(body, V=V * size, VT=U if len(body.VT) else body.VT, F=F, FT=np.where(plain[:, None], -1, F),
+                       M=np.tile(body.M, 4), poly=None)
+    return body
 
 
 def weld(V: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

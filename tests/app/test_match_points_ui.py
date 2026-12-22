@@ -121,6 +121,7 @@ def test_check_move_save_and_load(app, win, tmp_path):
     mw.part.setCurrentIndex(mw.part.findData("nipples"))
     assert mw.nipple_size.isEnabled()
     mw.nipple_size.setValue(80)
+    mw.smooth.setChecked(True)
     small = tmp_path / "nipples.obj"
     mw.move_shape(str(small))
     until(app, lambda: not win.pending)

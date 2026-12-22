@@ -141,6 +141,36 @@ def test_nipple_size_and_the_fade_at_the_edge(pair):
         TR.transfer(a, mp, m, part="nipples", size=2.0)
 
 
+def test_a_smoothed_body_keeps_its_points_seams_and_materials():
+    """On a coarse ball the new skin passes through the old points, and its facets lie nearer the true ball."""
+    V = np.r_[np.eye(3), -np.eye(3)]
+    F = np.array([[0, 1, 2], [1, 3, 2], [3, 4, 2], [4, 0, 2], [1, 0, 5], [3, 1, 5], [4, 3, 5], [0, 4, 5]])
+    for h in (1.0, 0.6, 0.35):
+        V, _, F, *_ = S.split_long(V, np.arange(len(V)), F, np.ones(len(F), bool), h)
+        V = V / np.linalg.norm(V, axis=1, keepdims=True)
+    V = V * [0.3, 0.9, 0.3]
+    right = V[F].mean(1)[:, 0] > 0  # a UV seam and a second material down the middle
+    VT = np.concatenate([V[:, :2], V[:, :2] + 5.0])
+    a = MM.BodyMesh("", V, VT, F, F + len(V) * right[:, None], right.astype(int), ["l", "r"], [])
+    got = MM.smoother(a, 2)
+    assert len(got.F) == 16 * len(F) and np.bincount(got.M).tolist() == (16 * np.bincount(a.M)).tolist()
+    off = np.linalg.norm(S.query(got.V, got.F).closest(V)[0] - V, axis=1)
+    assert off.max() < 5e-4  # of a 1.8 m body
+    away = lambda P, T: np.abs(np.linalg.norm(P[T].mean(1) / [0.3, 0.9, 0.3], axis=1) - 1).mean()  # noqa: E731
+    assert away(got.V, got.F) < 0.2 * away(V, F)
+    assert TR._open_edges(MM.weld(got.V)[1][got.F]) == 0
+    np.testing.assert_allclose(got.VT[got.FT][got.M == 1][..., 0].min(), VT[a.FT[right]][..., 0].min(), atol=1e-6)
+
+
+def test_nipples_on_a_smoothed_body(pair):
+    a, _, m, mp = pair
+    got, rep = TR.transfer(a, mp, m, part="nipples", size=0.7, smooth=1)
+    assert rep["triangles"][0] == len(a.F) and len(got.F) > 4 * len(a.F) and rep["open_edges_added"] == 0
+    assert rep["turned_over"] <= 1
+    with pytest.raises(ValueError, match="smooth is"):
+        TR.transfer(a, mp, m, smooth=9)
+
+
 def test_the_fold_lands_within_the_limit(pair):
     r = W.check(pair[3])
     assert len(r["points"]) >= 6 and r["passed"] and r["limit_mm"] == 5.0, r

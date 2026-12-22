@@ -4351,13 +4351,15 @@ def match_check(match: str) -> dict:
     [group: match; reads only]
     """
 
-def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 'breasts', size: float = 1.0) -> dict:
+def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 'breasts', size: float = 1.0, smooth: int = 0) -> dict:
     """
     Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
     ``out`` (never over an existing one). Its points, UVs, materials and polygons wholly outside the region stay
     exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
     ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
-    (0.4 to 1.25) makes them smaller or larger. Refused when the check fails, unless ``even_if_off``.
+    (0.4 to 1.25) makes them smaller or larger.
+    ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
+    skin matches the finer patch; then every point and polygon is new. Refused when the check fails, unless ``even_if_off``.
 
     [group: match; reads only]
     """
