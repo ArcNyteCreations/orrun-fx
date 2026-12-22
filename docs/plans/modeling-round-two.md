@@ -101,6 +101,14 @@ filleted post hid a piece of its plate): the view now steps by the slope of the 
 up to 28 mm apart (the matrix library rounds by CPU, and the old pull grew the last bit). They now replay the same
 everywhere, which can differ from what one PC showed before; strokes made now have no such loop.
 
+Owner's look at the shots (2026-12-22): edges looked distorted. Four causes, all fixed: the shots were taken from the
+quick view shown while the full one is made (soft corners; the bench now waits for the full view); outline pixels that
+were half covered were drawn whole and some normals were turned round (specks; `test_outlines_are_clean`); the fillet
+filter was streaky (Field Filter version 2, `test_fillet_round_a_post_is_the_exact_arc`); and after a sculpt stroke the
+full view took 15 s on 4 CPUs because the edge search of a sculpted field was Python (now the compiled core's: 3.7 s).
+The full view also showed the 8-bit distances as a grain on sculpted surfaces; normals are now read over a wider step
+where the surface is smooth. Still slow on 4 CPUs: the full view of a lasso-trimmed sculpt and of a NURBS surface.
+
 Left for later: finding sharp edges takes most of a full view bake (about 10 s after a stroke on a sharp-edged object at
 256 cells; main is the same), and it is why we trail Blender on long chains of cuts. A Fillet filter on a round seam is
 slightly lumpy at a coarse cell; a smaller cell smooths it.

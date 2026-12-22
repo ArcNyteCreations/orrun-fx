@@ -131,6 +131,8 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
         if getattr(prog, "bands", None) is None:
             raise NotImplementedError("band is not on the Warp GPU path")
         _compile(r, n["child"], prog)
+        if n.get("op", "add") != "add":
+            raise NotImplementedError("a band of whole distances is not on the Warp GPU path")
         if n["band"] not in prog.bands:
             prog.bands.append(n["band"])
         prog.emit(OP_BAND, prog.bands.index(n["band"]))

@@ -132,6 +132,28 @@ float3 normal_at(float3 x, float e) {
                    + float3(1, 1, 1) * sdf_exact(x + e * float3(1, 1, 1)));
 }
 
+// The stored distances are 8 bits, so a normal read over half a cell has a grain of a few degrees. Where the surface is
+// smooth it is read over a cell and a half. The mean of those four reads is 0 on a plane and grows as soon as one of
+// them passes a crease or the surface bends: there the short read stays, so edges keep their width.
+float3 smooth_normal(float3 x, float e) {
+    float3 N = normal_at(x, e);
+    float w = 3.0 * e;
+    float a = sdf_exact(x + w * float3(1, -1, -1)), b = sdf_exact(x + w * float3(-1, -1, 1));
+    float c = sdf_exact(x + w * float3(-1, 1, -1)), g = sdf_exact(x + w * float3(1, 1, 1));
+    float bend = abs(a + b + c + g) / (4.0 * w);
+    if (bend > 0.05) return N;
+    float3 W = normalize(float3(1, -1, -1) * a + float3(-1, -1, 1) * b + float3(-1, 1, -1) * c + float3(1, 1, 1) * g);
+    return normalize(lerp(W, N, smoothstep(0.015, 0.05, bend)));
+}
+
+// The normal of a surface seen along -Vv. At an outline it is averaged with the hidden side's and can point a little
+// away: it is laid level with the view, not turned round (that lit single pixels along outlines from behind).
+float3 facing(float3 N, float3 Vv) {
+    float c = dot(N, Vv);
+    if (c < -0.7) return -N;  // the inside of an open surface
+    return c < 0.0 ? normalize(N - 1.02 * c * Vv) : N;
+}
+
 float2 slab(float3 o, float3 d) {
     float3 inv = 1.0 / d, a = (V.lo.xyz - o) * inv, b = (V.hi.xyz - o) * inv;
     float3 n = min(a, b), f = max(a, b);
@@ -374,22 +396,22 @@ DepthTargets field_fs(BoxOut i) {
     float tt = crossing(o, d, t0, span.y, steps, closest, tclose);
     float cover = 1.0;
     if (tt < 0.0) {
-        if (closest > 1.5 || mode == 4) discard;
+        if (closest > 0.75 || mode == 4) discard;
         float3 xc = o + tclose * d;
         float3 Nc = normal_at(xc, max(0.5 * cell0, 0.5 * V.pixel * tclose));
         if (abs(dot(Nc, d)) > 0.45) discard;
         float tolc = V.pixel * max(tclose, 1e-3);
         if (sdf(xc - Nc * (abs(sdf(xc)) + max(tolc, 0.25 * cell0))) >= 0.0) discard;
-        cover = clamp(1.5 - closest, 0.0, 1.0);
+        cover = clamp(0.75 - closest, 0.0, 1.0);
         if (cover <= 0.0) discard;
         tt = tclose;
     }
     float3 x = o + tt * d;
     t.depth = depth_of(x);
     if (mode == 4) return t;
-    float3 N = normal_at(x, max(0.5 * cell0, 0.5 * V.pixel * tt));
+    float3 N = smooth_normal(x, max(0.5 * cell0, 0.5 * V.pixel * tt));
     float3 Vv = -d;
-    if (dot(N, Vv) < 0.0) N = -N;
+    N = facing(N, Vv);
     float3 Nv = view_normal(N);
     t.normal = float4(Nv, cover > 0.99 ? 1.0 : 0.0);
     if (mode == 1 || mode == 2) {

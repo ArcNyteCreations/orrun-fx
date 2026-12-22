@@ -162,17 +162,19 @@ def _shrinkwrap(ctx, inputs, p):
 _FILTER_CACHE: dict = {}  # (input key, params) -> (field node, band store): a filter is a grid pass, cook it once
 
 
-@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
-      params={"filter": ParamSpec("Filter", choices=("fillet", "round", "smooth", "laplacian", "gaussian", "median",
+_FILTER_PARAMS = {"filter": ParamSpec("Filter", choices=("fillet", "round", "smooth", "laplacian", "gaussian", "median",
                                                      "redistance"),
                                   help="fillet: round inside corners only; round: outside corners only; smooth: "
                                        "mean-curvature flow; laplacian / gaussian: blurs; median: removes specks; "
                                        "redistance: re-measure the distance (field health)"),
               "radius": _len("Radius", "Fillet or round radius, or the blur size", 0.0, (0.001, 0.05)),
               "steps": ParamSpec("Steps", "", 1, 200, 1, 40, 1, 0, integer=True, help="Smooth / laplacian passes"),
-              "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))},
-      defaults={"filter": "fillet", "radius": 0.01, "steps": 8, "cell": 0.0},
-      summary="{filter}[ {radius}]")  # fmt: skip
+              "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
+_FILTER_DEFAULTS = {"filter": "fillet", "radius": 0.01, "steps": 8, "cell": 0.0}
+
+
+@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
 def _filter(ctx, inputs, p):
     """Run a grid filter on the field and keep the change as a thin correction near the surface: fillet every
     inside corner at once (the OpenVDB rule), round outside corners, smooth, blur, de-speck or re-measure. Cell
@@ -202,5 +204,47 @@ def _filter(ctx, inputs, p):
     try:
         return {"field": FieldModel.build(ctx.node_id, {"kind": "band", "child": f.root, "band": sid,
                                                         "reach": reach}, [f])}  # fmt: skip
+    except FieldError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+
+
+@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT], version=2, upgrade=dict,
+      params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
+def _filter_v2(ctx, inputs, p):
+    """Fillet every inside corner at once (the OpenVDB rule), round outside corners, smooth, blur, de-speck or
+    re-measure the field. Fillet and round are measured to the surface itself and leave every other corner exactly
+    as sharp as it was. Cell sets the grid (finer is slower: the grid is at most 768 cells on a side)."""
+    from ..fields import filters as FL
+    from ..fields.model import FieldError, FieldModel
+
+    kind, radius = p["filter"], float(p["radius"])
+    if kind in ("median", "redistance"):
+        return _filter(ctx, inputs, p)  # these keep the corners there are, as corrections do
+    f = _need(ctx, inputs)
+    lo, hi = _bounds(f)
+    cell = float(p["cell"]) or float(np.max(hi - lo)) / 128
+    key = (2, f.key(), kind, radius, int(p["steps"]), cell)
+    made = _FILTER_CACHE.get(key)
+    if made is None:
+        try:
+            if kind in ("fillet", "round"):
+                store, op = FL.rounded(f, kind, cell, radius)
+                reach = 0.0  # neither leaves the shape's own box
+            else:
+                i0, base, out = FL.apply(f, kind, cell, radius, int(p["steps"]))
+                reach = 2 * radius + 6 * cell
+                store, op = FL.whole(i0, base, out, cell, reach), "set"
+        except ValueError as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        made = (store.register(), reach, store, op)
+        if len(_FILTER_CACHE) > 16:
+            _FILTER_CACHE.pop(next(iter(_FILTER_CACHE)))
+        _FILTER_CACHE[key] = made
+    sid, reach, store, op = made
+    if not store.tiles:
+        return {"field": f}
+    try:
+        return {"field": FieldModel.build(ctx.node_id, {"kind": "band", "child": f.root, "band": sid, "reach": reach,
+                                                        "op": op}, [f])}  # fmt: skip
     except FieldError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None

@@ -676,7 +676,7 @@ impl Program {
             }
             Node::Band { child, band } => {
                 let mut d = self.node(*child, p);
-                let add = |(v, q): (&mut f64, &[f64; 3])| *v += band.sample(*q);
+                let add = |(v, q): (&mut f64, &[f64; 3])| *v = band.apply(*v, *q);
                 if p.len() >= PAR_MIN {
                     d.par_iter_mut().zip(p).for_each(add);
                 } else {

@@ -40,10 +40,10 @@ class BandStore:
     def nbytes(self) -> int:
         return sum(t.nbytes for t in self.tiles.values())
 
-    def sample(self, p: np.ndarray) -> np.ndarray:
-        """The correction at points p (N, 3), trilinear inside tiles, 0 elsewhere."""
+    def sample(self, p: np.ndarray, fill: float = 0.0) -> np.ndarray:
+        """The correction at points p (N, 3), trilinear inside tiles, ``fill`` elsewhere."""
         p = np.asarray(p, np.float64)
-        out = np.zeros(len(p))
+        out = np.full(len(p), float(fill))
         if not self.tiles or not len(p):
             return out
         g = p / self.cell
@@ -167,6 +167,20 @@ class BandStore:
             )
 
 
+OPS = ("add", "min", "max", "set")
+
+
+def join(op: str, d: np.ndarray, st: BandStore, p: np.ndarray) -> np.ndarray:
+    """The field ``d`` at ``p`` joined with a store of whole distances (not corrections): the smaller, the larger, or
+    the store's own inside its tiles. A correction to a field with a crease carries that crease's kink through the
+    new surface, half a cell deep; a store of its own distances does not know about it."""
+    v = st.sample(p, np.nan)
+    at = ~np.isnan(v)
+    out = np.array(d, np.float64)
+    out[at] = v[at] if op == "set" else (np.minimum if op == "min" else np.maximum)(out[at], v[at])
+    return out
+
+
 def get(sid: str) -> BandStore:
     try:
         return STORES[sid]
@@ -174,4 +188,4 @@ def get(sid: str) -> BandStore:
         raise KeyError(f"band store {sid!r} is not loaded") from None
 
 
-__all__ = ["SPAN", "STORES", "TILE", "BandStore", "get"]
+__all__ = ["OPS", "SPAN", "STORES", "TILE", "BandStore", "get", "join"]

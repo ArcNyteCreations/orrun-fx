@@ -808,10 +808,19 @@ impl Weld {
 
 const TILE: usize = 8;
 
+#[derive(Clone, Copy)]
+enum BandOp {
+    Add,
+    Min,
+    Max,
+    Set,
+}
+
 /// Sparse 8 x 8 x 8 vertex tiles of a distance correction; 0 outside them.
 #[derive(Clone)]
 pub struct Band {
     cell: f64,
+    op: BandOp,
     at: std::collections::HashMap<[i64; 3], usize>,
     v: Vec<f64>,
 }
@@ -828,16 +837,37 @@ impl Band {
             .enumerate()
             .map(|(i, k)| (k.map(|x| x as i64), i))
             .collect();
-        Ok(Band { cell, at, v: vals })
+        let op = match v.get("op").and_then(Value::as_str).unwrap_or("add") {
+            "add" => BandOp::Add,
+            "min" => BandOp::Min,
+            "max" => BandOp::Max,
+            "set" => BandOp::Set,
+            _ => return Err("sdf program: a band's op is add, min, max or set".into()),
+        };
+        Ok(Band {
+            cell,
+            op,
+            at,
+            v: vals,
+        })
     }
 
-    pub fn sample(&self, p: V3) -> f64 {
+    /// The child's distance d at p joined with the tiles' (splatchar's ``band.join``).
+    pub fn apply(&self, d: f64, p: V3) -> f64 {
+        match (self.sample(p), self.op) {
+            (None, _) => d,
+            (Some(s), BandOp::Add) => d + s,
+            (Some(s), BandOp::Min) => d.min(s),
+            (Some(s), BandOp::Max) => d.max(s),
+            (Some(s), BandOp::Set) => s,
+        }
+    }
+
+    fn sample(&self, p: V3) -> Option<f64> {
         const SPAN: f64 = (TILE - 1) as f64;
         let g = p.map(|x| x / self.cell);
         let t = g.map(|x| (x / SPAN).floor());
-        let Some(i) = self.at.get(&t.map(|x| x as i64)) else {
-            return 0.0;
-        };
+        let i = self.at.get(&t.map(|x| x as i64))?;
         let l = [0, 1, 2].map(|k| g[k] - t[k] * SPAN);
         let c = l.map(|x| x.floor().clamp(0.0, SPAN - 1.0));
         let f = [0, 1, 2].map(|k| l[k] - c[k]);
@@ -847,8 +877,10 @@ impl Band {
             let a = o + dy * TILE + dz;
             self.v[a] * (1.0 - f[0]) + self.v[a + TILE * TILE] * f[0]
         };
-        (edge(0, 0) * (1.0 - f[1]) + edge(1, 0) * f[1]) * (1.0 - f[2])
-            + (edge(0, 1) * (1.0 - f[1]) + edge(1, 1) * f[1]) * f[2]
+        Some(
+            (edge(0, 0) * (1.0 - f[1]) + edge(1, 0) * f[1]) * (1.0 - f[2])
+                + (edge(0, 1) * (1.0 - f[1]) + edge(1, 1) * f[1]) * f[2],
+        )
     }
 }
 

@@ -159,7 +159,7 @@ def _band_node(n: dict) -> dict:
     st = _plain_band(n)
     assert st is not None
     keys = list(st.tiles)
-    return {"cell": st.cell, "keys": _flat(keys), "vals": _flat(np.stack([st.tiles[k] for k in keys])) if keys else []}
+    return {"cell": st.cell, "op": n.get("op", "add"), "keys": _flat(keys), "vals": _flat(np.stack([st.tiles[k] for k in keys])) if keys else []}
 
 
 def _fits(n: dict) -> bool:
@@ -346,9 +346,34 @@ def warped(model):
     return lambda p: prog.eval(np.ascontiguousarray(p))
 
 
+def _under_band(model, use_native):
+    """``distance(p)`` for a field that ends in a correction the core can't read (a Sculpt Layer): the field under it
+    as a program where that compiles, the correction as ever. None for any other field."""
+    from splatchar.model import band as BD
+    from splatchar.model.recipe import Recipe
+
+    r = _recipe(model)
+    n = r.nodes.get(r.root) or {}
+    if n.get("kind") != "band" or n.get("op", "add") != "add" or n.get("transform") or _plain_band(n) is not None:
+        return None
+    keep, todo = {}, [n["child"]]
+    while todo:
+        k = todo.pop()
+        if k not in keep:
+            c = keep[k] = r.nodes[k]
+            todo += [*c.get("children", ()), *([c["child"]] if "child" in c else ())]
+    under, st = Recipe(r.name, keep, n["child"]), BD.get(n["band"])
+    if any(q["kind"] == "external" for q in keep.values()):
+        return None
+    child = distance(under, None, use_native, None)
+    if getattr(st, "wants_child", False):
+        return lambda p: (lambda d: d + st.sample(p, d))(np.asarray(child(p)))
+    return lambda p: np.asarray(child(p)) + st.sample(p)
+
+
 def distance(model, program: str | None = None, use_native: bool | None = None, meshes: list | None = None):
     """``distance(p) -> (m,)`` for a field: the compiled program when the core has ``sdf_eval`` and the field
-    compiles, else the recipe (the twin, within rounding)."""
+    compiles, else the recipe (the twin, within rounding), with the field under a sculpted layer still compiled."""
     if program is None and native.wants("sdf_eval", use_native):
         meshes = []
         program = compile_model(model, meshes)
@@ -360,4 +385,5 @@ def distance(model, program: str | None = None, use_native: bool | None = None, 
             return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), meshes or None)
 
         return run
-    return model.distance
+    layered = _under_band(model, use_native) if native.wants("sdf_eval", use_native) else None
+    return layered or model.distance

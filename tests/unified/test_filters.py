@@ -38,6 +38,59 @@ def test_fillet_rounds_the_inside_corner_to_the_radius():
     assert np.abs(f.distance(edge) - e.field("corner").distance(edge)).max() < 5e-4
 
 
+def test_fillet_round_a_post_is_the_exact_arc():
+    """A post on a plate: the fillet is a ring's arc. It came out up to 1.1 mm off with its slope 27 degrees out
+    (streaks and a false crease), because a correction carries the old corner's kink through the new surface."""
+    e = Engine()
+    R, r = 0.06, 0.02
+    e.create_node("field_box", "slab", {"size": [0.4, 0.25, 0.08]})
+    e.create_node("field_cylinder", "post", {"radius": R, "height": 0.3, "center": [0, 0, 0.1]})
+    e.create_node("field_boolean", "u", {"mode": "union"})
+    e.connect("slab", "field", "u", "a")
+    e.connect("post", "field", "u", "b")
+    f = _filtered(e, "u", "fillet", r, cell=0.004)
+    th, ph = (a.ravel() for a in np.meshgrid(np.linspace(0, 2 * np.pi, 200), np.linspace(0.03, np.pi / 2 - 0.03, 40)))
+    out = np.c_[np.cos(th), np.sin(th), 0 * th]
+    n = out * np.cos(ph)[:, None] + np.array([0, 0, 1.0]) * np.sin(ph)[:, None]  # out of the solid
+    P = out * (R + r) + [0, 0, 0.04 + r] - r * n
+    assert np.abs(f.distance(P)).max() < 0.1e-3
+    tilt = np.degrees(np.arccos(np.clip((FL._normals(f, P, 0.0016) * n).sum(1), -1, 1)))
+    assert tilt.max() < 3.0
+    # every other corner is the plate's own, to the last bit
+    y = np.linspace(-0.12, 0.12, 50)
+    edge = np.concatenate([np.c_[0 * y + 0.2 + a, y, 0 * y + 0.04 + b] for a in (-1e-3, 0, 1e-3) for b in (-1e-3, 0, 1e-3)])
+    assert (f.distance(edge) == e.field("u").distance(edge)).all()
+    assert f.recipe().lipschitz() < 4  # no steps inside (the view marches by it)
+
+
+def test_the_compiled_core_reads_whole_bands_the_same():
+    from orrunfx.unified import sdf_native
+
+    e = Engine()
+    _plates(e)
+    p = np.random.default_rng(2).uniform(-0.25, 0.35, (20_000, 3))
+    for kind in ("fillet", "round", "gaussian"):
+        f = _filtered(e, "corner", kind, 0.02, cell=0.005, steps=2)
+        assert f.nodes[f.root]["op"] == {"fillet": "min", "round": "max", "gaussian": "set"}[kind]
+        assert sdf_native.compile_model(f) is not None
+        assert np.abs(sdf_native.distance(f)(p) - f.distance(p)).max() < 1e-9
+        e.delete_node("flt")
+
+
+def test_an_old_filter_node_keeps_its_shape():
+    """Version 1 in a saved scene cooks as before; Upgrade gives the new surface (docs/SCENE_FORMAT.md)."""
+    e = Engine()
+    _plates(e)
+    _filtered(e, "corner", "fillet", 0.03, cell=0.005)
+    e.scene.graph["nodes"]["flt"]["version"] = 1
+    e.set_node_param("flt", "steps", 7)
+    old = e.field("flt")
+    assert "op" not in old.nodes[old.root]
+    e.upgrade_node("flt")
+    new = e.field("flt")
+    assert new.nodes[new.root]["op"] == "min"
+
+
 def test_round_rounds_outside_corners_only():
     e = Engine()
     e.create_node("field_box", "b", {"size": [0.2, 0.2, 0.2]})

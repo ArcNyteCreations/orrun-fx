@@ -420,7 +420,7 @@ class BrickStore:
                 cand = np.unique(kids, axis=0)
         store.levels = [lv for lv in built if lv is not None]
         if edges is not None and store.levels and len(store.levels[0]):
-            find_edges(store, distance, edges, batch=batch)
+            find_edges(store, distance, edges, batch=batch, use_native=use_native)
         return store
 
     @classmethod
@@ -1578,24 +1578,27 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
     the number of edge cells.
 
     With a field ``program`` the compiled core does it all (``brick_edges``: the same bits as this code sampling
-    the program through ``sdf_eval``, which is why every sum here has a fixed order)."""
+    the program through ``sdf_eval``, which is why every sum here has a fixed order). Without one (a sculpted layer, a
+    scan) it asks ``distance`` for the same batches, and only the sampling is Python's."""
     L = store.levels[0]
     L.edge_cell = np.zeros(0, np.uint32)
     L.edge_planes = np.zeros((0, EDGE_BYTES), np.uint8)
     store.edge_angle = float(angle)
     if len(L) >= 1 << 23:
         raise ValueError("edge cells need fewer than 2**23 level-0 bricks (32-bit cell ids)")
-    if program is not None and native.wants("brick_edges", use_native):
+    if native.wants("brick_edges", use_native) and (program is not None or native.has("SdfProgram")):
         from .layout import _top_grid
 
         core = native._core
         assert core is not None
         top0, dims = _top_grid(store)
-        cid, planes = core.brick_edges(program, [np.ascontiguousarray(lv.coord, np.int32) for lv in store.levels],
+        ask = {} if program is not None else {
+            "distance": lambda p: np.ascontiguousarray(distance(p), np.float64).reshape(-1)}  # fmt: skip
+        cid, planes = core.brick_edges(program or "", [np.ascontiguousarray(lv.coord, np.int32) for lv in store.levels],
                                        [np.ascontiguousarray(lv.sdf, np.uint8) for lv in store.levels],
                                        [float(x) for x in store.origin], float(store.cell), float(store.band),
                                        bool(store.dense_top), [int(x) for x in top0], [int(x) for x in dims],
-                                       float(store.far()), edge_cos(angle), _COS10, int(batch), int(per), meshes)
+                                       float(store.far()), edge_cos(angle), _COS10, int(batch), int(per), meshes, **ask)
         L.edge_cell, L.edge_planes = cid, planes
         return int(len(cid))
     cell = store.cell

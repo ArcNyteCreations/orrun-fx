@@ -57,8 +57,12 @@ def shot(w, name):
     if w.viewport.shading != "solid":
         w.viewport.set_shading("solid")  # the surface itself, for the owner's review
     wait(w)
-    end = time.monotonic() + 2.0  # the view's bricks fill in
-    while time.monotonic() < end:
+    t = time.monotonic()  # the full view, not the quick one shown while it is made (no crisp edges, coarse cells)
+    while (live := w.viewport.traced_field()) is not None and not live.fine and time.monotonic() < t + 120:
+        app.processEvents()
+        time.sleep(0.25)
+    sys.stderr.write(f"  full view after {time.monotonic() - t:.1f}s, fine: {getattr(live, 'fine', None)}\n")
+    for _ in range(10):
         app.processEvents()
         time.sleep(0.03)
     os.makedirs(SHOTS, exist_ok=True)

@@ -5,7 +5,7 @@ Bad input raises ValueError (OSError for cache files); nothing panics across the
 this stub names every kernel."""
 
 from os import PathLike
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, TypeAlias
 
 import numpy as np
@@ -75,7 +75,8 @@ def brick_apron(coords: list[NDArray[np.int32]], sdf: list[NDArray[np.uint8]], o
                 ) -> NDArray[np.uint8]: ...
 def brick_edges(program: str, coords: list[NDArray[np.int32]], sdf: list[NDArray[np.uint8]], origin: list[float],
                 cell: float, band: float, dense_top: bool, top0: list[int], dims: list[int], far: float, cos_t: float,
-                cos10: float, batch: int, per: int, meshes: list[tuple[NDArray[np.float64], I64]] | None = None
+                cos10: float, batch: int, per: int, meshes: list[tuple[NDArray[np.float64], I64]] | None = None,
+                distance: Callable[[NDArray[np.float64]], NDArray[np.float64]] | None = None
                 ) -> tuple[NDArray[np.uint32], NDArray[np.uint8]]: ...
 def tile_lsq(idx: NDArray[np.int32], w: NDArray[np.float32], c: NDArray[np.float32], x0: NDArray[np.float32], r2: int,
              iters: int, lam: float) -> NDArray[np.float32]: ...

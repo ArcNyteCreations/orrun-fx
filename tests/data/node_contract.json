@@ -463,6 +463,20 @@
    "steps": 8
   }
  },
+ "field_filter@2": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.0,
+   "filter": "fillet",
+   "radius": 0.01,
+   "steps": 8
+  }
+ },
  "field_groove@1": {
   "inputs": [
    "field",
