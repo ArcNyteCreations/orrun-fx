@@ -29,10 +29,10 @@ SHOTS = {
                    (-5200.0, -5600.0, 2300.0), (200.0, 0.0, 1100.0), 45.0, 1),
     "range_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5}, "clear_noon",
                    (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 700.0), 45.0, 1),
-    "storm": ("plain", "storm", {}, "golden_hour", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
-    "storm_young": ("plain", "storm", {"head_start": 28.0}, "golden_hour", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    "storm": ("plain", "storm", {}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
+    "storm_young": ("plain", "storm", {"head_start": 28.0}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
     # from the ground near its edge, the sun behind it
-    "storm_dark": ("plain", "storm", {}, "golden_hour", (-19_000.0, -15_000.0, 40.0), (0.0, 0.0, 4800.0), 55.0, 1),
+    "storm_dark": ("plain", "storm", {}, "clear_noon", (-19_000.0, -15_000.0, 40.0), (0.0, 0.0, 4800.0), 55.0, 1),
 }
 
 
@@ -110,7 +110,7 @@ def shot(name: str) -> int:
         w.send("set_param", name="weather", param=k, value=v)
     if name == "storm_dark":
         w.send("apply_light_preset", name=light, set_view=True, eye=[-eye[0], -eye[1], eye[2]])
-        w.send("set_lighting", world={"sun_elevation": 16.0})
+        w.send("set_lighting", world={"sun_elevation": 25.0})
     else:
         w.send("apply_light_preset", name=light, set_view=True)
     _wait(app, 5.0)

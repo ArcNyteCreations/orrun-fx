@@ -51,6 +51,27 @@ def test_detail_drifts_with_the_wind():
     np.testing.assert_allclose(f1[8:14, 4:12, 4:12], f0[2:8, 4:12, 4:12], rtol=1e-4)
 
 
+def test_what_falls_is_drawn_in_streaks_along_the_wind():
+    a = np.ones((48, 48, 48), np.float32)
+    sky = look.Sky(wind=(1.0, 0.0, 0.0))
+    f = look.refine(a, 1.0, (0, 0, 0), 4, (0, 0, 0), 0, np.ones_like(a), sky)[12:-12, 12:-12, 12:-12]
+    b = look._tile_noise(4)
+
+    def change(x, axis):
+        return float(np.abs(np.diff(x, axis=axis)).mean())
+
+    assert change(f, 0) < 0.6 * change(f, 1)  # smooth along, streaky across
+    assert abs(change(b, 0) / change(b, 1) - 1.0) < 0.2  # billows have no direction
+
+
+def test_the_underside_of_a_cloud_stays_flat():
+    a = np.zeros((40, 40, 30), np.float32)
+    a[4:-4, 4:-4, 8:26] = 1.0
+    rough = [np.argmax(look.refine(a, 0.8, (0, 0, 0), 1, (0, 0, 0), 0, None, s)[20:60, 20:60] > 0.4, axis=2).std()
+             for s in (None, look.Sky(base=8.0, flat=8.0))]
+    assert rough[1] < 0.5 * rough[0]
+
+
 def test_sparse_puts_voxels_where_they_were():
     box = np.zeros((5, 6, 7), np.float32)
     box[2, 3, 4] = 0.5

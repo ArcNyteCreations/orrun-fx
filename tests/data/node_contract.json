@@ -2889,6 +2889,7 @@
    "streaks": 1.5,
    "surface": "",
    "time_scale": 1.0,
+   "trigger_count": 1,
    "trigger_height": 1500.0,
    "trigger_radius": 2000.0,
    "trigger_warm": 0.0,

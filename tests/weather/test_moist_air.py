@@ -167,6 +167,25 @@ def test_what_falls_lands_on_time_and_nothing_is_lost(celsius, speed, kind):
     assert abs(half * speed / 1000.0 - 1.0) < 0.12  # the layer's middle, 1000 m up
 
 
+def test_packed_ice_falls_as_hail_and_thin_snow_floats():
+    """Much frozen water in a cubic metre rimes and falls faster, as sounding.rimed_share says; little stays snow."""
+    T, dt = 263.15, 8.0
+    for water in (2.0e-4, 5.0e-3):
+        w = _solver(nx=32, nz=16, sounding=_still(T), evaporate=0.0)
+        w.speeds()
+        z = w.centres()[:, 2]
+        rho = w.level_values(vk.RHO)
+        w.put("qp", np.where(z > 700.0, water / rho, 0.0))
+        w.step(dt)
+        # what crossed the layer's underside, against the speed its ice should have there
+        fell = float((w.grid.values("qp") * rho)[z < 700.0].sum()) / 256.0 * w.grid.dx / (water * dt)
+        k = int(np.argmin(np.abs(z - 750.0)))
+        cold = float((w.level_values(vk.TH) * w.level_values(vk.PI))[k])
+        want = 2.0 + (10.0 - 2.0) * float(S.rimed_share(cold, water))
+        assert fell == pytest.approx(want, rel=0.1), water
+    assert want > 6.0
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("awake", [True, False])
 def test_vapour_cloud_rain_and_ground_add_up(awake):

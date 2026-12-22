@@ -203,3 +203,17 @@ def test_editing_the_surface_under_the_weather_restarts_it(engine):
     for s in (a, b):
         s.weathers[0].surface = "ball"
     assert _sim_changed(a, b) and "graph" in _sim_part(a.to_dict())
+
+
+def test_a_cluster_of_triggers_is_one_big_one_with_smaller_ones_round_it():
+    from orrunfx.weather.presets import build
+    from orrunfx.weather.scene import settings_of
+
+    w = build("storm", "w")
+    b = settings_of(w).bubbles
+    assert len(b) == w.trigger_count > 1 and b[0].centre[:2] == (0.0, 0.0)
+    for q in b[1:]:
+        assert q.radius[0] < b[0].radius[0] and q.warm < b[0].warm
+        assert w.trigger_radius <= np.hypot(*q.centre[:2]) <= 2.4 * w.trigger_radius
+    w.trigger_count = 1
+    assert settings_of(w).bubbles == b[:1]

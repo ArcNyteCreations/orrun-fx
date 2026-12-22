@@ -3,7 +3,7 @@
 simulation's voxels.
 
 - Extinction = 3 q rho / (2 rho_w r): the cross-section of droplets of effective radius r (about 10 um in clouds,
-  0.5 mm in rain; falling snow stops light like 40 um drops of the same water).
+  0.5 mm in rain; falling snow stops light like drops of 40 to 150 um, the more the colder).
 - Water does not absorb visible light (albedo 1) and scatters it sharply forwards (g = 0.85). Drawn with g' = 0.6 and
   the extinction scaled by (1 - g) / (1 - g'), which leaves how deep light gets unchanged (similarity theory, van de
   Hulst 1980) and needs far fewer bounces. ``SIMILARITY`` is that factor; ``anisotropy`` in ``GAS_LOOKS`` is g'.
@@ -23,9 +23,12 @@ import numpy as np
 
 G_WATER, G_DRAWN = 0.85, 0.6
 SIMILARITY = (1.0 - G_WATER) / (1.0 - G_DRAWN)
-RAIN_RADIUS, SNOW_RADIUS = 0.5e-3, 40.0e-6  # [m]
+RAIN_RADIUS = 0.5e-3  # [m]
+SNOW_RADIUS = 40.0e-6, 150.0e-6  # [m] at -50 C and at freezing: crystals clump into flakes on the way down, which stop
+# less light for their water, so an anvil frays out underneath instead of hanging down as a curtain
 ICE_RADIUS = 25.0e-6  # cloud ice [m]: 15 um in a storm's core, 60 in the cirrus round it (Gayet et al. 2012)
 STREAK, SOFT = 7.0, 0.45  # how much longer than wide streaks are, and their share of the billows' depth
+FIBRES = 0.6  # how strongly the streaks thin and thicken what falls, at detail 1
 FLAT = 900.0  # [m] over the cloud base in which the billows come up to full depth
 DARKEST = 0.12  # light lost at each drawn scattering at darkness 1: a look, real water loses none. Thick cloud falls
 # to a third of its brightness, thin cloud hardly changes
@@ -133,6 +136,8 @@ def refine(a: np.ndarray, detail: float, origin_voxel, seed: int, drift, level: 
             depth = depth * np.clip((z - sky.base) / sky.flat, 0.15, 1.0).astype(np.float32)
         cut = np.clip(depth * (0.45 - 0.4 * n), 0.0, 0.9)
         f = top * np.clip((thick - cut) / (1.0 - cut), 0.0, 1.0)
+        if share is not None:
+            f = f * np.clip(1.0 + np.float32(FIBRES * min(detail, 1.0)) * share * n, 0.2, 2.5)
     was, now = uniform_filter(a, KEEP, mode="nearest"), uniform_filter(_means(f), KEEP, mode="nearest")
     return f * split(np.clip(was / np.maximum(now, 1e-12), 0.0, 4.0).astype(np.float32))
 
@@ -188,10 +193,16 @@ def finer(a: np.ndarray, tiles: np.ndarray, fine: np.ndarray) -> np.ndarray:
     return out
 
 
-def extinction(qc: np.ndarray, qr: np.ndarray, qs: np.ndarray, rho: np.ndarray, droplet) -> np.ndarray:
+def snow_radius(T) -> np.ndarray:
+    """Effective radius [m] of falling snow at a temperature [K]."""
+    a = np.clip((np.asarray(T, np.float32) - 223.15) / 50.0, 0.0, 1.0)
+    return SNOW_RADIUS[0] * (SNOW_RADIUS[1] / SNOW_RADIUS[0]) ** a
+
+
+def extinction(qc: np.ndarray, qr: np.ndarray, qs: np.ndarray, rho: np.ndarray, droplet, flake) -> np.ndarray:
     """Physical extinction [1/m] of cloud, rain and snow water [kg/kg] in air of density ``rho``; ``droplet``: the
-    cloud particles' effective radius [m]."""
-    return 1.5e-3 * rho * (qc / droplet + qr / RAIN_RADIUS + qs / SNOW_RADIUS)
+    cloud particles' effective radius [m], ``flake`` the snow's."""
+    return 1.5e-3 * rho * (qc / droplet + qr / RAIN_RADIUS + qs / flake)
 
 
 def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1,
@@ -212,8 +223,9 @@ def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1,
     T = w.temperature()
     wet, a = rain_share(T), liquid_share(T)
     wet = wet + (1.0 - wet) * rimed_share(T, rho * qp)  # soft hail stops as little light as rain
-    s = extinction(qc, qp * wet, qp * (1.0 - wet), rho, a * droplet + (1.0 - a) * max(ICE_RADIUS, droplet)) * SIMILARITY
-    falls = extinction(0.0, qp * wet, qp * (1.0 - wet), rho, droplet) * SIMILARITY / np.maximum(s, 1e-12)
+    flake = snow_radius(T)
+    s = extinction(qc, qp * wet, qp * (1.0 - wet), rho, a * droplet + (1.0 - a) * max(ICE_RADIUS, droplet), flake) * SIMILARITY
+    falls = extinction(0.0, qp * wet, qp * (1.0 - wet), rho, droplet, flake) * SIMILARITY / np.maximum(s, 1e-12)
     s[(c[:, 2] < 0) | (c[:, 2] >= g.shape[2])] = 0.0  # (the sides are open: clouds sail on past the sky's box)
     s[s <= THIN] = 0.0
     d = s.reshape(-1, 8, 8, 8)
