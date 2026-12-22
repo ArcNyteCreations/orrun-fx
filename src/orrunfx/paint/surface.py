@@ -282,7 +282,7 @@ class BrickSamples:
             of[~whole] = tree.query(self.positions[~whole], workers=-1)[1]
         far = np.zeros(m)  # how far each place's last neighbour is
 
-        def run(lo: int) -> list:
+        def run(lo: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             d, i = tree.query(P[lo:lo + LINKS], k=min(16, m))
             d, i = d.reshape(len(d), -1), i.reshape(len(d), -1)
             far[lo:lo + LINKS] = d[:, -1]
@@ -567,7 +567,7 @@ class Batches:
                 continue  # as the channel is where nothing was painted
             blocks = pt.store.encode_texels(tc, v)
             with self.new:
-                at = self.got[part].get(tc.name)
+                at: list | None = self.got[part].get(tc.name)
                 if at is None:
                     blank = pt.store.encode_texels(tc, np.broadcast_to(plain, (1, pt.r * pt.r, 3)))
                     at = self.got[part][tc.name] = [tc, np.repeat(blank, len(pt.bi), 0), False]
@@ -641,11 +641,11 @@ class TileSamples(BrickSamples):
     def bakes(self, names):
         return {k: v[self.index] for k, v in self.whole.bakes(names).items()}
 
-    def flood(self, point, angle, by):
-        return self.whole.flood(point, angle, by, self.index)
+    def flood(self, point, angle, by, rows=slice(None)):
+        return self.whole.flood(point, angle, by, self.index)[rows]
 
-    def project(self, spec):
-        return self.whole.project(spec, self.index)
+    def project(self, spec, rows=slice(None)):
+        return self.whole.project(spec, self.index)[rows]
 
     def base(self):
         return {k: v[self.index] for k, v in self.whole.base().items()}
@@ -674,9 +674,10 @@ def _stored(pt: Part, f: np.ndarray, ch: dict[str, np.ndarray], keep=(), every: 
     sgn = np.where(ff % 2 == 0, 1.0, -1.0)
     nv = np.stack([nl[rr, uv[:, 0]], nl[rr, uv[:, 1]], sgn * nl[rr, ax]], 1)
     nv = (np.clip(nv, -1, 1) + 1.0) * 127.5
-    put = [(TileChannel("colour", "bc7", pt.r, "srgb"), col),
-           (TileChannel("roughmetal", "bc5", pt.r, "linear"), rm),
-           (TileChannel("normal", "bc5", pt.r, "normal-axis", (128.0, 128.0, 255.0)), nv)]
+    put: list[tuple] = [
+        (TileChannel("colour", "bc7", pt.r, "srgb"), col),
+        (TileChannel("roughmetal", "bc5", pt.r, "linear"), rm),
+        (TileChannel("normal", "bc5", pt.r, "normal-axis", (128.0, 128.0, 255.0)), nv)]
     ask = [2, 2, 2]  # 2: painted (or a channel every surface has), 1: only there already, 0: neither
     an = np.clip(ch["anisotropy"], 0, 1)
     is_an = an.max(initial=0.0) > 1e-3
