@@ -69,6 +69,7 @@ SHAPES = {
     "edge",
     "polyline",
     "sweep",
+    "nurbs",
     "lattice",
     "external",
 }
@@ -695,6 +696,14 @@ class Recipe:
             self._cache[key] = Sweep(n)
         return self._cache[key]
 
+    def _nurbs(self, nid: str, n: dict):
+        from .nurbs import Surface
+
+        key = ("nurbs", nid, json.dumps(n, sort_keys=True))
+        if key not in self._cache:
+            self._cache[key] = Surface(n)
+        return self._cache[key]
+
     def _shape(self, nid: str, n: dict, q: np.ndarray) -> np.ndarray:
         k = n["kind"]
         if k == "box":
@@ -718,6 +727,8 @@ class Recipe:
             return sdf.polyline(q, n["points"], float(n["radius"]), bool(n.get("closed", False)))
         if k == "sweep":
             return self._sweep(nid, n).distance(q)
+        if k == "nurbs":
+            return self._nurbs(nid, n).distance(q)
         if k == "lattice":
             return sdf.lattice(q, n.get("pattern", "gyroid"), float(n["cell"]), float(n["thickness"]))
         if k == "profile":
@@ -1078,7 +1089,8 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
         "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
-        "deform": ["child", "op"], "sweep": ["points"], "weld": ["children", "seam", "leg"],
+        "deform": ["child", "op"], "sweep": ["points"], "nurbs": ["points", "nu", "nv"],
+        "weld": ["children", "seam", "leg"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -1180,6 +1192,10 @@ def _check_params(node_id: str, n: dict) -> None:
         from . import sweep as SW
 
         SW.check(n)
+    if kind == "nurbs":
+        from . import nurbs as NB
+
+        NB.check(n)
     if kind == "weld":
         from . import weld as W
 
@@ -1358,6 +1374,11 @@ def _local_corners(n: dict) -> np.ndarray:
         from .sweep import Sweep
 
         lo, hi = Sweep(n).bounds()
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    elif k == "nurbs":
+        P = np.asarray(n["points"], np.float64)[:, :3]
+        h = 0.5 * float(n.get("thickness", 0.0))
+        lo, hi = P.min(0) - h, P.max(0) + h
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "polyline":
         v, r = np.asarray(n["points"], np.float64), float(n["radius"])

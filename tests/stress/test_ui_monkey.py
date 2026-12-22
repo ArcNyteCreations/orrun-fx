@@ -1586,15 +1586,19 @@ def a_sculpt_mode(r, w):
 
 
 def a_draw_modes(r, w):
-    """Curve and Retopo mode: enter one on the shown field, click points on the view, the keys (E S X C V R T A for
-    curves; R M X U Backspace for retopo), the boxes' buttons, a drag of a point, undo, Tab out."""
+    """Curve and Retopo mode: enter one on the shown field, click points on the view, the keys (E S X C V R T W A for
+    curves and NURBS surfaces; R M O X U Backspace for retopo), the boxes' buttons, a drag of a point, undo, Tab out."""
     em = w.edit_mode
     g = w.engine.scene.graph
     mode = em.mode if em.mode in ("curve", "retopo") else None
     if mode is None:
-        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_spline")]
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_spline",
+                                                                     "field_nurbs_surface")]
         if not fields:
             w._graph_edit("create_node", type="field_sphere", name="mk_ball", params={"radius": 0.2})
+            return
+        if "mk_leaf" not in g["nodes"]:
+            w._graph_edit("create_node", type="field_nurbs_surface", name="mk_leaf", params={})
             return
         if g.get("display") not in fields:
             w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
@@ -1610,10 +1614,12 @@ def a_draw_modes(r, w):
     if step == "click":
         QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, q)
     elif step == "key":
-        keys = ([Qt.Key_E, Qt.Key_S, Qt.Key_X, Qt.Key_C, Qt.Key_V, Qt.Key_R, Qt.Key_T, Qt.Key_A, Qt.Key_Escape]
-                if mode == "curve" else [Qt.Key_R, Qt.Key_M, Qt.Key_X, Qt.Key_U, Qt.Key_Backspace, Qt.Key_Escape])
+        keys = ([Qt.Key_E, Qt.Key_S, Qt.Key_X, Qt.Key_C, Qt.Key_V, Qt.Key_R, Qt.Key_T, Qt.Key_W, Qt.Key_A,
+                 Qt.Key_Escape]
+                if mode == "curve" else [Qt.Key_R, Qt.Key_M, Qt.Key_O, Qt.Key_X, Qt.Key_U, Qt.Key_Backspace,
+                                           Qt.Key_Escape])
         QTest.mouseMove(vp, q)
-        QTest.keyClick(vp, r.choice(keys))
+        QTest.keyClick(vp, r.choice(keys), r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ShiftModifier]))
     elif step == "panel" and m.panel is not None:
         shown = [b for b in m.panel.buttons.values() if b.isVisible() and b.isEnabled()]
         if shown:

@@ -23,7 +23,12 @@ from ..core import native
 
 SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace", "profile", "polyline", "lattice",
              "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
-             "radial", "cage", "external"}
+             "radial", "cage", "external", "deform", "sweep", "weld", "nurbs",
+             "band"}
+NEWER = {"deform", "sweep", "weld", "nurbs", "band"}  # kinds a compiled core from before SdfProgram lacks
+WARPS = {"deform", "sweep", "weld", "nurbs"}  # kinds whose numpy code is slow enough that every reader compiles them
+MAX_TILES = 8192  # and a band with more tiles
+MAX_IMAGE = 512 * 512  # an image deform with more pixels than this stays with the recipe (the program is text)
 
 
 BAKE_CELL: ContextVar[float | None] = ContextVar("bake_cell", default=None)
@@ -61,6 +66,112 @@ def _external_halves(n: dict, count: int) -> list[float]:
     return list(fn()) if fn is not None else [0.0] * count
 
 
+def _flat(a) -> list:
+    return np.asarray(a, np.float64).ravel().tolist()
+
+
+def _sweep_node(n: dict) -> dict:
+    from splatchar.model.sweep import Sweep
+
+    s = Sweep(n)
+    e = {"kind": "sweep", "p": _flat(s.P), "r": _flat(s.R), "tilt": _flat(s.tilt), "l": _flat(s.L), "t": _flat(s.T),
+         "n": _flat(s.N), "b": _flat(s.B), "mid": _flat(s.tree.data), "seg": s.piece_seg.tolist(), "k": int(s.k),
+         "h": float(s.h), "reach": s.reach(), "lip": s.lip, "radius": s.radius, "profile": s.profile,
+         "flat": s.caps == "flat" and not s.cyclic}  # fmt: skip
+    if s.profile == "rect":
+        e.update(half=_flat(s.size), round=s.round)
+    elif s.profile == "custom":
+        e["shape"] = _flat(s.shape)
+    return e
+
+
+def _nurbs_node(n: dict) -> dict:
+    from splatchar.model.nurbs import Surface
+
+    s = Surface(n)
+    return {"kind": "nurbs", "h": _flat(s.H), "nu": s.nu, "nv": s.nv, "ku": s.k[0], "kv": s.k[1], "uu": _flat(s.U[0]),
+            "uv": _flat(s.U[1]), "lo": _flat(s.lo), "hi": _flat(s.hi), "wrap": _flat(s.wrap), "step": _flat(s.step),
+            "start_uv": _flat(s.uv), "starts": _flat(s.starts), "solid": s.solid, "out": s.out, "half": s.half}  # fmt: skip
+
+
+def _weld_node(n: dict) -> dict:
+    from splatchar.model import weld as W
+
+    s = W.Seam(n)
+    return {"s": _flat(s.S), "l": _flat(s.L), "t": _flat(s.T), "s0": _flat(s.s0), "leg": s.leg, "convexity": s.conv,
+            "pitch": s.pitch, "ripple": s.ripple, "crater": s.crater, "ramp": s.ramp, "reach": s.reach,
+            "slope": W._lift_slope(s)}  # fmt: skip
+
+
+def _deform_node(n: dict) -> dict:
+    """The deform's numbers as splatchar.model.deform works them out from the node."""
+    from splatchar.model import deform as DF
+
+    op, ax = n["op"], int(n.get("axis", 0 if n["op"] == "curve" else 2))
+    e: dict = {"op": op, "axis": ax}
+    if op == "bend":
+        k = np.radians(float(n.get("angle", 0.0))) / float(n.get("length", 1.0))
+        if abs(k) < 1e-12:
+            return {"op": "same", "axis": ax}
+        e.update(r=float(1.0 / k), toward=int(n.get("toward", (ax + 1) % 3)))
+    elif op == "twist":
+        e["rate"] = float(np.radians(float(n.get("angle", 0.0))))
+    elif op == "taper":
+        e["amount"] = float(n.get("amount", 0.0))
+    elif op == "stretch":
+        f = float(n.get("factor", 1.0))
+        sc = np.full(3, 1.0 / np.sqrt(f) if n.get("volume", True) else 1.0)
+        sc[ax] = f
+        e["scale"] = _flat(sc)
+    elif op == "wave":
+        e.update(amplitude=float(n.get("amplitude", 0.0)), w=2 * np.pi / float(n.get("wavelength", 1.0)),
+                 phase=float(np.radians(float(n.get("phase", 0.0)))), toward=int(n.get("toward", (ax + 1) % 3)))
+    elif op == "lattice":
+        c = [int(v) for v in n.get("counts", (2, 2, 2))]
+        g = min(DF.lattice_slope(n), 0.9)
+        e.update(counts=c, lo=_flat(n["lo"]), hi=_flat(n["hi"]), offsets=_flat(n["offsets"]),
+                 steps=12 if g > 0.5 else 6, stretch=1.0 / (1.0 - g))
+    elif op == "curve":
+        P = np.asarray(n["points"], np.float64)
+        T, N, B, s0 = DF.curve_frames(P)
+        e.update(p=_flat(P), t=_flat(T), n=_flat(N), b=_flat(B), s0=_flat(s0),
+                 l=_flat(np.linalg.norm(np.diff(P, axis=0), axis=1)), bend=DF.curve_curvature(P))
+    elif op == "noise":
+        e.update(amplitude=float(n.get("amplitude", 0.0)), scale=float(n.get("scale", 0.1)),
+                 octaves=int(n.get("octaves", 3)), seed=int(n.get("seed", 0)))
+    else:
+        img = DF._pixels(n)
+        size = float(n.get("extent", 1.0))
+        e.update(amplitude=float(n.get("amplitude", 0.0)), w=int(img.shape[1]), h=int(img.shape[0]), px=_flat(img),
+                 extent=size, slope=DF._height(n, np.zeros((1, 3)))[1])
+    return e
+
+
+def _plain_band(n: dict):
+    """The BandStore a band node reads, if it is one the core can: not a sculpt layer's brick pages, nor too big."""
+    from splatchar.model import band as BD
+
+    st = BD.get(n["band"])
+    return st if type(st) is BD.BandStore and len(st.tiles) <= MAX_TILES else None
+
+
+def _band_node(n: dict) -> dict:
+    st = _plain_band(n)
+    assert st is not None
+    keys = list(st.tiles)
+    return {"cell": st.cell, "keys": _flat(keys), "vals": _flat(np.stack([st.tiles[k] for k in keys])) if keys else []}
+
+
+def _fits(n: dict) -> bool:
+    if n["kind"] == "band":
+        return _plain_band(n) is not None
+    if n["kind"] != "deform" or n["op"] != "image":
+        return True
+    from splatchar.model.deform import _pixels
+
+    return _pixels(n).size <= MAX_IMAGE
+
+
 def compile_model(model, meshes: list | None = None) -> str | None:
     """The JSON program for a field, or None when it uses a node the core can't evaluate. Cages become "mesh"
     nodes whose (points, triangles) are appended to ``meshes``, to pass beside the program; without a list a
@@ -69,8 +180,10 @@ def compile_model(model, meshes: list | None = None) -> str | None:
 
     r = _recipe(model)
     nodes = r.nodes
-    if r.root is None or any(n["kind"] not in SUPPORTED for n in nodes.values()):
+    if r.root is None or any(n["kind"] not in SUPPORTED or not _fits(n) for n in nodes.values()):
         return None
+    if any(n["kind"] in NEWER for n in nodes.values()) and not native.has("SdfProgram"):
+        return None  # an older compiled core, from before it knew them
     if meshes is None and any(n["kind"] in ("cage", "external") for n in nodes.values()):
         return None
     if any(n["kind"] == "external" and not _external_meshes(n) for n in nodes.values()):
@@ -148,6 +261,17 @@ def compile_model(model, meshes: list | None = None) -> str | None:
                      closed=bool(n.get("closed", False)))
         elif k == "lattice":
             e.update(pattern=n.get("pattern", "gyroid"), cell=float(n["cell"]), thickness=float(n["thickness"]))
+        elif k == "sweep":
+            e = _sweep_node(n)
+        elif k == "nurbs":
+            e = _nurbs_node(n)
+        elif k == "weld":
+            a, b = (emit(c) for c in n["children"])
+            e.update(_weld_node(n), a=a, b=b)
+        elif k == "band":
+            e.update(_band_node(n), child=emit(n["child"]))
+        elif k == "deform":
+            e.update(_deform_node(n), child=emit(n["child"]))
         elif k in ("union", "intersect", "subtract"):
             ch = list(n["children"])
             kids = [emit(c) for c in ch]
@@ -196,6 +320,25 @@ def compile_model(model, meshes: list | None = None) -> str | None:
 
     root = emit(r.root)
     return json.dumps({"nodes": out, "root": root})
+
+
+COMPILE_FROM = 512  # points in one question: fewer are answered sooner by the recipe
+
+
+def warped(model):
+    """``distance(p)`` through the compiled program for a field with a deform, sweep, weld or NURBS surface in it, or
+    None (nothing slow in it, no compiled core, or a node the core doesn't know). FieldModel.distance reads big
+    batches with it, so picking, sculpting and the health check are as quick as the bake."""
+    if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()) or not native.has("SdfProgram"):
+        return None
+    meshes: list = []
+    program = compile_model(model, meshes)
+    if program is None:
+        return None
+    core = native._core
+    assert core is not None
+    prog = core.SdfProgram(program, meshes or None)
+    return lambda p: prog.eval(np.ascontiguousarray(p))
 
 
 def distance(model, program: str | None = None, use_native: bool | None = None, meshes: list | None = None):

@@ -4,11 +4,13 @@ docs/UV_RETOPO.md).
 
 Curve mode draws and edits a Field Spline: click to add points (on a field's surface, or on the plane facing the
 view through the last point), drag a point or a handle to move it, E extrudes from the picked end, S subdivides,
-X deletes, C closes, V cycles the handle type, R reverses, T switches Bezier / poly.
+X deletes, C closes, V cycles the handle type, R reverses, T switches Bezier / poly / NURBS, W makes a NURBS point
+pull harder (Shift+W softer). On a Field NURBS Surface it edits the control net: drag points, W, and S for one more
+row (Shift+S the other way).
 
 Retopo mode draws a quad cage on the shown field: four clicks on the surface make a quad (corners within a few
 pixels of a cage vertex reuse it), drag a vertex to move it, X deletes the face under the cursor, R relaxes, M
-mirrors across X, U opens the UV layout of the Field Quad Remesh in the scene.
+mirrors across X, O repeats it round an axis (Shift+O picks the axis), U opens the UV layout of the Field Quad Remesh in the scene.
 
 Both send commands only (curve_* / retopo_* / uv_report), so an agent sees and undoes the same edits. Their boxes
 are glass panels on the Stage's right edge, as in Sculpt mode (UI bible: Sculpt and Model are pure Stage).
@@ -29,11 +31,16 @@ from .stage.components import GlassFrame, StageButton, ui_font
 from .theme import TOKENS
 
 CURVE_NOTE = ("Curve · click to add points · drag points and handles · E extrude · S subdivide · X delete · "
-              "C close · V handle type · R reverse · T Bezier/poly · Tab: Object")  # fmt: skip
+              "C close · V handle type · R reverse · T Bezier/poly/NURBS · W weight · Tab: Object")  # fmt: skip
+SURFACE_NOTE = ("NURBS surface · drag control points · W pull harder · Shift+W softer · S one more row · "
+                "Shift+S the other way · A pick all · Tab: Object")  # fmt: skip
 RETOPO_NOTE = ("Retopo · four clicks on the surface make a quad · drag a corner to move it · X delete face · "
-               "R relax · M mirror X · U UV layout · Tab: Object")  # fmt: skip
+               "R relax · M mirror X · O radial · U UV layout · Tab: Object")  # fmt: skip
 PICK_PX = 10.0  # a click this close to a point picks it
 HANDLE_TYPES = ("auto", "vector", "aligned", "free")
+CURVE_TYPES = ("bezier", "poly", "nurbs")
+WEIGHT_STEP = 1.25  # W: times this; Shift+W: divided by it
+RADIAL_STEPS = (1, 3, 4, 5, 6, 8, 12, 16)  # what O goes through; retopo_edit takes any count
 
 
 class DrawOverlay(QWidget):
@@ -275,7 +282,14 @@ class DrawMode(QObject):
 
 
 def _no_curve() -> dict[str, Any]:
-    return {"points": [], "type": "bezier", "cyclic": False, "length": 0.0}
+    return {"points": [], "type": "bezier", "cyclic": False, "length": 0.0, "order": 4, "knots": "endpoint"}
+
+
+def _turn(rotation) -> np.ndarray:
+    """A node's Rotation (degrees about x, y, z) as a matrix, as its field turns."""
+    from splatchar.model.sdf import rotation_matrix
+
+    return np.asarray(rotation_matrix([float(v) for v in rotation]), float)
 
 
 # -- Curve mode -------------------------------------------------------------------------------------------------
@@ -285,11 +299,11 @@ class CurveMode(DrawMode):
     KIND = "curve"
     NOTE = CURVE_NOTE
     KEYS = frozenset({Qt.Key.Key_E, Qt.Key.Key_S, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_C, Qt.Key.Key_V,
-                      Qt.Key.Key_R, Qt.Key.Key_T, Qt.Key.Key_Escape, Qt.Key.Key_A})  # fmt: skip
+                      Qt.Key.Key_R, Qt.Key.Key_T, Qt.Key.Key_W, Qt.Key.Key_Escape, Qt.Key.Key_A})  # fmt: skip
 
     def __init__(self, win):
         super().__init__(win)
-        self.curve: str | None = None  # the Field Spline being edited
+        self.curve: str | None = None  # the Field Spline or Field NURBS Surface being edited
         self.target: str | None = None  # the field clicks land on (the one shown when the mode was entered)
         self.data: dict[str, Any] = _no_curve()
         self.picked: list[int] = []
@@ -297,20 +311,37 @@ class CurveMode(DrawMode):
 
     def enter(self) -> bool:
         n = self.shown()
-        if self.ntype(n) == "field_spline":
+        if self.ntype(n) in ("field_spline", "field_nurbs_surface"):
             self.curve = n
         else:
             self.curve = None
             self.target = n if n and self.engine.field(n) is not None else None
         self.picked, self.pending = [], None
         super().enter()
-        self.win.notice(CURVE_NOTE, 5000)
+        note = SURFACE_NOTE if self.is_surface else CURVE_NOTE
+        if st := getattr(self.win, "stage", None):
+            st.set_note(note)
+        self.win.notice(note, 5000)
         return True
+
+    @property
+    def is_surface(self) -> bool:
+        return self.data["type"] == "surface"
+
+    def _surface_data(self) -> dict:
+        s = self.engine.nurbs_points(self.curve)
+        P = np.asarray(s["points"], float)
+        p = {**self.engine.scene.graph["nodes"][self.curve].get("params", {})}
+        self.frame = (np.asarray(p.get("center", (0, 0, 0)), float), _turn(p.get("rotation", (0, 0, 0))))
+        co = P[:, :3] @ self.frame[1].T + self.frame[0]
+        return {**_no_curve(), "type": "surface", "nu": s["nu"], "nv": s["nv"],
+                "points": [{"co": c.tolist(), "weight": float(w)} for c, w in zip(co, P[:, 3], strict=True)]}  # fmt: skip
 
     def refresh(self) -> None:
         if self.curve is not None and self.curve in self.engine.scene.graph.get("nodes", {}):
             try:
-                self.data = self.engine.curve_points(self.curve)
+                surface = self.ntype(self.curve) == "field_nurbs_surface"
+                self.data = self._surface_data() if surface else self.engine.curve_points(self.curve)
             except Exception:  # noqa: BLE001 - a node mid-edit
                 pass
         elif self.curve is not None:
@@ -323,8 +354,13 @@ class CurveMode(DrawMode):
         if self.curve is None:
             return "click twice to start a curve" if self.pending is None else "click the second point"
         n = len(self.data["points"])
+        at = self.picked[-1] if self.picked else None
+        weight = "" if at is None else f" · weight {self.data['points'][at].get('weight', 1.0):.3g}"
+        if self.is_surface:
+            return f"{self.curve} · {self.data['nu']} × {self.data['nv']} points{weight}"
+        kind = f" · NURBS{weight}" if self.data["type"] == "nurbs" else ""
         closed = " · closed" if self.data["cyclic"] else ""
-        return f"{self.curve} · {n} points · {self.data['length'] * 100:.1f} cm{closed}"
+        return f"{self.curve} · {n} points · {self.data['length'] * 100:.1f} cm{closed}{kind}"
 
     def cos(self) -> np.ndarray:
         return np.asarray([p["co"] for p in self.data["points"]], float).reshape(-1, 3)
@@ -370,6 +406,10 @@ class CurveMode(DrawMode):
             self.drag = {"index": i, "side": "co", "moved": False}
             self.refresh()
             return True
+        if self.is_surface:  # its points are a net: a click beside them adds nothing
+            self.picked = []
+            self.refresh()
+            return True
         co = self.where(pos)
         if self.curve is None:
             if self.pending is None:
@@ -406,7 +446,11 @@ class CurveMode(DrawMode):
         d, self.drag = self.drag, None
         if d is None or not d["moved"] or "to" not in d:
             return True
-        if d["side"] == "co":
+        if self.is_surface:
+            rot = self.frame[1]  # the net is in the node's own axes
+            step = (np.asarray(d["to"]) - np.asarray(self.data["points"][d["index"]]["co"], float)) @ rot
+            self.send_net("move", indices=[d["index"]], by=[round(float(v), 9) for v in step])
+        elif d["side"] == "co":
             self.send("move", indices=[d["index"]], co=d["to"])
         else:
             self.send("move", indices=[d["index"]], **{d["side"]: d["to"]})
@@ -418,6 +462,16 @@ class CurveMode(DrawMode):
             self.picked, self.pending = [], None
         elif k == Qt.Key.Key_A:
             self.picked = [] if len(self.picked) == n else list(range(n))
+        elif k == Qt.Key.Key_W and self.picked and self.data["type"] in ("nurbs", "surface"):
+            w = float(self.data["points"][self.picked[-1]].get("weight", 1.0))
+            w = float(np.clip(w / WEIGHT_STEP if shift else w * WEIGHT_STEP, 1e-3, 1e3))
+            (self.send_net if self.is_surface else self.send)(
+                "weight" if self.is_surface else "set", indices=sorted(self.picked), weight=round(w, 6)
+            )
+        elif self.is_surface:
+            if k == Qt.Key.Key_S and self.picked:
+                self.send_net("insert", indices=[self.picked[-1]], along="v" if shift else "u")
+                self.picked = []
         elif k == Qt.Key.Key_E and self.hover is not None and self.curve is not None:
             end = 0 if self.picked and self.picked[-1] == 0 and n > 1 else -1
             self.send("extrude", end=end, co=self.where(self.hover))
@@ -430,7 +484,7 @@ class CurveMode(DrawMode):
         elif k == Qt.Key.Key_C:
             self.send("cyclic")
         elif k == Qt.Key.Key_V and self.picked:
-            cur = self.data["points"][self.picked[0]].get("handle_left", "auto")
+            cur = self.data["points"][self.picked[0]].get("handle", "auto")
             nxt = HANDLE_TYPES[(HANDLE_TYPES.index(cur) + (len(HANDLE_TYPES) - 1 if shift else 1)) % len(HANDLE_TYPES)] \
                 if cur in HANDLE_TYPES else "auto"  # fmt: skip
             self.send("handle", indices=self.picked, handle=nxt)
@@ -438,8 +492,12 @@ class CurveMode(DrawMode):
             self.send("reverse")
             self.picked = [n - 1 - i for i in self.picked]
         elif k == Qt.Key.Key_T:
-            self.send("type", kind="poly" if self.data["type"] == "bezier" else "bezier")
+            i = CURVE_TYPES.index(self.data["type"]) + (len(CURVE_TYPES) - 1 if shift else 1)
+            self.send("type", kind=CURVE_TYPES[i % len(CURVE_TYPES)])
         self.refresh()
+
+    def send_net(self, op: str, **args) -> None:
+        self.win.send_args("nurbs_edit", {"node": self.curve, "op": op, **args})
 
     def _radius(self) -> float:
         if self.target:
@@ -466,8 +524,25 @@ class CurveMode(DrawMode):
         from ..fields import curves as CV
 
         pts = self.data["points"]
-        if len(pts) > 1:
-            line = CV.sample(pts, self.data["cyclic"], self.data["type"], 12)[0]
+        if self.is_surface:
+            xy, z = self.project(self.cos())
+            nu, nv = self.data["nu"], self.data["nv"]
+            net = np.arange(nu * nv).reshape(nu, nv)
+            for row in [*net, *net.T]:
+                self.lines(p, xy[row], z[row], False, "text.hi", 0.5)
+        elif len(pts) > 1:
+            if self.data["type"] == "nurbs":  # the points it is pulled toward
+                xy, z = self.project(self.cos())
+                p.setPen(QPen(col("text.hi", 0.5), 1.0, Qt.PenStyle.DashLine))
+                m = len(xy)
+                for i in range(m if self.data["cyclic"] else m - 1):
+                    if z[i] > 0 and z[(i + 1) % m] > 0:
+                        p.drawLine(QPointF(*xy[i]), QPointF(*xy[(i + 1) % m]))
+            try:
+                line = CV.sample(pts, self.data["cyclic"], self.data["type"], 12, self.data["order"],
+                                 self.data["knots"])[0]  # fmt: skip
+            except ValueError:  # knots that don't fit the points: the node says so
+                line = self.cos()
             xy, z = self.project(line)
             self.lines(p, xy, z, False, "text.hi", 0.9)
         if self.data["type"] == "bezier":
@@ -502,6 +577,10 @@ class CurveMode(DrawMode):
                 "length": round(float(self.data["length"]), 6)}  # fmt: skip
 
 
+def _no_cage() -> dict:
+    return {"verts": [], "faces": [], "mirror": "none", "radial": 1, "radial_axis": "z"}
+
+
 # -- Retopo mode -------------------------------------------------------------------------------------------------
 class RetopoMode(DrawMode):
     """Retopo mode's state: the Field Retopo node, its source field, the corners clicked so far."""
@@ -509,13 +588,13 @@ class RetopoMode(DrawMode):
     KIND = "retopo"
     NOTE = RETOPO_NOTE
     KEYS = frozenset({Qt.Key.Key_R, Qt.Key.Key_M, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_U,
-                      Qt.Key.Key_Escape, Qt.Key.Key_Backspace})  # fmt: skip
+                      Qt.Key.Key_O, Qt.Key.Key_Escape, Qt.Key.Key_Backspace})  # fmt: skip
 
     def __init__(self, win):
         super().__init__(win)
         self.node: str | None = None  # the Field Retopo
         self.source: str | None = None  # its field (kept shown: the cage is drawn over it)
-        self.cage: dict = {"verts": [], "faces": [], "mirror": "none"}
+        self.cage: dict = _no_cage()
         self.clicks: list[list[float]] = []
         self.uv = None  # the UV layout box, made on first use
 
@@ -547,16 +626,19 @@ class RetopoMode(DrawMode):
         if self.node is not None and self.node in nodes:
             prm = nodes[self.node].get("params", {})
             try:
-                self.cage = {**cage_of(self.node, prm.get("cage", "")), "mirror": prm.get("mirror", "none")}
+                self.cage = {**cage_of(self.node, prm.get("cage", "")), "mirror": prm.get("mirror", "none"),
+                             "radial": int(prm.get("radial", 1)), "radial_axis": prm.get("radial_axis", "z")}  # fmt: skip
             except Exception:  # noqa: BLE001 - a node mid-edit
                 pass
         elif self.node is not None:
-            self.node, self.cage = None, {"verts": [], "faces": [], "mirror": "none"}
+            self.node, self.cage = None, _no_cage()
         super().refresh()
 
     def summary(self) -> str:
         v, f = len(self.cage["verts"]), len(self.cage["faces"])
         mir = f" · mirror {self.cage['mirror'].upper()}" if self.cage.get("mirror", "none") != "none" else ""
+        if self.cage["radial"] > 1:
+            mir += f" · {self.cage['radial']} round {self.cage['radial_axis'].upper()}"
         pend = f" · corner {len(self.clicks) + 1} of 4" if self.clicks else ""
         return f"{self.node or 'new cage'} · {f} quads · {v} corners{mir}{pend}"
 
@@ -635,6 +717,13 @@ class RetopoMode(DrawMode):
             self.send("relax", iters=5)
         elif k == Qt.Key.Key_M:
             self.send("mirror", axis="none" if self.cage.get("mirror", "none") == "x" else "x")
+        elif k == Qt.Key.Key_O:
+            n, ax = self.cage["radial"], self.cage["radial_axis"]
+            if shift:
+                ax = "xyz"[("xyz".index(ax) + 1) % 3]
+            else:
+                n = next((v for v in RADIAL_STEPS if v > n), 1)
+            self.send("radial", count=n, axis=ax)
         elif k in (Qt.Key.Key_X, Qt.Key.Key_Delete) and self.hover is not None:
             i = self.face_at(self.hover)
             if i is not None:
@@ -680,6 +769,8 @@ class RetopoMode(DrawMode):
         if not self.active:
             return
         super().paint(p, w, h)
+        from ..unified.retopo import turns
+
         V = np.asarray(self.cage["verts"], float).reshape(-1, 3)
         xy, z = self.project(V)
         mirror = self.cage.get("mirror", "none")
@@ -691,6 +782,10 @@ class RetopoMode(DrawMode):
                 M[:, a] = -M[:, a]
                 mx, mz = self.project(M)
                 self.lines(p, mx, mz, True, "text.hi", 0.4)
+            for R in turns(self.cage["radial"], self.cage["radial_axis"])[1:]:
+                for part in [V[list(f)]] + ([M] if mirror in ("x", "y", "z") else []):
+                    mx, mz = self.project(part @ R.T)
+                    self.lines(p, mx, mz, True, "text.hi", 0.4)
         for c, zz in zip(xy, z, strict=True):
             if zz > 0:
                 self.dot(p, QPointF(*c), False, 3.0)
@@ -711,7 +806,8 @@ class RetopoMode(DrawMode):
     def describe(self) -> dict:
         return {"active": self.active, "node": self.node, "source": self.source,
                 "verts": len(self.cage["verts"]), "faces": len(self.cage["faces"]),
-                "mirror": self.cage.get("mirror", "none"), "clicks": len(self.clicks),
+                "mirror": self.cage.get("mirror", "none"), "radial": self.cage["radial"],
+                "radial_axis": self.cage["radial_axis"], "clicks": len(self.clicks),
                 "uv": None if self.uv is None or not self.uv.isVisible() else self.uv.report}  # fmt: skip
 
 
@@ -823,7 +919,10 @@ def curve_panel(viewport, mode: CurveMode, stage=None) -> DrawPanel:
             lambda: mode.key(k.Key_V, False),
         ),
         ("reverse", "Reverse", "Switch the curve's direction  (R)", lambda: mode.key(k.Key_R, False)),
-        ("type", "Bezier/Poly", "Switch between a Bezier and a poly curve  (T)", lambda: mode.key(k.Key_T, False)),
+        ("type", "Curve Type", "Next curve type: Bezier, poly, NURBS  (T)", lambda: mode.key(k.Key_T, False)),
+        ("heavier", "Pull Harder", "NURBS: the picked points pull the curve closer  (W)", lambda: mode.key(k.Key_W, False)),
+        ("lighter", "Pull Softer", "NURBS: the picked points let go of the curve  (Shift+W)",
+         lambda: mode.key(k.Key_W, True)),
         ("all", "Pick All", "Pick every point, or none  (A)", lambda: mode.key(k.Key_A, False)),
         (
             "snap",
@@ -845,6 +944,9 @@ def retopo_panel(viewport, mode: RetopoMode, stage=None) -> DrawPanel:
     buttons = (
         ("relax", "Relax", "Even out the cage on the surface  (R)", lambda: mode.key(k.Key_R, False)),
         ("mirror", "Mirror X", "Mirror the cage across X  (M)", lambda: mode.key(k.Key_M, False)),
+        ("radial", "Radial", "Repeat the cage round an axis: off, 3, 4, 5, 6, 8, 12, 16  (O)",
+         lambda: mode.key(k.Key_O, False)),
+        ("axis", "Radial Axis", "Turn the radial copies round X, Y or Z  (Shift+O)", lambda: mode.key(k.Key_O, True)),
         (
             "merge",
             "Merge",

@@ -16,6 +16,7 @@ gate and the painted mask (a ``canvas.Canvas``, not distances), and the field ev
 from __future__ import annotations
 
 import hashlib
+import threading
 from typing import Any, cast
 
 import numpy as np
@@ -295,8 +296,47 @@ def _remeasure(s, base_fn) -> None:
 
 
 def _fill(s, need, base_fn) -> None:
-    vals = np.asarray(base_fn(s.corners(need)), np.float64).reshape(len(need), PAGE)
-    s.fill(need, np.ascontiguousarray(vals))
+    pts = s.corners(need)
+    pages = getattr(base_fn, "pages", None)
+    vals = np.asarray(base_fn(pts), np.float64) if pages is None else pages(base_fn, pts)
+    s.fill(need, np.ascontiguousarray(vals.reshape(len(need), PAGE)))
+
+
+class Pages:
+    """The field under a layer at whole pages, remembered: a stroke still being drawn is replayed from its start for
+    every preview, then once more when it is let go, and each time asks the field the same pages. A page is found by
+    where its first vertex is, so this can't change a value, only save working it out."""
+
+    MOST = 16_384  # pages kept (4 KB each)
+
+    def __init__(self):
+        self.kept: dict[bytes, np.ndarray] = {}
+        self.lock = threading.Lock()
+
+    def __call__(self, base_fn, pts) -> np.ndarray:
+        pts = np.ascontiguousarray(np.asarray(pts, np.float64).reshape(-1, PAGE, 3))
+        keys = [p.tobytes() for p in pts[:, :: PAGE - 1]]  # the first and last vertex: where, and how far apart
+        with self.lock:
+            have = [self.kept.get(k) for k in keys]
+        miss = [i for i, v in enumerate(have) if v is None]
+        if miss:
+            new = np.asarray(base_fn(pts[miss].reshape(-1, 3)), np.float64).reshape(-1, PAGE)
+            with self.lock:
+                for i, v in zip(miss, new, strict=True):
+                    have[i] = self.kept[keys[i]] = v.copy()
+                while len(self.kept) > self.MOST:
+                    self.kept.pop(next(iter(self.kept)))
+        return np.stack(have) if have else np.zeros((0, PAGE))
+
+
+def with_pages(base_fn, pages: Pages):
+    """``base_fn`` with its pages remembered in ``pages``."""
+
+    def f(q):
+        return base_fn(q)
+
+    f.pages = pages  # ty: ignore[missing-attribute]
+    return f
 
 
 NOT_ONTO = ("grab", "elastic_grab", "boolean")  # brushes that act where the dab is, not on the surface under it

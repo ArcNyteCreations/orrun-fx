@@ -25,7 +25,7 @@ import numpy as np
 
 from .brushes import WHOLE_STROKE, Stroke, StrokeError
 from .canvas import Lazy
-from .gens import BAND, Correction, GenBand, LayerGens, replay
+from .gens import BAND, Correction, GenBand, LayerGens, Pages, replay, with_pages
 
 TARGETS = ("surface", "bone", "muscle", "fat", "skin", "detail")
 CACHE_BYTES = 256 << 20  # remembered replays
@@ -90,6 +90,19 @@ def auto_cell(lo, hi, target: str = "surface") -> float:
 _lock = threading.Lock()
 _cooking: dict[str, threading.Lock] = {}  # one lock per layer state being cooked
 _cache: OrderedDict[str, LayerGens] = OrderedDict()
+
+
+_pages: OrderedDict[str, Pages] = OrderedDict()  # the pages of the last few fields strokes were made on
+PAGE_FIELDS = 3
+
+
+def _pages_of(base_key: str) -> Pages:
+    with _lock:
+        got = _pages.setdefault(base_key, Pages())
+        _pages.move_to_end(base_key)
+        while len(_pages) > PAGE_FIELDS:
+            _pages.popitem(last=False)
+        return got
 
 
 def _remember(key: str, entry: LayerGens) -> None:
@@ -195,6 +208,7 @@ def _cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None, near=None,
     if start == len(hashes) and state is not None:
         return state
     state = state.copy() if state is not None else LayerGens.start(cell, _near(spec, near), band)
+    base_fn = with_pages(base_fn, _pages_of(base_key))
     if gate is not None and not isinstance(gate, Lazy):
         gate = Lazy(cell, gate)
     if target is not None:

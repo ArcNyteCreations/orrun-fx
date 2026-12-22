@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
@@ -1414,6 +1414,8 @@ class ViewportControls:
 
 
 class Viewport(ViewportControls, QWidget):
+    fallback = ""  # why the renderer's own view isn't here instead ("": this one was asked for)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(320, 240)
@@ -1482,30 +1484,24 @@ class Viewport(ViewportControls, QWidget):
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
 
-    def _draw_field_points(self, p, w, h, live, colour: QColor) -> None:
-        """A field in the software view: one dot per surface cell of its bricks (U2's surface view), shaded by its
-        normal, nearest last. The GPU view traces the same bricks; neither meshes the field."""
+    def _draw_field(self, p, w, h, live, colour: QColor) -> None:
+        """A field in the software view: the surface cells of its bricks (U2's surface view) splatted into a closed,
+        shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field."""
         from ..unified.views import surface
+        from . import soft_field as SF
 
         pts = live.field.cached(("soft_view", id(live.store)), lambda: surface(live.store))
-        if not len(pts.P):
+        if not len(pts.P) or w < 1 or h < 1:
             return
-        sel = np.arange(len(pts.P))[:: max(1, len(pts.P) // 60_000)]
-        P, N = pts.P[sel], pts.N[sel].astype(float)
-        xy, z = self.camera.project(P, w, h)
-        f, _, _ = self.camera.basis()
-        front = (z > 0.01) & ((N @ np.asarray(f, float)) < 0.2)
-        order = np.argsort(-z[front])
-        xy, shade = xy[front][order], self.solid_shade(N[front][order], 0.35, 1.0)
-        r0, g0, b0 = colour.redF(), colour.greenF(), colour.blueF()
-        for k in range(8):  # eight shade bands: one pen each
-            band = (np.clip(shade, 0, 1.0) * 7.999).astype(int) == k
-            if not band.any():
-                continue
-            s = 0.35 + 0.65 * (k + 0.5) / 8
-            c = QColor.fromRgbF(min(r0 * s, 1.0), min(g0 * s, 1.0), min(b0 * s, 1.0), colour.alphaF())
-            p.setPen(QPen(c, 2.0, Qt.SolidLine, Qt.RoundCap))
-            p.drawPoints([QPointF(*q) for q in xy[band]])
+        some, bigger = SF.thinned(len(pts.P))
+        N = pts.N[some].astype(float)
+        shade, on = SF.splat(self.camera, pts.P[some], N, self.solid_shade(N, 0.35, 1.0), pts.cell * bigger, w, h)
+        rgba = np.zeros((h, w, 4), np.uint8)
+        rgb = np.array([colour.redF(), colour.greenF(), colour.blueF()])
+        lit = np.clip(0.35 + 0.65 * np.clip(shade, 0.0, 1.0), 0.0, 1.0)[..., None] * rgb
+        rgba[..., :3] = np.round(lit * 255)
+        rgba[..., 3] = np.where(on, round(colour.alphaF() * 255), 0)
+        p.drawImage(0, 0, QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888))
 
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O
@@ -1518,9 +1514,9 @@ class Viewport(ViewportControls, QWidget):
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._segments(p, pts, w, h, tc, 1.0)
         for live in self.overlay_template_fields:
-            self._draw_field_points(p, w, h, live, tc)
+            self._draw_field(p, w, h, live, tc)
         if self.overlay_field is not None:
-            self._draw_field_points(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
+            self._draw_field(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair

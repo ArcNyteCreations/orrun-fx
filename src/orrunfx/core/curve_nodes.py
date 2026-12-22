@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve nodes: Field Spline (a Bezier or poly curve swept by a profile into a field) and Field Curve Deform
+"""Curve nodes: Field Spline (a Bezier, poly or NURBS curve swept by a profile into a field) and Field Curve Deform
 (a part laid along a curve). docs/CURVES.md. (Field Curve, the older node, puts a round tube on geometry lines.)"""
 
 from __future__ import annotations
@@ -38,12 +38,30 @@ def curve_points(ctx_id: str, text: str) -> list:
     return pts
 
 
+def curve_form(ctx_id: str, p: dict) -> tuple[int, object]:
+    """A NURBS curve's (order, knots) from its node's parameters."""
+    kn = p.get("knots", "endpoint")
+    if kn == "custom":
+        try:
+            kn = [float(v) for v in json.loads(p.get("knot_vector", "") or "[]")]
+        except (ValueError, TypeError) as e:
+            raise GraphError(f"node {ctx_id!r}: the knot vector is not a list of numbers ({e})") from None
+    return int(p.get("order", 4)), kn
+
+
 @node("field_spline", "Field Spline", "field", "field", inputs=[], outputs=[FIELD_OUT],
       params={"points": ParamSpec("Points", text=True, max_len=400_000,
                                   help="The control points (Curve mode edits them): JSON [{co, left, right, handle, "
-                                       "radius, tilt}, ...]"),
-              "type": ParamSpec("Type", choices=("bezier", "poly"), help="bezier: smooth through handles; poly: "
-                                                                        "straight segments"),
+                                       "radius, tilt, weight}, ...]"),
+              "type": ParamSpec("Type", choices=CV.KINDS, help="bezier: smooth through handles; poly: straight "
+                                                               "segments; nurbs: pulled toward its points by weight"),
+              "order": ParamSpec("Order", "", 2, 6, 2, 6, 1, 0, integer=True,
+                                 help="NURBS: how many points shape each stretch (2 straight, 4 smooth)"),
+              "knots": ParamSpec("Knots", choices=CV.KNOTS,
+                                 help="NURBS: endpoint starts and ends on the end points; uniform stops short of them; "
+                                      "custom reads Knot Vector"),
+              "knot_vector": ParamSpec("Knot Vector", text=True, max_len=100_000,
+                                       help="NURBS custom knots: points + order rising numbers [0, 0, ...]"),
               "cyclic": ParamSpec("Cyclic", toggle=True, help="Close the curve into a loop"),
               "resolution": ParamSpec("Resolution", "", 1, 64, 2, 32, 1, 0, integer=True,
                                       help="Samples per segment (finer follows tight bends)"),
@@ -60,20 +78,24 @@ def curve_points(ctx_id: str, text: str) -> list:
               "twist": ParamSpec("Twist", "°", -36_000.0, 36_000.0, -720.0, 720.0, 1.0, 1,
                                  help="Turns the profile about the curve over its length"),
               "caps": ParamSpec("Caps", choices=("round", "flat"), help="How an open curve's ends close")},
-      defaults={"points": DEFAULT_POINTS, "type": "bezier", "cyclic": False, "resolution": 12, "profile": "circle",
+      defaults={"points": DEFAULT_POINTS, "type": "bezier", "order": 4, "knots": "endpoint", "knot_vector": "",
+                "cyclic": False, "resolution": 12, "profile": "circle",
                 "radius": 0.01, "width": 0.02, "height": 0.01, "round": 0.0, "shape": "", "taper": 1.0,
                 "twist": 0.0, "caps": "round"},
       summary="A {type} curve, {profile} profile")  # fmt: skip
 def _curve(ctx, inputs, p):
-    """A Bezier or poly curve with a profile swept along it: pipes, cables, rails, trims, piping and wire. Each
+    """A Bezier, poly or NURBS curve with a profile swept along it: pipes, cables, rails, trims, piping and wire. Each
     point has its own radius and tilt; Taper and Twist run over the whole length. Edit the points in Curve mode
     (Pen, Draw, move, extrude, subdivide, delete, snap to a surface)."""
     pts = curve_points(ctx.node_id, p["points"])
     if len(pts) < 2:
         raise GraphError(f"node {ctx.node_id!r}: a curve needs at least two points (Pen: click to add)")
     cyc = bool(p["cyclic"]) and len(pts) > 2
-    P, R, T, _ = CV.sample(CV.recalc(pts, cyc) if p["type"] == "bezier" else pts, cyc, p["type"],
-                           int(p["resolution"]))  # fmt: skip
+    try:
+        P, R, T, _ = CV.sample(CV.recalc(pts, cyc) if p["type"] == "bezier" else pts, cyc, p["type"],
+                               int(p["resolution"]), *curve_form(ctx.node_id, p))  # fmt: skip
+    except ValueError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
     u = s / max(float(s[-1]), 1e-12)
     R = R * (1.0 + (float(p["taper"]) - 1.0) * u)

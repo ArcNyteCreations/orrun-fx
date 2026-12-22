@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curves: Bezier and poly splines with per-point radius and tilt, and the edits Curve mode makes on them.
+"""Curves: Bezier, poly and NURBS splines with per-point radius and tilt, and the edits Curve mode makes on them.
 
 A curve is plain JSON (the Field Curve node's ``points`` parameter), a list of control points::
 
@@ -7,7 +7,8 @@ A curve is plain JSON (the Field Curve node's ``points`` parameter), a list of c
 
 ``handle`` is ``auto`` (smooth, set from the neighbours like Blender's Auto), ``vector`` (points at the
 neighbour: a corner), ``aligned`` (left and right stay opposite) or ``free``. A ``poly`` curve ignores handles
-(straight segments). ``radius`` scales the sweep's profile; ``tilt`` (degrees) turns it about the curve.
+(straight segments); so does a ``nurbs`` curve, which is pulled toward its points, each by its ``weight`` (1 when
+missing), over the knots of ``knot_vector`` (splatchar.model.nurbs). ``radius`` scales the sweep's profile; ``tilt`` (degrees) turns it about the curve.
 
 ``sample`` turns a curve into a dense polyline (points, radius, tilt per sample) by de Casteljau evaluation, which
 the ``sweep`` recipe kind and Curve Deform read. Edits (``add``, ``extrude``, ``move``, ``subdivide``,
@@ -17,7 +18,10 @@ the ``sweep`` recipe kind and Curve Deform read. Edits (``add``, ``extrude``, ``
 from __future__ import annotations
 
 import numpy as np
+from splatchar.model import nurbs as NB
 
+KINDS = ("bezier", "poly", "nurbs")
+KNOTS = ("endpoint", "uniform", "custom")
 HANDLES = ("auto", "vector", "aligned", "free")
 MAX_POINTS = 2000
 
@@ -29,8 +33,8 @@ def point(co, radius: float = 1.0, tilt: float = 0.0, handle: str = "auto") -> d
 
 
 def check(pts: list, kind: str = "bezier") -> None:
-    if kind not in ("bezier", "poly"):
-        raise ValueError("curve type must be bezier or poly")
+    if kind not in KINDS:
+        raise ValueError(f"curve type must be one of {', '.join(KINDS)}")
     if not isinstance(pts, list) or len(pts) > MAX_POINTS:
         raise ValueError(f"a curve holds at most {MAX_POINTS} points")
     for i, p in enumerate(pts):
@@ -42,6 +46,8 @@ def check(pts: list, kind: str = "bezier") -> None:
             raise ValueError(f"point {i}: handle must be one of {HANDLES}")
         if not float(p.get("radius", 1.0)) >= 0:
             raise ValueError(f"point {i}: radius must not be negative")
+        if not 0 < float(p.get("weight", 1.0)) < np.inf:
+            raise ValueError(f"point {i}: weight must be above 0")
 
 
 def recalc(pts: list, cyclic: bool = False) -> list:
@@ -87,14 +93,42 @@ def segments(pts: list, cyclic: bool) -> list[tuple[int, int]]:
     return segs
 
 
-def sample(pts: list, cyclic: bool = False, kind: str = "bezier", resolution: int = 12):
+def nurbs_of(pts: list, cyclic: bool = False, order: int = 4, knots="endpoint"):
+    """A NURBS curve ready to evaluate: (values (n, 5) = position, radius, tilt; weights; knots; order). A curve with
+    fewer points than its order is of the order it can be; a closed one repeats its first points."""
+    n = len(pts)
+    k = max(2, min(int(order), n, NB.MAX_ORDER))
+    Q = np.array([[*p["co"], p.get("radius", 1.0), p.get("tilt", 0.0)] for p in pts], np.float64)
+    w = np.array([p.get("weight", 1.0) for p in pts], np.float64)
+    if cyclic and n > 2:
+        return np.concatenate([Q, Q[: k - 1]]), np.concatenate([w, w[: k - 1]]), NB.knots(n + k - 1, k, "uniform"), k
+    U = NB.knots(n, k, knots) if isinstance(knots, str) else NB.check_knots(knots, n, k)
+    return Q, w, U, k
+
+
+def _sample_nurbs(pts, cyclic, resolution, order, knots):
+    Q, w, U, k = nurbs_of(pts, cyclic, order, knots)
+    n = len(Q)
+    ends = np.unique(U[k - 1 : n + 1])  # the spans with any length
+    r = max(int(resolution), 1) if k > 2 or np.ptp(w) > 0 else 1
+    t = np.concatenate([a + (b - a) * np.arange(r) / r for a, b in zip(ends[:-1], ends[1:], strict=True)] + [ends[-1:]])
+    v = NB.curve(Q, w, U, k, t)
+    if cyclic and len(pts) > 2:
+        v[-1] = v[0]
+    return v[:, :3], np.maximum(v[:, 3], 0.0), v[:, 4], np.interp(t, NB.greville(U, n, k), np.arange(n))
+
+
+def sample(pts: list, cyclic: bool = False, kind: str = "bezier", resolution: int = 12, order: int = 4,
+           knots="endpoint"):
     """Dense polyline of the curve: (points (M, 3), radius (M,), tilt in degrees (M,), control index per sample
-    as a float: i + t)."""
+    as a float: i + t). ``order`` and ``knots`` (endpoint, uniform or the knots themselves) are for ``nurbs``."""
     if len(pts) == 0:
         return np.zeros((0, 3)), np.zeros(0), np.zeros(0), np.zeros(0)
     if len(pts) == 1:
         c = np.asarray([pts[0]["co"]], np.float64)
         return c, np.array([pts[0].get("radius", 1.0)]), np.array([pts[0].get("tilt", 0.0)]), np.zeros(1)
+    if kind == "nurbs":
+        return _sample_nurbs(pts, cyclic, resolution, order, knots)
     P, R, T, U = [], [], [], []
     segs = segments(pts, cyclic)
     for k, (i, j) in enumerate(segs):
@@ -120,8 +154,8 @@ def sample(pts: list, cyclic: bool = False, kind: str = "bezier", resolution: in
     return np.concatenate(P), np.concatenate(R), np.concatenate(T), np.concatenate(U)
 
 
-def length(pts: list, cyclic: bool = False, kind: str = "bezier") -> float:
-    P = sample(pts, cyclic, kind, 64)[0]
+def length(pts: list, cyclic: bool = False, kind: str = "bezier", order: int = 4, knots="endpoint") -> float:
+    P = sample(pts, cyclic, kind, 64, order, knots)[0]
     return float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
 
 
@@ -214,6 +248,22 @@ def subdivide(pts: list, indices, cyclic: bool = False, kind: str = "bezier") ->
     return recalc(out, cyclic)
 
 
+def subdivide_nurbs(pts: list, indices, order: int = 4, knots="endpoint") -> tuple[list, list]:
+    """A point more in every segment between neighbouring ``indices``, the open NURBS curve unchanged (Boehm's knot
+    insertion): (points, knots)."""
+    Q, w, U, k = nurbs_of(pts, False, order, knots)
+    n = len(pts)
+    sel = {int(i) % n for i in indices}
+    g = NB.greville(U, n, k)
+    at = [0.5 * (g[i] + g[i + 1]) for i in range(n - 1) if i in sel and (i + 1 in sel or len(sel) == 1)]
+    for t in at:
+        Q, w, U = NB.insert_knot(Q, w, U, k, float(np.clip(t, U[k - 1], U[len(Q)])))
+    out = []
+    for q, wt in zip(Q, w, strict=True):
+        out.append({**point(q[:3], max(float(q[3]), 0.0), q[4]), "weight": float(wt)})
+    return recalc(out), U.tolist()
+
+
 def delete(pts: list, indices, cyclic: bool = False) -> list:
     sel = {int(i) for i in indices}
     return recalc([p for i, p in enumerate(_copy(pts)) if i not in sel], cyclic)
@@ -228,13 +278,18 @@ def set_handle(pts: list, indices, handle: str, cyclic: bool = False) -> list:
     return recalc(out, cyclic)
 
 
-def set_values(pts: list, indices, radius: float | None = None, tilt: float | None = None) -> list:
+def set_values(pts: list, indices, radius: float | None = None, tilt: float | None = None,
+               weight: float | None = None) -> list:
     out = _copy(pts)
     for i in indices:
         if radius is not None:
             out[int(i)]["radius"] = float(radius)
         if tilt is not None:
             out[int(i)]["tilt"] = float(tilt)
+        if weight is not None:
+            if not 1e-6 <= float(weight) <= 1e6:
+                raise ValueError("weight must be 0.000001 to 1000000")
+            out[int(i)]["weight"] = float(weight)
     return out
 
 

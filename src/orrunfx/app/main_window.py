@@ -133,27 +133,34 @@ PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times
 
 
 def make_viewport():
-    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the dots view.
+    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the simple software view, whose
+    ``fallback`` then says why (the window tells the user once).
 
     ORRUNFX_VIEWPORT=vulkan|software picks one (falling back down the same list when it can't start).
     """
     import os
 
     want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
+    why = ""
     if want in ("", "vulkan", "vk"):
         try:
-            from .vk.viewport import VulkanViewport, vulkan_available
+            from .vk.surface import render_device
+            from .vk.viewport import VulkanViewport
 
-            if vulkan_available():
-                from .vk.rendered import register
+            render_device()
+            from .vk.rendered import register
 
-                vp = VulkanViewport()
-                vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
-                register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
-                return vp
-        except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
-            pass
-    return Viewport()
+            vp = VulkanViewport()
+            vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
+            register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
+            return vp
+        except ImportError as e:
+            why = f"{e.name or 'a part of it'} is not installed"
+        except Exception as e:  # noqa: BLE001 - no Vulkan device, or its programs don't build on it
+            why = (str(e).strip().splitlines() or [type(e).__name__])[0][:160]
+    vp = Viewport()
+    vp.fallback = why
+    return vp
 
 
 WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.py, docs/WORKSPACES.md
@@ -631,6 +638,9 @@ class MainWindow(QMainWindow):
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
         if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
             QTimer.singleShot(4000, self, lambda: self.check_updates(manual=False))  # the installed app only, never tests
+        if why := getattr(self.viewport, "fallback", ""):
+            QTimer.singleShot(1500, self, lambda: self.notice(
+                f"Simple view: the renderer couldn't start here ({why})", 12_000))  # fmt: skip
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)

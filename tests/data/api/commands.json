@@ -1,5 +1,5 @@
 {
- "api": "1.4",
+ "api": "1.5",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1231,7 +1231,8 @@
    "samples": "optional",
    "target": "optional",
    "tilt": "optional",
-   "tolerance": "optional"
+   "tolerance": "optional",
+   "weight": "optional"
   },
   "curve_new": {
    "name": "optional",
@@ -1916,6 +1917,22 @@
   "node_help": {
    "type": "required"
   },
+  "nurbs_edit": {
+   "along": "optional",
+   "by": "optional",
+   "co": "optional",
+   "indices": "optional",
+   "node": "required",
+   "op": "required",
+   "weight": "optional"
+  },
+  "nurbs_new": {
+   "name": "optional",
+   "shape": "optional"
+  },
+  "nurbs_points": {
+   "node": "required"
+  },
   "object_modes": {
    "material": "optional",
    "max_modes": "optional",
@@ -2106,6 +2123,7 @@
   "retopo_edit": {
    "axis": "optional",
    "co": "optional",
+   "count": "optional",
    "distance": "optional",
    "edge": "optional",
    "faces": "optional",
@@ -2344,6 +2362,10 @@
    "node": "required",
    "thickness": "optional"
   },
+  "sculpt_health": {
+   "node": "required",
+   "samples": "optional"
+  },
   "sculpt_layer_add": {
    "name": "optional",
    "node": "required",
@@ -2366,11 +2388,15 @@
    "node": "required",
    "op": "required"
   },
+  "sculpt_remeasure": {
+   "layer": "required"
+  },
   "sculpt_stroke": {
    "driver": "optional",
    "layer": "optional",
    "new_layer": "optional",
    "node": "required",
+   "project_onto": "optional",
    "stroke": "required",
    "tissue": "optional"
   },

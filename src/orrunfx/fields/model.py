@@ -132,7 +132,14 @@ class FieldModel:
         return self.recipe().evaluate(np.asarray(p, np.float64).reshape(-1, 3))
 
     def distance(self, p: np.ndarray) -> np.ndarray:
-        return self.recipe().distance(np.asarray(p, np.float64).reshape(-1, 3))
+        p = np.asarray(p, np.float64).reshape(-1, 3)
+        from ..unified import sdf_native as SN
+
+        if len(p) >= SN.COMPILE_FROM:
+            fast = self.cached("warped", lambda: SN.warped(self))
+            if fast is not None:
+                return fast(p)
+        return self.recipe().distance(p)
 
     def gradient(self, p: np.ndarray) -> np.ndarray:
         return self.recipe().gradient(np.asarray(p, np.float64).reshape(-1, 3))
