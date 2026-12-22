@@ -3039,6 +3039,7 @@ class MainWindow(QMainWindow):
         if command in ("new_scene", "load_scene") and self.pending == 0 and not any(self.engine.get_history().values()):
             self._first_scene = True  # the untouched startup scene: undoing back to it is not a step (_undo_floor)
         self.pending += 1
+        self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
@@ -3050,11 +3051,18 @@ class MainWindow(QMainWindow):
         if self.pending == 0:
             self._work = (work_word(command, args), time.monotonic())
         self.pending += 1
+        self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:
             st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
+
+    def _note_edit(self, command: str) -> None:
+        if command in ("new_scene", "load_scene", "save_scene"):
+            self._edit_waiting = False  # the open scene is replaced, or written with every edit sent before
+        elif changes_scene(command) and command not in ("bake", "export_baked_gas"):
+            self._edit_waiting = True
 
     # -- agents on the live link -------------------------------------------------------------
     def start_agent_link(self, port: int = 0, path=None):
@@ -3269,12 +3277,12 @@ class MainWindow(QMainWindow):
 
         return folder(self.prefs, key)
 
-    def save_scene_quick(self) -> None:
-        """Ctrl+S: save over the scene's own file, or ask for one the first time."""
+    def save_scene_quick(self) -> bool:
+        """Ctrl+S: save over the scene's own file, or ask for one the first time. False when none was picked."""
         if self.scene_path:
             self._save_to(self.scene_path)
-        else:
-            self.save_scene()
+            return True
+        return self.save_scene()
 
     def _save_to(self, path: str) -> None:
         self.send("save_scene", path=path)
@@ -3282,13 +3290,14 @@ class MainWindow(QMainWindow):
         self.scene_label.setText(Path(path).stem)
         self.notice(f"Saved {Path(path).name}", 4000)
 
-    def save_scene(self) -> None:
+    def save_scene(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
                                               self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
                                               SCENE_FILTER)
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
+        return bool(path)
 
     def view_thumbnail(self):
         """A picture of the viewport as it is now (for the start screen's recent scenes)."""
@@ -4738,6 +4747,7 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.stage is not None and self.stage._note.startswith("Empty scene"):
             self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
@@ -4770,6 +4780,10 @@ class MainWindow(QMainWindow):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
         if name in ("load_scene", "new_scene"):
             self._history_queued = {"undo": 0, "redo": 0}  # another history: nothing waits on the old one
+            baked = (result.get("baked") if isinstance(result, dict) else None) or {}
+            self._baked_frames, self._baked_gas = baked.get("frames", 0), baked.get("gas_frames", 0)
+            if self._baked_frames:
+                self.notice(f"This scene's bake is back: {self._baked_frames} frames", 8000)
         if name in ("load_scene", "new_scene") and getattr(self, "_first_scene", False):
             self._first_scene = False
             u = getattr(self.engine, "_undo", [])
@@ -4838,6 +4852,9 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+            if self._close_when_saved:
+                self._close_when_saved = False
+                QTimer.singleShot(0, self, self.close)
         if name == "field_to_physical" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
@@ -4965,6 +4982,7 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.pending == 0:
             self.node_view.set_cooking(())
         if message.startswith("set_node_param:"):
@@ -4998,6 +5016,8 @@ class MainWindow(QMainWindow):
             self.notice(f"Export failed: {message.split(':', 1)[-1].strip()}", 12000)
         if message.startswith("set_character_sliders:") and self._slider_sends:
             self._slider_sends.pop(0)
+        if message.startswith("save_scene:"):
+            self._close_when_saved = False  # nothing was written: the window stays open
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
@@ -8382,7 +8402,44 @@ class MainWindow(QMainWindow):
                                   frame, self.end_frame)
         self.stage.set_playing(self.play_timer.isActive())
 
+    ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
+    _close_when_saved = False
+    _edit_waiting = False  # an edit was sent and the queue has not emptied since
+
+    def unsaved(self) -> bool:
+        """Has the scene changes no file holds, or edits still waiting their turn? (An untouched new or sample scene
+        has none.)"""
+        return self._edit_waiting or self._undo_top() is not self._saved_top or bool(self.recovered_from and not self.scene_path)
+
+    def _may_close(self, ask=None) -> bool:
+        """Ask about unsaved changes before closing. True: close now. Save closes once the file is written.
+        ``ask() -> "save" | "discard" | "cancel"`` replaces the dialog in tests."""
+        if not self.ask_to_save or not self.unsaved():
+            return True
+        choice = (ask or self._ask_save)()
+        if choice == "save":
+            self.stop()
+            self.cancel_cook()
+            if self._baking is not None:  # the save waits its turn behind the bake: stop it, its frames are kept
+                self._baking["cancel"] = True
+                self.engine.cancel_bake()
+            self._close_when_saved = self.save_scene_quick()  # no file picked: the window stays
+        return choice == "discard"
+
+    def _ask_save(self) -> str:
+        name = Path(self.scene_path).name if self.scene_path else "this scene"
+        box = QMessageBox(QMessageBox.Question, "Save Changes", f"Save changes to {name} before closing?", parent=self)
+        save = box.addButton("Save", QMessageBox.AcceptRole)
+        drop = box.addButton("Don't Save", QMessageBox.DestructiveRole)
+        box.setEscapeButton(box.addButton("Cancel", QMessageBox.RejectRole))
+        box.setDefaultButton(save)
+        box.exec()
+        return "save" if box.clickedButton() is save else "discard" if box.clickedButton() is drop else "cancel"
+
     def closeEvent(self, e):
+        if not self._may_close():
+            e.ignore()
+            return
         if self.match_window is not None:
             self.match_window.results.close()  # a body still being read must not land on a closed window
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
@@ -8396,6 +8453,8 @@ class MainWindow(QMainWindow):
         self.geo_jobs.close()
         if self.brick_jobs is not None:
             self.brick_jobs.close()
+        from .recovery import drop_frames, keep_frames
+
         worker, engine, autosave = self.worker, self.engine, self.autosave_path
         self.autosave_path = None
 
@@ -8403,6 +8462,8 @@ class MainWindow(QMainWindow):
             worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
             if autosave is not None:
                 engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+            if not keep_frames(engine, autosave, engine.scene_path):  # a saved scene's bake is there next time
+                drop_frames(engine, autosave)
 
         if self.thread.wait(5000):
             wind_down()
@@ -8456,7 +8517,9 @@ class MainWindow(QMainWindow):
                 self.notice(f"Could not recover the autosave: {err}", 8000)
                 return "failed"
             # the crashed session's bake: baking the recovered scene again carries on from its last checkpoint
-            baked = self.autosave_path is not None and R.adopt_cache(left.path, self.autosave_path)
+            # (a bake that belongs to a saved scene goes back to that scene)
+            baked = (not R.give_back(left.path.with_suffix(".where")) and self.autosave_path is not None
+                     and R.adopt_cache(left.path, self.autosave_path))
             self.stop()
             self.cancel_cook()
             self.preset = None
