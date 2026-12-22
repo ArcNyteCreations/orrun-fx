@@ -651,15 +651,17 @@ class VkGasSolver:
         self.ckpt = {name: np.zeros(0, np.int32 if name == "kind" else np.float32) for name in self.grid.fields}
         if self.cg is not self.grid:
             self.ckpt.update({"fine_" + name: np.zeros(0, np.float32) for name in self.cg.fields})
+        self.ckpt = {name: a for name, a in self.ckpt.items() if "flux_" not in name}  # scratch, made on first use
 
     def close(self) -> None:
         self.r.close()
 
     # -- checkpoints (core/checkpoint.py walks numpy arrays and numbers, not sim-device buffers) -------------------
     def before_checkpoint(self) -> None:
-        self.ckpt = {name: self.grid.field_numpy(name) for name in self.grid.fields}
+        self.ckpt = {name: self.grid.field_numpy(name) for name in self.grid.fields if not name.startswith("flux_")}
         if self.cg is not self.grid:
-            self.ckpt.update({"fine_" + name: self.cg.field_numpy(name) for name in self.cg.fields})
+            self.ckpt.update({"fine_" + name: self.cg.field_numpy(name) for name in self.cg.fields
+                              if not name.startswith("flux_")})
 
     def after_restore(self) -> None:
         for g, pre in ((self.grid, ""), (self.cg, "fine_")):
@@ -667,7 +669,8 @@ class VkGasSolver:
                 break
             for name in list(g.fields):
                 g.fields[name] = self.r.buffer(g.capacity * TILE_VOXELS * 4)
-                g.set_field(name, self.ckpt[pre + name])
+                if pre + name in self.ckpt:
+                    g.set_field(name, self.ckpt[pre + name])
             g._dev.d = {}  # the index arrays came back from the checkpoint: upload them whole
             g._upload(True)
         self.pressure.forget_levels()
