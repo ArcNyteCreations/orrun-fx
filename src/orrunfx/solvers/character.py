@@ -668,6 +668,32 @@ class CharacterSolver:
                    CONTACT_DAMPING, SKIN_FRICTION, out.force, out.torque], device=dev)  # fmt: skip
         return out
 
+    # -- cloth on simulated flesh (coupling/body.py) -----------------------------------------------------------------
+    def flesh_ahead(self, t: float) -> dict:
+        """name -> (skin at time ``t``, skin one frame later, triangles) of every tissue character. The later frame is run
+        now, so cloth can follow the skin through the frame; everyone else sees it when the frame ends (advance_to)."""
+        at = math.floor(t * self.fps + FPS_TOLERANCE)
+        out = {}
+        for run in self.runs:
+            if run.obj.tier != "tissue":
+                continue
+            name, now = run.obj.name, self.skin_mesh(run.obj.name)[0].copy()
+            if run.frame <= at and name not in self.frozen and name not in self._behind:
+                while run.frame < at + 1:
+                    run.frame += 1
+                    self._pose(run, run.frame / self.fps)
+                    run.flesh.step_frame()
+                self._ran_ahead = True
+            elif run.frame > at and name in self._skin_was:  # asked again for the same frame
+                now = self._skin_was[name]
+            self._skin_was[name] = now
+            out[name] = (now, self.skin_mesh(name)[0], run.triangles)
+        return out
+
+    def press_flesh(self, contact) -> None:
+        """What cloth pressed on a character's skin (coupling.body.BodyContact): felt from its next frame on."""
+        self._run(contact.name).flesh.press(contact)
+
     def _pose(self, run: _Run, t: float) -> None:
         from splatchar.flesh.pose import world_from_spec
 
@@ -680,7 +706,7 @@ class CharacterSolver:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""
         target = math.floor(t * self.fps + FPS_TOLERANCE)
         self._target = target
-        moved = False
+        moved, self._ran_ahead = self._ran_ahead, False
         for run in self.runs:
             if run.obj.name in self.frozen or run.obj.name in self._behind:
                 continue  # dormant off screen, or catching up between frames (catch_up)
@@ -698,6 +724,8 @@ class CharacterSolver:
     # -- activity regions (core/activity.py) ------------------------------------------------------------
     def _activity_reset(self) -> None:
         self.frozen: set[str] = set()  # characters dormant off screen: their flesh is not run, its frame waits
+        self._ran_ahead = False  # flesh_ahead has run a frame the others have not seen yet
+        self._skin_was: dict[str, np.ndarray] = {}
         self._behind: set[str] = set()  # relevant again under catch_up, still running the frames they missed
         self._policy = "freeze"
         self._target = 0

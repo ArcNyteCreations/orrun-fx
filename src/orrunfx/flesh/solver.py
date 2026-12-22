@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..coupling.body import PRESSURE_CAP, vertex_areas_normals
 from .model import TissueModel, skinned
 from .muscles import effort_map, efforts
 from .setup import triangles
@@ -48,6 +49,7 @@ class TissueSolver:
         self.goal_effort = self.effort.copy()
         self.x = self.rest.copy()
         self.v = np.zeros_like(self.rest)
+        self.pushed, self._pushing = np.zeros_like(self.rest), False  # what cloth presses on the skin [N]
         self.nodes = self.model.x.copy()
         self.frame, self._started = 0, False
 
@@ -94,6 +96,22 @@ class TissueSolver:
         self.v = (self.x - old) * self.fps if self.frame else np.zeros_like(self.x)
         self.frame += 1
 
+    def press(self, contact) -> None:
+        """What cloth pressed on the skin (coupling.body.BodyContact), felt until the next call. Held to the pressure cap, and
+        half of the last push is kept, so skin and cloth answering each other a frame apart don't start to shake."""
+        f = np.asarray(contact.f, float)
+        area, n = vertex_areas_normals(self.x, self.faces)
+        full = np.maximum(-(f * n).sum(1), 0.0) / np.maximum(area, 1e-12)
+        f = f * np.minimum(1.0, PRESSURE_CAP / np.maximum(full, 1e-9))[:, None]
+        self.pushed = 0.5 * (self.pushed + f)
+
+    def _push_nodes(self):
+        """The cloth's push on the tissue's nodes, in the body's own frame."""
+        f = (self.pushed @ self._root[:3, :3])[self.bind.covered]
+        i, w = self.bind.nodes[self.bind.covered], self.bind.w[self.bind.covered]
+        w = np.maximum(w, 0) / np.maximum(w, 0).sum(1, keepdims=True)
+        return np.stack([np.bincount(i.ravel(), (w * f[:, k:k + 1]).ravel(), len(self.nodes)) for k in range(3)], 1)
+
     def _follow(self, world):
         """The body's own frame: where its root stood when the shot began. Tissue is solved near the origin, so a character
         far away loses no precision; travel within the shot is real motion."""
@@ -101,6 +119,9 @@ class TissueSolver:
 
     def _advance(self, c, world, effort) -> None:
         s, old, e0 = self.model.settings, self.world, self.effort
+        if self.pushed.any() or self._pushing:
+            self._pushing = bool(self.pushed.any())
+            c.set_external_forces(self._push_nodes())
         for k in range(PARTS):
             nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS))
             w = (k + 0.5) / PARTS

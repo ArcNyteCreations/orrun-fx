@@ -303,6 +303,8 @@ class ClothSolver:
             from .character import character_frames
 
             for c in scene.characters:
+                if self.takes_live(c):
+                    continue
                 if len(c.keys) > 1:
                     raise ValueError(f"character {c.name!r} moves; cloth on a moving character needs the zozo backend")
                 times, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
@@ -983,6 +985,10 @@ class ClothSolver:
     def set_velocity_field(self, source: str, field) -> None:
         """Feel a gas solver's moving air (coupling rule mode "field"): drag pulls the cloth along with it."""
         self._gas_field = field
+
+    def takes_live(self, c) -> bool:
+        """Whether this solver meets character ``c``'s skin as it moves instead of as a fixed shape built once."""
+        return False
 
     def set_colliders(self, source: str, colliders: BoxColliders | FieldColliders) -> None:
         if isinstance(colliders, FieldColliders):  # field parts (FS4): pushed out after every substep

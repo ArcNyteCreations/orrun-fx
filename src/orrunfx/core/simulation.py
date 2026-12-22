@@ -225,6 +225,11 @@ class Simulation:
             else:
                 s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
+        if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
+            cloth = solvers["cloth"]
+            for part in getattr(cloth, "parts", {"": cloth}).values():
+                if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
+                    part.press_on(solvers["character"])
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise
             for src, mode in (("rigid", "lagged"), ("anim", "one_way")):
