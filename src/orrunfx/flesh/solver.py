@@ -59,7 +59,7 @@ class TissueSolver:
         self.nodes = self.model.x.copy()
         self.frame, self._started = 0, False
         self.boxes, self.boxes_was, self._size = self.first_boxes.copy(), self.first_boxes.copy(), 1.0
-        self._deep = 0.0
+        self._deep, self.which = 0.0, np.zeros(0, int)
         self.chest_v = np.zeros((0, 3))  # the breasts' hold's speed at the last checkpoint
 
     def _open(self):
@@ -87,9 +87,14 @@ class TissueSolver:
             self.model.bust.v = self.chest_v.copy() if len(self.chest_v) else None
 
     # -- solid things that dent the flesh ------------------------------------------------------------------------------
-    def set_boxes(self, boxes) -> None:
-        """Where the boxes are at the end of the next frame (as in ``__init__``, the same number of them)."""
+    def set_boxes(self, boxes, which=None) -> None:
+        """Where the boxes are at the end of the next frame (as in ``__init__``, the same number of them). ``which``: an id
+        for each; one that takes another's place starts where it is, instead of sweeping there through the body."""
         self.boxes = np.asarray(boxes, float).reshape(self.first_boxes.shape)
+        if which is not None:
+            which = np.asarray(which, int)
+            new = which != self.which if len(self.which) == len(which) else np.ones(len(which), bool)
+            self.boxes_was[new], self.which = self.boxes[new], which
 
     def _shapes(self, w: float, size: float = 1.0) -> np.ndarray:
         """The floor and the boxes ``w`` of the way through the frame, in the body's own frame. ``size`` 0..1 brings them in

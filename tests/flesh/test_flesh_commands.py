@@ -166,3 +166,13 @@ def test_the_pose_tool_and_agents():
 
     assert rig_flesh("tissue", {"cell": 0.012}) == {} and rig_flesh("hero", {"a": 1}) == {"a": 1}
     assert not changes_scene("flesh_info") and not changes_scene("flesh_test") and changes_scene("flesh_set")
+
+
+def test_a_box_that_takes_anothers_place_does_not_sweep_there():
+    from orrunfx.flesh.solver import TissueSolver
+
+    s = TissueSolver.__new__(TissueSolver)
+    at = lambda *x: [[k, 0, 0, 0, 0, 0, 1, 0.1, 0.1, 0.1] for k in x]  # noqa: E731
+    s.first_boxes, s.boxes_was, s.which = np.array(at(1.0, 2.0)), np.array(at(1.0, 2.0)), np.array([4, 7])
+    s.set_boxes(at(1.1, 9.0), [4, 8])
+    assert s.boxes_was[:, 0].tolist() == [1.0, 9.0] and s.boxes[:, 0].tolist() == [1.1, 9.0]

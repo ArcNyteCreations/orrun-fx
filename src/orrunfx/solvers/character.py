@@ -727,7 +727,7 @@ class CharacterSolver:
         far = np.linalg.norm(q[:, :3] - run.world[0, :3, 3], axis=1) - np.linalg.norm(half, axis=1)
         near = np.sort(np.argsort(far, kind="stable")[:n])
         if len(near) == n:
-            run.flesh.set_boxes(np.concatenate([q, half], 1)[near])
+            run.flesh.set_boxes(np.concatenate([q, half], 1)[near], near)
 
     def press_flesh(self, contact) -> None:
         """What cloth pressed on a character's skin (coupling.body.BodyContact): felt from its next frame on."""
