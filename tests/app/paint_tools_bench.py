@@ -143,14 +143,13 @@ def main() -> dict:
     out["node"] = [f["node"], w.node_view.selected_nodes(), "Graph" in w.stage_open]
     menu = w.node_view.add_menu(place=False)
     out["node_menu"] = any(a.text().startswith("Paint ") for a in menu.actions())
-    # the materials window, with the sites stood in for
+    # the Library on Materials, with the sites stood in for
     L.search, L.picture = lambda *a, **k: SITE, lambda *a, **k: None
     L.fetch = lambda source, material, res, *a, **k: {"source": source, "id": material, "res": res}
     pm.send = lambda command, **a: sent.append((command, a))
-    from orrunfx.app.paint_library import LibraryDialog
-
+    w.send_args = lambda command, a: sent.append((command, a))
     box.free_materials()
-    d = box.findChild(LibraryDialog)
+    d = w.library_panel
 
     def until(ok):
         end = time.monotonic() + 20
@@ -158,13 +157,15 @@ def main() -> dict:
             B.app.processEvents()
             time.sleep(0.01)
 
-    until(lambda: d.list.count() == 1)
-    out["library"] = [d.list.item(0).text(), d.says.text()]
-    d.list.setCurrentRow(0)
-    d.add_btn.click()
+    def oak():
+        return next((i for i, r in enumerate(d.rows.rows) if r["ref"] == "web:polyhaven/oak"), None)
+
+    until(lambda: oak() is not None)
+    out["library"] = ["Library" in w.stage_open, d.kind, d.says.text()]
+    d.grid.setCurrentIndex(d.rows.index(oak()))
+    d.library_add_btn.click()
     until(lambda: last("paint_library_add") is not None)
     out["library_add"] = last("paint_library_add")
-    d.reject()
     out["cooks_on_the_mouse"] = B.cooks.callers
     w.close()
     return out
