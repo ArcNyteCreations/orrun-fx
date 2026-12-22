@@ -248,21 +248,28 @@ def test_several_dropped_files_are_all_saved(app, window, tmp_path):
     assert {"dawn sky", "dusk sky"} <= {r["name"] for r in p.rows.rows}
 
 
-def test_the_picture_of_a_saved_object_frames_it_and_leaves_the_view_alone(app, window):
+def test_the_picture_of_a_saved_object_frames_it_and_leaves_the_view_alone(app, window, monkeypatch):
+    from orrunfx.app import view_image as V
+
     w = window
     vp = w.viewport
     vp.camera.distance *= 6.0
     before = (vp.camera, vp.camera.distance)
-    pic = w.library_panel.view_picture(["crate"])
-    near, far = QImage(pic), QImage(w.library_panel.view_picture())
+    seen, take = [], V.view_image
+
+    def watched(viewport, *size):
+        seen.append((viewport.camera.distance, list(viewport.camera.target)))
+        return take(viewport, *size)
+
+    monkeypatch.setattr(V, "view_image", watched)
+    pics = [QImage(w.library_panel.view_picture(names)) for names in (["crate"], [])]
     assert (vp.camera, vp.camera.distance) == before
-    corner = [near.pixelColor(8, 8), far.pixelColor(8, 8)]
-
-    def covered(img, bg):
-        return sum(abs(img.pixelColor(x, y).lightness() - bg.lightness()) > 25 for x in range(0, img.width(), 8)
-                   for y in range(0, img.height(), 8))
-
-    assert near.width() > 100 and covered(near, corner[0]) > 3 * covered(far, corner[1])
+    assert all(p.width() > 100 for p in pics) and pics[0] != pics[1]
+    box = vp.object_corners("crate")
+    (near, target), (far, _) = seen
+    size = float(np.linalg.norm(box.max(0) - box.min(0)))
+    assert far == before[1] and near < far / 3 and size < near < 4 * size  # the crate fills the picture
+    assert target == pytest.approx((0.5 * (box.max(0) + box.min(0))).tolist())
 
 
 def test_late_answers_from_an_older_search_are_dropped(app, window):

@@ -26,7 +26,7 @@ smart materials), the free materials of Poly Haven and ambientCG, skies, node as
 
 ## Sharing
 
-- **A bundle** (`.orrunlib`) is one file with everything an asset needs. "···" > Bring In a Bundle adds it. Every file is
+- **A bundle** (`.orrunlib`) is one file with everything an asset needs. "···" > Bring in a Bundle adds it. Every file is
   checked against the list inside; a changed one is refused and nothing is added.
 - **A library folder** on a shared drive: "···" > Add a Library Folder. It is read-only here, so nobody changes it by
   accident; an agent can add it writable (`library_folders(add=..., writable=True)`).

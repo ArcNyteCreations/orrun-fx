@@ -51,6 +51,7 @@ from ..library import store as S
 from ..library.commands import MODELS, SKIES, uses_in
 from ..library.files import size_text
 from . import icons
+from .glass_tokens import qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 
@@ -129,7 +130,7 @@ class Tile(QStyledItemDelegate):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.fillRect(pic, QColor(4, 7, 11, 150))
+        p.fillRect(pic, qcolor(str(TOKENS["glass.bed"])))
         px = self.panel.picture(r)
         if px is not None:
             s = px.size().scaled(pic.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
@@ -149,7 +150,7 @@ class Tile(QStyledItemDelegate):
         word = "Look only" if r["look_only"] else "Not installed" if r["kind"] == "sky" and not r["here"] else ""
         if word:
             tag = QRect(pic.left(), pic.bottom() - 17, fm.horizontalAdvance(word) + 10, 18)
-            p.fillRect(tag, QColor(4, 7, 11, 210))
+            p.fillRect(tag, qcolor(str(TOKENS["glass.plate"])))
             p.setPen(QColor(TOKENS["state.warning"]))
             p.drawText(tag, Qt.AlignmentFlag.AlignCenter, word)
         if picked or hover:
@@ -255,7 +256,7 @@ class LibraryPanel(QWidget):
     def _build(self) -> None:
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(8)
         top = QHBoxLayout()
         self.words = QLineEdit()
         self.words.setObjectName("libraryWords")
@@ -273,7 +274,7 @@ class LibraryPanel(QWidget):
         top.addWidget(self.library_more_btn)
         lay.addLayout(top)
         mid = QHBoxLayout()
-        mid.setSpacing(6)
+        mid.setSpacing(8)
         self.rail = QListWidget()
         self.rail.setObjectName("libraryRail")
         self.rail.setAccessibleName("Kinds")
@@ -312,7 +313,7 @@ class LibraryPanel(QWidget):
         self.card = QFrame()
         self.card.setObjectName("propPanel")
         c = QVBoxLayout(self.card)
-        c.setContentsMargins(8, 6, 8, 6)
+        c.setContentsMargins(8, 8, 8, 8)
         c.setSpacing(4)
         self.card_name = QLabel("")
         self.card_name.setObjectName("libraryName")
@@ -388,11 +389,11 @@ class LibraryPanel(QWidget):
 
     def _more_menu(self) -> QMenu:
         m = QMenu(self)
-        m.addAction("Bring In a Bundle…", self._import)
+        m.addAction("Bring in a Bundle…", self._import)
         m.addSeparator()
         m.addAction("Add a Library Folder…", self._add_folder)
         self.folders_menu = m.addMenu("Stop Showing a Folder")
-        self.trash_menu = m.addMenu("Restore From Trash")
+        self.trash_menu = m.addMenu("Restore from Trash")
         m.aboutToShow.connect(self._fill_more)
         return m
 

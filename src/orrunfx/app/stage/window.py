@@ -713,7 +713,9 @@ class StageChrome(QObject):
                                        "shot, and your own saved ones  (Ctrl+Shift+L)", checkable=True)
         self.library_btn.setObjectName("stageLibrary")
         self.library_btn.clicked.connect(lambda: self.on_drawer("Library"))
-        self.library_btn.setMinimumWidth(self.library_btn.sizeHint().width() + 6)  # its words clear the latch square
+        self.library_btn.setAccessibleName("Library")
+        self._library_shown: bool | None = None
+        self._library_face(False)
         bl.addWidget(self.library_btn)
         self.cam_label = QLabel("")
         self.cam_label.setObjectName("stageCam")
@@ -1126,6 +1128,18 @@ class StageChrome(QObject):
             self.light_btn.setText(text)
             self.light_btn.setIcon(QIcon() if text else icon(VERB_ICONS["Light"], size=16))
             self.light_btn.updateGeometry()
+
+    def _library_face(self, icon_only: bool) -> None:
+        """Library shows its word, or (bottom arm short of room) only its icon; its accessible name stays."""
+        if self._library_shown is icon_only:
+            return
+        self._library_shown = icon_only
+        b = self.library_btn
+        b.setText("" if icon_only else "Library")
+        b.setIcon(icon("file_folder", size=16) if icon_only else QIcon())
+        b.setMinimumWidth(0)
+        b.setMinimumWidth(b.sizeHint().width() + 6)  # its words clear the latch square
+        b.updateGeometry()
 
     def _play_face(self, icon_only: bool) -> None:
         """Play shows its word, or (bottom arm short of room) only its icon; its name stays for tooltips and focus."""
@@ -1625,13 +1639,16 @@ class StageChrome(QObject):
             self._frame_face(False)
         # the light's name goes before the arm reaches further left: "Light", then its icon; the word comes back
         # where the arm has to reach further anyway
-        for face in (0, 1, 2) if self._light_on else ():
+        # (and so does the Library's word, last)
+        for face, library in ((0, False), (1, False), (2, False), (2, True)) if self._light_on else ((0, False), (0, True)):
             self._light_face(face)
+            self._library_face(library)
             lay.invalidate()
             if W - MARGIN - start >= cut + 2 * PAD + lay.minimumSize().width() + leg_w:
                 break
         else:
-            self._light_face(1)
+            self._light_face(1 if self._light_on else 0)
+            self._library_face(False)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
@@ -1651,12 +1668,15 @@ class StageChrome(QObject):
         # keep its presets), then the cook state in words; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
-        for step in ("light", "name", "name", "play", "frame", "name", "name", "no light", "no cook"):
+        for step in ("light", "library", "name", "name", "play", "frame", "name", "name", "no light", "no cook"):
             over = short()
             if over <= 0:
                 break
             if step == "light":
                 self._light_face(2)
+                continue
+            if step == "library":
+                self._library_face(True)
                 continue
             if step == "no light":
                 self.light_btn.setVisible(False)
