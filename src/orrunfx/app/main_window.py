@@ -2879,6 +2879,8 @@ class MainWindow(QMainWindow):
         self.dope.resized = self._dope_resized
         self.slider.valueChanged.connect(lambda _v: self.dope.update())
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
+        self.slider.valueChanged.connect(lambda _v: self._ghost_changed(False))
+        self.rig.on_ghost = self._ghost_changed
         self._dope_seen = None
         bl.addWidget(self.dope)
         # the scene Dope Sheet: every keyframed node, with its own ruler and tool row (bible v3 section 5)
@@ -5566,6 +5568,14 @@ class MainWindow(QMainWindow):
             else:
                 sd.set_graph(self.engine.scene.graph["nodes"], self.selected_node or self.selected)
         self._dope_resized()
+
+    def _ghost_changed(self, new: bool = True) -> None:
+        """The physics ghost has news, or the playhead moved: the Lens says what it is here (``new``: the bar too)."""
+        show = self.rig.show_ghost_state
+        if show is not None:
+            show()
+        if new:
+            self._refresh_dope()
 
     def _dope_resized(self) -> None:
         """Rows opened or closed: the Timeline strip follows the Dope Sheets' heights."""

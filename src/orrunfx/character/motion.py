@@ -91,6 +91,12 @@ def _live_span(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         return out
 
 
+def warm(c) -> None:
+    """Work out every live span whose keys changed."""
+    for span in c.live[-LIVE_KEPT:]:
+        _live_span(c, span, _limits(c))
+
+
 def _live_at(c, f: float, lim) -> tuple[np.ndarray, np.ndarray] | None:
     span = _span_at(c, f)
     if span is None:
@@ -245,14 +251,38 @@ def _clearance(lim, tr: Track, foot: Foot) -> np.ndarray:
     return tr.joints[:, foot.ids, 2] - lim.bind[foot.ids, 2, 3]
 
 
-def floor_of(lim, tr: Track) -> float:
+def floor_of(lim, tr: Track, c=None) -> float:
+    """The height the feet stand at: the lowest foot of the poses keyed on character ``c`` in the range (between keys a
+    foot may dip through the floor), else of every frame."""
     fs = feet(lim)
-    return float(min(_clearance(lim, tr, f).min() for f in fs)) if fs else 0.0
+    if not fs:
+        return 0.0
+    low = np.min([_clearance(lim, tr, f).min(1) for f in fs], 0)
+    if c is not None:
+        keyed = np.array([k.time * c.fps for k in c.keys])
+        at = np.abs(tr.frames[:, None] - keyed[None]).min(1) < 0.51 if len(keyed) else np.zeros(len(low), bool)
+        if at.any():
+            low = low[at]
+    return float(low.min())
+
+
+def airborne(c, lim, tr: Track, stand: dict) -> np.ndarray:
+    """(N,) True where nothing carries the body: no foot near the floor (a foot that slides along it still carries),
+    nothing held, or the animator says so."""
+    floor, height = floor_of(lim, tr, c), float(np.ptp(lim.bind[:, 2, 3])) or 1.0
+    carried = np.any(list(stand.values()), 0) if stand else np.zeros(len(tr.frames), bool)
+    for f in feet(lim):
+        near = _clearance(lim, tr, f).min(1) - floor <= CONTACT_HEIGHT * height
+        for x in c.contacts:
+            if x["joint"] == f.joint and x["state"] == "free":
+                near &= (tr.frames < x["start"] - 1e-6) | (tr.frames > x["end"] + 1e-6)
+        carried = carried | near
+    return ~carried
 
 
 def contacts_of(c, lim, tr: Track) -> dict[str, np.ndarray]:
     """{joint: (N,) standing}: each foot low and slow (its heel may be up), then the animator's own word."""
-    floor = floor_of(lim, tr)
+    floor = floor_of(lim, tr, c)
     height = float(np.ptp(lim.bind[:, 2, 3])) or 1.0
     out = {}
     for f in feet(lim):
@@ -295,13 +325,42 @@ def _ease(w: float) -> float:
     return w * w * (3.0 - 2.0 * w)
 
 
+def _smooth_root(c, fr: np.ndarray, root: np.ndarray) -> np.ndarray:
+    """(N, 4) the body's path over a live span: through both keys, without the corners straight lines have there. It
+    comes to rest at a key where the path turns back and at the first and last keys; elsewhere it passes through at the
+    speed its neighbours give."""
+    keys = sorted(k.time * c.fps for k in c.keys)
+    a, b = float(fr[0]), float(fr[-1])
+    before, after = [k for k in keys if k < a - 1e-3], [k for k in keys if k > b + 1e-3]
+    from ..solvers.character import base_root_at
+
+    def at(f):
+        return np.array(base_root_at(c, f / c.fps) or (0.0,) * 4, float)
+
+    ra, rb = root[0], root[-1]
+
+    def speed(f0, r0, f1, r1, f2, r2):
+        s0, s1 = (r1 - r0) / (f1 - f0), (r2 - r1) / (f2 - f1)
+        same = s0 * s1 > 0
+        v = (r2 - r0) / (f2 - f0)
+        top = 3.0 * np.minimum(np.abs(s0), np.abs(s1))  # no overshoot (Fritsch-Carlson)
+        return np.where(same, np.clip(v, -top, top), 0.0)
+
+    va = speed(before[-1], at(before[-1]), a, ra, b, rb) if before else np.zeros(4)
+    vb = speed(a, ra, b, rb, after[0], at(after[0])) if after else np.zeros(4)
+    h = b - a
+    u = ((fr - a) / h)[:, None]
+    return ((2 * u**3 - 3 * u**2 + 1) * ra + (u**3 - 2 * u**2 + u) * h * va
+            + (3 * u**2 - 2 * u**3) * rb + (u**3 - u**2) * h * vb)  # fmt: skip
+
+
 def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The frames of a live span: (frames, q, root). Its two ends are exactly the keys' own pose."""
     from splatchar.rig import fullbody as FB
 
     fr = frame_range(c, span["start"], span["end"])
     tr = sample(c, fr, lim, base=True)
-    Q, R = tr.q.copy(), tr.root.copy()
+    Q, R = tr.q.copy(), _smooth_root(c, fr, tr.root)
     ends = track(lim, fr[[0, -1]], c.fps, Q[[0, -1]], R[[0, -1]])
     floor = floor_of(lim, ends)
     height = float(np.ptp(lim.bind[:, 2, 3])) or 1.0
@@ -364,8 +423,7 @@ def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
     lim = _limits(c) if lim is None else lim
     tr = sample(c, whole_frames(c, start, end), lim)
     stand = contacts_of(c, lim, tr)
-    any_ = np.any(list(stand.values()), 0) if stand else np.zeros(len(tr.frames), bool)
-    air = [(a, b) for a, b in runs(~any_) if b - a + 1 >= FLIGHT_MIN]
+    air = [(a, b) for a, b in runs(airborne(c, lim, tr, stand)) if b - a + 1 >= FLIGHT_MIN]
     N, dt = len(tr.frames), float(tr.frames[1] - tr.frames[0]) / tr.fps
     shift = np.zeros((N, 3))
     spans = []
@@ -384,7 +442,7 @@ def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
         shift[i : j + 1] = path - tr.com[i : j + 1]
         worst = float(np.linalg.norm(shift[i : j + 1], axis=1).max())
         spans.append({**d, "state": "off" if worst > OFF_FLIGHT else "ok", "off": worst})
-    floor = floor_of(lim, tr)
+    floor = floor_of(lim, tr, c)
     for a, b in runs(~flying):
         e = _balance(lim, tr, stand, a, b, floor, dt)
         worst = float(np.linalg.norm(e, axis=1).max())

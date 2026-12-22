@@ -27,6 +27,20 @@ def _err(msg: str):
     return CommandError(msg)
 
 
+def held_joints(c, lim, f: float, q) -> list[str]:
+    """What a drag at character frame ``f`` holds unless told otherwise: the feet that stand, and what pose_pin says."""
+    from splatchar.rig import fullbody as FB
+
+    names = dict.fromkeys(FB.planted(lim, q))
+    for x in c.contacts:
+        if x["start"] - SNAP <= f <= x["end"] + SNAP:
+            if x["state"] == "hold":
+                names.setdefault(x["joint"], None)
+            else:
+                names.pop(x["joint"], None)
+    return list(names)
+
+
 def tween_pose(c, lim, f: float, amount: float, mode: str = "tween", joints: list[str] | None = None):
     """(q, root) of character ``c`` at its frame ``f`` between the keys on either side, as anim_tween keys it and the Pose
     tool's slider shows it. ValueError when there is no key on one side."""
@@ -171,13 +185,22 @@ class AnimTools:
         for n in ("keys", "layers", "contacts", "live"):
             if n in fields:
                 setattr(c, n, getattr(fresh, n))
-        self._invalidate()
+        self._tools_done(c)
 
-    def _tools_key(self, label: str, c, lim, frame: float, q, root, breakdown: bool = False, **fields) -> int:
+    def _tools_done(self, c) -> None:
+        """An edit is in: work its live in-betweens out now, so whoever shows the pose next (the window) need not wait."""
+        from .motion import warm
+
+        self._invalidate()
+        warm(c)
+
+    def _tools_key(self, label: str, c, lim, frame: float, q, root, breakdown: bool = False, live: bool = False,
+                   **fields) -> int:  # fmt: skip
         """Key the whole pose ``q`` and ``root`` (as they should play) at character frame ``frame``, as a breakdown
-        when asked."""
+        when asked; ``live`` makes the frames to the keys on either side live."""
         from splatchar.rig import control
 
+        from ..anim.layers import check_spans
         from ..scene.scene import PoseKey
         from .commands import _key_pose
         from .motion import under_layers
@@ -202,6 +225,13 @@ class AnimTools:
         self._tools_write(label, c, keys=keys, **fields)
         if breakdown:
             c.channels = {p: _marked(ch, frame, "breakdown") if not p.startswith("muscle:") else ch for p, ch in c.channels.items()}
+        if live:
+            fs = sorted(k.time * c.fps for k in c.keys)
+            i = min(range(len(fs)), key=lambda i: abs(fs[i] - frame))
+            near = [(a, b) for a, b in zip(fs[max(i - 1, 0):], fs[max(i - 1, 0) + 1 : i + 2], strict=False) if b - a >= 2.0]
+            c.live = check_spans([*(x for x in c.live if (x["start"], x["end"]) not in near),
+                                  *({"start": a, "end": b} for a, b in near)])  # fmt: skip
+            self._tools_done(c)
         return len(keys)
 
     def _tools_state(self, c, lim, f: float):
@@ -218,17 +248,14 @@ class AnimTools:
 
         names: dict[str, np.ndarray | None] = {}
         if pins is None:
-            names.update(dict.fromkeys(FB.planted(lim, q)))
+            names.update(dict.fromkeys(held_joints(c, lim, f, q)))
         else:
             items = pins.items() if isinstance(pins, dict) else ((j, None) for j in pins)
             for j, p in items:
                 names[str(j)] = None if p is None else _point(f"pins[{j!r}]", p)
-        for x in c.contacts:
-            if x["start"] - SNAP <= f <= x["end"] + SNAP:
-                if x["state"] == "hold":
+            for x in c.contacts:
+                if x["state"] == "hold" and x["start"] - SNAP <= f <= x["end"] + SNAP:
                     names.setdefault(x["joint"], None)
-                elif pins is None:
-                    names.pop(x["joint"], None)
         out = []
         for j, p in names.items():
             if j not in lim.sk.joints:
@@ -248,12 +275,13 @@ class AnimTools:
 
     # ------------------------------------------------------------------ posing
     def pose_drag(self, name: str, joint: str, to: list[float], frame: float = 0.0, pins: Any = None,
-                  relative: bool = False, balance: bool = True, key: bool = True) -> dict[str, Any]:  # fmt: skip
+                  relative: bool = False, balance: bool = True, key: bool = True, live: bool = False) -> dict[str, Any]:  # fmt: skip
         """Pull ``joint`` of character ``name`` to world point ``to`` ([x, y, z] metres; ``relative``: by that much)
         at ``frame``, the whole body following inside its anatomical limits, and key the pose. ``pins``: joints that
         stay put, a list or {joint: [x, y, z]}; default the feet standing on the ground ([] lets go of everything).
         ``balance`` keeps the weight over the feet as far as the reach allows. Out of reach, the body leans as far as
-        it can and the pins hold. ``key`` False only answers the pose. Answers the distance left (m), how far a pin
+        it can and the pins hold. ``key`` False only answers the pose; ``live`` also makes the frames to the keys on
+        either side live (anim_inbetween). Answers the distance left (m), how far a pin
         moved (m), the pose, the root and what was held. One undo step."""
         from splatchar.rig import fullbody as FB
 
@@ -278,14 +306,16 @@ class AnimTools:
                "pin_moved": round(r.pin_error, 5), "pose": lim.as_pose(r.q), "root": [round(float(x), 6) for x in root],
                "held": [p.joint for p in r.pins], "allowed": r.allowed}  # fmt: skip
         if key:
-            out["keys"] = self._tools_key(f"drag {name} {joint}", c, lim, f, r.q, root)
+            out["keys"] = self._tools_key(f"drag {name} {joint}", c, lim, f, r.q, root, live=bool(live))
         return out
 
-    def pose_key(self, name: str, frame: float, pose: dict | None = None, root: list[float] | None = None) -> dict[str, Any]:
+    def pose_key(self, name: str, frame: float, pose: dict | None = None, root: list[float] | None = None,
+                 live: bool = False) -> dict[str, Any]:  # fmt: skip
         """Key character ``name`` at ``frame`` so that ``pose`` plays there ({joint: {dof: degrees}}, as pose_drag
         answers; default the pose it already has) with the body at ``root`` ([x, y, z, yaw]: metres and degrees on top
         of its position; default where it is). Layers are allowed for: what plays is what was given. The pose is first
-        brought inside the body's limits. One undo step."""
+        brought inside the body's limits. ``live`` also makes the frames to the keys on either side live
+        (anim_inbetween). One undo step."""
         c, lim, s = self._tools_on(name)
         f = _finite("frame", frame) * s
         if f < 0:
@@ -302,7 +332,7 @@ class AnimTools:
             if len(root) != 4:
                 raise _err("root: [x, y, z, yaw]")
             r = np.array([_finite("root", x) for x in root])
-        n = self._tools_key(f"key {name} @ {float(frame):g}", c, lim, f, q, r)
+        n = self._tools_key(f"key {name} @ {float(frame):g}", c, lim, f, q, r, live=bool(live))
         return {"name": name, "frame": float(frame), "keys": n, "pose": lim.as_pose(q), "root": [float(x) for x in r]}
 
     def pose_pin(self, name: str, joint: str, start: float, end: float, state: str = "hold") -> dict[str, Any]:
@@ -479,7 +509,7 @@ class AnimTools:
                 self._undo.pop()  # one step for both
             for owner, (chans, how, rest) in fresh.items():
                 self._edit_character_keys(self._find(owner), chans, how, rest)
-            self._invalidate()
+                self._tools_done(self._find(owner))
         return {"channels": len(edits), "blend": {o: x[1] for o, x in fresh.items()}}
 
     @staticmethod
@@ -613,4 +643,4 @@ class AnimTools:
         return {"name": name, **out}
 
 
-__all__ = ["TOOL_COMMANDS", "TOOL_READS", "TWEEN_MODES", "AnimTools", "tween_pose"]
+__all__ = ["TOOL_COMMANDS", "TOOL_READS", "TWEEN_MODES", "AnimTools", "held_joints", "tween_pose"]

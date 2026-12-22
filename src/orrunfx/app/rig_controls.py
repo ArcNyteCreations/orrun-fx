@@ -11,6 +11,11 @@ Each control is tinted by how much room its joint has left: steel (``rig.room``)
 (``rig.near``), red (``rig.limit``). Shape says it too: at the limit a ring goes thick and a box goes
 solid. While dragging, the hint line names the joint, its room left and the nearest limit in plain
 words, and a faint cone of reach is drawn around the joint above.
+
+With Whole body on (docs/plans/animation-tools.md) a drag moves the hips, back and legs too, balanced over the feet;
+a click on a joint pins it where it is or lets it go, and the pinned ones are filled green. Keying a pose fills the
+frames to its neighbours (Fill in-betweens), the In-between slider shows a breakdown before keying it, and the Physics
+ghost draws in violet where the weight would really go. Every one of them is one command of character/anim_tools.py.
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ ONION_ALPHA = 0.55
 FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
 GHOST_CACHE = 32  # onion-skin meshes kept per body
 ONION_MAX = 3  # keys each side the onion skins can show
+GHOST_FRAMES = 480  # the physics ghost looks at this many frames round the playhead of a longer motion
+PATH_PX = 2.0
 FOLLOW_DEFAULT = 0.5  # follow-through of tails and wings on Import (the Lens slider starts here)
 
 
@@ -57,6 +64,7 @@ class RigGizmo:
     handles_view.Gizmo)."""
 
     rig = True
+    clicks = True  # a press that does not travel is a click: it pins the joint or lets it go
     node_type = "rig"
     name = "pose"
 
@@ -86,6 +94,8 @@ class RigGizmo:
             segs = [p for c, par in ctl.bones if c in ghost and par in ghost for p in (ghost[par], ghost[c])]
             if segs:
                 out.append(HV.Shape("", token, lines=np.array(segs), width=1.5, alpha=ONION_ALPHA))
+        out += ctl.ghost_shapes()
+        held = ctl.held()
         bones: dict[tuple[str, float], list] = {}  # one shape per look: the viewport draws each shape in one call
         for child, parent in ctl.bones:
             if child in pos and parent in pos:
@@ -99,6 +109,8 @@ class RigGizmo:
             m = room.get(ctl.turns.get(j, j), 1.0)
             tok = token_for(m)
             px = HV.world_per_px(camera, pos[j], h)
+            if j in held:  # pinned: filled, inside its ring or box
+                out.append(HV.Shape("", "rig.pin", dots=np.array([pos[j]]), dot=BOX_PX * 0.55))
             if j in ctl.ends:
                 if m <= LIMIT:  # solid at the limit
                     out.append(HV.Shape(j, tok, dots=np.array([pos[j]]), dot=BOX_PX))
@@ -153,9 +165,26 @@ class RigControls:
         self.onion_count = 1  # keys each side
         self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
         self.ghost_poses: list[tuple[str, dict, float]] = []  # (token, euler, key time) for the skin ghosts
-        self.joint: str | None = None  # the control picked last (the Muscles section lists its muscles)
+        self.part: str | None = None  # the control picked last
+        self.joint: str | None = None  # and the joint that turns for it (the Muscles section lists its muscles)
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
+        self.whole = True  # a drag moves the whole body
+        self.live = True  # keying a pose fills the frames to its neighbours
+        self.hips: str | None = None  # the joint that carries the whole body
+        self.pins: dict[str, bool] = {}  # clicked: True holds, False lets go of a foot that would hold
+        self._standing: list[str] = []  # what holds without a click (planted feet, pose_pin)
+        self._pull = None  # the whole-body drag under way (splatchar.rig.fullbody.Drag)
+        self.root4 = np.zeros(4)  # the body's x, y, z, yaw at the current frame (what ``root`` is made of)
+        self.tween_mode = "tween"
+        self.tweening = False  # the In-between slider is held: the controls show its pose, nothing is keyed yet
+        self.ghost_on = False
+        self.ghost_weight = 1.0
+        self.ghost_data = None  # character.motion.Ghost, or None while it is worked out
+        self.ghost_note = ""  # why there is none
+        self._ghost_sig = None
+        self.show_ghost_state = None  # the Lens's words about the ghost, while they are on show
+        self.on_ghost = lambda: None  # the Lens and the Dope Sheet follow a new ghost (the window sets it)
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
         self.closed = False  # the window is closing: the live flesh is gone for good
         from PySide6.QtCore import QObject
@@ -224,7 +253,7 @@ class RigControls:
         if obj.get("kind") != "character":
             self._clear_flesh()
             return []
-        if not self.dragging:
+        if not (self.dragging or self.tweening):
             try:
                 self.load(sel, obj)
             except Exception as e:  # noqa: BLE001 - a package without a rig: say so, draw nothing
@@ -238,9 +267,11 @@ class RigControls:
         from ..character.commands import _rig_limits
 
         obj = obj or self.w.engine.get_object(name)
+        if name != self.name:
+            self.pins, self.ghost_data, self._ghost_sig = {}, None, None
         self.name, self.package = name, obj["package"]
         self.offset = np.asarray(obj.get("position", (0.0, 0.0, 0.0)), float)
-        self.root = self._root_at(self.time())
+        self._set_root(self._root4_at(self.time()))
         self.lim = lim = _rig_limits(self.package)
         pose = self.w.engine.char_rig_pose(name, self.time())
         self.q = control.dofs_of(lim, pose["euler"])
@@ -257,16 +288,36 @@ class RigControls:
                 below = [c for c in range(lim.J) if lim.parents[c] == j and c in has]
                 if j not in has or not below:
                     self.ends.add(sk.joints[j])
+        self.hips = _hips(lim) if self.whole else None
+        if self.hips and self.hips not in self.controls:
+            self.controls.insert(0, self.hips)
+            self.turns[self.hips] = self.hips
+        from ..character.anim_tools import held_joints
+
+        c = self.w.engine.scene.find(name)
+        self._standing = held_joints(c, lim, self.time() * float(c.fps), self.q) if c is not None else []
         rest = control.reach(lim, np.zeros(lim.D))  # joints that rest at a range end (knee, jaw) are fine there
         self.rest_room = {j: v["margin"] for j, v in rest.items()}
         self.ghosts = self._ghosts(obj) if self.onion else []
         self._update()
+        self._ask_ghost()
 
-    def _root_at(self, t: float) -> np.ndarray:
-        from ..solvers.character import root_at, root_matrix
+    def _root4_at(self, t: float) -> np.ndarray:
+        from ..solvers.character import root_at
 
         c = self.w.engine.scene.find(self.name) if self.name else None
-        return root_matrix(root_at(c, t) if c is not None else None)
+        return np.array((root_at(c, t) if c is not None else None) or (0.0,) * 4, float)
+
+    def _root_at(self, t: float) -> np.ndarray:
+        from ..solvers.character import root_matrix
+
+        return root_matrix(self._root4_at(t))
+
+    def _set_root(self, root4) -> None:
+        from ..solvers.character import root_matrix
+
+        self.root4 = np.array(root4, float)
+        self.root = root_matrix(self.root4)
 
     def _place(self, t: np.ndarray, root: np.ndarray | None = None) -> np.ndarray:
         """Skeleton-frame points (..., 3) where the scene shows them: the root track, then the position."""
@@ -341,7 +392,7 @@ class RigControls:
         c = self.w.engine.scene.find(self.name)
         snap = dataclasses.replace(c) if c is not None else None  # the thread reads a copy, never the scene
         fps = float(self.w.engine.scene.settings.fps)
-        self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps)
+        self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps, tuple(self.root4))
         if self.onion:  # no neighbouring keys: an empty request clears the last ghosts
             self.flesh.request_ghosts(self.ghost_poses, snap, fps)
 
@@ -382,46 +433,99 @@ class RigControls:
         text = f"{nice(joint)} · {max(0, round(100 * m))}% {NAMES['room']}"
         return f"{text} · {why}" if why else text
 
+    def held(self) -> set[str]:
+        """The joints a whole-body drag keeps where they are."""
+        if not self.whole:
+            return set()
+        return {j for j in self._standing if self.pins.get(j, True)} | {j for j, on in self.pins.items() if on}
+
+    def click(self, joint: str) -> None:
+        """A click on a joint: pin it where it is, or let it go (a toe stands for its foot)."""
+        from ..character.motion import feet
+
+        ids = self.lim.sk.joints
+        joint = next((f.joint for f in feet(self.lim) if joint in [ids[i] for i in f.ids]), joint)
+        self.part, self.joint = joint, self.turns.get(joint, joint)
+        if self.whole and joint in self.positions:
+            on = joint not in self.held()
+            if on == (joint in self._standing):
+                self.pins.pop(joint, None)
+            else:
+                self.pins[joint] = on
+            self.w.notice(f"{nice(joint)} {'pinned' if on else 'let go'}", 3000)
+        self.w._fill_props()
+        self.w.viewport.update()
+
+    def clear_pins(self) -> None:
+        self.pins = {}
+        self.w.viewport.update()
+
     def on_drag(self, gizmo, part: str, args: dict, final: bool) -> None:
         from splatchar.rig import control
 
         if part not in self.positions or self.lim is None:
             return
-        self.joint = self.turns.get(part, part)
+        if args.get("click"):
+            self.click(part)
+            return
+        self.part, self.joint = part, self.turns.get(part, part)
         if not self.dragging:
             self.dragging = True
             self._start = {k: np.asarray(v, float).copy() for k, v in self.positions.items()}
-            self._q0 = np.asarray(self.q, float).copy()
-        target = self._unplace(self._start[part] + np.asarray(args.get("by", (0.0, 0.0, 0.0)), float))
-        if "to" in args:
-            target = self._unplace(np.asarray(args["to"], float))
-        chain = 2 if part in self.ends else 1
+            self._q0, self._r0 = np.asarray(self.q, float).copy(), self.root4.copy()
+            self._pull = self._begin_pull(part) if self.whole else None
+        to = np.asarray(args["to"], float) if "to" in args else self._start[part] + np.asarray(args.get("by", (0.0,) * 3), float)
         # mid-drag a few warm-started steps per mouse move keep the redraw quick (each move starts where the
         # last ended, so the hand keeps up); the release solves fully before it keys
         iters = RELEASE_ITERS if final else DRAG_ITERS
-        r = control.solve(self.lim, [control.Goal(part, tuple(target), chain=chain)], self.q, iters=iters, starts=0)
-        self.q = r.q
+        if self._pull is not None:
+            from ..character.motion import turn
+
+            back = turn(self._r0[3])
+            r = self._pull.move((to - self.offset - self._r0[:3]) @ back, iters)
+            self.q = r.q
+            self._set_root(self._r0 + [*(back @ r.shift), 0.0])
+        else:
+            chain = 2 if part in self.ends else 1
+            goal = control.Goal(part, tuple(self._unplace(to)), chain=chain)
+            self.q = control.solve(self.lim, [goal], self.q, iters=iters, starts=0).q
         self._update()
         self.w.notice(self.hint(part), 4000)
         if final:
-            self.dragging = False
-            self.w._graph_edit("char_rig_key", name=self.name, time=self.time(), pose=self.lim.as_pose(self.q))
+            self.dragging, self._pull = False, None
+            self.key()
         self.w.viewport.update()
+
+    def _begin_pull(self, part: str):
+        from splatchar.rig import fullbody as FB
+
+        pins = [FB.pin_here(self.lim, self.q, j) for j in sorted(self.held() - {part}, key=self.lim.sk.index)]
+        return FB.Drag(self.lim, self.q, part, pins)
 
     def cancel(self) -> None:
         if self.dragging and getattr(self, "_q0", None) is not None:
             self.q = self._q0
+            self._set_root(self._r0)
             self._update()
-        self.dragging = False
+        self.dragging, self._pull = False, None
 
     # ---------------------------------------------------------------- Pose panel actions
     def key(self) -> None:
         if self.name and self.lim is not None:
-            self.w._graph_edit("char_rig_key", name=self.name, time=self.time(), pose=self.lim.as_pose(self.q))
+            self.w._graph_edit("pose_key", name=self.name, frame=float(self.w.slider.value()),
+                               pose=self.lim.as_pose(self.q), root=[float(x) for x in self.root4], live=self.live)
+
+    def set_whole(self, on: bool) -> None:
+        self.whole = bool(on)
+        self.w._refresh_handles()
+
+    def set_live(self, on: bool) -> None:
+        self.live = bool(on)
 
     def reset(self) -> None:
         if self.name and self.lim is not None:
             self.q = np.zeros(self.lim.D)
+            self._set_root([*self.root4[:2], 0.0, self.root4[3]])  # standing, wherever it has walked to
             self._update()
             self.key()
 
@@ -445,6 +549,203 @@ class RigControls:
         self.q = q
         self._update()
         self.key()
+
+    # ---------------------------------------------------------------- in-betweens
+    def show_tween(self, amount: float) -> str:
+        """The In-between slider moves: show the pose it would key at this frame. Answers why it can't, or ""."""
+        from ..character.anim_tools import tween_pose
+
+        if not self.name or self.lim is None:
+            return NAMES["tween_no"]
+        c = self.w.engine.scene.find(self.name)
+        try:
+            q, root = tween_pose(c, self.lim, self.time() * float(c.fps), float(amount), self.tween_mode)
+        except ValueError:
+            self.w.notice(NAMES["tween_no"], 4000)
+            return NAMES["tween_no"]
+        self.tweening = True
+        self.q = q
+        self._set_root(root)
+        self._update()
+        self.w.viewport.update()
+        return ""
+
+    def key_tween(self, amount: float) -> None:
+        """The slider is let go: key the pose as a breakdown."""
+        if self.tweening and self.name:
+            self.tweening = False
+            self.w._graph_edit("anim_tween", name=self.name, frame=float(self.w.slider.value()), amount=float(amount),
+                               mode=self.tween_mode)
+
+    def fill_all(self, on: bool) -> None:
+        if self.name:
+            self.w._graph_edit("anim_inbetween", name=self.name, on=bool(on))
+
+    def bake(self) -> None:
+        if self.name:
+            self.w._graph_edit("anim_bake", name=self.name)
+
+    def hold_state(self) -> str:
+        """What the animator said about the joint picked last at this frame ("auto": nothing)."""
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        f = self.time() * float(c.fps) if c is not None else 0.0
+        return next((x["state"] for x in (c.contacts if c is not None else [])
+                     if x["joint"] == self.picked() and x["start"] - 1e-3 <= f <= x["end"] + 1e-3), "auto")  # fmt: skip
+
+    def picked(self) -> str | None:
+        """The control picked last, if this body has it."""
+        return self.part if self.part in self.positions else None
+
+    def set_hold(self, state: str) -> None:
+        """Say what the picked joint does from the key before this frame to the key after."""
+        j = self.picked()
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        if j is None or c is None:
+            return
+        s = float(self.w.engine.scene.settings.fps)
+        f, frames = float(self.w.slider.value()), sorted(k.time * s for k in c.keys)
+        a = max((x for x in frames if x <= f + 1e-3), default=0.0)
+        b = min((x for x in frames if x > f + 1e-3), default=max(f, a) + 1.0)
+        self.w._graph_edit("pose_pin", name=self.name, joint=j, start=a, end=b, state=state)
+
+    # ---------------------------------------------------------------- the physics ghost
+    def set_ghost(self, on: bool) -> None:
+        self.ghost_on = bool(on)
+        self._ghost_sig = None
+        self.ghost_data = None
+        self._ask_ghost()
+        self.on_ghost()
+        self.w.viewport.update()
+
+    def _ghost_range(self, c) -> tuple[float, float] | None:
+        """The character frames it looks at: all of them, or a stretch round the playhead of a long motion."""
+        frames = [k.time * c.fps for k in c.keys]
+        if len(frames) < 2 or max(frames) - min(frames) < 3.0:
+            return None
+        a, b = min(frames), max(frames)
+        if b - a > GHOST_FRAMES:
+            half = GHOST_FRAMES / 2
+            at = round(self.time() * c.fps / half) * half  # moves on in steps, so a scrub does not ask every frame
+            a, b = max(a, at - half), min(b, at + half)
+        return (a, b) if b - a >= 3.0 else None
+
+    def _ask_ghost(self) -> None:
+        """Work the ghost out again on a thread if the motion changed since the last one."""
+        c = self.w.engine.scene.find(self.name) if self.ghost_on and self.name else None
+        if c is None or self.closed:
+            return
+        import copy
+        import threading
+
+        from ..solvers.character import motion_signature
+
+        span = self._ghost_range(c)
+        sig = (self.name, span, motion_signature(c, float(c.fps)))
+        if sig == self._ghost_sig:
+            return
+        self._ghost_sig = sig
+        job = self.results.job("ghost")
+        if span is None:
+            self.ghost_data, self.ghost_note = None, NAMES["ghost_none"]
+            self.on_ghost()
+            return
+        self.ghost_note = NAMES["ghost_wait"]  # what is drawn meanwhile is the last one, marked as such
+        lim, snap = self.lim, copy.deepcopy(c)
+
+        def work():
+            from ..character.motion import ghost
+
+            try:
+                g, note = ghost(snap, span[0], span[1], lim), ""
+            except Exception as e:  # noqa: BLE001 - a motion it cannot read shows why, never stops the tool
+                g, note = None, f"{NAMES['ghost']}: {e}"
+            self.results.post(self._ghost_ready, g, note, kind="ghost", job=job)
+
+        threading.Thread(target=work, name="physics-ghost", daemon=True).start()
+        self.on_ghost()
+
+    def _ghost_ready(self, g, note: str) -> None:
+        if self.closed or not self.ghost_on:
+            return
+        self.ghost_data, self.ghost_note = g, note
+        self.on_ghost()
+        self.w.viewport.update()
+
+    def ghost_spans(self) -> list[dict]:
+        """The ghost's spans in scene frames, each with its state in words ("working" while a newer one is made)."""
+        g = self.ghost_data
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        if not self.ghost_on or g is None or c is None:
+            return []
+        s = float(c.fps) / float(self.w.engine.scene.settings.fps)
+        return [{**x, "start": x["start"] / s, "end": x["end"] / s, "state": "stale" if self.ghost_note else x["state"],
+                 "label": NAMES["ghost_state"]["stale" if self.ghost_note else x["state"]]} for x in g.spans]  # fmt: skip
+
+    def ghost_text(self) -> str:
+        """What the ghost says about the playhead, in words."""
+        if not self.ghost_on:
+            return ""
+        if self.ghost_note:
+            return self.ghost_note
+        f = float(self.w.slider.value())
+        x = next((x for x in self.ghost_spans() if x["start"] - 1.0 < f < x["end"] + 1.0), None)
+        if x is None:
+            return ""
+        return NAMES[f"ghost_{x['kind'] if x['kind'] == 'air' else 'ground'}_{x['state']}"].format(
+            a=round(x["start"]), b=round(x["end"]), cm=round(100 * x["off"]))  # fmt: skip
+
+    def ghost_layer(self) -> dict | None:
+        from ..character.motion import PHYSICS
+
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        return next((x for x in (c.layers if c is not None else []) if x["name"] == PHYSICS), None)
+
+    def accept_ghost(self) -> None:
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        span = self._ghost_range(c) if c is not None else None
+        if span is not None:
+            s = float(c.fps) / float(self.w.engine.scene.settings.fps)
+            self.w._graph_edit("physics_accept", name=self.name, start=span[0] / s, end=span[1] / s, weight=self.ghost_weight)
+
+    def drop_ghost(self) -> None:
+        from ..character.motion import PHYSICS
+
+        if self.ghost_layer() is not None:
+            self.w._graph_edit("anim_layer", name=self.name, layer=PHYSICS, remove=True)
+
+    def ghost_shapes(self) -> list:
+        """The path of the body's weight, the ghost's path, and the ghost's bones at this frame."""
+        from ..character.motion import TOUCH, turn
+
+        g = self.ghost_data
+        if not self.ghost_on or g is None or self.lim is None or len(g.q) == 0:
+            return []
+        out = []
+
+        def path(points, token, width, alpha):
+            if len(points) > 1:
+                line = np.stack([points[:-1], points[1:]], 1).reshape(-1, 3)
+                out.append(HV.Shape("", token, lines=line, width=width, alpha=alpha))
+
+        com, mine, fr = g.com + self.offset, g.track.com + self.offset, g.track.frames
+        path(mine, "rig.room", 1.0, 0.6)
+        for x in g.spans:
+            i = np.flatnonzero((fr >= x["start"] - 1.0) & (fr <= x["end"] + 1e-6))  # joined to the span before
+            path(com[i], f"ghost.{'open' if self.ghost_note else x['state']}", PATH_PX, 0.9)
+        c = self.w.engine.scene.find(self.name)
+        f = self.time() * float(c.fps) if c is not None else 0.0
+        n = int(np.argmin(np.abs(fr - f)))
+        if abs(fr[n] - f) > 1.0 or self.ghost_note:
+            return out
+        if g.off[n] > TOUCH:
+            _, t = self.lim.world(np.asarray(g.q[n], float)[None])
+            t = t[0] @ turn(g.root[n, 3]).T + g.root[n, :3] + self.offset
+            at = {j: t[i] for i, j in enumerate(self.lim.sk.joints)}
+            segs = [p for a, b in self.bones for p in (at[b], at[a])]
+            out.append(HV.Shape("", "rig.ghost", lines=np.array(segs), width=2.5, alpha=0.85))
+            out.append(HV.Shape("", "rig.ghost", lines=np.array([mine[n], com[n]]), width=1.5, alpha=0.9))
+        out.append(HV.Shape("", "rig.ghost", dots=np.array([com[n]]), dot=BOX_PX * 0.7))
+        return out
 
     # ---------------------------------------------------------------- pose library
     def poses(self) -> list[str]:
@@ -619,6 +920,20 @@ class RigControls:
         return [(nice(j), m, self.why.get(j, "")) for j, m in rows if m < NEAR]
 
 
+def _hips(lim) -> str | None:
+    """The joint that carries the whole body: the lowest one every turning joint hangs from."""
+    chains = [set(_ups(lim, j)) for j in {int(j) for j in lim._dof_joint}]
+    shared = set.intersection(*chains) if chains else set()
+    return lim.sk.joints[max(shared, key=lambda j: len(_ups(lim, j)))] if shared else None
+
+
+def _ups(lim, j: int) -> list[int]:
+    out = []
+    while (j := int(lim.parents[j])) >= 0:
+        out.append(j)
+    return out
+
+
 def control_euler(lim, q) -> dict:
     from splatchar.rig import control
 
@@ -671,12 +986,12 @@ class LiveFlesh:
         return (name, obj["package"], tuple(obj.get("position", (0.0, 0.0, 0.0))), obj.get("flesh", {})) == (
             self.name, self.package, self.position, self.flesh_settings)
 
-    def request(self, euler: dict, character=None, time: float = 0.0, fps: float = 24.0) -> None:
+    def request(self, euler: dict, character=None, time: float = 0.0, fps: float = 24.0, root=None) -> None:
         """Pose to ``euler``; ``character`` (a copy of the scene Character) and ``time`` give the muscles'
-        activation at that time."""
+        activation at that time, ``root`` (x, y, z, yaw) where a drag has the body (default: where its keys do)."""
         with self._cv:
             self.asked += 1
-            self._want = (self.asked, dict(euler), (character, float(time), float(fps)))
+            self._want = (self.asked, dict(euler), (character, float(time), float(fps)), root)
             self._cv.notify()
 
     def request_ghosts(self, ghosts: list[tuple[str, dict, float]], character=None, fps: float = 24.0) -> None:
@@ -749,7 +1064,7 @@ class LiveFlesh:
                 if not self._emit():
                     return
                 continue
-            n, euler, act_at = want
+            n, euler, act_at, root = want
             try:
                 pts, tris, ms = proc.pose(build, euler, _activation(*act_at))
             except FleshError as e:
@@ -761,7 +1076,7 @@ class LiveFlesh:
             failures = 0
             self.error, self.device = None, proc.device
             self.ms = ms
-            self.mesh = {"points": _placed(pts, self.position, act_at), "triangles": tris}
+            self.mesh = {"points": _placed(pts, self.position, act_at, root), "triangles": tris}
             self.done, self.done_at = n, time.perf_counter()
             if not self._emit():
                 return
@@ -777,12 +1092,16 @@ def _alive(w) -> bool:
         return True
 
 
-def _placed(points, position, act_at):
-    """The posed skin moved by the keys' root track at that time (an imported walk); unchanged without one."""
+def _placed(points, position, act_at, root=None):
+    """The posed skin moved to ``root``, or by the keys' root track at that time (an imported walk); unchanged without
+    either."""
     character, t, _fps = act_at
+    from ..solvers.character import place_points, root_at
+
+    if root is not None:
+        return place_points(points, position, root) if any(root) else points
     if character is None:
         return points
-    from ..solvers.character import place_points, root_at
 
     return place_points(points, position, root_at(character, t))
 

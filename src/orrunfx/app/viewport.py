@@ -764,6 +764,10 @@ class ViewportControls:
                 return
             drag, args = self._handle_drag[:2]
             self._handle_drag = None
+            if getattr(drag.g, "clicks", False) and drag.still(e.position()):  # a click, not a drag
+                if args is not None and self.on_handle_cancel:
+                    self.on_handle_cancel(drag.g)
+                args = {"click": True}
             if args is not None and self.on_handle:
                 self.on_handle(drag.g, drag.part, args, True)
             self.update()
@@ -823,6 +827,8 @@ class ViewportControls:
             return
         if self._handle_drag is not None:
             drag, args, virt, last = self._handle_drag
+            if args is None and getattr(drag.g, "clicks", False) and drag.still(e.position()):
+                return  # it may still be a click
             mods = e.modifiers()
             # Shift: fine control (the handle follows a tenth of the mouse); Ctrl: snap to grid / 5 degree steps
             virt = virt + (e.position() - last) * (HANDLE_FINE if mods & Qt.ShiftModifier else 1.0)
