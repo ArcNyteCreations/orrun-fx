@@ -91,3 +91,5 @@ primitives (Blender export keeps what it had).
   so the light would come out wrong; a proper fix samples the emission tiles themselves.
 - **Found on the way:** the cook scheduler queued a node twice when its only uncooked input was cached, so a node after it
   could start before its inputs (`core/evaluator.py`, fixed, test added).
+- **App finals on an RTX 4080** (9; `app/effects_shot_gpu.py`, 1600 x 900, 512 samples): black hole 33 s, lightning 43 s, spell 43 s,
+  shockwave 44 s, force field 92 s, beam 98 s, portal 103 s.
