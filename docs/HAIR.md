@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Partly stale: Gaussian/splat hair sections (H1-H4) predate 'hair = real strands'. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Hair, fur and creature appendages
 
 Orrun FX grows, simulates and renders hair, fur and every other thing that grows out of a skin:

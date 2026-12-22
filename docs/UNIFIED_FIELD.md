@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Size tables using Gaussians/SplatSet are legacy measurements; splats are import/export only.
+
 # Unified material field
 
 One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,

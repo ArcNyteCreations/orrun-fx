@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** As of 2026-12-14. FR1/U6 text about a Warp path tracer is history: the renderer is Slang/Vulkan. Current state: STATE.md.
+
 # Orrun FX: full roadmap, every track (as of Monday Dec 14, 2026, 10:30 AM Pacific)
 
 The plan for every track: the direction the owner locked in on Dec 14, the priority order, each track's state and

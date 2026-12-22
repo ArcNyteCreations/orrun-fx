@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Covers work until Dec 17. START_HERE.md and STATE.md are current.
+
 # Project instructions to paste
 
 Paste the block below into your Claude project's instructions (or a CLAUDE.md in your own workspace). It is the

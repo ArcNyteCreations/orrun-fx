@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Grown-body / anny / tissue-layer work stopped 2026-12-20 (import-base replaced it); read as history. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Anatomical rig: bones, simulated muscles, fat and skin, for humans and creatures
 
 Status: design (2026-12-12). Phases A1 to A10 below, one PR each, each with a gate that must pass

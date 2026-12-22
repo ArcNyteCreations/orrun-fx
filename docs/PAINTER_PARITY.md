@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Stale: written for painting on splats with Warp bakers. Current plan: Substance-style painter for fields (texturing build, docs/handoff/STATE.md).
+
 # Paint feature checklist: Substance 3D Painter (and what Blender and Houdini add)
 
 This maps what Substance 3D Painter does to **Paint**, Orrun FX's own texture painter, so nothing important is missed. Paint has no product name of its own: it is the Paint window and toolbar inside Orrun FX. It is the painting companion to [FEATURE_PARITY.md](FEATURE_PARITY.md) and [GARMENT_PARITY.md](GARMENT_PARITY.md). It was built from Substance 3D Painter's **public user guide and release notes only** (links at the end), plus the public Blender and Houdini docs. Every feature is our own code, with our own UI and our own presets. No Substance assets, smart materials, file internals or interface designs are copied, and nothing in Orrun FX needs a Substance licence.

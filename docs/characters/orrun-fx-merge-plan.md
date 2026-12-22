@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** HISTORICAL (Dec 12 InsideOut merge). Contains OpenGL/gsplat/Warp content; archive candidate, see docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Plan: moving character generation into Orrun FX
 
 *12 December 2026, revised the same day. Status: plan only. Nothing in Orrun FX changes until the move PR there is opened from the Orrun FX project.*

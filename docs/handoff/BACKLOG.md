@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Dec 13 judge round. Its 'stays a Python + Qt + Warp app' reasoning predates simkit (sims moving to Slang). Current state: STATE.md.
+
 # Ranked backlog from the first deep review round (2026-12-13)
 
 One deep round on main at `34910d8`: four temporary code judges (architecture, principles, security, researcher;

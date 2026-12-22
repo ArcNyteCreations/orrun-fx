@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Written for the Dec 17 handover: the splatchar install, the llvmpipe GL test and Warp advice are out of date (OpenGL viewport removed in PR 583). Runner facts: STATE.md section 4.
+
 # Setup for a new driver
 
 ## 1. Access

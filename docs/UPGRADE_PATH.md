@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Partly stale: the OpenGL viewport was removed in PR 583 and Warp is retired for rendering. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Upgrade path after 1.0
 
 How Orrun FX keeps up as the technology under it changes, without breaking artists' scenes. It is written before 1.0 on purpose: several of these rules need hooks in the code now, and they cost far more to add later.

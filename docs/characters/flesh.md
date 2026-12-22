@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Grown-body / anny / tissue-layer work stopped 2026-12-20 (import-base replaced it); read as history. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Fat and skin (phase 3)
 
 A layer of fat and skin that slides over the muscles and jiggles, written in Warp

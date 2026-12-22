@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** HISTORICAL (Phase 1). Assumes Warp/Newton and an OpenGL viewport; both are gone or going. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Phase 1 spec: multi-solver coupling framework
 
 ## Goal
