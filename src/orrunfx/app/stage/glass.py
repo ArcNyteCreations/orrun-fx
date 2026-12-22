@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -678,11 +678,11 @@ class AppFilter(QObject):
 
 
 @contextmanager
-def filters_paused(app: QApplication):
+def filters_paused(app: QCoreApplication):
     """Take every ``AppFilter`` off ``app`` for the block. A new stylesheet sends about 25 events to each widget and
     none of them is one these filters act on: with them on, a theme switch took twice as long,
     and longer again for each window (issue 634)."""
-    found = [f for w in app.topLevelWidgets() for f in w.findChildren(AppFilter)]
+    found = [f for w in QApplication.topLevelWidgets() for f in w.findChildren(AppFilter)]
     for f in found:
         app.removeEventFilter(f)
     try:
