@@ -85,7 +85,8 @@ column (`ground_cell`), so what stands under a roof stays dry and clear of snow,
 
 ## What you see
 - **Lit** and **Rendered** draw clouds as volumes, wet ground (darker, smoother), puddles, snow, and the drops and flakes
-  round the camera. Drops too far off to be seen one by one are haze. Rain throws up small splashes where it lands and
+  round the camera. Drops too far off to be seen one by one are haze (under a sky cover only a thin veil, so the clouds stay visible).
+  No drops are drawn more than 4 km from the scene's middle. Rain throws up small splashes where it lands and
   rings the puddles.
 - **Rain is drawn stronger than real.** A real drop smeared over an exposure is only a few percent opaque, and filmed rain is
   lit from behind to show at all. Here every drop is a clear streak as long as it falls in 1/100 s, or in the shutter's

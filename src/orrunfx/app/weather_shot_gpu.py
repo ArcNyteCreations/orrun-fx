@@ -33,10 +33,12 @@ SHOTS = {
     "storm": ("plain", "storm", ALONE, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
     "storm_young": ("plain", "storm", {**ALONE, "head_start": 28.0}, "clear_noon", (-38_000.0, -30_000.0, 60.0), (0.0, 0.0, 6500.0), 38.0, 1),
     # the whole sky: the simulated storm in the storm cover with a bolt in the frame; a yard under it; all without a simulation
-    "sky_storm": ("plain", "storm", {"lightning": 20.0}, "under_storm", (-17_000.0, -13_000.0, 40.0), (0.0, 0.0, 3500.0), 55.0, 43),
+    "sky_storm": ("yard", "storm", {"lightning": 20.0, "seed": 1397, "lo": [-43_500.0, -22_400.0, 0.0],
+                                    "hi": [20_500.0, 41_600.0, 16_000.0]},  # it stands 15 km behind the yard
+                  "under_storm", (5.0, -9.5, 1.5), (-1.96, -1.2, 3.6), 55.0, 7),
     "sky_yard": ("yard", "storm_sky", {"lightning": 30.0, "seed": 33}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 2.4), 50.0, 9),
-    "sky_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5, "cover": "broken"}, "clear_noon",
-                 (-3600.0, -3900.0, 2500.0), (200.0, 0.0, 900.0), 50.0, 1),
+    "sky_snow": ("range", "snowfall", {"fall": "none", "start_snow": 2.5, "cover": "broken", "cover_height": 2.6}, "clear_noon",
+                 (-3600.0, -3900.0, 2400.0), (200.0, 0.0, 2000.0), 50.0, 1),
     # from the ground near its edge, the sun behind it
     "storm_dark": ("plain", "storm", ALONE, "clear_noon", (-19_000.0, -15_000.0, 40.0), (0.0, 0.0, 4800.0), 55.0, 1),
 }
@@ -254,7 +256,7 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else ("sky_storm", "sky_yard", "sky_snow", "tray", "yard_rain"):
+    for part in parts.split(",") if parts else ("sky_yard", "sky_snow", "sky_storm", "yard_rain"):
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)

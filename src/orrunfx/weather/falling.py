@@ -28,6 +28,8 @@ MAX_DROPS = 60_000
 LENS = {"rain": 300.0, "snow": 80.0}  # nearer than this many of its sizes a drop is on the lens
 BIG = 4.0  # splashes [1/m^2/s] for every mm/h
 SPLASH_LIFE, SPLASH_CELL = 0.12, 0.15  # [s], [m]
+FAR = 4000.0  # [m] this far from the world's middle no drops are drawn: what falls there is another place's weather, and
+# 32-bit positions are too coarse for millimetre drops
 LEAST = 1e-3  # mm/h: less than this is nothing falling
 BOX_DROPS = 40_000  # drops of a class in one box when it falls HEAVY
 HEAVY = {"rain": 50.0, "snow": 5.0}  # mm/h
@@ -245,6 +247,8 @@ def in_sight(w: dict, eye, forward, half_angle: float, cap: int = MAX_DROPS, bol
     the ground keeps out, and the splashes where rain lands. ``bold``: raindrops this many times their size, seen from
     as much further off. Drops on the lens, that would hide the scene, are left out."""
     out = []
+    if np.linalg.norm(eye) > FAR:
+        return out
     for kind in ("rain", "snow"):
         if w[kind] < LEAST:
             continue
@@ -314,7 +318,7 @@ def mesh(d: Drops, seed: int = 0, streak: float = 0.0):
         shape[..., 2:] *= flat
         P = d.pos[:, None] + 0.5 * d.size[:, None, None] * shape
         if streak > 0.0:
-            P += np.sign(v[:, 2])[None, :, None] * 0.5 * streak * d.vel[:, None]
+            P -= np.sign(v[:, 2])[None, :, None] * 0.5 * streak * d.vel[:, None]
             d = Drops(d.kind, d.pos, np.zeros_like(d.vel), d.size, d.index)
         n, F = len(v), f
         T = (F[None] + (np.arange(len(d.pos)) * n)[:, None, None]).reshape(-1, 3)

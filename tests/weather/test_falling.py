@@ -110,3 +110,18 @@ def test_a_streak_is_as_long_as_the_drop_falls():
     along = p @ (d.vel[0] / np.linalg.norm(d.vel[0]))
     assert np.ptp(along) == pytest.approx(0.01 * np.linalg.norm(d.vel[0]), abs=2.5e-3)
     assert not vel.any()  # its blur is its shape
+
+
+def test_a_streak_keeps_its_faces_outward():
+    """Turned inside out, a drop's glass bends light the wrong way round."""
+    d = F.falling("rain", 20.0, (3.0, 0.0), 1.0, (0.0, 0.0, 2.0), (1.0, 0.0, 0.0), 0.5)
+    p, t, _ = F.mesh(d, streak=0.01)
+    a, b, c = (p[t[:, k]] - np.repeat(d.pos, 20, axis=0) for k in range(3))
+    volume = np.einsum("ij,ij->i", a, np.cross(b, c)).reshape(len(d.pos), 20).sum(1)
+    assert len(volume) > 100 and (volume > 0.0).all()
+
+
+def test_no_drops_are_drawn_far_from_the_worlds_middle():
+    w = {"rain": 20.0, "snow": 0.0, "wind": (0.0, 0.0), "time": 1.0, "seed": 0}
+    assert F.in_sight(w, (0.0, 0.0, 2.0), (1.0, 0.0, 0.0), 0.5)
+    assert not F.in_sight(w, (2.0 * F.FAR, 0.0, 2.0), (1.0, 0.0, 0.0), 0.5)

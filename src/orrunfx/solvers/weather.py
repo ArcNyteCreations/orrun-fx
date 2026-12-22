@@ -23,6 +23,8 @@ def owner(name: str) -> str:
     return name.removesuffix(SNOW).removesuffix(PUDDLES)
 
 
+VEIL = 0.15  # of the asked rain's haze lies under the whole of a cloud cover: showers are a few kilometres wide, and as
+# much from here to the horizon would hide the sky
 REDRAW = 0.04  # the drawn snow and puddles are made again when a column has changed by this many cells
 
 
@@ -185,7 +187,7 @@ class WeatherSolver:
             wind = tuple(self.air.base[min(int(up / w.cell), self.air.nz - 1) + 1, 6:8])
         if np.hypot(*wind) < 1.0:
             wind = (4.0, 1.5)  # a sky never stands quite still
-        falls = 0.0 if w.fall == "clouds" else SIMILARITY * falling.haze({"rain": self.rate[0], "snow": self.rate[1]})
+        falls = 0.0 if w.fall == "clouds" else VEIL * SIMILARITY * falling.haze({"rain": self.rate[0], "snow": self.rate[1]})
         return cover.over(w, storm, lattice, time, wind, falls, full, self._cover)
 
     def _simulated(self, full: bool) -> dict | None:
