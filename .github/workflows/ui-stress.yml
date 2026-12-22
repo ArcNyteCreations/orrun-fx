@@ -4,8 +4,7 @@ name: ui-stress
 # resizing). Every PR already runs a short version inside the normal test suite.
 on:
   # no push to main (owner 2026-12-20): nightly only; every PR runs the short version in the test suite
-  schedule:
-    - cron: "17 9 * * *"  # nightly
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
     inputs:
       seeds:

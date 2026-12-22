@@ -5,8 +5,7 @@ name: components-clean-install
 # variables must point at them, Blender must start, the update check must find nothing, and uninstall
 # must leave nothing behind. Weekly, by hand, and when this file changes (the downloads are ~400 MB).
 on:
-  schedule:
-    - cron: "41 7 * * 1"
+  # Mondays: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   pull_request:
     paths:
       - .github/workflows/components-clean-install.yml

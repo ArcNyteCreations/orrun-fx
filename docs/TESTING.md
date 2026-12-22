@@ -51,7 +51,7 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 
 | | Pull request (quick tier) | Merge to main, nightly, hand-started |
 | --- | --- | --- |
-| Linux tests | test files the change can affect (see below), Python 3.13, quick tier | full, Python 3.12 and 3.13, coverage (80% floor) |
+| Linux tests | test files the change can affect (see below), Python 3.13, quick tier | full, Python 3.12 and 3.13, coverage (77% floor, a ratchet: owner 2026-12-20) |
 | Windows tests | the same files, Python 3.13, quick tier | full, Python 3.12 and 3.13 |
 | Timing tests (`serial`) | not run (their limits only warn on PRs) | run alone, limits enforced nightly |
 | Static checks (ruff, ty ratchet, lock, pins) | yes | yes |
@@ -135,7 +135,7 @@ one. A changed test file always runs. Files the map doesn't know (new modules, t
 static import graph. The whole suite runs instead when a shared file changes (pyproject, tests.yml, the root
 conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than 80% of the test files,
 when a module is deleted, or when a changed file can't be mapped (native code, data folders with no module).
-Coverage and its 80% floor are measured only on full runs. Something the selection misses is caught by the
+Coverage and its floor (77%, raised whenever a full run clears it by a point) are measured only on full runs. Something the selection misses is caught by the
 nightly's full run, where the CI doctor reports it.
 
 Windows tests run on GitHub's runners first, and on the PC's spare runner only when those are full (see docs/CLOUD_GPU.md). Main's branch
@@ -152,7 +152,7 @@ No test is skipped to save time.
 
 Every night the whole suite also runs in a new shuffled order (pytest-randomly, seeded with the run
 number), so a test that only passes after another one shows up. CI fails if line coverage drops
-below 80% (measured without the ZOZO, Blender and GPU jobs, which test their code separately).
+below the floor, 77% since 2026-12-20 (measured without the ZOZO, Blender and GPU jobs, which test their code separately).
 
 ## Self-healing CI
 
@@ -201,11 +201,16 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
     main is red: failing tests, a failed build or install step, or a workflow file so invalid it never started
     (it then shows up under its path instead of its name). The issue lists each red workflow and why, and is
     closed when all of them are green again;
-  - starts a nightly workflow by hand (`tests`, `gpu-tests` with `nightly`, `ui-stress`, `mutation`) when its
-    last nightly run is over 26 hours old, so a schedule that doesn't fire can't silently skip the nightly
-    tests;
+  - starts `nightly.yml` when its hours are open and no run of it is going or done, so a schedule that doesn't
+    fire can't silently skip the nightly tests. It never re-runs a nightly outside those hours;
   - once a day writes a short report (green first try, green after retry, failures by cause, stuck jobs,
     queue wait, PR run time, quarantined tests) to the `CI health` issue.
+- **Nightly runs stay between 03:00 and 09:00 Pacific**, summer and winter (owner 2026-12-22: Arc uses the PC the
+  rest of the day). `nightly.yml` (`src/orrunfx/cloud/nightly.py`) starts them all: the ones on GitHub's runners at
+  once, the ones on Obelisk one after another while they still fit, most important first. At 08:50 it cancels what
+  is still going. The nightly and Monday workflows have no `schedule` of their own, because GitHub starts cron
+  lines here 5 to 10 hours late. A new nightly workflow goes on the lists in `nightly.py`, with its usual minutes
+  if it needs Obelisk; the lists hold more than fits in six hours, and the run's log says what was left out.
 - **A running check on main always finishes.** On a pull request a newer commit cancels the older run; on main
   only a run still *waiting* is replaced by the newer merge (one at a time per workflow). Cancelling running
   main runs at every merge left main with no finished `tests` or `gpu-tests` result for hours.

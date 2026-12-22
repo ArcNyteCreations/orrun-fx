@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from orrunfx.cloud import full_runs, pr_tier
+from orrunfx.cloud import full_runs, nightly, pr_tier
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -92,7 +92,8 @@ def test_main_and_nightly_still_run_everything_the_pr_tier_leaves_out():
     wf = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
     on = wf.get("on", wf.get(True))
     # merges start no tests run of their own (Tora 2026-12-15): the queue and the nightly cover main
-    assert {"schedule", "workflow_dispatch", "merge_group"} <= set(on) and "push" not in on
+    assert {"workflow_dispatch", "merge_group"} <= set(on) and "push" not in on
+    assert "tests" in nightly.BY_NAME
     for job in ("test", "test-windows"):
         env = wf["jobs"][job]["env"]
         assert "pull_request" in env["ORRUNFX_PR_TIER"], job  # the tier is on for PRs only
@@ -100,7 +101,7 @@ def test_main_and_nightly_still_run_everything_the_pr_tier_leaves_out():
         won = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
         won = won.get("on", won.get(True))
         assert "workflow_dispatch" in won, name  # the release gate starts a missing full run on the tag itself
-        assert "push" in won or "schedule" in won, name  # and main gets full runs without a person
+        assert "push" in won or name.removesuffix(".yml") in nightly.BY_NAME, name  # and main gets full runs without a person
 
 
 def test_changes_log_from_titles_history_and_decision_files(tmp_path, monkeypatch):
@@ -166,8 +167,7 @@ def test_look_still_saves_only_when_collecting(tmp_path, monkeypatch):
 
 def test_hand_run_gates_run_nightly_without_a_person():
     for name in ("pyro-look.yml", "pod-crash-gate.yml", "gpu-tests.yml"):
-        wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
-        assert "schedule" in wf.get("on", wf.get(True)), name
+        assert name.removesuffix(".yml") in nightly.BY_NAME, name
         if name != "gpu-tests.yml":
             assert "look_judge" in (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), name
 
