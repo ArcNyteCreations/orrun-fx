@@ -214,6 +214,8 @@ class LiveCut:
             d = whole(f["depth"] + k * float(along), 1e-3)
             over = None if self.cutter and f["mode"] == "slice" else PAST.get(f["mode"])
             # pulled out past the face a pocket is a boss, and a boss pushed in is a pocket
+            if f["mode"] == "join" and self.chosen in CUTS:  # grabbed again out there: back to the cut it was
+                over = self.chosen
             self.mode = over if d < 0 and over else f["mode"]
             self.depth = float(max(abs(d) if over else d, 1e-4))
         elif self.drive == "top":
@@ -297,14 +299,24 @@ class LiveCut:
         if self.cutter is not None and mode != self.mode and not {mode, self.mode} <= {"cut", "join"}:
             raise FieldError("a reopened cutter can only switch between cut and join")
         self.mode = self.chosen = mode
+        if self.drive == "top" and mode not in CUTS:  # a block's top is its height
+            self.grab("depth")
 
-    def again(self, node: str, at, face: dict) -> LiveCut:
-        """The same cut as a new one, on ``node`` with its middle at ``at`` on ``face`` (``gestures.face_frame``)."""
+    def again(self, node: str, f, face: dict) -> LiveCut:
+        """The same cut as a new one, on ``node`` (its field is ``f``) with its middle where ``face``
+        (``gestures.face_frame``) was hit."""
         R = np.stack([face["x"], face["y"], face["normal"]], 1)
-        cut = LiveCut(node, at, R, json.loads(json.dumps(self.p)), self.depth, self.mode, self.lift, self.inset_width)
-        cut.low = self.low
+        cut = LiveCut(node, face["point"], R, json.loads(json.dumps(self.p)), self.depth, self.mode, 0.0, self.inset_width)
+        lo, hi = f.bounds()
+        cut.low = 0.01 * float(np.max(np.asarray(hi) - np.asarray(lo)))  # this part's, as gestures.draw_cut has it
+        cut.lift = cut.low + max(self.lift - self.low, 0.0)
+        cut.chosen = self.chosen
         cut._about(face)
         return cut
+
+    def state(self) -> tuple:
+        """Everything a confirm would write, to tell whether anything was changed."""
+        return self.mode, self.depth, json.dumps(self.params(), default=float, sort_keys=True)
 
     def _about(self, face: dict) -> None:
         """Copies in a ring and mirrors are about the middle of the part's face until told otherwise."""

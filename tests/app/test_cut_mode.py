@@ -300,6 +300,9 @@ def test_l_takes_the_cut_under_the_mouse_and_steps_back(hand):
     assert w.cut_mode.cut.cutter == second
     hand.key(Qt.Key_L)
     assert w.cut_mode.cut.cutter == first
+    hand.key(Qt.Key_J)  # changed by a key alone: L must not drop it
+    hand.key(Qt.Key_L)
+    assert w.cut_mode.cut.cutter == first and w.cut_mode.cut.mode == "join"
     hand.key(Qt.Key_Escape)
     assert w.engine.scene.graph == before
     hand.move((0.0, 0.14, TOP))  # on no cut: the last one
@@ -317,13 +320,16 @@ def test_ctrl_double_click_repeats_the_last_cut(hand):
     hand.wait(lambda: len(hand.nodes()) == 3 and not w.busy)
     last = w.cut_mode.last
     spot = hand.px((0.1, 0.05, TOP))
-    QTest.mouseClick(v, Qt.LeftButton, Qt.ControlModifier, spot)
+    QTest.mousePress(v, Qt.LeftButton, Qt.ControlModifier, spot)
+    hand.move(spot + QPoint(2, 1), Qt.ControlModifier, Qt.LeftButton)  # the hand slips a little
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.ControlModifier, spot + QPoint(2, 1))
+    assert w.cut_mode.cut is None
     QTest.mouseDClick(v, Qt.LeftButton, Qt.ControlModifier, spot)
     cut = w.cut_mode.cut
     assert cut is not None and cut is not last and cut.cutter is None and v.field_drag is None
     assert cut.at == pytest.approx([0.1, 0.05, TOP], abs=2e-3) and cut.depth == last.depth
     assert cut.p["corner"] == last.p["corner"] > 0 and cut.p["size"] == last.p["size"]
     assert cut.p["mirror_at"][:2] == pytest.approx([-0.1, -0.05], abs=2e-3)  # still the middle of the part
-    hand.key(Qt.Key_Return)
+    hand.key(Qt.Key_Space)  # as deep as the last one, not right through
     hand.wait(lambda: len(hand.nodes()) == 4 and not w.busy)
-    assert hand.shown().distance(np.array([[0.1, 0.05, TOP - 0.002]]))[0] > 0
+    assert abs(hand.shown().distance(np.array([[0.1, 0.05, TOP - last.depth]]))[0]) < 1e-6

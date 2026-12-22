@@ -474,3 +474,31 @@ def test_the_top_alone_and_the_whole_cutter_can_be_raised():
     again.key("J")
     with pytest.raises(LC.FieldError):
         again.key("O")
+
+
+def test_a_slice_grabbed_again_above_the_face_goes_back_in_as_a_slice():
+    e = engine()
+    cut, _ = drawn(e, "slice")
+    cut.grab("depth")
+    cut.drag(-0.03, (0.0, 0.0))
+    assert cut.mode == "join"
+    cut.grab("depth")  # Shift, Tab or an orbit does this
+    cut.drag(-0.03, (0.0, 0.0))
+    assert cut.mode == "slice"
+
+
+def test_join_while_the_top_is_grabbed_gives_the_mouse_the_height():
+    cut, _ = drawn(engine())
+    assert cut.key("O") and cut.key("J") and cut.drive == "depth"
+
+
+def test_a_repeated_cut_stands_out_as_far_as_its_own_part_needs():
+    e = engine()
+    cut, f = drawn(e)
+    cut.lift += 0.02  # its top raised
+    cut.drag(-0.03, (0.0, 0.0))
+    e.create_node("field_box", "chip", {"size": [0.05, 0.05, 0.02]})
+    chip = e.field("chip")
+    got = cut.again("chip", chip, GS.face_frame(chip, e.scene.graph, [0.0, 0.0, 1.0], DOWN))
+    assert got.low == pytest.approx(0.0005, rel=0.05) and got.lift == pytest.approx(got.low + 0.02)
+    assert got.mode == "join" and got.chosen == "cut" and got.depth == cut.depth
