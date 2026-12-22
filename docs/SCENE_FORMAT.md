@@ -42,6 +42,8 @@ Every `.orrun` file starts with its format:
 | 17 | `graph.props`: each object's small settings (relations, sets, instancing, motion paths, delta transform and locks, visibility and ray visibility, viewport display, custom properties), stored only where changed from the default (`scene/object_props.py`, [UI_DESIGN.md](UI_DESIGN.md) Lens trays). Older files have none: every setting at its default |
 | 18 | `settings.cloth_groups` (the cloth solver is picked per contact group, [CLOTH.md](CLOTH.md)), `pin` and `group` on garments, straps and hardware. Older files get `cloth_groups` off: the scene-wide `cloth_backend` decides, as saved |
 | 19 | `lighting`: the shot's lights, world, sweep, fog and exposure as a Look dict ([plans/lighting.md](plans/lighting.md)). Older files have none: they render with the viewport studio, as saved |
+| 20 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
+| 21 | Character animation is frame channels: `characters[].channels` (`{"<joint>.rx": keys, "root.x": keys, "muscle:<name>": keys}`, frames at `characters[].fps`) and an optional scene-level `anim` store ([ANIMATION.md](ANIMATION.md), [plans/rig-foundation.md](plans/rig-foundation.md)). Older files' `keys` (seconds) and `muscles` become channels at the scene fps; every pose plays back the same |
 
 ## Node versions
 
@@ -66,3 +68,8 @@ version's code even after a newer one ships, so an old shot looks the same when 
 - Node version changes that are not format steps: **MPM Body 2** (Dec 2026) offers `powder_snow` and
   `packed_snow` (cohesive Cam-Clay, docs/MPM.md "Snow") in place of `snow`. Version 1 keeps cooking Stomakhin's
   snow; upgrading turns `snow` into `packed_snow` and resets Hardening to the preset (its meaning changed).
+- **Gas Domain and MPM Domain without a box** (Dec 2026, owner decision before any user scenes existed): both
+  domains changed in place, not as a new version. Their `lo`/`hi` now mark where the sim starts, and only sides
+  set closed are walls; smoke, sand, mud and snow spread past the rest. New parameters `pad` and `max_tiles` (gas),
+  and `kill_below` and `max_blocks` (MPM), are in `ADDED_PARAMS`. Old files open, but their sims are open from then on.
+  `tests/data/scenes/format19-open-smoke-and-sand.orrun` holds the new behaviour (plan docs/plans/sims-cache-boxless.md).

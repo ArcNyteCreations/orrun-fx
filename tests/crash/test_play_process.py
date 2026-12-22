@@ -78,3 +78,40 @@ def test_a_refused_edit_keeps_the_play_process():
         assert w.live is first and frames[-1].frame == 3  # play carries on, never back to frame 0
     finally:
         w.shutdown()
+
+
+def test_an_edited_key_carries_play_on_from_the_checkpoint_before_it(monkeypatch):
+    """C4 (docs/plans/sims-cache-boxless.md): play keeps the frames before the first one an edit changes and carries
+    on from the newest checkpoint before it; its frames equal a fresh run of the edited scene."""
+    import copy
+
+    from orrunfx.scene.scene import AnimatedBox, Keyframe, RigidBox, Scene, Settings, Tank
+
+    monkeypatch.setenv("ORRUNFX_CHECKPOINT_FRAMES", "10")
+
+    def scene(x_last):
+        s = Scene(settings=Settings(device="cpu", repeatable=True), tank=Tank((-1, -1, 0), (1, 1, 2)))
+        s.animated_boxes.append(AnimatedBox("pusher", (0.1, 0.1, 0.1), [
+            Keyframe(0.0, (-0.6, 0.0, 0.1)), Keyframe(0.4, (-0.4, 0.0, 0.1)), Keyframe(0.8, (-0.2, 0.0, 0.1)),
+            Keyframe(1.2, (0.0, 0.0, 0.1)), Keyframe(1.6, (x_last, 0.0, 0.1))]))
+        s.rigid_boxes.append(RigidBox("b", (0.2, 0.0, 0.1), (0.08, 0.08, 0.08), density=400.0))
+        return s
+
+    e = Engine(scene(0.6))
+    w = SimWorker(e, sim_process=True)
+    frames = []
+    w.frameReady.connect(frames.append)
+    try:
+        w._run("step", {"frames": 30})
+        new = copy.deepcopy(e.scene)
+        k = new.animated_boxes[0].keys[-1]
+        new.animated_boxes[0].keys[-1] = Keyframe(k.time, (0.9, 0.0, 0.1))
+        e.scene = new
+        e.changes += 1
+        w._run("step", {"frames": 1})
+        assert frames[-1].frame == 11  # first changed frame 19 (key two back at 0.8 s): checkpoint 10, then one step
+        ref = Engine(copy.deepcopy(new))
+        ref.step(11)
+        assert np.array_equal(frames[-1].bodies, ref.sim.solvers["rigid"].body_transforms())
+    finally:
+        w.shutdown()

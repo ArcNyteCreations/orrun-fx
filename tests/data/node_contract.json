@@ -1350,6 +1350,8 @@
    ],
    "max_steps": 8,
    "max_temperature": 2200.0,
+   "max_tiles": 100000,
+   "pad": 2,
    "sides": "ground",
    "smoke_weight": 0.0,
    "soot": 0.4,
@@ -1394,6 +1396,8 @@
    ],
    "max_steps": 8,
    "max_temperature": 2200.0,
+   "max_tiles": 100000,
+   "pad": 2,
    "sides": "ground",
    "smoke_weight": 0.0,
    "soot": 0.4,
@@ -1439,6 +1443,8 @@
    "look": "smoke",
    "max_steps": 8,
    "max_temperature": 1200.0,
+   "max_tiles": 100000,
+   "pad": 2,
    "sides": "ground",
    "smoke_weight": 0.0,
    "soot": 0.4,
@@ -2071,11 +2077,13 @@
     1.0,
     2.0
    ],
+   "kill_below": -10.0,
    "lo": [
     -1.0,
     -1.0,
     0.0
-   ]
+   ],
+   "max_blocks": 1000000
   }
  },
  "mpm_solver@1": {

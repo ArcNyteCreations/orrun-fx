@@ -75,7 +75,7 @@ class GasDomainSolver:
                          gravity=tuple(scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
                          smoke_weight=dom.smoke_weight, vorticity=dom.vorticity, wind=tuple(dom.wind),
                          scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid,
-                         velocity_advection=dom.velocity_advection)
+                         velocity_advection=dom.velocity_advection, pad=dom.pad, max_tiles=dom.max_tiles)
         if dom.velocity_advection not in VELOCITY_ADVECTION:
             raise ValueError(f"gas domain {dom.name!r}: velocity_advection must be one of "
                              f"{', '.join(VELOCITY_ADVECTION)}")
@@ -133,7 +133,19 @@ class GasDomainSolver:
         if dom.turbulence > 0.0:
             self.gas.forces.append((vk.VkTurbulence if self.vk else Turbulence)(
                 strength=dom.turbulence, size=dom.turbulence_size, seed=scene.settings.seed))
+        # unified cloth pushes the air back (format 20+, settings.cloth_unified): its drag impulses go in here
+        self.cloth_push = None
+        if getattr(scene.settings, "cloth_unified", False):
+            from ..gas.coupling import PointImpulses
+
+            self.cloth_push = PointImpulses()
+            self.gas.forces.append(self.cloth_push)
         self.reset()
+
+    def set_air_impulses(self, source: str, points, impulses) -> None:
+        """Cloth ``source`` pushed the air: impulses [N s] at points, put in at the next gas step (lagged)."""
+        if self.cloth_push is not None:
+            self.cloth_push.add(points, impulses)
 
     def _sources(self, frame: int) -> list[Source]:
         out = []
@@ -152,6 +164,8 @@ class GasDomainSolver:
 
     def reset(self) -> None:
         self.gas.reset()
+        if getattr(self, "cloth_push", None) is not None:
+            self.cloth_push._take()
         if self.burner is not None:
             self.burner.reset()
         self._calls = 0

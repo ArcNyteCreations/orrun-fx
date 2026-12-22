@@ -67,6 +67,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..anim import keys as _K
 from ..cloth import tools as CT
 from ..cloth.commands import PATTERN_COMMANDS
 from ..cloth.materials import library as fabric_library
@@ -243,7 +244,7 @@ PANELS = {
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
                    ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
                              "expansion")),
-                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps"))),
+                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps", "pad", "max_tiles"))),
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
@@ -3033,6 +3034,7 @@ class MainWindow(QMainWindow):
         from .errors import Toast
 
         self.stop()
+        self._resim = None  # an edit's rebuild that died: its old frames never come back on a later frame
         if self.cooking is not None:
             self._end_cook()
         if resumed >= 0:
@@ -3415,6 +3417,7 @@ class MainWindow(QMainWindow):
     def _clear_cache(self) -> None:
         self.frames.clear()
         self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
+        self._resim = None
         self._baked_frames = 0
         self._baked_gas = 0
         self.slider.cached_to = 0
@@ -3509,16 +3512,18 @@ class MainWindow(QMainWindow):
             self.stop()
 
     def _scene_changed(self, target: int) -> None:
-        """The scene was edited: rebuild, then re-cook up to target if auto-cook is on."""
+        """The scene was edited: rebuild, then re-cook up to target if auto-cook is on. The frames before the first
+        one the edit changes stay: the play process carries on from the newest checkpoint before it
+        (core/simcache.py), and the rebuilt sim's first frame says which one (``_on_frame`` drops the rest)."""
+        kept = dict(self.frames)
         self._clear_cache()
         here = self.slider.value()
         # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
         # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
         if not (self.auto_cook and target > 0) and here > 0:
             self._keep_playhead = here
+        self._resim = {"frames": kept, "cook": target if self.auto_cook and target > 0 else None}
         self.send("build")
-        if self.auto_cook and target > 0:
-            self.cook_to(target)
 
     # -- view controls ------------------------------------------------------------------------
     def toggle_repeatable(self) -> None:
@@ -4764,6 +4769,8 @@ class MainWindow(QMainWindow):
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
+        if message.startswith("build:"):
+            self._resim = None  # the rebuilt sim was refused: none of the old frames come back
         self.stop()
         if self.cooking is not None:
             self._end_cook()
@@ -4772,12 +4779,31 @@ class MainWindow(QMainWindow):
         self._refresh_scene()  # a refused command changes nothing, but never let the views drift from the engine
 
     def _on_frame(self, snap: Snapshot) -> None:
+        resim = getattr(self, "_resim", None)
+        hold = None
+        if resim is not None:  # the first frame of a sim rebuilt after an edit: it carries on from snap.frame
+            self._resim = None
+            if getattr(self.worker, "kept_play", None) is not None:  # only frames of the run play.orc carried on
+                for f, old in resim["frames"].items():
+                    if f < snap.frame:
+                        self.frames[f] = old
+            if snap.frame > 0:
+                hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
+        if hold is not None and self.cooking is None and not self.play_timer.isActive():
+            # an edit never moves the playhead: show the kept frame there, or the newest one before it
+            shown = self.frames.get(hold) or self.frames[max(f for f in self.frames if f <= max(hold, snap.frame))]
+            self.slider.update()
+            self._show(shown)
+            self.frame_label.setText(f"F {hold:03d}")
+            self.time_label.setText(f"{hold / (self.engine.scene.settings.fps or 24.0):.2f} s")
+            self._time_changed(hold)
+            return
         # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
         if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
             self._keep_playhead = None
@@ -4801,6 +4827,8 @@ class MainWindow(QMainWindow):
             self.cook_label.setText(f"Cooking {snap.frame} / {self.cooking['target']}")
             self._show_cook_badge(f"Live preview · cooking {snap.frame} / {self.cooking['target']}")
         self._show(snap)
+        if resim is not None and resim["cook"] is not None:
+            self.cook_to(resim["cook"])
 
     def _on_preview(self, snap: Snapshot) -> None:
         """The scene was edited and is not simulated: draw where everything starts (a garment fresh from the
@@ -6887,7 +6915,9 @@ class MainWindow(QMainWindow):
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
         fps = float(self.engine.scene.settings.fps)
         if command == "set_keyframes":
-            keys = [[float(k[0]) / fps, min(1.0, max(0.0, float(k[1]))), k[2]] for k in args["keys"]]
+            keys = [_K.make(_K.frame(k), min(1.0, max(0.0, float(_K.value(k)))), _K.interp(k), **_K.extras(k))
+                    for k in args["keys"]]  # fmt: skip
+            keys = _K.scale_time(keys, 1.0 / fps)
             self._graph_edit("char_rig_muscle_keys", name=name, muscle=muscle, keys=keys)
         elif command == "set_keyframe":
             self._graph_edit("char_rig_muscle_key", name=name, muscle=muscle, time=float(args["frame"]) / fps,
@@ -6909,7 +6939,7 @@ class MainWindow(QMainWindow):
         fps = float(self.engine.scene.settings.fps)
         channels, frames = {}, set()
         for m, keys in c.muscles.items():
-            fk = [[k[0] * fps, k[1], k[2]] for k in keys]
+            fk = _K.scale_time(keys, fps)
             frames |= {round(k[0]) for k in fk}
             a, b = min([lo, *(k[0] for k in fk)]), max([hi, *(k[0] for k in fk)])
             step = max(0.25, (b - a) / 300.0)
@@ -6965,7 +6995,7 @@ class MainWindow(QMainWindow):
             step = max(0.25, (hi - lo) / 300.0)
             fps = self.engine.scene.settings.fps
             for chan in sorted(set(n.get("anim", {})) | set(n.get("expr", {}))):
-                keys = [list(k) for k in n.get("anim", {}).get(chan, [])]
+                keys = [_K.copy(k) for k in n.get("anim", {}).get(chan, [])]
                 frames |= {k[0] for k in keys}
                 lo2 = min([lo, *(k[0] for k in keys)])
                 hi2 = max([hi, *(k[0] for k in keys)])

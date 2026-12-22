@@ -66,6 +66,9 @@ class _Handover:
         self.boxes: dict = {}
         self.fields = None
         self.meshes: dict = {}
+        self.sheet = None  # (source, points): cloth in the water (a porous sheet, set_surface)
+        self.sheet_j = None  # the impulse the cloth's drag gave the water since the water last stepped
+        self.last_sheet = None  # the water at the cloth after the last step, held between steps
         self.dt = 0.0
         self.pushed = None
         self.last_forces: dict = {}  # the forces of the last step, held between steps
@@ -115,6 +118,7 @@ class LiquidSolver:
         from ..flip.core import FlipCore
 
         self.device = device
+        self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
@@ -235,6 +239,9 @@ class LiquidSolver:
             return True
         if any(len(m[2]) and np.abs(m[2]).max() > 0.0 for m in t.meshes.values()):
             return True
+        j = getattr(t, "sheet_j", None)
+        if j is not None and np.abs(j).max(initial=0.0) > 0.0:
+            return True
         f = t.fields
         if f is not None and f.count and np.abs(f.velocity.numpy()).max() > 0.0:
             return True
@@ -270,6 +277,13 @@ class LiquidSolver:
         h, self._acc = self._acc, 0.0
         if self._t.pushed is None:
             self._push()
+        sheet = getattr(self._t, "sheet", None)
+        if sheet is not None or self.c.n_sheet:
+            pts = sheet[1] if sheet is not None else np.zeros((0, 3), np.float32)
+            j = getattr(self._t, "sheet_j", None)
+            j = j if j is not None and len(j) == len(pts) else np.zeros((len(pts), 3))
+            self.c.set_sheet(pts, j)  # every step, so an impulse is spent once
+            self._t.sheet_j = None
         self.c.run(h)
         self._t.dt = h
         self._t.pushed = None
@@ -309,6 +323,40 @@ class LiquidSolver:
         return False
 
     # -- coupling out -----------------------------------------------------------------------------------------------
+    def set_surface(self, source: str, surface) -> None:
+        """Cloth in the water (coupling rule cloth -> liquid, lagged; ``surface()``: points, velocities, triangles,
+        thickness): a porous sheet. The cloth follows the water's flow through a stiff drag in its own solve
+        (``surface_flow``) and hands the drag's impulse back (``set_surface_impulses``), which the water takes as
+        a force on its faces: momentum goes both ways and nothing is launched (a light sheet held as a wall at its
+        own speed by the water's pressure would be: the added-mass trap). Water does seep through it, as through
+        real fabric."""
+        pts = np.asarray(surface[0], np.float32).reshape(-1, 3)
+        self._t.sheet = (source, pts)
+
+    def set_surface_impulses(self, source: str, impulses) -> None:
+        """The impulse [N s] the cloth's drag gave the water at each of its points since the last handover."""
+        if impulses is None:
+            return
+        imp = np.asarray(impulses, np.float64).reshape(-1, 3)
+        t = self._t
+        j = getattr(t, "sheet_j", None)
+        t.sheet_j = imp.copy() if j is None or j.shape != imp.shape else j + imp
+
+    def surface_flow(self, source: str):
+        """Two way with cloth: (water density, cell, share of the last step each cloth point sat in water, the
+        water's velocity there); held between the water's steps. None: not this source, or not stepped yet."""
+        t = self._t
+        sheet = getattr(t, "sheet", None)
+        if sheet is None or sheet[0] != source:
+            return None
+        if t.dt <= 0:
+            return t.last_sheet
+        wet, u = self.c.sheet_water()
+        if len(wet) != len(sheet[1]):
+            return None
+        t.last_sheet = (self.c.density, self.c.dx, wet.astype(np.float32), u.astype(np.float32))
+        return t.last_sheet
+
     def reaction_forces(self, source: str):
         """Forces and torques the water gave the bodies of ``source`` over the last call (its pressure on them:
         buoyancy, drag, splashes), as a Warp force batch."""
@@ -436,6 +484,12 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
             if src in solvers and (src, "liquid") not in have:
                 out.append({"source": src, "target": "liquid", "mode": mode})
+        # cloth in water, both ways (the water's pressure on the cloth comes back as surface forces), in files of
+        # format 20 and newer only: older scenes had cloth pass through water and keep doing so
+        cloth = solvers.get("cloth")
+        if (cloth is not None and ("cloth", "liquid") not in have and hasattr(cloth, "surface")
+                and getattr(solvers.get("liquid"), "cloth_two_way", False)):
+            out.append({"source": "cloth", "target": "liquid", "mode": "lagged"})
     return out
 
 

@@ -178,7 +178,13 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
 
 ## Scene objects
 
-- `GasDomain`: the box of air, voxel size, closed sides (`-z` is the ground), ambient temperature, buoyancy,
+- `GasDomain`: the air with no box (Dec 21, docs/plans/sims-cache-boxless.md): `lo`/`hi` place the voxel grid and
+  the walls of the closed sides (`-z` is the ground); open sides have no end, tiles grow past them to wherever the
+  gas goes (signed tile coordinates, hash index). `pad` (2) tiles of still air stay awake round the gas: with 1,
+  the edge of the awake air (pressure 0) bent a rising puff's top by 3.5 %; with 2 it matches 8 to 0.3 %
+  (`python -m orrunfx.gas.open_gate`). `max_tiles` caps the awake tiles (one warning, the gas stops spreading),
+  and what culling puts to sleep is summed per channel in the solver's `lost`. Also: voxel size, ambient
+  temperature, buoyancy,
   smoke weight, vorticity, dissipation, cooling, wind, CFL and the most steps per frame; combustion
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, expansion) and turbulence (strength, size).
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,

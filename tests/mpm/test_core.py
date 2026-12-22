@@ -60,14 +60,13 @@ def test_gpu_substep_matches_numpy_twin():
     mats, recs, x, v, mat, plast, F, boxes = _scene(rng)
     nb = (6, 6, 4)
     origin = (-0.1, -0.1, -0.1)
-    core = MpmCore(origin, DX, nb, recs, x, v, mat, plast, [M.wave_speed(m) for m in mats],
-                   gravity=(0, 0, -9.81), ground=0.0, ground_mu=0.5, wall_mu=0.3, hi=(0.8, 0.8, 0.4), dev=dev)
-    assert list(core.wall_hi) == [19, 19, 11]  # walls past hi, not at the grid's padded end
+    core = MpmCore(origin, DX, recs, x, v, mat, plast, [M.wave_speed(m) for m in mats],
+                   gravity=(0, 0, -9.81), ground=0.0, ground_mu=0.5, wall_mu=0.3, dev=dev)
     core.write("F", F.reshape(-1, 9))
     core.set_boxes(boxes)
     ref = RefMpm(origin, DX, np.asarray(nb) * 4, recs, x.astype(np.float32), v.astype(np.float32), mat,
                  plast, (0, 0, -9.81), 0.0, 0.5, 0.3, boxes=boxes.astype(np.float32),
-                 wall_hi=core.wall_hi)
+                 walls=False)  # the grid has no walls: the twin's grid is only big enough to hold the material
     ref.F = F.astype(np.float32).astype(np.float64)
     dt = 2e-4
     for _ in range(3):
@@ -97,7 +96,7 @@ def test_repeatable_and_pool_grows():
     v = v * 0 + [3.0, 2.0, 4.0]  # the clumps fly apart: the pool must grow
     runs = []
     for _ in range(2):
-        core = MpmCore((-0.1, -0.1, -0.1), DX, (8, 8, 8), recs, x, v, mat, plast, [M.wave_speed(m) for m in mats],
+        core = MpmCore((-0.1, -0.1, -0.1), DX, recs, x, v, mat, plast, [M.wave_speed(m) for m in mats],
                        ground=0.0, dev=dev)
         core._alloc_pool(8)  # far too small: the first call overflows and is redone
         core._clear_table()

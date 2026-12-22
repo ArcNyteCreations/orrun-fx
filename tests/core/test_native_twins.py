@@ -279,6 +279,35 @@ def _mesh_query():
     return list(mq.query(p)) + list(mq.ray(p, d, 5.0))
 
 
+def _box_mesh():
+    from orrunfx.destruction import fracture
+
+    v, f = fracture.box_mesh((0.5, 0.3, 0.4))
+    return v, np.asarray(f, np.int64)
+
+
+def _winding_inside():
+    from orrunfx.destruction import fracture
+
+    return fracture.winding_inside(P64 * 0.4, *_box_mesh())
+
+
+def _voxel_fill():
+    from orrunfx.audio.modal import tetmesh
+
+    m = tetmesh.voxelize(*_box_mesh(), 0.11)
+    return [m.vertices, m.tets, m.surface]
+
+
+def _quad_positions():
+    from orrunfx.unified import bricks
+    from orrunfx.unified import quadmesh as QM
+
+    model = QM.gate_parts()["knob"]
+    q = QM.remesh(bricks.BrickStore.from_field(model, 0.02, use_native=False), model, faces=300, iters=4, uv=False)
+    return [q.V, q.F]
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -320,6 +349,9 @@ CALLS = {
     "bc4_decode": lambda t: _bc4(),
     "BrickGen": lambda t: _brick_gen(),
     "MeshBvh": lambda t: _mesh_query(),
+    "winding_inside": lambda t: _winding_inside(),
+    "voxel_fill": lambda t: _voxel_fill(),
+    "quad_positions": lambda t: _quad_positions(),
 }
 
 

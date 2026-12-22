@@ -42,6 +42,9 @@ class Settings:
     # cloth solver per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier,
     # "auto" picks per group. False in files saved before format 18: the scene-wide setting alone decides, as saved.
     cloth_groups: bool = True
+    # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
+    # False in files saved before format 20: those groups stay on VBD, as saved.
+    cloth_unified: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -625,9 +628,61 @@ class Character:
     muscles: dict[str, list[list]] = field(default_factory=dict)  # hand-keyed activation channels (seconds)
     activation: str = "keys"  # "keys" (only the keyed channels) or "motion" (A3 from the motion, keys kept)
     solver: str = "character"
+    # format 21 (docs/plans/rig-foundation.md D9): the animation itself, as store channels in frames at ``fps``:
+    # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
+    # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
+    channels: dict[str, Any] = field(default_factory=dict)
+    fps: float = 24.0
+
+    def __post_init__(self) -> None:
+        from ..anim import character as AC
+
+        if self.channels and not (self.keys or self.muscles):
+            self._view_from_channels()
+        elif self.keys or self.muscles:
+            if not (self.channels and AC.same_view(self.keys, self.muscles, self.channels, self.fps)):
+                self._channels_from_view()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if "fps" not in self.__dict__:  # __init__ is still setting the fields (fps is the last one)
+            object.__setattr__(self, name, value)
+            return
+        if name == "fps":  # frames rescale on an fps change, keys keep their seconds (Blender's rule)
+            from ..anim import store as AS
+
+            old = float(self.fps)
+            object.__setattr__(self, name, float(value))
+            if old != float(value) and self.channels:
+                st = AS.rescale_fps({"channels": {f"c/{p}": c for p, c in self.channels.items()}}, old, float(value))
+                object.__setattr__(self, "channels", {p[2:]: c for p, c in st["channels"].items()})
+            return
+        object.__setattr__(self, name, value)
+        if name in ("keys", "muscles"):
+            self._channels_from_view()
+        elif name == "channels":
+            self._view_from_channels()
+
+    def _channels_from_view(self) -> None:
+        from ..anim import character as AC
+
+        object.__setattr__(self, "channels", AC.keys_to_channels(self.keys, self.muscles, self.fps, self.channels))
+
+    def _view_from_channels(self) -> None:
+        from ..anim import character as AC
+
+        keys, muscles = AC.channels_to_keys(self.channels, self.fps)
+        new = [PoseKey(k["time"], {j: tuple(v) for j, v in k["pose"].items()}, tuple(k["root"]) if "root" in k else None)
+               for k in keys]  # fmt: skip
+        # a key with no joints and no root (a rest pose under whole-pose blending) has no channel: it stays
+        times = [k.time for k in new]
+        for k in self.keys or []:
+            if not k.pose and getattr(k, "root", None) is None and all(abs(k.time - t) > 1e-9 for t in times):
+                new.append(k)
+        object.__setattr__(self, "keys", sorted(new, key=lambda k: k.time))
+        object.__setattr__(self, "muscles", muscles)
 
 
-POSE_BLENDS = ("channels", "limits", "euler")
+POSE_BLENDS = ("channels", "limits", "euler", "curves")  # curves (format 21): each channel on its own curve
 ACTIVATION_SOURCES = ("keys", "motion")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
@@ -635,10 +690,14 @@ CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_collide
 
 @dataclass
 class GasDomain:
-    """A box of air the gas solver simulates smoke, heat and fire in (sparse: only busy parts cost memory).
+    """The air the gas solver simulates smoke, heat and fire in. It has no box: it grows 8^3-voxel tiles wherever
+    smoke, heat or fuel goes, so only busy parts cost memory (docs/plans/sims-cache-boxless.md).
 
-    ``voxel_size`` sets the detail. ``closed`` lists the sides that are solid walls ("-z" is the ground);
-    open sides let smoke leave. Temperatures are kelvin above ``ambient`` air: hot gas rises by the ideal
+    ``lo`` and ``hi`` place the voxel grid and the walls: ``closed`` lists the sides that are solid walls there
+    ("-z" is the ground); open sides have no end, smoke spreads past them as far as it goes. ``voxel_size`` sets
+    the detail. ``pad`` tiles of still air stay awake round the gas (2 keeps the edge of the awake air from pulling
+    on a plume; 1 bends it by ~3 %), and ``max_tiles`` caps the awake tiles (~40 KB each): past it the smoke stops
+    spreading, with a warning. Temperatures are kelvin above ``ambient`` air: hot gas rises by the ideal
     gas law (its exact density deficit), times ``buoyancy``. ``vorticity`` adds back small swirls, ``dissipation`` [1/s]
     thins smoke, ``cooling`` [1/s] brings heat back to ambient. ``wind`` blows through the domain [m/s].
     """
@@ -655,6 +714,8 @@ class GasDomain:
     dissipation: float = 0.0
     cooling: float = 0.6
     wind: Vec3 = (0.0, 0.0, 0.0)
+    pad: int = 2
+    max_tiles: int = 100_000
     cfl: float = 1.0  # most voxels gas may travel per step; the solver adds steps to keep it
     max_steps: int = 8  # most gas steps per frame
     # combustion (used when a source emits fuel): fuel burns above ``ignition`` K over ambient at up to
@@ -731,10 +792,12 @@ MPM_SHAPES = ("box", "sphere")
 
 @dataclass
 class MpmDomain:
-    """The box the MPM solver (sand, snow, mud) works in (docs/MPM.md). ``cell`` is the grid's cell [m]; bodies
-    get 2 x 2 x 2 particles a cell. Its sides are walls with ``friction``; ``ground`` puts the ground (z = 0)
-    under the material when there is no tank. Only the cells material is in cost memory, so a big domain is
-    cheap until the material spreads through it."""
+    """Where the MPM solver (sand, snow, mud) works (docs/MPM.md). It has no box: the grid grows 4^3-cell blocks
+    wherever the material goes, so only the cells material is in cost memory. ``lo`` and ``hi`` say where the
+    grid's blocks are counted from (and where the ground may be); they are not walls. ``cell`` is the grid's cell
+    [m]; bodies get 2 x 2 x 2 particles a cell. ``ground`` puts the ground (z = 0) under the material when there is
+    no tank, with ``friction``. Particles that fall below ``kill_below`` [m] leave the grid; ``max_blocks`` caps the
+    grid (~3 KB a block): past it the frame stops with an error that names it."""
 
     name: str
     lo: Vec3 = (-1.0, -1.0, 0.0)
@@ -742,6 +805,8 @@ class MpmDomain:
     cell: float = 0.02
     ground: bool = True
     friction: float = 0.5
+    kill_below: float = -10.0
+    max_blocks: int = 1_000_000
     solver: str = "mpm"
 
 
@@ -899,6 +964,10 @@ class Scene:
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
+    # The scene's own animation store (format 21, docs/plans/rig-foundation.md): animation layers over any owner's
+    # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing (older files).
+    # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
+    anim: dict[str, Any] | None = None
 
     # -- object access ----------------------------------------------------
     def _lists(self) -> dict[type, list]:
@@ -1003,6 +1072,7 @@ class Scene:
             lighting=json.loads(json.dumps(data["lighting"])) if data.get("lighting") else None,
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
+            anim=_anim_store(data.get("anim")),
         )
 
     def save(self, path: str | Path) -> None:
@@ -1011,7 +1081,15 @@ class Scene:
         from .. import __version__
         from . import fileformat
 
-        text = json.dumps({"format": fileformat.header(__version__), **self.to_dict()}, indent=2,
+        data = self.to_dict()
+        from ..anim import character as AC
+
+        for c in data.get("characters", []):  # format 21: channels (frames) are the animation; keys are their view
+            # (kept in the file only when the channels can't say them all, e.g. a rest key with no joints)
+            if c.get("channels") and AC.same_view(c.get("keys"), c.get("muscles"), c["channels"], c.get("fps", 24.0)):
+                c.pop("keys", None)
+                c.pop("muscles", None)
+        text = json.dumps({"format": fileformat.header(__version__), **data}, indent=2,
                           ensure_ascii=False, allow_nan=False)
         atomic_write_text(Path(path), text)
 
@@ -1021,6 +1099,14 @@ class Scene:
 
         data, _ = fileformat.migrate(json.loads(Path(path).read_text(encoding="utf-8")))
         return cls.from_dict(data)
+
+
+def _anim_store(d) -> dict | None:
+    if not d:
+        return None
+    from ..anim.store import check
+
+    return check(json.loads(json.dumps(d)))
 
 
 _FIELDS: dict[type, tuple[str, ...]] = {}
@@ -1257,4 +1343,12 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         from ..core.animation import check_keys
 
         d["muscles"] = {str(m): check_keys(k) for m, k in dict(d["muscles"]).items()}
+    if "channels" in d:
+        from ..anim.curve import check_channel
+
+        d["channels"] = {str(p): check_channel(c) for p, c in dict(d["channels"]).items()}
+    if "fps" in d:
+        d["fps"] = float(d["fps"])
+        if not (0 < d["fps"] < 1e6):
+            raise ValueError(f"character fps must be > 0, got {d['fps']!r}")
     return Character(**d)

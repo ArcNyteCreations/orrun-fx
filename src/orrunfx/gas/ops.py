@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import warp as wp
 
-from .grid import CELL, FACE_X, FACE_Y, FACE_Z, GridView, cell_centre, face_centre, index, kind_at, outside_kind, sample, sample_range, value, velocity, voxel_of
+from .grid import CELL, FACE_X, FACE_Y, FACE_Z, GridView, beyond, cell_centre, face_centre, index, kind_at, outside_kind, sample, sample_range, value, velocity, voxel_of
 
 
 @wp.func
@@ -178,9 +178,7 @@ def open_above(g: GridView, i: int, j: int, k: int) -> bool:
     """The voxel at (i, j, k) is not stored and is not a wall: open air."""
     if index(g, i, j, k) >= 0:
         return False
-    if i < 0 or j < 0 or k < 0 or i >= g.nx or j >= g.ny or k >= g.nz:
-        return outside_kind(g, i, j, k) != 2
-    return True
+    return not beyond(g, i, j, k)
 
 
 @wp.kernel

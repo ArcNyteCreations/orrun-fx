@@ -122,17 +122,16 @@ class MpmSolver:
         lo, hi = np.asarray(dom.lo, np.float64), np.asarray(dom.hi, np.float64)
         if (hi <= lo).any():
             raise ValueError(f"MPM domain {dom.name!r}: hi must be above lo on every axis")
-        origin = lo - 3.0 * dx  # the sides' wall nodes sit just outside the box
-        nb = np.ceil((hi - lo + 6.0 * dx) / (4.0 * dx)).astype(np.int64)
+        origin = lo - 3.0 * dx  # where the grid's blocks are counted from (the grid itself has no box)
         xs, vs, mats, slots, plast, recs, waves, hard = [], [], [], [], [], [], [], []
         self.ranges: dict[str, tuple[int, int]] = {}
         n0 = 0
         for b in self.bodies:
             m = M.resolve(b.material, **{k: getattr(b, k) for k in M.OVERRIDES})
             x = seed_body(b, spacing)
-            inside = ((x > lo) & (x < hi)).all(1)
-            if not inside.all():
-                raise ValueError(f"MPM body {b.name!r} reaches outside the MPM domain {dom.name!r}")
+            if len(x) and (x[:, 2] <= dom.kill_below).any():
+                raise ValueError(f"MPM body {b.name!r} starts below the MPM domain {dom.name!r}'s kill height "
+                                 f"({dom.kill_below} m)")
             slot = len(recs)
             recs.append(M.record(m, spacing ** 3))
             waves.append(M.wave_speed(m))
@@ -150,10 +149,11 @@ class MpmSolver:
         ground = 0.0 if (dom.ground and scene.tank is None and lo[2] <= 0.0) else None
         mu = float(dom.friction)
         self.start_lnjp = cat(plast, 2, np.float32).reshape(-1, 2)[:, 0].copy()  # (crumbs: where it opened up)
-        self.core = MpmCore(origin, dx, nb, np.stack(recs) if recs else np.zeros((1, 16), np.float32), x, v,
+        self.core = MpmCore(origin, dx, np.stack(recs) if recs else np.zeros((1, 16), np.float32), x, v,
                             np.concatenate(slots) if slots else np.zeros(0, np.uint32),
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
-                            gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu, hi=hi)
+                            gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu,
+                            kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks))
         self.static_boxes = tank_boxes(scene, mu)
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
         self.reset()

@@ -2,9 +2,11 @@
 // MPM Lite (sand, snow, mud, jelly) on the sims' Vulkan device: moving least squares MPM with affine particle
 // transfers (Hu et al. 2018, MLS-MPM; Jiang et al. 2015, APIC), quadratic B-splines, explicit steps.
 //
-// Grid: sparse, in blocks of 4^3 nodes. A dense table over the domain's blocks (4 bytes per 64 nodes) holds each
-// active block's slot; the blocks the particles touch are claimed again every substep, so the grid follows the
-// material and costs memory only where it is. Scatter (particles to grid) adds 64-bit fixed-point integers
+// Grid: sparse, in blocks of 4^3 nodes, with no box: an open-addressing hash of 64-bit block keys (signed block
+// coordinates, +-2^20 blocks on each axis) holds each active block's slot; the blocks the particles touch are
+// claimed again every substep, so the grid follows the material wherever it goes and costs memory only where it is
+// (docs/plans/sims-cache-boxless.md). The ground is a collider; nothing else bounds the material, and particles
+// that fall below the kill height leave the grid (counted). Scatter (particles to grid) adds 64-bit fixed-point integers
 // (scatter.slang): any thread order gives the same bits, so runs repeat exactly with no sort and no extra pass.
 //
 // One substep, recorded once (orrunfx.mpm.core) and replayed:
@@ -44,8 +46,10 @@ struct MpmSim
     float* plast;       // 2: plastic state (snow: J_p; sand: log J volume correction; Cam-Clay: ln J_p, cohesion)
     uint* mat;          // material slot per particle
     float* mats;        // MAT per material
-    uint* table;        // per domain block: its slot, NONE, or CLAIM (claimed past the capacity)
-    uint* blocks;       // per slot: packed block coordinate
+    uint64_t* hkey;     // per hash entry: block key, or EMPTY
+    uint* hslot;        // per hash entry: its block's slot, NONE, or CLAIM (claimed past the capacity)
+    uint* bentry;       // per slot: its hash entry (the next reset frees exactly these)
+    uint64_t* blocks;   // per slot: block key
     uint* counts;
     int64_t* acc;       // 4 per node: mass, momentum (fixed point)
     float* gv;          // 4 per node: velocity, mass
@@ -60,11 +64,11 @@ struct MpmSim
     float* saved;       // SAVED per particle: the copy mpm_save makes
     float* tri_thick;   // per mesh triangle: its contact skin [m]
     int64_t* mesh_imp;  // 3 per mesh vertex: impulse given to it (vertices from feel_from on: cloth)
-    int n, cap, nbx, nby, nbz, n_box, n_parts, has_mesh, feel_from, n_verts;
-    int wx, wy, wz;     // the first wall node above the domain's hi on each axis (the lower walls: nodes < 3)
-    int pad0;
+    int n, cap, hmask, n_box, n_parts, has_mesh, feel_from, n_verts;
     float ox, oy, oz, dx, inv_dx, gx, gy, gz;
     float mscale, iscale, ground_z, ground_mu, wall_mu, mesh_thick, mesh_mu, has_ground;
+    float kill_z;       // particles below this height leave the grid (mat gets GONE)
+    float pad0, pad1, pad2;
 };
 
 struct Push
@@ -93,13 +97,60 @@ void st9(float* p, int i, float3x3 m)
     }
 }
 
-uint pack_block(int3 b) { return uint(b.x) | (uint(b.y) << 11) | (uint(b.z) << 22); }
-int3 unpack_block(uint p) { return int3(int(p & 2047u), int((p >> 11) & 2047u), int(p >> 22)); }
+static const uint64_t EMPTY = 0xFFFFFFFFFFFFFFFFull;
+static const int KEY_BIAS = 1 << 20;
+static const uint GONE = 0x80000000u;  // mat bit: the particle left the grid (fell past kill_z)
 
-int table_index(MpmSim s, int3 b)
+uint64_t pack_block(int3 b)
 {
-    if (any(b < 0) || b.x >= s.nbx || b.y >= s.nby || b.z >= s.nbz) return -1;
-    return b.x + s.nbx * (b.y + s.nby * b.z);
+    uint3 u = uint3(b + KEY_BIAS) & 0x1FFFFFu;
+    return (uint64_t(u.x) << 42) | (uint64_t(u.y) << 21) | uint64_t(u.z);
+}
+int3 unpack_block(uint64_t p)
+{
+    return int3(int(uint(p >> 42) & 0x1FFFFFu), int(uint(p >> 21) & 0x1FFFFFu), int(uint(p) & 0x1FFFFFu)) - KEY_BIAS;
+}
+uint key_hash(uint64_t k)
+{
+    uint h = uint(k) * 0x9E3779B1u ^ uint(k >> 32) * 0x85EBCA77u;
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    return h ^ (h >> 12);
+}
+
+// hash entry of block b, -1 when no particle claimed it this substep
+int find_entry(MpmSim s, int3 b)
+{
+    uint64_t k = pack_block(b);
+    uint e = key_hash(k) & uint(s.hmask);
+    for (int q = 0; q <= s.hmask; q++)
+    {
+        uint64_t c = s.hkey[e];
+        if (c == k) return int(e);
+        if (c == EMPTY) return -1;
+        e = (e + 1u) & uint(s.hmask);
+    }
+    return -1;
+}
+
+// hash entry of block b, inserting its key; -1 when the hash is full (the host grows it and redoes the call)
+int insert_entry(MpmSim s, int3 b)
+{
+    uint64_t k = pack_block(b);
+    uint e = key_hash(k) & uint(s.hmask);
+    for (int q = 0; q <= s.hmask; q++)
+    {
+        uint64_t c = s.hkey[e];
+        if (c == k) return int(e);
+        if (c == EMPTY)
+        {
+            Atomic<uint64_t>* a = (Atomic<uint64_t>*)(s.hkey + e);
+            uint64_t old = a.compareExchange(EMPTY, k);
+            if (old == EMPTY || old == k) return int(e);
+        }
+        e = (e + 1u) & uint(s.hmask);
+    }
+    return -1;
 }
 
 float3 origin(MpmSim s) { return float3(s.ox, s.oy, s.oz); }
@@ -373,29 +424,35 @@ void mpm_reset(uint3 t: SV_DispatchThreadID)
     if (i == 0) s.counts[C_ACTIVE] = 0u;
     if (i < int(s.counts[C_PREV]))
     {
-        int ti = table_index(s, unpack_block(s.blocks[i]));
-        if (ti >= 0) s.table[ti] = NONE;
+        uint e = s.bentry[i];  // every key in the hash is one of these (an overflow clears the whole hash)
+        s.hkey[e] = EMPTY;
+        s.hslot[e] = NONE;
     }
 }
 
 void claim(MpmSim s, int3 b)
 {
-    int ti = table_index(s, b);
-    if (ti < 0) return;
-    if (s.table[ti] != NONE) return;  // already claimed (cheap read first)
+    int ti = insert_entry(s, b);
+    if (ti < 0)
+    {
+        s.counts[C_OVERFLOW] = 1u;  // hash full: the host grows it with the pool and redoes the frame
+        return;
+    }
+    if (s.hslot[ti] != NONE) return;  // already claimed (cheap read first)
     uint old;
-    InterlockedCompareExchange(s.table[ti], NONE, CLAIM, old);
+    InterlockedCompareExchange(s.hslot[ti], NONE, CLAIM, old);
     if (old != NONE) return;
     uint slot;
     InterlockedAdd(s.counts[C_ACTIVE], 1u, slot);
     if (int(slot) >= s.cap)
     {
-        s.counts[C_OVERFLOW] = 1u;  // the table keeps CLAIM: the host grows the pool and redoes the frame
+        s.counts[C_OVERFLOW] = 1u;  // the hash keeps CLAIM: the host grows the pool and redoes the frame
         return;
     }
     s.blocks[slot] = pack_block(b);
+    s.bentry[slot] = uint(ti);
     for (int k = 0; k < 256; k++) s.acc[int(slot) * 256 + k] = 0;
-    s.table[ti] = slot;
+    s.hslot[ti] = slot;
 }
 
 int3 base_node(MpmSim s, float3 x) { return int3(floor((x - origin(s)) * s.inv_dx - 0.5)); }
@@ -405,7 +462,7 @@ void mpm_mark(uint3 t: SV_DispatchThreadID)
 {
     MpmSim s = *pc.s;
     int i = int(t.x) + pc.off;
-    if (i >= s.n) return;
+    if (i >= s.n || (s.mat[i] & GONE) != 0u) return;
     int3 base = base_node(s, ld3(s.x, i));
     int3 b0 = base >> 2, b1 = (base + 2) >> 2;
     for (int z = b0.z; z <= b1.z; z++)
@@ -427,9 +484,9 @@ void mpm_args(uint3 t: SV_DispatchThreadID)
 // slot of node (base + o): -1 where its block is not active
 int node_slot(MpmSim s, int3 node)
 {
-    int ti = table_index(s, node >> 2);
+    int ti = find_entry(s, node >> 2);
     if (ti < 0) return -1;
-    uint slot = s.table[ti];
+    uint slot = s.hslot[ti];
     if (slot >= uint(s.cap)) return -1;
     int3 l = node & 3;
     return int(slot) * 64 + l.x + 4 * l.y + 16 * l.z;
@@ -443,6 +500,7 @@ void mpm_p2g(uint3 t: SV_DispatchThreadID)
     if (i >= s.n) return;
     float dt = pc.dt;
     uint m = s.mat[i];
+    if ((m & GONE) != 0u) return;
     float mass = mat_f(s, m, 3), vol = mat_f(s, m, 4);
     float3 x = ld3(s.x, i), v = ld3(s.v, i);
     float3x3 F = ld9(s.F, i), C = ld9(s.C, i);
@@ -538,15 +596,7 @@ void mpm_grid(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     v += dt * float3(s.gx, s.gy, s.gz);
     int3 node = unpack_block(s.blocks[bi]) * 4 + int3(li & 3, (li >> 2) & 3, li >> 4);
     float3 p = origin(s) + float3(node) * s.dx;
-    // the domain's sides: nothing leaves through them
-    int3 nn = int3(s.nbx, s.nby, s.nbz) * 4;
-    for (int ax = 0; ax < 3; ax++)
-    {
-        float3 e = float3(0.0);
-        e[ax] = 1.0;
-        if (node[ax] < 3) v = collide(v, float3(0.0), e, s.wall_mu);
-        if (node[ax] >= (ax == 0 ? s.wx : ax == 1 ? s.wy : s.wz)) v = collide(v, float3(0.0), -e, s.wall_mu);
-    }
+    // no domain walls: the ground and the colliders below are all that stop the material
     if (s.has_ground > 0.5 && p.z < s.ground_z + 0.5 * s.dx) v = collide(v, float3(0.0), float3(0, 0, 1), s.ground_mu);
     // boxes (rigid bodies, animated boxes, tank walls): the node's lost momentum goes to the body
     if (s.n_box > 0)
@@ -645,7 +695,7 @@ void mpm_g2p(uint3 t: SV_DispatchThreadID)
 {
     MpmSim s = *pc.s;
     int i = int(t.x) + pc.off;
-    if (i >= s.n) return;
+    if (i >= s.n || (s.mat[i] & GONE) != 0u) return;
     float dt = pc.dt;
     float3 x = ld3(s.x, i);
     float3 g = (x - origin(s)) * s.inv_dx;
@@ -670,14 +720,14 @@ void mpm_g2p(uint3 t: SV_DispatchThreadID)
     }
     float3x3 C = (4.0 * s.inv_dx * s.inv_dx) * B;
     x += dt * v;
-    // never past the grid's last nodes (the domain's sides stop material well before)
-    float3 lo = origin(s) + 1.0 * s.dx, hi = origin(s) + (float3(s.nbx, s.nby, s.nbz) * 4.0 - 2.0) * s.dx;
-    for (int ax = 0; ax < 3; ax++)
-    {
-        if (x[ax] < lo[ax]) { x[ax] = lo[ax]; v[ax] = max(v[ax], 0.0); }
-        if (x[ax] > hi[ax]) { x[ax] = hi[ax]; v[ax] = min(v[ax], 0.0); }
-    }
     uint m = s.mat[i];
+    if (x.z < s.kill_z)
+    {
+        // fell past the kill height: it stops here and leaves the grid (no more blocks, no more mass)
+        s.mat[i] = m | GONE;
+        st3(s.v, i, float3(0.0));
+        return;
+    }
     float3x3 F = ld9(s.F, i);
     F = mul(float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1) + dt * C, F);
     float2 pl = float2(s.plast[2 * i], s.plast[2 * i + 1]);
@@ -700,7 +750,7 @@ void mpm_g2p(uint3 t: SV_DispatchThreadID)
 // --- once per call: a copy of the particles (a call that overflows the block pool is redone from it), the
 // reaction impulses and the overflow flag zeroed
 
-static const int SAVED = 26;  // floats per particle in the copy: x 3, v 3, C 9, F 9, plastic state 2
+static const int SAVED = 27;  // floats per particle in the copy: x 3, v 3, C 9, F 9, plastic state 2, mat 1
 
 [shader("compute")][numthreads(64, 1, 1)]
 void mpm_save(uint3 t: SV_DispatchThreadID)
@@ -715,6 +765,7 @@ void mpm_save(uint3 t: SV_DispatchThreadID)
     for (int k = 0; k < 3; k++) { b[k] = s.x[3 * i + k]; b[3 + k] = s.v[3 * i + k]; }
     for (int k = 0; k < 9; k++) { b[6 + k] = s.C[9 * i + k]; b[15 + k] = s.F[9 * i + k]; }
     b[24] = s.plast[2 * i]; b[25] = s.plast[2 * i + 1];
+    ((uint*)b)[26] = s.mat[i];  // bits, not a float (a small id is a denormal a GPU may flush): a redone call keeps GONE
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -727,15 +778,16 @@ void mpm_load(uint3 t: SV_DispatchThreadID)
     for (int k = 0; k < 3; k++) { s.x[3 * i + k] = b[k]; s.v[3 * i + k] = b[3 + k]; }
     for (int k = 0; k < 9; k++) { s.C[9 * i + k] = b[6 + k]; s.F[9 * i + k] = b[15 + k]; }
     s.plast[2 * i] = b[24]; s.plast[2 * i + 1] = b[25];
+    s.mat[i] = ((uint*)b)[26];
 }
 
-// the dense block table back to empty (at build, and after an overflow left claims in it)
+// the block hash back to empty (at build, and after an overflow left keys and claims in it)
 [shader("compute")][numthreads(64, 1, 1)]
 void mpm_clear_table(uint3 t: SV_DispatchThreadID)
 {
     MpmSim s = *pc.s;
     int i = int(t.x) + pc.off;
-    if (i < s.nbx * s.nby * s.nbz) s.table[i] = NONE;
+    if (i <= s.hmask) { s.hkey[i] = EMPTY; s.hslot[i] = NONE; }
     if (i == 0)
     {
         s.counts[C_PREV] = 0u;
