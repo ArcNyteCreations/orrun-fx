@@ -87,6 +87,12 @@ skin sheet, otherwise `ch.body.points`.
 | `crowd` | no sim: skin sits on its rest point on the posed field (`mode="skinned"`) | crowds; muscles still bulge |
 | `far` | plain linear blend skinning, no field (`mode="lbs"`) | far crowds |
 
+In the `crowd` tier, skin inside a fold (inside of the elbow, back of the knee, armpit, closed palm) moves with the
+skin around it (`fill_folds`, `splatchar/flesh/folds.py`). There two limbs' muscles press into each other and the field
+alone threw single spots 20 to 50 mm. Movement of up to 4 mm is kept as the field gives it; past 10 mm, or where the
+field's normal has turned away from the skin's, it is solved from the trusted skin nearby. It costs about 5 ms a pose on
+a 13,718-point body (CPU). The simulated tiers (`hero`, `background`) do not use it.
+
 What makes them cheap:
 
 - **Rest point once per frame.** The rig-only rest point and its normal (3 field

@@ -45,7 +45,7 @@ full chest muscle. A breast is never made larger than 1.1 litres.
 
 ## Test poses
 
-Arms to the side, forward, down, elbows bent, squat, lying on the back and on one side (2 to 3 cm into a floor). Each plays on the flesh, measures it, says in words what is wrong, and
+Arms to the side, forward, down, elbows bent, squat, lying on the back and on one side (2 cm into a floor). Each plays on the flesh, measures it, says in words what is wrong, and
 offers a fix. Nothing in the scene changes.
 
 ## Lying down, and things that press

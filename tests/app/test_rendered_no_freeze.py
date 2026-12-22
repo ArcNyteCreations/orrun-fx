@@ -206,9 +206,9 @@ def test_entering_rendered_prepares_the_shot_off_the_window_thread(vk_app, monke
     ticked = []  # heartbeat ticks while each build ran: none if the build blocked the window's thread
     real_build = RD.RenderedView._make
 
-    def slow_make(self, build, width, height):
+    def slow_make(self, build, width, height, **kw):
         n0 = len(beat[0].t) if beat else 0
-        out = real_build(self, build, width, height)
+        out = real_build(self, build, width, height, **kw)
         time.sleep(0.5)  # a slow build (a big liquid, a busy machine): the window must not wait for it
         ticked.append((len(beat[0].t) if beat else 0) - n0)
         built.append(out)

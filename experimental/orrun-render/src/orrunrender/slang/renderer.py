@@ -376,6 +376,109 @@ def core_scene(scene):
     return sc, notes
 
 
+def _with_fields(scene, fields):
+    import copy
+
+    sc = copy.copy(scene)
+    sc.fields = list(fields)
+    return sc
+
+
+def _same(a, b) -> bool:
+    """Equal scene data: the same object, equal arrays, or dataclasses, lists and dicts of such."""
+    import dataclasses
+
+    if a is b:
+        return True
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, np.ndarray):
+        return a.shape == b.shape and a.dtype == b.dtype and np.array_equal(a, b)
+    if dataclasses.is_dataclass(a):
+        return all(_same(getattr(a, f.name), getattr(b, f.name)) for f in dataclasses.fields(a))
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(v, b[k]) for k, v in a.items())
+    return bool(a == b)
+
+
+def _same_but_tiles(a, b) -> bool:
+    """Two scenes with the same everything except the cameras and what is in the fields' brick stores."""
+    import dataclasses
+
+    skip = ("camera", "camera_prev", "camera_next", "fields")
+    if any(not _same(getattr(a, f.name), getattr(b, f.name)) for f in dataclasses.fields(a) if f.name not in skip):
+        return False
+    return len(a.fields) == len(b.fields) and all(
+        all(_same(getattr(x, f.name), getattr(y, f.name)) for f in dataclasses.fields(x) if f.name != "bricks")
+        for x, y in zip(a.fields, b.fields, strict=True))
+
+
+def _changed_tiles(a, b) -> dict | None:
+    """{channel: numbers of the level-0 tiles that differ} between two brick stores of the same shape and tile
+    layout; None when the shape, the layout or the channels differ."""
+    from orrunrender import field_layout as G
+
+    if a is b:
+        return {}
+    for k in ("cell", "origin", "band", "top_box", "recipe_singular", "recipe_creases"):
+        if not _same(getattr(a, k), getattr(b, k)):
+            return None
+    if len(a.levels) != len(b.levels) or a.channels.keys() != b.channels.keys():
+        return None
+    for x, y in zip(a.levels, b.levels, strict=True):
+        if not all(_same(getattr(x, k), getattr(y, k)) for k in ("coord", "sdf", "edge_cell", "edge_planes", "facing",
+                                                                 "tile_first")):
+            return None
+    x, y = a.levels[0], b.levels[0]
+    out = {}
+    for name in a.channels:
+        if not _same(a.channels[name], b.channels[name]) or (name in x.tiles) != (name in y.tiles):
+            return None
+        if name not in x.tiles or x.tiles[name] is y.tiles[name]:
+            continue
+        p, q = (np.asarray(lv.tiles[name]) for lv in (x, y))
+        if p.shape != q.shape or p.dtype != q.dtype or not x.ntiles:
+            return None
+        ti = np.nonzero((p.reshape(x.ntiles, -1) != q.reshape(x.ntiles, -1)).any(1))[0]
+        if not len(ti):
+            continue
+        if name in G.RECIPE_CH or name in ("skin_epi", "skin_derm"):
+            return None  # relief bounds and the skin walk are made from these: not only texels
+        if name in G.CHANNELS or name in G.FCHANNELS:
+            out[name] = ti
+    return out
+
+
+def _tile_bytes(bs, name: str, ti: np.ndarray) -> tuple[str, np.ndarray]:
+    """(scene buffer, bytes (tiles, bytes a tile)) of tiles ``ti`` of a channel, as the scene's packing writes them."""
+    from orrunrender import field_layout as G
+    from orrunrender import field_tiles as FT
+
+    ch, lv = bs.channels[name], bs.levels[0]
+    data = np.asarray(lv.tiles[name])
+    data = data.reshape(lv.ntiles, -1, *data.shape[1:])[ti].reshape(-1, *data.shape[1:])
+    v = np.asarray(FT.decode(ch, data, len(ti)), np.float64)
+    v = v.reshape(-1, v.shape[-1])
+    if name == "colour":
+        out = np.full((len(v), 4), 255, np.uint8)
+        out[:, :3] = np.clip(np.rint(v[:, :3]), 0, 255)
+        buf = "g_tex_col"
+    elif name == "roughmetal":
+        buf, out = "g_tex_rm", (v[:, :2] / 255.0).astype(np.float16)
+    elif name == "occlusion":
+        buf, out = "g_tex_ao", (v[:, :1] / 255.0).astype(np.float16)
+    elif name == "normal":
+        buf, out = "g_tex_nrm", (v[:, :2] / 127.5 - 1.0).astype(np.float16)
+    else:
+        assert name in G.FCHANNELS
+        f3 = np.zeros((len(v), 3))
+        f3[:, :min(v.shape[1], 3)] = v[:, :3]
+        buf, out = "g_tex_f3", f3.astype(np.float16)
+    return buf, np.ascontiguousarray(out).reshape(-1).view(np.uint8).reshape(len(ti), -1)
+
+
 class SlangRenderer:
     """``api``: "vulkan" or "d3d12". Accepts scenes of field instances, materials (Lambert or Principled, no
     emission or subsurface), one optional sun and the constant environment."""
@@ -400,6 +503,7 @@ class SlangRenderer:
         from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
+        self.scene_in, self._field_in = scene, list(scene.fields)  # as given, for retile()
         self._still = still
         if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
             self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
@@ -507,6 +611,8 @@ class SlangRenderer:
                 tex_n[name] += lv.ntiles * ch.r * ch.r
             st_r[si], st_t0[si] = rs, t0s
             rows += n
+        # where each store's tiles of a channel start (texels) and their side, for retile()
+        self._tile_at = {si: {c: (st_r[si][k], st_t0[si][k]) for k, c in enumerate(G.CHANNELS) if st_r[si][k]} for si in st_r}
         self.n_bricks = rows  # level-0 rows (the light cache and tiles index these)
         # FR5 levels of detail: each store's coarser levels as rows after every level-0 row (no edges, no tiles:
         # coarse hits shade from level 0), one BLAS per level; viewport camera rays pick a level by footprint
@@ -705,6 +811,42 @@ class SlangRenderer:
         self.samples = 0
         self._chunk_cap: int | None = None  # most samples a dispatch, from the first render's timing
         self.seconds = 0.0
+
+    def retile(self, scene, enc) -> bool:
+        """Draw ``scene`` from now on, when it differs from the one drawn only in its fields' surface tiles (a brush
+        stroke): the changed tiles are decoded and uploaded in ``enc``, nothing else is made again. False, with
+        nothing changed, when it differs in more (make a new renderer)."""
+        if self.ntc_models or not _same_but_tiles(self.scene_in, scene):
+            return False
+        todo, seen = [], {}
+        for a, b in zip(self._field_in, scene.fields, strict=True):
+            if id(a.bricks) in seen:
+                if seen[id(a.bricks)] is not b.bricks:
+                    return False  # instances of one store that now have a store each
+                continue
+            seen[id(a.bricks)] = b.bricks
+            si = self.stores[id(a.bricks)]
+            changed = _changed_tiles(a.bricks, b.bricks)
+            if changed is None:
+                return False
+            for name, ti in changed.items():
+                if name not in self._tile_at[si]:
+                    return False
+                todo.append((name, *self._tile_at[si][name], ti, b.bricks))
+        if len({id(b) for b in seen.values()}) != len(seen):
+            return False
+        for name, r, t0, ti, bs in todo:
+            buf, data = _tile_bytes(bs, name, ti)
+            size = data.shape[1]
+            cut = np.nonzero(np.diff(ti) != 1)[0] + 1  # runs of neighbouring tiles go up together
+            for run, rows in zip(np.split(ti, cut), np.split(data, cut), strict=True):
+                enc.upload_buffer_data(self.bufs[buf], t0 // (r * r) * size + int(run[0]) * size,
+                                       np.ascontiguousarray(rows).reshape(-1))
+        self.stores = {id(seen[k]) if k in seen else k: v for k, v in self.stores.items()}
+        self.scene_in, self._field_in = scene, list(scene.fields)
+        self.scene = _with_fields(self.scene, scene.fields)
+        self._geo.scene = _with_fields(self._geo.scene, scene.fields)
+        return True
 
     def close(self) -> None:
         """Free the GPU device this renderer made (one passed in stays open). SlangPy keeps every device alive

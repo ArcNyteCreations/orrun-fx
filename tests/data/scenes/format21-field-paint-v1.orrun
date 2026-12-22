@@ -1,0 +1,121 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 21,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "cloth_unified": true,
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0
+  },
+  "lighting": null,
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "crate": {
+        "type": "field_box",
+        "version": 1,
+        "params": {
+          "size": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "corner_radius": 0.0,
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "crate_paint": {
+        "type": "field_paint",
+        "version": 1,
+        "params": {
+          "stack": "[{\"name\":\"Steel\",\"kind\":\"fill\",\"enabled\":true,\"opacity\":1.0,\"channels\":{\"albedo\":{\"noise\":{\"scale\":0.05,\"octaves\":3,\"seed\":1},\"lo\":[0.23779783689891648,0.24245028738604804,0.2604138117896108],\"hi\":[0.3429744268342823,0.3425571098039789,0.35309072656931195]},\"roughness\":{\"noise\":{\"scale\":0.02,\"octaves\":4,\"seed\":2},\"lo\":0.22,\"hi\":0.4},\"specular\":{\"value\":1.0}},\"blend\":{},\"painted\":{},\"alpha\":{},\"masks\":[{\"kind\":\"generator\",\"params\":{\"type\":\"dirt\",\"amount\":0.7}}],\"meta\":{\"smart\":\"painted_metal_worn\"}},{\"kind\":\"folder\",\"name\":\"Marks\",\"opacity\":1.0,\"masks\":[],\"layers\":[{\"name\":\"Paint\",\"kind\":\"fill\",\"enabled\":true,\"opacity\":1.0,\"channels\":{\"albedo\":{\"noise\":{\"scale\":0.08,\"octaves\":3,\"seed\":4},\"lo\":[0.0360167116932056,0.042236753236245074,0.02453892350322117],\"hi\":[0.050336465917270555,0.057998354830264984,0.03361948559178595]},\"roughness\":{\"value\":0.62},\"specular\":{\"value\":0.5}},\"blend\":{},\"painted\":{},\"alpha\":{},\"masks\":[],\"meta\":{\"smart\":\"painted_metal_worn\"}}]},{\"name\":\"Edge wear\",\"kind\":\"fill\",\"enabled\":true,\"opacity\":1.0,\"channels\":{\"albedo\":{\"value\":[0.39375446951472454,0.39330238577533144,0.4047135588961822]},\"roughness\":{\"value\":0.28},\"specular\":{\"value\":1.0}},\"blend\":{},\"painted\":{},\"alpha\":{},\"masks\":[{\"kind\":\"curvature\",\"params\":{\"side\":\"convex\"},\"op\":\"multiply\",\"lo\":0.08,\"hi\":0.35,\"contrast\":1.0,\"invert\":false,\"opacity\":1.0,\"enabled\":true,\"values\":null},{\"kind\":\"noise\",\"params\":{\"scale\":0.008,\"octaves\":4,\"seed\":11},\"op\":\"multiply\",\"lo\":0.3,\"hi\":0.6,\"contrast\":0.0,\"invert\":false,\"opacity\":1.0,\"enabled\":true,\"values\":null}],\"meta\":{\"smart\":\"painted_metal_worn\"}},{\"name\":\"Grime\",\"kind\":\"fill\",\"enabled\":true,\"opacity\":0.7,\"channels\":{\"albedo\":{\"value\":[0.0886964115203773,0.07479775368826416,0.05094641070878823]},\"roughness\":{\"value\":0.85}},\"blend\":{\"albedo\":\"multiply\"},\"painted\":{},\"alpha\":{},\"masks\":[{\"kind\":\"ao\",\"params\":{},\"op\":\"multiply\",\"lo\":0.15,\"hi\":0.6,\"contrast\":0.0,\"invert\":false,\"opacity\":1.0,\"enabled\":true,\"values\":null},{\"kind\":\"noise\",\"params\":{\"scale\":0.02,\"seed\":6},\"op\":\"multiply\",\"lo\":0.2,\"hi\":0.8,\"contrast\":0.0,\"invert\":false,\"opacity\":1.0,\"enabled\":true,\"values\":null}],\"meta\":{\"smart\":\"painted_metal_worn\"}},{\"kind\":\"paint\",\"name\":\"Paint\",\"strokes\":[{\"d64\":\"XI8CP83MTL0AAAAACtejPAAAAD8AAIA/XI8CP5VLOb00qXk6CtejPAAAAD8AAIA/XI8CP13KJb00qfk6CtejPAAAAD8AAIA/XI8CPyVJEr3nPjs7CtejPAAAAD8AAIA/XI8CP9mP/bw0qXk7CtejPAAAAD8AAIA/XI8CP2mN1rzBCZw7CtejPAAAAD8AAIA/XI8CP/mKr7znPrs7CtejPAAAAD8AAIA/XI8CP4mIiLwOdNo7CtejPAAAAD8AAIA/XI8CPzEMQ7w0qfk7CtejPAAAAD8AAIA/XI8CP6EO6rstbww8CtejPAAAAD8AAIA/XI8CP8EJHLvBCRw8CtejPAAAAD8AAIA/XI8CP8EJHDtUpCs8CtejPAAAAD8AAIA/XI8CP6EO6jvnPjs8CtejPAAAAD8AAIA/XI8CPzEMQzx62Uo8CtejPAAAAD8AAIA/XI8CP4mIiDwOdFo8CtejPAAAAD8AAIA/XI8CP/mKrzyhDmo8CtejPAAAAD8AAIA/XI8CP2mN1jw0qXk8CtejPAAAAD8AAIA/XI8CP9mP/TzkoYQ8CtejPAAAAD8AAIA/XI8CPyVJEj0tb4w8CtejPAAAAD8AAIA/XI8CP13KJT13PJQ8CtejPAAAAD8AAIA/XI8CP5VLOT3BCZw8CtejPAAAAD8AAIA/XI8CP83MTD0K16M8CtejPAAAAD8AAIA/\",\"channels\":{\"albedo\":[0.4866382864964986,0.06459068587372872,0.026049170285746864]},\"tip\":\"round\",\"mirror\":\"x\",\"origin\":[0.0,0.0,0.0],\"anchor\":{\"shape\":\"crate\",\"m\":[0.5,0.0,0.0,0.0,0.0,0.5,0.0,0.0,0.0,0.0,0.5,0.0],\"s\":1.0}}]}]",
+          "resolution": 256,
+          "detail": 0
+        },
+        "pos": [
+          130.0,
+          0.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "crate",
+        "out": "field",
+        "to": "crate_paint",
+        "in": "field"
+      }
+    ]
+  },
+  "anim": null
+}

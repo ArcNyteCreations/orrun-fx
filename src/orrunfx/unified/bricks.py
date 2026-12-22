@@ -210,6 +210,8 @@ class Level:
         self.edge_cell = np.zeros(0, np.uint32)
         self.edge_planes = np.zeros((0, EDGE_BYTES), np.uint8)
         self._decoded: dict[str, np.ndarray] = {}
+        self._up: tuple | None = None  # each tile's parent tile on the next level (BrickStore._patch_from_finer)
+        self._kids: tuple | None = None  # the finer tiles under the parents it asked for last
 
     def __len__(self) -> int:
         return len(self.coord)
@@ -420,7 +422,7 @@ class BrickStore:
                 cand = np.unique(kids, axis=0)
         store.levels = [lv for lv in built if lv is not None]
         if edges is not None and store.levels and len(store.levels[0]):
-            find_edges(store, distance, edges, batch=batch)
+            find_edges(store, distance, edges, batch=batch, use_native=use_native)
         return store
 
     @classmethod
@@ -792,6 +794,67 @@ class BrickStore:
         for lv in range(1, len(self.levels)):
             self._tiles_from_finer(ch, lv)
 
+    def patch_texels(self, name: str, ti: np.ndarray, img: np.ndarray) -> None:
+        """New texels (stored values, (t, r*r, c)) for the level-0 tiles numbered ``ti`` of a channel the store already
+        has, on every level: the same bytes ``put_texels`` of the whole channel gives, but only these tiles and the
+        coarser tiles above them are encoded (a brush stroke). The arrays are replaced, never written in place, so a
+        store that shares them stays as it was."""
+        ch = self.tile_channels[name]
+        ti = np.asarray(ti, np.int64)
+        v = np.asarray(img, np.float32).reshape(len(ti), ch.r * ch.r, -1)[..., :3]
+        full = np.empty((len(ti), ch.r * ch.r, 3), np.float32)
+        full[:] = np.asarray(ch.default, np.float32)[:3]
+        full[:, :, : v.shape[-1]] = v
+        self._patch_tiles(self.levels[0], ch, ti, full)
+        for lv in range(1, len(self.levels)):
+            if not len(ti):
+                return
+            ti = self._patch_from_finer(ch, lv, ti)
+
+    def _patch_tiles(self, L: Level, ch: TileChannel, ti: np.ndarray, img: np.ndarray) -> None:
+        k = ch.r // 4
+        nbytes = BC.CODECS[ch.codec][0]
+        blk = img.reshape(len(ti), k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(-1, 16, 3)
+        out = np.asarray(L.tiles[ch.name]).reshape(L.ntiles, k * k, nbytes).copy()
+        if len(ti):
+            out[ti] = BC.CODECS[ch.codec][2](blk).reshape(-1, k * k, nbytes)
+        L.tiles[ch.name] = out.reshape(-1, nbytes)
+        L._decoded.pop(ch.name, None)
+
+    def _decode_tiles(self, L: Level, ch: TileChannel, ti: np.ndarray) -> np.ndarray:
+        """Texels (t, r*r, 3) of the tiles ``ti`` alone, as ``_texels`` gives them for all."""
+        k = ch.r // 4
+        nbytes = BC.CODECS[ch.codec][0]
+        data = np.asarray(L.tiles[ch.name]).reshape(L.ntiles, k * k, nbytes)[ti].reshape(-1, nbytes)
+        sub = Level(L.coord[:0], None)
+        sub.tiles = {ch.name: data}
+        img = sub.decoded(ch)
+        if img.shape[-1] < 3:
+            img = np.concatenate([img, np.zeros(img.shape[:-1] + (3 - img.shape[-1],), np.float32)], -1)
+        return img[..., :3]
+
+    def _patch_from_finer(self, ch: TileChannel, lv: int, ti: np.ndarray) -> np.ndarray:
+        """``_tiles_from_finer`` for the parents of the finer level's tiles ``ti`` only; the parents' tile numbers."""
+        P, F = self.levels[lv], self.levels[lv - 1]
+        kept = F._up  # each tile's parent tile number, made once per tile layout
+        if kept is None or kept[0] is not F.facing or kept[1] is not P.facing:
+            bits = (F.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
+            bi, f = np.nonzero(bits)
+            up = P.tile_index(P.find(F.coord[bi].astype(np.int64) >> 1), f)
+            kept = F._up = (F.facing, P.facing, up, bi, f)
+        _, _, up, bi, f = kept
+        last = P._kids  # a stroke's channels ask for the same tiles one after another
+        if last is None or last[0] is not up or not np.array_equal(last[1], ti):
+            parents = np.unique(up[ti])
+            is_parent = np.zeros(P.ntiles + 1, bool)
+            is_parent[parents[parents >= 0]] = True  # (a tile with no parent reads the last one: False)
+            last = P._kids = (up, ti, np.nonzero(is_parent[up])[0])
+        kids = last[2]
+        out, key = self._halved(ch, F.coord[bi[kids]].astype(np.int64), f[kids], self._decode_tiles(F, ch, kids),
+                                up[kids])
+        self._patch_tiles(P, ch, key, out.reshape(len(key), ch.r * ch.r, 3))
+        return key
+
     def _set_tiles(self, lv: int, ch: TileChannel, bi: np.ndarray, f: np.ndarray, img: np.ndarray,
                    blocks: np.ndarray | None = None) -> None:
         """Store tiles (brick index, facing, (t, r*r, 3) texels) at a level, merging the facing masks of every
@@ -855,23 +918,29 @@ class BrickStore:
         """Level ``lv``'s tiles from level ``lv - 1``'s: each parent tile is its children's tiles of the same
         facing, halved and placed by the child's position across the face; children stacked along the facing
         axis are averaged. Texels no child covers are filled from their neighbours."""
-        from .colour import _dilate
-
         P, F = self.levels[lv], self.levels[lv - 1]
         bi, f, img = self._texels(lv - 1, ch)
         if not len(bi):
             self._set_tiles(lv, ch, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, ch.r * ch.r, 3)))
             return
-        r, h = ch.r, ch.r // 2
         cc = F.coord[bi].astype(np.int64)
-        pi = P.find(cc >> 1)
+        out, uk = self._halved(ch, cc, f, img, P.find(cc >> 1) * DIRS + f)
+        self._set_tiles(lv, ch, (uk // DIRS).astype(np.int64), (uk % DIRS).astype(np.int64),
+                        out.reshape(len(uk), ch.r * ch.r, 3))
+
+    @staticmethod
+    def _halved(ch: TileChannel, cc: np.ndarray, f: np.ndarray, img: np.ndarray, key: np.ndarray):
+        """Child tiles (brick coords ``cc``, facings, texels) halved into their parents, one per distinct ``key``:
+        ((parents, r, r, 3) texels, the keys in order)."""
+        from .colour import _dilate
+
+        r, h = ch.r, ch.r // 2
         a = f // 2
         ua = np.array([u for u, _ in _AX])[a]
         va = np.array([v for _, v in _AX])[a]
         cu = (cc[np.arange(len(cc)), ua] & 1)
         cv = (cc[np.arange(len(cc)), va] & 1)
         small = img[..., :3].reshape(-1, h, 2, h, 2, 3).mean((2, 4))  # (t, h, h, 3)
-        key = pi * DIRS + f
         uk, inv = np.unique(key, return_inverse=True)
         acc = np.zeros((len(uk), r, r, 3), np.float64)
         cnt = np.zeros((len(uk), r, r), np.float64)
@@ -886,9 +955,7 @@ class BrickStore:
                 np.add.at(acc, (inv[s][:, None, None], yy[None], xx[None]), small[s])
                 np.add.at(cnt, (inv[s][:, None, None], yy[None], xx[None]), 1.0)
         out = acc / np.maximum(cnt, 1)[..., None]
-        out = _dilate(out.astype(np.float32), cnt > 0)
-        self._set_tiles(lv, ch, (uk // DIRS).astype(np.int64), (uk % DIRS).astype(np.int64),
-                        out.reshape(len(uk), r * r, 3))
+        return _dilate(out.astype(np.float32), cnt > 0), uk
 
     def _tile_read(self, ch: TileChannel, p: np.ndarray, f: np.ndarray, lv: int, own_only: bool = False,
                    f2: np.ndarray | None = None):
@@ -1578,24 +1645,27 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
     the number of edge cells.
 
     With a field ``program`` the compiled core does it all (``brick_edges``: the same bits as this code sampling
-    the program through ``sdf_eval``, which is why every sum here has a fixed order)."""
+    the program through ``sdf_eval``, which is why every sum here has a fixed order). Without one (a sculpted layer, a
+    scan) it asks ``distance`` for the same batches, and only the sampling is Python's."""
     L = store.levels[0]
     L.edge_cell = np.zeros(0, np.uint32)
     L.edge_planes = np.zeros((0, EDGE_BYTES), np.uint8)
     store.edge_angle = float(angle)
     if len(L) >= 1 << 23:
         raise ValueError("edge cells need fewer than 2**23 level-0 bricks (32-bit cell ids)")
-    if program is not None and native.wants("brick_edges", use_native):
+    if native.wants("brick_edges", use_native) and (program is not None or native.has("FIELD_PROGRAM")):
         from .layout import _top_grid
 
         core = native._core
         assert core is not None
         top0, dims = _top_grid(store)
-        cid, planes = core.brick_edges(program, [np.ascontiguousarray(lv.coord, np.int32) for lv in store.levels],
+        ask = {} if program is not None else {
+            "distance": lambda p: np.ascontiguousarray(distance(p), np.float64).reshape(-1)}  # fmt: skip
+        cid, planes = core.brick_edges(program or "", [np.ascontiguousarray(lv.coord, np.int32) for lv in store.levels],
                                        [np.ascontiguousarray(lv.sdf, np.uint8) for lv in store.levels],
                                        [float(x) for x in store.origin], float(store.cell), float(store.band),
                                        bool(store.dense_top), [int(x) for x in top0], [int(x) for x in dims],
-                                       float(store.far()), edge_cos(angle), _COS10, int(batch), int(per), meshes)
+                                       float(store.far()), edge_cos(angle), _COS10, int(batch), int(per), meshes, **ask)
         L.edge_cell, L.edge_planes = cid, planes
         return int(len(cid))
     cell = store.cell

@@ -92,6 +92,7 @@ DRAWERS = {
     "Timeline": ("bottom", "Frames, keys and playback; a selected character's keys in the Dope Sheet"),
     "Graph": ("bottom", "The node network"),
     "Map": ("left", "The scene map: every object around you from above, the side or in 3D  (Ctrl+M)"),
+    "Library": ("left", "Everything reusable with its picture: objects, materials, lighting, effects, scenes  (Ctrl+Shift+L)"),
     "Spreadsheet": ("bottom", "The selected node's points, primitives and attributes as a table"),
     "Curves": ("bottom", "Animation curves of the selected object's keyed values"),
     "Agent": ("right", "What agents did on this scene, one undoable row per script"),
@@ -107,7 +108,7 @@ TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render", "Build", "Lighting", 
 
 # drawers whose button sits on the bottom arm, not in the top strip: the Map, beside the camera readout (it is
 # about where the camera is in the scene; the top arm has no room left at 1366)
-ARM_DRAWERS = ("Map",)
+ARM_DRAWERS = ("Map", "Library")
 
 
 def _n(key: str) -> int:
@@ -712,6 +713,14 @@ class StageChrome(QObject):
         self.map_btn.setObjectName("stageMap")
         self.map_btn.clicked.connect(lambda: self.on_drawer("Map"))
         bl.addWidget(self.map_btn)
+        self.library_btn = StageButton("Library", "Objects, materials, lighting, effects and scenes to drag into the "
+                                       "shot, and your own saved ones  (Ctrl+Shift+L)", checkable=True)
+        self.library_btn.setObjectName("stageLibrary")
+        self.library_btn.clicked.connect(lambda: self.on_drawer("Library"))
+        self.library_btn.setAccessibleName("Library")
+        self._library_shown: bool | None = None
+        self._library_face(False)
+        bl.addWidget(self.library_btn)
         self.cam_label = QLabel("")
         self.cam_label.setObjectName("stageCam")
         self.cam_label.setFont(ui_font("size.xs", mono=True))
@@ -974,6 +983,7 @@ class StageChrome(QObject):
             b.setChecked(n in open_)
         self.frame_btn.setChecked("Timeline" in open_)
         self.map_btn.setChecked("Map" in open_)
+        self.library_btn.setChecked("Library" in open_)
         self.open = [n for n in DRAWERS if n in open_ and n in self.drawers]
         for n, d in self.drawers.items():
             if n not in open_:
@@ -1122,6 +1132,18 @@ class StageChrome(QObject):
             self.light_btn.setText(text)
             self.light_btn.setIcon(QIcon() if text else icon(VERB_ICONS["Light"], size=16))
             self.light_btn.updateGeometry()
+
+    def _library_face(self, icon_only: bool) -> None:
+        """Library shows its word, or (bottom arm short of room) only its icon; its accessible name stays."""
+        if self._library_shown is icon_only:
+            return
+        self._library_shown = icon_only
+        b = self.library_btn
+        b.setText("" if icon_only else "Library")
+        b.setIcon(icon("file_folder", size=16) if icon_only else QIcon())
+        b.setMinimumWidth(0)
+        b.setMinimumWidth(b.sizeHint().width() + 6)  # its words clear the latch square
+        b.updateGeometry()
 
     def _play_face(self, icon_only: bool) -> None:
         """Play shows its word, or (bottom arm short of room) only its icon; its name stays for tooltips and focus."""
@@ -1553,7 +1575,7 @@ class StageChrome(QObject):
         if DRAWERS[n][0] == "right":
             w, room = max(280, min(360, int(W * 0.27))), self.right_x() - (mid.right() + 1) - MARGIN
         else:
-            w = max(400, min(640, int(W * 0.34))) if n in ("Pattern", "Map") else max(240, min(320, int(W * 0.24)))
+            w = max(400, min(640, int(W * 0.34))) if n in ("Pattern", "Map", "Library") else max(240, min(320, int(W * 0.24)))
             room = mid.left() - MARGIN - self.left_x()
         return max(200, min(w, room))
 
@@ -1621,13 +1643,16 @@ class StageChrome(QObject):
             self._frame_face(False)
         # the light's name goes before the arm reaches further left: "Light", then its icon; the word comes back
         # where the arm has to reach further anyway
-        for face in (0, 1, 2) if self._light_on else ():
+        # (and so does the Library's word, last)
+        for face, library in ((0, False), (1, False), (2, False), (2, True)) if self._light_on else ((0, False), (0, True)):
             self._light_face(face)
+            self._library_face(library)
             lay.invalidate()
             if W - MARGIN - start >= cut + 2 * PAD + lay.minimumSize().width() + leg_w:
                 break
         else:
-            self._light_face(1)
+            self._light_face(1 if self._light_on else 0)
+            self._library_face(False)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
@@ -1647,12 +1672,15 @@ class StageChrome(QObject):
         # keep its presets), then the cook state in words; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
-        for step in ("light", "name", "name", "play", "frame", "name", "name", "no light", "no cook"):
+        for step in ("light", "library", "name", "name", "play", "frame", "name", "name", "no light", "no cook"):
             over = short()
             if over <= 0:
                 break
             if step == "light":
                 self._light_face(2)
+                continue
+            if step == "library":
+                self._library_face(True)
                 continue
             if step == "no light":
                 self.light_btn.setVisible(False)
@@ -1762,7 +1790,7 @@ class StageChrome(QObject):
                 leg.append(self.group_buttons[v.group])
             leg.append(self.verb_buttons[v.name])
         leg += [self.more_btn, self.tool_btn]
-        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.light_btn,
+        bottom = [self.map_btn, self.library_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.light_btn,
                   self.ruler, self.frame_btn, self.jobs_btn, self.cancel_btn,
                   self.play_btn]
         modes = [*self.view_buttons.values(), self.view_more]
@@ -1783,7 +1811,7 @@ class StageChrome(QObject):
                 d.close_(False)
             self.pin_frame.hide()
             self.open = []
-            for b in (*self.drawer_buttons.values(), self.frame_btn, self.map_btn):
+            for b in (*self.drawer_buttons.values(), self.frame_btn, self.map_btn, self.library_btn):
                 b.setChecked(False)
             self._sync_lift(False)  # leaving the Stage gives the shot back where it was
         if on:
