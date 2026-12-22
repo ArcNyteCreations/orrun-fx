@@ -48,3 +48,25 @@ bodies, the FLESH bench, the scene format. Pictures are of the atlas arm only.
 - P5 is reported two ways, because "4x the effort" can mean more solving per substep or more substeps.
 - Tried for the pinched crease and the sharp elbow tip: `rest_min` 10 mm (no change) and a skin of 300 N/m (rounder
   elbow, but a worse crease and volume -0.58 %). Neither kept; skin that slides over bone is the likely fix.
+
+## Results (2026-12-22)
+
+5 mm arm, 164,896 live pieces, 8 substeps, 2 Newton steps, 40 inner steps. Bend on the RTX 4080 (run 51031160177);
+the corrected swing on lavapipe (same code, 8 frames); its GPU timing is still to come.
+
+| # | Result | Verdict |
+| --- | --- | --- |
+| P1 | bend 0.019 % inside out; swing (90 degrees in a quarter second) 0 | pass |
+| P2 | arm -0.30 %; upper-arm muscles -1.65 to +0.31 % | pass |
+| P3 | girth +1.7 % bent, +3.5 % bent and flexed | pass, near the low end |
+| P4 | 8 mm arm, 40 steps: mean 0.03 mm, worst 0.24 mm | pass |
+| P5 | worst 5.9 mm at 40 inner steps, 3.6 mm at 50 | pass at 50 only |
+| P6 | 0.79 s a frame at 40 inner steps; about 1.0 s expected at 50, not timed | pass at 40, open at 50 |
+
+- P5 and P6 have not been met by one measured setting yet. 50 inner steps is the new default, and the next GPU run times
+  it. 80 inner steps brings the worst down to 0.8 mm.
+- More substeps change the jiggle itself: on the 8 mm arm 4x the substeps moves the worst point by 7.2 mm (mean 1.2),
+  because long steps damp the jiggle.
+- Look, beside a commercial tool's arm: the inner crease pinches into a small pocket (56 skin crossings) and the elbow
+  tip is too sharp. Skin sliding over bone is not in this test.
+- One body, one joint, held shoulder. Nothing here says a shoulder or a fitted body will work.

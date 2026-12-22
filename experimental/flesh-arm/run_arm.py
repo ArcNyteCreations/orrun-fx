@@ -63,7 +63,7 @@ def play(arm, pose, act, frames, sub, newton, cg, watch=()):
 
 def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
     mesh = ENV("FLESH_MESH", mesh)
-    sub, newton, cg = (int(ENV(k, d)) for k, d in (("FLESH_SUB", "8"), ("FLESH_NEWTON", "2"), ("FLESH_CG", "40")))
+    sub, newton, cg = (int(ENV(k, d)) for k, d in (("FLESH_SUB", "8"), ("FLESH_NEWTON", "2"), ("FLESH_CG", "50")))
     cases = ENV("FLESH_CASES", cases).split(",")
     frames = int(ENV("FLESH_FRAMES", "30"))
     OUT.mkdir(parents=True, exist_ok=True)
