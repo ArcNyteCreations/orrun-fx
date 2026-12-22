@@ -237,6 +237,7 @@ class StoreShape:
         self.meshes = meshes
         self.open = [is_open(T) for _V, T in meshes] if meshes else []
         self._dist = None
+        self.unpainted: FieldModel | None = None  # Field Paint's result: the field before the paint (view_bricks)
 
     def shell_halves(self) -> list[float]:
         """Per part mesh: the half thickness of its shell at the cell being baked (0 for closed meshes)."""

@@ -941,6 +941,13 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------
+def worker_env() -> dict[str, str]:
+    """The environment a final render's child process starts with (it shares the compiled GPU programs)."""
+    from orrunrender.slang.renderer import worker_env as env
+
+    return env()
+
+
 def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: float = 0.0, view: str | None = None,
               display: str | None = None) -> Path:
     """A render job for :func:`worker_main` (the app's ``--render`` process): the scene and where it goes."""

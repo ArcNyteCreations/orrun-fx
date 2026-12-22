@@ -147,8 +147,10 @@ def test_paint_commands_are_one_undo_step_each_and_refuse_bad_input(vk):
     e.paint_stroke("ball", [[-0.03, 0, 0.05], [0.03, 0, 0.05]], 0.01, color=[0.1, 0.2, 0.9])
     r = e.paint_stroke("ball", [[0, -0.03, 0.05], [0, 0.03, 0.05]], 0.01, layer=1)
     assert r["dabs"] == 25 and len(e.paint_layers("ball_paint")["layers"]) == 2
+    assert e.paint_layers("ball")["layers"][1]["kind"] == "paint"  # strokes go into a paint layer
+    assert len(e.paint_layers("ball")["layers"][1]["strokes"]) == 2
     e.undo()
-    assert len(e.paint_layers("ball")["layers"][1]["masks"][0]["params"]["dabs"]) == 25
+    assert len(e.paint_layers("ball")["layers"][1]["strokes"]) == 1
     for bad in (lambda: e.paint_add_layer("ball", {"channels": {"glow": {"value": 1}}}),
                 lambda: e.paint_add_mask("ball", 0, {"kind": "sparkle"}),
                 lambda: e.paint_stroke("ball", [[0, 0, 0]], 0.01),

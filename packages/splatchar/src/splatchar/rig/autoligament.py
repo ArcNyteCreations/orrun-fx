@@ -52,6 +52,8 @@ def main_children(ch) -> dict[str, str]:
     when there is nothing else."""
     sk = ch.skeleton
     x = sk.bind[:, 0, 3]
+    # a real person's spine is not on x = 0 to the last digit: the human rig's centre joints are known by name too
+    centre = [abs(x[j]) < 1e-9 or n == "root" or n.startswith("c_") for j, n in enumerate(sk.joints)]
 
     def helper(n):
         return "twist" in n or n.endswith("_proc") or n.endswith("_null")
@@ -62,8 +64,8 @@ def main_children(ch) -> dict[str, str]:
         if not kids:
             continue
         real = [c for c in kids if not helper(sk.joints[c])] or kids
-        if abs(x[j]) < 1e-9:
-            real = [c for c in real if abs(x[c]) < 1e-9] or real
+        if centre[j]:
+            real = [c for c in real if centre[c]] or real
         middle = [c for c in real if "middle" in sk.joints[c]]  # a hand points down its middle finger
         out[name] = sk.joints[(middle or real)[0]]
     return out

@@ -49,8 +49,8 @@ def test_z_menu_and_palette_offer_every_other_shading(app):
         n = len(SHADINGS)
         labels = [a.text() for a in m.actions()]
         assert labels[:n] == [label for _, _, label, _ in SHADINGS]
-        # lighting, matcap, cavity, outline; then Heatmap's quantity and Color's grouping
-        assert labels[-3:] == ["Solid Options", "Heatmap Options", "Color Options"]
+        # Solid's lighting, matcap, cavity, outline; light presets for Lit and Rendered; Heatmap's quantity; Color's grouping
+        assert labels[-4:] == ["Solid Options", "Lighting Presets", "Heatmap Options", "Color Options"]
         assert [a.isChecked() for a in m.actions()[:n]] == [k == "debug" for k, *_ in SHADINGS]
         m.actions()[[k for k, *_ in SHADINGS].index("solid")].trigger()
         assert w.viewport.shading == "solid"

@@ -165,7 +165,8 @@ PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "lis
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
-                "create_character_batch", "reroll_character", "promote_character", "publish_character")
+                "create_character_batch", "reroll_character", "promote_character", "publish_character",
+                "import_body")
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 # Stage: panels with no drawer that a workspace opens beside the shot (the rest: Window menu)
 STAGE_PANELS = {"Character": ("Character", "Create"), "Poly": ("Character",), "Splat": ("Character",)}
@@ -623,6 +624,10 @@ class MainWindow(QMainWindow):
         self.curve_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
+        from .paint_mode import PaintMode
+
+        self.paint_mode = PaintMode(self)  # Paint mode: brushes, layers and folders on the shown field
+        self.paint_mode.attach()
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -740,6 +745,9 @@ class MainWindow(QMainWindow):
         self.act_import_scan = A("Import Scanned Skin…", lambda: self.import_scan_skin(), None, "import",
                                  tip="A scan (OBJ or glTF) in as a field whose colour map is fitted to melanin, "
                                      "blood, hair and roughness maps, so its skin can be tanned, flushed or aged")
+        self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
+                                 tip="A finished body mesh (OBJ, glTF or USD) in as a posable character: its shape "
+                                     "stays as it is, our skeleton and skin weights are fitted to it")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, then use it as Poly or Splat")
         self.act_new_character.setEnabled(self.can_create)
@@ -963,7 +971,8 @@ class MainWindow(QMainWindow):
         self.export_menu = EX.build_menu(self, self)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
-                                       self.act_import_character, self.act_import_prop, self.act_import_scan, None, self.act_quit])
+                                       self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
+                                       None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
@@ -3612,6 +3621,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
+        self._show_light()
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -3737,6 +3747,7 @@ class MainWindow(QMainWindow):
         """Heatmap's quantity and Color's grouping, beside Solid Options in the Z menu and View > Shading."""
         from . import view_modes as VM
 
+        self._fill_light_menu(m.addMenu(icon("radiobut_on"), "Lighting Presets"))
         self._fill_heat_menu(m.addMenu(icon("mod_vertex_weight"), "Heatmap Options"))
         cm = m.addMenu(icon("color"), "Color Options")
         cm.setToolTipsVisible(True)
@@ -3778,6 +3789,73 @@ class MainWindow(QMainWindow):
         stage = getattr(self, "stage", None)
         if stage is not None:
             stage.set_view_modes(shadings(), self.viewport.shading)
+
+    # -- the shot's light, from the view that shows it (look/lighting.py) ----------------------------------------
+    LIGHT_VIEWS = ("lit", "rendered")  # the view modes lit by the scene's lighting
+
+    def light_menu(self) -> QMenu:
+        m = QMenu(self)
+        self._fill_light_menu(m)
+        return m
+
+    def _fill_light_menu(self, m: QMenu) -> None:
+        """The portrait light, then every lighting preset by group (the Light tool's own list), the one in use ticked."""
+        from ..look import lighting as LT
+
+        now = (self.engine.scene.lighting or {}).get("preset", LT.STUDIO)
+
+        def add(menu: QMenu, name: str, label: str, tip: str) -> None:
+            a = menu.addAction(label, lambda n=name: self.light_preset(n))
+            a.setCheckable(True)
+            a.setChecked(now == name)
+            a.setToolTip(tip)
+
+        m.setToolTipsVisible(True)
+        portrait = LT.PRESETS["portrait"]  # one click: what a look at a person needs
+        add(m, portrait.name, portrait.label, portrait.about)
+        m.addSeparator()
+        for group in LT.GROUPS:
+            gm = m.addMenu(group)
+            gm.setToolTipsVisible(True)
+            for p in LT.presets(group):
+                add(gm, p.name, p.label, p.about)
+        m.addSeparator()
+        add(m, LT.STUDIO, "Default studio", "The viewport's plain light: one sun and a grey sky")
+        if getattr(self, "stage", None) is not None:
+            m.addAction(icon("options"), "Edit Lights...", lambda: self._stage_verb("Light")).setToolTip(
+                "The Light tool: lamps, sky, fog and exposure")
+
+    def light_preset(self, name: str, set_view: bool = True) -> None:
+        """Light the shot with a preset, around the selected object (else, or when it has no place in the scene, such as
+        a graph node, the whole scene), facing the camera: the shot camera, or this view's when there is none, so its sweep never stands between the view and the subject.
+        A view that doesn't show the shot's light changes to Lit."""
+        args: dict = {"name": name, "set_view": set_view}
+        if isinstance(self.selected, str) and self.selected and self._in_scene_map(self.selected):
+            args["subject"] = self.selected
+        if not getattr(self.engine.scene.render, "camera", None):
+            args["eye"] = [float(x) for x in self.viewport.camera.eye()]
+        self.send_args("apply_light_preset", args)
+        if self.viewport.shading not in self.LIGHT_VIEWS:
+            self.set_shading("lit")
+
+    def _in_scene_map(self, name: str) -> bool:
+        try:
+            return any(p.name == name for p in self.engine._map_proxies())  # noqa: SLF001
+        except Exception:  # noqa: BLE001 - a scene mid-change: light all of it
+            return False
+
+    def _show_light(self) -> None:
+        """The bottom arm's lighting button follows the view mode and the scene's lighting."""
+        stage = getattr(self, "stage", None)
+        if stage is None:
+            return
+        from ..look import lighting as LT
+
+        look = self.engine.scene.lighting
+        name = (look or {}).get("preset", "")
+        p = LT.PRESETS.get(name)
+        label = p.label if p is not None else "Default studio" if not look or name == LT.STUDIO else "Custom light"
+        stage.set_light(label, self.viewport.shading in self.LIGHT_VIEWS)
 
     def _show_heat_scale(self) -> None:
         """The bottom arm's Heatmap scale follows the mode and the frame's numbers."""
@@ -4082,6 +4160,21 @@ class MainWindow(QMainWindow):
             name, options = dlg.values()
         self.send("new_character", name=name, **options)
 
+    def import_body(self, path: str | None = None) -> None:
+        """Import a finished body mesh as a posable character (asks for the file when path is None)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Body", "",
+                                                  "Body meshes (*.obj *.gltf *.glb *.usd *.usda *.usdc)")
+        if path:
+            from pathlib import Path as _P
+
+            taken, stem, n = set(self.engine.scene.object_names()), _P(path).stem, 2
+            name = stem
+            while name in taken:
+                name, n = f"{stem}{n}", n + 1
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton to its shape (about 20 seconds)", 8000)
+            self.send("import_body", path=path, name=name)
+
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
         """Slider moves from the Create area. While dragging, moves are sent at most once a frame with
         final=False (the solver shows the shape, no undo step); the release sends final=True (one undo step)."""
@@ -4348,6 +4441,8 @@ class MainWindow(QMainWindow):
                     hint=tip) for key, _, label, tip in WS.SHOW_MODES if key != self.character_show]
         e.append(Entry("Import character…", "File", self.import_character, "Ctrl+I",
                        hint="A character package: both the Poly and the Splat output come from its body"))
+        e.append(Entry("Import body…", "File", lambda: self.import_body(),
+                       hint="A finished body mesh as a posable character, its shape unchanged"))
         e.append(Entry("New character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
                        hint="Make a character from the base body and shape it in the Character workspace"
                        if self.can_create else "Arrives with the shared character core"))
@@ -4563,6 +4658,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.stage is not None and self.stage._note.startswith("Empty scene"):
+            self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
             self.node_view.set_cooking(())
         from .export import done_text
@@ -4607,6 +4704,7 @@ class MainWindow(QMainWindow):
             if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
+                self._show_light()
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -4721,6 +4819,16 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        from ..paint.commands import PAINT_COMMANDS, PAINT_READS
+
+        if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in PAINT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
+                                              "load_scene", "new_scene", "connect", "disconnect"):
+            self.paint_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4735,6 +4843,8 @@ class MainWindow(QMainWindow):
         elif name == "new_character" and character:
             self.create_name = character
             self.notice(f"Made {character}: shape it in the Create area")
+        elif name == "import_body" and character:
+            self.notice(f"Imported {character}: pose it in Animate or the Character workspace")
         elif name in ("promote_character", "publish_character") and isinstance(result, dict):
             self.notice(f"Published {character or ''} to {result.get('package', result.get('path', ''))}".strip())
         self._refresh_scene()
@@ -4772,6 +4882,10 @@ class MainWindow(QMainWindow):
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
             self.retopo_mode.on_failed(message)
+        from ..paint.commands import PAINT_COMMANDS
+
+        if message.split(":", 1)[0] in PAINT_COMMANDS:
+            self.paint_mode.on_failed(message)
         if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
             self.rig_mode.on_failed(message)
             if origin == "UI":
@@ -7350,10 +7464,12 @@ class MainWindow(QMainWindow):
             self._jobs_timer.timeout.connect(self._sync_jobs)
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.on_heat = lambda: self.heat_menu().popup(QCursor.pos())  # Heatmap's scale: pick the quantity
+            self.stage.on_light = lambda: self.light_menu().popup(QCursor.pos())  # Lit, Rendered: a lighting preset
             from . import view_modes as VM
 
             VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
+            self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
@@ -7404,6 +7520,9 @@ class MainWindow(QMainWindow):
 
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
+            from .paint_panel import PaintPanel
+
+            self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)
@@ -7556,11 +7675,16 @@ class MainWindow(QMainWindow):
         verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
         # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
-        self.stage.set_note("Render preview · film look"
-                            if verb == "Render" else
-                            "Empty scene · Add  Shift+A · Search  Ctrl K"
-                            if verb == "Model" and not self.stage_open and not self.engine.scene.object_names()
-                            else "")  # a view always says what it is, and an empty Model says where to start
+        self.stage.set_note(self.stage_note())
+
+    def stage_note(self) -> str:
+        """The Stage's one-line note now: a view always says what it is, and an empty Model says where to start."""
+        verb = getattr(self._verb_for(self.workspace), "name", None)
+        if verb == "Render":
+            return "Render preview · film look"
+        if verb == "Model" and not self.stage_open and not self.engine.scene.graph["nodes"]:
+            return "Empty scene · Add  Shift+A · Search  Ctrl K"
+        return ""
 
     def _stage_verb(self, name: str) -> None:
         """A verb opens its workspace AND its tools: the drawers it names, docked at their edges."""
@@ -8158,12 +8282,27 @@ class MainWindow(QMainWindow):
             older.path.rename(older.path.with_name(older.path.stem.replace("session-", "old-") + ".json"))
         return choice
 
+    def recovery_at_start(self, scene_given: bool, folder=None, ask=None) -> str:
+        """``offer_recovery`` at the app's start. A window opened on a scene shows that scene: a question would wait in
+        front of it, and its Recover would replace what was asked for. It only says that a copy is kept ("kept"); the
+        next start without a scene offers it."""
+        if not scene_given:
+            return self.offer_recovery(folder, ask)
+        from . import recovery as R
+
+        found = R.leftovers(Path(folder) if folder else None)
+        if found:
+            self.notice(f"Orrun FX closed unexpectedly last time. Its scene is kept ({found[0].describe()}): start "
+                        "the app without a file to recover it.", 12000)
+        return "kept" if found else "none"
+
     def _ask_recovery(self, text: str) -> str:
         box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
         rec = box.addButton("Recover", QMessageBox.AcceptRole)
         dis = box.addButton("Discard", QMessageBox.DestructiveRole)
         box.addButton("Decide Later", QMessageBox.RejectRole)
         box.setDefaultButton(rec)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint)  # it holds the window until answered: never behind another app
         box.exec()
         return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
 

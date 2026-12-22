@@ -22,6 +22,16 @@ import diffusion;
 
 static const float RAY_EPS = 1.0e-4;
 
+// Link-time switches for one still picture (SlangRenderer(still=True), renderer.py still_switches): false leaves the
+// code out of the program. The driver inlines every call site, and on a PC without a GPU (lavapipe) one thread then
+// compiles all of it before the first sample. Each guards a run-time test that is false for the same scene, so the
+// picture is the same. Default true: the viewport's program covers any scene.
+extern static const bool PT_LIVE = true;       // the viewport's frame (RT: G-buffer, light cache, ReSTIR)
+extern static const bool PT_STRANDS = true;    // some strand piece (R.g_n_pieces)
+extern static const bool PT_PRINCIPLED = true; // some Principled material (R.g_mat_pidx)
+extern static const bool PT_SSS = true;        // some subsurface or skin material (R.g_mat_sss, R.g_mat_skb)
+extern static const bool PT_THIN = true;       // some thin-walled glass (R.g_thin)
+
 struct Frame
 {
     float4 cam_pos;    // w: tan(fov / 2)
@@ -128,10 +138,10 @@ float3 thin_pass(int tri, float3 d)
 float transmittance(float3 o, float3 d, float dist, int skip)
 {
     float tmin = skip >= 0 ? 0.0 : RAY_EPS;
-    if (R.g_thin == 0)
+    if (!PT_THIN || R.g_thin == 0)
     {
         if (field_occluded(o, d, tmin, dist)) return 0.0;
-        return strand_blocks(o, d, dist, skip) ? 0.0 : 1.0;
+        return PT_STRANDS && strand_blocks(o, d, dist, skip) ? 0.0 : 1.0;
     }
     // thin walls let light through, tinted (as film mode's shadow rays): nearest hits, one after another. A fixed
     // trip count (lavapipe: no data-dependent loop exits with diverged lanes)
@@ -156,7 +166,7 @@ float transmittance(float3 o, float3 d, float dist, int skip)
         }
     }
     if (open || tr <= 0.0) return 0.0;  // more walls than THIN_MAX: blocked
-    return strand_blocks(o, d, dist, skip) ? 0.0 : tr;
+    return PT_STRANDS && strand_blocks(o, d, dist, skip) ? 0.0 : tr;
 }
 
 // render.py's trace() for fields, mesh triangles and strands: kind 0 miss, 1 triangle, 3 field, 4 strand.
@@ -181,12 +191,16 @@ Hit trace(float3 o, float3 d, int skip, int lamps = 0)
     h.kind = h.fh.inst >= 0 ? 3 : (h.fh.tri >= 0 ? 1 : 0);
     h.t = h.fh.t;
     h.eps = h.kind == 3 ? min(RAY_EPS, R.g_inst[h.fh.inst].eps) : RAY_EPS;
-    h.sh = strand_trace(o, d, h.t, skip);
-    if (h.sh.seg >= 0)
+    h.sh.seg = -1;
+    if (PT_STRANDS)
     {
-        h.kind = 4;
-        h.t = h.sh.t;
-        h.eps = 0.0;
+        h.sh = strand_trace(o, d, h.t, skip);
+        if (h.sh.seg >= 0)
+        {
+            h.kind = 4;
+            h.t = h.sh.t;
+            h.eps = 0.0;
+        }
     }
     h.lamp = -1;
     h.lamp_t = h.t;
@@ -286,7 +300,7 @@ void restir_pixel(int pix, RsSurf sf, float3 ng, float eps, int m, float rough, 
 // Whether the camera hit at this pixel takes its triangle / lamp light from ReSTIR
 bool restir_on(int bounce, int s, int pid, float rough, float trans)
 {
-    return RT.on == 1 && RT.restir == 1 && bounce == 0 && s == 0 && R.g_lamps[0].n_lights > 0
+    return PT_LIVE && RT.on == 1 && RT.restir == 1 && bounce == 0 && s == 0 && R.g_lamps[0].n_lights > 0
            && (pid < 0 || (rough >= RS_MIN_ROUGH && trans <= 0.0));
 }
 
@@ -407,7 +421,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
         float3 o = fr.cam_pos.xyz;
         // FR5: the viewport's camera rays trace the brick level that matches their footprint (dithered)
         s_lod = NO_LOD;
-        if (RT.on == 1 && R.g_lod == 1 && RT.lod_spread > 0.0) s_lod = float4(0.0, RT.lod_spread, randf(rng), -1.0);
+        if (PT_LIVE && RT.on == 1 && R.g_lod == 1 && RT.lod_spread > 0.0) s_lod = float4(0.0, RT.lod_spread, randf(rng), -1.0);
         float3 beta = float3(1.0);
         float3 radiance = float3(0.0);
         float pdf_bsdf = 0.0;
@@ -416,7 +430,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
         float ps_now = fr.sun_on != 0 ? fr.p_sun : 0.0;
         float p_sun_prev = ps_now;    // the chance the last vertex's NEE picked the sun
         bool tri_off = false;         // the last vertex left triangle and lamp light to ReSTIR (no MIS share here)
-        if (s == 0 && RT.on == 1 && RT.restir == 1)
+        if (PT_LIVE && s == 0 && RT.on == 1 && RT.restir == 1)
         {
             RT.gb_mat[pix] = float4(-1.0);
             RT.rs_cur[pix] = rs_none();
@@ -451,14 +465,14 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             }
             if (hh.kind == 0)
             {
-                if (bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
+                if (PT_LIVE && bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * sky_rgb(d, env);
                 if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
                     radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf, p_sun_prev);
                 break;
             }
             float3 x = o + hh.t * d;
-            if (hh.kind == 4)
+            if (PT_STRANDS && hh.kind == 4)
             {
                 // FR8 strand: Huang 2022 near-field microfacet hair, pdf 1 for MIS as Cycles (render.py HAIR)
                 if (bounce == fr.max_bounces + 1) break;
@@ -536,7 +550,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             // a thin wall (film mode's thin_pass): straight through with its pass chance, no bounce spent;
             // otherwise it reflects only (cl.thin below)
             bool thin = false;
-            if (tri && R.g_thin != 0)
+            if (PT_THIN && tri && R.g_thin != 0)
             {
                 float3 tp = thin_pass(h.tri, d);
                 float pp = min(max(tp.x, max(tp.y, tp.z)), 1.0);
@@ -569,30 +583,30 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             // tiles). Past the camera's hit the viewport takes it as a diffuse surface of the profile's albedo.
             float4 ska = R.g_mat_ska[m];
             float3 skb = R.g_mat_skb[m].xyz;
-            if (!tri && skb.z > 0.0)
+            if (PT_SSS && !tri && skb.z > 0.0)
             {
                 ska = shade_skin_a(fs, ska);
                 skb = shade_skin_b(fs, skb);
             }
-            float sss_w = skb.z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
+            float sss_w = !PT_SSS ? 0.0 : (skb.z > 0.0 ? 1.0 : R.g_mat_sss[m].x);
             Bssrdf bp;
-            if (sss_w > 0.0)
+            if (PT_SSS && sss_w > 0.0)
             {
                 bp = bssrdf_params(albedo, R.g_mat_sss_r[m].xyz, ska, skb);
                 float3 aeff = bp.a * epidermis(bp, 1.0);
-                if (bounce >= 1 && RT.on == 1)
+                if (PT_LIVE && bounce >= 1 && RT.on == 1)
                 {
                     albedo = albedo * (1.0 - sss_w) + aeff * sss_w;
                     sss_w = 0.0;
                 }
-                else if (bounce == 0 && s == 0)
+                else if (PT_LIVE && bounce == 0 && s == 0)
                     gbuffer_write(pix, x, n, albedo * (1.0 - sss_w) + aeff * sss_w, tri ? -1 : h.inst, tri ? 0 : h.lvl);
             }
             // FR4 real-time frame (RT.on): the G-buffer at the first hit; past it, a diffuse-enough surface gives
             // its cached light and the path ends (glossy, metal and glass trace on, so reflections stay exact)
-            if (bounce == 0 && s == 0 && sss_w <= 0.0) gbuffer_write(pix, x, n, albedo, tri ? -1 : h.inst, tri ? 0 : h.lvl);
+            if (PT_LIVE && bounce == 0 && s == 0 && sss_w <= 0.0) gbuffer_write(pix, x, n, albedo, tri ? -1 : h.inst, tri ? 0 : h.lvl);
             bool lamb_exit = false;  // a subsurface exit: lit as a Lambert surface of colour 1 (film mode's ST_LAMB)
-            if (bounce >= 1 && RT.on == 1 && !tri)
+            if (PT_LIVE && bounce >= 1 && RT.on == 1 && !tri)
             {
                 float3 dif = albedo;
                 bool diffuse = true;
@@ -610,7 +624,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     break;
                 }
             }
-            if (pid >= 0)
+            if (PT_PRINCIPLED && pid >= 0)
             {
                 PMat pm = R.g_pmats[pid];
                 if (fs.ok == 1)
@@ -627,7 +641,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 cl.thin = thin ? 1 : 0;
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
                 bool rs = sss_w <= 0.0 && restir_on(bounce, s, pid, pm.roughness, pm.transmission);
-                if (rs)
+                if (PT_LIVE && rs)
                     restir_pixel(pix, rs_surf(x, n, -d, albedo, m, pm.roughness, pm.metallic, back), ng, eps, m,
                                  pm.roughness, pm.metallic, back, rng);
                 LampSample ls = rs ? sun_dir_sample(ul.xy, origin, x - ng * eps, ng, 1.0)
@@ -671,9 +685,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 }
                 lamb_exit = true;  // the subsurface lobe: diffusion to an exit point below
             }
-            else if (sss_w > 0.0 && ub.z < sss_w)
+            else if (PT_SSS && sss_w > 0.0 && ub.z < sss_w)
                 lamb_exit = true;
-            if (lamb_exit)
+            if (PT_SSS && lamb_exit)
             {
                 SssExit ex = sss_exit(x, n, -d, bp, tri ? -1 : h.inst, tri ? m : -1, R.g_mat_sss[m].y, flip ? -1.0 : 1.0, rng);
                 if (ex.ok == 0) break;
@@ -691,8 +705,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             // ratio here x a few unshadowed sun samples (no shadow ray), plus the cached indirect light; the path ends.
             // Emissive triangles and lamps: one light-tree sample with its shadow ray (the path ends: no MIS).
             bool rs = !lamb_exit && restir_on(bounce, s, -1, 1.0, 0.0);
-            if (rs) restir_pixel(pix, rs_surf(x, n, -d, albedo, m, 1.0, 0.0, 0), ng, eps, m, 1.0, 0.0, 0, rng);
-            if (bounce == 0 && RT.on == 1 && !tri && !lamb_exit)
+            if (PT_LIVE && rs) restir_pixel(pix, rs_surf(x, n, -d, albedo, m, 1.0, 0.0, 0), ng, eps, m, 1.0, 0.0, 0, rng);
+            if (PT_LIVE && bounce == 0 && RT.on == 1 && !tri && !lamb_exit)
             {
                 FieldRead cr = camera_read(h.inst, h.b, h.p, h.nl, h.ng, d);
                 if (cr.w > 0.0)

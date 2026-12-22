@@ -29,7 +29,9 @@ struct SimBricks : IBricks
     BrickStoreInfo store(int s) { return a.stores[s]; }
     uint ix_top(int i) { return a.top[i]; }
     uint ix_child(int i) { return a.child[i]; }
-    int store_child(int i) { return a.store_child[i]; }
+    // max: the walk (brick_read.slang) asks for index -1 once it has passed level 0. No lane uses the value, but
+    // lavapipe runs a load that is the same for every lane even with no lane left, and -1 can be unmapped memory
+    int store_child(int i) { return a.store_child[max(i, 0)]; }
     float apron(int i) { return a.apron[i]; }
     uint ix_slot(int b) { return a.slot[b]; }
     uint ix_bits(int i) { return a.bits[i]; }

@@ -229,7 +229,8 @@ class SculptMode(QObject):
             self._note_before = st._note
             st.set_note(SCULPT_NOTE)
         elif not on and self._note_before is not None:
-            st.set_note(self._note_before)
+            now = getattr(self.win, "stage_note", None)  # as it is now: the scene may have changed since entering
+            st.set_note(now() if now is not None else self._note_before)
             self._note_before = None
 
     # -- reading ------------------------------------------------------------------------------------------------

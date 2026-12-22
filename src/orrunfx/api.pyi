@@ -2515,63 +2515,147 @@ def remove_bricks(name: str) -> list[dict]:
 
 def paint_layers(node: str) -> dict:
     """
-    The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first: each layer's
-    name, opacity, channels with their sources and masks, as data paint_set_layer takes back.
+    The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first: fill layers
+    (channels with their sources), paint layers (their brush strokes) and folders (their own ``layers``), each
+    with its masks and generators, as data paint_set_layer takes back. A layer in a folder is named by a path:
+    "2.0" is layer 0 inside the folder at 2.
 
     [group: paint; reads only]
     """
 
-def paint_add_layer(node: str, layer: dict, index: int = -1) -> dict:
+def paint_describe(node: str) -> dict:
     """
-    Add a paint layer to field node ``node``'s surface (a Field Paint node is put after it on first use).
-    ``layer``: {"name", "opacity", "channels": {channel: source}, "masks": [...], "blend": {channel: mode}}.
-    Channels: albedo (linear ACEScg rgb), roughness, metal, specular, normal, anisotropy, tangent. Sources:
-    {"value": v}, {"noise": {scale, octaves, roughness, seed}, "lo", "hi"}, {"bump": {scale, octaves, strength,
-    seed}} (normal), {"grooves": {pattern: linear|turned|milled|weld, axis, feed, centre, radius, pitch,
-    streak}, "lo", "hi", "strength"} (brushed and machined marks). ``index`` -1 puts it on top.
+    The paint stack of ``node`` in plain words, one line a layer (indented inside folders): kind, name,
+    opacity, what it sets and where (masks, generators, strokes). For an agent to read before it changes
+    anything; ``paint_layers`` gives the data.
+
+    [group: paint; reads only]
+    """
+
+def paint_shelf() -> dict:
+    """
+    What paint can add: built-in smart materials, generators (with their settings and defaults), brush
+    tips, the channels a brush or fill sets, fill sources, export presets, and the person's own shelf of saved
+    smart materials and smart masks.
+
+    [group: paint; reads only]
+    """
+
+def paint_add_layer(node: str, layer: dict, index: int = -1, folder: str | int | None = None) -> dict:
+    """
+    Add a layer to field node ``node``'s surface (a Field Paint node is put after it on first use).
+    A fill layer: {"name", "opacity", "channels": {channel: source}, "masks": [...], "blend": {channel: mode}}.
+    Channels: albedo (linear ACEScg rgb), roughness, metal, specular, normal, anisotropy, tangent, emission
+    (linear rgb), height (mm), opacity, coat. Sources: {"value": v}, {"noise": {scale, octaves, roughness,
+    seed}, "lo", "hi"}, {"bump": {scale, octaves, strength, seed}} (normal), {"grooves": {...}} (brushed and
+    machined marks), {"triplanar" | "planar" | "cylindrical": {"image", ...}} and {"text": {...}} (paint.fills).
+    An empty paint layer for brush strokes: {"kind": "paint", "name"}. ``index`` -1 puts it on top;
+    ``folder`` (its index or path) puts it inside that folder.
 
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_set_layer(node: str, index: int, changes: dict) -> dict:
+def paint_add_folder(node: str, name: str = 'Folder', layers: list | None = None, index: int = -1, opacity: float = 1.0, masks: list | None = None) -> dict:
     """
-    Change paint layer ``index`` of ``node``: any of name, opacity, enabled, channels, masks, blend.
+    Add a folder: a group of layers composited together, then laid over what is below by the folder's own
+    opacity and masks (generators too). ``layers``: paths of existing layers to move into it (they keep their
+    order), or none for an empty folder. One undo step.
 
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_remove_layer(node: str, index: int) -> dict:
+def paint_set_layer(node: str, index, changes: dict) -> dict:
     """
-    Remove paint layer ``index`` of ``node``.
+    Change paint layer or folder ``index`` (a whole number, or a path "2.0" inside a folder) of ``node``:
+    any of name, opacity, enabled, channels, masks, blend (a folder: name, opacity, enabled, masks).
 
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_add_mask(node: str, layer: int, mask: dict) -> dict:
+def paint_move_layer(node: str, index, to) -> dict:
     """
-    Add a mask to paint layer ``layer`` of ``node``: {"kind", "params", "op", "lo", "hi", "contrast",
+    Move a layer or folder from ``index`` to ``to`` (paths: "3", "1.0" inside the folder at 1; ``to`` is
+    where it lands, counted after it is taken out). Moving into a folder: ``to`` = "folder.k".
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_remove_layer(node: str, index) -> dict:
+    """
+    Remove paint layer or folder ``index`` (a folder takes its layers with it) of ``node``.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_add_mask(node: str, layer, mask: dict | str) -> dict:
+    """
+    Add a mask to layer or folder ``layer`` of ``node``: {"kind", "params", "op", "lo", "hi", "contrast",
     "invert", "opacity"}. Kinds: curvature {side}, ao, cavity, thickness, noise {scale, octaves, seed}, height
     {axis, start, end}, facing {direction, power}, region {center, radius | min, max, falloff}, constant,
-    feature {name: a named face, edge, corner or part from field_features, width} and strokes {dabs}.
+    feature {name: a named face, edge, corner or part from field_features, width}, strokes {dabs} and
+    generator {type: edge_wear, dirt, dust, cavity_grime, position, world_normal, id, thickness, and its
+    settings (paint_shelf lists them)}. A shelf smart mask by its name (a string) adds its masks.
 
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_smart_material(node: str, name: str, opacity: float = 1.0, grooves: dict | None = None) -> dict:
+def paint_set_mask(node: str, layer, mask: int, changes: dict) -> dict:
     """
-    Add a smart material's layers to ``node`` (``name`` a built-in: brushed_aluminium, turned_steel,
-    milled_aluminium, weld_bead, painted_metal_worn, bare_steel, rust, dust, dirt_cavities, skin_base, or a
-    saved .json). ``grooves`` overrides the marks of the machined ones: axis, centre, feed, radius, pitch...
+    Change mask ``mask`` of layer ``layer``: any of params (a generator's settings), op, lo, hi, contrast,
+    invert, opacity, enabled. ``params`` merge into the mask's own.
 
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_stroke(node: str, points: list, radius: float, color: list | None = None, roughness: float | None = None, metal: float | None = None, hardness: float = 0.5, flow: float = 1.0, spacing: float | None = None, layer: int | None = None) -> dict:
+def paint_remove_mask(node: str, layer, mask: int) -> dict:
+    """
+    Remove mask ``mask`` of layer ``layer``.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_smart_material(node: str, name: str, opacity: float = 1.0, grooves: dict | None = None, folder: bool = False) -> dict:
+    """
+    Add a smart material's layers to ``node``: a built-in (paint_shelf lists them: brushed_aluminium,
+    turned_steel, milled_aluminium, weld_bead, painted_metal_worn, bare_steel, rust, dust, dirt_cavities,
+    skin_base, gold, copper_patina, chrome, painted_plastic, rubber, leather, varnished_wood, concrete,
+    chipped_paint, glazed_ceramic) or one saved on the person's shelf. ``grooves`` overrides the marks of the
+    machined ones (axis, centre, feed, radius, pitch...). ``folder``: put its layers in a folder of its name.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_save_smart(node: str, name: str, layers: list | None = None, mask_of=None, description: str = '') -> dict:
+    """
+    Save to the person's shelf: the layers at ``layers`` (paths; all when none) as a smart material, or
+    the masks of layer ``mask_of`` as a smart mask. Paint layers keep their strokes only where they were
+    painted, so a smart material keeps fills and folders. Changes nothing in the scene.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_stroke(node: str, points: list, radius: float, color: list | None = None, roughness: float | None = None, metal: float | None = None, hardness: float = 0.5, flow: float = 1.0, spacing: float | None = None, layer=None, channels: dict | None = None, emission: list | None = None, erase: bool = False, tip: str = 'round', seed: int = 0, mirror: str = '', origin: list | None = None, pressure: list | None = None, pressure_to: str = 'radius') -> dict:
     """
     A brush stroke on ``node``'s surface along the 3D polyline ``points`` (metres, world; points off the
-    surface paint what lies within ``radius`` of them). A new layer gets ``color`` (sRGB 0..1), ``roughness``
-    and ``metal``; ``layer`` adds the stroke to an existing stroke layer instead. Dabs every ``spacing``
-    (default a quarter of the radius), each full out to ``hardness`` of the radius and soft to its rim.
+    surface paint what lies within ``radius`` of them). It lays down ``color`` (sRGB 0..1), ``roughness``,
+    ``metal``, ``emission`` (sRGB colour; brightness from ``channels``) and any of ``channels``: {specular,
+    anisotropy, height (mm), opacity, coat, emission_strength}. The stroke goes into paint layer ``layer``
+    (its index or path; with no channels given, that layer's last brush again) or a new paint layer on top;
+    ``erase`` takes paint away there instead (of the channels
+    it names, or all). Dabs every ``spacing`` (default a quarter of the radius), each full out to ``hardness``
+    of the radius and soft to its rim, at ``flow``. ``tip``: round, square, spatter, grain, chalk.
+    ``mirror``: "x", "xz", ... paints the mirror images too, across planes through ``origin`` (default the
+    object's centre). ``pressure``: one 0..1 per point (a pen) scales the ``pressure_to`` radius, flow or both.
+    On a Character Body the stroke is kept in the body's rest pose, so it stays put when the body is posed;
+    on other fields it is anchored to the shape under it and moves when that shape is moved or resized.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_erase(node: str, points: list, radius: float, layer, hardness: float = 0.5, flow: float = 1.0, channels: list | None = None, mirror: str = '', tip: str = 'round') -> dict:
+    """
+    Erase paint layer ``layer``'s paint along the polyline ``points`` (all its channels, or those named in
+    ``channels``), as paint_stroke with erase=True.
 
     [group: paint; changes the scene (undoable)]
     """
@@ -2579,8 +2663,81 @@ def paint_stroke(node: str, points: list, radius: float, color: list | None = No
 def paint_project_image(node: str, image: str, camera: dict, channel: str = 'albedo', opacity: float = 1.0) -> dict:
     """
     Project an image file onto ``node``'s surface from a camera ({"position", "target", "up", "fov"
-    degrees across}) as a new layer: what the camera sees gets the image (its alpha too); hidden or back-
-    facing surface is left alone. ``channel``: albedo, or roughness / metal from the image's red.
+    degrees across}) as a new layer (a decal or stencil): what the camera sees gets the image (its alpha too);
+    hidden or back-facing surface is left alone. ``channel``: albedo, or roughness / metal from the image's
+    red.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_fill_image(node: str, image: str, mapping: str = 'triplanar', channels: list | None = None, settings: dict | None = None, opacity: float = 1.0, name: str = '') -> dict:
+    """
+    A fill layer from an image file laid on without UVs. ``mapping``: triplanar (settings: scale metres a
+    tile, sharpness, offset), planar (origin, u, v: the image's corner and its width and height as vectors;
+    tile) or cylindrical (axis, centre, height, turns, tile). ``channels``: which channels read it (default
+    albedo): albedo, emission, normal (a normal map; settings directx: true flips green), or roughness, metal,
+    height (mm), opacity, coat from its red between settings lo and hi.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_text(node: str, text: str, origin: list, u: list, v: list, color: list | None = None, size_px: int = 128, font: str = 'Rajdhani', channel: str = 'albedo', value: float = 1.0) -> dict:
+    """
+    Words laid on the surface as a decal (labels, serial numbers): drawn by Qt into an image whose
+    bottom-left corner sits at ``origin`` with its width and height along the vectors ``u`` and ``v``
+    (metres), on the side facing u x v. ``color`` (sRGB) for albedo; for other channels the letters set
+    ``value`` (emission: color times value).
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_material_folder(node: str, folder: str, scale: float = 1.0, height_mm: float = 2.0) -> dict:
+    """
+    A fill layer from a folder of PBR texture maps (a CC0 material from ambientCG or Poly Haven: Color,
+    Roughness, Metalness, NormalGL or NormalDX, Displacement), laid on triplanar ``scale`` metres a tile.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_detail(node: str, detail: int) -> dict:
+    """
+    Texels a tile side the paint is laid down at: 0 the surface's own (8 on a new field), 8, 16 or 32 (4x
+    and 16x the texels and memory of 8), -1 picks from the finest brush stroke. One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_export(node: str, path: str, preset: str = 'gltf', size: int = 2048, exr: bool = False, udim: int = 1, faces: int = 5000) -> dict:
+    """
+    Export the painted field as a textured mesh with a named preset: gltf (glTF 2.0 + KHR_materials,
+    ORM packed), usd (OpenUSD + MaterialX OpenPBR), unreal (BaseColor, ORM, DirectX normal), unity (Albedo +
+    alpha, MetallicSmoothness, OpenGL normal), blender (Cycles: separate maps, OpenGL normal). ``exr``: the
+    linear maps (roughness, metal, height, emission; colour in linear Rec.709) as half-float EXR (not glTF). ``udim``:
+    k > 1 bakes k x k UDIM tiles (1001...) of ``size`` each, with the mesh's UVs across them (OBJ + USD; not
+    glTF). ``path``: a folder. Changes nothing in the scene.
+
+    [group: paint; reads only]
+    """
+
+def paint_ai_views(node: str, folder: str, views: int = 4, size: int = 768) -> dict:
+    """
+    The pictures an image model needs to texture ``node``: from ``views`` cameras round it, a depth, a
+    normal and an object-mask image each (PNG in ``folder``), plus the cameras as JSON. Nothing leaves the machine;
+    an agent or a script can send them to any model and bring the answers back with paint_ai_texture
+    (images=...). Changes nothing in the scene.
+
+    [group: paint; reads only]
+    """
+
+def paint_ai_texture(node: str, prompt: str = '', backend: str = '', views: int = 4, size: int = 768, images: list | None = None, cameras: list | None = None, seed: int = 0) -> dict:
+    """
+    AI texturing as one ordinary, editable layer (off unless the person set it up): renders depth and
+    normal views of ``node`` (paint_ai_views), sends them with ``prompt`` to the image model backend the
+    person configured in Preferences > AI texturing (``backend``: its name; a ComfyUI server they run, or an
+    HTTP endpoint with their own key; a hosted one only after they allowed sending views to it), and projects
+    the pictures it returns back onto the surface, each view where it sees the surface squarely. Or give
+    ``images`` (one per camera of ``cameras``, from paint_ai_views) made any other way. The layer carries
+    meta.made_by = "ai" and its recipe (prompt, backend, seed, views).
 
     [group: paint; changes the scene (undoable)]
     """
@@ -3243,6 +3400,18 @@ def publish_character(name: str, path: str = '') -> dict[str, Any]:
     """
     Write the character's current version as a package under ``path`` (a folder; empty = the characters
     folder) for other scenes and tools. The scene is unchanged.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None) -> dict[str, Any]:
+    """
+    Make a posable character from a finished body mesh (OBJ, glTF/GLB or USD) that has no skeleton. Its shape
+    is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
+    and its skin gets weights, fingers included. The body must stand in an A-pose or T-pose with open hands,
+    fingers apart, and hands and arms clear of the body. height_m: the person's height in metres (0: the file's own
+    size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,
+    hand_fit_p90_mm). About 20 s. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

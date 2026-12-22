@@ -119,6 +119,21 @@ def test_a_stuck_window_writes_its_stacks(app, tmp_path):
     assert "the window answered again" in text
 
 
+def test_a_window_that_answered_never_signs_anothers_stall(app, tmp_path):
+    """Two open apps write to one stall.log: the one that kept answering must not say it was the one stuck."""
+    from orrunfx.app.stall_log import StallLog
+
+    log = StallLog(tmp_path, 30.0)
+    try:
+        with open(tmp_path / "stall.log", "a", encoding="utf-8") as other:
+            other.write("Timeout (0:00:20)!\n")
+        log._beat()
+        assert log.stalls == 0
+    finally:
+        log.stop()
+    assert "answered again" not in (tmp_path / "stall.log").read_text(encoding="utf-8")
+
+
 def test_stall_log_off(monkeypatch, tmp_path, app):
     from orrunfx.app import stall_log
 
@@ -279,4 +294,77 @@ def test_low_vram_and_a_failing_renderer_fall_back_with_a_message(vk_app, monkey
     wait_until(lambda: vp._rendered.failed is not None, 600, pump=vk_app.processEvents)
     assert "could not start the renderer" in vp.rendered_status() and "out of device memory" in vp.rendered_status()
     vp.set_shading("solid")
+    vp.close()
+
+
+# -- the first compile (docs/plans/rendered-first-compile.md) -----------------------------------------------------------
+def _fake_helper(monkeypatch, code: str):
+    from orrunfx.app.vk import rendered as RD
+
+    monkeypatch.setattr(RD, "free_vram_mb", lambda adapter=None: None)
+    monkeypatch.setattr(RD, "can_warm", lambda: True)
+    monkeypatch.setattr(RD, "_WARMER", [])
+    monkeypatch.setattr(RD, "warm_command", lambda neural, view, display: [sys.executable, "-c", code])
+    return RD
+
+
+class _Started(Exception):
+    pass
+
+
+def _no_renderer(monkeypatch, made: list):
+    """The renderer's construction, noted and refused: lavapipe would take half a minute to compile it."""
+    from orrunrender.slang import viewport as SV
+
+    def make(*a, **k):
+        made.append(time.perf_counter())
+        raise _Started("made")
+
+    monkeypatch.setattr(SV, "SlangViewport", make)
+
+
+def test_the_first_compile_never_runs_on_the_window(vk_app, monkeypatch, tmp_path):
+    """Owner, 2026-12-21: Rendered's first compile held the window's thread until Windows closed the app. The
+    renderer is made only once a helper process has compiled its programs, and the window answers meanwhile."""
+    go = tmp_path / "go"
+    RD = _fake_helper(monkeypatch, f"import os, time\nwhile not os.path.exists({str(go)!r}): time.sleep(0.02)")
+    made: list = []
+    _no_renderer(monkeypatch, made)
+    vp = _tank_view()
+    vp.render_to_image(64, 48)  # Solid drawn once
+    vp.set_shading("rendered")
+    wait_until(lambda: "compiling" in (vp.rendered_status() or ""), 600, pump=vk_app.processEvents)
+    beat = Heartbeat()
+    wait_until(lambda: len(beat.t) > 20, 60, pump=vk_app.processEvents)
+    job = vp._rendered._prep["job"]
+    vp.render_to_image(64, 48)  # Save's thumbnail, an agent's picture: Solid, never a compile on the window
+    vp.hidden = {"something"}  # the shot changes (playback does each frame): no second scene is built beside it
+    vp._frame_tick()
+    vk_app.processEvents()
+    assert vp._rendered._prep["job"] == job
+    assert not made and vp._rendered.preparing, "the window made its renderer before the programs were compiled"
+    beat.timer.stop()
+    go.write_text("")
+    wait_until(lambda: made, 60, pump=vk_app.processEvents)
+    assert RD.shared_warmer().started == 1
+    vp.set_shading("solid")
+    made.clear()
+    vp.set_shading("rendered")  # again in the same session: no second helper
+    wait_until(lambda: made, 600, pump=vk_app.processEvents)
+    assert RD.shared_warmer().started == 1
+    vp.set_shading("solid")
+    vp.close()
+
+
+def test_a_failed_first_compile_says_why_and_is_tried_again(vk_app, monkeypatch):
+    RD = _fake_helper(monkeypatch, "import sys; sys.exit('RuntimeError: the driver gave up')")
+    made: list = []
+    _no_renderer(monkeypatch, made)
+    vp = _tank_view()
+    for n in (1, 2):
+        vp.set_shading("rendered")
+        wait_until(lambda: vp._rendered is not None and vp._rendered.failed is not None, 600, pump=vk_app.processEvents)
+        assert "could not compile" in vp.rendered_status() and "the driver gave up" in vp.rendered_status()
+        assert RD.shared_warmer().started == n and not made
+        vp.set_shading("solid")
     vp.close()
