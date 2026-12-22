@@ -122,6 +122,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         from .lighting_commands import check_lighting
 
         check_lighting(scene.lighting)
+    if getattr(scene, "matches", None):
+        from ..character.match.points import check_matches
+
+        check_matches(scene.matches)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()

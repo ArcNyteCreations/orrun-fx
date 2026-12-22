@@ -10,10 +10,8 @@ on:
   pull_request:
   # the merge queue: the full suite (sharded) on the merge candidate before it reaches main
   merge_group:
-  schedule:
-    - cron: "37 10 * * *"  # nightly full run
-  # A hand-started run is a nightly run. The CI doctor starts one when the schedule missed a night
-  # (GitHub's cron never fired in this repo until December 2026).
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own). Any hand-started run
+  # is a full nightly run too.
   workflow_dispatch:
 
 # One run per PR, per queue candidate and per nightly ref. On a PR a newer commit cancels the older run still
@@ -162,7 +160,8 @@ jobs:
         with:
           path: test-durations.json
           key: test-durations-none
-          restore-keys: test-durations-
+          # v2: a cancelled run saved an empty map under the old name (2026-12-21). None yet: tests/test-times-seed.json
+          restore-keys: test-durations-v2-
           enableCrossOsArchive: true
       - id: tier
         # The PR tier (src/orrunfx/cloud/pr_tier.py, docs/TESTING.md "What runs where"): tests over 8 s on main,
@@ -228,7 +227,9 @@ jobs:
         shard: ${{ fromJSON(needs.where.outputs.shards) }}
     env:
       QT_QPA_PLATFORM: offscreen
-      ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
+      # quarantined tests skip only on PRs and in the queue; main, the nightly and hand runs still run them (as
+      # documented: until 2026-12-20 every event skipped them, so the 21 quarantined tests ran nowhere)
+      ORRUNFX_QUARANTINE: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && needs.where.outputs.quarantine || '' }}
       ORRUNFX_SHARD: ${{ needs.where.outputs.nshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nshards) || '' }}
       ORRUNFX_DURATIONS_MAP: test-durations.json
       # PRs run the quick tier: no slow, timing or heavy tests (tests/orrunfx_tier.py); main and nightly run all
@@ -313,24 +314,34 @@ jobs:
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80{0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=77{0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
         # exit 5 = no test in the selection is a timing test
         run: python -m pytest -q $PYTEST_CI -m serial $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
+      - name: Coverage ratchet (raise the floor when coverage grows)
+        # owner 2026-12-20: floor 77% (coverage was 77.8%, under the old 80%), no tests written just for the number;
+        # the floor only goes up: when a full run clears it by a whole point, raise --cov-fail-under above to match
+        if: env.RUN_TESTS == 'true' && matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && hashFiles('coverage.xml') != ''
+        shell: bash
+        run: |
+          floor=$(grep -o -- '--cov-fail-under=[0-9]*' .github/workflows/tests.yml | head -1 | cut -d= -f2)
+          pct=$(python -c "import xml.etree.ElementTree as E; print(int(float(E.parse('coverage.xml').getroot().get('line-rate')) * 100))")
+          echo "coverage ${pct}% (floor ${floor}%)"
+          [ "$pct" -le "$floor" ] || echo "::warning::Coverage is ${pct}%: raise --cov-fail-under in tests.yml from ${floor} to ${pct} (ratchet)"
       - name: Test impact map (which test files ran which source files) for PRs
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('.coverage') != ''
         run: PYTHONPATH=src python -m orrunfx.cloud.impact build-map --coverage .coverage --out impact-map.json
         shell: bash
       - name: Test times map (setup and call seconds per test) for the PR tier
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13'
-        run: PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --out test-durations.json
+        run: PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --base test-durations.json --out test-durations.json
         shell: bash
       - name: Save test times map
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('test-durations.json') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: test-durations.json
-          key: test-durations-${{ github.sha }}-${{ github.run_id }}
+          key: test-durations-v2-${{ github.sha }}-${{ github.run_id }}
           enableCrossOsArchive: true  # the Windows shards read it too
       - name: Save test impact map
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('impact-map.json') != ''
@@ -367,7 +378,9 @@ jobs:
         shard: ${{ fromJSON(needs.where.outputs.winshards) }}
     env:
       QT_QPA_PLATFORM: offscreen
-      ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
+      # quarantined tests skip only on PRs and in the queue; main, the nightly and hand runs still run them (as
+      # documented: until 2026-12-20 every event skipped them, so the 21 quarantined tests ran nowhere)
+      ORRUNFX_QUARANTINE: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && needs.where.outputs.quarantine || '' }}
       ORRUNFX_SHARD: ${{ needs.where.outputs.nwinshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nwinshards) || '' }}
       ORRUNFX_DURATIONS_MAP: test-durations.json
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}

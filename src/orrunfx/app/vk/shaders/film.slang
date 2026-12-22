@@ -264,7 +264,7 @@ float4 lit_fs(MeshOut i) : SV_Target0 {
     float3 Ng = normalize(cross(ddx(i.wpos), ddy(i.wpos)));
     if (dot(Ng, V) < 0.0) Ng = -Ng;
     N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
-    float3 base = D.base.rgb;
+    float3 base = i.rgb;
     float3 albedo = (G.linear_base > 0.5 || D.extra.z > 0.5) ? base : pow(base, float3(2.2));
     float rough = D.extra.x > 0.0 ? D.extra.x : G.rough;
     float metallic = D.extra.y >= 0.0 ? D.extra.y : G.metallic;

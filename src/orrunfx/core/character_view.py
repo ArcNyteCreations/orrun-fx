@@ -20,6 +20,7 @@ from .limits import index32
 
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None,
 #              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
+# An imported body with its file's textures also has "look" (character.body_look.BodyLook), or "look_error" (why not).
 
 
 def triangulate_faces(counts, indices) -> np.ndarray:
@@ -54,6 +55,18 @@ def _package_body(source: str, prim: str, start: float | None):
     return read_body(source, prim, start)
 
 
+def _add_look(entry: dict, package: str) -> None:
+    from ..character import body_look
+
+    try:
+        look = body_look.find(package, entry["mesh"]["triangles"])
+    except (OSError, ValueError, KeyError) as e:
+        entry["look_error"] = str(e)
+        return
+    if look is not None:
+        entry["look"] = look
+
+
 def gather(engine) -> dict[str, dict]:
     """Posed character geometry at the engine's current time. Never raises: a character that cannot be
     read is left out (its import already told the user why)."""
@@ -77,6 +90,7 @@ def gather(engine) -> dict[str, dict]:
                 if faces is not None:
                     entry["mesh"] = {"points": np.asarray(pts, np.float32),
                                      "triangles": triangulate_faces(*faces)}  # fmt: skip
+                    _add_look(entry, getattr(c, "package", ""))
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
                 pass
             try:  # the compact store (32 bytes a splat): the GL viewport decodes its records on the GPU

@@ -1023,6 +1023,9 @@ class Scene:
     # Lighting (format 19, docs/plans/lighting.md): an orrunfx.look.Look as a dict (lights, world, backdrop, floor,
     # exposure, the preset it came from) in world metres. None: the viewport studio (look.studio_look), as before.
     lighting: dict | None = None
+    # Matched points between two body files (format 22, docs/plans/match-points.md): {"name", "list", "a", "b",
+    # "points"}. The files are named by path and content hash, never copied in.
+    matches: list[dict] = field(default_factory=list)
     # Composition arcs (format 13, docs/COMPOSITION.md): {"sublayers": [path], "references": [{name, asset, payload,
     # loaded, translate, scale}], "flat": true}, paths absolute while the app holds the scene. The objects, graph
     # and bricks above are the composed (flat) result; saving writes only this scene's own opinions.
@@ -1137,6 +1140,7 @@ class Scene:
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             render=render_settings_from_dict(data.get("render") or {}),
+            matches=json.loads(json.dumps(data["matches"])) if data.get("matches") else [],
             lighting=json.loads(json.dumps(data["lighting"])) if data.get("lighting") else None,
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,

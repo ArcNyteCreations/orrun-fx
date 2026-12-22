@@ -8,8 +8,7 @@ on:
   # no push to main (owner 2026-12-20): nightly only, so a merge never starts a GPU job (or a pod)
   # nightly on the local 4090 (it waits for it when busy): nobody runs look gates by hand (owner 2026-12-14);
   # the stills go to the "Look check: pyro-look" issue for a judge round
-  schedule:
-    - cron: "30 4 * * *"
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
     inputs:
       presets:
@@ -60,7 +59,7 @@ jobs:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           FORCE_CLOUD: ${{ inputs.force_cloud || false }}
           # the nightly waits for the local 4090 instead of starting a pod (orrunfx.cloud.runpod.job_kind)
-          RENDER_MINUTES: ${{ github.event_name == 'schedule' && '999' || inputs.render_minutes || '10' }}
+          RENDER_MINUTES: ${{ inputs.render_minutes || '10' }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |

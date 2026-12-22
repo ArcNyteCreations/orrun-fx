@@ -775,8 +775,10 @@ def a_stage_bits(r, w):
 def a_lens_trays(r, w):
     """The Lens's tabbed trays: switch trays, filter across them, Changed only, set or reset a setting, add and
     remove a custom property."""
+    import shiboken6
+
     t = getattr(w, "lens_trays", None)
-    if t is None or not t.isVisible():
+    if t is None or not shiboken6.isValid(t) or not t.isVisible():  # Qt deletes it when the Lens shows something else
         return
     op = r.choice(["tab", "filter", "changed", "set", "reset", "custom"])
     if op == "tab":
@@ -2031,6 +2033,77 @@ def a_scene_map(r, w):
     mp.minimap_btn.isVisible() and r.random() < 0.1 and mp.minimap_btn.click()
 
 
+_BODIES: list[tuple[str, str]] = []
+
+
+def _test_bodies() -> tuple[str, str]:
+    """Two small made-up torsos (orrunfx_match_bodies), written once per run."""
+    if not _BODIES:
+        import orrunfx_match_bodies as B
+
+        d = Path(tempfile.mkdtemp(prefix="monkey-match-"))
+        _BODIES.append((str(B.write(d / "keep.obj", *B.torso(0.03, **B.KEEP))),
+                        str(B.write(d / "take.obj", *B.torso(0.025, **B.TAKE)))))
+    return _BODIES[0]
+
+
+def a_match_points(r, w):
+    """File > Match Points: start a match by path (no dialogs), then place, drag, remove and pick points, turn and
+    zoom the bodies, undo, set a height, check, and close, while the rest of the app goes on."""
+    if w.match_window is None or not w.match_window.isVisible():
+        w.act_match_points.trigger()
+    mw = w.match_window
+    if mw.match() is None:
+        mw.new_match(*_test_bodies())
+        return
+    v = mw.views[r.choice("ab")]
+    op = r.choice(["click", "click", "drag", "remove", "wheel", "view", "pick", "undo", "redo", "colour", "height",
+                   "all", "check", "move", "picker", "close"])
+    if op in ("click", "drag", "wheel") and v.isVisible():
+        a, b = rand_point(r, v), rand_point(r, v)
+        if op == "click":
+            QTest.mouseClick(v, r.choice([Qt.LeftButton, Qt.RightButton]), pos=a)
+        elif op == "drag":
+            if v.dots and r.random() < 0.5:
+                a = QPoint(*(round(c) for c in v.pixel(r.choice(list(v.dots.values()))[2])))
+            button = r.choice([Qt.LeftButton, Qt.RightButton])
+            QTest.mousePress(v, button, pos=a)
+            for t in (0.4, 1.0):
+                QTest.mouseMove(v, a + (b - a) * t)
+            QTest.mouseRelease(v, button, pos=b)
+        else:
+            QApplication.sendEvent(v, QWheelEvent(QPointF(a), v.mapToGlobal(QPointF(a)), QPoint(0, 0),
+                                                  QPoint(0, r.choice([-240, 120])), Qt.NoButton, Qt.NoModifier,
+                                                  Qt.NoScrollPhase, False))
+    elif op == "remove" and v.dots:
+        v.removed.emit(r.choice(list(v.dots)))
+    elif op == "view":
+        r.choice(list(mw.view_buttons.values())).click()
+    elif op == "pick" and mw.spots.count():
+        mw.spots.itemClicked.emit(mw.spots.item(r.randrange(mw.spots.count())))
+    elif op in ("undo", "redo", "colour"):
+        {"undo": mw.match_undo_btn, "redo": mw.match_redo_btn, "colour": mw.colour_btn}[op].click()
+    elif op == "height":
+        mw.heights[v.side].setValue(r.uniform(1.4, 2.0))
+    elif op == "all":  # every point where it belongs, so Check can run
+        import orrunfx_match_bodies as B
+
+        for side, shape in (("a", B.KEEP), ("b", B.TAKE)):
+            for k, p in B.places(**shape).items():
+                w.send("match_set_point", match=mw.name, point=k, side=side, position=p.tolist())
+    elif op == "check":
+        mw.check_btn.click()
+    elif op == "move" and mw.move_btn.isEnabled():  # the button opens a file dialog; the path is given here
+        mw.part.setCurrentIndex(r.randrange(mw.part.count()))
+        mw.nipple_size.setValue(r.randrange(40, 126))
+        mw.smooth.setChecked(r.random() < 0.3)
+        mw.move_shape(str(Path(_test_bodies()[0]).with_name(f"out{r.randrange(10**6)}.obj")))
+    elif op == "picker" and mw.picker.count():
+        mw.picker.activated.emit(mw.picker.currentIndex())
+    elif op == "close":
+        mw.close()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -2044,6 +2117,7 @@ ACTIONS = [
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_weather, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
+ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 

@@ -56,6 +56,8 @@ def test_kill_the_app_and_its_bake_then_recover_and_bake_on(tmp_path, monkeypatc
         while frame < KILL_AFTER:
             assert child.poll() is None, "the app exited before the kill"
             assert time.time() < end, "the bake never reached the kill frame"
+            ended = ready.with_suffix(".ended")
+            assert not ended.exists(), f"the bake ended before the kill: {ended.read_text()}"
             try:
                 frame, bake_pid = (int(x) for x in ready.read_text().split())
             except (OSError, ValueError):
@@ -87,9 +89,13 @@ def test_kill_the_app_and_its_bake_then_recover_and_bake_on(tmp_path, monkeypatc
         reported, results = [], []
         w.worker.progressed.connect(lambda name, done, total, msg: reported.append(done))
         w.worker.commandDone.connect(lambda name, result: results.append(result) if name == "bake" else None)
-        w.bake(END)
-        _wait(app, lambda: results, 600, "the second bake")
-        out = results[0]
+        out = {"status": "stopped"}
+        end = time.time() + 600
+        while out["status"] == "stopped" and time.time() < end:  # by the memory guard: baking again carries on
+            results.clear()
+            w.bake(END)
+            _wait(app, lambda: results and w._baking is None, 600, "the second bake")
+            out = results[0]
         assert out["status"] == "done", out
         assert out["frames"] == END + 1 and out["checkpoint"] == END
         # carried on from the checkpoint the killed bake left, not from frame 1

@@ -333,6 +333,10 @@ def _characters(b: _Builder) -> None:
             continue
         m = c.get("mesh")
         if m and len(m["triangles"]):
+            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
+                continue
+            if c.get("look_error"):
+                b.notes.append(f"{name}: drawn without its textures ({c['look_error']})")
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
         elif c.get("surfels") is not None:
             b.notes.append(f"{name}: surfels only (splats are import/export only); not rendered")
@@ -350,13 +354,61 @@ def _character_bricks(b: _Builder, name: str, bricks: dict) -> None:
         if key not in b.sets:
             b.sets[key] = brickset_from_store(store, tiles=True)
         b.sc.add_field(f"{name}.{j}"[:NAME_LIMIT], b.sets[key], material=mat, matrix=m, shell=bricks["shell"])
-    b._grow(bricks["shell"].posed_shell())
+    b._grow(bricks["shell"].posed_shell)
 
 
 def is_scan_skin(store) -> bool:
     """A store with fitted skin tiles (``character.scan_skin``)."""
     ch = getattr(store, "tile_channels", None) or {}
     return "skin_epi" in ch and "skin_derm" in ch
+
+
+EYE = ("eye", "iris", "sclera")
+
+
+def _character_look(b: _Builder, name: str, look, points) -> bool:
+    """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
+    shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
+    from orrunrender.principled import Principled
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+
+    try:
+        parts = look.posed_parts(points, ShellMap)
+    except (OSError, ValueError, KeyError) as e:
+        b.notes.append(f"{name}: drawn without its textures ({e})")
+        return False
+    for j, (part, kind, store, shell) in enumerate(parts):
+        if kind == "skin":  # a weak coat: a body lit by one hard lamp looked like plastic under the scans' stronger one
+            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(), name=f"{name}.{part}",
+                                    bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.05, coat_roughness=0.5,
+                                                    coat_ior=1.44))
+        else:  # an eye is wet: the file's cornea, which carried that shine, is see-through and not drawn
+            wet = {"coat_weight": 1.0, "coat_roughness": 0.03, "coat_ior": 1.376} if any(
+                e in part.lower() for e in EYE) else {}
+            mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.{part}", bsdf=Principled(**wet))
+        key = (id(store), True)
+        if key not in b.sets:
+            b.sets[key] = brickset_from_store(store, tiles=True)
+        b.sc.add_field(f"{name}.{j}.{part}"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
+        if kind == "skin":
+            _scan_hair(b, store, np.eye(4), shell)
+        b._grow(shell.posed_shell)
+    return True
+
+
+def _posed_strands(strands, shell) -> None:
+    """Hair grown on the rest body moved with the skin: each strand rides the shell tet its root sits in, whole, so a
+    hair longer than the shell is thick stays straight. A hair with no skin under it is dropped (the bake closes over
+    open eyes and mouths, which the shell leaves out)."""
+    first = np.cumsum(strands.counts) - strands.counts
+    tet, _b = shell.locate(strands.points[first], shell.rest_shell)
+    keep = tet >= 0
+    of = np.repeat(keep, strands.counts)
+    A, at, _det = shell.maps()
+    k = np.repeat(tet, strands.counts)[of]
+    strands.points = np.linalg.solve(A[k], (strands.points[of] - at[k])[..., None])[..., 0]
+    strands.widths, strands.counts, strands.hair = strands.widths[of], strands.counts[keep], strands.hair[keep]
 
 
 def scan_skin_material(sc, name: str = "scan skin") -> int:
@@ -371,8 +423,9 @@ def scan_skin_material(sc, name: str = "scan skin") -> int:
                                            coat_ior=1.44))
 
 
-def _scan_hair(b: _Builder, st, matrix) -> None:
-    """The hair a scan's skin fit found (stubble; brows on a face), grown as strands on the store."""
+def _scan_hair(b: _Builder, st, matrix, shell=None) -> None:
+    """The hair a scan's skin fit found (stubble; brows on a face), grown as strands on the store and, with ``shell``,
+    carried to its pose."""
     from orrunrender.strands import Strands, vellus
 
     from ..character.scan_skin import hair_plan
@@ -392,8 +445,13 @@ def _scan_hair(b: _Builder, st, matrix) -> None:
                             flow=h["flow"], melanin=0.85, redness=0.25, roughness=0.3,
                             points=5 if h["name"] == "stubble" else 7, roots=h["roots"]))
     if parts:
-        b.sc.add_strands(Strands.concat(parts))
-        b.notes.append(f"scanned skin: {sum(len(p) for p in parts):,} hairs grown where the scan has hair")
+        strands = Strands.concat(parts)
+        if shell is not None:
+            _posed_strands(strands, shell)
+        if not len(strands.counts):
+            return
+        b.sc.add_strands(strands)
+        b.notes.append(f"scanned skin: {len(strands.counts):,} hairs grown where the scan has hair")
 
 
 def _fields(b: _Builder) -> None:

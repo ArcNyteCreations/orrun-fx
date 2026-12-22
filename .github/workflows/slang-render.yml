@@ -16,13 +16,13 @@ on:
       - experimental/orrun-render/tools/slang/**
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
-  schedule:
-    # FR7 weekly regression check (Sundays 02:00 UTC, Obelisk, only=fr7; not an rc.1 blocker since Dec 18) is OFF:
-    # owner, Dec 20: no GPU renders with the current film renderer until film v2 lands. Put the next line back then.
-    # - cron: "0 2 * * 0"
-    - cron: "0 11 * * *"  # nightly, 11:00 UTC (03:00 on the PC): the default sections on main's head, on Obelisk
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
     inputs:
+      nightly:
+        description: "The nightly run: the default sections plus the film and neural texture gates"
+        type: boolean
+        default: false
       only:
         description: "bench.py sections (comma list; fr7 = the FR7 hero and finger gates, not in the default list)"
         default: "flip,film,speed,compile,qt,host,app,ntc"
@@ -61,13 +61,13 @@ permissions:
 
 concurrency:
   # one group per ref and tested checkout: dispatches for different threads run side by side
-  group: slang-render-${{ github.event_name }}-${{ github.ref }}-${{ inputs.target }}-${{ inputs.checkout_ref }}-${{ inputs.cmd }}-${{ inputs.only }}
+  group: slang-render-${{ github.event_name }}-${{ github.ref }}-${{ inputs.target }}-${{ inputs.checkout_ref }}-${{ inputs.cmd }}-${{ inputs.only }}-${{ inputs.nightly }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # main runs finish (docs/TESTING.md)
 
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
-  # the weekly scheduled run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
-  FR7: ${{ github.event.schedule == '0 2 * * 0' || contains(inputs.only, 'fr7') }}
+  # only=fr7: the FR7 gate alone on Obelisk, Cycles + Mitsuba references, ~1 h. Its weekly run is off (owner Dec 20)
+  FR7: ${{ contains(inputs.only, 'fr7') }}
   APP: ${{ inputs.app == true }}  # cmd runs: the whole app installed too
 
 jobs:
@@ -90,9 +90,9 @@ jobs:
           # own script (renders, look shots) takes any free PC GPU (gpu-render: Obelisk's 4090 or MoonHome's 4080);
           # target=obelisk always means Obelisk itself (local-gpu), never MoonHome
           # target=moonhome pins to MoonHome's own label (moonhome, next to gpu-render): it waits while the PC is off
-          PC_LABEL: ${{ inputs.target == 'moonhome' && github.event_name != 'schedule' && !contains(inputs.only, 'fr7') && 'moonhome' || (inputs.cmd != '' && inputs.gpu != '4090' && inputs.target != 'obelisk' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
+          PC_LABEL: ${{ inputs.target == 'moonhome' && !contains(inputs.only, 'fr7') && 'moonhome' || (inputs.cmd != '' && inputs.gpu != '4090' && inputs.target != 'obelisk' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
           # FR7 needs Python 3.13 (bpy) and runs ~2 h: Obelisk only
-          TARGET: ${{ (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && 'obelisk' || inputs.target || 'auto' }}  # typed values reach scripts as env only
+          TARGET: ${{ contains(inputs.only, 'fr7') && 'obelisk' || inputs.target || 'auto' }}  # typed values reach scripts as env only
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
@@ -162,7 +162,7 @@ jobs:
   measure:
     needs: [pick, start]
     # "(obelisk only)" in the name tells the CI doctor not to move a stuck run to a pod (ci_doctor.reroutable)
-    name: measure${{ (inputs.target == 'obelisk' || github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && ' (obelisk only)' || '' }}
+    name: measure${{ (inputs.target == 'obelisk' || contains(inputs.only, 'fr7')) && ' (obelisk only)' || '' }}
     # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
     # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
     if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pick.result == 'success' && (needs.start.result == 'success' || needs.start.result == 'skipped')"
@@ -253,7 +253,7 @@ jobs:
         timeout-minutes: ${{ env.FR7 == 'true' && 135 || 120 }}  # FR7: parts run under their own budgets (fr7.BUDGET_S, ~115 min in all)
         working-directory: experimental/orrun-render/tools/slang
         env:
-          ONLY: ${{ github.event.schedule == '0 2 * * 0' && 'fr7' || inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
+          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
           # Linux: flip_evaluator's bundled libgomp and the NVIDIA Vulkan driver both need glibc's optional static TLS
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
@@ -296,7 +296,7 @@ jobs:
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
       - name: FR1 + FR6 film + neural texture gates (Vulkan)
-        if: ${{ !inputs.only && inputs.cmd == '' && github.event.schedule != '0 2 * * 0' }}
+        if: ${{ (!inputs.only || inputs.nightly) && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - name: FR7 hero + finger gates (orrunrender.bench.fr7)
         if: ${{ env.FR7 == 'true' && inputs.cmd == '' }}
@@ -317,7 +317,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
           # only the full gate run is "slang-render"; a thread's own script or a few sections say so
-          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || github.event.schedule == '0 2 * * 0' && 'slang-render (fr7)' || inputs.only != '' && format('slang-render ({0})', inputs.only) || 'slang-render' }}
+          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || inputs.only != '' && !inputs.nightly && format('slang-render ({0})', inputs.only) || 'slang-render' }}
         run: |
           # a Linux pod skips the Windows-only parts (Qt surface, D3D12, frozen app): say so, it is not the full gate
           if [ "$RUNNER_OS" = "Linux" ] && [ "$CHECK" = "slang-render" ]; then CHECK="slang-render (Linux pod, no Windows parts)"; fi
@@ -327,7 +327,7 @@ jobs:
   # with the owner's blind A/B page (orrunrender.bench.fr7_ab) beside them.
   publish:
     needs: measure
-    if: ${{ !cancelled() && needs.measure.result != 'skipped' && (github.event.schedule == '0 2 * * 0' || contains(inputs.only, 'fr7')) }}
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && contains(inputs.only, 'fr7') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10  # download and upload a few MB
     permissions:

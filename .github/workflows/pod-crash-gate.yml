@@ -9,8 +9,7 @@ name: pod-crash-gate
 
 on:
   # no push to main (owner 2026-12-20): nightly only, so a merge never starts a GPU job (or a pod)
-  schedule:
-    - cron: "0 3 * * *"
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
     inputs:
       spacing:
@@ -67,7 +66,7 @@ jobs:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           FORCE_CLOUD: ${{ inputs.force_cloud || contains(github.event.head_commit.message, '[pod]') }}  # '[pod]' in a pushed commit message skips the 4090
           # the nightly waits for the local 4090 instead of starting a pod (orrunfx.cloud.runpod.job_kind)
-          RENDER_MINUTES: ${{ github.event_name == 'schedule' && '999' || inputs.render_minutes || '25' }}
+          RENDER_MINUTES: ${{ inputs.render_minutes || '25' }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |

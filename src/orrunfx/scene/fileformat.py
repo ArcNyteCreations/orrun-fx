@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 22
+FORMAT_VERSION = 23
 
 
 class FormatError(ValueError):
@@ -222,8 +222,8 @@ def _v20_to_v21(d: dict) -> dict:
     return d
 
 
-def _v21_to_v22(d: dict) -> dict:
-    """Format 22: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
+def _v22_to_v23(d: dict) -> dict:
+    """Format 23: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
     if "weathers" in d or "compose" not in d:
         d.setdefault("weathers", [])
     return d
@@ -245,6 +245,12 @@ def _character_channels(c: dict, fps: float) -> None:
                                    key=lambda k: k[0])  # fmt: skip
     c["channels"] = dict(sorted(ch.items()))
     c["fps"] = fps
+
+
+def _v21_to_v22(d: dict) -> dict:
+    """Format 22: ``matches``, matched points between two body files (docs/plans/match-points.md). Older files have
+    none. Nothing is written."""
+    return d
 
 
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
@@ -269,7 +275,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
-    21: ("weather: clouds, rain, snow, wet ground (none in older files)", _v21_to_v22),
+    21: ("matched points between bodies (none in older files)", _v21_to_v22),
+    22: ("weather: clouds, rain, snow, wet ground (none in older files)", _v22_to_v23),
 }
 
 

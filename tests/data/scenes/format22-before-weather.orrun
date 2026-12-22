@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 21,
+    "version": 22,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -173,6 +173,7 @@
     "clamp_indirect": 0.0
   },
   "lighting": null,
+  "matches": [],
   "compose": null,
   "graph": {
     "nodes": {

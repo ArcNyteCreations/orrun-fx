@@ -17,6 +17,7 @@ import weakref
 from concurrent.futures import Future
 from pathlib import Path
 
+PROFILE = "--profile" in sys.argv or bool(os.environ.get("ORRUNFX_PAINT_PROFILE"))  # where a stroke's time goes
 UI = "--ui" in sys.argv  # also the parts that send mouse and key events (not while someone uses the PC)
 OUT = Path(next((a for a in sys.argv[1:] if not a.startswith("-")), "paint-mode-out")).resolve()
 os.environ.update(ORRUNFX_PAINT_GPU="1", ORRUNFX_PAINT_SHOTS=str(OUT))
@@ -125,6 +126,44 @@ def showcase() -> dict:
             "stroke_cook_and_frame_s": stroke_s}
 
 
+class Sampler:
+    """Where every thread is, 100 times a second while ``on``: seconds per stack of this repo's functions."""
+
+    def __init__(self):
+        import collections
+        import threading
+
+        self.on, self.stacks, self.ticks = False, collections.Counter(), 0
+        threading.Thread(target=self._run, name="paint-sampler", daemon=True).start()
+
+    def _run(self) -> None:
+        import threading
+
+        me = threading.get_ident()
+        while True:
+            time.sleep(0.01)
+            if not self.on:
+                continue
+            self.ticks += 1
+            names = {t.ident: t.name for t in threading.enumerate()}
+            for ident, f in sys._current_frames().items():
+                if ident == me:
+                    continue
+                rows = []
+                while f is not None:
+                    c = f.f_code
+                    if ("orrunfx" in c.co_filename or "orrunrender" in c.co_filename) and c.co_name != "_run":
+                        rows.append(f"{os.path.basename(c.co_filename)}:{f.f_lineno}:{c.co_name}")
+                    f = f.f_back
+                if rows:
+                    self.stacks[names.get(ident, "?") + " | " + " < ".join(rows[:10])] += 1
+
+    def report(self, strokes: int) -> None:
+        print(f"PAINT_PROFILE {self.ticks} ticks over {strokes} strokes; share of all ticks per stack", flush=True)
+        for k, v in self.stacks.most_common(40):
+            print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k[:600]}", flush=True)
+
+
 def scripted() -> dict:
     """The same housing painted by an agent's script (code mode's run_script) with no mouse or keys: each script is a
     stroke, and each makes the Rendered view remake its renderer. Seconds of each script and its first frame."""
@@ -181,10 +220,16 @@ def scripted() -> dict:
     rendered()
     start_s = round(time.perf_counter() - t0, 1)
     run('paint_smart_material("housing", "chipped_paint")')
+    sampler = Sampler() if PROFILE else None
+    if sampler is not None:
+        sampler.on = True
     for i in range(10):
         x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
         run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
             f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+    if sampler is not None:
+        sampler.on = False
+        sampler.report(10)
     B.shot(w, "10-housing-by-script.png")
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
     return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "parts": parts[-3:], "strokes": sum(len(r.get("strokes") or []) if isinstance(
@@ -230,7 +275,8 @@ if __name__ == "__main__":
 
     code = 0
     for name in ("script", "housing", "bench") if UI else ("script",):  # a process each: a second app window after a real swapchain's crashed
-        rc = subprocess.run([sys.executable, __file__, str(OUT)], env={**os.environ, "ORRUNFX_PAINT_PART": name},
+        rc = subprocess.run([sys.executable, __file__, str(OUT)], env={**os.environ, "ORRUNFX_PAINT_PART": name,
+                                                                          **({"ORRUNFX_PAINT_PROFILE": "1"} if PROFILE else {})},
                             timeout=2400).returncode  # fmt: skip
         print(f"PAINT_PART {name} exit {rc}", flush=True)
         code = code or rc

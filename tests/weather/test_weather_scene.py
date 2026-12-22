@@ -165,7 +165,7 @@ def test_old_files_have_no_weather():
     from orrunfx.scene import fileformat
 
     d, notes = fileformat.migrate({"format": {"name": "orrun-scene", "version": 21}, "settings": {}})
-    assert d["weathers"] == [] and fileformat.FORMAT_VERSION >= 22
+    assert d["weathers"] == [] and fileformat.FORMAT_VERSION >= 23
 
 
 def test_moving_and_scaling_weather_takes_its_ground_along(engine):

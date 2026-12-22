@@ -134,6 +134,17 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
     return sc, notes
 
 
+def painted(live):
+    """The paint a traced field shows (its Field Paint result, one object per stack), or None. A brush stroke keeps
+    the shape's bricks, so the bricks alone don't say that the picture changed."""
+    from splatchar.model.recipe import EXTERNALS
+
+    f = getattr(live, "field", None)
+    root = getattr(f, "nodes", {}).get(getattr(f, "root", None)) or {}
+    shape = EXTERNALS.get(root.get("ref")) if root.get("kind") == "external" else None
+    return shape if getattr(shape, "unpainted", None) is not None else None
+
+
 def textured(live) -> list | None:
     """The textured stores (each with its local-to-world matrix) a traced field is drawn from, or None to draw
     its own bake. Made once per field."""
@@ -617,7 +628,7 @@ class RenderedView:
             return None
         look = viewport.render_look()
         gas = viewport.gas_volume() if hasattr(viewport, "gas_volume") else None
-        key = ("fields", *(lv.store for lv in lives), look, gas)
+        key = ("fields", *(lv.store for lv in lives), *(painted(lv) for lv in lives), look, gas)
 
         def make():
             from .viewport import _rgb

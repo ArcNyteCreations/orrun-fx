@@ -112,6 +112,7 @@ from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
+from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -422,7 +423,8 @@ def _light_first(menu: QMenu) -> None:
 
 
 # What the status says while a command runs: the job by name, never a bare "Working".
-WORK_WORDS = {"run_script": "Running a script", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "create_node": "Adding {name}",
+WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -542,6 +544,7 @@ class MainWindow(QMainWindow):
         self.cloth_settings: dict[str, dict[str, float]] = {}  # each cloth tool's own settings
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
+        self.match_window = None  # File > Match Points, made when first opened
         self._fitting = False
         self.character_show = "mesh"  # how characters show in the viewport: mesh, surfels or compare
         self.character_info: dict[str, dict] = {}  # what import_character told us, by character name
@@ -745,9 +748,13 @@ class MainWindow(QMainWindow):
         self.act_import_scan = A("Import Scanned Skin…", lambda: self.import_scan_skin(), None, "import",
                                  tip="A scan (OBJ or glTF) in as a field whose colour map is fitted to melanin, "
                                      "blood, hair and roughness maps, so its skin can be tanned, flushed or aged")
+        self.act_match_points = A("Match Points…", lambda: self.show_match_points(), None, "import",
+                                  tip="Place the same named points on two bodies, check how well they match, and "
+                                      "move a shape from one onto the other's own mesh")
         self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
                                  tip="A finished body mesh (OBJ, glTF or USD) in as a posable character: its shape "
-                                     "stays as it is, our skeleton and skin weights are fitted to it")
+                                     "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
+                                     "come along")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, then use it as Poly or Splat")
         self.act_new_character.setEnabled(self.can_create)
@@ -804,7 +811,8 @@ class MainWindow(QMainWindow):
         self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, None, self.add_node_menu, None,
-                                     self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_marker])
+                                     self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
+                                     self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
         self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
@@ -972,7 +980,7 @@ class MainWindow(QMainWindow):
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
                                        self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
-                                       None, self.act_quit])
+                                       self.act_match_points, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
@@ -4172,7 +4180,7 @@ class MainWindow(QMainWindow):
             name = stem
             while name in taken:
                 name, n = f"{stem}{n}", n + 1
-            self.notice(f"Importing {_P(path).name}: fitting our skeleton to its shape (about 20 seconds)", 8000)
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (1 to 4 minutes)", 8000)
             self.send("import_body", path=path, name=name)
 
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
@@ -4404,6 +4412,8 @@ class MainWindow(QMainWindow):
                   hint="A glTF or GLB prop in as a field with its textures; Rendered shows them"),
             Entry("Import Scanned Skin…", "File", lambda: self.import_scan_skin(),
                   hint="A scan in as a field whose skin is melanin, blood, hair and roughness maps"),
+            Entry("Match Points…", "File", lambda: self.show_match_points(),
+                  hint="The same named points on two bodies, to move a shape from one to the other"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -4695,6 +4705,9 @@ class MainWindow(QMainWindow):
                     "create_weather", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
+                                                                                  "load_scene", "run_script")):
+            self.match_window.on_done(name, result)
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
@@ -4714,6 +4727,8 @@ class MainWindow(QMainWindow):
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
+            self._update_undo_buttons()
+        elif name in MATCH_COMMANDS and name not in MATCH_READS:
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
             q = getattr(self, "_history_queued", None)
@@ -4844,7 +4859,9 @@ class MainWindow(QMainWindow):
             self.create_name = character
             self.notice(f"Made {character}: shape it in the Create area")
         elif name == "import_body" and character:
-            self.notice(f"Imported {character}: pose it in Animate or the Character workspace")
+            notes = ((result or {}).get("look") or {}).get("notes", [])
+            self.notice(". ".join([f"Imported {character}: pose it in Animate or the Character workspace", *notes]),
+                        12000 if notes else 5000)
         elif name in ("promote_character", "publish_character") and isinstance(result, dict):
             self.notice(f"Published {character or ''} to {result.get('package', result.get('path', ''))}".strip())
         self._refresh_scene()
@@ -4878,6 +4895,8 @@ class MainWindow(QMainWindow):
                 self.notice(message.split(":", 1)[1].strip(), 8000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:
             self.sculpt_mode.on_failed(message)
+        if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
+            self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -6379,6 +6398,17 @@ class MainWindow(QMainWindow):
 
             self.notice(f"Importing {_P(path).name}: the first import bakes its textures into tiles", 6000)
             self.send("field_import", path=path)
+
+    def show_match_points(self) -> None:
+        """File > Match Points: two bodies side by side, the same named points placed on both."""
+        from .match_points import MatchPoints
+
+        if self.match_window is None:
+            self.match_window = MatchPoints(self)
+        self.match_window.retry()
+        self.match_window.show()
+        self.match_window.raise_()
+        self.match_window.activateWindow()
 
     def import_scan_skin(self, path: str | None = None) -> None:
         """Import Scanned Skin: an OBJ or glTF scan in as a Scan Skin Import node. Its colour map is fitted to
@@ -8193,6 +8223,8 @@ class MainWindow(QMainWindow):
         self.stage.set_playing(self.play_timer.isActive())
 
     def closeEvent(self, e):
+        if self.match_window is not None:
+            self.match_window.results.close()  # a body still being read must not land on a closed window
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()
