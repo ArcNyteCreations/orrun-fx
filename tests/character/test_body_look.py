@@ -226,7 +226,8 @@ def test_missing_and_palette_textures(tmp_path):
     ("Body", (50, 33, 25), "skin", "darker"), ("Body", (230, 160, 150), "skin", ""),
     ("Seyed_Skin", (205, 160, 135), "skin", ""), ("Std_Nails", (205, 160, 135), "part", ""),
     ("Body", (60, 160, 70), "part", "no skin's"), ("Body", (90, 90, 90), "part", "no skin's"),
-    ("Body", (40, 60, 160), "part", "no skin's")])  # fmt: skip
+    ("Body", (40, 60, 160), "part", "no skin's"), ("Std_Eyelash", (58, 29, 21), "left out", "no opacity map"),
+    ("Skin_Lashless", (205, 160, 135), "skin", "")])  # fmt: skip
 def test_what_counts_as_skin(name, rgb, kind, says):
     """People of every tone are skin, painted bodies are not, and nails keep their own surface."""
     v, f = T.makehuman("woman")

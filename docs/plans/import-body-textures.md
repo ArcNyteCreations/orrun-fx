@@ -57,7 +57,15 @@ per pixel in the live view; look renders for the owner (licensed bodies: Obelisk
   check), where fingers press into each other.
 - The share of open skin with no baked surface inside its shell is 0.04 %, all where skin touches skin.
 
+On the licensed CC4 v6 body (on the owner's PC only; numbers, no picture; 1 mm, 4 cores): all four skin materials are
+skin; eyes, teeth, tongue and nails are parts; corneas are left out. The import takes 257 s, 3.8 GB at its peak and
+255 MB on disk. Baked colour against the source: skin 1.37 of 255 (mean), skin values 2.1 dE; parts 0.3 to 1.8. Both
+elbows at 90 and both fists: at least 99.97 % of the skin points found, at most 87 of 602,496 shell cells left out.
+Skin missing at rest: 0.02 %. Its lashes had lost their opacity map and came in as solid strips; such lashes are now
+left out with a note.
+
 ## Known limits
+- Where two pieces almost touch (teeth), about 4 % of the triangles take some of the neighbour's colour.
 - 1 mm skin is coarser than the finest pores of an 8K texture; `skin_mm=0.3` reaches further and costs far more.
 - No lashes, hair cards or refracting cornea; the eye part gets a wet coat in their place.
 - Skin darker than our skin model goes (below about sRGB 70, 47, 35) is still skin, but renders up to 13 L* lighter than

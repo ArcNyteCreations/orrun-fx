@@ -94,6 +94,10 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
             kinds.append("left out")
             left.append(m.name or f"material {i}")
             continue
+        if re.search("lash", m.name, re.I) and not SAYS_SKIN.search(m.name):  # cards: solid, they are dark strips
+            kinds.append("left out")
+            notes.append(f"{m.name}: not drawn, because the file has no opacity map for the lashes")
+            continue
         on_body = w[main[sel]].sum() > 0.5 * w.sum()
         other = bool(NOT_SKIN.search(m.name)) and not SAYS_SKIN.search(m.name)
         skin = not other and (on_body or bool(IS_SKIN.search(m.name)))
