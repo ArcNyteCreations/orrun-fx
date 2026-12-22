@@ -121,10 +121,11 @@ class PointGpu:
     # -- rows ---------------------------------------------------------------------------------------------------
     def keep(self, n: int, flags, cols: list) -> tuple[int, list]:
         """The rows whose ``flags`` word is 1, of each (buffer, size) in ``cols``."""
-        if self.scan is None or self.scan.capacity < n:
-            self.scan = Scan(self.rp, max(1 << 16, 1 << (n - 1).bit_length()))
+        scan = self.scan
+        if scan is None or scan.capacity < n:
+            scan = self.scan = Scan(self.rp, max(1 << 16, 1 << (n - 1).bit_length()))
         to = self.blank(n)
-        self._run(lambda rec: self.scan.record(rec, flags, to, n))
+        self._run(lambda rec: scan.record(rec, flags, to, n))
         last = [(b.chunk, 4, b.offset + 4 * (n - 1)) if isinstance(b, Slice) else (b, 4, 4 * (n - 1)) for b in (to, flags)]
         left = sum(int(a.view(np.uint32)[0]) for a in fetch_all(self.device, last))
         out = [self.blank(max(1, left) * s) for _b, s in cols]
@@ -142,11 +143,11 @@ class PointGpu:
     def join(self, na: int, nb: int, cols: list) -> list:
         """For each (a, b, size) in ``cols``: ``b``'s ``nb`` rows after ``a``'s ``na``. ``b`` may be an array: those go to the
         card together."""
-        at, arrays = 0, []
+        arrays = []
         for _a, b, _size in cols:
             if isinstance(b, np.ndarray):
                 arrays.append(b.reshape(-1).view(np.uint8))
-        packed = self.upload(np.concatenate(arrays)) if arrays else None
+        at = self.upload(np.concatenate(arrays)).device_address if arrays else 0
         out = [self.blank((na + nb) * size) for _a, _b, size in cols]
         ks = Kernels.get(self.rp, "points.slang", ("pt_keep", "pt_copy"))
 
@@ -154,8 +155,7 @@ class PointGpu:
             nonlocal at
             for (a, b, size), o in zip(cols, out, strict=True):
                 if isinstance(b, np.ndarray):
-                    start = packed.device_address + at
-                    at += b.nbytes
+                    start, at = at, at + b.nbytes
                 else:
                     start = b.device_address
                 for address, n, first in ((a.device_address, na, 0), (start, nb, na)):

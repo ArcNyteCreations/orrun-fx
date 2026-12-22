@@ -14,6 +14,7 @@ import os
 import threading
 import weakref
 from collections import OrderedDict
+from typing import Any
 
 import numpy as np
 
@@ -24,7 +25,7 @@ MIN_POINTS = 2_000  # fewer run faster in NumPy than a trip to the card
 MAX_STEPS = 40  # code of this many nodes at most goes into one kernel
 _BIG = 2**31 - 1
 _LOCK = threading.RLock()
-_gpu = None  # simkit.points.PointGpu, False when there is none
+_gpu: Any = None  # simkit.points.PointGpu, False when there is none
 _HOST = {"f": np.float32, "i": np.int32, "b": np.uint32}
 _ARRAY = {"f": np.float64, "i": np.int64, "b": bool}
 MAX_FAILS = 3  # GPU failures before point code stays in NumPy
@@ -206,10 +207,15 @@ class Job:
 
     def __init__(self, n: int, inputs: dict, steps: list, outs: dict):
         self.n, self.inputs, self.steps, self.outs = n, inputs, steps, outs
+        self.done = False
+
+    def _finish(self) -> None:
+        self.done = True
+        self.steps, self.inputs, self.outs = [], {}, {}  # (they hold columns)
 
     def run(self) -> None:
         with _LOCK:
-            if self.steps is None:
+            if self.done:
                 return
             try:
                 if _gpu and _fails < MAX_FAILS:
@@ -226,7 +232,7 @@ class Job:
                 _failed(e)
             finally:
                 if all(c._job is None for c in self.outs.values()):
-                    self.steps = self.inputs = self.outs = None
+                    self._finish()
             env = {k: c.host().reshape(c.shape) for k, c in self.inputs.items()}
             ints = _ints(self.inputs, self.outs)
             for t, params, glob, mask in self.steps:
@@ -235,7 +241,7 @@ class Job:
             for k, c in self.outs.items():
                 c._host = _cast(env[k], c.kind).reshape(-1) if c.size == 1 else _cast(env[k], c.kind)
                 c._job = None
-            self.steps = self.inputs = self.outs = None
+            self._finish()
 
 
 def _ints(inputs: dict, outs: dict) -> set:
@@ -430,9 +436,11 @@ def join(g, new):
                 ca, cb = (_column(dict.get(d, k)) if k in d else None for d in (a, b))
                 if (k in a and ca is None) or (k in b and cb is None):
                     return None
-                r = ca or cb
-                ca = ca or Column(na, r.size, r.kind, host=np.zeros(na * r.size, _HOST[r.kind]))
-                cb = cb or Column(nb, r.size, r.kind, host=np.zeros(nb * r.size, _HOST[r.kind]))
+                if ca is None and cb is not None:
+                    ca = Column(na, cb.size, cb.kind, host=np.zeros(na * cb.size, _HOST[cb.kind]))
+                if cb is None and ca is not None:
+                    cb = Column(nb, ca.size, ca.kind, host=np.zeros(nb * ca.size, _HOST[ca.kind]))
+                assert ca is not None and cb is not None  # (one of them has it)
                 if (ca.size, ca.kind) != (cb.size, cb.kind):
                     return None
                 plan.append((where, k, ca, cb))

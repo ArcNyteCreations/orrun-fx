@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import time
+from typing import Any
 
 from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 
@@ -146,14 +147,14 @@ def speed() -> int:
 
     count = int(os.environ.get("ORRUNFX_SPEED_POINTS", "1000000"))
     os.environ["ORRUNFX_POINTS"] = "gpu"
-    row = {"budget_mb": None}
-    _speed.parts = _Parts()
+    row: dict[str, Any] = {"budget_mb": None}
+    parts = _Parts()
     for what, mb in (("", None), ("full_", "512")):  # full: every new frame first moves an old one off the card
         if mb:
             os.environ["ORRUNFX_POINTS_MB"] = mb
         else:
             row["budget_mb"] = GP.gpu() and GP._budget() >> 20
-        row |= {what + k: v for k, v in _speed(count, seed=len(what)).items()}
+        row |= {what + k: v for k, v in _speed(count, len(what), parts).items()}
     print("SPEED " + json.dumps({**row, "stats": dict(GP.STATS)}), flush=True)
     return int(row["median_ms"] > 33.0 or not GP.STATS["kernels"])
 
@@ -176,7 +177,7 @@ class _Parts:
             self.s["gpu"] = self.s.get("gpu", 0.0) + rec.gpu_ms() * 1e-3
             end(rec)
 
-        vkreplay.Recording.free = free
+        setattr(vkreplay.Recording, "free", free)  # noqa: B010 - (a plain assignment does not type-check)
 
     def _wrap(self, owner, name: str, key: str) -> None:
         f = getattr(owner, name)
@@ -191,7 +192,7 @@ class _Parts:
         object.__setattr__(owner, name, timed) if not isinstance(owner, type) else setattr(owner, name, timed)
 
 
-def _speed(count: int, seed: int) -> dict:
+def _speed(count: int, seed: int, parts: _Parts) -> dict:
     from orrunfx.core import gpupoints as GP
     from orrunfx.core.commands import Engine
 
@@ -205,7 +206,7 @@ def _speed(count: int, seed: int) -> dict:
         e.connect(prev, "geometry", name, "geometry")
         prev = name
     e.connect(prev, "geometry", zone["end"], "geometry")
-    ms, geo, parts = [], None, _speed.parts
+    ms, geo = [], None
     for f in range(1, 61):
         if f == 37:
             parts.s.clear()

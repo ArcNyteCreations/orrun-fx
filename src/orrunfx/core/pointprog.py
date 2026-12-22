@@ -19,6 +19,7 @@ import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any, cast
 
 import numpy as np
 
@@ -251,7 +252,7 @@ def lower(p: Program, attrs: dict, params: dict) -> Typed:
             v = [one(n, ex(x), "what is compared") for x in (n.left, *n.comparators)]
             out = None
             for o, a, b in zip(n.ops, v, v[1:], strict=False):
-                c = (_CMP[type(o)], 1, a, b)
+                c = (_CMP[cast(Any, type(o))], 1, a, b)
                 out = c if out is None else ("and", 1, out, c)
             return out
         if isinstance(n, ast.IfExp):
@@ -556,6 +557,7 @@ def _run(t: Typed, sl: slice, A: dict, params: dict, glob: dict, mask) -> dict:
             _, kind, name, comp, v = s
             new, old = ex(v), env.get((kind, name))
             if comp is not None:
+                assert old is not None
                 full = np.array(_wide(old, n, old.shape[1] if old.ndim > 1 else 1), F)
                 if full.ndim == 1:
                     full = new
