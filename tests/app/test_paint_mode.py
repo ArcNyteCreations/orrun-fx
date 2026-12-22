@@ -56,6 +56,7 @@ def test_folders_and_generators_from_the_box(run):
 def test_tab_leaves_and_undo_walks_back(run):
     assert run["object_after_tab"]
     assert run["steps"] == 6 and run["back"]
+    assert "Empty scene" not in run["note_after_tab"]  # the note is the scene's now, not the one from before
 
 
 def test_the_mouse_never_starts_a_paint_cook(run):

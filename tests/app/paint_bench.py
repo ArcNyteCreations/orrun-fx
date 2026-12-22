@@ -164,6 +164,7 @@ def main() -> dict:
     wait(w)
     start = json.dumps(w.engine.scene.graph, sort_keys=True)
     steps_before = len(w.engine.get_history()["undo"])
+    w.stage.set_note("Empty scene · stale")  # what the Stage said before the object was made
     w.stage.mode_buttons["paint"].click()
     inputs.append("mode row: Paint")
     wait(w)
@@ -237,6 +238,7 @@ def main() -> dict:
     QTest.keyClick(vp, Qt.Key_Tab)
     wait(w)
     out["object_after_tab"] = w.edit_mode.mode == "object" and not pm.panel.isVisible()
+    out["note_after_tab"] = w.stage._note
     made = len(w.engine.get_history()["undo"]) - steps_before
     out["steps"] = made
     for _ in range(made):

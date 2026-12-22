@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -96,9 +97,14 @@ def showcase() -> dict:
     pm.radius_px, pm.hardness, pm.tip = 9.0, 0.9, "round"
     pm.pick_layer(None)
     y = -0.074  # the recess's floor
+    stroke_s = []
     for x in (-0.055, -0.025, 0.005, 0.035):
         B.drag(w, [[x, y, 0.062], [x + 0.022, y, 0.084]], "stripe")
+        t0 = time.perf_counter()  # the mouse is up: the paint cook, then the first Rendered frame that shows it
         B.wait(w)
+        t1 = time.perf_counter()
+        vp.render_to_image()
+        stroke_s.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
     pm.send("paint_text", text="ORRUN 07", origin=[-0.06, y, 0.1], u=[0.12, 0, 0], v=[0, 0, 0.022],
             color=[0.95, 0.95, 0.9])
     B.wait(w)
@@ -112,7 +118,8 @@ def showcase() -> dict:
     QTest.keyClick(vp, Qt.Key.Key_Tab)
     B.wait(w)
     B.shot(w, "09-housing-object-mode.png")
-    return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed, "view": view}
+    return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed, "view": view,
+            "stroke_cook_and_frame_s": stroke_s}
 
 
 def part(name: str) -> int:

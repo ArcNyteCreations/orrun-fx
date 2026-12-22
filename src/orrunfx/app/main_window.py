@@ -7508,11 +7508,16 @@ class MainWindow(QMainWindow):
         verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
         # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
-        self.stage.set_note("Render preview · film look"
-                            if verb == "Render" else
-                            "Empty scene · Add  Shift+A · Search  Ctrl K"
-                            if verb == "Model" and not self.stage_open and not self.engine.scene.object_names()
-                            else "")  # a view always says what it is, and an empty Model says where to start
+        self.stage.set_note(self.stage_note())
+
+    def stage_note(self) -> str:
+        """The Stage's one-line note now: a view always says what it is, and an empty Model says where to start."""
+        verb = getattr(self._verb_for(self.workspace), "name", None)
+        if verb == "Render":
+            return "Render preview · film look"
+        if verb == "Model" and not self.stage_open and not self.engine.scene.graph["nodes"]:
+            return "Empty scene · Add  Shift+A · Search  Ctrl K"
+        return ""
 
     def _stage_verb(self, name: str) -> None:
         """A verb opens its workspace AND its tools: the drawers it names, docked at their edges."""
