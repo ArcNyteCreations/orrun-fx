@@ -975,6 +975,66 @@ class Weather:
     solver: str = "weather"
 
 
+FORCE_KINDS = ("wind", "vortex", "magnet")
+FORCE_SHAPES = ("everywhere", "beam", "ball")
+
+
+@dataclass
+class ForceObject:
+    """Wind, a vortex or a magnet, placed in the scene and felt by every simulation near it (docs/FORCES.md).
+
+    ``position`` and ``rotation`` (XYZ Euler, degrees) place it; it points along its own +Z: where wind blows to, the
+    vortex's upward axis, the magnet's north pole. ``attach_to`` names a rigid or animated box it rides on: both are then
+    in the box's own frame.
+
+    *Wind* blows at ``speed`` [m/s]: ``shape`` "everywhere"; "beam", a fan of ``radius`` widening by ``spread`` degrees
+    that dies out at ``reach``; or "ball" of ``radius``. *Vortex*: swirl of ``speed`` at ``radius`` (less inside and
+    outside; negative turns clockwise seen from its tip), ``inflow`` towards the axis, ``lift`` along it, up to
+    ``height`` (0: no end) and out to ``reach`` (0: no end). ``gusts`` is the share of the speed that comes and goes, in
+    swirls of ``gust_size`` metres. ``grip`` is how hard the air takes hold (1: real drag); ``stir`` [1/s] carries water
+    and sand along bodily, as no real air could (a whirlpool).
+
+    *Magnet*: a bar of ``radius`` and ``height`` magnetised to ``strength`` tesla (a neodymium magnet: 1.2). It pulls
+    iron and steel bodies, and what ``pulls`` names (comma separated) as if made of iron; ``boost`` multiplies the pull,
+    ``repel`` turns it round.
+
+    The switches say which simulations feel it. ``anim`` holds keyframes of its numbers by channel (the node's own),
+    played while the simulation runs."""
+
+    name: str
+    kind: str = "wind"
+    on: bool = True
+    position: Vec3 = (0.0, 0.0, 0.0)
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    attach_to: str = ""
+    shape: str = "everywhere"
+    speed: float = 5.0
+    radius: float = 0.5
+    reach: float = 0.0
+    spread: float = 7.0
+    height: float = 0.0
+    inflow: float = 0.0
+    lift: float = 0.0
+    gusts: float = 0.0
+    gust_size: float = 1.0
+    grip: float = 1.0
+    stir: float = 0.0
+    strength: float = 1.2
+    boost: float = 1.0
+    repel: bool = False
+    pulls: str = ""
+    seed: int = 0
+    solids: bool = True
+    cloth: bool = True
+    hair: bool = True
+    sand: bool = True
+    water: bool = True
+    smoke: bool = True
+    particles: bool = True
+    anim: dict = field(default_factory=dict)
+    solver: str = "force"
+
+
 @dataclass
 class MetalSheet:
     """A thin metal plate that dents, folds and tears out of its welds (hull plating; docs/DESTRUCTION.md, D4).
@@ -1051,6 +1111,7 @@ class Scene:
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
     weathers: list[Weather] = field(default_factory=list)
+    forces: list[ForceObject] = field(default_factory=list)  # wind, vortex, magnet (docs/FORCES.md)
     characters: list[Character] = field(default_factory=list)
     hair: list[HairObject] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
@@ -1107,6 +1168,7 @@ class Scene:
             MpmBody: self.mpm_bodies,
             LiquidBody: self.liquid_bodies,
             Weather: self.weathers,
+            ForceObject: self.forces,
             Character: self.characters,
             HairObject: self.hair,
         }
@@ -1181,6 +1243,7 @@ class Scene:
             mpm_bodies=[MpmBody(**fix(x)) for x in data.get("mpm_bodies", [])],
             liquid_bodies=[LiquidBody(**fix(x)) for x in data.get("liquid_bodies", [])],
             weathers=[Weather(**fix(x)) for x in data.get("weathers", [])],
+            forces=[ForceObject(**fix(x)) for x in data.get("forces", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],

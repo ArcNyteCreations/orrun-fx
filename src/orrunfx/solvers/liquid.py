@@ -18,6 +18,7 @@ force batches handed back.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -126,6 +127,8 @@ def ocean_of(b: LiquidBody, dx: float):
 class LiquidSolver:
     """The scene's water bodies (one grid: the finest cell they ask for)."""
 
+    ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
+
     def __init__(self, name: str = "liquid"):
         self.name = name
         self.substeps = 1
@@ -145,6 +148,7 @@ class LiquidSolver:
         self.device = device
         self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
+        self._wind = None  # the scene's force objects (coupling.forces.ForceField)
         self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
@@ -284,6 +288,33 @@ class LiquidSolver:
             self.c.set_parts(None, np.zeros((0, 24), np.float32))
         t.pushed = True
 
+    def set_forces(self, field) -> None:
+        """Feel the scene's force objects (docs/FORCES.md): spray flies with the wind, a stirring force turns the water,
+        magnets pull the bodies they take for iron."""
+        from ..coupling.forces import FEELS
+        from ..coupling.forces_gpu import PointForces
+        from ..simkit.prims import buffer
+
+        named = field.names_pulled()
+        rows = [(a, b, 1.0) for n, (a, b) in self.ranges.items() if n in named]
+        self._wind = field
+        self._blow = SimpleNamespace(points=PointForces(self.c.dev, field, FEELS["water"], rp=self.c.rp), rows=len(rows),
+                                     iron=buffer(self.c.dev, 0, np.array(rows or [(0, 0, 0)], np.float32)), gas=None)
+
+    def _pushed(self, dt: float) -> bool:
+        """Give the water ``dt`` seconds of the force objects; whether any of it felt them."""
+        from ..coupling.forces import FEELS
+
+        field, who, b = self._wind, FEELS["water"], self._blow
+        air, pull = field.has_air(who), b.rows > 0 and field.has_pull(who)
+        if not self.c.n or not (air or pull):
+            return False
+        gas = b.gas
+        carried = gas is not None and gas.mixture is not None and gas.mixture.carries
+        felt, speed = b.points.water(self.c, dt, b.iron, b.rows if pull else 0, air and not carried)
+        self.c.max_speed = max(self.c.max_speed, speed)
+        return felt
+
     # -- stepping ---------------------------------------------------------------------------------------------------
     def _colliders_move(self) -> bool:
         """Anything that could stir the water: a collider with a velocity, or one that moved since the last call."""
@@ -343,6 +374,8 @@ class LiquidSolver:
         over far more often than water needs: XPBD rigid bodies at 24 per frame). In between, reaction forces
         hold their last value."""
         moving = self._colliders_move() or self._material_moves()
+        if self.asleep and not moving and not self.frozen and self._wind is not None:
+            moving = self._pushed(dt)
         if self.asleep and moving:
             self.asleep, self.calm = False, 0.0
         self.time += dt
@@ -359,6 +392,8 @@ class LiquidSolver:
         if self._acc < self._due() * (1.0 - 1e-6):
             return
         h, self._acc = self._acc, 0.0
+        if self._wind is not None:
+            moving = self._pushed(h) or moving
         if self._t.pushed is None:
             self._push()
         sheet = getattr(self._t, "sheet", None)

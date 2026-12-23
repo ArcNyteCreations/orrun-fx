@@ -71,7 +71,7 @@ struct MpmSim
     float mscale, iscale, ground_z, ground_mu, wall_mu, mesh_thick, mesh_mu, has_ground;
     float kill_z;       // particles below this height leave the grid (mat gets GONE)
     float has_push;
-    float pad1, pad2;
+    uint64_t forces;    // the scene's force objects for this material (mpm_force.slang), 0 none
 };
 
 struct Push

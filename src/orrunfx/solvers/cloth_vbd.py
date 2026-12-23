@@ -237,6 +237,8 @@ def _quat(deg) -> wp.quat:
 
 # -- the solver -----------------------------------------------------------------------
 class ClothSolver:
+    ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
+
     def __init__(
         self,
         name: str = "cloth",
@@ -927,6 +929,8 @@ class ClothSolver:
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device=self.device)  # fmt: skip
+        if getattr(self, "_wind", None) is not None:
+            self._press_wind()
         if self._all_asleep() or self._all_held():
             return  # every piece sleeps (or is frozen) and nothing near moves (checked each frame): nothing to solve
         self.state_0.clear_forces()
@@ -1027,6 +1031,40 @@ class ClothSolver:
         qd = colliders.velocity if colliders.velocity.device == ids.device else colliders.velocity.to(ids.device)
         wp.launch(_set_mirrors, colliders.count, [ids, q, qd, self._base_q, self._base_qd], device=self.device)
         self._tau = 0.0
+
+    def set_forces(self, field) -> None:
+        """Feel the wind of the scene's force objects (docs/FORCES.md)."""
+        self._wind = field
+        self._wind_at = -1.0
+
+    def _press_wind(self) -> None:
+        """Once per handover: the wind's push on each triangle, by its angle to it, as forces on the surface's points."""
+        from ..coupling.forces import FEELS
+
+        field, who = self._wind, FEELS["cloth"]
+        if field.time == self._wind_at:
+            return
+        self._wind_at = field.time
+        if not field.has_air(who) or self.air_drag <= 0:
+            self.set_surface_forces("force", None)
+            return
+        x, v, tris, _ = self.surface()
+        x, v = np.asarray(x, float), np.asarray(v, float)
+        a, b, c = (x[tris[:, k]] for k in range(3))
+        n = np.cross(b - a, c - a)
+        twice = np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+        n /= twice[:, None]
+        mid = (a + b + c) / 3.0
+        u, w, _ = field.air(mid, who)
+        w = np.where(field.outside_gas(mid, who), w, 0.0)
+        # the solver's own drag holds the cloth to still air; this turns it into drag to the wind, times its grip
+        push = w[:, None] * u - np.maximum(w - 1.0, 0.0)[:, None] * v[tris].mean(1)
+        square = (push * n).sum(1)[:, None] * n
+        f = self.air_drag * (square + 0.1 * (push - square)) * (twice / 6.0)[:, None]
+        out = np.zeros_like(x)
+        for k in range(3):
+            np.add.at(out, tris[:, k], f)
+        self.set_surface_forces("force", out)
 
     def set_surface_forces(self, source: str, forces) -> None:
         """Forces [N] from another solver on the cloth surface, one per point of ``surface()`` (garment and strap

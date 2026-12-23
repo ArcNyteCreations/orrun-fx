@@ -13,6 +13,7 @@ What it does not take yet is listed by ``scene_refusal``; the contact-group sele
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -395,9 +396,10 @@ class UnifiedClothSolver(ClothSolver):
         self._sync_field_parts()
         f = self._forces()
         water = self._water_drag(dt)
-        if water is not None:
-            c = self._drag().astype(np.float64).copy()
-            for ids, k, target in water.values():
+        wind = self._force_wind(f)
+        if water is not None or wind is not None:
+            c = (self._drag() if wind is None else wind).astype(np.float64)
+            for ids, k, target in (water or {}).values():
                 np.add.at(c, ids, k)
                 np.add.at(f, ids, (k[:, None] * target).astype(np.float32))
             self.core.set_drag(c.astype(np.float32))
@@ -460,6 +462,29 @@ class UnifiedClothSolver(ClothSolver):
         else:
             self._air_u = None
         return f
+
+    # -- the scene's force objects (docs/FORCES.md) ------------------------------------------------------------
+    def set_forces(self, field) -> None:
+        self._wind = field
+
+    def _force_wind(self, f: np.ndarray) -> np.ndarray | None:
+        """Add the pull of the wind of force objects to ``f``; returns the drag that goes with it (the cloth's own, more
+        where a force grips harder), or None when none blows."""
+        from ..coupling.forces import FEELS
+
+        field, who = getattr(self, "_wind", None), FEELS["cloth"]
+        if field is None or not field.has_air(who) or self.air_drag <= 0 or not self.core.m.n:
+            return None
+        if getattr(self, "_blow", None) is None:
+            from ..coupling.forces_gpu import PointForces
+
+            self._blow = SimpleNamespace(points=PointForces(self.core.dev, field, who))
+        x = self.core.positions().astype(float)
+        u, w, _ = self._blow.points.air(x)
+        here = field.outside_gas(x, who)
+        w = np.where(here, w, 0.0)
+        f += ((self._drag() * w)[:, None] * u).astype(np.float32)
+        return self._drag() * np.maximum(w, 1.0)
 
     # -- field parts (FS4) read from their bricks in the contact solve ----------------------------------------
     def _sync_field_parts(self) -> None:
@@ -711,6 +736,9 @@ class UnifiedClothSolver(ClothSolver):
     SEW_DAMPING_RATE = 0.0  # set from cloth_vbd.SEW_DAMPING at import
 
     def close(self) -> None:
+        if getattr(self, "_blow", None) is not None:
+            self._blow.points.rp.close()
+            self._blow = None
         if self.core is not None:
             self.core.close()
             self.core = cast("SolidCore", None)

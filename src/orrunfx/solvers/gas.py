@@ -141,11 +141,34 @@ class GasDomainSolver:
 
             self.cloth_push = PointImpulses()
             self.gas.forces.append(self.cloth_push)
+        self.blow = None  # gas.blow.Blow when the scene has force objects
         self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
         # format 24+: smoke and air meet water and MPM material, both ways (the simkit engine only)
         self.together = bool(getattr(scene.settings, "sims_together", False))
         self.mixes = self.vk and self.together
         self.reset()
+
+    def set_forces(self, field) -> None:
+        """Force objects blow the smoke along (docs/FORCES.md)."""
+        from ..gas.blow import Blow
+
+        self.blow = Blow(field)
+        self.gas.forces.insert(0, self.blow)  # before the drag of what flies in this air
+        if self.mixture is not None:
+            self.mixture.wind = field
+
+    def simulated(self, x) -> np.ndarray:
+        """Which points (n, 3) lie in tiles the gas is solved in now."""
+        g = self.gas.grid
+        if not g.n_active or self.frozen:
+            return np.zeros(len(x), bool)
+        t = np.floor((np.asarray(x, float) - np.asarray(g.origin, float)) / (8.0 * g.dx)).astype(np.int64)
+        return g.slots_of(t) >= 0
+
+    def _top_speed(self) -> float:
+        """The fastest the gas may move in the coming steps, for their length."""
+        speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
+        return speed if self.blow is None else max(speed, self.blow.speed(self.gas.grid))
 
     def set_mixture(self, source: str, src) -> None:
         """Couple with a solver whose particles share the gas's cells (Coupler, mode "mixture")."""
@@ -155,6 +178,7 @@ class GasDomainSolver:
             return  # the Warp engine (no Vulkan device) has no such kernels, nor do the sims that would share it
         if self.mixture is None:
             self.mixture = Mixture()
+            self.mixture.wind = self.blow.field if self.blow is not None else None
             self.gas.forces.append(self.mixture.force)
             self.gas.colliders.append(self.mixture.walls)
         add = self.mixture.add_water if src.takes_mixture == "water" else self.mixture.add_material
@@ -227,7 +251,7 @@ class GasDomainSolver:
         """Steps for the coming frame from the fastest gas now (CFL). Planned at the end of the previous
         frame, so the scheduler sees ``max_dt`` before the frame starts."""
         frame_dt = 1.0 / self.fps
-        speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
+        speed = self._top_speed()
         reach = self.domain.cfl * self.domain.voxel_size * (self.PROXY_CFL if self.proxy else 1.0)
         n = math.ceil(speed * frame_dt / max(reach, 1e-9) - 1e-9)
         n = min(max(n, 1), max(1, self.domain.max_steps))

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..coupling.forces import FEELS
 from .contact import ContactParams
 from .kinds import KINDS
 from .strands import Strands
@@ -37,6 +38,7 @@ log = logging.getLogger(__name__)
 
 GRAVITY = (0.0, 0.0, -9.81)
 AIR_DENSITY = 1.2  # kg/m^3
+WHO = FEELS["hair"]  # what force objects know hair by
 AIR_VISCOSITY = 1.5e-5  # m^2/s, kinematic, at room temperature
 PLATE_CD = 1.2  # drag coefficient of a flat plate face-on (feather vanes, scales)
 
@@ -138,7 +140,7 @@ class FibreSolver:
     the body follows ``set_body``. This class holds what every engine shares; making one gives the solver of the
     engine asked for (``engine_class``)."""
 
-    ckpt_borrowed = ("air_field", "liquid")  # the gas and the water of other solvers (core/checkpoint.py)
+    ckpt_borrowed = ("air_field", "liquid", "air_forces")  # the gas and the water of other solvers (core/checkpoint.py)
 
     def __new__(cls, *args, engine: str | None = None, **kw):
         return super().__new__(engine_class(engine) if cls is FibreSolver else cls)
@@ -244,6 +246,7 @@ class FibreSolver:
         self._flat = W > 0
         self._vane = self._arr(vane.ravel(), 1)
         self._rest_vn = self._arr(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), 3)
+        self.air_forces = None  # the scene's force objects (coupling.forces.ForceField), set by set_air_forces
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
@@ -341,6 +344,17 @@ class FibreSolver:
         """Feel a gas solver's moving air (smoke, a blast, wind in a gas domain): a ``gas.coupling.GasField``
         on this solver's device, or None for still air (plus ``params.wind``)."""
         self.air_field = field
+
+    def set_air_forces(self, field) -> None:
+        """Feel the wind of the scene's force objects (docs/FORCES.md), or None."""
+        self.air_forces = field
+
+    def _force_wind(self, x: np.ndarray) -> np.ndarray:
+        """Wind of the force objects at points ``x``, where a gas solver's air does not carry it already."""
+        f = self.air_forces
+        if f is None:
+            return np.zeros_like(x)
+        return (f.air(x, WHO)[0] * f.outside_gas(x, WHO)[:, None]).astype(np.float32)
 
     def set_liquid_field(self, liquid) -> None:
         """Get wet in a particle liquid (``coupling.liquid.LiquidField``), or None out of it (wet hair dries)."""

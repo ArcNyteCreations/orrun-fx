@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Wind, vortex and magnet force objects on every simulation (docs/plans/force-objects.md, gates 1 to 11)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from orrunfx.core.simulation import Simulation
+from orrunfx.coupling import forces as F
+from orrunfx.scene.scene import (
+    Attachment,
+    ForceObject,
+    Garment,
+    GasDomain,
+    GasSource,
+    LiquidBody,
+    MpmBody,
+    Panel,
+    RigidBox,
+    Scene,
+    Tank,
+)
+
+G = 9.81
+RNG = np.random.default_rng(3)
+
+
+@pytest.fixture
+def vulkan():
+    pytest.importorskip("slangpy")
+    from orrunfx.simkit import device
+
+    try:
+        device.make_device()
+    except Exception as e:  # no Vulkan driver at all
+        pytest.skip(f"no Vulkan device: {e}")
+
+
+def scene(*forces, gravity=True, **lists) -> Scene:
+    s = Scene()
+    s.forces = list(forces)
+    if not gravity:
+        s.settings.gravity = (0.0, 0.0, 0.0)
+    for k, v in lists.items():
+        setattr(s, k, v)
+    return s
+
+
+def wind(speed=6.0, along="x", **kw) -> ForceObject:
+    turn = {"x": (0.0, 90.0, 0.0), "z": (0.0, 0.0, 0.0)}[along]  # a force points along its own z
+    return ForceObject(kw.pop("name", "wind"), kind="wind", rotation=turn, speed=speed, **{"shape": "everywhere", "gusts": 0.0, **kw})
+
+
+def run(s: Scene, frames: int, **kw) -> Simulation:
+    sim = Simulation(s, **kw)
+    for _ in range(frames):
+        sim.step()
+    return sim
+
+
+def force_mix() -> list[ForceObject]:
+    return [wind(5.0, gusts=0.4), wind(8.0, name="fan", shape="beam", radius=0.3, reach=2.0, spread=9.0, gusts=0.2, position=(-0.5, 0.1, 0.2)),
+            ForceObject("twister", kind="vortex", speed=4.0, radius=0.3, reach=1.5, height=1.2, inflow=1.0, lift=2.0, gusts=0.3, stir=3.0),
+            ForceObject("mag", kind="magnet", position=(0.2, 0.2, 0.1), rotation=(30.0, 10.0, 0.0), strength=1.2, radius=0.06, height=0.1, reach=1.0),
+            wind(3.0, name="ball", shape="ball", radius=0.6)]
+
+
+# -- 1, 3, 5: the formulas ---------------------------------------------------------------------------------------------
+def test_the_gpu_and_numpy_agree(vulkan):
+    from orrunfx.coupling.forces_gpu import PointForces
+    from orrunfx.simkit.device import sim_device
+    from orrunfx.simkit.prims import buffer
+    from orrunfx.simkit.readback import fetch
+
+    field = F.ForceField(force_mix())
+    field.advance(0.37)
+    dev = sim_device()
+    x = RNG.uniform(-1.0, 1.0, (4000, 3)).astype(np.float32)
+    x[0] = 0.0  # on the axes
+    pts = PointForces(dev, field, F.FEELS["sand"])
+    for got, want in zip(pts.air(x), field.air(x, F.FEELS["sand"]), strict=True):
+        assert np.abs(got - want).max() < 1e-4 * np.abs(want).max()
+    # the magnet, through the water kernel: every particle iron, a tiny push
+    v, flag = buffer(dev, 12 * len(x), np.zeros_like(x)), buffer(dev, 4 * len(x), np.zeros(len(x), np.uint32))
+    iron = buffer(dev, 0, np.array([(0, len(x), 1.0)], np.float32))
+    pts.run("fp_water", len(x), x=buffer(dev, 0, x), v=v, flag=flag, iron=iron, rows=1, air=False, dt=1.0)
+    got, want = fetch(dev, v).view(np.float32).reshape(-1, 3), field.pull(x, F.FEELS["water"])
+    stir = field.air(x, F.FEELS["water"])[2] > 0
+    assert np.abs(got - want)[~stir].max() < 1e-4 * np.abs(want).max()
+
+
+def test_the_vortex_peaks_at_its_radius():
+    field = F.ForceField([ForceObject("v", kind="vortex", speed=7.0, radius=0.4, reach=0.0, height=0.0, inflow=0.0, lift=0.0, gusts=0.0)])
+    s = np.linspace(0.01, 2.0, 4000)
+    u = field.air(np.stack([s, 0 * s, 0 * s], 1), 1)[0]
+    assert abs(u[:, 1].max() / 7.0 - 1.0) < 0.01 and abs(s[u[:, 1].argmax()] / 0.4 - 1.0) < 0.01
+    assert u[:, 1].min() > 0.0  # counter-clockwise seen from above
+
+
+def test_gusts_have_no_sources():
+    x, h = RNG.uniform(-3, 3, (500, 3)), 1e-4
+    grad = np.stack([(F.gusts(x + h * e) - F.gusts(x - h * e)) / (2 * h) for e in np.eye(3)], 1)
+    assert np.abs(np.trace(grad, axis1=1, axis2=2)).max() < 1e-3 * np.abs(grad).max()
+    far = F.gusts(RNG.uniform(-300, 300, (40000, 3)))
+    assert abs(np.sqrt((far**2).mean()) - 1.0) < 0.05
+
+
+def test_a_magnet_pulls_as_its_poles_say():
+    """Far off, a bar magnet is two point poles: a = (M / rho) d|B|/dx on its axis, with M = 3 B / mu0 (unsaturated)."""
+    Br, r, L = 1.2, 0.02, 0.05
+    field = F.ForceField([ForceObject("m", kind="magnet", strength=Br, radius=r, height=L, reach=0.0, boost=1.0)])
+    q = 0.25 * Br * r**2
+    B = lambda z: q / (z - L / 2) ** 2 - q / (z + L / 2) ** 2  # noqa: E731
+    for z in (0.25, 0.4, 0.8):  # five of its lengths and more
+        want = 3.0 * B(z) / F.MU0 / F.IRON * (B(z + 1e-5) - B(z - 1e-5)) / 2e-5
+        got = field.pull(np.array([[0.0, 0.0, z]]), 1)[0]
+        assert abs(got[2] / want - 1.0) < 0.02 and abs(got[0]) < 1e-9
+
+
+def test_keyframes_and_what_it_rides_on():
+    f = wind(2.0, attach_to="car", position=(1.0, 0, 0), anim={"speed": [[0, 0.0], [24, 10.0]]})
+    field = F.ForceField([f], fps=24.0)
+    half = math.sqrt(0.5)
+    field.advance(0.5, {"car": (np.array([0, 5.0, 0]), (0, 0, half, half))})  # turned a quarter round z
+    u = field.air(np.zeros((1, 3)), 1)[0][0]
+    assert np.allclose(field.recs[0, 4:7], (0, 6.0, 0), atol=1e-9)
+    assert abs(u[1] - field.recs[0, 12]) < 1e-6 and 3.0 < u[1] < 7.0
+
+
+# -- 2: forces that do nothing change nothing --------------------------------------------------------------------------
+def test_forces_that_are_off_change_nothing(vulkan):
+    def boxes():
+        return [RigidBox("b", (0, 0, 0.4), (0.1, 0.1, 0.1))]
+
+    a = run(scene(rigid_boxes=boxes()), 6)
+    b = run(scene(wind(on=False), rigid_boxes=boxes()), 6)
+    assert "force" not in b.solvers
+    assert np.array_equal(a.solvers["rigid"].body_transforms(), b.solvers["rigid"].body_transforms())
+
+
+# -- 4, 5: rigid bodies --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("engine", ["slang", "newton"])
+def test_a_box_in_the_wind_speeds_up_by_its_drag(engine, vulkan):
+    """dv/dt = k (U - v)^2 has v = U - U / (1 + k U t)."""
+    half, rho, U, t = 0.1, 20.0, 15.0, 1.0
+    s = scene(wind(U), gravity=False, rigid_boxes=[RigidBox("b", (0, 0, 1.0), (half,) * 3, density=rho)])
+    s.settings.rigid_engine = engine
+    sim = Simulation(s)
+    x = []
+    for _ in range(25):
+        sim.step()
+        x.append(sim.solvers["rigid"].body_transforms()[0, 0])
+    k = 0.5 * F.AIR_DENSITY * F.BOX_DRAG / (rho * 2 * half)
+    want = U - U / (1.0 + k * U * t)
+    assert abs((x[24] - x[22]) * 12.0 / want - 1.0) < 0.03
+
+
+def test_a_magnet_lifts_iron_and_leaves_wood(vulkan):
+    mag = ForceObject("m", kind="magnet", position=(0.0, 0.0, 0.5), strength=1.3, radius=0.15, height=0.2, reach=2.0)
+    two = [RigidBox("iron", (0.0, 0, 0.2), (0.04,) * 3, density=7870.0), RigidBox("wood", (0.12, 0, 0.2), (0.04,) * 3, density=600.0)]
+    pull = F.ForceField([mag]).pull(np.array([[0, 0, 0.2]]), 1)[0, 2]
+    assert pull > 1.5 * G
+    q = run(scene(mag, rigid_boxes=two), 4).solvers["rigid"].body_transforms()
+    assert q[0, 2] > 0.21 and q[1, 2] < 0.17
+
+
+# -- 6: cloth ------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("backend", ["unified", "vbd"])
+def test_hanging_cloth_leans_as_drag_against_weight_says(backend, vulkan):
+    """A strip held along its top hangs at the angle where the wind square to it balances its weight:
+    c U cos(a) = m g sin(a), c the solver's drag and m the cloth's mass, each per area."""
+    U, w, h = 1.0, 0.12, 0.4
+    p = Panel("p", [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)], rotation=(90.0, 0.0, 90.0), position=(0.0, 0.0, 1.0))
+    s = scene(wind(U), garments=[Garment("strip", [p], resolution=0.04)], attachments=[Attachment("strip", "p:2")])
+    s.settings.cloth_backend = backend
+    sim = Simulation(s)
+    c, xs = sim.solvers["cloth"], []
+    for i in range(96):
+        sim.step()
+        if i >= 48:
+            xs.append(np.asarray(c.positions("strip"), float))
+    x = np.mean(xs, 0)
+    top, low = x[x[:, 2] > x[:, 2].max() - 1e-3].mean(0), x[np.argsort(x[:, 2])[:4]].mean(0)
+    area_mass = float(c.model.particle_mass.numpy().sum()) / (w * h)
+    want = c.air_drag * U / (area_mass * G)
+    got = (low - top)[0] / (top - low)[2]
+    assert abs(math.degrees(math.atan(got) - math.atan(want))) < 0.1 * math.degrees(math.atan(want)), (got, want)
+
+
+# -- hair ----------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("engine", ["slang", "warp"])
+def test_hair_feels_a_force_as_it_feels_its_own_wind(engine, vulkan):
+    from orrunfx.hair import sim_gate
+    from orrunfx.hair.solver import FibreParams, FibreSolver
+
+    if engine == "slang":
+        from orrunfx.hair.solver_slang import SlangFibreSolver as Solver
+    else:
+        Solver = FibreSolver
+    st = sim_gate.straight_fibre(25, 0.06)
+
+    def tips(own, force):
+        s = Solver(st, FibreParams(wind=(own, 0.0, 0.0), hold=0.0, drag=0.0, air=1.0), device="cpu")
+        if force:
+            s.set_air_forces(F.ForceField([wind(force)]))
+        for _ in range(12):
+            s.step(1 / 24)
+        return s.points()[0, -1]
+
+    still, own, blown = tips(0.0, 0.0), tips(4.0, 0.0), tips(0.0, 4.0)
+    assert np.linalg.norm(own - still) > 1e-3
+    assert np.linalg.norm(blown - own) < 0.02 * np.linalg.norm(own - still)
+
+
+# -- 7: sand -------------------------------------------------------------------------------------------------------------
+def test_loose_grains_reach_the_wind_less_their_terminal_speed(vulkan):
+    from types import SimpleNamespace
+
+    from orrunfx.gas.mixture import grain_record
+    from orrunfx.mpm import materials as M
+    from orrunfx.mpm.core import MpmCore
+    from orrunfx.solvers.mpm import MpmSolver
+
+    m, dx, U = M.resolve("sand"), 0.02, 12.0
+    x = np.stack(np.meshgrid(*[np.arange(3) * 0.2 + 0.31] * 3, indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+    c = MpmCore((0, 0, 0), dx, np.stack([M.record(m, (dx / 2) ** 3)]), x, np.zeros_like(x), np.zeros(len(x), np.uint32),
+                np.zeros((len(x), 2), np.float32), [M.wave_speed(m)], [False], gravity=(0, 0, -G))
+    s = MpmSolver()
+    s.core, s.bodies, s.materials, s._t = c, [SimpleNamespace(name="s")], [m], SimpleNamespace(gas=None)
+    s.set_forces(F.ForceField([wind(U, along="z")]))
+    for _ in range(480):
+        s._ready_forces(1 / 240)
+        c.run(1 / 240)
+    rho, invd = grain_record(m, dx / 2)[:2]
+    lag = 0.0
+    for _ in range(4000):  # drag = weight
+        re = max(1.2 * lag / (1.81e-5 * invd), 1e-9)
+        k = 18 * 1.81e-5 * invd**2 / rho * (1 + 0.15 * re**0.687 if re < 1000 else 0.44 / 24 * re)
+        lag += 1e-3 * (G - k * lag)
+    v = c.read("v")
+    assert 0.2 < lag < 0.8 * U
+    assert np.abs(v[:, 2] / (U - lag) - 1.0).max() < 0.10 and np.abs(v[:, :2]).max() < 0.1
+
+
+def test_the_wind_leaves_the_inside_of_a_heap_alone(vulkan):
+    def heap(*forces):
+        s = scene(*forces, mpm_bodies=[MpmBody("heap", lo=(0, 0, 0), hi=(0.24, 0.24, 0.12))])
+        c = run(s, 8).solvers["mpm"].c
+        return c.read("x")
+
+    a, b = heap(), heap(wind(3.0))
+    inside = (np.abs(a[:, :2] - 0.12) < 0.05).all(1) & (a[:, 2] < 0.06)
+    moved = np.linalg.norm(a - b, axis=1)
+    assert inside.sum() > 50 and moved[inside].max() < 1e-3 and moved.max() > 3e-3
+
+
+# -- 8: water ------------------------------------------------------------------------------------------------------------
+def test_a_whirlpool_turns_the_water(vulkan):
+    f = ForceObject("pool", kind="vortex", position=(0.25, 0.25, 0.0), speed=1.0, radius=0.1, reach=0.4, height=0.0, inflow=0.0, lift=0.0, stir=8.0)
+
+    def pool(*forces):
+        s = scene(*forces, liquid_bodies=[LiquidBody("w", lo=(0, 0, 0), hi=(0.5, 0.5, 0.2), cell=0.025)])
+        s.tank = Tank((0, 0, 0), (0.5, 0.5, 0.6))
+        return run(s, 12).solvers["liquid"].c
+
+    c = pool(f)
+    x, v = c.read("x") - (0.25, 0.25, 0.0), c.read("v")
+    r = np.hypot(x[:, 0], x[:, 1])
+    turn = (x[:, 0] * v[:, 1] - x[:, 1] * v[:, 0]) / np.maximum(r, 1e-6)
+    ring = (r > 0.07) & (r < 0.14)
+    assert 0.4 < turn[ring].mean() < 1.0
+    # the water stands as deep as it does without the force: its volume is kept
+    assert abs(x[:, 2].mean() / pool().read("x")[:, 2].mean() - 1.0) < 0.02
+
+
+def test_a_magnet_pulls_the_water_body_it_names(vulkan):
+    f = ForceObject("m", kind="magnet", position=(0.0, 0.0, 0.6), strength=1.3, radius=0.2, height=0.2, reach=2.0, pulls="ferro")
+    s = scene(f, gravity=False, liquid_bodies=[LiquidBody(n, lo=(x, -0.05, 0.2), hi=(x + 0.1, 0.05, 0.3), cell=0.025, ground=False)
+                                               for n, x in (("ferro", -0.15), ("plain", 0.05))])
+    s.tank = None
+    liquid = run(s, 2).solvers["liquid"]
+    v = {n: liquid.c.read("v")[a:b, 2].mean() for n, (a, b) in liquid.ranges.items()}
+    assert v["ferro"] > 0.1 and abs(v["plain"]) < 0.02 * v["ferro"]
+
+
+# -- 9: smoke ------------------------------------------------------------------------------------------------------------
+def fan_and_puff(*more, **lists) -> Scene:
+    fan = wind(3.0, name="fan", shape="beam", radius=0.35, reach=0.0, spread=0.0, position=(-1.0, 0.0, 0.5))
+    return scene(fan, *more, gas_domains=[GasDomain("air", lo=(-1, -1, 0), hi=(1, 1, 1), voxel_size=0.05, buoyancy=0.0)],
+                 gas_sources=[GasSource("puff", center=(-0.5, 0, 0.5), size=(0.12,) * 3, temperature=0.0)], **lists)
+
+
+def test_smoke_follows_a_fan(vulkan):
+    g = run(fan_and_puff(), 12).solvers["gas"].gas.grid
+    d, u = g.values("density"), g.values("u")
+    assert abs((d * u).sum() / d.sum() / 3.0 - 1.0) < 0.15
+
+
+def test_what_flies_in_smoke_feels_the_wind_once(vulkan):
+    """A light box in the fan's smoke and one with no smoke: the gas carries the fan's air to the first, the force to the second."""
+    box = [RigidBox("b", (-0.3, 0.0, 0.5), (0.08,) * 3, density=20.0)]
+    s = fan_and_puff(gravity=False, rigid_boxes=box)
+    dry = scene(s.forces[0], gravity=False, rigid_boxes=list(box))
+    a, b = (run(q, 10).solvers["rigid"].body_transforms()[0, 0] + 0.3 for q in (s, dry))
+    assert b > 0.02 and 0.5 < a / b < 1.3, (a, b)
+
+
+# -- 10, 11: handovers, resuming -------------------------------------------------------------------------------------------
+def test_twice_the_handovers_give_the_same_path(vulkan):
+    f = ForceObject("twister", kind="vortex", speed=12.0, radius=0.5, reach=0.0, height=0.0, inflow=3.0, lift=8.0, gusts=0.3)
+    ends = []
+    for sync in (12, 24):
+        s = scene(f, rigid_boxes=[RigidBox("b", (0.5, 0, 1.0), (0.1,) * 3, density=15.0)])
+        ends.append(run(s, 20, sync_steps=sync).solvers["rigid"].body_transforms()[0, :3])
+    assert np.linalg.norm(ends[0] - ends[1]) < 0.05 * np.linalg.norm(ends[1] - (0.5, 0, 1.0)), ends
+
+
+def test_a_resumed_run_equals_a_straight_one(vulkan):
+    from orrunfx.core import checkpoint
+
+    def shot():
+        mag = ForceObject("m", kind="magnet", attach_to="car", position=(0, 0, 0.3), strength=1.3, radius=0.1, height=0.2, pulls="heap",
+                          anim={"boost": [[0, 0.5], [6, 2.0]]})
+        blow = wind(4.0, gusts=0.5, anim={"speed": [[0, 1.0], [6, 6.0]]})
+        s = fan_and_puff(mag, blow, rigid_boxes=[RigidBox("car", (0.3, 0.3, 0.5), (0.08,) * 3, velocity=(1.0, 0, 0))],
+                         mpm_bodies=[MpmBody("heap", lo=(-0.1, -0.1, 0.4), hi=(0.0, 0.0, 0.5))],
+                         liquid_bodies=[LiquidBody("w", lo=(-0.4, -0.4, 0.2), hi=(-0.3, -0.3, 0.3), cell=0.025)])
+        return Simulation(s)
+
+    def state(sim):
+        k = sim.solvers
+        return [k["rigid"].body_transforms(), k["mpm"].c.read("x"), k["mpm"].c.read("v"), k["liquid"].c.read("v"),
+                k["gas"].gas.grid.values("u")]
+
+    a = shot()
+    for _ in range(3):
+        a.step()
+    saved = checkpoint.snapshot(a)
+    b = shot()
+    checkpoint.resume(b, *saved)
+    for sim in (a, b):
+        sim.step()
+        sim.step()
+    for p, q in zip(state(a), state(b), strict=True):
+        assert np.array_equal(p, q)

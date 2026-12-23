@@ -188,6 +188,9 @@ def _two_way_reason(scene, g: Group) -> str:
     part or gas domain that can reach its bounds pushes on it or is pushed back."""
     if g.hardware:
         return f"rigid parts ride on it ({g.hardware[0]})"
+    wind = next((f.name for f in getattr(scene, "forces", ()) if f.on and f.cloth and f.kind != "magnet"), "")
+    if wind:
+        return f"the wind of {wind} blows on it"
     rules = [r for r in scene.coupling if r["target"] == "cloth" or r["source"] == "cloth"]
     if not rules:
         return ""
@@ -229,6 +232,8 @@ def _flesh_reason(scene) -> str:
 
 def _nedo_ok(scene, g: Group, preview: bool) -> bool:
     if not preview or scene.settings.repeatable:
+        return False
+    if any(f.on and f.cloth and f.kind != "magnet" for f in getattr(scene, "forces", ())):
         return False
     from ..core.simulation import default_device
 

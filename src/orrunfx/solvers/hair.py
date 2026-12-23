@@ -31,7 +31,7 @@ VIEW_FUR = 60_000  # fur fibres the viewport shows per Hair Object (an even pick
 
 class HairSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
-    ckpt_borrowed = ("_field",)  # (core/checkpoint.py)
+    ckpt_borrowed = ("_field", "_forces")  # (core/checkpoint.py)
     samples_gas = False  # takes a gas solver itself as its field (coupling/coupler.py)
 
     def __init__(self, name: str = "hair"):
@@ -41,6 +41,7 @@ class HairSolver:
         self.objects: list[HairObject] = []
         self.solvers: dict = {}
         self._field = None
+        self._forces = None  # the scene's force objects (coupling.forces.ForceField)
 
     # -- build ---------------------------------------------------------------
     def build(self, scene: Scene, device: str) -> None:
@@ -102,6 +103,7 @@ class HairSolver:
                     self._missed[name] = self._missed.get(name, 0.0) + h
                 continue
             s.set_air_field(self._field)
+            s.set_air_forces(self._forces)
             s.step(h)
 
     # -- activity regions (core/activity.py) ------------------------------------------------------------
@@ -148,6 +150,7 @@ class HairSolver:
             steps = max(1, math.ceil(t * self.fps * self.want() - 1e-9))
             s = self.solvers[name]
             s.set_air_field(self._field)
+            s.set_air_forces(self._forces)
             for _ in range(steps):
                 s.step(t / steps)
             self.catch_up_steps += steps
@@ -177,6 +180,10 @@ class HairSolver:
     def set_velocity_field(self, source: str, field) -> None:
         """Feel a gas solver's moving air (coupling rule mode "field")."""
         self._field = field
+
+    def set_forces(self, field) -> None:
+        """Feel the wind of the scene's force objects (docs/FORCES.md)."""
+        self._forces = field
 
     def set_liquid_field(self, source: str, liquid) -> None:
         """Get wet in a particle liquid (coupling rule fluid -> hair, mode "field"): soak, float and be carried

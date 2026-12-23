@@ -395,6 +395,9 @@ class WarpFibreSolver(FibreSolver):
                     if self.heat is None:
                         self.heat = Heat(self, self._dens)
                     self.heat.step(field, self, h)
+            if self.air_forces is not None:
+                here = self._force_wind(self.x.numpy())
+                self._wind_pt.assign(here if field is None else here + self._wind_pt.numpy())
             if self.wet is not None:  # wet hair (hair/wet.py): soak, buoyancy and drag under water, drying
                 self.wet.soak(self.liquid, self, h)
             wp.launch(_substep, dim=self.S, device=self.device, inputs=[
@@ -406,7 +409,7 @@ class WarpFibreSolver(FibreSolver):
                 wp.vec3(*(b.origin if b is not None else (0.0, 0.0, 0.0))), float(b.voxel if b is not None else 1.0),
                 int(b is not None), wp.vec3(*self.body_pos), wp.quat(*self.body_rot),
                 wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction),
-                self._wind_pt, int(field is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
+                self._wind_pt, int(field is not None or self.air_forces is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
                 self._rest_vn,
                 # sleepers wake on a changed gas wind (in the kernel) and when hair or cloth pushes them (below);
                 # no sleep while fibres singe (heat changes their rest shape)

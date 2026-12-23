@@ -40,6 +40,8 @@ class Mixture:
         self.density = 1.2  # kg/m^3 of air
         self.impulse = 0.0  # N s the air and the material gave each other in the last step (sum of sizes)
         self.packed = 0  # voxels that were walls in the last step
+        self.carries = False  # the last step gave loose material its air
+        self.wind = None  # coupling.forces.ForceField: the wind where the gas is not simulated
 
     def add_material(self, name: str, solver) -> None:
         """An MPM solver's bodies."""
@@ -68,7 +70,7 @@ class Mixture:
     def reset(self) -> None:
         self._still_air(True)
         self.impulse, self.packed = 0.0, 0
-        self._in.live = False
+        self._in.live = self.carries = False
 
     # -- the gas step's hooks ---------------------------------------------------------------------------------------
     def _args(self, solver, src, dt: float, share: float):
@@ -80,7 +82,11 @@ class Mixture:
         # a larger cube holds more, at the material's density: only then is it as full as what it stands for
         s = (side, side**3, dt, share, self.density, AIR_VISCOSITY, 2.0**40 / g.dx**3,
              2.0**34 / (self.density * g.dx**3))
-        return p, s, (core.n, src.kind, b.n, src.place)
+        from ..coupling.forces import FEELS
+
+        who = FEELS["water" if src.kind == 1 else "sand"]
+        blown = self.wind is not None and self.wind.has_air(who)
+        return p, s, (core.n, src.kind, b.n, src.place, who if blown else 0)
 
     def force(self, solver, pl, dt: float) -> None:
         """Drag between the air and loose material, and the sums ``walls`` reads. ``dt`` is how long the velocity
@@ -89,7 +95,7 @@ class Mixture:
         from .vk import air_density
 
         st, g, r = self._in, solver.grid, solver.r
-        st.live = False
+        st.live = self.carries = False
         srcs = [s for s in st.sources.values() if s.solver.c.n]
         self._still_air(True)
         if not srcs or not g.n_active:
@@ -129,8 +135,10 @@ class Mixture:
                 pl.add(kernel, iq[0], g.addr, p=q, s=sq, i=iq)
         pl.add("gas_mix_faces", n * TILE_VOXELS, g.addr, p=p, s=sv, i=iv)
         for _, q, sq, iq in args:
-            pl.add("gas_mix_g2p", iq[0], g.addr, p=q, s=sq, i=iq)
+            wind = r.addr(self.wind.buffer(r.dev)) if self.wind is not None and iq[4] else 0
+            pl.add("gas_mix_g2p", iq[0], g.addr, p=q, s=sq, i=iq, g2=wind)
         st.live, st.wall = True, (p, sv, iv)
+        self.carries = True
         self._still_air(False)
 
     def walls(self, solver, pl) -> None:
