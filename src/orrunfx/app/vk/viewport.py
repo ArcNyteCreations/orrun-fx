@@ -38,7 +38,7 @@ from ...solvers.weather import owner
 from ...weather.falling import view_cone
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
-from .raster import OPAQUE, OVERLAY, State, make_targets
+from .raster import OPAQUE, State, make_targets
 
 if TYPE_CHECKING:
     from .raster import Raster
@@ -85,6 +85,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.error: str | None = None
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
         self._film_pass = None
+        self._sheet_fine = None  # windows' own finer picture (_draw_light_sheets)
         self._gas_vol_pass = None
         self.weather_view = WeatherView(self)
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
@@ -151,6 +152,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.update()
 
     def device_lost(self) -> None:
+        self._sheet_fine = None
         self._film_pass = None
         self._gas_vol_pass = None
         self.weather_view.device_lost()
@@ -861,9 +863,31 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_light_sheets(self) -> None:
         """Windows: flat faces in their own light, over what is behind them."""
+        sheets = O.far_first((self.overlay_display, *self.overlay_effects), self.camera.eye())
+        if not sheets:
+            self._sheet_fine = None
+            return
+        import slangpy as spy
+
+        R, (col, nrm, dep) = self.raster, self.targets
+        x0, _y0, w, h = view = R._viewport
+        ss = 4 if w * h < 1_200_000 else 3 if w * h < 2_600_000 else 2
+        fine = self._sheet_fine
+        if fine is None or (fine.width, fine.height) != (w * ss, h * ss):
+            use = spy.TextureUsage.render_target | spy.TextureUsage.shader_resource
+            fine = self._sheet_fine = self.device.create_texture(format=spy.Format.rgba16_float, width=w * ss, height=h * ss, usage=use)
+        block = {"origin": spy.int2(int(x0), 0), "ss": ss, "pad": 0}
+        enc = R.enc
+        R.end()
+        R.begin_targets(enc, [fine], None)
         up = np.array([0.0, 0.0, 1.0], np.float32)
-        for i, (pts, tris, rgb, hides) in enumerate(O.far_first((self.overlay_display, *self.overlay_effects), self.camera.eye())):
-            self.raster.mesh(pts, np.broadcast_to(up, pts.shape), tris, rgb=rgb, flat=True, veil=1.0 - hides, state=OVERLAY, keep=(f"sheet_{i}", (pts,)))
+        for i, (pts, tris, rgb, hides) in enumerate(sheets):
+            R.mesh(pts, np.broadcast_to(up, pts.shape), tris, rgb=rgb, flat=True, veil=1.0 - hides, prog="sheet", keep=(f"sheet_{i}", (pts,)),
+                   state=State(blend=True, depth_test=False, depth_write=False), blocks={"SheetIn": {**block, "depth": dep}})
+        R.end()
+        R.begin(enc, col, nrm, dep, load=True)
+        R._viewport = view
+        R.fullscreen("sheets_over", State(blend="over", depth_test=False, depth_write=False, normals=False), {"SheetsIn": {**block, "fine": fine}})
 
     def _draw_overlay_lines(self, sheets: bool = True):
         self.stream_overlay()
@@ -896,6 +920,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
                 for pts, col in O.shade_fibres(e.fibres, e.fibre_rgb, eye, light):
                     self._thick(pts, (*col, 1.0), 1.0)
+        for pts, (token, strength) in self.force_lines():
+            self._thick(pts, (*_rgb(token), strength), 1.5)
         r, g, b = _rgb("select")  # what a field tool is drawing: a field is shown with no display mesh
         fp = getattr(self, "field_preview", None)
         for loop in (fp if isinstance(fp, list) else [fp] if fp is not None else []):  # one a copy of a live cutter

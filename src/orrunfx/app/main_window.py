@@ -90,6 +90,7 @@ from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..weather.presets import WEATHER_PRESETS
+from ..coupling.force_presets import FORCE_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -266,6 +267,14 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
+    "force": (("Force", ("type", "on", "position", "rotation", "attach_to", "radius")),
+              ("Air (wind, vortex, turbulence)", ("speed", "shape", "reach", "spread", "grip", "stir", "slip")),
+              ("Vortex", ("height", "inflow", "lift")),
+              ("Magnet", ("strength", "boost", "repel", "pulls")),
+              ("Push, spring, drag, bend", ("push", "acts_from", "stiffness", "rest", "damping", "drag", "bend")),
+              ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
+              ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
+              ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
     "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
                                "lightning", "lightning_power")),
                 ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
@@ -290,6 +299,7 @@ EDIT_FIELDS = {
     "gas_source": ("center", "temperature", "fuel"),
     "metal_sheet": ("position", "thickness"),
     "weather": ("fall_rate", "wind", "humidity"),
+    "force": ("position", "speed", "radius"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -441,7 +451,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -851,6 +861,11 @@ class MainWindow(QMainWindow):
             if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
                 a.setEnabled(False)
                 a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.add_force_menu = QMenu("Force")
+        self.add_force_menu.setIcon(icon("force_force"))
+        for key, pre in FORCE_PRESETS.items():
+            a = self.add_force_menu.addAction(pre.label, lambda k=key: self.add_force(k))
+            a.setToolTip(pre.help)
         self.add_effect_menu = QMenu("Energy Effects")
         self.add_effect_menu.setIcon(icon("force_force"))
         for key, fx in EFFECTS.items():
@@ -872,7 +887,7 @@ class MainWindow(QMainWindow):
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
                                      self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -2573,6 +2588,17 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.stop()
         self.send("create_weather", preset=preset, name=name, surface=surface)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_force(self, preset: str) -> None:
+        """Add a force object (docs/FORCES.md) in the middle of the scene, where its
+        handles move it."""
+        name = self._new_name(preset)
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_force", preset=preset, name=name)
         self._select_after = name
         self._scene_changed(target)
 
@@ -4556,6 +4582,8 @@ class MainWindow(QMainWindow):
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
               for k, p in WEATHER_PRESETS.items()],
+            *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
+              for k, p in FORCE_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             *[Entry(f"Add {x.label.lower()} window", "Add", lambda k=k: self.add_window(k), hint=x.help) for k, x in WINDOWS.items() if k != "warning"],
             Entry("Add warning window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
@@ -4884,7 +4912,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -4908,7 +4936,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -4933,7 +4961,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "create_force", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -5351,6 +5379,8 @@ class MainWindow(QMainWindow):
             group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
         if getattr(scene, "weathers", None):
             group("Weather", [w.name for w in scene.weathers], "anim", "matfluid", "clouds, rain, snow and wet ground")
+        if getattr(scene, "forces", None):
+            group("Forces", [f.name for f in scene.forces], "gas", "force_force", "felt by every simulation near it")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")

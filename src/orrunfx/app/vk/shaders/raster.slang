@@ -198,6 +198,37 @@ Targets mesh_fs(MeshOut i) {
     return t;
 }
 
+// ---------------------------------------------------------------- light sheets
+// Windows and other sheets in their points' colours: drawn ``ss`` times as fine on their own picture, far ones first, so that small
+// letters and thin lines stay readable; then laid over the view.
+struct SheetArgs {
+    Texture2D<float> depth;  // the view's: what stands in front hides them
+    int2 origin;  // where the view starts in its target
+    int ss;
+    int pad;
+};
+ParameterBlock<SheetArgs> SheetIn;
+struct SheetsArgs { Texture2D<float4> fine; int2 origin; int ss; int pad; };
+ParameterBlock<SheetsArgs> SheetsIn;
+
+[shader("fragment")]
+float4 sheet_fs(MeshOut i) : SV_Target0 {
+    if (i.pos.z > SheetIn.depth.Load(int3(int2(i.pos.xy) / SheetIn.ss + SheetIn.origin, 0))) discard;
+    return float4(i.rgb, D.base.a);
+}
+
+[shader("fragment")]
+Targets sheets_over_fs(BgOut i) {
+    int2 at = (int2(i.pos.xy) - SheetsIn.origin) * SheetsIn.ss;
+    float4 sum = 0.0;
+    for (int y = 0; y < SheetsIn.ss; y++)
+        for (int x = 0; x < SheetsIn.ss; x++) sum += SheetsIn.fine.Load(int3(at + int2(x, y), 0));
+    Targets t;
+    t.color = sum / float(SheetsIn.ss * SheetsIn.ss);
+    t.normal = 0.0;
+    return t;
+}
+
 // ---------------------------------------------------------------- thick lines
 // Each segment (a pair of points) becomes a screen-space quad ``width`` pixels wide with square caps, cut at the
 // camera plane (the GL viewport's geometry shader). Six vertices a segment; the fragment fades the outer half pixel.

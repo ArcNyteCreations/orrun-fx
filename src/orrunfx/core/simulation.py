@@ -77,6 +77,10 @@ def resolve_cloth_backend(scene: Scene, requested: str | None = None, preview: b
     if any(r["source"] == "cloth" and r["target"] == "hair" and r.get("mode", "lagged") == "lagged"
            for r in scene.coupling):
         return "vbd"  # hair pushing back on cloth (a hood resting on the hair): ZOZO would keep it one way (#365)
+    from ..coupling.forces import feels
+
+    if any(f.cloth and feels(f, [*scene.garments, *scene.straps]) for f in getattr(scene, "forces", ())):
+        return "vbd"  # wind from force objects (docs/FORCES.md), which ZOZO does not take
     sources = {r["source"] for r in scene.coupling if r["target"] == "cloth"}
     two_way = any(o.solver in sources and not isinstance(o, AnimatedBox) for o in scene.colliders())
     return "zozo" if available()[0] and not two_way else "vbd"
@@ -251,6 +255,10 @@ class Simulation:
             # called once per coupling handover; it does the whole frame's weather on the last one
             weather.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
             solvers["weather"] = weather
+        from ..solvers import forces as force_objects
+
+        if force_objects.wanted(scene, solvers):
+            solvers["force"] = force_objects.ForceSolver()
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
         for name, s in list(solvers.items()):
             if name == "cloth" and auto_nedo:
@@ -292,10 +300,10 @@ class Simulation:
             from ..solvers.liquid import default_rules as liquid_rules
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
-        if not solvers and any(n["type"] == "effect_output" for n in (scene.graph or {}).get("nodes", {}).values()):
+        if not solvers and (scene.forces or any(n["type"] == "effect_output" for n in (scene.graph or {}).get("nodes", {}).values())):
             from ..solvers.animated import AnimatedSolver
 
-            # effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
+            # forces with nothing to push yet, effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
             solvers["anim"] = AnimatedSolver()
             solvers["anim"].build(scene, self.device)
         self.solvers = solvers
@@ -307,7 +315,11 @@ class Simulation:
             from ..solvers.hair import default_rules as hair_rules
 
             rules += [CouplingRule.from_dict(r) for r in hair_rules(solvers, rules)]
+        rules += [CouplingRule.from_dict(r) for r in force_objects.default_rules(solvers, scene)]
         rules = sim_scene.allowed(scene, rules)
+        if "force" in solvers:
+            force: Any = solvers["force"]
+            force.meet(scene, solvers, rules)
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
         # host after every atomic launch, which a graph cannot hold, so those step directly.

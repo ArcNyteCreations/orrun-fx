@@ -570,3 +570,36 @@ def test_effect_faces_are_drawn_beside_a_displayed_field(vk_app, monkeypatch):
         assert any(m is fx for m in seen) and not any(m is shown for m in seen)
     finally:
         vp.close()
+
+
+@pytest.mark.parametrize("mode", ["lit", "solid"])
+def test_window_sheets_are_smooth_and_hidden_by_what_stands_in_front(vk_app, mode):
+    """A window's faces: lines thinner than a pixel stay whole and even, and an object in front covers them."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    def strip(z, half):
+        pts = np.float32([[-1, 0, z - half], [1, 0, z - half], [1, 0, z + half], [-1, 0, z + half]])
+        return pts, np.uint32([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 255, np.uint8), 1.0
+
+    vp = _view(size=(400, 300))
+    try:
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_shading(mode)
+        vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2 + 0.25, 0.12, 4.0
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        none = _rgb(vp.render_to_image(400, 300))
+        thin = OverlayMesh()
+        thin.sheets = [strip(0.5, 0.004)]  # about 0.7 pixels thick, and slanted by the view
+        vp.overlay_effects = (thin,)
+        got = (_rgb(vp.render_to_image(400, 300)) - none).sum(-1).clip(0)[:, 150:250].sum(0)  # its light, column by column
+        assert got.min() > 0 and got.std() / got.mean() < 0.15, (got.min(), got.std() / got.mean())
+        y = 0.5 * np.sign(vp.camera.eye()[1])  # between the eye and the strip
+        wall = OverlayMesh(points=np.float32([[-2, y, -1], [2, y, -1], [2, y, 2], [-2, y, 2]]), tris=np.uint32([[0, 1, 2], [0, 2, 3]]))
+        vp.overlay_display, vp.overlay_effects = wall, ()
+        covered = _rgb(vp.render_to_image(400, 300))
+        vp.overlay_effects = (thin,)
+        assert np.abs(covered - none).mean() > 3 and np.abs(_rgb(vp.render_to_image(400, 300)) - covered).max() <= 1
+    finally:
+        vp.close()

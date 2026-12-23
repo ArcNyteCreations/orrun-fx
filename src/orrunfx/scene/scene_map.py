@@ -200,6 +200,11 @@ def _static_corners(obj) -> np.ndarray | None:
         return box(c - (half, half, 0.0), c + (half, half, 0.0))
     if g("lo") is not None and g("hi") is not None:
         return box(g("lo"), g("hi"))
+    if g("attach_to") is not None and g("solver") == "force":  # wind, a vortex or a magnet: where it stands
+        if g("attach_to"):
+            return None  # with the box it rides on
+        r = 0.25 if g("type") == "wind" and g("shape") == "everywhere" else min(float(g("radius") or 0.0), 1.0)
+        return box(np.asarray(g("position"), float) - r, np.asarray(g("position"), float) + r)
     p = _static_points(obj)
     if p is not None:
         return box(p.min(0), p.max(0))

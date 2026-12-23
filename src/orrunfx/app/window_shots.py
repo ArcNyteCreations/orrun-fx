@@ -58,7 +58,7 @@ def shot(name: str) -> int:
     w = MainWindow(end_frame=max(*frames, 2))
     w.resize(1500, 950)
     w.show()
-    failures: list = []
+    failures: list = [w.viewport.fallback] if getattr(w.viewport, "fallback", "") else []  # (the plain software view isn't what is judged)
     w.worker.failed.connect(failures.append)
     _wait(app, 3.0)
     w.send("new_scene")
@@ -89,6 +89,11 @@ def shot(name: str) -> int:
         _wait(app, 12.0 if frame == frames[0] else 3.0)  # (the first time: the fine bake of what stands there)
         tag = name if len(frames) == 1 else f"{name}_{frame:03d}"
         _emit(w.grab().toImage(), f"{tag}_window")
+        if name == "status" and os.environ.get("ORRUNFX_SHOT_RENDERED", "0" if os.environ.get("ORRUNFX_SHOT_LOCAL") else "1") == "1":
+            w.set_shading("rendered")
+            _wait(app, 90.0)  # (its programs are built the first time)
+            _emit(w.grab().toImage(), f"{tag}_rendered")
+            w.set_shading("lit")
         if spp and not failures:
             got = FR.shot_from_view(w.viewport, w.engine)
             t = time.time()

@@ -365,7 +365,7 @@ TYPE_ICON = {
     "sim_begin": "clock", "sim_end": "clock", "particle_step": "points", "bake": "disk",
     **{k: "smoke" for k in ("gas_volume", "gas_emit", "gas_advect", "gas_buoyancy", "gas_vorticity", "gas_diffuse",
                             "gas_project", "gas_dissipate")},
-    **{k: "wave" for k in ("force_wind", "force_fan", "force_point", "force_vortex", "force_drag")},
+    **{k: "wave" for k in ("force_wind", "force_fan", "force_point", "force_vortex", "force_drag", "force_objects", "force")},
     **{k: "points" for k in ("particle_source", "particle_attract", "particle_collide", "particle_kill",
                              "particle_follow_gas")},
 }

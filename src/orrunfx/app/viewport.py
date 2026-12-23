@@ -905,8 +905,9 @@ class ViewportControls:
             return None
         o, d = self._ray(pos)
         d = np.asarray(d, float) / np.linalg.norm(d)
-        hits = [t for _n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
-                if (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
+        forces = {f.name for f in getattr(self.scene, "forces", ())}  # drawn, but nothing lies on them
+        hits = [t for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+                if n not in forces and (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
         if self.overlay_field is not None and (p := surface_point(self.overlay_field, o, d)) is not None:
             hits.append(float((p - o) @ d))
         if (g := ray_plane_z(o, d, max(0.0, self.ground_height()))) is not None:
@@ -1321,6 +1322,19 @@ class ViewportControls:
         pts = np.asarray(self.groom_stroke, np.float32)
         return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
 
+    def force_lines(self) -> list[tuple[np.ndarray, tuple[str, float]]]:
+        """Force objects (app/force_view.py) as (line pairs, (colour token, strength)); one that is off is faint."""
+        scene = self.scene
+        if scene is None or not getattr(scene, "forces", None):
+            return []
+        from . import force_view as FV
+        from .picking import rides as rides_on
+
+        rides = rides_on(scene, self.snapshot, []) if any(f.attach_to for f in scene.forces) else {}
+        frame = float(getattr(self.snapshot, "frame", 0) or 0)
+        return [(pts, ("select" if n == self.selected else "geo.points", 1.0 if on else 0.35))
+                for n, on, pts in FV.lines(scene, frame, rides, self.hidden)]
+
     def cloth_preview(self) -> np.ndarray:
         """What a cloth tool is doing, as line pairs: the drag from the grabbed point to the mouse, a Pinch
         stroke, and a cross on a two-click tool's first point."""
@@ -1614,6 +1628,10 @@ class Viewport(ViewportControls, QWidget):
                 self._segments(p, pts.reshape(-1, 3), w, h, QColor.fromRgbF(*col), 1.5)  # curves and effects in their own colours
         for sheet in O.far_first((self.overlay_display, *self.overlay_effects), self.camera.eye()):
             self._sheet(p, *sheet, w, h)
+        for pts, (token, strength) in self.force_lines():
+            col = QColor(TOKENS[token])
+            col.setAlphaF(strength)
+            self._segments(p, pts, w, h, col, 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
         self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)

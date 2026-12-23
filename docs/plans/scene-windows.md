@@ -99,5 +99,7 @@ Right-to-left and joined scripts (Text to Shape has neither). Sounds.
 - The fresh reader found 13 things. Fixed: long bar labels left the panel, a moving bar took over 40 ms, bold letters were 4 % larger than
   Blender's, a pasted window still read the first one's brightness, new windows stood in one another, columns couldn't be filled by
   command, lists took no values, dates counted, and three unclear messages or lines in the guide.
-- Known limits: the Lit view has no smoothing, so from far away thin lines and small letters look rough there (renders are smooth). A window
+- Small text from far away: the Lit and Solid views draw windows two to four times as fine as the screen and average them, so thin lines
+  and small letters stay readable.
+- Known limits: a window
   that follows the camera stops with an error when the scene's render camera is taken away. Line, Buttons and Columns have no *Shown*.
