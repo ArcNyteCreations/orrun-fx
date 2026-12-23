@@ -188,6 +188,8 @@ class _Builder:
         self.notes: list[str] = list(shot.notes)
         self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
+        self.shared: dict[tuple, int] = {}  # what a look needs to know -> the material that has it already
+        self.asked = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
@@ -226,13 +228,23 @@ class _Builder:
 
         from .look_scene import object_values
 
+        # things with the same look share its material, unless the look asks something that differs between them: every
+        # material is compiled, and a forest has hundreds of shapes and a dozen looks
+        given = object_values(name, np.asarray(lo, float), np.asarray(hi, float), self.asked, matrix, (0, 0, 0))
+        self.asked += 1
+        asks = {k: np.asarray(v).tolist() for k, v in given.items() if f'"{k}"' in text and k not in (sizes or {})}
+        base = None if like is None else self.sc.materials[like]
+        key = (text, repr(sorted((sizes or {}).items())), field, repr(asks), None if base is None else repr(base))
+        if like is not None and key in self.shared:
+            return self.shared[key]
         if like is None:
             i = self.sc.add_material(name=name)
         else:
             self.sc.materials.append(replace(self.sc.materials[like]))
             i = len(self.sc.materials) - 1
         colour = self.sc.materials[i].albedo if like is not None else (1.0, 1.0, 1.0)
-        self.looks[i] = (text, dict(sizes or {}), field, object_values(name, np.asarray(lo, float), np.asarray(hi, float), len(self.looks), matrix, colour))
+        self.looks[i] = (text, dict(sizes or {}), field, object_values(name, np.asarray(lo, float), np.asarray(hi, float), self.asked - 1, matrix, colour))
+        self.shared[key] = i
         return i
 
     def named(self, mat: int) -> str:

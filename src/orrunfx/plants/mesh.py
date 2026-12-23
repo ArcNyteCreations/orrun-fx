@@ -49,9 +49,6 @@ def _organ(p: Plant, name: str, o: fo.Organs) -> Piece:
     if kind == "leaf":
         R, Q = leaf_colours(p, o)
         refl, thr = np.repeat(R, k, 0), np.repeat(Q, k, 0)
-        st = part == 1
-        refl[st] = refl[st] * 0.6 + np.array([0.06, 0.07, 0.02])
-        thr[st] *= 0.1
         look = leaf_look(p.species)
     else:
         col, inner, fruit = (np.asarray(c, float) for c in (F.colour, F.inner, F.fruit_colour))
@@ -72,8 +69,9 @@ def _organ(p: Plant, name: str, o: fo.Organs) -> Piece:
     return Piece(name, P, T, attrs, look, tuple(float(x) for x in (refl + 0.5 * thr).mean(0)))
 
 
-def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True) -> Piece | None:
-    """The wood thinner than ``thinner`` (radius, m) and the leafy twigs, as tubes. Thicker joints have more sides."""
+def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0) -> Piece | None:
+    """The wood thinner than ``thinner`` (radius, m) and the leafy twigs, as tubes. Thicker joints have more sides. ``least``:
+    leave out wood thinner than this, for plants seen from far away."""
     parts = []
     W = p.species.wood
     for sk, use in ((p.wood, True), (p.leafy.twigs, twigs)):
@@ -82,7 +80,7 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
         path = sk.path_length()
         thick = sk.R >= max(6.0 * W.tip, 0.012)
         for k, keep in ((max(3, sides // 2), ~thick), (sides * 2, thick)):
-            keep = keep & (sk.R < thinner)
+            keep = keep & (sk.R < thinner) & (sk.R >= least)
             if not keep.any():
                 continue
             P, T, who, turn = fo.tubes(sk, k, keep)
@@ -101,15 +99,15 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
     return Piece("wood", P, T, {"wood": wood}, bark_look(p.species), tuple(0.5 * a + 0.5 * b for a, b in zip(W.young, W.old, strict=True)))
 
 
-def pieces(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True) -> list[Piece]:
-    """The whole plant as meshes, one for each look."""
+def pieces(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0, organs: bool = True) -> list[Piece]:
+    """The whole plant as meshes, one for each look. ``organs`` off: only the wood."""
     out = []
-    w = wood_mesh(p, sides, thinner, twigs)
+    w = wood_mesh(p, sides, thinner, twigs, least)
     if w is not None:
         out.append(w)
     by: dict[str, list[Piece]] = {}
     for name, o in p.leafy.parts.items():
-        if len(o):
+        if len(o) and organs:
             q = _organ(p, name, o)
             by.setdefault(q.look, []).append(q)
     for look, qs in by.items():

@@ -26,6 +26,7 @@ class Layer:
     seed: int = 1
     weights: tuple = (1.0,)  # how often each thing is picked
     size: tuple = (1.0,)  # radius of each thing, m: what it keeps free and what shades
+    suits: tuple = ()  # for each thing, what says how well a place suits it (0..1): the name of a map or a fact, "", or a function of the Spots
     in_order: bool = False  # things take turns instead of being picked by chance
     patches: float = 0.0  # m: the same kind grows together in patches about this large
     apart: float = 0.0  # least distance between two, m
@@ -149,14 +150,21 @@ def _clumps(x, y, size, seed) -> np.ndarray:
     return _step(1.6 - best)
 
 
-def _pick(L: Layer, s: Spots) -> np.ndarray:
-    """Which thing each place gets."""
+def _weights(L: Layer) -> np.ndarray:
     w = np.maximum(np.asarray(L.weights, float), 0.0)
     if not w.sum():
         raise ScatterError(f"{L.name}: every weight is 0, so there is nothing to scatter")
+    if L.suits and len(L.suits) != len(w):
+        raise ScatterError(f"{L.name}: suits needs one name for each of the {len(w)} things")
+    return w
+
+
+def _pick(L: Layer, s: Spots, suit: np.ndarray | None = None) -> np.ndarray:
+    """Which thing each place gets."""
+    w = _weights(L)
     if len(w) == 1:
         return np.zeros(len(s), np.int64)
-    if L.in_order:
+    if L.in_order and suit is None:
         return np.argsort(np.argsort(s.id, kind="stable"), kind="stable") % len(w)
     u = unit(rehash(s.key, 11))
     if L.patches > 0:  # the nearest of points strewn over the land decides, and some mix in at the edges
@@ -170,6 +178,9 @@ def _pick(L: Layer, s: Spots) -> np.ndarray:
                 on = d < best
                 best, own = np.where(on, d, best), np.where(on, unit(rehash(h, 4)), own)
         u = np.where(unit(rehash(s.key, 12)) < 0.12, u, own)
+    if suit is not None:  # what grows badly here gives way to what grows well
+        c = np.cumsum(w * suit, 1)
+        return np.minimum((c <= (u * c[:, -1])[:, None]).sum(1), len(w) - 1)
     return np.minimum(np.searchsorted(np.cumsum(w) / w.sum(), u, side="right"), len(w) - 1)
 
 
@@ -327,9 +338,14 @@ def scatter(ground, layer, before: list[Placed] = (), maps=None) -> Placed:
         if r.get("invert"):
             b = 1 - b
         chance *= 1 - float(r.get("strength", 1.0)) * (1 - b)
+    suit = None
+    if any(L.suits):
+        suit = np.stack([np.clip(k(s) if callable(k) else _known(s, k, maps, L.name, before), 0, 1) if k else np.ones(len(s)) for k in L.suits], 1)
+        w = _weights(L)
+        chance *= np.where(w > 0, suit, 0).max(1)
     kept = unit(rehash(s.key, 5)) < chance
     s = s.take(kept)
-    thing = _pick(L, s)
+    thing = _pick(L, s, None if suit is None else suit[kept])
     radii = np.asarray(L.size if len(L.size) == len(L.weights) else (L.size[0],) * len(L.weights), float)
     u = unit(rehash(s.key, 6))
     if L.scale_even:

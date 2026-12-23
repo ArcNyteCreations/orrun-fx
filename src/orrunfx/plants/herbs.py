@@ -53,7 +53,7 @@ def _stem(P, r0: float, r1: float, kind: int = 0) -> Skeleton:
 
 def _young(s: Species, age: float) -> float:
     """Size against a grown one: herbs are done in a season or a few."""
-    return float(1.0 - math.exp(-3.0 * max(age, 0.02) / max(s.age, 0.05))) / (1.0 - math.exp(-3.0))
+    return s.young(age)
 
 
 def palm(s: Species, age: float, rng, detail: int, vigour: float) -> tuple[Skeleton, Foliage]:

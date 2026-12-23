@@ -90,6 +90,19 @@ def uv_tangents(P: np.ndarray, uv: np.ndarray, tris: np.ndarray, N: np.ndarray) 
     return U.unit(T, (1.0, 0.0, 0.0)), np.where(s < 0, -1.0, 1.0)
 
 
+def _by_point(geo, need: set) -> bool:
+    """Whether everything a look reads is the same at every corner of a point."""
+    if need & set(MADE) or geo.has_attrib("vertex", "N"):
+        return False
+    for k in need:
+        for c in ("vertex", "point", "prim"):  # in the order a corner looks for it
+            if geo.has_attrib(c, k) or k in geo.groups.get(c, {}):
+                if c != "point":
+                    return False
+                break
+    return True
+
+
 def meshes(name: str, geo, item) -> list:
     """The surfaces of ``geo`` as ``item``s (orrun.MeshItem), one for each material and look."""
     from ..core.effects import effect_prims
@@ -114,26 +127,31 @@ def meshes(name: str, geo, item) -> list:
             out.append(item(label, P, vp[c], m or "plastic"))
             continue
         s, _more = L.load(text[key])
-        used, tris = np.unique(c, return_inverse=True)  # each corner on its own: an attribute may differ across an edge
         attrs = {}
         need = wanted(s) - set(look_code.SEEN)
-        here = U.Here(geo, "vertex")
+        welded = _by_point(geo, need)
+        # each corner on its own where an attribute may differ across an edge; else its point, which a plant's thousands of
+        # triangles share
+        used, tris = np.unique(vp[c] if welded else c, return_inverse=True)
+        cls = "point" if welded else "vertex"
+        at = used if welded else vp[used]  # the point of each
+        here = U.Here(geo, cls)
         for a in sorted(need - set(MADE)):
             v = here.find(a)
             if v is not None:
                 v = np.asarray(v, float)[used]
                 attrs[a] = np.clip(v, 0.0, None) ** 2.2 if a == "Cd" else v  # painted colours are as a screen shows them
         if geo.has_attrib("point", "N") or geo.has_attrib("vertex", "N"):
-            attrs["N"] = U.normals(geo, "vertex")[used]
+            attrs["N"] = U.normals(geo, cls)[used]
         tris = tris.reshape(-1, 3)
         if "sh_pointiness" in need:
-            attrs["sh_pointiness"] = pointiness(P, vp[c])[vp[used]]
+            attrs["sh_pointiness"] = pointiness(P, vp[c])[at]
         if "sh_island" in need:
-            attrs["sh_island"] = islands(len(P), vp[c])[vp[used]]
+            attrs["sh_island"] = islands(len(P), vp[c])[at]
         uv = here.find("uv")
         if uv is not None and need & {"sh_tangent", "sh_tangent_sign"}:
-            attrs["sh_tangent"], attrs["sh_tangent_sign"] = uv_tangents(P[vp[used]], np.asarray(uv, float)[used], tris, U.normals(geo, "vertex")[used])
-        out.append(item(f"{label}.{key[:6]}", P[vp[used]], tris, m or "plastic", look=text[key], attrs=attrs))
+            attrs["sh_tangent"], attrs["sh_tangent_sign"] = uv_tangents(P[at], np.asarray(uv, float)[used], tris, U.normals(geo, cls)[used])
+        out.append(item(f"{label}.{key[:6]}", P[at], tris, m or "plastic", look=text[key], attrs=attrs))
     return out
 
 

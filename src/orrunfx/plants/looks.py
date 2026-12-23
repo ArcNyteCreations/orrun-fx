@@ -42,10 +42,12 @@ def veins(s: Species) -> V.Value | None:
 def leaf_look(s: Species, name: str = "leaf") -> str:
     L = s.leaf
     refl, thr = attr("reflect", 3, "colour"), attr("through", 3, "colour")
+    stalk = f("clamp", attr("part", 1), 0.0, 1.0)
+    refl = V.mix(refl, refl * 0.6 + vec(0.06, 0.07, 0.02), stalk)
+    thr = thr * (1.0 - 0.9 * stalk)
     v = veins(s)
     if v is not None and L.veins > 0:
-        part = 1.0 - f("min", attr("part", 1), 1.0)
-        m = v * part * float(L.veins)
+        m = v * (1.0 - stalk) * float(L.veins)
         refl = refl * (1.0 + m * 0.7)
         thr = thr * (1.0 - m * 0.55)
     under = _facing(attr("sh_back", 1))

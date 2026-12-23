@@ -55,13 +55,14 @@ def _enough(n: float, what: str) -> None:
 class Ground:
     """Flat ground at one height, and the parent of everything that is a height over x and y."""
 
-    def __init__(self, box=(-10.0, -10.0, 10.0, 10.0), height: float = 0.0, maps=None):
+    def __init__(self, box=(-10.0, -10.0, 10.0, 10.0), height: float = 0.0, maps=None, wetness: float = 0.0):
+        self.wet = float(wetness)
         self.box, self.z, self.maps = tuple(float(v) for v in box), float(height), maps
 
     def at(self, x, y) -> tuple[np.ndarray, np.ndarray, dict]:
         P = np.stack([x, y, np.full(len(x), self.z)], 1)
         N = np.tile([0.0, 0.0, 1.0], (len(x), 1))
-        return P, N, _plain(P, N)
+        return P, N, _plain(P, N) | {"under_water": np.zeros(len(P)), "wetness": np.full(len(P), self.wet)}
 
     def area(self) -> float:
         x0, y0, x1, y1 = self.box
@@ -213,7 +214,7 @@ class Skin:
         P = np.einsum("nk,nkd->nd", w, self.P[self.T[t]]) if len(t) else np.zeros((0, 3))
         N = np.einsum("nk,nkd->nd", w, self.N[self.T[t]]) if self.N is not None and len(t) else self.face[t]
         N = N / np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
-        know = _plain(P, N)
+        know = _plain(P, N) | {"under_water": np.zeros(len(P))}
         for name, a in self.attrs.items():
             a = np.asarray(a, float)
             if a.ndim == 1 and len(a) == len(self.P):

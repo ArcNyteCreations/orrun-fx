@@ -68,5 +68,6 @@ def colour(s: Species, h: V.Value | None = None) -> V.Value:
     c = c * (0.72 + 0.56 * _noise(p * 0.23, 3.0))
     if W.moss > 0:  # on the side the sun doesn't reach, and near the ground
         grown = _noise(p * 0.35, 4.0) + 0.35 * f("cos", w.y * 6.2831853) + 0.35 * f("exp", w.x * -0.8) - 1.0 + float(W.moss)
-        c = V.mix(c, V.const((0.05, 0.085, 0.016)), _smooth(0.0, 0.22, grown))
+        green = V.const((0.052, 0.072, 0.02)) * (0.5 + 1.0 * _noise(p * 2.5, 3.0))
+        c = V.mix(c, green, _smooth(0.0, 0.22, grown))
     return V.to(c, 3)

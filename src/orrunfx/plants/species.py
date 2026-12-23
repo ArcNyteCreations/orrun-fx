@@ -180,6 +180,10 @@ class Needs:
     turn_time: float = 32.0  # days it takes
 
 
+# plants without wood: their radius from their height and from their foot
+LOW = {"grass": (1.15, 0.0), "rosette": (1.05, 0.0), "stem": (0.3, 1.5), "vine": (0.75, 0.0), "mushroom": (0.0, 1.15), "moss": (0.0, 1.35)}
+
+
 @dataclass(frozen=True)
 class Species:
     name: str = "Plant"
@@ -205,13 +209,22 @@ class Species:
         big = 2.2 * c.height_rate + 25.0  # growth slows as the trunk nears its largest
         return float(big * (1.0 - np.exp(-c.girth * max(age, 0.0) / big)))
 
+    def young(self, age: float) -> float:
+        """Share of its full size a plant without wood has at ``age``."""
+        return float((1.0 - np.exp(-3.0 * max(age, 0.02) / max(self.age, 0.05))) / (1.0 - np.exp(-3.0)))
+
     def tall(self, age: float) -> float:
+        if self.form in LOW:
+            return float(self.herb.height * self.young(age))
         c = self.crown
         d = self.trunk(age)
         return float(min(1.3, 0.35 * age + 0.1) + max(c.height - 1.3, 0.1) * (1.0 - np.exp(-d / c.height_rate)))
 
     def reach(self, age: float) -> float:
         """Crown radius in a wood, m."""
+        if self.form in LOW:
+            by_height, by_foot = LOW[self.form]
+            return float((by_height * self.herb.height + by_foot * self.herb.spread) * self.young(age))
         return float(self.crown.width * max(self.trunk(age), 0.3) ** self.crown.width_power)
 
 
