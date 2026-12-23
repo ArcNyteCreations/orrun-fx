@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Test poses and the numbers a flesh setup is judged by (docs/plans/flesh-sim.md).
+
+    python -m orrunfx.flesh.check body.npz points_key faces_key [--cell 8] [--moves side,front,...] [--out run.npz]
+
+The FLESH screen's test poses are these moves; ``judge`` is what it shows for each."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import numpy as np
+
+from .pose import rot
+
+# joint, axis (world, at rest; "hinge" = the elbow's own), degrees
+MOVES = {
+    "side": ("Arms raised to the side", (("l_uparm", (0, -1, 0), 106), ("r_uparm", (0, 1, 0), 106))),
+    "front": ("Arms forward", (("l_uparm", (1, 0, 0), -90), ("r_uparm", (1, 0, 0), -90))),
+    "down": ("Arms hanging down", (("l_uparm", (0, 1, 0), 34), ("r_uparm", (0, -1, 0), 34))),
+    "elbow": ("Elbows bent", (("l_lowarm", "hinge", 110), ("r_lowarm", "hinge", 110))),
+    "squat": ("Squat", (("l_upleg", (1, 0, 0), -95), ("r_upleg", (1, 0, 0), -95), ("l_lowleg", (1, 0, 0), 110), ("r_lowleg", (1, 0, 0), 110))),
+    "back": ("Lying on the back", (("root", (1, 0, 0), -90),)),
+    "lying": ("Lying on one side", (("l_uparm", (0, 1, 0), 50), ("l_uparm", (1, 0, 0), -90), ("l_upleg", (0, 1, 0), 10), ("root", (0, 1, 0), 90))),
+}
+FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
+        "front": ("clavicular_part_of_deltoid", "coracobrachialis"),
+        "elbow": ("long_head_of_biceps_brachii", "short_head_of_biceps_brachii", "brachialis__s1", "brachialis__s2", "brachioradialis"),
+        "squat": ("rectus_femoris", "vastus_lateralis", "vastus_medialis", "vastus_intermedius")}  # fmt: skip
+LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
+SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
+MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "volume_pct": 2.0, "muscle_pct": 5.0}
+
+
+def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
+    """The rig with one joint, and everything below it, turned about a world axis."""
+    c = world[joint, :3, 3]
+    T = np.eye(4)
+    T[:3, :3] = rot(np.asarray(axis, float) / np.linalg.norm(axis), angle)
+    T[:3, 3] = c - T[:3, :3] @ c
+    out = world.copy()
+    for k in range(len(parents)):
+        q = k
+        while q >= 0 and q != joint:
+            q = parents[q]
+        if q == joint:
+            out[k] = T @ world[k]
+    return out
+
+
+def pose(skeleton, move: str, amount: float) -> np.ndarray:
+    """Joint matrices of a test move, ``amount`` 0..1 of the way."""
+    names, W = list(skeleton.joints), np.asarray(skeleton.bind, float).copy()
+    for joint, axis, degrees in MOVES[move][1]:
+        j = names.index(joint)
+        if axis == "hinge":
+            axis = np.cross(W[j, :3, 3] - W[names.index(joint.replace("lowarm", "uparm")), :3, 3], (0, -1, 0))
+        W = turned(W, skeleton.parents, j, axis, np.radians(degrees) * amount)
+    return W
+
+
+def judge(model, x) -> dict:
+    """The numbers of one state of the tissue: ``x`` its nodes."""
+    from ..solid.checks import crossings
+
+    J, vol = model.J(x) / model.wanted, model.m.tet_p[:, 9].astype(float)  # against the volume each piece should have
+    crossed = crossings(x, model.tri, which=True)
+    size, now = (np.bincount(model.muscle + 1, v, len(model.names) + 1)[1:] for v in (vol, vol * J))
+    change = {n: round(100 * (now[i] / size[i] - 1), 1) for i, n in enumerate(model.names) if size[i] > 0}
+    big, small = ([n for i, n in enumerate(model.names) if size[i] > 0 and (size[i] >= SHOWS) == w] for w in (True, False))
+    worst, thin = (max(k, key=lambda n: abs(change[n]), default="") for k in (big, small))
+    out: dict[str, Any] = {"inside_out_pct": round(100 * float((J <= 0).mean()), 3), "crossed_pct": round(100 * len(crossed) / len(model.tri), 2),
+           "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
+           "muscle_pct": change.get(worst, 0.0), "muscle": worst,
+           "small_muscle_pct": change.get(thin, 0.0), "small_muscle": thin}
+    out["misses"] = [k for k, m in MARKS.items() if abs(out[k]) > m]
+    return out
+
+
+def run(solver, move: str, frames: int = 24, progress=None) -> dict:
+    """Play a test move (0.8 of the frames moving, the rest settling) and judge the end; ``worst_inside_out_pct`` is over all frames."""
+    solver.reset()
+    sk = solver.character.skeleton
+    act = {f"{m}.{s}": 1.0 for m in FLEX.get(move, ()) for s in "LR"}
+    solver.floor, first = None, sk.bind
+    if move in LIES:  # the shot starts lying down: gravity and the floor do the rest
+        first = pose(sk, move, 1.0)
+        root = solver._follow(first)
+        x = solver.model.pose(np.linalg.inv(root) @ first)[0] @ root[2, :3] + root[2, 3]
+        solver.floor = float(x.min()) + LIES[move]
+    solver.set_pose(first)
+    solver.step_frame()
+    worst, ms = 0.0, []
+    for k in range(frames):
+        t = time.perf_counter()
+        w = min(1.0, (k + 1) / (0.8 * frames)) if move not in LIES else 1.0
+        w = w * w * (3 - 2 * w)
+        solver.set_pose(pose(sk, move, w), {m: a * w for m, a in act.items()})
+        solver.step_frame()
+        ms.append(1e3 * (time.perf_counter() - t))
+        worst = max(worst, 100 * float((solver.model.J(solver.nodes) <= 0).mean()))
+        if progress:
+            progress(k + 1, frames)
+    own = np.unique(solver.model.tet)
+    moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
+    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes)}
+
+
+def main(argv=None) -> None:
+    import argparse
+    import tempfile
+    from pathlib import Path
+
+    a = argparse.ArgumentParser()
+    a.add_argument("body")
+    a.add_argument("points")
+    a.add_argument("faces")
+    a.add_argument("--cell", type=float, default=8.0)
+    a.add_argument("--region", default="body")
+    a.add_argument("--moves", default=",".join(MOVES))
+    a.add_argument("--frames", type=int, default=24)
+    a.add_argument("--set", nargs="*", default=[], help="settings, as volume=4e6")
+    a.add_argument("--keep", default="")
+    a.add_argument("--out", default="")
+    a = a.parse_args(argv)
+    from ..character.import_body import build_character
+    from .model import TissueSettings
+    from .setup import prepare
+    from .solver import TissueSolver
+
+    d = np.load(a.body)
+    t0 = time.perf_counter()
+    say = lambda s: print(f"FLESH {time.perf_counter() - t0:.0f} s: {s}", flush=True)  # noqa: E731
+    ch, _ = build_character("body", d[a.points].astype(float), d[a.faces])
+    keep = Path(a.keep or tempfile.mkdtemp()) / "body.usda"
+    whole = {"substeps", "newton", "cg"}
+    sets: dict[str, Any] = {k: int(v) if k in whole else float(v) for k, v in (s.split("=") for s in a.set)}
+    model = prepare(ch, str(keep), TissueSettings(cell=a.cell * 1e-3, region=a.region, **sets), say)
+    s = TissueSolver(model, ch)
+    say(f"{len(model.tet):,} pieces, {len(model.tri):,} skin triangles, ready")
+    out = {}
+    for m in a.moves.split(","):
+        r = run(s, m, a.frames)
+        print("FLESH " + json.dumps(r), flush=True)
+        out[m], out[m + "_nodes"], out[m + "_world"] = s.points(), s.nodes, s.goal
+        if a.out:
+            np.savez_compressed(a.out, **out)
+    s.close()
+
+
+if __name__ == "__main__":
+    main()

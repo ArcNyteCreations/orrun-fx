@@ -461,9 +461,9 @@ def test_film_volume():
     _film("film_volume", s)
 
 
-@pytest.mark.parametrize("spectral", [False, True])
-@pytest.mark.parametrize("kelvin", [1480.0, 1850.0])
-def test_film_soot_glows_by_plancks_law(kelvin, spectral):
+@pytest.mark.parametrize(("kelvin", "spectral", "volumes"), [(1480.0, False, 1), (1850.0, False, 1), (1480.0, True, 1),
+                                                             (1850.0, True, 1), (1850.0, False, 2)])
+def test_film_soot_glows_by_plancks_law(kelvin, spectral, volumes):
     """A fire that burned with oxygen (Volume.soot): a slab of soot shines its opacity times a black body's visible
     light, what the viewport's march draws (tests/app/test_vk_gas_volume.py has the same numbers)."""
     from orrunrender import spectral as sp
@@ -477,6 +477,8 @@ def test_film_soot_glows_by_plancks_law(kelvin, spectral):
     s.environment = (0.0, 0.0, 0.0)
     s.add_volume(V.pyro_volume({"density": grid(0.0), "temperature": grid(kelvin - 293.15), "flame": grid(0.1)}, 293.15,
                                fire="soot"))
+    if volumes == 2:  # the walk through several volumes (vol_run_many): a wisp of smoke out of sight
+        s.add_volume(V.pyro_volume({"density": V.Grid(tiles[:1], np.ones((1, 8, 8, 8), np.float32), 0.02, (5.0, 0.0, 0.0))}, 293.15))
     with FilmRenderer(s, "vulkan", spectral=spectral) as r:
         rgb = np.asarray(r.render(256, seed=3))[..., :3].reshape(-1, 3).mean(0)
     want = V.FIRE_EXPOSURE * sp.blackbody_norm(1800.0) / sp.blackbody_norm(kelvin) * (1 - np.exp(-V.SOOT_K * 0.1 * 0.63))

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -256,6 +257,14 @@ class Simulation:
             else:
                 s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
+        if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
+            cloth = solvers["cloth"]
+            for part in getattr(cloth, "parts", {"": cloth}).values():
+                if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
+                    part.press_on(solvers["character"])
+        if any(c.tier == "tissue" for c in scene.characters):
+            flesh: Any = solvers["character"]
+            flesh.touch([solvers[k] for k in ("rigid", "anim") if k in solvers])
         gas_named = any(r.target == "gas" and r.mode.value != "mixture" for r in rules)  # the scene's own say
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise
@@ -280,6 +289,12 @@ class Simulation:
             from ..solvers.liquid import default_rules as liquid_rules
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
+        if not solvers and any(n["type"] == "effect_output" for n in (scene.graph or {}).get("nodes", {}).values()):
+            from ..solvers.animated import AnimatedSolver
+
+            # effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
+            solvers["anim"] = AnimatedSolver()
+            solvers["anim"].build(scene, self.device)
         self.solvers = solvers
         if "gas" in solvers:
             from ..solvers.gas import default_rules as gas_rules

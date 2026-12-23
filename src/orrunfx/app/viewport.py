@@ -147,6 +147,9 @@ class ViewportControls:
         camera: Any
         update: Any
 
+    def rest_view(self, seconds: float) -> None:
+        """Rendered's still view stops refining for so long (the Vulkan view)."""
+
     def render_look(self):
         """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
@@ -217,6 +220,9 @@ class ViewportControls:
         self.show_tank = True
         self.show_particles = True
         self.show_bodies = True
+        # the Flesh panel's layers, per character: {"skin": shown?, "muscles" | "bones": (points, triangles)}
+        self.flesh_layers: dict[str, dict] = {}
+        self.on_flesh = None  # (origin, direction) -> bool: the Flesh panel took a click on what lies under the skin
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
@@ -246,6 +252,7 @@ class ViewportControls:
         # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
         self.overlay_templates: list = []
+        self.overlay_effects: tuple = ()  # OverlayMesh of each Effect Output that is not the displayed node
         self.overlay_template_fields: list = []  # template-flagged field nodes (LiveField), faint lines
         self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
@@ -261,7 +268,7 @@ class ViewportControls:
         from ..core import stream
         from . import geo_overlay as O
 
-        shown = [m for m in (self.overlay_display, *self.overlay_templates) if m is not None]
+        shown = [m for m in (self.overlay_display, *self.overlay_effects, *self.overlay_templates) if m is not None]
         streamed = [m for m in shown if m.stream is not None]
         stream.keep_only([m.stream for m in streamed])
         if not streamed and self._stream_poll is None:
@@ -535,11 +542,14 @@ class ViewportControls:
         if cb is not None:
             lo.append(np.asarray(cb[0], float) - 0.05)
             hi.append(np.asarray(cb[1], float) + 0.05)
-        shown = getattr(self, "overlay_display", None)  # the displayed node's geometry (a groom, a mesh)
-        pts = shown.box if shown is not None and shown.box is not None else getattr(shown, "points", ())
-        if len(pts):  # a streamed geometry: its whole box, not just the triangles drawn now
-            lo.append(np.min(pts, 0).astype(float))
-            hi.append(np.max(pts, 0).astype(float))
+        # the displayed node's geometry (a groom, a mesh) and the effects
+        for shown in (getattr(self, "overlay_display", None), *getattr(self, "overlay_effects", ())):
+            if shown is None:
+                continue
+            pts = shown.box if shown.box is not None else shown.points
+            if len(pts):  # a streamed geometry: its whole box, not just the triangles drawn now
+                lo.append(np.min(pts, 0).astype(float))
+                hi.append(np.max(pts, 0).astype(float))
         live = getattr(self, "overlay_field", None)  # a displayed field: its bricks' box
         if live is not None:
             lo.append(np.asarray(live.lo, float))
@@ -942,6 +952,8 @@ class ViewportControls:
         from .picking import pick, ray_plane_z
 
         o, d = self._ray(e.position())
+        if self.flesh_layers and self.on_flesh is not None and self.tool == "select" and self.on_flesh(o, d):
+            return
         if self.arrange_points and self.on_arrange:
             hit = self.arrange_point_at(o, d)
             if hit is not None:
@@ -1546,6 +1558,7 @@ class Viewport(ViewportControls, QWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._segments(p, pts, w, h, tc, 1.0)
+            self._segments(p, t.lines, w, h, tc, 1.0)
         for live in self.overlay_template_fields:
             self._draw_field(p, w, h, live, tc)
         if self.overlay_field is not None:
@@ -1558,8 +1571,9 @@ class Viewport(ViewportControls, QWidget):
             for pts, col in O.shade_fibres(seg.reshape(-1, 2, 3)[:: step // 2].reshape(-1, 3), rgb[:: step // 2],
                                            eye, light):
                 self._segments(p, pts, w, h, QColor.fromRgbF(*col), 1.0)
-        m = self.overlay_display
-        if m is not None:
+        for m in (self.overlay_display, *self.overlay_effects):
+            if m is None:
+                continue
             if len(m.fibres):  # hair: the software view draws at most 20k segments, in shade bands
                 eye = self.camera.eye()
                 light = eye + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
@@ -1577,6 +1591,8 @@ class Viewport(ViewportControls, QWidget):
             else:
                 self._segments(p, O.crosses(m.crosses, cross), w, h, QColor(TOKENS["geo.points"]), 1.5)
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
+            for pts, col in O.colour_groups(m.lines.reshape(-1, 6), m.line_rgb) if len(m.lines) else ():
+                self._segments(p, pts.reshape(-1, 3), w, h, QColor.fromRgbF(*col), 1.5)  # curves and effects in their own colours
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
         self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)

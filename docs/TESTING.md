@@ -379,3 +379,7 @@ pytest tests/golden --update-goldens
   Sideways or zero gravity froze the fluid. Overlapping light boxes spun up to NaN.
 * Editing big scenes slowed down quadratically and the undo history would
   have used gigabytes at 10k objects; now ~200 KB per step and ~4x faster.
+
+**A test that kills the GPU context** (`tests/orrunfx_gpu_guard.py`). An illegal memory access in one kernel (CUDA
+error 700) breaks CUDA for the whole process, so later tests fail with "Failed to allocate 12 bytes". The guard checks
+the context after every test: the one that broke it fails by name, and xdist starts a new worker for the rest.

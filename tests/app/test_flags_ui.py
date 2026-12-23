@@ -109,3 +109,22 @@ def test_display_refused_on_a_bad_node_reports_and_keeps_going(app, window):
     wait(app, lambda: not w.busy)
     assert w.viewport.overlay_display is None  # broken node: nothing to draw, no crash
     w.grab()
+
+
+def test_an_added_effect_is_drawn_and_follows_the_frame(app):
+    """Add > Energy effects: one undo step, drawn though it is not the displayed node, and redrawn when the frame changes."""
+    w = MainWindow(engine=Engine(), end_frame=24)
+    w.resize(1200, 800)
+    w.show()
+    try:
+        w.send("new_scene")
+        w.add_effect("spell")
+        wait(app, lambda: w.viewport.overlay_effects and not w.pending)
+        assert w.viewport.overlay_display is None or w.viewport.overlay_display.label != w.viewport.overlay_effects[0].label
+        first = len(w.viewport.overlay_effects[0].lines)
+        w.slider.setValue(20)
+        wait(app, lambda: len(w.viewport.overlay_effects[0].lines) > first)  # sparks have come
+        w.undo()
+        wait(app, lambda: not w.viewport.overlay_effects)
+    finally:
+        w.close()

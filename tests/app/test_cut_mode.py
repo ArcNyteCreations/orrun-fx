@@ -262,3 +262,74 @@ def test_the_next_cut_can_be_drawn_before_the_last_one_has_landed(hand):
     assert w.cut_mode.cut is not None
     hand.key(Qt.Key_Return)
     hand.wait(lambda: len(hand.nodes()) == 4 and not w.busy)
+
+
+def test_a_drawn_box_is_pulled_up_into_a_block(hand):
+    w, v = hand.w, hand.v
+    hand.drag((-0.05, -0.05, TOP), (0.05, 0.03, TOP))
+    at = hand.px((0.05, 0.03, TOP))
+    hand.move(at + QPoint(0, -120))
+    cut = w.cut_mode.cut
+    assert cut.mode == "join" and "Join box" in v.field_label[0]
+    hand.wait(lambda: v.overlay_field.field.distance(np.array([[0.0, 0.0, TOP + 0.5 * cut.depth]]))[0] < 0)
+    hand.move(at + QPoint(0, 40))
+    assert cut.mode == "cut"
+    hand.move(at + QPoint(0, -120))
+    high = cut.depth
+    hand.click(at + QPoint(0, -120))
+    hand.wait(lambda: len(hand.nodes()) == 3 and not w.busy)
+    assert abs(hand.shown().distance(np.array([[0.0, 0.0, TOP + high]]))[0]) < 1e-6
+    assert w.field_tool_settings["mode"] == "cut"  # the next one is a cut again
+
+
+def test_l_takes_the_cut_under_the_mouse_and_steps_back(hand):
+    w = hand.w
+    for a, b, n in (((-0.15, -0.1, TOP), (-0.05, -0.02, TOP), 3), ((0.05, 0.0, TOP), (0.13, 0.08, TOP), 4)):
+        hand.wait(lambda: w.viewport.overlay_field is not None)
+        hand.drag(a, b)
+        hand.key(Qt.Key_Return)
+        hand.wait(lambda n=n: len(hand.nodes()) == n and not w.busy)
+    first, second = (k for k, n in hand.nodes().items() if n["type"] == "field_outline")
+    before = copy.deepcopy(w.engine.scene.graph)
+    floor = np.array([[-0.1, -0.06, 0.01]])
+    hand.wait(lambda: abs(w.viewport.overlay_field.field.distance(floor)[0]) < 1e-6)
+    hand.move(tuple(floor[0]))
+    hand.key(Qt.Key_L)
+    assert w.cut_mode.cut.cutter == first
+    hand.key(Qt.Key_L)
+    assert w.cut_mode.cut.cutter == second
+    hand.key(Qt.Key_L)
+    assert w.cut_mode.cut.cutter == first
+    hand.key(Qt.Key_J)  # changed by a key alone: L must not drop it
+    hand.key(Qt.Key_L)
+    assert w.cut_mode.cut.cutter == first and w.cut_mode.cut.mode == "join"
+    hand.key(Qt.Key_Escape)
+    assert w.engine.scene.graph == before
+    hand.move((0.0, 0.14, TOP))  # on no cut: the last one
+    hand.key(Qt.Key_L)
+    assert w.cut_mode.cut.cutter == second
+
+
+def test_ctrl_double_click_repeats_the_last_cut(hand):
+    w, v = hand.w, hand.v
+    hand.drag((-0.15, -0.1, TOP), (-0.05, -0.02, TOP))
+    hand.key(Qt.Key_B)
+    hand.key(Qt.Key_E)
+    hand.move(hand.px((-0.05, -0.02, TOP)) + QPoint(0, 20))
+    hand.key(Qt.Key_Return)
+    hand.wait(lambda: len(hand.nodes()) == 3 and not w.busy)
+    last = w.cut_mode.last
+    spot = hand.px((0.1, 0.05, TOP))
+    QTest.mousePress(v, Qt.LeftButton, Qt.ControlModifier, spot)
+    hand.move(spot + QPoint(2, 1), Qt.ControlModifier, Qt.LeftButton)  # the hand slips a little
+    QTest.mouseRelease(v, Qt.LeftButton, Qt.ControlModifier, spot + QPoint(2, 1))
+    assert w.cut_mode.cut is None
+    QTest.mouseDClick(v, Qt.LeftButton, Qt.ControlModifier, spot)
+    cut = w.cut_mode.cut
+    assert cut is not None and cut is not last and cut.cutter is None and v.field_drag is None
+    assert cut.at == pytest.approx([0.1, 0.05, TOP], abs=2e-3) and cut.depth == last.depth
+    assert cut.p["corner"] == last.p["corner"] > 0 and cut.p["size"] == last.p["size"]
+    assert cut.p["mirror_at"][:2] == pytest.approx([-0.1, -0.05], abs=2e-3)  # still the middle of the part
+    hand.key(Qt.Key_Space)  # as deep as the last one, not right through
+    hand.wait(lambda: len(hand.nodes()) == 4 and not w.busy)
+    assert abs(hand.shown().distance(np.array([[0.1, 0.05, TOP - last.depth]]))[0]) < 1e-6

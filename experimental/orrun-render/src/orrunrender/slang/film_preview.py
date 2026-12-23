@@ -345,6 +345,7 @@ def serve(fin=None, fout=None) -> int:
                 cv.notify_all()
 
     threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
+    from .. import glare as lens_glare
     from .. import oidn
     from .film import FilmRenderer, RenderAborted
     from .renderer import make_device, shader_cache_dir
@@ -437,6 +438,8 @@ def serve(fin=None, fout=None) -> int:
                     r.render(n - n_done, seed=0, _image=False)
                     n_done = n
                     rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok else r.image("srgb")
+                    if getattr(r.scene, "glare", None) is not None:  # the final's glare, on every picture
+                        rgb = lens_glare.apply(rgb, r.scene.glare)
                     if state["gen"] != gen:
                         break
                     if "first_frame_s" not in timing:

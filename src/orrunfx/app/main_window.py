@@ -75,6 +75,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..core.effect_presets import EFFECTS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
@@ -113,6 +114,7 @@ from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from ..library.commands import LIBRARY_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
@@ -129,7 +131,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
-                 "create_zone", "bake_node", "clear_node_bake")
+                 "create_zone", "bake_node", "clear_node_bake", "create_effect")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -439,7 +441,8 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "create_zone": "Adding a zone", "library_place": "Adding from the library",
+              "create_zone": "Adding a zone", "create_effect": "Adding an effect",
+              "library_place": "Adding from the library",
               "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
               "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
 
@@ -577,6 +580,10 @@ class MainWindow(QMainWindow):
         self._live_timer.timeout.connect(self._flush_live)
 
         self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
+        self._paint_idle = QTimer(self)
+        self._paint_idle.setSingleShot(True)
+        self._paint_idle.setInterval(1000)
+        self._paint_idle.timeout.connect(self._ready_quick_paint)
         # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
         # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
         self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False, parent=self)
@@ -827,6 +834,11 @@ class MainWindow(QMainWindow):
             if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
                 a.setEnabled(False)
                 a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.add_effect_menu = QMenu("Energy Effects")
+        self.add_effect_menu.setIcon(icon("force_force"))
+        for key, fx in EFFECTS.items():
+            a = self.add_effect_menu.addAction(fx.label, lambda k=key: self.add_effect(k))
+            a.setToolTip(fx.help)
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
@@ -836,7 +848,7 @@ class MainWindow(QMainWindow):
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_effect_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -1299,6 +1311,13 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
+        from .flesh_panel import FleshPanel
+
+        self.flesh_panel = FleshPanel(self)
+        self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
+        self.flesh_dock.hide()
         # the Library: everything reusable with its picture (docs/LIBRARY.md)
         from .library_panel import LibraryPanel
 
@@ -2405,6 +2424,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(False)
         self._fill_props()
         self._refresh_handles()
+        self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
         """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
@@ -2531,6 +2551,10 @@ class MainWindow(QMainWindow):
         self.send("create_weather", preset=preset, name=name, surface=surface)
         self._select_after = name
         self._scene_changed(target)
+
+    def add_effect(self, kind: str) -> None:
+        """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
+        self._graph_edit("create_effect", kind=kind)
 
     def add_coupling(self, source: str, target: str) -> None:
         target_frame = self.slider.value()
@@ -3000,6 +3024,7 @@ class MainWindow(QMainWindow):
         self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
         self.dope.resized = self._dope_resized
         self.slider.valueChanged.connect(lambda _v: self.dope.update())
+        self.slider.valueChanged.connect(lambda _v: self.flesh_panel.moved())
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
         self._dope_seen = None
         bl.addWidget(self.dope)
@@ -3217,6 +3242,8 @@ class MainWindow(QMainWindow):
 
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
+        if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
+            self.flesh_panel.progress(name, message)
         if name != "bake" or getattr(self, "_baking", None) is None:
             return
         self._baking["done"] = done
@@ -3230,6 +3257,12 @@ class MainWindow(QMainWindow):
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
             w.setVisible(True)
         self._stage_sync()
+
+    def _flesh_done(self, name: str) -> None:
+        """The Flesh panel follows its commands, and the scene while it is open."""
+        p = getattr(self, "flesh_panel", None)
+        if p is not None and (p.busy or p.isVisible()):
+            p.on_done(name)
 
     def _bake_finished(self, result) -> None:
         self._baking = None
@@ -4490,6 +4523,7 @@ class MainWindow(QMainWindow):
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
               for k, p in WEATHER_PRESETS.items()],
+            *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
@@ -4502,7 +4536,7 @@ class MainWindow(QMainWindow):
                     hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
                          "C switches round and chamfer while either tool is on")
               for m in self.BEVEL_MODES],
-            Entry("Draw cut: change the last cutter", "Tool", self.reopen_cutter, "L",
+            Entry("Draw cut: pull a cutter back up", "Tool", self.reopen_cutter, "L",
                   hint="The picked cutter, or the last one put in, live again: move, keys, click to confirm"),
             *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
                 ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
@@ -4851,6 +4885,9 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
+        if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
+                                              "set_param", "run_script"):
+            self._flesh_done(name)
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -4861,7 +4898,7 @@ class MainWindow(QMainWindow):
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
-        elif name in MATCH_COMMANDS and name not in MATCH_READS:
+        elif (name in MATCH_COMMANDS and name not in MATCH_READS) or (name in FLESH_COMMANDS and name not in FLESH_READS):
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
             q = getattr(self, "_history_queued", None)
@@ -5034,6 +5071,8 @@ class MainWindow(QMainWindow):
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        if message.split(":", 1)[0] in FLESH_COMMANDS:
+            self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -5604,6 +5643,7 @@ class MainWindow(QMainWindow):
             self._refresh_anim()
         self.show_props("object")
         self._refresh_handles()
+        self.flesh_panel.selected()
         for i in range(self.outliner.topLevelItemCount()):
             g = self.outliner.topLevelItem(i)
             for k in range(g.childCount()):
@@ -6157,6 +6197,7 @@ class MainWindow(QMainWindow):
         """Node badges, and the displayed and template nodes in the viewport, for the current frame. The status
         and the meshes cook on the geometry thread (geo_jobs.py, B16): a cook holding the engine's geometry lock
         never freezes a scrub or a flag toggle; the newest request wins."""
+        from ..core.geometry import GeometryError
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
@@ -6166,9 +6207,23 @@ class MainWindow(QMainWindow):
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
 
+        jobs = self.geo_jobs
+
+        def wanted(node):
+            """Whether a node's result in this job is still what the scene asks for."""
+            now = engine.scene.graph
+            return now is g or engine.node_key(node, frame, now) == engine.node_key(node, frame, g)
+
         def work():
+            from ..paint import quick
+
+            # a fine paint cook lets a newer change's quick picture through
+            with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
+                return looked_up()
+
+        def looked_up():
             try:
-                status = engine.node_status(frame)
+                status = engine.node_status(frame, g)
             except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
                 return f"node status: {e}"
 
@@ -6177,8 +6232,11 @@ class MainWindow(QMainWindow):
                 if st.get("error") or st.get("upstream_error"):
                     return None
                 try:
-                    return O.build(engine.geometry(node, frame=frame), node)
+                    return O.build(engine.geometry(node, frame=frame, graph=g), node)
                 except CommandError:
+                    return None
+                except GeometryError as e:  # found out only when its points were read back: its badge says so
+                    status["nodes"].setdefault(node, {})["error"] = str(e)
                     return None
 
             def shown(node, view):
@@ -6186,7 +6244,7 @@ class MainWindow(QMainWindow):
                 st = status["nodes"].get(node, {})
                 if st.get("error") or st.get("upstream_error"):
                     return None, None, None
-                live, err, is_field = self._live_field_of(engine, node, frame, None, view)
+                live, err, is_field = self._live_field_of(engine, node, frame, g, view)
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
@@ -6199,15 +6257,53 @@ class MainWindow(QMainWindow):
                         templates.append(m)
                     if lf is not None:
                         template_fields.append(lf)
-            return status, display, live, err, templates, template_fields
+            effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
+            return status, display, live, err, templates, template_fields, effects
 
-        self.geo_jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._show_quick_paint(g, frame, field_view)
+        jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._paint_idle.start()
+
+    def _ready_quick_paint(self) -> None:
+        """With nothing else to do: be ready for the next change to all of a painted object."""
+        engine, g, frame = self.engine, self.engine.scene.graph, float(self.slider.value())
+        if not self.geo_jobs.idle:
+            self._paint_idle.start()
+        elif g.get("display") in g["nodes"] and engine.paints(g["display"], g):
+            self.geo_jobs.submit("paint-ready", lambda: engine.quick_field(g["display"], frame, g, ready=True), lambda _r: None)
+
+    def _show_quick_paint(self, g: dict, frame: float, field_view: dict) -> None:
+        """A change to all of a finely painted object (a fill, a filter) shows at once at fewer texels, while the fine
+        paint cooks (paint/quick.py)."""
+        engine, node = self.engine, g.get("display")
+        if node not in g["nodes"] or not engine.paints(node, g) or self.viewport.overlay_field is None or any(field_view.get(node, ())):
+            return
+
+        def work():
+            from .field_store import shown_live
+
+            f = engine.quick_field(node, frame, g)
+            live = shown_live(f, node) if f is not None else None
+            if live is not None:
+                live.finer = lambda: shown_live(engine.field(node, frame, g), node)
+            return live
+
+        def apply(live):
+            self.viewport.rest_view(0.0)
+            if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
+                self.viewport.overlay_field = live
+            self.viewport.update()
+
+        self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
+        self.geo_jobs.submit("paint-quick", work, apply)
 
     def _apply_flags(self, result) -> None:
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields = result
+        status, display, live, err, templates, template_fields, effects = result
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -6216,6 +6312,7 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_display = display
         self.viewport.overlay_field = live
         self.viewport.overlay_templates = templates
+        self.viewport.overlay_effects = effects
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
@@ -7331,6 +7428,7 @@ class MainWindow(QMainWindow):
                 sp.refresh()
         shown = [k for k in (g.get("display"),) if k in g["nodes"]]
         shown += [k for k, n in g["nodes"].items() if n.get("flags", {}).get("template")]
+        shown += self.engine.effect_outputs()
         if any(self._upstream_animated(k) for k in shown):
             self._refresh_flags()
 
@@ -7680,6 +7778,7 @@ class MainWindow(QMainWindow):
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Flesh": getattr(self, "flesh_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:

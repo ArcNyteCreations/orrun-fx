@@ -121,3 +121,19 @@ def test_a_dispatch_past_65535_groups_reaches_every_thread(dev):
     rp.close()
     assert np.array_equal(got[:n], np.arange(1, n + 1, dtype=np.uint32))
     assert not got[n:].any()
+
+
+def test_read_back_gives_the_same_bytes_as_slangpy(dev):
+    """Longer than its own memory (piece by piece), an odd length, and again through the same one."""
+    from orrunfx.simkit.prims import buffer
+    from orrunfx.simkit.vkreplay import ReadBack
+
+    data = np.random.default_rng(3).integers(0, 256, 1_000_003, np.uint8)
+    buf = buffer(dev, 0, data)
+    back = ReadBack(dev, size=1 << 18)
+    try:
+        for n in (len(data), 5, 1 << 18):
+            assert np.array_equal(back.read(buf, n), data[:n])
+        assert np.array_equal(back.read(buf, len(data)), buf.to_numpy().view(np.uint8)[:len(data)])
+    finally:
+        back.close()
