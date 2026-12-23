@@ -585,7 +585,7 @@ jobs:
       ORRUNFX_REQUIRE_NATIVE: "1"
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       QT_QPA_PLATFORM: offscreen
-      CORE_TESTS: tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange
+      CORE_TESTS: tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange tests/terrain tests/rocks
     defaults:
       run:
         shell: bash

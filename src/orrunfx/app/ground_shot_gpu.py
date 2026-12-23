@@ -106,7 +106,7 @@ def stand(t, how: tuple) -> tuple:
     return best
 
 
-def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, **follow) -> tuple:
+def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, radius: float = 0.0, **follow) -> tuple:
     """Put ``what`` in the open scene the way a click does; (eye, target) to see it from."""
     import numpy as np
 
@@ -127,6 +127,8 @@ def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, **follow)
     w.send("create_node", type="terrain_preset", name="land", params={"preset": what})
     w.send("set_render_settings", camera={"eye": list(eye), "target": list(target), "fov": 45.0})
     w.send("terrain_build", size=tile[0], cell=tile[1], node="land", fine=fine, follow_camera=True, **follow)
+    if radius:
+        w.send("set_node_param", name="terrain_build", param="radius", value=radius)
     rocks = TP.rocks_of(what)
     if rocks:
         w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 0.6})
@@ -226,7 +228,7 @@ def shot(name: str) -> int:
     what, how, light, fov = SHOTS[name]
     app, w = window()
     t0 = time.time()
-    eye, target = place(w, what, how, TILE.get(name, (256.0, 2.0)), **({"radius": 8.0} if name == "wide" else {}))
+    eye, target = place(w, what, how, TILE.get(name, (256.0, 2.0)), radius=8.0 if name == "wide" else 0.0)
     settled(app, w)
     print(f"{name}: built in {time.time() - t0:.1f} s, eye {eye}, target {target}", flush=True)
     lo, hi = (np.asarray(v, float) for v in w.engine.field(w.engine.scene.graph["display"]).bounds())

@@ -50,6 +50,7 @@ class Skin:
 
     def __init__(self, cl: Cliffs, box):
         from scipy.ndimage import gaussian_filter, minimum_filter
+        from scipy.spatial import cKDTree
 
         from ..unified.meshquery import MeshQuery, engine
 
@@ -82,9 +83,14 @@ class Skin:
             return
         # the cracks run on into the ground behind a wall's top, not into the ground before its foot
         kind = engine(gpu=False)
-        dist, f, bary = MeshQuery(self.p, steep, engine_=kind).query(self.p)
+        # (only spots this close to a wall change; none is nearer to a triangle than to its corners less its longest side)
+        reach = 1.5 * cl.core
+        side = max(float(np.linalg.norm(self.p[steep[:, i]] - self.p[steep[:, i - 1]], axis=1).max()) for i in range(3))
+        far = cKDTree(self.p[np.unique(steep)]).query(self.p, distance_upper_bound=(reach + side) * 1.001)[0]
+        by = np.flatnonzero(np.isfinite(far))
+        dist, f, bary = MeshQuery(self.p, steep, engine_=kind).query(self.p[by])
         top = (self.p[steep[f], 2] * bary).sum(1)
-        self.m = np.maximum(self.m, np.clip(1 - np.abs(dist) / (1.5 * cl.core), 0, 1) * np.clip((self.p[:, 2] - top) / cl.small + 1.0, 0, 1))
+        self.m[by] = np.maximum(self.m[by], np.clip(1 - np.abs(dist) / reach, 0, 1) * np.clip((self.p[by, 2] - top) / cl.small + 1.0, 0, 1))
         # no hollow is cut lower than the ground before the wall: it would stand there as a fin
         rise = np.maximum(np.maximum(*rise), 0).ravel()
         self.m = np.minimum(self.m, rise / (1.3 * cl.core * self.n[:, 2]))

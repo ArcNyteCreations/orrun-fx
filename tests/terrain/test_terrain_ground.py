@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from orrunfx_testing import assert_fast
 
+from orrunfx.core import native
 from orrunfx.core import nodegraph as G
 from orrunfx.core.commands import Engine
 from orrunfx.fields import ground as FG
@@ -167,6 +168,7 @@ def test_rings_meet_without_a_step_and_without_holes(hills):
         assert np.abs(both[0] - both[1]).max() < 0.5 * rings[k + 1].cell
 
 
+@pytest.mark.skipif(not native.has("cliff_cut"), reason="needs the compiled core (its CI job runs this): minutes with the twins")
 def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     from scipy.ndimage import maximum_filter, minimum_filter
 
