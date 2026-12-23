@@ -18,8 +18,12 @@ def gate_run():
 
 
 def test_the_unified_solver_ran_it(gate_run, vulkan):
-    plan = gate_run[0].sim.solvers["cloth"].plan
-    assert [g.backend for g in plan.groups] == ["unified"] * len(plan.groups), plan.notes
+    from orrunfx.solid.checks import crossings
+
+    cloth = gate_run[0].sim.solvers["cloth"]
+    assert type(cloth).__name__ == "UnifiedClothSolver"
+    # the hem catches on a strap's riveted end when the torso stops at 1.9 s; it must not go through
+    assert crossings(cloth.positions(), cloth.core.m.tri) == 0
 
 
 def test_check_count(gate_run):

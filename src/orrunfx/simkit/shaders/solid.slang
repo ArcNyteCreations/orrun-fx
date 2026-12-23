@@ -804,6 +804,7 @@ void sd_recentre(uint3 tid: SV_DispatchThreadID)
 // Truncate", arXiv 2604.15513): square to the line between the closest points, one for each side, 0.1 of the gap
 // apart. A convex primitive lies wholly behind the plane through its closest point, so while every corner stays on its
 // side the two cannot meet, and moving away or along is free. The ball holds for whatever is not in the lists.
+static const float GAP_FLOOR = 2.0e-5;  // m: float positions near 1 m are good to 1e-7
 float plane_limit(Solid* s, float3 own, float3 other, float3 p0, float3 dp)
 {
     float3 n = own - other;
@@ -812,7 +813,9 @@ float plane_limit(Solid* s, float3 own, float3 other, float3 p0, float3 dp)
     n = n / d;
     float g = dot(dp, n);
     if (g >= 0.0) return 1.0;
-    return clamp((dot(p0 - own, n) + s.gamma * d) / -g, 0.0, 1.0);
+    // several searches a substep may each take most of the gap: stop closing where rounding could finish the job
+    float go = min(s.gamma * d, max(0.0, 0.5 * (d - GAP_FLOOR)));
+    return clamp((dot(p0 - own, n) + go) / -g, 0.0, 1.0);
 }
 
 float3 on_tri(Solid* s, int t, float3 p)

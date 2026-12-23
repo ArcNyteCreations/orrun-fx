@@ -27,7 +27,8 @@ cloth's contact law), and the cloth's contact push from the substep before with 
 Found on the cloth gate: when the torso turns back at 1.3 s, a strap and the tunic are pressed to a hair's breadth.
 OGC stops each vertex at 0.45 of its gap in every direction, so both froze while the torso moved on, and the strap
 stretched 3 times over. With pieces in the solve, listed contact pairs are now kept apart by planes instead (Chen et
-al. 2026, "Divide and Truncate", arXiv 2604.15513): only the way towards the other sheet is limited (`free_way`). The
+al. 2026, "Divide and Truncate", arXiv 2604.15513): only the way towards the other sheet is limited (`free_way`),
+and never to less than 20 um, where rounding could close the rest. The
 first guess is carried on over three contact searches a substep, because a swinging strap goes further than one
 leaves free. Sheets without hung hardware keep OGC's ball, so their results do not change.
 
@@ -57,7 +58,8 @@ freely; swinging pieces do not need it), hardware moved by keys, drags, springs 
 - H6 The cloth gate (tunic, two leather straps, brass and plastic buckle, `orrunfx.cloth.gate`) passes all ten checks on
   the unified solver.
 - H7 Two sheets 20 um apart and moving at 2 m/s both set off in the first substep and never cross.
-- H8 A hung buckle also stops on a body mesh and on other hardware, and is weightless while a garment is sewn.
+- H8 A hung buckle also stops on a body mesh and on other hardware, and is
+  weightless while the garment it hangs on is sewn.
 - H9 The existing piece gates (`tests/solid/test_pieces.py`) still pass.
 
 ## Status (2026-12-23)
@@ -65,13 +67,14 @@ freely; swinging pieces do not need it), hardware moved by keys, drags, springs 
 Built. Measured on lavapipe:
 
 - H1: pull at the bottom 2.4 to 2.7 times the weight (brass), 2.7 to 3 (plastic); before, 22 and 148.
-- H6: all ten checks pass on the unified solver over 5 s. Mean strap pull in the last second: brass 1.54 N (weight
-  1.33 N), plastic 0.25 N (weight 0.19 N); largest strap stretch 0.23 %; no cloth inside the torso.
+- H6: all ten checks pass on the unified solver over 5 s (and at the test suite's 0.04 m mesh over 3.5 s, with no cloth
+  through cloth). Mean strap pull in the last second: brass 1.56 N (weight
+  1.33 N), plastic 0.20 N (weight 0.19 N); largest strap stretch 0.21 %; no cloth inside the torso.
 - A tunic with no hung hardware is bit-identical to main after 8 frames.
 - The rest are tests in `tests/solid/test_hung_pieces.py`.
 
-An independent check and a code review found that hung pieces ignored body meshes and other hardware, fell while a
-garment was being sewn, and could be held twice. Those are fixed (H8). Known limits: two free pieces that hit each
+An independent check and a code review found that hung pieces ignored body meshes and other hardware, dragged a
+garment down while it was being sewn, and could be held twice. Those are fixed (H8). Known limits: two free pieces that hit each
 other each see the other where it was predicted to be, so that hit does not conserve momentum exactly; a contact list
 over 16 entries falls back to OGC's ball; not yet timed on a real GPU.
 

@@ -179,16 +179,22 @@ def test_a_hung_buckle_swings_into_a_body_and_stops_on_it(run, kind):
     assert body(c)[0][0] > 0.0  # it never came out of the far side
 
 
-def test_a_hung_buckle_is_weightless_while_a_garment_is_sewn(run):
-    s = scene("brass", (0, 0, -1.0))
+def test_hardware_on_a_garment_is_weightless_while_that_is_sewn(run):
+    """A weight on an open panel must not drag it down before its seam closes; one on a strap falls at once."""
+    s = scene("brass")
     outline = [(0.0, 0.0), (0.08, 0.0), (0.08, 0.08), (0.0, 0.08)]
     s.garments.append(Garment("patch", [Panel("a", outline, position=(0.5, 0, 0.5)), Panel("b", outline, position=(0.59, 0, 0.5))],
                               [Seam("a", 1, "b", 3)], resolution=0.03, sew_time=0.125))  # fmt: skip
+    s.hardware.append(Hardware("weight", (0.47, 0.04, 0.5), (0.02, 0.02, 0.004), material="brass"))
+    s.attachments.append(Attachment("patch", "a:3", "weight"))
     sim, c = run(s)
-    z = c.rigid.bodies[0].x[2]
+    strap_piece, weight = (c.rigid.bodies[k] for k in (0, 1))
+    z = strap_piece.x[2], weight.x[2]
     sim.step(3)
-    assert abs(c.rigid.bodies[0].x[2] - z) < 1e-4 and np.linalg.norm(c.rigid.bodies[0].v) < 1e-2
-    assert c.strap_tension("strap") < 0.1 * c.rigid.bodies[0].mass * G
+    assert abs(weight.x[2] - z[1]) < 2e-3
+    assert z[0] - strap_piece.x[2] > 0.03
+    sim.step(4)
+    assert z[1] - weight.x[2] > 0.05  # sewn: now it falls, and takes the patch along
 
 
 def test_points_held_twice_are_refused(run):

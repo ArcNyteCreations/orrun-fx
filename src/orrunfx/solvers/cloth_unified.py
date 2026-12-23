@@ -226,6 +226,10 @@ class UnifiedClothSolver(ClothSolver):
             for k in index:
                 bodies[k].ridden = True
             self.rides = RideSet(bodies, index, ridden)
+            # a weight on a garment being sewn would drag its open panels down. One on a strap falls at once: held level,
+            # the strap would be caught in the seams that close round it
+            sewn = [range(o["start"], o["start"] + o["count"]) for o in self.objects.values() if len(o.get("seam_pairs", ()))]
+            self.rides.sewn = np.array([any(i in r for j, i, _ in ridden if j == k for r in sewn) for k in index])
             self.rides.meet_mesh = not self._piece_meshes  # modeled pieces are in that mesh too, their own included
         for k, b in enumerate(self._shape_body):  # which piece each collider belongs to (solid.slang SHAPE)
             p = self._piece_index.get(int(b))
@@ -621,7 +625,7 @@ class UnifiedClothSolver(ClothSolver):
             rs.predict(h)
             rows = np.zeros((0, 1), np.float32)
             if self.rides is not None:
-                rows = self.rides.begin(h, rs.gravity * self.core.gravity_on)  # none while a garment is sewn
+                rows = self.rides.begin(h, rs.gravity, bool(self._sewing))
                 self.core.b["rb"].copy_from_numpy(rows.ravel())
             for b in rs.bodies:  # the cloth sees the pieces where they are predicted to be, moving as they move
                 bq[b.index, :3], bq[b.index, 3:] = b.xp, b.qp

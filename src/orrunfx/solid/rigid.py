@@ -271,6 +271,7 @@ class RideSet:
         self.body, self.vertex = np.array(body, np.int32), np.array(vertex, np.int32)
         self.local = np.array(local, np.float32).reshape(-1, 3)
         self.starts = np.concatenate([[0], np.cumsum(self.counts)[:-1]]) if self.counts else np.zeros(0)
+        self.sewn = np.zeros(len(self.index), bool)  # held by a garment with seams: weightless while it is sewn
         self.meet_mesh = True  # the surface samples collide with the body mesh (solid.slang RB_MESH)
         self.reset()
 
@@ -282,13 +283,14 @@ class RideSet:
         self.push = np.zeros((n, 6))  # the cloth's contact force and torque in the last substep
         self.push_k = np.zeros((n, 21))  # and its stiffness
 
-    def begin(self, h: float, gravity: np.ndarray) -> np.ndarray:
+    def begin(self, h: float, gravity: np.ndarray, sewing: bool = False) -> np.ndarray:
         """The pieces' rows for this substep (solid.slang RB_*). ``xp``/``qp`` become where the cloth's contact sees the
         piece: carried on at its last acceleration, so a hanging piece is seen where it hangs."""
         rows = np.zeros((len(self.index), 128), np.float32)
         for r, k in enumerate(self.index):
             b = self.bodies[k]
-            acc = self.rate[r] if self.have_rate[r] else np.concatenate([gravity, np.zeros(3)])
+            g = np.zeros(3) if sewing and self.sewn[r] else gravity
+            acc = self.rate[r] if self.have_rate[r] else np.concatenate([g, np.zeros(3)])
             c = b.centre()
 
             def turned(w, q=b.q):
@@ -301,7 +303,7 @@ class RideSet:
             Ry = quat_matrix(qy)
             row = rows[r]
             row[0:3], row[3:7] = c, b.q
-            row[7:10], row[10:14] = c + h * b.v + h * h * gravity, qy
+            row[7:10], row[10:14] = c + h * b.v + h * h * g, qy
             row[14:17], row[17:21] = cx, qx
             row[21:28] = row[0:7]
             row[35] = b.mass / (h * h)
