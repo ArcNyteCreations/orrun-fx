@@ -4565,6 +4565,7 @@
    "max_bricks": 400000,
    "midlevel": 0.5,
    "near": 0.02,
+   "patches": 0.4,
    "radius": 6.0,
    "relief": 0.12,
    "relief_size": 3.0,

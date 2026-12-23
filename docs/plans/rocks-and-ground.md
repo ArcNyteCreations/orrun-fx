@@ -44,7 +44,7 @@ GPL add-ons: ideas only, no code or assets.
   and twice the width. Neighbours blend to the same height at the seam. About 10,000 bricks a ring, whatever the size.
 - **Cliffs** apply the rock blocks to the terrain's own distance where it is steep, so they are the terrain, not props on it.
 - **Scatter** places rock models as instances: each variant is stored once.
-- **Solid view** shows one coarse store of the same terrain, coloured by its layers.
+- **Solid view** shows one coarse store of the same terrain, in clay like every other field (only Rendered draws materials).
 
 ## Cost of real displacement
 
@@ -92,3 +92,16 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
     byte-identical bricks where both are finest; in a moving-camera clip no frame-to-frame change of the ground's height
     exceeds what the camera's own motion explains (static geometry: zero change).
 15. **Fresh check** of the branch against this list.
+
+## As built
+
+- **Settings:** [TERRAIN_ROCK_PARITY.md](../TERRAIN_ROCK_PARITY.md) lists Blender's settings for displacement, terrain and rocks beside ours,
+  with the gaps by name (vector displacement maps, displacing along other axes, whole planets, rivers that lay down sediment).
+- **Measured** (4 CPU cores, no GPU): bare boulders 6.53 faces and 9.07 corners on average; surface roughness within 0.03 of
+  each rock's Hurst exponent on fine lags; a 256 m terrain with 2 cm ground 29 s, 12 to 20 s after the view moved; a 512 m
+  granite mountain with cliffs and 3 cm ground 60 s.
+- **Speed work:** tiles whose place in the rings did not change are reused, terrain samples are read once for all rings and levels,
+  and ravines (`phasor_sums`) and cliffs (`cliff_cut`) are compiled. All give the bricks they gave before.
+- **Added after the first pictures:** scattered rocks sink to where they are broad, boulders are turned to lie on their underside,
+  and *Bare patches* lets soil and stones through grass and sand.
+- **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
