@@ -227,6 +227,19 @@ def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
 
 def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0,
                    look: bool = True, skin_mm: float = 0.0) -> tuple[str, dict]:  # fmt: skip
+    """:func:`_import_package` for every kind of file: an FBX or Alembic body goes through USD on the way."""
+    if Path(path).suffix.lower() not in (".fbx", ".abc"):
+        return _import_package(path, name, out_root, up, height_m, look, skin_mm)
+    import tempfile
+
+    from ..interchange.props import body_usd
+
+    with tempfile.TemporaryDirectory(prefix="orrunfx-body-") as tmp:
+        return _import_package(body_usd(path, tmp), name, out_root, up, height_m, look, skin_mm)
+
+
+def _import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0,
+                   look: bool = True, skin_mm: float = 0.0) -> tuple[str, dict]:  # fmt: skip
     """Read a mesh file, rig it and publish it as a character package: (root layer, report). ``look`` also brings its
     textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why."""
     from splatchar.bodyrig import inside_out

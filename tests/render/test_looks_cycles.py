@@ -87,7 +87,7 @@ def pictures():
     """Every case's picture: one program holds all of the looks, the ball changes its material."""
     pytest.importorskip("slangpy")
     from orrunfx.render import look_scene
-    from orrunfx.render.orrun import MeshItem, Shot, ShotCamera, _Builder, render_camera
+    from orrunfx.render.orrun import Shot, ShotCamera, _Builder, render_camera
     from orrunrender.scene import Lamp
     from orrunrender.slang import FilmRenderer
 
@@ -95,7 +95,7 @@ def pictures():
     b.sc.materials = []
     for name in REF["cases"]:
         g = cook("look_output", geometry=ball(), shader=shader(name))
-        (m,) = look_scene.meshes(name, g, MeshItem)
+        (m,) = look_scene.meshes(name, g)
         if not b.sc.meshes:
             b.mesh(m.name, m.points, m.triangles, b.sc.add_material(), m.look, m.attrs)
         else:  # the same ball: only its material counts

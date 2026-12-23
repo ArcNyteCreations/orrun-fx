@@ -118,7 +118,7 @@ def test_a_look_survives_merge_and_save(engine, tmp_path):
     g = engine.geometry("both")
     keys = set(map(str, g.read("prim", "look")))
     assert len(keys) == 2 and "" in keys and set(looks_on(g)) == keys - {""}
-    sc, _ = O.build_scene(O.Shot(scene=engine.scene, camera=O.ShotCamera((0, -4, 1), (0, 0, 0)), meshes=look_scene.meshes("m", g, O.MeshItem)), 32, 32)
+    sc, _ = O.build_scene(O.Shot(scene=engine.scene, camera=O.ShotCamera((0, -4, 1), (0, 0, 0)), meshes=look_scene.meshes("m", g)), 32, 32)
     sc.save(tmp_path / "s")
     back = type(sc).load(tmp_path / "s")
     assert graph_of(back).graph.code == graph_of(sc).graph.code

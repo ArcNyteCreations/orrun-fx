@@ -8,6 +8,7 @@
   "main_window:act_about": "opens a modal About box",
   "main_window:act_components": "opens the components dialog, which can start downloads",
   "main_window:act_import_character": "opens a modal file dialog",
+  "main_window:act_import_scene": "opens a modal file dialog (the monkey's 'scene_file' step imports a test file by path)",
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
   "match_points:match_save_btn": "saves the scene (a file dialog when it has no name yet), the main window's own Save",
   "match_points:new_btn": "opens modal file dialogs (the monkey's 'a_match_points' step starts a match by path)",

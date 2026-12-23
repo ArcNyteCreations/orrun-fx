@@ -25,7 +25,7 @@ not on the list is a decision for the owner, not a policy edit.
 
 ## Result (Dec 14, 2026, rc.1 candidate dependencies from uv.lock)
 
-About 110 parts ship: ~70 Python distributions, 28 Rust crates, 4 bundled components, CPython, the PyInstaller
+About 110 parts ship: ~70 Python distributions, 29 Rust crates, 4 bundled components, CPython, the PyInstaller
 bootloader and Qt. All pass the policy except one licence accepted with a note (Warp's NVIDIA parts, below).
 
 | Licence family | Examples | Count (approx.) |
