@@ -109,7 +109,7 @@ def shape_ratio(shape: str, x: np.ndarray, custom=(0.5, 1.0, 0.3, 0.5)) -> np.nd
     foot, most, at, top = custom
     h = 1.0 - x
     at = float(np.clip(at, 1e-3, 1 - 1e-3))
-    return np.where(h < at, foot + (most - foot) * np.sin(0.5 * np.pi * h / at), most + (top - most) * ((h - at) / (1 - at)) ** 1.5)
+    return np.where(h < at, foot + (most - foot) * np.sin(0.5 * np.pi * h / at), most + (top - most) * (np.maximum(h - at, 0.0) / (1 - at)) ** 1.5)
 
 
 def envelope(r: Rules, u: np.ndarray) -> np.ndarray:

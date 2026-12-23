@@ -247,7 +247,7 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
         got = inward(par, np.bincount(B["on"], lively, len(P)), by)
         limb = ~main & (order >= 1)
         old = (t - born) > 4.0 / cycles
-        low = (order == 1) & limb & (P[:, 2] < foot_t) & (t > 0.35)
+        low = (order == 1) & limb & (P[:, 2] < min(foot_t, 0.85 * b.fork * h)) & (t > 0.35)  # (never the limbs its trunk forks into)
         starve = limb & old & (got / np.maximum(size, 1.0) < b.shed * 0.12)
         cut = low | starve
         if cut.any():
