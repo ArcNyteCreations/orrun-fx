@@ -317,6 +317,9 @@ class Simulation:
             rules += [CouplingRule.from_dict(r) for r in hair_rules(solvers, rules)]
         rules += [CouplingRule.from_dict(r) for r in force_objects.default_rules(solvers, scene)]
         rules = sim_scene.allowed(scene, rules)
+        if "liquid" in solvers and hasattr(solvers["liquid"], "meet"):
+            liquid_solver: Any = solvers["liquid"]
+            liquid_solver.meet(solvers)
         if "force" in solvers:
             force: Any = solvers["force"]
             force.meet(scene, solvers, rules)

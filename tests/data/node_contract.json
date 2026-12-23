@@ -3101,6 +3101,7 @@
    "objects"
   ],
   "params": {
+   "attach_to": "",
    "cell": 0.02,
    "contact_angle": 90.0,
    "density": 1000.0,
@@ -3115,18 +3116,23 @@
    "foam_speed": 0.6,
    "foam_spray": true,
    "ground": true,
+   "grow": 0.0,
    "hi": [
     0.2,
     0.2,
     0.4
    ],
+   "inherit": 1.0,
    "kill_height": -100.0,
+   "least_steps": 0,
+   "litres": 0.0,
    "lo": [
     -0.2,
     -0.2,
     0.0
    ],
    "map_cell": 0.0,
+   "model": "",
    "most_steps": 500,
    "ocean_against": 1.0,
    "ocean_alignment": 1.0,
@@ -3140,9 +3146,19 @@
    "ocean_reach": 0.0,
    "ocean_shortest": 0.0,
    "ocean_wind": 0.0,
+   "on": true,
+   "push_out": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "roughness": 0.035,
    "seed": 0,
    "shape": "box",
+   "skin": false,
+   "speed": 0.0,
+   "spread": 0.0,
    "step_cells": 1.0,
    "surface_detail": 1.0,
    "surface_radius": 1.2,

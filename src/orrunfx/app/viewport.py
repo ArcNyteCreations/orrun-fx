@@ -1323,17 +1323,19 @@ class ViewportControls:
         return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
 
     def force_lines(self) -> list[tuple[np.ndarray, tuple[str, float]]]:
-        """Force objects (app/force_view.py) as (line pairs, (colour token, strength)); one that is off is faint."""
+        """Force objects (app/force_view.py), taps and drains (app/tap_view.py) as (line pairs, (colour token, strength));
+        one that is off is faint."""
         scene = self.scene
-        if scene is None or not getattr(scene, "forces", None):
+        if scene is None or not (getattr(scene, "forces", None) or getattr(scene, "liquid_bodies", None)):
             return []
         from . import force_view as FV
+        from . import tap_view as TV
         from .picking import rides as rides_on
 
-        rides = rides_on(scene, self.snapshot, []) if any(f.attach_to for f in scene.forces) else {}
+        rides = rides_on(scene, self.snapshot, [])
         frame = float(getattr(self.snapshot, "frame", 0) or 0)
         return [(pts, ("select" if n == self.selected else "geo.points", 1.0 if on else 0.35))
-                for n, on, pts in FV.lines(scene, frame, rides, self.hidden)]
+                for n, on, pts in (*FV.lines(scene, frame, rides, self.hidden), *TV.lines(scene, frame, rides, self.hidden))]
 
     def cloth_preview(self) -> np.ndarray:
         """What a cloth tool is doing, as line pairs: the drag from the grabbed point to the mouse, a Pinch

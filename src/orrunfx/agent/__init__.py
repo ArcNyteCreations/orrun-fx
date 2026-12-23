@@ -98,6 +98,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
+    "taps": ("list_tap_presets", "create_tap", "water_from_model"),  # taps, hoses, drains, water from a model (docs/LIQUID.md)
     "history": ("undo", "redo", "get_history"),
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
