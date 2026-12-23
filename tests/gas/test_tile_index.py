@@ -187,3 +187,16 @@ def test_index_grows_with_tiles_not_with_the_space_between_them():
         assert v.device_index_bytes() < 1_000_000
     finally:
         r.close()
+
+
+def test_unique_tiles_in_a_box_and_by_key_agree():
+    """Marking tiles in the box they span gives what sorting their keys gives, grown or not, and far-flung ones too."""
+    from orrunfx.gas.tiles import OFFSETS, key_tiles, tile_keys, unique_tiles
+
+    rng = np.random.default_rng(3)
+    for spread, n in ((3, 5), (12, 400), (4000, 60)):  # the last takes the sorted way
+        c = rng.integers(-spread, spread, (n, 3))
+        assert (unique_tiles(c) == np.unique(c, axis=0)).all()
+        near = (c[:, None, :] + OFFSETS[None]).reshape(-1, 3)
+        assert (unique_tiles(c, grow=1) == key_tiles(np.unique(tile_keys(near)))).all()
+    assert unique_tiles(np.zeros((0, 3), int), grow=1).shape == (0, 3)
