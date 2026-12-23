@@ -163,6 +163,18 @@ growth is *grow*.
 - **Sapling's armature.** Wind needs none here, and a plant can't be posed bone by bone. Bend it with curves or trims.
 - **Blender's viewport particle display options** and its **boids, fluid and keyed particle solvers**: not plant features.
 
+### Speed against Cycles
+
+The same oak, same mesh, sky, camera and 256 samples at 640 x 640 on an RTX 4090 (`scripts/compare_plants.py`, 2026-12-23):
+
+| | Triangles | Drawing, ours | Drawing, Cycles | With preparing, ours | With preparing, Cycles | Mean colour apart |
+|---|---|---|---|---|---|---|
+| Branch close up | 28.7 million | 0.9 s | 6.1 s | 5.4 s | 15.0 s | 1.2 % |
+| Whole tree | 0.3 million | 0.7 s | 0.9 s | 5.2 s | 3.7 s | 1.0 % |
+| Wood | 9.2 million | 0.9 s | 1.2 s | 5.8 s | 2.2 s | 2.3 % |
+
+Ours draws faster in all three. Starting the renderer takes 4.5 to 5 s whatever the scene, so one small picture on its own is done sooner in Cycles.
+
 ### Known limits
 
 - Motion blur takes a plant's sway as a straight line over the shutter, so a very long exposure in a gale draws arcs as chords.
