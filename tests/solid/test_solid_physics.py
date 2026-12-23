@@ -96,5 +96,5 @@ def test_drape_on_a_sphere_and_two_layers_leave_no_crossings(core_cls):
     # both sheets came down onto the sphere, whose top is at 0.16. (The tallest wrinkle stands at 0.166 to 0.175 when
     # the start moves by 1e-7 m, so no limit there holds; most of the cloth on top lies flat: 0.161 to 0.168)
     top = np.sort(p[:, 2])
-    assert top[-1] < 0.185 and top[-14:].mean() < 0.17
+    assert top[-1] < 0.18 and top[-14:].mean() < 0.17
     assert crossings(p, np.concatenate(tris)) == 0
