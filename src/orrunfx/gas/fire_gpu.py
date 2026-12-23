@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import io
+import math
 import subprocess
 import sys
 import time
@@ -57,15 +58,16 @@ def profile(s, steps: int = 6) -> dict:
 
 CAMP = dict(q_kw=65.0, size=(0.22, 0.22, 0.0125), box=(0.6, 2.0), noise=1.0, noise_size=0.1)  # as in presets.REAL_FIRES
 CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is the air's
-    "camp_25": dict(**CAMP, dx=0.025, split=True, turbulence=2.5),
-    "camp_30": dict(**CAMP, dx=0.025, split=True, turbulence=3.0),
-    "camp_35": dict(**CAMP, dx=0.025, split=True, turbulence=3.5),
-    **{f"torch_{t:g}": dict(q_kw=5.0, size=(0.05, 0.05, 0.01), dx=0.01, box=(0.3, 1.2), noise=1.0, noise_size=0.03,
-                            turbulence=t, split=True) for t in (2.5, 3.0)},
+    "camp_still": dict(**CAMP, dx=0.025, split=True),
+    "camp_fast": dict(**CAMP, dx=0.025, split=True, turbulence=2.5),
+    "torch_fast": dict(q_kw=5.0, size=(0.05, 0.05, 0.01), dx=0.01, box=(0.3, 1.2), noise=1.0, noise_size=0.03,
+                       turbulence=2.5, split=True),
+    "wreckage": dict(q_kw=2000.0, size=(1.2, 0.8, 0.05), dx=0.1, box=(3.0, 8.0), noise=1.0, noise_size=0.45, smoke=1.0,
+                     turbulence=2.5, split=True),
     "candle": dict(q_kw=0.07, size=(0.004, 0.004, 0.004), dx=0.0025, split=True, box=(0.03, 0.12), shape=0, vorticity=0.0,
                    noise=0.0, smoke=0.0, temperature=900.0),
 }
-SECONDS = {"candle": 0.6, "torch_2.5": 2.0, "torch_3": 2.0}
+SECONDS = {"wreckage": 6.0, "candle": 0.6, "torch_fast": 2.0}
 
 
 def old_campfire() -> None:
@@ -121,7 +123,7 @@ def main() -> int:
         s = fg.fire(**c)
         secs = SECONDS.get(name, 4.0)
         m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.3, 0.5, 0.65, 0.8, 0.9, 1.0)])
-        d = 2.0 * c["size"][0] * (1.128 if c.get("shape", 1) else 1.0)
+        d = 2.0 * math.sqrt(c["size"][0] * c["size"][1]) * (1.128 if c.get("shape", 1) else 1.0)
         report(name, s, time.perf_counter() - t,
                f"height {m['height']:.3f} m (Heskestad {fg.heskestad(c['q_kw'], d):.3f}), {m['hz']:.2f} Hz "
                f"({fg.puffing(d):.2f}), peak {m['peak_k']:.0f} K, light {m['light']:.4f}, {m['steps']} steps, ")

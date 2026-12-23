@@ -23,13 +23,16 @@ from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 # name -> (preset, node version, what stands there, eye, target, vertical field of view, frames to draw)
 CAMP, TORCH, CANDLE = ((2.0, -2.3, 0.75), (0.0, 0.0, 0.5), 32.0), ((0.75, -0.9, 0.35), (0.0, 0.0, 0.25), 34.0), \
     ((0.13, -0.17, 0.05), (0.0, 0.0, 0.022), 28.0)
+WRECK = ((8.0, -9.5, 2.4), (0.0, 0.0, 1.9), 34.0)
 SHOTS = {
-    "campfire_new": ("campfire", 5, "logs", *CAMP, (36, 48)),
+    "campfire_new": ("campfire", 5, "logs", *CAMP, (48, 72)),
     "campfire_old": ("campfire", 4, "logs", *CAMP, (48,)),
     "torch_new": ("torch", 5, "", *TORCH, (36,)),
     "torch_old": ("torch", 4, "", *TORCH, (36,)),
     "candle_new": ("candle", 5, "", *CANDLE, (24,)),
     "candle_old": ("candle", 4, "", *CANDLE, (24,)),
+    "wreckage_new": ("wreckage_fire", 5, "", *WRECK, (96,)),
+    "wreckage_old": ("wreckage_fire", 4, "", *WRECK, (96,)),
 }
 
 
