@@ -96,8 +96,9 @@ def path(scene, node: str, upto: float, motion: M.Motion | None = None) -> Path:
     motion = motion if motion is not None else M.of(scene)
     part = _upstream(scene.graph, node)
     p = scene.graph["nodes"][node]["params"]
-    w, h = int(p.get("width") or 0) or scene.render.width, int(p.get("height") or 0) or scene.render.height
-    aspect = w * float(getattr(scene.render, "pixel_aspect", 1.0)) / max(1, h)
+    own = bool(p.get("width") and p.get("height"))  # a picture size of its own
+    w, h = (int(p["width"]), int(p["height"])) if own else (scene.render.width, scene.render.height)
+    aspect = w * float((getattr(scene.render, "options", None) or {}).get("pixel_aspect", 1.0)) / max(1, h)
     fps = float(scene.settings.fps)
     n = BLOCK * (int(max(upto - FIRST, 0.0) + 2) // BLOCK + 1)
     looks = _looks_at_objects(part)
@@ -112,7 +113,7 @@ def path(scene, node: str, upto: float, motion: M.Motion | None = None) -> Path:
             _kept.move_to_end(key)
             return got
         got = _solve(scene, part, node, n, aspect, fps, motion)
-        if p.get("width") and p.get("height"):
+        if own:
             got.size = (w, h)
         _kept[key] = got
         while len(_kept) > KEPT:
@@ -298,7 +299,7 @@ class _Shot:
             eye = R.spring(eye, weight, self.a(i, "damping"), self.fps)
             if self.free[0]:
                 target = target + (eye - want)
-        if kind == "drone" and p["bank"] > 0.0:
+        if kind == "drone" and (self.a(i, "bank") > 0.0).any():
             v = np.gradient(eye, axis=0) * self.fps
             push = np.vstack([np.zeros(3), np.diff(v, axis=0) * self.fps])
             side = R.frame(eye, target, np.zeros(n))[:, :, 0]
@@ -357,22 +358,27 @@ class _Shot:
             events += M.steps(self.scene)
         if p["blasts"]:
             events += M.blasts(self.scene)
-        events = [e for e in events if e.size >= p["smallest"]]
+        n, total = len(self.frames), {}
+        now = {k: self.a(i, k) for k in ("smallest", "sound_speed", "reach", "hold", "most")}  # each as it is when the blow falls
+
+        def when(frame) -> int:
+            return int(np.clip(round(frame - FIRST), 0, n - 1))
+
+        events = [e for e in events if e.size >= now["smallest"][when(e.frame)]]
         x, y, z = (float(v) for v in p["place"])
         events += [M.Event(f, (x, y, z), size, "set") for f, size in blows(p["frames"])]
-        n, total = len(self.frames), {}
         for e in events:
-            k = int(np.clip(round(e.frame - FIRST), 0, n - 1))
+            k = when(e.frame)
             far = float(np.linalg.norm(self.eye[k] - e.place))
-            late = far / p["sound_speed"] if p["sound_speed"] > 0.0 else 0.0
+            late = far / now["sound_speed"][k] if now["sound_speed"][k] > 0.0 else 0.0
             at = int(round(e.frame - FIRST + late * self.fps))
             if 0 <= at < n:
-                total[at] = total.get(at, 0.0) + e.size * 0.25 ** (far / p["reach"])  # energies add up
+                total[at] = total.get(at, 0.0) + e.size * 0.25 ** (far / now["reach"][k])  # energies add up
         a = np.zeros((n, 6))
-        ring = int(math.ceil(2.0 * p["hold"] * self.fps))
         for at, energy in sorted(total.items()):
-            t = np.arange(min(ring, n - at)) / self.fps
-            a[at : at + len(t)] += min(math.sqrt(energy), p["most"]) * R.thump(t / p["hold"], [int(p["seed"]), at])
+            hold = float(now["hold"][at])
+            t = np.arange(min(int(math.ceil(2.0 * hold * self.fps)), n - at)) / self.fps
+            a[at : at + len(t)] += min(math.sqrt(energy), float(now["most"][at])) * R.thump(t / hold, [int(p["seed"]), at])
         self._add(i, a, st, self.a(i, "strength"))
 
     # -- the end ------------------------------------------------------------------------------------------------

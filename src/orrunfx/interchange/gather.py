@@ -294,10 +294,11 @@ def _camera(doc: Doc, scene) -> None:
     if scene.render.camera is None and not camera_of(scene, float(doc.frames[0])):
         doc.notes.append("no camera: the render settings use the viewport's view")
         return
-    high = FILM * scene.render.height / scene.render.width
     seen = (camera_at(scene, float(f)) for f in (doc.frames if moves(scene) else doc.frames[:1]))
     cams = [c for c in seen if c is not None]
     m = np.stack([look_matrix(c) for c in cams])
+    wide, tall = cams[0].get("size") or (scene.render.width, scene.render.height)  # (one film back: the first camera's)
+    high = FILM * tall / wide
     focal = np.array([0.5 * high / np.tan(0.5 * np.radians(c.get("fov", 40.0))) for c in cams])
     if len(cams) == 1:
         m, focal = m[0], float(focal[0])

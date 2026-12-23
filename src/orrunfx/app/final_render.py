@@ -29,9 +29,10 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import render_options as RO
+from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
-from ..core.render_commands import frame_info, shot_cameras
+from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
 
@@ -253,7 +254,7 @@ class FinalRender(QObject):
         if clip:
             from ..render.picture import video_problem
 
-            if why := video_problem(clip, g):
+            if why := video_problem(clip, g) or video_sizes(scene, rs, [f for _, f in RO.frame_pairs(rs, frames or [])], camera):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
@@ -270,7 +271,8 @@ class FinalRender(QObject):
                 try:
                     now = f if f is not None else float(win.slider.value())
                     look, beside = shot_cameras(scene, now, camera or None, motion)
-                    shot = shot_at(win.viewport, win.engine, look, f)
+                    with scene_view.through(camera):
+                        shot = shot_at(win.viewport, win.engine, look, f)
                     if look is not None:
                         shot.cameras = {shot.frame - 1: beside[now - 1], shot.frame + 1: beside[now + 1]}
                 except ValueError as e:
@@ -282,7 +284,9 @@ class FinalRender(QObject):
                 w, h = RO.picture_size(rs, look.size if look is not None else None)
                 opened, position = O.shutter_for(settings, look)
                 exr, png = self.outputs(shot.frame if number is None else number, many=bool(frames) and len(pairs) > 1)
-                if clip is None and not RO.claim(exr or png, g):
+                lens = look.lens if look is not None else {}
+                files = O.frame_files(exr, png, lens, g)
+                if clip is None and not g["overwrite"] and RO.there(files):
                     notes.add("Frames that were there already were kept")
                     continue
                 built, n = O.build_motion_scene(shot, w, h, opened, *near, position)
@@ -290,17 +294,18 @@ class FinalRender(QObject):
                 if not O.has_content(built):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
                     return False
-                lens = look.lens if look is not None else {}
                 use = camera or camera_of(scene, now)
                 whole = (w, h) if RO.region(rs, w, h) and not g["region_crop"] else None
-                per_frame = replace(settings, seed=settings.seed + shot.frame) if g["animate_seed"] else settings
+                per_frame = replace(settings, seed=settings.seed + (shot.frame if number is None else number)) if g["animate_seed"] else settings
                 more: dict = {"info": frame_info(scene, shot.frame if number is None else number, look, use, (w, h), getattr(win.engine, "scene_path", None)), "whole": whole}
+                if clip is None:  # the worker marks a frame as taken when it comes to it
+                    more["files"] = files
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
                     more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
                 O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
-                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
+                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})
         finally:
             if keep is not None:
                 win._scrub(keep)
@@ -342,6 +347,8 @@ class FinalRender(QObject):
         elif kind == "RENDER_EXIT":
             code = json.loads(rest)["code"]
             self.proc = None
+            if code != 0 and len(self.results) < len(self.jobs):  # stopped in the middle of a frame
+                RO.unclaim(self.jobs[len(self.results)]["files"])
             out = {"jobs": self.jobs, "results": self.results, "notes": self.notes, "code": code,
                    "stopped": getattr(self, "_stopped", False)}
             self._stopped = False
@@ -590,7 +597,8 @@ class RenderSettingsDialog(QDialog):
     def _show_camera(self) -> None:
         use = camera_of(self.win.engine.scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
         if use:
-            self.camera_label.setText(f"{self.win.engine.scene.graph['nodes'][use]['params'].get('name') or use} (Cameras panel)")
+            self.camera_label.setText(str(self.win.engine.scene.graph["nodes"][use]["params"].get("name") or use))
+            self.camera_label.setToolTip("The camera in use, from the Cameras panel")
             return
         self.camera_label.setText("the viewport's view" if self.camera is None else
                                   "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))

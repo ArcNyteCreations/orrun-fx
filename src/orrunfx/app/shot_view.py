@@ -152,10 +152,10 @@ class ShotCamera(OrbitCamera):
         f = float(self.lens.get("fstop", 0.0))
         return 0.0 if f <= 0.0 else px_per_slope * 0.001 * O.focal_of(self.lens, self.size[0] / self.size[1]) / f
 
-    def orbit(self) -> OrbitCamera:
-        """An orbit camera at the same place, for leaving the shot without a jump."""
+    def orbit(self, low: bool = False) -> OrbitCamera:
+        """An orbit camera at the same place, for leaving the shot without a jump. ``low``: it may look up as steeply as the camera does."""
         out = OrbitCamera()
-        out.yaw, out.pitch, out.distance, out.fov = self.yaw, float(np.clip(self.pitch, -0.2, 1.5)), self.distance, self.frame_fov
+        out.yaw, out.pitch, out.distance, out.fov = self.yaw, float(np.clip(self.pitch, -1.5 if low else -0.2, 1.5)), self.distance, self.frame_fov
         out.target = self._look.copy()
         return out
 

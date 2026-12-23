@@ -10,7 +10,7 @@ again. The plan and the list of settings against Blender's are in [plans/film-ca
 2. **Numpad 0** looks through the camera in use and back. **Ctrl+Alt+Numpad 0** moves the camera to where you look from. With
    **Moving the view moves the camera** on, orbiting moves it too.
 3. While looking through, **Ctrl+Alt+click** something to focus on it.
-4. **Cut here** changes to another camera at the playhead (it adds a timeline marker). **Render takes** renders the same frames
+4. **Cut here** changes to another camera at the playhead (it adds a timeline marker with the camera's name; renaming the camera breaks the cut). **Render takes** renders the same frames
    once for each camera marked as a take, from one simulation.
 
 An agent does the same with `create_camera`, `focus_camera`, `direct_camera`, `cut_to_camera` and `render_takes`. A described shot ("low and wide
@@ -33,7 +33,8 @@ Wire them in this order. Each is optional but the body, and each has the setting
 | 3D Pair | Two eyes: spacing, the distance that sits at the screen, parallel, off-axis or toe-in, 360° video |
 | Camera | Names it, gives it a picture size of its own, marks it as a take |
 
-A value wired into a socket (a [value node](VALUES.md)) drives that setting, and every setting can be keyed.
+A value wired into a socket (a [value node](VALUES.md)) drives that setting. Numbers and places can be keyed over time; choices,
+switches, names, seeds and a dolly's track hold for the whole shot.
 
 ## How it is solved
 
@@ -99,12 +100,14 @@ from single kinds of rays.
 
 ## Files
 
-The output's ending picks the format: `.png .exr .jpg .tif .webp .avif .dpx .cin .jp2`, or a video with `.mp4 .mov .mkv .webm`. A layered EXR is
-written beside every picture. JPEG 2000 and Cineon have no numbers beyond what their formats hold; keep the EXR for grading.
+The output's ending picks the format: `.png .exr .jpg .tif .webp .avif .dpx .cin .jp2`, or a video with `.mp4 .mov .mkv .webm`. An output that ends in
+`.exr` writes the layered EXR and a PNG to look at; every other ending writes that one file. For grading, use `.exr`. The scene, frame, camera and
+your note go inside EXR, PNG, JPEG and video files; the other formats don't carry them.
 
 ## The view
 
-These change what the viewport shows, never a render (`set_view_settings`).
+These change what the viewport shows, never a render (`set_view_settings`). The Rendered view uses the camera's lens and exposure, and the light path
+and colour settings below, so it looks like the final.
 
 | Setting | Key | What it does | Default | Blender's name |
 |---|---|---|---|---|
@@ -230,7 +233,7 @@ these existed.
 | Files: Sound file | `video_sound` | A WAV that goes into the video | empty | Audio |
 | Files: Replace files that exist | `overwrite` | As it says | on | Overwrite |
 | Files: Mark frames taken | `placeholders` | Writes an empty file first, so several machines can share a shot | off | Placeholders |
-| Files: Write details into files | `metadata` | Scene, frame, time, camera, lens, samples and render time | on | Metadata |
+| Files: Write details into files | `metadata` | Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files | on | Metadata |
 | Files: Burn text into the picture | `burn_in` | As it says | off | Burn Into Image |
 | Files: What to burn | `burn_what` | Any of: scene date time frame camera lens focus size samples seconds note | scene frame camera lens | Include |
 | Files: Text size | `burn_size` | Of the picture's height | 2.4 % | Font Size |

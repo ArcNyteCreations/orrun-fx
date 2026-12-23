@@ -246,3 +246,48 @@ def test_nodes_that_look_through_a_moving_camera_follow_it(e):
     for f in (0, 5, 10):
         assert np.asarray(e.geometry("at", frame=f).P)[0] == pytest.approx(camera_at(e.scene, f)["eye"], abs=1e-4)
     assert camera_at(e.scene, 0)["eye"] != camera_at(e.scene, 10)["eye"] and G.Graph(e.scene.graph).time_dependent("seen")
+
+
+def test_the_pixel_shape_and_own_size_reach_the_lens(e):
+    ids = chain(e)
+    wide = camera_at(e.scene, 0, ids[-1])["fov"]
+    e.set_render_settings(pixel_aspect=2.0)
+    S.forget()
+    squeezed = camera_at(e.scene, 0, ids[-1])["fov"]  # the same width of film over twice the shape: half the height
+    assert math.tan(math.radians(squeezed) / 2) == pytest.approx(0.5 * math.tan(math.radians(wide) / 2), rel=1e-3)
+    e.set_node_param(ids[-1], "width", 400)
+    assert camera_at(e.scene, 0, ids[-1]).get("size") is None  # half a size is none
+    e.set_node_param(ids[-1], "height", 200)
+    assert tuple(camera_at(e.scene, 0, ids[-1])["size"]) == (400, 200)
+
+
+def test_an_impacts_settings_are_read_when_it_lands(e):
+    def jolts(**keys):
+        S.forget()
+        eng = Engine()
+        ids = chain(eng, ("camera_impact", {"frames": "10 60", "sound_speed": 0.0, "reach": 20.0}), position=[0, -6, 1])
+        for k, (a, b) in keys.items():
+            eng.set_keyframe(ids[1], k, 30, a)
+            eng.set_keyframe(ids[1], k, 40, b)
+        p = S.path(eng.scene, camera_of(eng.scene, 0), 100)
+        d = np.linalg.norm(p.eye - p.eye[0], axis=1)
+        return d[: 45 - S.FIRST].max(), d[50 - S.FIRST :].max()
+
+    a, b = jolts()
+    c, d = jolts(reach=(20.0, 1.0))
+    assert c == pytest.approx(a, rel=0.01) and d < 0.2 * b
+
+
+def test_a_blast_of_the_scene_shakes_the_camera(e):
+    e.create_object("gas_source", "bang", center=[0, 0, 1], size=[1.0, 1.0, 1.0], fuel=2.0, start=20, end=24)
+    ids = chain(e, ("camera_impact", {"sound_speed": 100.0}), position=[0, -20, 1])
+    p = S.path(e.scene, ids[-1], 100)
+    d = np.linalg.norm(p.eye - p.eye[0], axis=1)
+    assert int(np.flatnonzero(d > 1e-9)[0]) + S.FIRST == pytest.approx(20 + 24 * 0.2, abs=2)  # 20 m at 100 m/s
+
+
+def test_a_marker_may_hold_a_cameras_node(e):
+    a, b = chain(e, name="Same", position=[0, -9, 2]), chain(e, name="Same", position=[0, -2, 1])
+    e.set_render_settings(active_camera=a[-1])
+    e.add_marker(40, b[-1])
+    assert camera_of(e.scene, 39) == a[-1] and camera_of(e.scene, 40) == b[-1]

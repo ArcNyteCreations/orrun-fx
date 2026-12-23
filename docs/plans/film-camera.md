@@ -99,6 +99,8 @@ visibility and light linking are covered above.
 | Guides, side views, red and cyan preview | In Solid and Material. The Rendered view shows the camera's picture alone. |
 | Ray visibility | Loose grains, loose points, smoke and fire can be hidden from renders, not from single kinds of rays. A lamp has no ray switches. |
 | Drawn lines | On surfaces. Hair has none. |
+| Text inside files | EXR, PNG, JPEG and videos carry it. TIFF, WebP, AVIF, DPX, Cineon and JPEG 2000 files don't. |
+| Keys | Numbers and places. Choices, switches and seeds of a camera node hold for the shot. |
 | Camera code | Renders and the Rendered view follow it. Solid shows a plain camera for it. |
 
 ## Out of scope

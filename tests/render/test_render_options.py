@@ -75,13 +75,17 @@ def test_which_frames_are_made(tmp_path):
     assert RO.picture_size(r) == (100, 50)
     assert RO.frame_pairs(r, list(range(1, 7))) == [(1, 1), (3, 3), (5, 5)]
     r = RenderSettings(options={"time_old": 100, "time_new": 200})
-    assert [f for _n, f in RO.frame_pairs(r, [1, 2, 3])] == [1, 1, 2, 2, 3] or len(RO.frame_pairs(r, [1, 2, 3])) == 5
+    assert [f for _n, f in RO.frame_pairs(r, [1, 2, 3])] == [1, 1, 2, 2, 3, 3]  # half speed: each frame is held as long as the others
+    r = RenderSettings(options={"time_old": 200, "time_new": 100})
+    assert [f for _n, f in RO.frame_pairs(r, [2, 4, 6])] == [2, 4, 6]
     p = tmp_path / "a.png"
     p.write_bytes(b"x")
-    assert RO.claim(p, {}) and not RO.claim(p, {"overwrite": False})
+    assert RO.claim([p], {}) and not RO.claim([p], {"overwrite": False})
     q = tmp_path / "b.png"
     both = {"overwrite": False, "placeholders": True}
-    assert RO.claim(q, both) and q.exists() and not RO.claim(q, both)  # another machine leaves it alone
+    assert RO.claim([q], both) and q.exists() and not RO.claim([q], both)  # another machine leaves it alone
+    RO.unclaim([q, p])
+    assert not q.exists() and p.exists()  # the mark goes when the render fails; a finished picture never does
 
 
 @pytest.mark.parametrize("key,value,base", [
@@ -209,4 +213,44 @@ def test_a_3d_pair(shot, tmp_path, how, shape):
     files = sorted(p.name for p in tmp_path.iterdir())
     assert files == (["p_L.png", "p_R.png"] if how == "separate files" else ["p.png"])
     imgs = [picture(tmp_path / f) for f in files]
-    assert imgs[0].shape[:2] == shape and (len(imgs) == 1 or np.abs(imgs[0] - imgs[1]).mean() > 1e-3)
+    assert imgs[0].shape[:2] == shape and (len(imgs) == 1 or np.abs(imgs[0] - imgs[1]).max() > 0.05)
+
+
+def test_the_rendered_view_shows_the_same_colour(shot):
+    """post.slang against ``to_display``, on a plain sky."""
+    spy = pytest.importorskip("slangpy")
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang.viewport import SlangViewport
+
+    sky = (0.62, 0.31, 0.08)
+    sv = SlangViewport(Scene(camera=Camera((0, -4, 1), (0, 0, 1), fov_deg=40.0, width=32, height=24), environment=sky), view="standard", warm=0)
+    try:
+        for g in ({}, {"gamma": 1.4, "curve_blue": "0:0.2 1:0.8"}, {"look": "punchy", "white_balance": True, "temperature": 4000.0}):
+            sv.set_view("Standard", 0.5, "sRGB")
+            sv.set_grade(P.grade_table(g))
+            enc = sv.dev.create_command_encoder()
+            sv.encode(enc)
+            sv.dev.submit_command_buffer(enc.finish())
+            sv.dev.wait()
+            got = sv.image_texture.to_numpy()[4, 4, :3] / 255.0
+            assert np.allclose(got, P.to_display(np.array([[sky]]), "Standard", 0.5, "sRGB", g)[0, 0], atol=0.006), (g, spy.__name__)
+    finally:
+        sv.release()
+
+
+def test_every_file_of_a_frame_is_marked(shot, tmp_path):
+    assert R.frame_files("a.exr", "a.png", {}, {}) == ["a.exr"] and R.frame_files(None, "a.png", {"stereo": "off_axis"}, {}) == ["a_L.png", "a_R.png"]
+    assert R.frame_files(None, "a.png", {"stereo": "off_axis"}, {"stereo_files": "side by side"}) == ["a.png"]
+    assert R.frame_files("a.exr", "a.png", {"stereo": "off_axis"}, {"stereo_files": "side by side"}) == ["a_L.exr", "a_R.exr"]
+
+
+def test_a_see_through_3d_pair_keeps_its_alpha(shot, tmp_path):
+    if "eyes" not in (shot.scene.graph or {}).get("nodes", {}):
+        shot.create_camera("eyes", shot="3d", subject="")
+    shot.set_render_settings(transparent=True, stereo_files="side by side")
+    try:
+        a = picture(shot.render_final(output=str(tmp_path / "p.png"))["image"])
+    finally:
+        shot.set_render_settings(transparent=False, stereo_files="separate files")
+    half = a.shape[1] // 2
+    assert all(0.0 in side[..., 3] and 1.0 in side[..., 3] for side in (a[:, :half], a[:, half:]))

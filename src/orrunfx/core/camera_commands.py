@@ -52,7 +52,7 @@ class CameraCommands:
         scene: Any
         _edit: Any
         _checkpoint: Any
-        render_final: Any
+        _render_shot: Any
 
     def _camera(self, camera: str) -> str:
         from ..camera.solve import cameras
@@ -245,11 +245,16 @@ class CameraCommands:
                 node, to = g.add_node("camera_focus", g.unique_id(f"{cam}_focus")), link["to"]
                 g.connect(after, "camera", node, "camera")
                 g.connect(node, "camera", to, "camera")
-            pull = pull_from is not None
+            pull, now = pull_from is not None, g.nodes[node]["params"]
+            if pull and now.get("pull"):  # it is on what the last pull went to
+                for a, b in (("on", "to_on"), ("object", "to_object"), ("point", "to_point"), ("focus", "to_distance")):
+                    g.set_param(node, a, now[b])
+            elif not pull:
+                g.set_param(node, "pull", False)
             g.set_param(node, "to_on" if pull else "on", kind)
             where = {"object": "to_object", "point": "to_point", "distance": "to_distance"}[kind] if pull else {"object": "object", "point": "point", "distance": "focus"}[kind]
             put(g, node, where, value, None if pull or isinstance(value, str) else frame)
-            if pull:
+            if pull_from is not None:
                 g.set_param(node, "pull", True)
                 g.set_param(node, "start", float(pull_from))
                 g.set_param(node, "length", float(pull_over))
@@ -304,7 +309,7 @@ class CameraCommands:
         from .render_camera import cut_frames
 
         cam = self._camera(camera)
-        name = self.scene.graph["nodes"][cam]["params"].get("name") or cam
+        name = own_names(self.scene)[cam]
         _check(V.check_int, frame, "frame", 0, 10**9)
         self._checkpoint(f"cut to {name} at {frame}")
         kept = [m for m in self.scene.markers if m["frame"] != frame]
@@ -348,11 +353,20 @@ class CameraCommands:
         use = [self._camera(c) for c in cameras] if cameras else [k for k, p in found.items() if p.get("take", True)]
         if not use:
             raise CommandError("no camera is set to render as its own take")
-        out = {}
-        for k in use:
-            name = found[k].get("name") or k
-            out[name] = self.render_final(frames=frames, output=take_output(self.scene.render.output, name), spp=spp, camera=k)
-        return {"takes": out}
+        names = own_names(self.scene)
+        got = self._render_shot(frames, spp, 0, 0, [(k, take_output(self.scene.render.output, names[k])) for k in use])
+        return {"takes": {names[k]: r for k, r in zip(use, got, strict=True)}}
+
+
+def own_names(scene) -> dict[str, str]:
+    """Camera node -> a name no other camera has, in a file's name either: its own, or its node's when that is taken."""
+    from ..camera.solve import cameras
+
+    known = cameras(scene)
+    plain = {k: re.sub(r"[^\w-]+", "_", p.get("name") or k).strip("_").lower() for k, p in known.items()}
+    count = list(plain.values())
+    ids = {k.lower() for k in known}
+    return {k: (p.get("name") or k) if count.count(plain[k]) == 1 and plain[k] not in ids - {k.lower()} else k for k, p in known.items()}
 
 
 def take_output(output: str, name: str) -> str:

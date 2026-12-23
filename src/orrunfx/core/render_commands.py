@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import render_options as RO
+from . import scene_view
 from . import view_options as VO
 
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
@@ -143,6 +144,32 @@ def _look_ahead(engine, snaps: dict) -> bool:
     return True
 
 
+def own_size(look, width: int = 0, height: int = 0) -> tuple[int, int] | None:
+    """A camera's own picture size, or None. ``width`` and ``height`` asked for this one render come before it; one of them alone
+    keeps its shape."""
+    size = look.size if look is not None else None
+    if size is None or not (width or height):
+        return size
+    return width or max(1, round(height * size[0] / size[1])), height or max(1, round(width * size[1] / size[0]))
+
+
+def video_sizes(scene, rs, frames: list[int], camera: str = "", width: int = 0, height: int = 0) -> str:
+    """Why these frames can't be one video ("" when they can): the cameras cut to have pictures of different sizes."""
+    from types import SimpleNamespace
+
+    from ..camera.solve import cameras
+    from .render_camera import camera_of
+
+    known, sizes = cameras(scene), {}
+    for f in frames:
+        p = known.get(camera or camera_of(scene, f), {})
+        own = SimpleNamespace(size=(p["width"], p["height"]) if p.get("width") and p.get("height") else None)
+        sizes.setdefault(RO.picture_size(rs, own_size(own, width, height)), f)
+    if len(sizes) < 2:
+        return ""
+    return "a video is one size all through, and its cameras are not: " + ", ".join(f"{w} × {h} from frame {f}" for (w, h), f in sizes.items())
+
+
 def parse_frames(text: str) -> list[int]:
     """"12", "1-48", "1-48x2" (every 2nd) or "3 4 8" / "3,4,8"."""
     out: list[int] = []
@@ -233,6 +260,20 @@ class RenderCommands:
         node or its name) the camera.
         Returns {image (the last PNG), exr, frames, seconds, notes, and failed ({frame: why}) when the displayed node
         did not cook at a frame, whose picture then lacks it}."""
+        from .commands import CommandError
+
+        if camera:
+            from ..camera.solve import cameras
+
+            found = cameras(self.scene)
+            camera = next((k for k, p in found.items() if p.get("name") == camera), camera)
+            if camera not in found:
+                raise CommandError(f"no camera {camera!r}; cameras are {[p.get('name') or k for k, p in found.items()]}")
+        return self._render_shot(frames, spp, width, height, [(camera, output)])[0]
+
+    def _render_shot(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
+        """One pass of the simulation, every frame rendered through each of ``takes``: [(Camera node or "" for the one in use,
+        output or "" for the settings' own)]. ``numbers``: only the files with these numbers. Returns render_final's answer for each."""
         from dataclasses import replace
 
         from importlib.util import find_spec
@@ -245,36 +286,39 @@ class RenderCommands:
         if find_spec("orrunrender") is None:
             raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
         rs = self.scene.render
-        if camera:
-            from ..camera.solve import cameras
-
-            found = cameras(self.scene)
-            camera = next((k for k, p in found.items() if p.get("name") == camera), camera)
-            if camera not in found:
-                raise CommandError(f"no camera {camera!r}; cameras are {[p.get('name') or k for k, p in found.items()]}")
         over = {k: v for k, v in (("spp", spp), ("width", width), ("height", height)) if v}
-        rs = replace(rs, **over, **({"output": output} if output else {}))
+        rs = replace(rs, **over)
+        outputs = [out or rs.output for _, out in takes]
+        base = getattr(self, "renders_folder", None)  # the app's renders folder (Preferences > File Paths)
+        base = base() if callable(base) else base
         try:
-            check_render_settings(rs)
+            for out in outputs:
+                check_render_settings(replace(rs, output=out))
             g = RO.of(rs)
             pairs = RO.frame_pairs(rs, parse_frames(frames)) if frames else []
-            todo = [f for _, f in pairs]
-            clip = O.video_path(rs.output)
-            if clip:
+            if numbers is not None:
+                pairs = [x for x in pairs if x[0] in numbers]
+            if frames and not pairs:
+                raise ValueError(f"no picture to render in frames {frames!r}")
+            clips = [O.video_path(out, base) for out in outputs]
+            if any(clips):
                 from ..render.picture import video_problem
 
-                if why := video_problem(clip, g):
-                    raise ValueError(why)
+                for clip, (cam, _out) in zip(clips, takes, strict=True):
+                    if clip and (why := video_problem(clip, g) or video_sizes(self.scene, rs, [f for _, f in pairs], cam, width, height)):
+                        raise ValueError(why)
         except (ValueError, TypeError) as e:
             raise CommandError(str(e)) from None
+        many = len(pairs) > 1
+        todo = list(dict.fromkeys(f for _, f in pairs))  # a stretched shot shows a frame in several pictures
         settings = O.Settings.of(rs.__dict__)
         from .render_camera import camera_of
 
         motion = getattr(self, "motion", None)
-        rows: list[dict] = []
-        failed: dict[str, str] = {}
-        stills: list[str] = []
-        size = RO.picture_size(rs)
+        rows: list[list[dict]] = [[] for _ in takes]
+        failed: list[dict[str, str]] = [{} for _ in takes]
+        stills: list[list[str]] = [[] for _ in takes]
+        sizes = [RO.picture_size(rs)] * len(takes)
         still = not self.scene.object_names()  # effects, other node geometry and the camera alone: any frame straight away
         if todo and not still:
             sim = self._ensure_sim()
@@ -331,72 +375,88 @@ class RenderCommands:
                 if n > 0:
                     step(n)
             now = f if f is not None else int(getattr(self.sim, "frame", 0) or 0)
-            use = camera or camera_of(self.scene, now)
+            shots, uses = [], [cam or camera_of(self.scene, now) for cam, _ in takes]
+            looks_through = scene_view.reads(self.scene.graph)
             try:
-                look_through, beside = shot_cameras(self.scene, now, use, motion)
+                for (cam, _out), use in zip(takes, uses, strict=True):
+                    look_through = shot_cameras(self.scene, now, use, motion)[0]
+                    if shots and not looks_through:  # nothing in the scene depends on the camera
+                        shots.append(replace(shots[0], camera=look_through, notes=list(shots[0].notes)))
+                        continue
+                    with scene_view.through(cam):
+                        shots.append(O.shot_from_engine(self, camera=look_through, frame=now))
             except G.GraphError as e:
                 raise CommandError(f"the camera can't be used: {e}") from None
-            shot = O.shot_from_engine(self, camera=look_through, frame=now)
-            shot.cameras = beside
-            snap = shot.snap
-            shot.snap = object_settings.hold(snap, self.scene, poses.get)
-            if any(h not in poses for h in object_settings.held_frames(self.scene, shot.frame).values()):
-                shot.notes.append("held frames: the simulation was past the pose already, so this one moved on; reset and render from the start")
+            snap, frame = shots[0].snap, shots[0].frame
+            late = any(h not in poses for h in object_settings.held_frames(self.scene, frame).values())
+            for shot in shots:
+                shot.snap = object_settings.hold(shot.snap, self.scene, poses.get)
+                if late:
+                    shot.notes.append("held frames: the simulation was past the pose already, so this one moved on; reset and render from the start")
             nxt = None
             if blur > 0.0 and f is not None and still:
-                snaps = {f - 1: shot.snap, f + 1: shot.snap}
-                nxt = shot.snap
+                snaps = {f - 1: shots[0].snap, f + 1: shots[0].snap}
+                nxt = shots[0].snap
             elif blur > 0.0 and f is not None:  # where things go next: one frame on
-                snaps[shot.frame] = snap
+                snaps[frame] = snap
                 if i < len(todo) - 1 or not _look_ahead(self, snaps):  # the last frame: the sim stays on it
                     step(1)
                     keep()
-                nxt = snaps.get(shot.frame + 1)
-                for k in [k for k in snaps if k < shot.frame - 1]:  # only f-1, f and f+1 are ever read
+                nxt = snaps.get(frame + 1)
+                if nxt is not None and motion is not None:  # a camera that follows moves on too
+                    motion.note(self.scene, nxt)
+                for k in [k for k in snaps if k < frame - 1]:  # only f-1, f and f+1 are ever read
                     del snaps[k]
                 self._blur_snaps = (self.sim, snaps)
-            w, h = RO.picture_size(rs, look_through.size if look_through is not None else None)
-            opened, position = O.shutter_for(settings, look_through)
-            scene, notes = O.build_motion_scene(shot, w, h, opened, snaps.get(shot.frame - 1), nxt, position)
-            if not O.has_content(scene):
-                raise CommandError("nothing to render: the scene is empty")
-            base = getattr(self, "renders_folder", None)  # the app's renders folder (Preferences > File Paths)
-            base = base() if callable(base) else base
-            number = pairs[i][0] if pairs else shot.frame
-            exr, png = O.output_paths(rs.output, number, len(todo) > 1, base)
-            if clip is None and not RO.claim(exr or png, g):
-                rows.append({"frame": number, "seconds": 0.0, "png": png, "exr": exr, "denoised": False, "notes": [f"{Path(exr or png).name} was there: kept"]})
-                continue
-            look = shot.look
-            lens = look_through.lens if look_through is not None else {}
-            part = RO.region(rs, w, h)
-            per_frame = replace(settings, seed=settings.seed + shot.frame) if g["animate_seed"] else settings
-            res = O.render_scene(scene, per_frame, exr, png, exposure=float(getattr(look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)),
-                                 info=frame_info(self.scene, number, look_through, use, (w, h), getattr(self, "scene_path", None)),
-                                 whole=(w, h) if part and not g["region_crop"] else None)
-            for k in ("image", "alpha", "eyes"):
-                res.pop(k, None)
-            stills.append(png)
-            size = (w, h)
-            if not (shot.fields or shot.meshes or shot.effects or shot.strands) and (why := self._not_cooked(now)):
-                failed[str(shot.frame)] = why
-            rows.append({"frame": number, **res, "notes": notes + res["notes"]})
-            progress.report(len(rows), len(todo) or 1, f"frame {shot.frame}: {png}")
-        last = rows[-1]
-        if clip is not None:
-            base = getattr(self, "renders_folder", None)
-            from ..render.picture import PictureError
+            files = [n for n, x in pairs if x == f] if pairs else [frame]
+            for t, (shot, use, out) in enumerate(zip(shots, uses, outputs, strict=True)):
+                look_through, shot.cameras = shot_cameras(self.scene, now, use, motion)
+                lens = look_through.lens if look_through is not None else {}
+                w, h = RO.picture_size(rs, own_size(look_through, width, height))
+                opened, position = O.shutter_for(settings, look_through)
+                scene, notes = O.build_motion_scene(shot, w, h, opened, snaps.get(frame - 1), nxt, position)
+                if not O.has_content(scene):
+                    raise CommandError("nothing to render: the scene is empty")
+                for number in files:
+                    exr, png = O.output_paths(out, number, many, base)
+                    made = O.frame_files(exr, png, lens, g)
+                    if clips[t] is None and not RO.claim(made, g):
+                        rows[t].append({"frame": number, "seconds": 0.0, "png": png, "exr": exr, "denoised": False, "notes": [f"{Path(made[0]).name} was there: kept"]})
+                        continue
+                    part = RO.region(rs, w, h)
+                    per_frame = replace(settings, seed=settings.seed + number) if g["animate_seed"] else settings
+                    try:
+                        res = O.render_scene(scene, per_frame, exr, png, exposure=float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)),
+                                             info=frame_info(self.scene, number, look_through, use, (w, h), getattr(self, "scene_path", None)),
+                                             whole=(w, h) if part and not g["region_crop"] else None)
+                    except BaseException:
+                        RO.unclaim(made)
+                        raise
+                    for k in ("image", "alpha", "eyes"):
+                        res.pop(k, None)
+                    stills[t].append(png)
+                    sizes[t] = (w, h)
+                    if not (shot.fields or shot.meshes or shot.effects or shot.strands) and (why := self._not_cooked(now)):
+                        failed[t][str(number)] = why
+                    rows[t].append({"frame": number, **res, "notes": notes + res["notes"]})
+                    progress.report(sum(map(len, rows)), max(1, len(pairs)) * len(takes), f"frame {number}: {png}")
+        answers = []
+        for t, clip in enumerate(clips):
+            last = rows[t][-1]
+            if clip is not None:
+                from ..render.picture import PictureError
 
-            try:
-                last["video"] = O.join_video(O.video_path(rs.output, base() if callable(base) else base), stills, float(self.scene.settings.fps), g)
-            except PictureError as e:
-                raise CommandError(str(e)) from None
-        return {"image": last.get("video") or last["png"], "exr": last.get("exr"), "width": size[0], "height": size[1],
-                "frames": [r["frame"] for r in rows], "seconds": round(sum(r["seconds"] for r in rows), 2),
-                "denoised": last["denoised"], "notes": sorted({str(n) for r in rows for n in _notes(r)}),
-                "caption": f"Orrun Render film, {settings.spp} spp, frame {last['frame']}"
-                           + (f" ({len(rows)} frames)" if len(rows) > 1 else ""),
-                **({"failed": failed} if failed else {})}
+                try:
+                    last["video"] = O.join_video(clip, stills[t], float(self.scene.settings.fps), g)
+                except PictureError as e:
+                    raise CommandError(str(e)) from None
+            n = len(rows[t])
+            answers.append({"image": last.get("video") or last["png"], "exr": last.get("exr"), "width": sizes[t][0], "height": sizes[t][1],
+                            "frames": [r["frame"] for r in rows[t]], "seconds": round(sum(r["seconds"] for r in rows[t]), 2),
+                            "denoised": last["denoised"], "notes": sorted({str(x) for r in rows[t] for x in _notes(r)}),
+                            "caption": f"Orrun Render film, {settings.spp} spp, frame {last['frame']}" + (f" ({n} frames)" if n > 1 else ""),
+                            **({"failed": failed[t]} if failed[t] else {})})  # fmt: skip
+        return answers
 
     def _not_cooked(self, frame: float) -> str:
         """Why the displayed node does not cook at ``frame`` ("" when it does, or nothing is displayed)."""

@@ -43,7 +43,8 @@ def camera_of(scene, frame: float) -> str:
     use = use if use in known else ""
     if not use and not scene.render.camera and len(known) == 1:  # one camera and nothing else to look through
         use = next(iter(known))
-    names = {p.get("name", ""): k for k, p in reversed(known.items())}
+    names = {**{p.get("name", ""): k for k, p in reversed(known.items())}, **{k: k for k in known}}  # a cut names a camera, or its node
+    names.pop("", None)
     past = [m for m in getattr(scene, "markers", ()) if m["frame"] <= frame and m["name"] in names]
     return names[max(past, key=lambda m: m["frame"])["name"]] if past and use else use
 

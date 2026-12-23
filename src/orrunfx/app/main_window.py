@@ -3667,6 +3667,7 @@ class MainWindow(QMainWindow):
 
     def _clear_cache(self) -> None:
         self.frames.clear()
+        self.engine.motion.clear()
         self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
         self._resim = None
         self._baked_frames = 0
@@ -5200,9 +5201,11 @@ class MainWindow(QMainWindow):
                 for f, old in resim["frames"].items():
                     if f < snap.frame:
                         self.frames[f] = old
+                        self.engine.motion.note(self.engine.scene, old)
             if snap.frame > 0:
                 hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
+        self.engine.motion.note(self.engine.scene, snap)  # cameras that follow or feel it, whichever process stepped it
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
@@ -5505,6 +5508,8 @@ class MainWindow(QMainWindow):
 
     def render_takes(self) -> bool:
         """The play range once through each camera with Render As Its Own Take on, one after the other."""
+        from ..core.camera_commands import own_names
+
         known = self.camera_view.cameras()
         cams = [k for k, p in known.items() if p.get("take", True)]
         if not cams:
@@ -5517,9 +5522,11 @@ class MainWindow(QMainWindow):
         if not frames:
             self.notice("Cook the play range first: takes render cooked frames", 5000)
             return False
-        self._takes = [(k, known[k].get("name") or k) for k in cams[1:]]
-        self._take_frames = frames
-        return self._final().start(frames, camera=cams[0], take=known[cams[0]].get("name") or cams[0])
+        names = own_names(self.engine.scene)
+        if not self._final().start(frames, camera=cams[0], take=names[cams[0]]):
+            return False
+        self._takes, self._take_frames = [(k, names[k]) for k in cams[1:]], frames
+        return True
 
     def set_camera_lock(self, on: bool) -> None:
         self.viewport.lock_camera = bool(on)
@@ -8745,7 +8752,8 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
         fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
-        self.stage.set_camera(f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp")
+        name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
+        self.stage.set_camera((name if len(name) < 17 else name[:15] + "…") or (f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp"))
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked

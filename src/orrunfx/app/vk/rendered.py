@@ -557,7 +557,8 @@ class RenderedView:
         self._stale = False
         self.film_notes: list[str] = []
         self.status: str | None = None  # the line over the view while a scene is prepared, or why Rendered stopped
-        self._colour = self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
+        self._colour: tuple = ()  # what the display pass was last given: view, display, exposure, colour settings
+        self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
         self.failed = None  # the key whose scene could not start (no retry until the shot changes or a new click)
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
         # (key, scene, notes, shortfall, exposure, plan): a prepared scene for the GPU; plan: its painted tiles, decoded
@@ -646,9 +647,11 @@ class RenderedView:
             look = FR.render_look(viewport)
             glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
             preview = preview_of(viewport)
+            options = render_options(viewport)
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()),
-                   look, frozenset([preview]), frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport), frozenset([glare] if glare else ()))
+                   look, frozenset([preview]), frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport), frozenset([glare] if glare else ()),
+                   frozenset((k, options[k]) for k in LIGHT_PATHS))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
@@ -660,6 +663,7 @@ class RenderedView:
 
                     sc, notes = O.build_scene(shot, width, height)
                     sc.preview = preview
+                    O.apply_options(sc, options)
                     sc.glare = glare  # the film preview's pictures get the final's glare
                     return sc, notes
 
@@ -722,9 +726,13 @@ class RenderedView:
                 self._start(key, make, settle, width, height, exposure, fits=stroke)
         if self.sv is None:
             return None
-        if colour != self._colour:  # Render Settings colour changed: only the display pass
-            self.sv.set_view(colour[0], exposure, colour[1])
-            self._colour = colour
+        stops, grade = grade_of(viewport, render_options(viewport))
+        if (*colour, exposure + stops, grade) != self._colour:  # colour or exposure changed: only the display pass
+            from ...render.picture import grade_table
+
+            self.sv.set_view(colour[0], exposure + stops, colour[1])
+            self.sv.set_grade(grade_table(dict(grade)))
+            self._colour = (*colour, exposure + stops, grade)
         cam = scene_camera(viewport.camera, width, height)
         if self.info is not None and not sync and time.monotonic() < self.rest_until and not self.sv.moves(cam):
             self.sv.rest()  # new paint is on its way: the GPU is for that, and the picture stays as it is
@@ -860,7 +868,7 @@ class RenderedView:
             self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
             return
         self.key = key
-        self._colour = self._want_colour
+        self._colour = ()
         self.failed = None
         self.status = None
         self.notes = notes
@@ -963,12 +971,32 @@ def _quick(key) -> bool:
     return any((x := _paint_in(k)) is not None and x.ref.endswith("-quick") for k in key or ())
 
 
-def preview_of(viewport) -> tuple[int, bool]:
-    """(the most samples of a still view, 0 for the usual; denoised) as Render Settings say."""
+def render_options(viewport) -> dict:
+    """Every render option of the window's scene."""
     from ...core import render_options as RO
 
-    rs = getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None)
-    g = RO.full(getattr(rs, "options", None))
+    return RO.full(getattr(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None), "options", None))
+
+
+# the options that change how light travels: the ones render/orrun.py apply_options reads
+LIGHT_PATHS = ("transparent", "transparent_glass", "glass_roughness", "bounces_diffuse", "bounces_glossy", "bounces_glass", "bounces_volume",
+               "bounces_clear", "min_bounces", "reflective_caustics", "refractive_caustics", "filter_glossy", "light_threshold", "ao_bounces",
+               "ao_distance", "ao_factor")
+
+
+def grade_of(viewport, g: dict) -> tuple[float, tuple]:
+    """(stops added by the film and the camera looked through, the colour settings that aren't at rest)."""
+    from ...core import render_options as RO
+    from ...render.picture import GRADES
+
+    lens = (getattr(viewport.camera, "pose", None) or {}).get("lens") or {}
+    slim = RO.slim(g)
+    return math.log2(max(float(g["film_exposure"]), 1e-6)) + float(lens.get("exposure", 0.0)), tuple((k, slim[k]) for k in GRADES if k in slim)
+
+
+def preview_of(viewport) -> tuple[int, bool]:
+    """(the most samples of a still view, 0 for the usual; denoised) as Render Settings say."""
+    g = render_options(viewport)
     return int(g["view_samples"]), bool(g["view_denoise"])
 
 

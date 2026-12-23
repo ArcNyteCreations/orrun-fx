@@ -65,6 +65,7 @@ class SlangViewport:
                  film_preview=False, film_scene=None, display: str = "sRGB", wait: bool = True):
         view_name(view)  # refuses an unknown view
         self._display = display
+        self._grade = None
         if target_fps <= 0:
             raise ValueError("target_fps must be positive")
         if device is None:
@@ -105,6 +106,8 @@ class SlangViewport:
         self._rt_scene, self.cut = core_scene(self.scene)
         self.r = SlangRenderer(self._rt_scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
         self.rf = RealtimeFrame(self.r, view=view, exposure=exposure, display=self._display)
+        if self._grade is not None:
+            self.rf.set_grade(self._grade)
         self._cam = None
         self._moved = True
         self._still = 0
@@ -234,6 +237,11 @@ class SlangViewport:
         self.rf.set_view(view, self._display)
         if exposure is not None:
             self.rf.exposure = float(exposure)
+
+    def set_grade(self, table) -> None:
+        """White balance, look, gamma and curves on what is shown (``RealtimeFrame.set_grade``)."""
+        self._grade = table
+        self.rf.set_grade(table)
 
     def encode(self, enc) -> FrameInfo:
         """Record the next frame into ``enc`` (moving or still); the caller submits it (with its present)."""

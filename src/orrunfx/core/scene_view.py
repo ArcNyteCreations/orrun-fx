@@ -12,6 +12,7 @@ from contextvars import ContextVar
 READS = {"scene_camera"}
 FINAL = "scene_final"
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
+_through: ContextVar[str | None] = ContextVar("the camera of this picture", default=None)
 
 
 @contextmanager
@@ -24,10 +25,20 @@ def final():
         _final.reset(was)
 
 
+@contextmanager
+def through(camera: str):
+    """While this is open, Render Camera is this Camera node and not the one in use: a take's picture."""
+    was = _through.set(camera or None)
+    try:
+        yield
+    finally:
+        _through.reset(was)
+
+
 def for_picture(data: dict, scene=None, frame: float = 0.0, motion=None) -> dict:
     """The graph to cook now: ``data``, with ``scene``'s camera where it is at ``frame`` when that moves, marked as final while
     :func:`final` is open."""
-    if scene is not None and moves(data):
+    if scene is not None and data.get("view") is not None and (moves(data) or _through.get()):
         data = {**data, "view": view_of(scene, frame, motion) or data["view"]}
     return {**data, "final": True} if _final.get() else data
 
@@ -65,7 +76,7 @@ def view_of(scene, frame: float = 0.0, motion=None) -> dict | None:
 
     r = scene.render
     try:
-        cam = camera_at(scene, frame, motion=motion)
+        cam = camera_at(scene, frame, _through.get(), motion)
     except GraphError:
         cam = None
     if not cam:

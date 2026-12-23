@@ -8,6 +8,7 @@ place only. ``blender`` is the name Blender gives it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ..camera.optics import ROLLING, n, pick, points, words, yes
@@ -106,7 +107,7 @@ OPTIONS: dict[str, Option] = {
     "video_sound": Option("Files", words("Sound file", "A WAV that goes into the video", 4096), "", "Audio"),
     "overwrite": Option("Files", yes("Replace files that exist"), True, "Overwrite"),
     "placeholders": Option("Files", yes("Mark frames taken", "Writes an empty file first, so several machines can share a shot"), False, "Placeholders"),
-    "metadata": Option("Files", yes("Write details into files", "Scene, frame, time, camera, lens, samples and render time"), True, "Metadata"),
+    "metadata": Option("Files", yes("Write details into files", "Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files"), True, "Metadata"),
     "burn_in": Option("Files", yes("Burn text into the picture"), False, "Burn Into Image"),
     "burn_what": Option("Files", words("What to burn", "Any of: scene date time frame camera lens focus size samples seconds note"), "scene frame camera lens", "Include"),
     "burn_size": Option("Files", n("Text size", "%", 0.5, 20.0, (1.0, 6.0), 0.1, 1, "Of the picture's height"), 2.4, "Font Size"),
@@ -195,30 +196,38 @@ def frame_pairs(render, frames: list[int]) -> list[tuple[int, int]]:
     if not have:
         return []
     if g["time_old"] != g["time_new"]:
-        r = g["time_new"] / g["time_old"]
-        known, first = set(have), int(round(have[0] * r))
-        out = [(k, int(round(scene_frame(render, k)))) for k in range(first, int(have[-1] * r) + 1)]
-        out = [(k, f) for k, f in out if f in known]
+        old, new, known = g["time_old"], g["time_new"], set(have)
+        first, last = -(-have[0] * new // old), -(-(have[-1] + 1) * new // old) - 1  # in whole numbers: every frame is held as long
+        out = [(k, f) for k in range(first, last + 1) if (f := k * old // new) in known]
     else:
         out = [(f, f) for f in have]
     return out[::g["frame_step"]]
 
 
-def claim(path, options: dict | None) -> bool:
-    """Whether a frame's file should be made: not when it is there and Replace is off. With Mark frames taken an empty file
-    stands in for it until the render is done, so that another machine leaves the frame alone."""
-    from pathlib import Path
+def there(paths) -> bool:
+    """Whether all the files of a frame exist already."""
+    return all(Path(p).exists() for p in paths)
 
-    g, p = full(options), Path(path)
-    if not g["overwrite"] and p.exists():
+
+def claim(paths, options: dict | None) -> bool:
+    """Whether a frame's files (render/orrun.py ``frame_files``) should be made: not when they are there and Replace is off. With
+    Mark frames taken empty files stand in for them until the render is done, so that another machine leaves the frame alone;
+    ``unclaim`` them when it fails."""
+    g, files = full(options), [Path(p) for p in paths]
+    if not g["overwrite"] and there(files):
         return False
     if g["placeholders"]:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        if not g["overwrite"]:
+        for i, p in enumerate(files):
+            p.parent.mkdir(parents=True, exist_ok=True)
             try:
-                p.touch(exist_ok=False)
+                p.touch(exist_ok=g["overwrite"] or i > 0)
             except FileExistsError:
                 return False
-        else:
-            p.touch()
     return True
+
+
+def unclaim(paths) -> None:
+    """Takes away the empty files that stood in for a frame that was not made."""
+    for p in map(Path, paths):
+        if p.is_file() and p.stat().st_size == 0:
+            p.unlink(missing_ok=True)

@@ -156,3 +156,33 @@ def test_pairs():
     a, b = np.zeros((4, 6, 3)), np.ones((4, 6, 3))
     assert P.pair(a, b, "side by side").shape == (4, 12, 3) and P.pair(a, b, "top and bottom").shape == (8, 6, 3)
     assert P.pair(a, b, "red cyan glasses")[0, 0].tolist() == [0, 1, 1] and P.pair(a, b, "interlaced lines")[:2, 0, 0].tolist() == [0, 1]
+
+
+def test_see_through_edges_keep_their_colour():
+    light = np.array([[[0.4, 0.2, 0.1], [0.2, 0.1, 0.05], [0.0, 0.0, 0.0]]])  # the same thing, whole, half there and gone
+    a = P.own_colour(light, np.array([[1.0, 0.5, 0.0]]))
+    assert np.allclose(a[0, 0], a[0, 1]) and (a[0, 2] == 0.0).all()
+
+
+def test_a_jpeg_carries_its_texts(tmp_path):
+    P.write(tmp_path / "a.jpg", np.full((16, 16, 3), 0.5), {}, None, {"Camera": "Wide"})
+    b = (tmp_path / "a.jpg").read_bytes()
+    at = b.index(b"\xff\xfe")
+    assert b[at + 4 : at + 2 + int.from_bytes(b[at + 2 : at + 4], "big")] == b"Camera: Wide"
+    from PIL import Image
+
+    assert Image.open(tmp_path / "a.jpg").convert("RGB").size == (16, 16)
+
+
+def test_the_rendered_views_table_is_the_same_colour():
+    g = {"white_balance": True, "temperature": 3200.0, "look": "punchy", "gamma": 1.3, "curve": "0:0 0.5:0.7 1:1", "curve_red": "0:0.1 1:0.9"}
+    assert P.grade_table({}) is None
+    t = P.grade_table(g).astype(float)
+    x = np.random.default_rng(1).uniform(0, 1.5, (64, 1, 3))
+    c = x @ t[:3, :3].T * 2.0**0.5  # as post.slang does it, exposure and all
+    c = 0.18 * (np.maximum(c, 0) / 0.18) ** t[0, 3]
+    grey = (c @ P.LUMA)[..., None]
+    c = np.maximum(grey + (c - grey) * t[1, 3], 0)
+    d = P.to_display(c, "Standard") * (t[2, 3] - 1)
+    got = np.stack([np.interp(d[..., k], np.arange(int(t[2, 3])), t[3:, k]) for k in range(3)], -1)
+    assert np.abs(got - P.to_display(x, "Standard", 0.5, "sRGB", g)).max() < 2e-3

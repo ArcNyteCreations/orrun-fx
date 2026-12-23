@@ -214,7 +214,7 @@ class CameraView:
         if final and shot.node:
             self._aim(shot.node, orbit)
         elif final:
-            self.win.send("set_render_settings", camera={"eye": orbit.eye().tolist(), "target": [float(x) for x in orbit.target],
+            self.win.send("set_render_settings", camera={**(self.scene.render.camera or {}), "eye": orbit.eye().tolist(), "target": [float(x) for x in orbit.target],
                                                         "fov": math.degrees(shot.frame_fov)})
 
     def _set(self, **settings) -> None:

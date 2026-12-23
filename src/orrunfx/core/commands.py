@@ -2653,6 +2653,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     def node_key(self, node: str, frame: float, graph: dict) -> str:
         """The content key of a node's result in ``graph`` ("" when it has none): another key, another result."""
+        graph = scene_view.for_picture(graph, self.scene, frame, self.motion)
         try:
             return G._Run(G.Graph(graph), {}, G.Cooked(), frame, self.scene.settings.fps).key(node)
         except (G.GraphError, ValueError, TypeError, KeyError):

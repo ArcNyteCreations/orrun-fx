@@ -249,6 +249,12 @@ class RenderAborted(RuntimeError):
     """FilmRenderer.abort said stop during a sliced render."""
 
 
+def whole_width(camera) -> int:
+    """How many pixels wide the whole picture is: more than the camera's own when it renders a part of it."""
+    region = getattr(getattr(camera, "film", None), "region", None)
+    return max(int(region[2] if region else camera.width), 1)
+
+
 def _moves(scene) -> bool:
     """Whether ``scene`` has a shutter and anything that moves during it."""
     if float(getattr(scene, "shutter", 0.0) or 0.0) <= 0.0:
@@ -339,7 +345,7 @@ class FilmRenderer(SlangRenderer):
         a["g_active"] = np.zeros(npix, np.int32)
         arrays.update(a)
         cam = scene.camera
-        self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
+        self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / whole_width(cam)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
                    for m in scene.materials)
         # OpenPBR geometry_opacity tiles: rays and shadow rays step through cut-outs the way they pass thin walls
@@ -403,7 +409,7 @@ class FilmRenderer(SlangRenderer):
         if self.has_lines:
             t = np.zeros((2 + 2 * len(lines), 4), np.float32)
             t[0, 0] = -1  # (strands draw no lines)
-            px = 2.0 * math.tan(math.radians(scene.camera.fov_deg) / 2) / scene.camera.width
+            px = 2.0 * math.tan(math.radians(scene.camera.fov_deg) / 2) / whole_width(scene.camera)
             for i, ln in enumerate(lines):
                 t[3 + 2 * i, 3] = i if ln is None or ln.group < 0 else -2 - ln.group  # (never a material's own number)
                 if ln is None or ln.width <= 0:
@@ -1224,7 +1230,7 @@ class FilmRenderer(SlangRenderer):
 
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True):
         cam = self.scene.camera
-        px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(self.width, 1)
+        px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / whole_width(cam)
         if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
             self.flags["g_px_angle"] = px
             spy.ShaderCursor(self.res)["g_px_angle"] = px

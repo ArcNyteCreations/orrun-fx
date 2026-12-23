@@ -85,7 +85,11 @@ def to_display(img, view: str, exposure: float = 0.0, display: str = "sRGB", opt
             grey = (x @ LUMA)[..., None]
             x = np.maximum(grey + (x - grey) * colour, 0.0)
         exposure = 0.0
-    out = plain(x, view, exposure, display)
+    return _shown(plain(x, view, exposure, display), g)
+
+
+def _shown(out: np.ndarray, g: dict) -> np.ndarray:
+    """Display values after gamma and the curves."""
     if g["gamma"] != 1.0:
         out = np.power(np.clip(out, 0.0, 1.0), 1.0 / g["gamma"])
     whole = RO.curve(g["curve"])
@@ -95,6 +99,21 @@ def to_display(img, view: str, exposure: float = 0.0, display: str = "sRGB", opt
                 out = np.array(out)
                 out[..., k] = _curve(pts, out[..., k])
     return np.clip(out, 0.0, 1.0)
+
+
+GRADES = ("white_balance", "temperature", "tint", "look", "gamma", "curve", "curve_red", "curve_green", "curve_blue")
+
+
+def grade_table(options: dict | None, n: int = 1024) -> np.ndarray | None:
+    """The same colour settings as numbers for the Rendered view's shader (post.slang), None when all are at rest."""
+    g = RO.full(options)
+    if not any(k in RO.slim(g) for k in GRADES):
+        return None
+    out = np.zeros((3 + n, 4), np.float32)
+    out[:3, :3] = balance(g["temperature"], g["tint"]) if g["white_balance"] else np.eye(3)
+    out[:3, 3] = (*(LOOKS[g["look"]] if g["look"] != "none" else (1.0, 1.0)), n)
+    out[3:, :3] = _shown(np.repeat(np.linspace(0.0, 1.0, n)[:, None], 3, 1), g)
+    return out
 
 
 # -- text ------------------------------------------------------------------------------------------------------------
@@ -221,6 +240,15 @@ def _av():
     return av
 
 
+WITH_ALPHA = (".png", ".tif", ".tiff", ".webp", ".dpx")
+
+
+def own_colour(img, alpha) -> np.ndarray:
+    """Light with see-through edges as those formats keep it: the colour of what is there, not what is left of it at its edge."""
+    a = np.asarray(alpha)[..., None]
+    return np.where(a > 1e-4, np.asarray(img) / np.maximum(a, 1e-4), img)
+
+
 def write(path, img: np.ndarray, options: dict | None = None, alpha: np.ndarray | None = None, texts: dict | None = None) -> None:
     """A display picture (h, w, 3; 0 to 1) as the format of ``path``'s ending. ``alpha`` (h, w) goes along where the format has
     it; other formats show the picture on black."""
@@ -229,8 +257,7 @@ def write(path, img: np.ndarray, options: dict | None = None, alpha: np.ndarray 
     path.parent.mkdir(parents=True, exist_ok=True)
     end, bits = path.suffix.lower(), int(g["bits"])
     img = np.asarray(img, np.float64)
-    keeps = end in (".png", ".tif", ".tiff", ".webp", ".dpx")
-    if alpha is not None and keeps:
+    if alpha is not None and end in WITH_ALPHA:
         img = np.concatenate([img, np.asarray(alpha, np.float64)[..., None]], -1)
     if end == ".png":
         return write_png(path, whole_numbers(img, 16 if bits > 8 else 8), texts)
@@ -283,6 +310,9 @@ def write(path, img: np.ndarray, options: dict | None = None, alpha: np.ndarray 
     ctx.options = opts
     frame.pts = 0
     data = b"".join(bytes(p) for p in [*ctx.encode(frame), *ctx.encode(None)])
+    if texts and end in (".jpg", ".jpeg"):  # a comment, as Blender writes it
+        said = "\n".join(f"{k}: {v}" for k, v in texts.items()).encode()[:65000]
+        data = data[:2] + b"\xff\xfe" + (len(said) + 2).to_bytes(2, "big") + said + data[2:]
     path.write_bytes(data)
     return None
 

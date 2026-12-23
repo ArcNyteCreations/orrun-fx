@@ -146,3 +146,64 @@ def test_the_background_picture_lies_where_it_is_told():
     for k, v in {"picture_fit": "stretch", "picture_x": 0.2, "picture_y": 0.2, "picture_turn": 30.0, "picture_scale": 2.0, "picture_flip_x": True,
                  "picture_flip_y": True}.items():  # fmt: skip
         assert picture_map({**VO.DEFAULTS, k: v}, (200, 100), (160.0, 90.0)) != base, k
+
+
+def test_cameras_of_one_name_keep_their_own_files_and_cuts(e):
+    from orrunfx.core.camera_commands import own_names
+
+    a = e.create_camera("Same")["camera"]
+    b = e.create_camera("same ", use=False)["camera"]
+    c = e.create_camera("Other", use=False)["camera"]
+    names = own_names(e.scene)
+    assert names[c] == "Other" and len({take_output("a.png", n).lower() for n in names.values()}) == 3
+    e.cut_to_camera(b, 12)
+    assert e.list_cameras(11)["in_use"] == a and e.list_cameras(12)["in_use"] == b
+
+
+def test_a_second_pull_starts_where_the_first_one_ended(e):
+    c = e.create_camera("A", eye=[1, -8, 1], target=[1, 2, 1])["camera"]
+
+    def focus(f):
+        return camera_at(e.scene, f, c)["lens"]["focus"]
+
+    e.focus_camera(c, "hero")
+    e.focus_camera(c, [1.0, -5.0, 1.0], pull_from=10, pull_over=10)
+    e.focus_camera(c, [1.0, -2.0, 1.0], pull_from=50, pull_over=10)
+    assert focus(45) == pytest.approx(3.0, abs=0.01) and focus(80) == pytest.approx(6.0, abs=0.01)
+    e.focus_camera(c, 4.0)  # a plain focus ends the pull
+    assert focus(0) == focus(80) == pytest.approx(4.0, abs=0.01)
+
+
+def test_takes_are_one_pass_over_the_simulation(e, monkeypatch, tmp_path):
+    pytest.importorskip("orrunrender")
+    from orrunfx.render import orrun as O
+
+    e.create_camera("A")
+    e.create_camera("B", eye=[3, -5, 2], target=[1, 2, 1], use=False)
+    e.set_render_settings(output=str(tmp_path / "s_##.png"), time_old=100, time_new=200)
+    steps, drawn = [], []
+    step = e.step
+    monkeypatch.setattr(e, "step", lambda n=1: (steps.append(n), step(n))[1])
+
+    def draw(scene, settings, exr, png, **kw):
+        drawn.append((png.rsplit("/", 1)[-1], tuple(np.round(scene.camera.basis()[0], 3))))
+        return {"seconds": 0.0, "spp": 1, "denoised": False, "notes": [], "png": png, "exr": exr}
+
+    monkeypatch.setattr(O, "render_scene", draw)
+    got = e.render_takes("1-3")["takes"]
+    assert sum(steps) <= 4 and got["A"]["frames"] == got["B"]["frames"] == [2, 3, 4, 5, 6, 7]  # three frames played at half speed
+    assert [n for n, _ in drawn if "_A_" in n] == [f"s_A_{k:02d}.png" for k in range(2, 8)]
+    assert len({at for n, at in drawn if "_A_" in n}) == 1 != len({at for _, at in drawn})
+
+
+def test_one_video_is_one_size(e):
+    from orrunfx.core.render_commands import video_sizes
+
+    a = e.create_camera("A")["camera"]
+    b = e.create_camera("B", use=False)["camera"]
+    e.cut_to_camera("B", 12)
+    assert video_sizes(e.scene, e.scene.render, [10, 12]) == ""
+    e.set_node_param(b, "width", 400)
+    e.set_node_param(b, "height", 200)
+    why = video_sizes(e.scene, e.scene.render, [10, 12])
+    assert "400 × 200 from frame 12" in why and video_sizes(e.scene, e.scene.render, [10, 12], a) == ""

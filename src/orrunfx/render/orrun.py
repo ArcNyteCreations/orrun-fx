@@ -1284,12 +1284,21 @@ def write_picture(path, img, settings: Settings, exposure: float, view: str, dis
     g = RO.full(settings.options)
     if Path(path).suffix.lower() == ".png" and not RO.slim(g) and alpha is None and not texts:
         return _write_png(path, img, exposure, view, display)
+    if alpha is not None and Path(path).suffix.lower() in P.WITH_ALPHA:
+        img = P.own_colour(img, alpha)
     a = P.to_display(img, view, exposure, display, g)
     if g["burn_in"]:
         a = P.burn(a, P.burn_line(g, info or {}), g["burn_size"])
-        if alpha is not None:  # the text shows on an empty sky too
-            alpha = np.maximum(alpha, (a.max(-1) > 0.9) * (np.arange(len(a))[:, None] > len(a) * (1.0 - 0.03 * g["burn_size"])))
+        alpha = burned_cover(alpha, a, g)
     return P.write(path, a, g, alpha if g["transparent"] or alpha is not None else None, texts)
+
+
+def burned_cover(alpha, picture, g: dict):
+    """``alpha`` with the burned-in text in it: that shows on an empty sky too."""
+    if alpha is None:
+        return None
+    n = len(picture)
+    return np.maximum(alpha, (picture.max(-1) > 0.9) * (np.arange(n)[:, None] > n * (1.0 - 0.03 * g["burn_size"])))
 
 
 def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole) -> dict:
@@ -1321,10 +1330,17 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
     if png is not None and how != "separate files":
         view = settings.view if view is None else view
         display = settings.display if display is None else display
+        covers = [a for s in ("left", "right") if (a := got[s].get("alpha")) is not None]
+        cover = None
+        if covers and Path(png).suffix.lower() in P.WITH_ALPHA:
+            cover = P.pair(*(np.repeat(c[..., None], 3, -1) for c in covers), how).max(-1)  # (coloured glasses mix both eyes in one pixel)
+            for s, c in zip(("left", "right"), covers, strict=True):
+                got[s]["image"] = P.own_colour(got[s]["image"], c)
         both = P.pair(*(P.to_display(got[s]["image"], view, exposure, display, g) for s in ("left", "right")), how)
         if g["burn_in"]:
             both = P.burn(both, P.burn_line(g, {**(info or {}), "samples": out["spp"]}), g["burn_size"])
-        P.write(png, both, g, None, {k: str(v) for k, v in (info or {}).items()} if g["metadata"] else None)
+            cover = burned_cover(cover, both, g)
+        P.write(png, both, g, cover, {k: str(v) for k, v in (info or {}).items()} if g["metadata"] else None)
         out["png"] = str(png)
     return out
 
@@ -1392,7 +1408,11 @@ def join_video(path, pngs: list[str], fps: float, options: dict | None = None, t
 
     if pngs and not Path(pngs[0]).exists() and Path(_tagged(pngs[0], "_L")).exists():
         return [join_video(_tagged(path, tag), [_tagged(p, tag) for p in pngs], fps, options, texts) for tag in ("_L", "_R")][0]
-    P.write_video(path, (P.read_png(p)[..., :3] for p in pngs), fps, options, texts)
+
+    def on_black(a):  # a video has no see-through part
+        return a[..., :3] if a.shape[-1] < 4 else a[..., :3] * a[..., 3:]
+
+    P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
     for p in pngs:
         Path(p).unlink(missing_ok=True)
     for d in {Path(p).parent for p in pngs}:
@@ -1416,6 +1436,14 @@ def output_paths(pattern: str, frame: int, many: bool = False, base=None) -> tup
     if p.suffix.lower() in VIDEOS:  # its frames, put together at the end (join_video)
         return None, str(p.with_name(p.stem + "_frames") / f"{frame:06d}.png")
     return None, str(p)
+
+
+def frame_files(exr, png, lens: dict | None, options: dict) -> list[str]:
+    """The files that make up one finished frame: the layered EXR, or the picture when there is none; one for each eye of a 3D pair
+    that is kept as two."""
+    one = exr or png
+    pair = (lens or {}).get("stereo", "off") != "off" and (exr is not None or options.get("stereo_files", "separate files") == "separate files")
+    return [str(_tagged(one, "_L")), str(_tagged(one, "_R"))] if pair else [str(one)]
 
 
 def frame_path(pattern: str, frame: int) -> str:
@@ -1643,14 +1671,22 @@ def worker_main(argv: list[str]) -> int:
     import pickle
     import sys
 
+    from ..core import render_options as RO
+
     if not argv:
         print("usage: --render <job.pkl> [...]", file=sys.stderr)
         return 2
     failed = 0
     for i, path in enumerate(argv):
         try:
+            made = []
             with open(path, "rb") as fh:
                 job = pickle.load(fh)  # noqa: S301 - our own job file, written by write_job in the parent
+            files, options = job.get("files") or [], Settings.of(job["settings"]).options
+            if files and not RO.claim(files, options):  # another machine has it
+                print("RENDER_DONE " + json.dumps({"job": i, "exr": job["exr"], "png": job["png"], "kept": True, "notes": [], "seconds": 0.0}), flush=True)
+                continue
+            made = files
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
                                                                               flush=True),
@@ -1663,5 +1699,6 @@ def worker_main(argv: list[str]) -> int:
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
+            RO.unclaim(made)
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0
