@@ -128,3 +128,47 @@ def test_leather_cantilever_matches_the_elastica(core_cls, factor):
         del mats.SHEETS["leather_test"]
     exp = _elastica(leather.areal_density * 9.81 * 0.025, leather.bend * factor * 0.025, 0.075)
     assert np.mean(drops) == pytest.approx(exp, rel=0.05)
+
+
+def test_a_crowded_triangle_keeps_every_contact_it_has_room_for(core_cls):
+    """Sixty-four points of a fine patch over one large triangle. With room for all of them the list does not depend on which
+    thread came first; it is also right after a checkpoint, which does not carry the lists."""
+    x, t = grid_cloth(8, 8, 0.02, 0.02, origin=(-0.01, -0.01, 0.0015))
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    m.radius = 0.001
+    m.add_cloth(np.array([[-0.1, -0.1, 0], [0.2, -0.1, 0], [-0.1, 0.2, 0]], float), np.array([[0, 1, 2]]), 0.2, 2000.0, 800.0, 1e-5)
+    m.add_cloth(x, t, 0.2, 2000.0, 800.0, 1e-5)
+    m.gravity = (0.0, 0.0, 0.0)
+    for lists in (16, 100):
+        c = core_cls(m, lists=lists)
+        c.step(1 / 240, 1)
+        assert int(c.b["tv_n"].to_numpy().view(np.int32)[0]) == min(lists, len(x))
+        c.before_checkpoint()
+        assert not {"vt", "tv", "ee"} & set(c.ckpt_index[0::2])
+        d = core_cls(m, lists=lists)
+        d.ckpt, d.ckpt_index = c.ckpt, c.ckpt_index
+        d.after_restore()
+        if lists > len(x):
+            for core in (c, d):
+                core.step(1 / 240, 2)
+            assert np.array_equal(c.positions(), d.positions())
+        c.close()
+        d.close()
+
+
+def test_crossings_are_found_beside_a_long_spike():
+    """Two sheets, one through the other along a line, and a spike 60 pieces long that crosses only the lower one."""
+    from orrunfx.solid.checks import crossings
+
+    a, t = grid_cloth(20, 20, 0.2, 0.2, origin=(0.0, 0.0, 0.0))
+    b, u = grid_cloth(20, 20, 0.2, 0.2, origin=(0.0031, 0.0017, 0.0))
+    b[:, 2] = 0.3 * (b[:, 0] - 0.1021)
+    x, tri = np.concatenate([a, b]), np.concatenate([t, u + len(a)])
+    flat = crossings(x, tri, which=True)
+    assert 20 <= len(flat) < 200 and np.abs(x[tri[flat]].mean(1)[:, 0] - 0.1021).max() < 0.02
+    tip = len(a) + int(np.linalg.norm(b[:, :2] - (0.18, 0.1), axis=1).argmin())
+    x[tip] = (0.18, 0.1, -0.6)
+    more = np.setdiff1d(crossings(x, tri, which=True), flat)
+    near = np.abs(x[tri[more]].mean(1)[:, :2] - (0.18, 0.1)).max(1)
+    assert len(more) and near.max() < 0.03
+    assert (more < len(t)).any()  # the lower sheet
