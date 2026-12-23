@@ -552,7 +552,7 @@ class GasDomainSolver:
             return None
         out = {"tiles": g.active_tiles()[live].astype(np.int32), "voxel_size": float(g.dx),
                "translation": tuple(float(v) for v in g.origin + 0.5 * g.dx), "ambient": float(self.domain.ambient),
-               "look": self.domain.look,
+               "look": self.domain.look, "flame_brightness": float(self.domain.flame_brightness),
                "density": dens[live].astype(np.float16)}
         if temp is not None:
             out["temperature"] = temp[live].astype(np.float16)

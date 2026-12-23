@@ -43,6 +43,7 @@ struct Closures
     float4 col_d;  // colour passes (Cycles' surface_shader_diffuse / _glossy / _transmission): diffuse, sheen, sss
     float4 col_g;  // coat, metal, specular, glass reflection
     float4 col_t;  // glass refraction
+    int only_t;    // a refraction node (matgraph.slang): the glass lobe reflects nothing
     int thin;      // film's thin-walled remainder: the glass lobe only reflects (what it transmits passed straight)
     // OpenPBR additions
     float3 t, b;   // tangent frame of the anisotropic lobes (onb_x when isotropic, as before)
@@ -709,6 +710,7 @@ Lobe ggx_eval(int kind, Closures c, float2 alpha2, float eta, float es, float3 w
     float4 tran = float4(0.0);
     if (kind == 3)
     {
+        if (c.only_t == 1) { refl = float4(0.0); fr = float4(0.0); }
         tran = c.glass_tt * (float4(1.0) - fr);
         if (fresnel_dielectric(cos_hi, eta).x >= 1.0) tran = float4(0.0);
     }
@@ -778,6 +780,7 @@ LobeSample ggx_sample(int kind, Closures c, float2 alpha2, float eta, float es, 
     {
         float2 fd = fresnel_dielectric(cos_hi, eta);
         cos_ho = fd.y;
+        if (c.only_t == 1) { refl = float4(0.0); fr = float4(0.0); }
         tran = c.glass_tt * (float4(1.0) - fr);
         if (fd.x >= 1.0) tran = float4(0.0);
     }

@@ -11,6 +11,12 @@ import spectral;
 // own. With several, g_vol_i says which one the reads below mean: vol_run leaves it at the one a path scattered in
 extern static const int VOL_COUNT = 1;
 extern static const bool VOL_GLOW = false;
+extern static const bool VOL_TINT = false;   // one has colours of its own at every voxel (g_vol_rgb)
+extern static const bool VOL_LIGHT = false;  // surfaces look for glowing gas with light samples (vol_light)
+// the ray that vol_run follows left a surface where such a light sample was taken: the density of its direction there (0: not
+// so) and how far from there it starts
+static float g_vl_pdf = 0.0;
+static float g_vl_dist = 0.0;
 static int g_vol_i = 0;
 static float4 g_vol_lam = float4(0.0);  // the path's wavelengths, for the volumes' own colours (set by vol_col4)
 static int g_vol_spec = 0;
@@ -139,6 +145,18 @@ float4 vol_col4(float4 lam, int spec)
     return float4(v.col.x, v.col.y, v.col.z, v.col.y);
 }
 
+// the scattering colour at a place, for a volume with colours of its own
+float4 vol_tint(Corners c, float4 lam, int spec, float4 col4)
+{
+    if (R.g_vol_fx[4 * g_vol_i + 3].x == 0.0) return col4;
+    float4 s = float4(0.0);
+    for (int n = 0; n < 8; n++)
+        if (c.i[n] >= 0) s += float4(R.g_vol_rgb[2 * c.i[n]].xyz, 1.0) * c.w[n];
+    if (s.w <= 0.0) return col4;
+    float3 rgb = s.xyz / s.w;
+    return spec == 1 ? rgb_refl4(rgb, lam) : float4(rgb, rgb.y);
+}
+
 float4 vol_k4(float4 lam, int spec)
 {
     VolInfo v = R.g_vol[g_vol_i];
@@ -183,6 +201,14 @@ float4 vol_emit(VolInfo v, Corners c, float4 lam, int spec)
 // The free glow (volume.py Volume.glow): a colour that goes over to a second one as the channel rises to 1
 float4 vol_glow(Corners c, float4 lam, int spec)
 {
+    if (VOL_TINT && R.g_vol_fx[4 * g_vol_i + 3].x != 0.0)
+    {
+        float3 e = float3(0.0);
+        for (int n = 0; n < 8; n++)
+            if (c.i[n] >= 0) e += R.g_vol_rgb[2 * c.i[n] + 1].xyz * c.w[n];
+        if (spec == 1) return rgb_emit4(e, lam);
+        return float4(e, e.y);
+    }
     float g = 0.0;
     for (int n = 0; n < 8; n++)
         if (c.i[n] >= 0) g += R.g_vol_glow[c.i[n]] * c.w[n];
@@ -195,6 +221,75 @@ float4 vol_glow(Corners c, float4 lam, int spec)
 
 float avg4v(float4 a) { return 0.25 * (a.x + a.y + a.z + a.w); }
 float max4v(float4 a) { return max(max(a.x, a.y), max(a.z, a.w)); }
+
+// --- glowing gas as a light: a point in a leaf picked by how much it shines, evenly inside it. Balanced with the light that
+// rays pick up on their way (vl_share), so both together count it once
+float4 vol_shine(Corners c, float4 lam, int spec)
+{
+    VolInfo v = R.g_vol[g_vol_i];
+    float4 e = float4(0.0);
+    if (v.kab.w > 0.0) e += vol_emit(v, c, lam, spec);
+    if (VOL_GLOW) e += vol_glow(c, lam, spec);
+    return e;
+}
+
+int vol_cell(VolInfo v, int3 c) { return vol_cell0() + (c.z * v.dim.y + c.y) * v.dim.x + c.x; }
+
+// How deep the glowing part is, about [m]. A ray meets a stretch of gas and a light sample a point of it: with this both
+// densities are per direction and can be compared (any length gives the right light, a fitting one the least noise)
+float vl_depth() { return R.g_vol_fx[4 * g_vol_i + 3].y; }
+
+// the share of the light that a ray finds itself at distance t in leaf ``cell``
+float vl_share(int cell, float t)
+{
+    if (!VOL_LIGHT || g_vl_pdf <= 0.0) return 1.0;
+    float d = g_vl_dist + t;
+    float pl = R.g_vol_lp[cell] * d * d * vl_depth();
+    return g_vl_pdf * g_vl_pdf / (g_vl_pdf * g_vl_pdf + pl * pl);
+}
+
+struct VolLight
+{
+    float3 y;
+    float p;     // its chance per volume times the depth; 0: none
+    float deep;  // vl_depth
+    int vol;
+};
+
+VolLight vol_light(float u, float3 r)
+{
+    VolLight l = (VolLight)0;
+    int n = R.g_vol_li[0].x;
+    if (n == 0) return l;
+    int a = 1, b = n;
+    while (a < b)
+    {
+        int k = (a + b) / 2;
+        if (R.g_vol_lc[k] > u) b = k;
+        else a = k + 1;
+    }
+    int was = g_vol_i;
+    g_vol_i = l.vol = R.g_vol_li[a].x;
+    VolInfo v = R.g_vol[g_vol_i];
+    int k = R.g_vol_li[a].y;
+    int3 c = int3(k % v.dim.x, (k / v.dim.x) % v.dim.y, k / (v.dim.x * v.dim.y));
+    int cell = vol_cell(v, c);
+    l.y = v.org.xyz + (float3((v.lo.xyz + c) * 8) + 8.0 * r - float3(0.5)) / v.org.w;
+    l.deep = vl_depth();
+    l.p = R.g_vol_lp[cell] * l.deep;
+    g_vol_i = was;
+    return l;
+}
+
+float4 vol_light_le(int vol, float3 y, float4 lam, int spec)
+{
+    int was = g_vol_i;
+    g_vol_i = vol;
+    VolInfo v = R.g_vol[vol];
+    float4 e = vol_shine(corners(v, (y - v.org.xyz) * v.org.w + float3(0.5)), lam, spec);
+    g_vol_i = was;
+    return e;
+}
 
 // One volume's walk along a ray over its leaves, and the next place in it where something may happen (vol_run_many)
 struct VolWalk
@@ -290,6 +385,7 @@ VolEvent vol_run_many(float3 o, float3 d, float t0, float t1, float4 lam, int sp
         Corners c8 = corners(v, (o + d * tt - v.org.xyz) * v.org.w + float3(0.5));
         float rho = read_dens(c8) * v.col_c.w;
         float4 col = spec == 1 ? spec4(v.col_c.xyz, lam) : float4(v.col.xyz, v.col.y);
+        if (VOL_TINT) col = vol_tint(c8, lam, spec, col);
         float4 k4 = spec == 1 ? max(float4(1.0) - spec4(v.sac_c.xyz, lam), float4(0.0)) : float4(v.kab.xyz, v.kab.y);
         float4 ss = col * rho;
         float4 sa = max(float4(1.0) - col, float4(0.0)) * k4 * rho;
@@ -311,8 +407,12 @@ VolEvent vol_run_many(float3 o, float3 d, float t0, float t1, float4 lam, int sp
         }
         else
         {
-            if (v.kab.w > 0.0) ev.le += ev.beta * vol_emit(v, c8, lam, spec) / m;
-            if (VOL_GLOW) ev.le += ev.beta * vol_glow(c8, lam, spec) / m;
+            if (VOL_LIGHT) ev.le += ev.beta * vol_shine(c8, lam, spec) * (vl_share(vol_cell(v, w[at].cell), tt) / m);
+            else
+            {
+                if (v.kab.w > 0.0) ev.le += ev.beta * vol_emit(v, c8, lam, spec) / m;
+                if (VOL_GLOW) ev.le += ev.beta * vol_glow(c8, lam, spec) / m;
+            }
             float pa = avg4v(sa) / m;
             float ps = avg4v(ss) / m;
             float u = randf(r);
@@ -402,6 +502,7 @@ VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4,
     float t = ta;
     int count = 0;
     float dscale = v.col_c.w;
+    const float4 col0 = col4;
     while (t < tb)
     {
         float te = min(min(tnext.x, tnext.y), min(tnext.z, tb));
@@ -416,6 +517,7 @@ VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4,
                 if (tt >= te) break;
                 Corners c8 = corners(v, og + dg * tt);
                 float rho = read_dens(c8) * dscale;
+                if (VOL_TINT) col4 = vol_tint(c8, g_vol_lam, g_vol_spec, col0);
                 float4 ss = col4 * rho;
                 float4 sa = max(float4(1.0) - col4, float4(0.0)) * k4 * rho;
                 float4 sn = max(float4(m) - ss - sa, float4(0.0));
@@ -442,8 +544,12 @@ VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4,
                 }
                 else
                 {
-                    if (v.kab.w > 0.0) ev.le = ev.le + ev.beta * vol_emit(v, c8, lam, spec) * (1.0 / m);
-                    if (VOL_GLOW) ev.le = ev.le + ev.beta * vol_glow(c8, lam, spec) * (1.0 / m);
+                    if (VOL_LIGHT) ev.le += ev.beta * vol_shine(c8, lam, spec) * (vl_share(vol_cell(v, cell), tt) / m);
+                    else
+                    {
+                        if (v.kab.w > 0.0) ev.le = ev.le + ev.beta * vol_emit(v, c8, lam, spec) * (1.0 / m);
+                        if (VOL_GLOW) ev.le = ev.le + ev.beta * vol_glow(c8, lam, spec) * (1.0 / m);
+                    }
                     float pa = avg4v(sa) / m;
                     float ps = avg4v(ss) / m;
                     float u = randf(r);
@@ -546,6 +652,13 @@ float vol_rho(float3 x)
     return read_dens(corners(v, (x - v.org.xyz) * v.org.w + float3(0.5))) * v.col_c.w;
 }
 
+// the scattering colour at x (``col4``: the volume's own)
+float4 vol_tint_at(float3 x, float4 lam, int spec, float4 col4)
+{
+    VolInfo v = R.g_vol[g_vol_i];
+    return vol_tint(corners(v, (x - v.org.xyz) * v.org.w + float3(0.5)), lam, spec, col4);
+}
+
 // Equiangular angle theta in [ta, tb] (film.slang: x = foot + d D tan(theta), so the phase angle has cos = -sin(theta))
 // picked in proportion to the HG phase too, piecewise constant over 16 bins: forward-scattering fog (g 0.75) has a
 // phase peak 30x its mean that plain equiangular samples leave as sparkles. Returns (theta, pdf of theta).
@@ -602,6 +715,17 @@ float4 vol_tr_one(float3 o, float3 d, float dist, float4 col4, float4 k4, float 
     n = clamp(n, 1, 256);
     h = len / float(n);
     float4 kt = col4 + max(float4(1.0) - col4, float4(0.0)) * k4;  // sigma_t per unit density
+    if (VOL_TINT)
+    {
+        float4 sum = float4(0.0);
+        for (int i = 0; i < n; i++)
+        {
+            Corners c = corners(v, (o + d * (sp.x + (float(i) + u) * h) - v.org.xyz) * v.org.w + float3(0.5));
+            float4 col = vol_tint(c, g_vol_lam, g_vol_spec, col4);
+            sum += (col + max(float4(1.0) - col, float4(0.0)) * k4) * (read_dens(c) * v.col_c.w);
+        }
+        return exp(-sum * h);
+    }
     float depth = 0.0;
     for (int i = 0; i < n; i++) depth += vol_rho(o + d * (sp.x + (float(i) + u) * h));
     return exp(-kt * (depth * h));

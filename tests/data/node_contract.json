@@ -87,6 +87,22 @@
    "type": "float"
   }
  },
+ "attribute_transfer@1": {
+  "inputs": [
+   "geometry",
+   "source",
+   "index"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "nearest place",
+   "index": 0,
+   "names": "Cd",
+   "on": "point"
+  }
+ },
  "bake@1": {
   "inputs": [
    "geometry",
@@ -223,6 +239,64 @@
    ]
   }
  },
+ "bundle_join@1": {
+  "inputs": [
+   "bundles"
+  ],
+  "outputs": [
+   "bundle"
+  ],
+  "params": {}
+ },
+ "bundle_names@1": {
+  "inputs": [
+   "bundle"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "deep": true,
+   "kind": "anything",
+   "like": ""
+  }
+ },
+ "bundle_put@1": {
+  "inputs": [
+   "bundle",
+   "value",
+   "geometry",
+   "text",
+   "field",
+   "shader",
+   "inner"
+  ],
+  "outputs": [
+   "bundle"
+  ],
+  "params": {
+   "name": "item"
+  }
+ },
+ "bundle_take@1": {
+  "inputs": [
+   "bundle"
+  ],
+  "outputs": [
+   "value",
+   "geometry",
+   "text",
+   "field",
+   "shader",
+   "inner",
+   "exists",
+   "bundle"
+  ],
+  "params": {
+   "name": "item",
+   "remove": false
+  }
+ },
  "character_body@1": {
   "inputs": [],
   "outputs": [
@@ -253,6 +327,114 @@
    "sound_material": "auto"
   }
  },
+ "curve_fillet@1": {
+  "inputs": [
+   "geometry",
+   "radius"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "count": 8,
+   "limit": true,
+   "radius": 0.25
+  }
+ },
+ "curve_from_edges@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "angle": 30.0,
+   "edges": "all"
+  }
+ },
+ "curve_info@1": {
+  "inputs": [
+   "step"
+  ],
+  "outputs": [
+   "curve",
+   "place",
+   "count",
+   "share",
+   "length",
+   "next",
+   "found"
+  ],
+  "params": {
+   "step": 0
+  }
+ },
+ "curve_make@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group",
+   "by"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": 0,
+   "loop": false
+  }
+ },
+ "curve_normal@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "side",
+   "tilt"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "how": "least twist",
+   "side": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "tilt": 0.0
+  }
+ },
+ "curve_point@1": {
+  "inputs": [
+   "curve",
+   "place",
+   "by"
+  ],
+  "outputs": [
+   "index",
+   "count"
+  ],
+  "params": {
+   "curve": 0,
+   "place": 0
+  }
+ },
+ "curve_quad@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "filled": false,
+   "height": 2.0,
+   "offset": 0.5,
+   "shape": "rectangle",
+   "top": 1.0,
+   "width": 2.0
+  }
+ },
  "curve_resample@1": {
   "inputs": [
    "geometry"
@@ -264,6 +446,36 @@
    "by": "count",
    "count": 50,
    "spacing": 0.05
+  }
+ },
+ "curve_reverse@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "curve_sample@1": {
+  "inputs": [
+   "target",
+   "value",
+   "at",
+   "curve"
+  ],
+  "outputs": [
+   "value",
+   "position",
+   "tangent",
+   "side"
+  ],
+  "params": {
+   "all": false,
+   "at": 0.0,
+   "curve": 0,
+   "measure": "share"
   }
  },
  "curve_shape@1": {
@@ -323,6 +535,60 @@
    "radius": 0.02,
    "sides": 12,
    "twist": 0.0
+  }
+ },
+ "curve_tube@2": {
+  "inputs": [
+   "geometry",
+   "outline"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "radius": 0.02,
+   "sides": 12,
+   "twist": 0.0
+  }
+ },
+ "edge_paths@1": {
+  "inputs": [
+   "end",
+   "cost"
+  ],
+  "outputs": [
+   "next",
+   "cost"
+  ],
+  "params": {
+   "cost": 1.0,
+   "length": false
+  }
+ },
+ "edge_paths_curves@1": {
+  "inputs": [
+   "geometry",
+   "start",
+   "next"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "next": -1
+  }
+ },
+ "edge_paths_on@1": {
+  "inputs": [
+   "start",
+   "next"
+  ],
+  "outputs": [
+   "value",
+   "passes"
+  ],
+  "params": {
+   "next": -1
   }
  },
  "effect_output@1": {
@@ -1375,6 +1641,41 @@
    "spatter": -1
   }
  },
+ "file_geometry@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "objects": "",
+   "offset": 0.0,
+   "path": "",
+   "scale": 1.0,
+   "speed": 1.0
+  }
+ },
+ "file_shape@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "file": "",
+   "scale": 1.0,
+   "up": "z"
+  }
+ },
+ "file_table@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "between": "comma",
+   "file": "",
+   "place": "x y z"
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [
@@ -1798,6 +2099,47 @@
    "style": "auto"
   }
  },
+ "function_input@1": {
+  "inputs": [
+   "unwired"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "kind": "number",
+   "name": "a"
+  }
+ },
+ "function_repeat@1": {
+  "inputs": [
+   "function",
+   "start"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "count": "i",
+   "name": "a",
+   "times": 4
+  }
+ },
+ "function_use@1": {
+  "inputs": [
+   "function",
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "names": "a b c d"
+  }
+ },
  "gas_advect@1": {
   "inputs": [
    "geometry"
@@ -1866,6 +2208,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -1912,6 +2255,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -1958,6 +2302,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -2558,6 +2903,150 @@
   ],
   "params": {}
  },
+ "instance_info@1": {
+  "inputs": [],
+  "outputs": [
+   "matrix",
+   "position",
+   "rotation",
+   "scale",
+   "thing",
+   "low",
+   "high",
+   "own_low",
+   "own_high"
+  ],
+  "params": {}
+ },
+ "instance_make@1": {
+  "inputs": [
+   "things"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "instance_on_points@1": {
+  "inputs": [
+   "points",
+   "things",
+   "where",
+   "pick",
+   "rotation",
+   "scale"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "pick": -1,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "together": false
+  }
+ },
+ "instance_realize@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "levels": 0
+  }
+ },
+ "instance_set_transform@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "matrix"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "instance_split@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group"
+  ],
+  "outputs": [
+   "geometry",
+   "group"
+  ],
+  "params": {
+   "group": 0,
+   "on": "prim"
+  }
+ },
+ "instance_to_points@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "size"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "size": 0.05
+  }
+ },
+ "instance_transform@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "move",
+   "rotation",
+   "scale",
+   "pivot"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "space": "own"
+  }
+ },
  "lightning@1": {
   "inputs": [
    "path"
@@ -2656,6 +3145,507 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "list_count@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "points",
+   "faces",
+   "curves",
+   "corners",
+   "copies"
+  ],
+  "params": {}
+ },
+ "list_filter@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "kept",
+   "rest"
+  ],
+  "params": {
+   "on": "point"
+  }
+ },
+ "list_make@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "count": 10,
+   "name": "value"
+  }
+ },
+ "list_of@1": {
+  "inputs": [
+   "values",
+   "texts",
+   "lists"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "name": "value"
+  }
+ },
+ "look_ao@1": {
+  "inputs": [
+   "distance",
+   "normal",
+   "colour"
+  ],
+  "outputs": [
+   "open",
+   "colour"
+  ],
+  "params": {
+   "colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "distance": 1.0,
+   "inside": false,
+   "samples": 8
+  }
+ },
+ "look_bevel@1": {
+  "inputs": [
+   "radius",
+   "normal"
+  ],
+  "outputs": [
+   "normal",
+   "edge"
+  ],
+  "params": {
+   "radius": 0.01,
+   "samples": 4
+  }
+ },
+ "look_bump@1": {
+  "inputs": [
+   "height",
+   "strength",
+   "distance",
+   "normal_map",
+   "normal"
+  ],
+  "outputs": [
+   "normal"
+  ],
+  "params": {
+   "distance": 0.01,
+   "map_space": "tangent",
+   "strength": 1.0
+  }
+ },
+ "look_camera@1": {
+  "inputs": [],
+  "outputs": [
+   "vector",
+   "depth",
+   "distance"
+  ],
+  "params": {}
+ },
+ "look_displace@1": {
+  "inputs": [
+   "height",
+   "vector",
+   "middle",
+   "scale",
+   "normal"
+  ],
+  "outputs": [
+   "move"
+  ],
+  "params": {
+   "height": 0.0,
+   "middle": 0.5,
+   "scale": 0.1,
+   "space": "tangent"
+  }
+ },
+ "look_edge@1": {
+  "inputs": [
+   "size"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "pixels": false,
+   "size": 0.01
+  }
+ },
+ "look_face@1": {
+  "inputs": [],
+  "outputs": [
+   "view",
+   "true_normal",
+   "tangent",
+   "parametric",
+   "back",
+   "pointiness",
+   "island"
+  ],
+  "params": {}
+ },
+ "look_falloff@1": {
+  "inputs": [
+   "strength",
+   "smooth"
+  ],
+  "outputs": [
+   "quadratic",
+   "linear",
+   "constant"
+  ],
+  "params": {
+   "smooth": 0.0,
+   "strength": 1.0
+  }
+ },
+ "look_fresnel@1": {
+  "inputs": [
+   "ior",
+   "blend",
+   "normal"
+  ],
+  "outputs": [
+   "fresnel",
+   "layer",
+   "facing"
+  ],
+  "params": {
+   "blend": 0.5,
+   "ior": 1.45
+  }
+ },
+ "look_gas@1": {
+  "inputs": [],
+  "outputs": [
+   "colour",
+   "density",
+   "flame",
+   "temperature"
+  ],
+  "params": {}
+ },
+ "look_lamp@1": {
+  "inputs": [
+   "light"
+  ],
+  "outputs": [
+   "colour",
+   "place",
+   "direction",
+   "distance"
+  ],
+  "params": {
+   "light": 0
+  }
+ },
+ "look_light@1": {
+  "inputs": [
+   "normal",
+   "roughness",
+   "light",
+   "softness"
+  ],
+  "outputs": [
+   "light",
+   "shadow",
+   "brightness"
+  ],
+  "params": {
+   "kind": "matt",
+   "light": -1,
+   "roughness": 0.5,
+   "softness": 0.0
+  }
+ },
+ "look_lobe@1": {
+  "inputs": [
+   "colour",
+   "roughness",
+   "ior",
+   "anisotropy",
+   "tangent",
+   "normal",
+   "edge",
+   "strength",
+   "radius",
+   "scale",
+   "size",
+   "smooth"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "anisotropy": 0.0,
+   "colour": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "edge": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "ior": 1.5,
+   "kind": "matt",
+   "radius": [
+    1.0,
+    0.2,
+    0.1
+   ],
+   "roughness": 0.5,
+   "scale": 0.05,
+   "size": 0.5,
+   "smooth": 0.0,
+   "strength": 1.0
+  }
+ },
+ "look_mix@1": {
+  "inputs": [
+   "a",
+   "b",
+   "factor"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "factor": 0.5,
+   "mode": "mix"
+  }
+ },
+ "look_object@1": {
+  "inputs": [],
+  "outputs": [
+   "place",
+   "colour",
+   "index",
+   "random"
+  ],
+  "params": {}
+ },
+ "look_output@1": {
+  "inputs": [
+   "geometry",
+   "shader",
+   "move",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "name": ""
+  }
+ },
+ "look_pass@1": {
+  "inputs": [
+   "shader",
+   "value"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "name": "mask"
+  }
+ },
+ "look_path@1": {
+  "inputs": [],
+  "outputs": [
+   "camera",
+   "shadow",
+   "diffuse",
+   "glossy",
+   "sharp",
+   "transmission",
+   "volume",
+   "length",
+   "depth",
+   "diffuse_depth",
+   "glossy_depth",
+   "transmission_depth",
+   "passed"
+  ],
+  "params": {}
+ },
+ "look_place@1": {
+  "inputs": [],
+  "outputs": [
+   "generated",
+   "object",
+   "uv",
+   "normal",
+   "camera",
+   "window",
+   "reflection"
+  ],
+  "params": {}
+ },
+ "look_ray@1": {
+  "inputs": [
+   "from",
+   "direction",
+   "length"
+  ],
+  "outputs": [
+   "hit",
+   "distance",
+   "position",
+   "normal"
+  ],
+  "params": {
+   "length": 1.0
+  }
+ },
+ "look_space@1": {
+  "inputs": [
+   "vector"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "from": "world",
+   "kind": "vector",
+   "to": "object"
+  }
+ },
+ "look_surface@1": {
+  "inputs": [
+   "colour",
+   "metallic",
+   "roughness",
+   "ior",
+   "opacity",
+   "normal",
+   "diffuse_roughness",
+   "subsurface",
+   "subsurface_radius",
+   "subsurface_scale",
+   "specular",
+   "specular_tint",
+   "anisotropy",
+   "tangent",
+   "transmission",
+   "coat",
+   "coat_roughness",
+   "coat_ior",
+   "coat_tint",
+   "sheen",
+   "sheen_roughness",
+   "sheen_tint",
+   "glow_colour",
+   "glow",
+   "film_thickness",
+   "film_ior"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "anisotropy": 0.0,
+   "coat": 0.0,
+   "coat_ior": 1.5,
+   "coat_roughness": 0.03,
+   "coat_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "colour": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "diffuse_roughness": 0.0,
+   "film_ior": 1.33,
+   "film_thickness": 0.0,
+   "glow": 0.0,
+   "glow_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "ior": 1.5,
+   "metallic": 0.0,
+   "opacity": 1.0,
+   "roughness": 0.5,
+   "sheen": 0.0,
+   "sheen_roughness": 0.5,
+   "sheen_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "specular": 0.5,
+   "specular_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "subsurface": 0.0,
+   "subsurface_radius": [
+    1.0,
+    0.2,
+    0.1
+   ],
+   "subsurface_scale": 0.05,
+   "thin": false,
+   "transmission": 0.0
+  }
+ },
+ "look_volume@1": {
+  "inputs": [
+   "density",
+   "colour",
+   "absorb",
+   "anisotropy",
+   "glow_colour",
+   "glow"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "absorb": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "anisotropy": 0.0,
+   "colour": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "density": 1.0,
+   "glow": 0.0,
+   "glow_colour": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
  },
  "mask_ao@1": {
   "inputs": [
@@ -3124,6 +4114,32 @@
    "strength": 1.0
   }
  },
+ "material_change@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "index"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "replace",
+   "index": 0,
+   "new": "glass",
+   "old": "steel"
+  }
+ },
+ "material_info@1": {
+  "inputs": [],
+  "outputs": [
+   "value",
+   "index"
+  ],
+  "params": {
+   "material": "steel"
+  }
+ },
  "merge@1": {
   "inputs": [
    "objects"
@@ -3243,6 +4259,185 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "near_accumulate@1": {
+  "inputs": [
+   "value",
+   "group"
+  ],
+  "outputs": [
+   "leading",
+   "trailing",
+   "total"
+  ],
+  "params": {
+   "group": 0
+  }
+ },
+ "near_blur@1": {
+  "inputs": [
+   "value",
+   "times",
+   "weight"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "times": 1,
+   "weight": 1.0
+  }
+ },
+ "near_cluster@1": {
+  "inputs": [
+   "position",
+   "distance",
+   "group",
+   "where"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "distance": 0.05,
+   "group": 0,
+   "how": "round one"
+  }
+ },
+ "near_element@1": {
+  "inputs": [
+   "target",
+   "position"
+  ],
+  "outputs": [
+   "index",
+   "distance"
+  ],
+  "params": {
+   "on": "point"
+  }
+ },
+ "near_index@1": {
+  "inputs": [
+   "target",
+   "value",
+   "index"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "clamp": false,
+   "index": 0,
+   "on": "point"
+  }
+ },
+ "near_neighbour@1": {
+  "inputs": [
+   "position",
+   "group"
+  ],
+  "outputs": [
+   "index",
+   "found"
+  ],
+  "params": {
+   "group": 0
+  }
+ },
+ "near_on@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "on": "prim"
+  }
+ },
+ "near_ray@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position",
+   "direction",
+   "length"
+  ],
+  "outputs": [
+   "hit",
+   "position",
+   "normal",
+   "distance",
+   "value"
+  ],
+  "params": {
+   "direction": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "length": 100.0,
+   "read": "mixed"
+  }
+ },
+ "near_statistics@1": {
+  "inputs": [
+   "value",
+   "group"
+  ],
+  "outputs": [
+   "mean",
+   "median",
+   "least",
+   "most",
+   "deviation",
+   "variance"
+  ],
+  "params": {
+   "group": 0
+  }
+ },
+ "near_surface@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position",
+   "group",
+   "own_group"
+  ],
+  "outputs": [
+   "value",
+   "position",
+   "normal",
+   "distance",
+   "inside",
+   "found"
+  ],
+  "params": {
+   "group": 0,
+   "own_group": 0,
+   "to": "faces"
+  }
+ },
+ "near_uv@1": {
+  "inputs": [
+   "target",
+   "value",
+   "uv"
+  ],
+  "outputs": [
+   "value",
+   "found"
+  ],
+  "params": {
+   "map": "uv",
+   "uv": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
  },
  "objects_to_points@1": {
   "inputs": [
@@ -3831,6 +5026,23 @@
    "scale": 1.0
   }
  },
+ "pyro_preset@4": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "detail": 1.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "preset": "campfire",
+   "scale": 1.0
+  }
+ },
  "randomize@1": {
   "inputs": [
    "objects"
@@ -3976,6 +5188,49 @@
    "seed": 0
   }
  },
+ "scene_bone@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "place",
+   "moved",
+   "local",
+   "rest",
+   "head",
+   "tail",
+   "length",
+   "exists"
+  ],
+  "params": {
+   "bone": ""
+  }
+ },
+ "scene_camera@1": {
+  "inputs": [],
+  "outputs": [
+   "place",
+   "position",
+   "toward",
+   "lens",
+   "angle",
+   "sensor",
+   "aspect",
+   "target_distance",
+   "view"
+  ],
+  "params": {
+   "far": 1000.0,
+   "near": 0.1
+  }
+ },
+ "scene_final@1": {
+  "inputs": [],
+  "outputs": [
+   "value"
+  ],
+  "params": {}
+ },
  "sculpt_extract@1": {
   "inputs": [
    "field"
@@ -4016,6 +5271,85 @@
   ],
   "params": {
    "density": 1000.0
+  }
+ },
+ "shape_bounds@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry",
+   "low",
+   "high"
+  ],
+  "params": {
+   "radius": false
+  }
+ },
+ "shape_hull@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "shape_join@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "distance",
+   "distance": 0.001,
+   "group": 0
+  }
+ },
+ "shape_name@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "name": "part"
+  }
+ },
+ "shape_repeat@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "times"
+  ],
+  "outputs": [
+   "geometry",
+   "copy"
+  ],
+  "params": {
+   "on": "point",
+   "times": 1
+  }
+ },
+ "shape_sort@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group",
+   "by"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "down": false,
+   "group": 0,
+   "on": "point"
   }
  },
  "shell@1": {
@@ -4643,6 +5977,222 @@
    "seed": 0
   }
  },
+ "text_change@1": {
+  "inputs": [
+   "text",
+   "find",
+   "with"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "change": "upper case",
+   "ends": "both",
+   "find": "",
+   "length": 10,
+   "spaces": true,
+   "start": 0,
+   "text": "",
+   "with": ""
+  }
+ },
+ "text_file@1": {
+  "inputs": [
+   "file"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "file": ""
+  }
+ },
+ "text_find@1": {
+  "inputs": [
+   "text",
+   "find"
+  ],
+  "outputs": [
+   "length",
+   "first",
+   "count",
+   "has",
+   "starts",
+   "ends",
+   "same"
+  ],
+  "params": {
+   "find": "",
+   "from": "start",
+   "text": ""
+  }
+ },
+ "text_format@1": {
+  "inputs": [
+   "form",
+   "a",
+   "b",
+   "c",
+   "d",
+   "texts"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "form": "{}"
+  }
+ },
+ "text_from_number@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "base": 10,
+   "decimals": 2,
+   "digits": 0,
+   "value": 0.0,
+   "whole": false
+  }
+ },
+ "text_from_points@1": {
+  "inputs": [
+   "geometry",
+   "index"
+  ],
+  "outputs": [
+   "text",
+   "exists"
+  ],
+  "params": {
+   "index": 0,
+   "name": "text",
+   "on": "point"
+  }
+ },
+ "text_join@1": {
+  "inputs": [
+   "texts",
+   "list"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "between": "",
+   "name": "text"
+  }
+ },
+ "text_names@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "list",
+   "count"
+  ],
+  "params": {
+   "of": "attributes",
+   "on": "anything",
+   "type": "anything"
+  }
+ },
+ "text_number@1": {
+  "inputs": [
+   "text"
+  ],
+  "outputs": [
+   "value",
+   "length"
+  ],
+  "params": {
+   "base": 10,
+   "text": "",
+   "whole": false
+  }
+ },
+ "text_shape@1": {
+  "inputs": [
+   "text",
+   "size"
+  ],
+  "outputs": [
+   "geometry",
+   "rest"
+  ],
+  "params": {
+   "across": "left",
+   "deep": 0.1,
+   "font": "",
+   "height": 0.0,
+   "kerning": true,
+   "lines": 1.0,
+   "make": "solid",
+   "over": "overflow",
+   "pivot": "middle",
+   "size": 1.0,
+   "smooth": 8,
+   "spacing": 1.0,
+   "text": "Text",
+   "up": "first line",
+   "width": 0.0,
+   "words": 1.0
+  }
+ },
+ "text_split@1": {
+  "inputs": [
+   "text",
+   "at"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "at": ",",
+   "text": ""
+  }
+ },
+ "text_tags@1": {
+  "inputs": [
+   "filter",
+   "tags"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "filter": "",
+   "tags": ""
+  }
+ },
+ "text_text@1": {
+  "inputs": [],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "text": ""
+  }
+ },
+ "text_warning@1": {
+  "inputs": [
+   "geometry",
+   "show",
+   "message"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "level": "note",
+   "message": "Check this",
+   "show": false
+  }
+ },
  "transform@1": {
   "inputs": [
    "objects"
@@ -4688,6 +6238,1259 @@
     0.0,
     0.0
    ]
+  }
+ },
+ "uv_tangent@1": {
+  "inputs": [
+   "uv"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {}
+ },
+ "value_attribute@1": {
+  "inputs": [],
+  "outputs": [
+   "colour",
+   "vector",
+   "number",
+   "alpha"
+  ],
+  "params": {
+   "missing": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "Cd"
+  }
+ },
+ "value_blackbody@1": {
+  "inputs": [
+   "kelvin"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "kelvin": 1500.0
+  }
+ },
+ "value_boolean@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "a": false,
+   "b": false,
+   "operation": "and"
+  }
+ },
+ "value_brick@1": {
+  "inputs": [
+   "at",
+   "colour_1",
+   "colour_2",
+   "mortar_colour",
+   "scale",
+   "mortar",
+   "smooth",
+   "bias",
+   "width",
+   "height",
+   "offset",
+   "squash"
+  ],
+  "outputs": [
+   "colour",
+   "mortar_mask"
+  ],
+  "params": {
+   "bias": 0.0,
+   "colour_1": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "colour_2": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "height": 0.25,
+   "mortar": 0.02,
+   "mortar_colour": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "offset": 0.5,
+   "offset_every": 2,
+   "scale": 5.0,
+   "smooth": 0.1,
+   "squash": 1.0,
+   "squash_every": 2,
+   "width": 0.5
+  }
+ },
+ "value_checker@1": {
+  "inputs": [
+   "at",
+   "colour_1",
+   "colour_2",
+   "scale"
+  ],
+  "outputs": [
+   "colour",
+   "value"
+  ],
+  "params": {
+   "colour_1": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "colour_2": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "scale": 5.0
+  }
+ },
+ "value_choose@1": {
+  "inputs": [
+   "which",
+   "first",
+   "second",
+   "third",
+   "fourth",
+   "fifth",
+   "sixth",
+   "seventh",
+   "eighth"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "menu": "",
+   "pick": "",
+   "which": 0
+  }
+ },
+ "value_clamp@1": {
+  "inputs": [
+   "value",
+   "low",
+   "high"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "high": 1.0,
+   "low": 0.0
+  }
+ },
+ "value_code@1": {
+  "inputs": [
+   "a",
+   "b",
+   "c",
+   "d",
+   "code"
+  ],
+  "outputs": [
+   "value",
+   "second",
+   "third"
+  ],
+  "params": {
+   "a": 5.0,
+   "b": 0.0,
+   "c": 0.0,
+   "code": "out = noise(@P * $a) * 0.5 + 0.5",
+   "d": 0.0
+  }
+ },
+ "value_colour@1": {
+  "inputs": [],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "colour": [
+    0.8,
+    0.8,
+    0.8
+   ]
+  }
+ },
+ "value_colour_adjust@1": {
+  "inputs": [
+   "colour",
+   "hue",
+   "saturation",
+   "value",
+   "brightness",
+   "contrast",
+   "gamma",
+   "invert",
+   "factor"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "brightness": 0.0,
+   "colour": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "contrast": 0.0,
+   "factor": 1.0,
+   "gamma": 1.0,
+   "hue": 0.5,
+   "invert": 0.0,
+   "saturation": 1.0,
+   "value": 1.0
+  }
+ },
+ "value_combine@1": {
+  "inputs": [
+   "x",
+   "y",
+   "z"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "as": "vector",
+   "x": 0.0,
+   "y": 0.0,
+   "z": 0.0
+  }
+ },
+ "value_compare@1": {
+  "inputs": [
+   "a",
+   "b",
+   "epsilon",
+   "limit"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "by": "element",
+   "epsilon": 0.001,
+   "limit": 0.5,
+   "number": 0.0,
+   "operation": "greater_than",
+   "than": 0.0
+  }
+ },
+ "value_curve@1": {
+  "inputs": [
+   "value",
+   "factor"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "blue": "",
+   "curve": "0,0 1,1",
+   "factor": 1.0,
+   "green": "",
+   "red": ""
+  }
+ },
+ "value_gabor@1": {
+  "inputs": [
+   "at",
+   "scale",
+   "frequency",
+   "anisotropy",
+   "turn",
+   "axis"
+  ],
+  "outputs": [
+   "value",
+   "phase",
+   "intensity"
+  ],
+  "params": {
+   "anisotropy": 1.0,
+   "axis": [
+    1.0,
+    1.0,
+    0.0
+   ],
+   "dimensions": "2",
+   "frequency": 2.0,
+   "scale": 5.0,
+   "turn": 45.0
+  }
+ },
+ "value_gradient@1": {
+  "inputs": [
+   "at"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "kind": "linear"
+  }
+ },
+ "value_group@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "name": "picked",
+   "on": "point"
+  }
+ },
+ "value_ies@1": {
+  "inputs": [
+   "direction",
+   "strength"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "file": "",
+   "strength": 1.0
+  }
+ },
+ "value_image@1": {
+  "inputs": [
+   "at"
+  ],
+  "outputs": [
+   "colour",
+   "alpha"
+  ],
+  "params": {
+   "holds": "colour",
+   "image": "",
+   "outside": "repeat",
+   "smooth": true
+  }
+ },
+ "value_image_info@1": {
+  "inputs": [],
+  "outputs": [
+   "width",
+   "height",
+   "aspect",
+   "see_through"
+  ],
+  "params": {
+   "image": ""
+  }
+ },
+ "value_integer_math@1": {
+  "inputs": [
+   "a",
+   "b",
+   "c"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "a": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "b": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "c": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "operation": "add",
+   "parts": "number"
+  }
+ },
+ "value_magic@1": {
+  "inputs": [
+   "at",
+   "scale",
+   "distortion"
+  ],
+  "outputs": [
+   "colour",
+   "value"
+  ],
+  "params": {
+   "depth": 2,
+   "distortion": 1.0,
+   "scale": 5.0
+  }
+ },
+ "value_mapping@1": {
+  "inputs": [
+   "vector",
+   "move",
+   "turn",
+   "scale"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "kind": "point",
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "value_math@1": {
+  "inputs": [
+   "a",
+   "b",
+   "c"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "a": 0.5,
+   "b": 0.5,
+   "c": 0.5,
+   "clamp": false,
+   "operation": "add"
+  }
+ },
+ "value_matrix@1": {
+  "inputs": [
+   "c0r0",
+   "c0r1",
+   "c0r2",
+   "c0r3",
+   "c1r0",
+   "c1r1",
+   "c1r2",
+   "c1r3",
+   "c2r0",
+   "c2r1",
+   "c2r2",
+   "c2r3",
+   "c3r0",
+   "c3r1",
+   "c3r2",
+   "c3r3"
+  ],
+  "outputs": [
+   "matrix"
+  ],
+  "params": {
+   "c0r0": 1.0,
+   "c0r1": 0.0,
+   "c0r2": 0.0,
+   "c0r3": 0.0,
+   "c1r0": 0.0,
+   "c1r1": 1.0,
+   "c1r2": 0.0,
+   "c1r3": 0.0,
+   "c2r0": 0.0,
+   "c2r1": 0.0,
+   "c2r2": 1.0,
+   "c2r3": 0.0,
+   "c3r0": 0.0,
+   "c3r1": 0.0,
+   "c3r2": 0.0,
+   "c3r3": 1.0
+  }
+ },
+ "value_matrix_apply@1": {
+  "inputs": [
+   "vector",
+   "matrix"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "as": "point"
+  }
+ },
+ "value_matrix_cells@1": {
+  "inputs": [
+   "matrix"
+  ],
+  "outputs": [
+   "c0r0",
+   "c0r1",
+   "c0r2",
+   "c0r3",
+   "c1r0",
+   "c1r1",
+   "c1r2",
+   "c1r3",
+   "c2r0",
+   "c2r1",
+   "c2r2",
+   "c2r3",
+   "c3r0",
+   "c3r1",
+   "c3r2",
+   "c3r3"
+  ],
+  "params": {}
+ },
+ "value_matrix_math@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "matrix",
+   "possible"
+  ],
+  "params": {
+   "operation": "multiply"
+  }
+ },
+ "value_matrix_parts@1": {
+  "inputs": [
+   "matrix"
+  ],
+  "outputs": [
+   "move",
+   "turn",
+   "scale",
+   "determinant",
+   "u",
+   "stretch",
+   "v"
+  ],
+  "params": {}
+ },
+ "value_mix@1": {
+  "inputs": [
+   "factor",
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "clamp": false,
+   "clamp_factor": true,
+   "colour_a": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colour_b": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "factor": 0.5,
+   "mode": "mix"
+  }
+ },
+ "value_noise@1": {
+  "inputs": [
+   "at",
+   "w",
+   "scale",
+   "detail",
+   "roughness",
+   "lacunarity",
+   "offset",
+   "gain",
+   "distortion"
+  ],
+  "outputs": [
+   "value",
+   "colour"
+  ],
+  "params": {
+   "detail": 2.0,
+   "dimensions": "3",
+   "distortion": 0.0,
+   "gain": 1.0,
+   "kind": "fbm",
+   "lacunarity": 2.0,
+   "normalize": true,
+   "offset": 0.0,
+   "roughness": 0.5,
+   "scale": 5.0,
+   "w": 0.0
+  }
+ },
+ "value_number@1": {
+  "inputs": [],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "number": 1.0
+  }
+ },
+ "value_position@1": {
+  "inputs": [],
+  "outputs": [
+   "position",
+   "normal",
+   "index",
+   "random"
+  ],
+  "params": {}
+ },
+ "value_position_set@1": {
+  "inputs": [
+   "geometry",
+   "position",
+   "offset",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "offset": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "value_radial@1": {
+  "inputs": [
+   "at",
+   "sides",
+   "roundness"
+  ],
+  "outputs": [
+   "slice",
+   "number",
+   "width",
+   "turn"
+  ],
+  "params": {
+   "normalize": false,
+   "roundness": 0.0,
+   "sides": 5.0
+  }
+ },
+ "value_ramp@1": {
+  "inputs": [
+   "factor"
+  ],
+  "outputs": [
+   "colour",
+   "number"
+  ],
+  "params": {
+   "factor": 0.5,
+   "how": "linear",
+   "ramp": "0: 0 0 0, 1: 1 1 1"
+  }
+ },
+ "value_range@1": {
+  "inputs": [
+   "value",
+   "from_low",
+   "from_high",
+   "to_low",
+   "to_high",
+   "steps"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "clamp": true,
+   "from_high": 1.0,
+   "from_low": 0.0,
+   "how": "linear",
+   "steps": 4.0,
+   "to_high": 1.0,
+   "to_low": 0.0
+  }
+ },
+ "value_rotate_rotation@1": {
+  "inputs": [
+   "rotation",
+   "by"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "by": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "space": "global"
+  }
+ },
+ "value_rotate_vector@1": {
+  "inputs": [
+   "vector",
+   "centre",
+   "axis",
+   "angle",
+   "rotation"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "angle": 0.0,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "back": false,
+   "centre": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "value_rotation@1": {
+  "inputs": [
+   "euler",
+   "axis",
+   "angle",
+   "w",
+   "start",
+   "second",
+   "factor"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "about": "auto",
+   "angle": 0.0,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "euler": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "factor": 1.0,
+   "from": "euler",
+   "points": "z",
+   "second": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "w": 1.0
+  }
+ },
+ "value_rotation_parts@1": {
+  "inputs": [
+   "rotation"
+  ],
+  "outputs": [
+   "euler",
+   "axis",
+   "angle",
+   "w",
+   "xyz"
+  ],
+  "params": {
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "value_round@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "how": "round",
+   "value": 0.0
+  }
+ },
+ "value_separate@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "x",
+   "y",
+   "z",
+   "brightness"
+  ],
+  "params": {
+   "as": "vector"
+  }
+ },
+ "value_sound@1": {
+  "inputs": [
+   "seconds",
+   "low",
+   "high"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "channel": 0,
+   "file": "",
+   "high": 10000.0,
+   "low": 0.0,
+   "size": "4096",
+   "start": 0.0,
+   "window": "hann"
+  }
+ },
+ "value_store@1": {
+  "inputs": [
+   "geometry",
+   "value",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "name": "Cd",
+   "number": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "on": "point"
+  }
+ },
+ "value_switch@1": {
+  "inputs": [
+   "switch",
+   "no",
+   "yes"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "switch": false,
+   "when_no": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "when_yes": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "value_time@1": {
+  "inputs": [],
+  "outputs": [
+   "seconds",
+   "frame"
+  ],
+  "params": {}
+ },
+ "value_transform@1": {
+  "inputs": [
+   "move",
+   "turn",
+   "scale"
+  ],
+  "outputs": [
+   "matrix"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "value_vector@1": {
+  "inputs": [],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "vector": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "value_vector_math@1": {
+  "inputs": [
+   "a",
+   "b",
+   "c",
+   "scale"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "a": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "b": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "c": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "operation": "add",
+   "scale": 1.0
+  }
+ },
+ "value_voronoi@1": {
+  "inputs": [
+   "at",
+   "w",
+   "scale",
+   "detail",
+   "roughness",
+   "lacunarity",
+   "smoothness",
+   "exponent",
+   "randomness"
+  ],
+  "outputs": [
+   "distance",
+   "colour",
+   "position",
+   "w",
+   "radius"
+  ],
+  "params": {
+   "detail": 0.0,
+   "dimensions": "3",
+   "exponent": 0.5,
+   "feature": "f1",
+   "lacunarity": 2.0,
+   "metric": "euclidean",
+   "normalize": false,
+   "randomness": 1.0,
+   "roughness": 0.5,
+   "scale": 5.0,
+   "smoothness": 1.0,
+   "w": 0.0
+  }
+ },
+ "value_wave@1": {
+  "inputs": [
+   "at",
+   "scale",
+   "distortion",
+   "detail",
+   "detail_scale",
+   "roughness",
+   "phase"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "detail": 2.0,
+   "detail_scale": 1.0,
+   "distortion": 0.0,
+   "kind": "bands",
+   "phase": 0.0,
+   "profile": "sine",
+   "roughness": 0.5,
+   "scale": 5.0,
+   "way": "x"
+  }
+ },
+ "value_wavelength@1": {
+  "inputs": [
+   "nm"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "nm": 500.0
+  }
+ },
+ "value_white_noise@1": {
+  "inputs": [
+   "at",
+   "w"
+  ],
+  "outputs": [
+   "value",
+   "colour"
+  ],
+  "params": {
+   "dimensions": "3",
+   "w": 0.0
+  }
+ },
+ "volume_clip@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "box": false,
+   "channel": "density",
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "least": 0.0,
+   "low": [
+    -1.0,
+    -1.0,
+    -1.0
+   ]
+  }
+ },
+ "volume_combine@1": {
+  "inputs": [
+   "geometry",
+   "volume"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "how": "either",
+   "mix": "first"
+  }
+ },
+ "volume_from_shape@1": {
+  "inputs": [
+   "geometry",
+   "radius"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "band": 3,
+   "density": 1.0,
+   "fade": 0.1,
+   "make": "fog",
+   "radius": 0.1,
+   "source": "faces",
+   "voxel": 0.05
+  }
+ },
+ "volume_from_value@1": {
+  "inputs": [
+   "value",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "above": 0.0,
+   "channel": "density",
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "low": [
+    -1.0,
+    -1.0,
+    -1.0
+   ],
+   "voxel": 0.05
+  }
+ },
+ "volume_import@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "file": "",
+   "grids": ""
+  }
+ },
+ "volume_info@1": {
+  "inputs": [
+   "target"
+  ],
+  "outputs": [
+   "matrix",
+   "voxel_size",
+   "count",
+   "low",
+   "high",
+   "outside"
+  ],
+  "params": {
+   "channel": "density"
+  }
+ },
+ "volume_outside@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "channel": "density",
+   "number": 0.0
+  }
+ },
+ "volume_place@1": {
+  "inputs": [
+   "geometry",
+   "matrix"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0,
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "voxel": 0.0
+  }
+ },
+ "volume_points@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 1000.0,
+   "channel": "density",
+   "how": "random",
+   "least": 0.1,
+   "seed": 0,
+   "spacing": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  }
+ },
+ "volume_sample@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position",
+   "voxel"
+  ],
+  "outputs": [
+   "value",
+   "inside"
+  ],
+  "params": {
+   "channel": "density",
+   "how": "smooth"
+  }
+ },
+ "volume_slope@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position"
+  ],
+  "outputs": [
+   "gradient",
+   "curl",
+   "divergence",
+   "laplacian"
+  ],
+  "params": {
+   "channel": "density"
   }
  },
  "weather@1": {

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from ..anim import curve as C
 from ..anim import keys as K
 from ..anim import store as AS
+from ..core import render_camera
 
 ANIM_COMMANDS = ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel")
 SKEL_COMMANDS = ("skel_info", "skel_export")
@@ -135,7 +136,8 @@ class AnimCommands:
             else:
                 st["channels"][path] = ch
             self.scene.anim = st
-            self._invalidate()
+            if path not in render_camera.PATHS:  # the render camera never changes a simulation
+                self._invalidate()
             return
         keys = None if ch is None else C.channel_parts(ch)[0]
         if isinstance(ch, dict) and (ch.get("extrapolation", "hold") != "hold" or ch.get("modifiers")):

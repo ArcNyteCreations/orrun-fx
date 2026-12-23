@@ -368,7 +368,8 @@ def _check_gas(scene, seen: set) -> None:
         for name in ("burn_rate", "flame_lifetime", "heat", "max_temperature"):
             if getattr(d, name) <= 0:
                 raise ValueError(f"gas domain {d.name!r}: {name.replace('_', ' ')} must be above 0")
-        for name in ("dissipation", "cooling", "vorticity", "soot", "expansion", "turbulence", "ignition"):
+        for name in ("dissipation", "cooling", "vorticity", "soot", "expansion", "turbulence", "ignition",
+                     "flame_brightness"):
             if getattr(d, name) < 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} cannot be negative")
         check_choice(d.solver, SOLVERS, "solver")

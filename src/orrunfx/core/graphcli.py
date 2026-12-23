@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from . import nodegraph as G
+from . import scene_view
 from .evaluator import CookCancelled, Evaluator
 
 
@@ -34,6 +35,7 @@ def load_graph(path: str | Path) -> tuple[G.Graph, float]:
     scene = scene_from_data(data)
     if scene.graph is None:
         scene.graph = G.graph_from_scene(scene)
+    scene_view.sync(scene.graph, scene)
     g = G.Graph(scene.graph)
     g.validate()
     return g, float(scene.settings.fps)

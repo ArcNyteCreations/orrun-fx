@@ -2,6 +2,7 @@
 """Smoke and fire in Blender: a real gas sequence from the engine, shaded and rendered in Cycles (needs bpy)."""
 
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -45,6 +46,19 @@ def test_manifest_describes_the_domain(gas):
     assert man["format"] == "orrunfx-pyro-1" and man["burns"] is True
     assert [f["file"] for f in man["frames"]] == ["gas_0003.vdb", "gas_0006.vdb"]
     assert all((gas / f["file"]).is_file() for f in man["frames"])
+
+
+@pytest.mark.parametrize("brightness", [None, 40.0])
+def test_the_domains_flame_brightness_reaches_the_material(gas, tmp_path, brightness):
+    gas = shutil.copytree(gas, tmp_path / "gas")
+    man = json.loads((gas / "pyro.json").read_text())
+    if brightness is not None:  # (exports from before it have none)
+        (gas / "pyro.json").write_text(json.dumps({**man, "flame_brightness": brightness}))
+    bp.build(bp.args(["--dir", str(gas), "--out", str(tmp_path / "f_####"), "--frames", "6", "--device", "CPU"]))
+    nt = bpy.data.objects["Pyro"].active_material.node_tree
+    vol = next(n for n in nt.nodes if n.bl_idname == "ShaderNodeVolumePrincipled")
+    times = vol.inputs["Blackbody Intensity"].links[0].from_node.inputs[1].default_value
+    assert times == pytest.approx(6.0 * (brightness or 1.0))
 
 
 def test_build_and_render_fire(gas, tmp_path):

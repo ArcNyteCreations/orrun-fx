@@ -78,7 +78,8 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     s.hardware[0].fixed, s.hardware[0].keys = False, []
     s.straps.append(Strap("strap", (0.2, 0.3, 1.3), (0.2, 0.3, 1.08), width=0.02, across=(1, 0, 0)))
     s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "buckle")]
-    # a free piece hanging on cloth: not yet either (its two-way load misses the cloth gate)
+    assert G.plan(s, available=on).group_of("buckle").backend == "unified"  # a free piece hanging on cloth
+    s.settings.cloth_unified_hung = False  # a file from before format 29
     assert G.plan(s, available=on).group_of("buckle").backend == "vbd"
 
 
@@ -125,6 +126,14 @@ def test_format18_file_keeps_vbd_and_new_scene_takes_unified():
     new, done = F.migrate(json.loads(path.read_text()))
     assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == F.FORMAT_VERSION - 18
     assert Scene().settings.cloth_unified is True
+
+
+def test_format26_buckle_on_a_strap_keeps_vbd_and_new_scene_takes_unified():
+    path = Path(__file__).parent.parent / "data" / "scenes" / "format26-buckle-on-strap.orrun"
+    new, done = F.migrate(json.loads(path.read_text()))
+    assert new["settings"]["cloth_unified_hung"] is False and new["settings"]["cloth_unified"] is True
+    assert len(done) == F.FORMAT_VERSION - 26
+    assert Scene().settings.cloth_unified_hung is True
 
 
 def test_commands_report_the_plan_and_check_pins():

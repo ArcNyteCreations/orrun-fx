@@ -20,6 +20,7 @@ PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface", "orrunfx.app.vk
 # PRE_RELEASE 2.7 "Promotion" (the owner's rc.1 list: Cycles is no longer needed for a final): the final render path,
 # headless too (MCP render_final, render pods), reads scenes into Orrun Render here.
 PROMOTED |= {"orrunfx.render.orrun", "orrunfx.render.effects"}  # (effects: the part of orrun.py that reads effect nodes)
+PROMOTED |= {"orrunfx.render.look_code", "orrunfx.render.look_scene"}  # (the part of orrun.py that reads materials made of nodes)
 KNOWN = {
     "orrunfx.render.preview": {"orrunfx.app.matcap"},
 }

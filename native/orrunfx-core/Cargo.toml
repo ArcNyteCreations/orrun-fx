@@ -22,6 +22,8 @@ crc32fast = "1.5"
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 # content hashes of brick generations (src/gen.rs)
 sha2 = "0.10"
+# reading FBX (src/fbx.rs): one C file, no dependencies of its own
+ufbx = "0.11"
 
 [profile.release]
 lto = "thin"

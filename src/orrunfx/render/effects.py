@@ -45,7 +45,7 @@ def add_effects(b, name: str, geo) -> None:
     if p.gas:
         vol = E.gas_volume(geo)
         if vol is not None:
-            b.volume(vol)
+            b.volume(vol, nodes=vol.get("nodes", ""))
             t = np.asarray(vol["tiles"], np.float64) * 8.0 * vol["voxel_size"] + np.asarray(vol["translation"])
             b._grow([t.min(0), t.max(0) + 8.0 * vol["voxel_size"]])
 

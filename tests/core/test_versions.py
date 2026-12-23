@@ -26,7 +26,8 @@ OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
             "format13-shot-layers.orrun": ["rock"], "format21-field-edges-v1.orrun": ["plate", "post", "pocket", "soft"],
             # from before the particle nodes could run on the card
             "format25-before-effects-particles.orrun": ["particle_source", "force_vortex", "force_point", "force_drag",
-                                                        "particle_step", "particle_kill"]}
+                                                        "particle_step", "particle_kill"],
+            "format22-pyro-preset-v3.orrun": ["candle"], "format22-before-weather.orrun": ["smoke"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------
@@ -62,6 +63,16 @@ def test_mpm_body_v1_snow_keeps_the_first_snow():
     up = e.upgrade_node("snowball")
     assert (up["from_version"], up["version"]) == (1, 2) and up["params"]["material"] == "packed_snow"
     assert [b.material for b in e.scene.mpm_bodies] == ["packed_snow"]
+
+
+def test_pyro_preset_v3_candle_keeps_its_glow():
+    """A candle saved with Pyro Preset version 3 draws as it did; upgrading makes its flame bright (version 4)."""
+    e = Engine()
+    e.load_scene(str(Path(__file__).parent.parent / "data" / "scenes" / "format22-pyro-preset-v3.orrun"))
+    assert e.scene.gas_domains[0].flame_brightness == 1.0
+    up = e.upgrade_node("candle")
+    assert (up["from_version"], up["version"]) == (3, 4)
+    assert e.scene.gas_domains[0].flame_brightness > 1.0
 
 
 def test_migration_from_format_0_marks_nodes_version_1():
