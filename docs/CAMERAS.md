@@ -45,12 +45,32 @@ gives any other part of the app the camera in use, and `cut_frames(scene)` the f
 Sizes follow real lenses: blur, field of view, squeeze and distortion use the published formulas (OpenLensIO's for distortion). Focus
 distances are metres from the camera's place.
 
+### A camera of your own
+
+**Projection** Custom runs **Camera code**, a few lines of [Slang](https://shader-slang.org) that say which way each point of the picture looks.
+It gives a place and a direction in camera space (x right, y up, z ahead) and how much light arrives:
+
+```slang
+struct Mine : ICamera {
+    static CamRay ray(CamIn c) {          // a mirror image with a round picture
+        CamRay r;
+        r.o = float3(0.0);
+        r.d = normalize(float3(-c.ndc.x * c.tan_half, c.ndc.y * c.tan_half, 1.0));
+        r.w = length(c.ndc) < 0.5 ? 1.0 : 0.0;
+        return r;
+    }
+};
+```
+
+`CamIn` has `ndc` (the point on the frame), `uv` (the same from 0 to 1, from the bottom left), `lens` (two random numbers for blur), `time` (0 to 1
+through the shutter), `tan_half`, `lens_r` (the lens's radius), `focus` and `hue` (-1 blue to 1 red). The viewport shows a plain camera for it.
+
 ## IMAX, 3D and high frame rate
 
 - The **imax** shot is 1.43:1 at 4096 × 2864, the shape of 15-perforation 70 mm film; **imax digital** is 1.90:1 at 4096 × 2160. Set **Action
   crop** to 2.39 to see what other cinemas will show. These are picture shapes: "Filmed for IMAX" is a programme of its own.
-- **3D**: the panel and the render's notes warn when the far distance would turn eyes outwards on a cinema screen (10 m), or when the nearest
-  thing comes out by more than 3% of the picture's width. Files can be separate, side by side, top and bottom, red and cyan, or interlaced.
+- **3D**: the panel and the render's notes warn when the far distance is more than 1% of the picture's width apart, which turns eyes
+  outward on a cinema screen, or when the nearest thing comes out by more than 3% of the picture's width. Files can be separate, side by side, top and bottom, red and cyan, or interlaced.
 - **48 fps**: set the scene's frame rate. A shutter of 0.5 frames (180°) then gives half the blur in time, as on film.
 
 ## The anime look

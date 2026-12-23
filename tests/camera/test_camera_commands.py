@@ -119,3 +119,30 @@ def test_guides_cross_where_they_should():
 def test_take_names():
     assert take_output("renders/shot_####.exr", "Wide Low") == "renders/shot_Wide_Low_####.exr"
     assert take_output("a.mp4", "B") == "a_B.mp4"
+
+
+def test_every_guide_and_safe_area_draws_its_own_lines():
+    seen = {}
+    for k in ("thirds", "centre", "golden", "diagonals", "golden_a", "golden_b", "harmony_a", "harmony_b"):
+        lines = VO.guide_lines({**VO.DEFAULTS, k: True}, 16 / 9)
+        assert lines and all(-1e-9 <= c <= 1.0 + 1e-9 for x in lines for c in x), k
+        seen[k] = tuple(np.round(lines, 6).ravel())
+    assert len(set(seen.values())) == len(seen)
+    whole = {**VO.DEFAULTS, "safe": True, "safe_centre": True}
+    base = VO.safe_boxes(whole)
+    assert len(base) == 4 and len(VO.safe_boxes({**whole, "safe_centre": False})) == 2 and not VO.safe_boxes(VO.DEFAULTS)
+    keys = [f"safe_{c}{w}_{a}" for c in ("", "centre_") for w in ("title", "action") for a in "xy"]
+    for i, k in enumerate(keys):  # each margin moves its own box, on its own sides
+        got = VO.safe_boxes({**whole, k: 0.2})
+        moved = [j for j in range(4) if got[j] != base[j]]
+        assert moved == [i // 2] and got[i // 2][i % 2] == pytest.approx(0.1), k
+    assert VO.crop_ratio({**VO.DEFAULTS, "crop": "own", "crop_own": 1.9}) == 1.9
+
+
+def test_the_background_picture_lies_where_it_is_told():
+    from orrunfx.app.vk.camera_fx import picture_map
+
+    base = picture_map(VO.DEFAULTS, (200, 100), (160.0, 90.0))
+    for k, v in {"picture_fit": "stretch", "picture_x": 0.2, "picture_y": 0.2, "picture_turn": 30.0, "picture_scale": 2.0, "picture_flip_x": True,
+                 "picture_flip_y": True}.items():  # fmt: skip
+        assert picture_map({**VO.DEFAULTS, k: v}, (200, 100), (160.0, 90.0)) != base, k

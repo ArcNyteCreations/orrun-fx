@@ -224,27 +224,23 @@ def focal_for(lens: dict, aspect: float, fov: float) -> float:
     return 0.5 * size / half
 
 
-CINEMA = 10.0  # metres: a 3D picture whose distance is wider than eyes on a screen of this width gets a warning
-OUT_MOST = 0.03  # of the picture's width: what comes out of the screen further than this is hard to look at
-
-
-def strain(lens: dict, aspect: float, fov: float, nearest: float) -> list[str]:
-    """What would hurt to look at in a 3D pair, in words. ``fov``: the vertical angle in degrees; ``nearest``: the distance of the
-    nearest thing in the picture (metres). A point ``z`` away sits ``b / 2t * (1 / meet - 1 / z)`` of the picture's width apart in the
-    two eyes (b the eye spacing, t the half angle's tangent): past the eyes' own spacing on the screen they must turn outwards."""
-    if lens.get("stereo", "off") == "off" or lens.get("spherical"):
-        return []
+def strain(lens: dict, wide: float, near: float | None = None) -> list[str]:
+    """What a 3D pair would do to people's eyes on a cinema screen, in words (nothing when it is comfortable). ``wide``: the tangent
+    of half the picture's horizontal angle; ``near``: how far away the nearest thing in it is (metres). Limits: the far distance no
+    more than 1 % of the picture's width apart (on a 6.5 m screen that is the eyes' own spacing), near things no more than 3 %."""
     g = {**PLAIN, **lens}
-    b, t = g["eye_distance"] / 1000.0, math.tan(math.radians(0.5 * fov)) * aspect
-    meet = 0.0 if g["stereo"] == "parallel" else 1.0 / g["converge"]
-    k, out = b / (2.0 * t), []
-    behind = k * meet
-    if behind > 0.0 and (widest := 0.065 / behind) < CINEMA:
-        out.append(f"3D: on a screen wider than {widest:.1f} m the far distance turns eyes outwards; bring the eyes closer together or move the depth point away")
-    front = k * (1.0 / max(nearest, 1e-3) - meet)
-    if front > OUT_MOST:
-        out.append(f"3D: the nearest thing comes out of the screen by {100.0 * front:.0f}% of the picture's width, and over {100.0 * OUT_MOST:.0f}% strains eyes; "
-                   "bring the depth point nearer or the eyes closer together")  # fmt: skip
+    if g["stereo"] == "off" or g["spherical"]:
+        return []
+    if g["stereo"] == "parallel":
+        return ["3D: parallel cameras put everything in front of the screen; shift the pictures together in the edit, or use off-axis"]
+    across_ = 2.0 * g["converge"] * wide  # the picture's width at the depth point, in metres
+    share, out = 0.001 * g["eye_distance"] / across_, []
+    if share > 0.01:
+        out.append(f"3D: the far distance is {100 * share:.1f} % of the picture's width apart; more than 1 % turns eyes outward on a cinema "
+                   f"screen. Bring the eye spacing under {10.0 * across_:.0f} mm or move the depth point away")  # fmt: skip
+    if near is not None and near > 0.0 and share * (g["converge"] / near - 1.0) > 0.03:
+        out.append(f"3D: the nearest thing ({near:.2f} m) comes {100 * share * (g['converge'] / near - 1.0):.1f} % of the picture's width out of the "
+                   "screen; over 3 % strains the eyes. Move the depth point closer or narrow the eye spacing")  # fmt: skip
     return out
 
 

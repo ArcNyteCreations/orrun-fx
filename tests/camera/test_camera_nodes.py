@@ -216,13 +216,13 @@ def test_missing_wires_and_wrong_settings_say_why(e):
 
 def test_a_3d_pair_says_when_it_strains_eyes():
     lens = {"stereo": "off_axis", "eye_distance": 65.0, "converge": 5.0}
-    fov = math.degrees(2 * math.atan(0.5))  # the picture is as wide as its distance at 1:1
-    far, = O.strain(lens, 1.0, fov, 5.0)  # the far distance sits 0.065 / 5 of the width apart: 65 mm on a 5 m screen
-    assert "wider than 5.0 m" in far
-    assert O.strain({**lens, "converge": 20.0}, 1.0, fov, 20.0) == []
-    near, = O.strain({**lens, "converge": 20.0}, 1.0, fov, 1.0)
-    assert "comes out of the screen by 6%" in near  # 0.065 * (1 - 1/20)
-    assert O.strain({"stereo": "off"}, 1.0, fov, 0.1) == [] and "of the screen" in O.strain({**lens, "stereo": "parallel"}, 1.0, fov, 1.0)[0]
+    far, = O.strain(lens, 0.5)  # the picture is 5 m wide where the eyes meet: 65 mm is 1.3 % of it
+    assert "1.3 %" in far and "under 50 mm" in far
+    assert O.strain({**lens, "converge": 20.0}, 0.5, 20.0) == []
+    near, = O.strain({**lens, "converge": 20.0}, 0.5, 1.0)
+    assert "(1.00 m) comes 6.2 %" in near  # 0.065 / 20 * (20 / 1 - 1)
+    assert O.strain({**lens, "stereo": "off"}, 0.5, 0.1) == [] and "parallel" in O.strain({**lens, "stereo": "parallel"}, 0.5)[0]
+    assert O.nearest((0, -5, 1), (0, 1, 0), (-1, -1, 0), (1, 1, 2)) == pytest.approx(4.0)
 
 
 def test_the_guide_lists_every_setting():

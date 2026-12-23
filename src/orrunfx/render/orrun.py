@@ -189,27 +189,6 @@ def eye_cameras(cam, lens: dict) -> dict:
     return out
 
 
-def depth_warning(cam, lens: dict, near: float | None = None) -> str:
-    """What a 3D pair would do to people's eyes on a cinema screen ("" when it is comfortable). Limits: the far background no
-    more than 1 % of the screen's width apart (on a 7 m screen that is the eyes' own spacing), near things no more than 3 %."""
-    from ..camera.optics import PLAIN
-
-    g = {**PLAIN, **lens}
-    if g["spherical"]:
-        return ""
-    wide = 2.0 * g["converge"] * math.tan(math.radians(0.5 * cam.fov_deg))
-    share = 0.001 * g["eye_distance"] / wide
-    if g["stereo"] == "parallel":
-        return "3D: parallel cameras put everything in front of the screen; shift the pictures together in the edit, or use off-axis"
-    if share > 0.01:
-        return (f"3D: the far background is {100 * share:.1f} % of the picture's width apart, more than 1 % makes eyes turn outward on a "
-                f"cinema screen. Bring the eye spacing under {1000 * 0.01 * wide:.0f} mm or move the depth point away")
-    if near is not None and near > 0.0 and share * (g["converge"] / near - 1.0) > 0.03:
-        return (f"3D: the nearest thing ({near:.2f} m) comes {100 * share * (g['converge'] / near - 1.0):.1f} % of the picture's width out of the "
-                "screen; over 3 % strains the eyes. Move the depth point closer or narrow the eye spacing")
-    return ""
-
-
 def frame_camera(lo, hi, aspect: float = 16 / 9, fov: float = math.radians(35.0)) -> ShotCamera:
     """A three-quarter view that frames the box lo..hi (headless renders without a camera)."""
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
@@ -982,11 +961,6 @@ def build_scene(shot: Shot, width: int, height: int):
     b.sc.camera = render_camera(cam, width, height, getattr(getattr(shot.scene, "render", None), "options", None))
     if cam.lens and cam.lens.get("stereo", "off") != "off":
         b.sc.stereo = dict(cam.lens)
-        if np.isfinite(b.lo).all():
-            from ..camera import optics
-
-            near = optics.nearest(cam.eye, np.subtract(cam.target, cam.eye), b.lo, b.hi)
-            b.notes += optics.strain(cam.lens, width / max(height, 1), math.degrees(cam.fov), near)
     b.sc.unit_scale = 1.0
     object_settings.apply(b)
     if b.looks:
@@ -1320,6 +1294,7 @@ def write_picture(path, img, settings: Settings, exposure: float, view: str, dis
 
 def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole) -> dict:
     """Both eyes of a 3D pair: separate files with _L and _R before the ending, or one display picture made of both."""
+    from ..camera import optics
     from ..core import render_options as RO
     from . import picture as P
 
@@ -1342,8 +1317,7 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
     one, two = got["left"], got["right"]
     out = {**one, "spp": spp, "seconds": round(one["seconds"] + two["seconds"], 2), "notes": list(dict.fromkeys([*one["notes"], *two["notes"]])),
            "right": {k: two[k] for k in ("exr", "png") if k in two}, "eyes": (one["image"], two["image"])}
-    if warn := depth_warning(scene.camera, lens, one.get("near")):
-        out["notes"].append(warn)
+    out["notes"] += optics.strain(lens, math.tan(math.radians(0.5 * scene.camera.fov_deg)), one.get("near"))
     if png is not None and how != "separate files":
         view = settings.view if view is None else view
         display = settings.display if display is None else display

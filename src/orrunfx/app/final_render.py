@@ -246,7 +246,7 @@ class FinalRender(QObject):
         scene = win.engine.scene
 
         g = RO.of(rs)
-        if not camera and hasattr(win.viewport.camera, "pose") and not camera_of(scene, float(win.slider.value())):
+        if not camera and hasattr(getattr(win.viewport, "camera", None), "pose") and not camera_of(scene, float(win.slider.value())):
             camera = win.viewport.camera.node  # no camera is in use, and the view looks through this one
         self.output = take_output(rs.output, take) if take else rs.output
         clip = O.video_path(self.output, win._folder("paths.renders"))

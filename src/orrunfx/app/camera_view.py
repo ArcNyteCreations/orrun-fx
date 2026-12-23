@@ -59,8 +59,9 @@ class CameraView:
             return []
         if c is None or box is None or (c.get("lens") or {}).get("stereo", "off") == "off":
             return []
-        size = c.get("size") or (16, 9)
-        return optics.strain(c["lens"], size[0] / size[1], float(c["fov"]), optics.nearest(c["eye"], np.subtract(c["target"], c["eye"]), *box))
+        r = self.win.engine.scene.render
+        size = c.get("size") or (r.width, r.height)
+        return optics.strain(c["lens"], math.tan(math.radians(0.5 * float(c["fov"]))) * size[0] / size[1], optics.nearest(c["eye"], np.subtract(c["target"], c["eye"]), *box))
 
     def cameras(self) -> dict[str, dict]:
         return S.cameras(self.scene)
