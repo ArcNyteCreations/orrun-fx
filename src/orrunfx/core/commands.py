@@ -93,6 +93,7 @@ from ..scene.scene import _plain
 from . import nodegraph as G
 from . import params as P
 from . import progress
+from . import scene_view
 from . import validate as V
 from . import checkpoint as sim_checkpoint
 from . import simcache
@@ -654,6 +655,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         if scene.graph is None:
             scene.graph = G.graph_from_scene(scene)
         try:
+            scene_view.sync(scene.graph, scene)
             g = G.Graph(scene.graph)
             if check:
                 g.validate()
@@ -672,6 +674,19 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
         cooked.apply(scene)
         self._note(cooked)
+
+    def _camera_moved(self) -> None:
+        """The render camera changed: a graph that looks through it cooks again."""
+        old = self.scene
+        if not scene_view.reads(old.graph):
+            return
+        scene = _with_graph(old, dict(old.graph))
+        self._adopt(scene, check=False)
+        self.scene = scene
+        if _sim_changed(old, scene):
+            self._invalidate()
+        elif self.sim is not None:
+            self.sim.scene = scene
 
     def _note(self, cooked: G.Cooked) -> None:
         self._report = {"cooked": cooked.cooked, "reused": cooked.reused, "warnings": cooked.warnings,
@@ -726,6 +741,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 drop_unfed_placements(g)
         except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
             raise CommandError(str(e)) from None
+        scene_view.sync(g.data, old)
         try:
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
@@ -2562,7 +2578,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             cache = dict(self._geo_cache)
-        value = g.evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
+        shown = scene_view.for_picture(g.data)
+        value = (g if shown is g.data else G.Graph(shown)).evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
         with self._geo_lock:
             self._geo_cache.update(cache)
         return value
