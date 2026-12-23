@@ -311,6 +311,23 @@ LampHit lamp_query(float3 o, float3 d, float tl)
     return lh;
 }
 
+// a smooth mesh's normal at x on triangle t, on the side of ng (the triangle's own, towards the ray); a flat one's is ng
+float3 mesh_shading_normal(int t, float3 x, float3 ng, float3 d)
+{
+    int4 tr = R.g_tris[t];
+    float3 na = R.g_vn[tr.x].xyz, nb = R.g_vn[tr.y].xyz, nc = R.g_vn[tr.z].xyz;
+    if (dot(na, na) + dot(nb, nb) + dot(nc, nc) < 1.0e-12) return ng;
+    float3 a = tri_v(t, 0), e1 = tri_v(t, 1) - a, e2 = tri_v(t, 2) - a;
+    float3 c = cross(e1, e2), p = x - a;
+    float inv = 1.0 / max(dot(c, c), 1.0e-30);
+    float v = clamp(dot(cross(p, e2), c) * inv, 0.0, 1.0), w = clamp(dot(cross(e1, p), c) * inv, 0.0, 1.0);
+    float3 n = na * max(1.0 - v - w, 0.0) + nb * v + nc * w;
+    if (dot(n, n) < 1.0e-12) return ng;
+    n = normalize(n);
+    if (dot(c, ng) < 0.0) n = -n;  // (seen from behind)
+    return valid_shading_normal(ng, -d, n);
+}
+
 // render.py field_normals (FR3): leave on the side of the surface hit; shade with the smooth or tile normal
 struct FieldNormals
 {

@@ -161,7 +161,8 @@ class MpmSolver:
         self.materials = mats
         cat = (lambda a, w, dt: np.concatenate(a).astype(dt) if a else np.zeros((0, w), dt))
         x, v = cat(xs, 3, np.float32), cat(vs, 3, np.float32)
-        ground = 0.0 if (dom.ground and scene.tank is None and lo[2] <= 0.0) else None
+        bed = scene.ground_height()  # (0, or an open sea's bed; far down where there is none)
+        ground = bed if dom.ground and scene.tank is None and lo[2] <= bed else None
         mu = float(dom.friction)
         self.start_lnjp = cat(plast, 2, np.float32).reshape(-1, 2)[:, 0].copy()  # (crumbs: where it opened up)
         self.core = MpmCore(origin, dx, np.stack(recs) if recs else np.zeros((1, 16), np.float32), x, v,
