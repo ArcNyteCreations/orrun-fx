@@ -5477,7 +5477,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_quiet_render", False):  # tests and MCP-driven runs skip the result window
             return
         RenderResult(self, last["png"], last.get("exr"), out["notes"], sum(r.get("seconds", 0.0) for r in ok),
-                     bool(last.get("denoised"))).show()
+                     bool(last.get("denoised")), last.get("video")).show()
 
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:

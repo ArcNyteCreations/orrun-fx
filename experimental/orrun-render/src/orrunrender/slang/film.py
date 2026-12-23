@@ -1525,10 +1525,11 @@ class FilmRenderer(SlangRenderer):
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 
     def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
-                 device: str = "default") -> np.ndarray:
+                 device: str = "default", see: str = "both") -> np.ndarray:
         """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
         the first hit's albedo and normal (``guide_spp`` first-hit samples a pixel, made once per camera). Raises
-        ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast."""
+        ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast.
+        ``see``: which guides it gets: both, albedo or none."""
         from .. import oidn
         from .aov import denoise_features
 
@@ -1538,7 +1539,7 @@ class FilmRenderer(SlangRenderer):
             if self._guides is None:
                 self._guides = denoise_features(self, guide_spp)
             alb, nrm = self._guides
-        out = oidn.denoise(self.image("srgb"), alb, nrm, hdr=True, quality=quality, device=device)
+        out = oidn.denoise(self.image("srgb"), alb if see != "none" else None, nrm if see == "both" else None, hdr=True, quality=quality, device=device)
         return self._space(out.astype(np.float64), space)
 
     def guides(self) -> tuple[np.ndarray, np.ndarray]:

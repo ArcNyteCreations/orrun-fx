@@ -2084,6 +2084,7 @@ from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/V
 from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
 from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
+from ..camera import nodes as _camera_nodes  # noqa: E402,F401  (registers the camera nodes: docs/CAMERAS.md)
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)

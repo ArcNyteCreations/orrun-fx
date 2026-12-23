@@ -97,6 +97,8 @@ class PropRow(QWidget):
         if k == "float":
             fb = QDoubleSpinBox()
             fb.setRange(max(p.lo, -1e9), min(p.hi, 1e9))
+            fb.setDecimals(p.decimals)
+            fb.setSingleStep(p.step)
             fb.setValue(float(v))
             fb.editingFinished.connect(lambda: self.on_set(p.key, fb.value()) if fb.value() != v else None)
             return fb
@@ -138,7 +140,7 @@ class PropRow(QWidget):
             ce.editingFinished.connect(lambda: self._colour(ce.text()))
             return ce
         te = QLineEdit(str(v))
-        te.setMaxLength(256)
+        te.setMaxLength(p.most)
         te.editingFinished.connect(lambda: self.on_set(p.key, te.text()) if te.text() != v else None)
         return te
 

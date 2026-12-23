@@ -91,6 +91,9 @@ from ..scene.scene import (
 )
 from ..scene.scene import _plain
 from . import nodegraph as G
+from ..camera import solve
+from ..camera.motion import Motion
+from ..camera.nodes import without
 from . import params as P
 from . import progress
 from . import scene_view
@@ -105,6 +108,7 @@ from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
+from .camera_commands import CAMERA_COMMANDS, CAMERA_READS, CameraCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
@@ -507,7 +511,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -532,6 +536,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
+        self.motion = Motion(self.scene)  # where simulated objects were, for cameras (camera/motion.py)
         # The frame of a sim this engine does not run itself (the app plays sims in their own process,
         # app/worker.py): drag and pinch act at that frame, and the play process runs the change again
         # instead of this engine. None when the sim, if any, is self.sim.
@@ -2985,10 +2990,17 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
                 self._record_frame(sim)
+            if solve.needs_motion(self.scene):  # a camera follows, focuses on or shakes with what is simulated
+                self._note_motion()
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
         return self.get_scene_stats()
+
+    def _note_motion(self) -> None:
+        from .snapshot import snapshot
+
+        self.motion.note(self.scene, snapshot(self))
 
     def _note_build(self, built: dict) -> None:
         self._digest_pending = False
@@ -3379,6 +3391,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         if close is not None:
             close()
         self.sim = None
+        if getattr(self, "motion", None) is not None:
+            self.motion.clear()
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:
@@ -3436,7 +3450,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
     keys = _SIM_KEYS + (("graph",) if reads else ())
-    return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
+    return not all(_same(without(a.graph), without(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
@@ -3449,6 +3463,10 @@ def _sim_part(d: dict) -> dict:
     keys = _SIM_KEYS
     if d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ()):
         keys += ("graph",)  # these read their fields from the graph
+    if "graph" in keys:
+        from ..camera.nodes import without
+
+        d = {**d, "graph": without(d.get("graph"))}
     return {k: d.get(k) for k in keys}
 
 
@@ -3646,6 +3664,8 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in CAMERA_COMMANDS:  # cameras: each change is one undo step; lists and takes only read
+    setattr(Engine, _name, _guarded(mutates=_name not in CAMERA_READS)(getattr(Engine, _name)))
 for _name in FILE_COMMANDS:  # files of other tools: bringing one in is one undo step; the rest only read
     setattr(Engine, _name, _guarded(mutates=_name == "import_scene")(getattr(Engine, _name)))
 for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
@@ -3686,5 +3706,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

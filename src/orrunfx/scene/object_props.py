@@ -44,6 +44,9 @@ class PropDef:
     hi: float = 1e9
     unit: str = ""
     options: tuple = ()
+    decimals: int = 2
+    step: float = 1.0
+    most: int = 256  # characters of a text
     effect: str = "stored"  # what acts on it: today every setting is stored and saved; the note names its future reader
 
     def check(self, v):

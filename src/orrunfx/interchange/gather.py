@@ -289,9 +289,9 @@ def _materials_of(geo, face: np.ndarray, materials: list[Material]) -> np.ndarra
 
 # -- the camera -----------------------------------------------------------------------------------------------------
 def _camera(doc: Doc, scene) -> None:
-    from ..core.render_camera import camera_at, matrix_of as look_matrix, moves
+    from ..core.render_camera import camera_at, camera_of, matrix_of as look_matrix, moves
 
-    if scene.render.camera is None:
+    if scene.render.camera is None and not camera_of(scene, float(doc.frames[0])):
         doc.notes.append("no camera: the render settings use the viewport's view")
         return
     high = FILM * scene.render.height / scene.render.width

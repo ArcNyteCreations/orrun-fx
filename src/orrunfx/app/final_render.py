@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +28,9 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
 
-from ..core.render_camera import camera_at
-from ..core.render_commands import shot_camera
+from ..core import render_options as RO
+from ..core.render_camera import camera_of
+from ..core.render_commands import frame_info, shot_cameras
 from ..render import orrun as O
 
 
@@ -230,8 +232,9 @@ class FinalRender(QObject):
     def outputs(self, frame: int, many: bool = False) -> tuple[str | None, str]:
         return O.output_paths(self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
 
-    def start(self, frames: list[int] | None = None) -> bool:
-        """Render the frame on screen (``frames`` None) or these cooked frames. False when nothing was started."""
+    def start(self, frames: list[int] | None = None, camera: str = "") -> bool:
+        """Render the frame on screen (``frames`` None) or these cooked frames, through ``camera`` (a Camera node) or the
+        scene's own choice. False when nothing was started."""
         win = self.win
         if self.busy():
             win.notice("A render is running: Esc stops it", 4000)
@@ -240,41 +243,65 @@ class FinalRender(QObject):
         settings = O.Settings.of(rs.__dict__)
         scene = win.engine.scene
 
-        def cam(f: float) -> O.ShotCamera | None:
-            return shot_camera(camera_at(scene, f))
+        g = RO.of(rs)
+        clip = O.video_path(rs.output, win._folder("paths.renders"))
+        if clip:
+            from ..render.picture import video_problem
 
+            if why := video_problem(clip, g):
+                win.notice(f"Not rendered: {why}", 8000)
+                return False
+        motion = win.engine.motion
+        pairs = RO.frame_pairs(rs, frames) if frames else [(None, None)]
         keep = win.slider.value() if frames else None
         self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
         self.jobs, self.results = [], []
         notes: set[str] = set()
+        stills: list[str] = []
         try:
-            for f in frames or [None]:
+            for number, f in pairs:
                 if f is not None and f in win.frames:  # a scene without a simulation has no cooked frames
                     win._show(win.frames[f])
                 try:
                     now = f if f is not None else float(win.slider.value())
-                    shot = shot_at(win.viewport, win.engine, cam(now), f)
-                    if shot.camera is not None and scene.render.camera is not None:
-                        shot.cameras = {shot.frame - 1: cam(now - 1), shot.frame + 1: cam(now + 1)}
+                    look, beside = shot_cameras(scene, now, camera or None, motion)
+                    shot = shot_at(win.viewport, win.engine, look, f)
+                    if look is not None:
+                        shot.cameras = {shot.frame - 1: beside[now - 1], shot.frame + 1: beside[now + 1]}
                 except ValueError as e:
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
                 # without a simulation nothing recorded moves, and the frame's own snapshot stands on both sides
                 near = (neighbour_snaps(win.frames, shot.frame, settings.motion_blur) if scene.object_names()
                         else (shot.snap, shot.snap))
-                built, n = O.build_motion_scene(shot, settings.width, settings.height,
-                                                settings.shutter if settings.motion_blur else 0.0, *near)
+                w, h = RO.picture_size(rs, look.size if look is not None else None)
+                opened, position = O.shutter_for(settings, look)
+                exr, png = self.outputs(shot.frame if number is None else number, many=bool(frames) and len(pairs) > 1)
+                if clip is None and not RO.claim(exr or png, g):
+                    notes.add("Frames that were there already were kept")
+                    continue
+                built, n = O.build_motion_scene(shot, w, h, opened, *near, position)
                 notes.update(n)
                 if not O.has_content(built):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
                     return False
-                exr, png = self.outputs(shot.frame, many=bool(frames) and len(frames) > 1)
+                lens = look.lens if look is not None else {}
+                use = camera or camera_of(scene, now)
+                whole = (w, h) if RO.region(rs, w, h) and not g["region_crop"] else None
+                per_frame = replace(settings, seed=settings.seed + shot.frame) if g["animate_seed"] else settings
+                more = {"info": frame_info(scene, shot.frame if number is None else number, look, use, (w, h), getattr(win.engine, "scene_path", None)), "whole": whole}
+                stills.append(png)
+                if clip and len(stills) == len(pairs):
+                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
-                O.write_job(path, built, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
+                O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
         finally:
             if keep is not None:
                 win._scrub(keep)
+        if not self.jobs:
+            win.notice("Nothing to render: every frame is there already (Render Settings > Files > Replace)", 6000)
+            return False
         self.notes = sorted(notes)
         self.spp = settings.spp
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
@@ -435,8 +462,13 @@ class RenderSettingsDialog(QDialog):
         form.addRow("Colour", colour)
         self.output_edit = QLineEdit(rs.output)
         self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
-                                    "folder (Preferences > File Paths). .exr writes the passes and a .png beside it")
+                                    "folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx "
+                                    ".cin .jp2 are pictures, .mp4 .mov .mkv .webm a video")
         form.addRow("Output", self.output_edit)
+        from .option_form import OptionForm
+
+        self.options_form = OptionForm(RO.OPTIONS, RO.of(rs), name="renderOptions")
+        form.addRow(self.options_form)
         self.camera_label = QLabel()
         self.camera_label.setObjectName("faint")
         self.camera = rs.camera
@@ -497,6 +529,7 @@ class RenderSettingsDialog(QDialog):
         self.view_combo.setCurrentText(rs.view)
         self.display_combo.setCurrentText(rs.display)
         self.output_edit.setText(rs.output)
+        self.options_form.load(RO.of(rs))
         self.camera = rs.camera
         self._show_camera()
 
@@ -554,7 +587,7 @@ class RenderSettingsDialog(QDialog):
                 "time_limit": round(self.time_box.value(), 1), "clamp_direct": round(self.clamp_d_box.value(), 2),
                 "clamp_indirect": round(self.clamp_i_box.value(), 2), "glare": round(self.glare_box.value(), 3),
                 "glare_size": round(self.glare_size_box.value(), 4), "glare_streaks": self.streak_box.value(),
-                "glare_angle": round(self.streak_angle_box.value(), 1)}
+                "glare_angle": round(self.streak_angle_box.value(), 1), **self.options_form.values()}
 
     def apply(self) -> None:
         from ..core.commands import CommandError
@@ -573,12 +606,13 @@ class RenderSettingsDialog(QDialog):
 class RenderResult(QDialog):
     """The finished picture (the display PNG), with where its files went."""
 
-    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool):
+    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool,
+                 video: str | None = None):
         super().__init__(parent)
         self.setObjectName("renderResult")
         self.setWindowTitle(f"Render: {Path(png).name}")
         lay = QVBoxLayout(self)
-        files = f"Saved {png}" + (f" and {exr}" if exr else "")
+        files = f"Saved {video or png}" + (f" and {exr}" if exr else "")
         info = QLabel(f"{files}  ·  {seconds:.0f} s{'  ·  denoised' if denoised else ''}")
         info.setObjectName("faint")
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -590,6 +624,8 @@ class RenderResult(QDialog):
             lay.addWidget(lab)
         pic = QLabel()
         pic.setPixmap(QPixmap(png))
+        if pic.pixmap().isNull():  # a video, or a format the window can't show
+            pic.setText("Open the file to see it")
         area = QScrollArea()
         area.setWidget(pic)
         lay.addWidget(area, 1)

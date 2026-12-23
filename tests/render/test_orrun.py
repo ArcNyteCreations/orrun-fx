@@ -73,7 +73,7 @@ def test_frames_paths_and_settings_checks(engine):
     assert engine.get_render_settings()["spp"] == 256
     engine.set_render_settings(spp=8, camera={"eye": [2, 2, 1], "target": [0, 0, 0], "fov": 35})
     assert engine.get_render_settings()["spp"] == 8
-    for bad in ({"spp": 0}, {"output": "a.jpg"}, {"camera": {"eye": [0, 0, 0], "target": [0, 0, 0]}},
+    for bad in ({"spp": 0}, {"output": "a.xyz"}, {"camera": {"eye": [0, 0, 0], "target": [0, 0, 0]}},
                 {"camera": {"eye": [1, 0, 0], "target": [0, 0, 0], "fov": 200}}, {"denoise": 1}):
         with pytest.raises(CommandError):
             engine.set_render_settings(**bad)

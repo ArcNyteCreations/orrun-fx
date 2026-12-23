@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 29
+FORMAT_VERSION = 33
 
 
 class FormatError(ValueError):
@@ -297,6 +297,35 @@ def _v28_to_v29(d: dict) -> dict:
     return d
 
 
+def _claimed(d: dict) -> dict:
+    """Formats 30, 31 and 32 belong to work on other branches; this build changes nothing for them."""
+    return d
+
+
+def _v32_to_v33(d: dict) -> dict:
+    """Format 33: camera nodes, ``render.active_camera``, ``render.options`` and ``render.viewing`` (docs/CAMERAS.md), a render camera's ``lens``, and
+    the object settings that renders read from now on (WAKING). Older files stored those while they did nothing, so what they
+    hold is taken out: an old shot renders as it always did. Settings of the viewport stay."""
+    r = d.get("render")
+    if isinstance(r, dict):
+        r.setdefault("active_camera", "")
+        r.setdefault("options", {})
+        r.setdefault("viewing", {})
+    g = d.get("graph")
+    props = g.get("props") if isinstance(g, dict) else None
+    if isinstance(props, dict):
+        for name in list(props):
+            if isinstance(props[name], dict):
+                props[name] = {k: v for k, v in props[name].items() if k not in WAKING}
+                if not props[name]:
+                    del props[name]
+    return d
+
+
+# settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
+WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -327,6 +356,10 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     26: ("glare and energy effects (none in older files)", _v26_to_v27),
     27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
     28: ("value and material nodes (none in older files)", _v28_to_v29),
+    29: ("nothing to change", _claimed),
+    30: ("nothing to change", _claimed),
+    31: ("nothing to change", _claimed),
+    32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
 }
 
 
