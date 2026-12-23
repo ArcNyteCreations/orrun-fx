@@ -194,14 +194,16 @@ def force(e: Engine, key: str) -> None:
         e.attach("flag", "p:3")
         e.create_object("rigid_box", "pole", position=[-0.03, 0, 0.8], half_extents=[0.02, 0.02, 0.8], density=2700.0)
         e.create_force("wind", "force")
+        for k, v in {"speed": 4.5, "gusts": 0.6, "gust_size": 0.5, "solids": False}.items():  # the pole stays up
+            e.set_param("force", k, v)
         e.step(40)
-        look(e, [0.4, 0.0, 1.2], 3.2, 20.0, 4.0)
+        look(e, [0.4, 0.0, 1.15], 3.2, 35.0, 4.0)
         e.apply_light_preset("golden_hour")
     elif key in ("fan", "whirlwind"):
         fan = key == "fan"
         e.create_object("gas_domain", "air", lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 2.0], voxel_size=0.025, vorticity=0.4)
         e.create_object("gas_source", "smoke", center=[-0.8, 0.0, 0.6] if fan else [0.0, 0.0, 0.12], temperature=0.0,
-                        size=[0.1, 0.1, 0.1] if fan else [0.5, 0.5, 0.06], density=1.5, noise=0.5, shape="sphere" if fan else "box")
+                        size=[0.1, 0.1, 0.1] if fan else [0.5, 0.5, 0.06], density=5.0 if fan else 2.5, noise=0.5, shape="sphere" if fan else "box")
         e.create_force(key, "force", position=[-1.1, 0.0, 0.6] if fan else [0.0, 0.0, 0.0])
         if not fan:
             e.set_param("force", "height", 2.2)
@@ -209,6 +211,10 @@ def force(e: Engine, key: str) -> None:
             e.set_param("force", "speed", 6.0)
             e.set_param("force", "inflow", 2.5)
             e.set_param("force", "lift", 3.0)
+            for i in range(7):  # light crates in it
+                a = 2.4 * i
+                e.create_object("rigid_box", f"crate{i}", position=[0.4 * math.cos(a), 0.4 * math.sin(a), 0.05 + 0.02 * i],
+                                half_extents=[0.04] * 3, density=6.0)
         e.step(36)
         look(e, [0.2, 0.0, 0.65] if fan else [0.0, 0.0, 0.9], 4.2, 20.0, 6.0)
         e.apply_light_preset("overcast")
