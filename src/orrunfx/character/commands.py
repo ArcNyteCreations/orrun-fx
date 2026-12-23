@@ -180,7 +180,7 @@ class CharacterCommands:
     def char_rig_import_motion(self, name: str, path: str, start: float = 0.0, mapping: dict | None = None,
                                unit: float | str = "auto", up: str = "auto", every: int = 1, place: bool = True,
                                replace: bool = True, prim: str = "", follow: float = 0.5) -> dict[str, Any]:  # fmt: skip
-        """Put the motion in the BVH or USD file at ``path`` (USD: the animated skeleton ``prim``, default the
+        """Put the motion in the BVH, FBX, glTF or USD file at ``path`` (USD: the animated skeleton ``prim``, default the
         first) onto character ``name`` as pose keys from ``start`` (s): retargeted limb by limb onto the
         character's own skeleton (any body plan: a human walk drives a quadruped's four legs), planted feet kept
         planted, every pose inside the body's anatomical limits. One key every ``every`` scene frames, each with

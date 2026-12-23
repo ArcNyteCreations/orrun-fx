@@ -23,6 +23,7 @@ mod cache;
 mod chunks;
 mod concat;
 mod edges;
+mod fbx;
 mod gen;
 mod images;
 mod lodsel;
@@ -464,6 +465,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;
     m.add_function(wrap_pyfunction!(quadfield::quad_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(fbx::fbx_scene, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())
@@ -515,6 +517,11 @@ pub mod fuzzing {
     /// hostile bytes must end in an error, never a panic or an allocation the headers can't back.
     pub fn cache_read(bytes: &[u8]) -> usize {
         crate::cache::read_all(bytes)
+    }
+
+    /// Any bytes through the FBX reader with the settings `fbx_scene` uses.
+    pub fn fbx_load(bytes: &[u8]) -> usize {
+        crate::fbx::load_only(bytes)
     }
 
     pub use crate::cache::FuzzPart;

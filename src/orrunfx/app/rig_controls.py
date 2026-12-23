@@ -507,14 +507,15 @@ class RigControls:
 
     # ---------------------------------------------------------------- motion capture (A8)
     def pick_motion(self, character: str, path: str | None = None, prim: str = "") -> None:
-        """Read a motion file (BVH, or USD skeletal animation; ``prim``: which USD skeleton) for ``character``
+        """Read a motion file (BVH, or the skeletal animation of an FBX, glTF or USD file; ``prim``: which skeleton) for ``character``
         (asks for it when ``path`` is None): its limbs and the automatic mapping go to the Lens's Motion rows,
         ready to edit before Import."""
         if not path:
             from PySide6.QtWidgets import QFileDialog
 
-            path, _ = QFileDialog.getOpenFileName(self.w, "Import Motion: pick a BVH or USD file", "",
-                                                  "Motion (*.bvh *.usd *.usda *.usdc *.usdz);;BVH motion capture (*.bvh);;"
+            path, _ = QFileDialog.getOpenFileName(self.w, "Import Motion: pick a motion file", "",
+                                                  "Motion (*.bvh *.fbx *.gltf *.glb *.usd *.usda *.usdc *.usdz);;"
+                                                  "BVH motion capture (*.bvh);;"
                                                   "USD skeletal animation (*.usd *.usda *.usdc *.usdz);;All files (*)")  # fmt: skip
             if not path:
                 return

@@ -54,11 +54,12 @@ def test_compiled_only_kernels_are_refused_readably_without_the_core(monkeypatch
     """A feature on a compiled-only kernel (Sculpt) says it needs the core instead of failing deep inside."""
     import importlib
 
+    from orrunfx.interchange import InterchangeError
     from orrunfx.sculpt.brushes import StrokeError
 
     monkeypatch.setattr(native, "_core", None)
     for where in set(native.COMPILED_ONLY.values()):
-        with pytest.raises(StrokeError, match="compiled core"):
+        with pytest.raises((StrokeError, InterchangeError), match="compiled core"):
             importlib.import_module(where)._core()
 
 

@@ -1375,6 +1375,19 @@
    "spatter": -1
   }
  },
+ "file_geometry@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "objects": "",
+   "offset": 0.0,
+   "path": "",
+   "scale": 1.0,
+   "speed": 1.0
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [

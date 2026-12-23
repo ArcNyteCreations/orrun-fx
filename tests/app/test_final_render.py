@@ -77,6 +77,7 @@ def test_render_menu_and_settings_dialog(app, tmp_path):
 
 def test_render_animation_needs_cooked_frames(app):
     w = MainWindow(end_frame=4)
+    w.engine.create_object(kind="rigid_box", name="crate", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
     w.frames.clear()
     assert not w.render_animation()
     assert "Cook the play range" in w.notice_label.text()
@@ -148,6 +149,56 @@ def test_render_settings_keep_the_sim(app):
     w.engine.set_render_settings(spp=32)
     assert w.worker._live() is live and 0 in w.frames
     w.close()
+
+
+def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkeypatch):
+    """Render Animation of a scene without a simulation: each frame has its own camera, blurred by its move."""
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QObject
+
+    from orrunfx.app import final_render as FR
+    from orrunfx.core import render_camera as RC
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene()
+    e.create_node("box_mesh", "b")
+    e.set_render_settings(width=16, height=16, spp=1, denoise=False, motion_blur=True,
+                          camera={"eye": [4, 0, 1], "target": [0, 0, 0], "fov": 40})
+    for f, x in ((1, 4.0), (5, 6.0)):
+        e.anim_set_key(RC.PATHS[0], f, [x, 0.0, 1.0])
+
+    class Win(QObject):
+        engine, frames, viewport = e, {}, None
+        slider = SimpleNamespace(value=lambda: 1)
+
+        def _scrub(self, f):
+            pass
+
+        def _folder(self, key):
+            return "/nowhere"
+
+        def notice(self, text, ms):
+            raise AssertionError(text)
+
+    def view(_viewport, engine, camera):
+        shot = FR.O.shot_from_engine(engine)
+        shot.camera = camera
+        return shot
+
+    built, seen = [], FR.O.build_motion_scene
+    monkeypatch.setattr(FR, "shot_from_view", view)
+    monkeypatch.setattr(FR.O, "write_job", lambda path, scene, *a: built.append(scene))
+    monkeypatch.setattr(FR.O, "build_motion_scene", lambda *a: (sides.append(a[4:]), seen(*a))[1])
+    monkeypatch.setattr(FR.subprocess, "Popen", lambda *a, **k: SimpleNamespace(stdout=[], wait=lambda: 0, returncode=0,
+                                                                               poll=lambda: 0))
+    sides: list = []
+    win = Win()
+    r = FR.FinalRender(win)
+    assert r.start([1, 2, 3]) and len(built) == 3
+    assert len({s.camera.position[0] for s in built}) == 3
+    assert all(a is not None and b is not None for a, b in sides)
 
 
 def test_a_final_takes_every_effect_whatever_is_displayed(app):
