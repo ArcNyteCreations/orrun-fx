@@ -1,5 +1,5 @@
 {
- "api": "1.11",
+ "api": "1.12",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -173,18 +173,53 @@
    "garment": "required",
    "stiffness": "optional"
   },
+  "anim_bake": {
+   "end": "optional",
+   "every": "optional",
+   "name": "required",
+   "start": "optional"
+  },
   "anim_channels": {
    "owner": "optional"
+  },
+  "anim_contacts": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional"
   },
   "anim_delete_key": {
    "frame": "required",
    "path": "required"
+  },
+  "anim_edit_keys": {
+   "blend": "optional",
+   "edits": "required"
   },
   "anim_evaluate": {
    "frame": "required",
    "owner": "optional",
    "paths": "optional",
    "velocity": "optional"
+  },
+  "anim_inbetween": {
+   "end": "optional",
+   "name": "required",
+   "on": "optional",
+   "start": "optional"
+  },
+  "anim_layer": {
+   "channels": "optional",
+   "layer": "required",
+   "mode": "optional",
+   "mute": "optional",
+   "name": "required",
+   "remove": "optional",
+   "weight": "optional"
+  },
+  "anim_score": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional"
   },
   "anim_set_channel": {
    "extrapolation": "optional",
@@ -200,6 +235,13 @@
    "interpolation": "optional",
    "path": "required",
    "value": "required"
+  },
+  "anim_tween": {
+   "amount": "optional",
+   "frame": "required",
+   "joints": "optional",
+   "mode": "optional",
+   "name": "required"
   },
   "api_docs": {
    "names": "required"
@@ -2410,6 +2452,17 @@
    "suggestions": "optional",
    "width": "optional"
   },
+  "physics_accept": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional",
+   "weight": "optional"
+  },
+  "physics_ghost": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional"
+  },
   "pinch": {
    "garment": "required",
    "points": "required",
@@ -2428,6 +2481,31 @@
   "plan_outfit": {
    "description": "required",
    "name": "optional"
+  },
+  "pose_drag": {
+   "balance": "optional",
+   "frame": "optional",
+   "joint": "required",
+   "key": "optional",
+   "live": "optional",
+   "name": "required",
+   "pins": "optional",
+   "relative": "optional",
+   "to": "required"
+  },
+  "pose_key": {
+   "frame": "required",
+   "live": "optional",
+   "name": "required",
+   "pose": "optional",
+   "root": "optional"
+  },
+  "pose_pin": {
+   "end": "required",
+   "joint": "required",
+   "name": "required",
+   "start": "required",
+   "state": "optional"
   },
   "profile_graph": {
    "frame": "optional",

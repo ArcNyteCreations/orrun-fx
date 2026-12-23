@@ -4,9 +4,53 @@
 
 from __future__ import annotations
 
-RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's Rig tab)
+from typing import Any
+
+RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_lens, the shelf's Rig tab)
     "tool": "Pose",
-    "tool_tip": "Pose the selected character: drag a joint or a hand or foot; it never bends past what the body allows",
+    "tool_tip": "Pose the selected character: drag any joint and the whole body follows, never past what it allows. "
+                "Click a joint to pin it in place (filled green), click again to let it go",
+    "whole": "Whole body",
+    "whole_tip": "Dragging moves the whole body: hips, back and legs help, pinned joints and planted feet stay, and the "
+                 "weight stays over the feet. Off: only the limb you drag",
+    "live": "Fill in-betweens",
+    "live_tip": "Keying a pose also fills the frames to the keys on either side: planted feet stay put, moving feet take "
+                "a step, and the frames follow when a key changes",
+    "unpin": "Reset pins",
+    "unpin_tip": "Forget the pins you clicked: only the feet standing on the ground hold",
+    "tween": "In-between",
+    "tween_tip": "Set this frame between the keys on either side: drag to see it, let go to key it as a breakdown. Past "
+                 "either end it overshoots",
+    "tween_mode_tip": "What the slider does to this frame's pose",
+    "tween_modes": {"tween": "Between keys", "ease": "Between, eased", "blend_previous": "Toward the key before",
+                    "blend_next": "Toward the key after", "push_pull": "Push or calm"},
+    "tween_no": "This frame needs a key before it and one after it",
+    "fill_all": "Fill all",
+    "fill_all_tip": "Fill the frames between all of this character's keys (feet held, inside the body's limits)",
+    "unfill": "Plain",
+    "unfill_tip": "Go back to the keys' own curves between all keys",
+    "bake": "Bake",
+    "bake_tip": "Turn what plays into ordinary keys, one on every frame, layers and filled in-betweens included",
+    "hold": "Joint",
+    "hold_tip": "What the joint picked last does from the key before to the key after: decide from the motion, hold its "
+                "spot, or count as off the ground",
+    "hold_states": {"auto": "Automatic", "hold": "Held in place", "free": "Off the ground"},
+    "ghost": "Physics ghost",
+    "ghost_tip": "Show where the body's weight would really go (violet): the arc of a jump, and the lean that keeps it "
+                 "over the feet. Nothing changes until you accept it",
+    "ghost_accept": "Accept",
+    "ghost_accept_tip": "Put the ghost's motion on a layer over your keys, as strong as the slider says; the keys stay",
+    "ghost_drop": "Remove",
+    "ghost_drop_tip": "Remove the accepted physics layer",
+    "ghost_weight_tip": "How much of the ghost's correction Accept puts in",
+    "ghost_wait": "Physics ghost: working it out…",
+    "ghost_none": "Physics ghost: needs two keys",
+    "ghost_air_off": "In the air, frames {a} to {b}: {cm} cm off the arc the weight would fall along",
+    "ghost_air_ok": "In the air, frames {a} to {b}: falls as it should",
+    "ghost_air_open": "In the air, frames {a} to {b}: no take-off or landing to judge it by",
+    "ghost_ground_off": "On the ground, frames {a} to {b}: {cm} cm out of balance",
+    "ghost_ground_ok": "On the ground, frames {a} to {b}: in balance",
+    "ghost_state": {"ok": "ok", "off": "off", "open": "open", "stale": "working"},
     "key": "Key pose",
     "key_tip": "Key the character's pose at this frame (replaces a key already there)",
     "reset": "Rest pose",
@@ -71,6 +115,29 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
     "motion_import": "Import",
     "motion_import_tip": "Key the motion onto this body from the playhead: feet stay planted and every pose stays "
                          "inside the body's limits (one undo step; keys already there are replaced)",
+}
+
+DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
+    "summary": "Summary",
+    "physics": "Physics",
+    "physics_says": {"air": "in the air: {state}", "ground": "on the ground: {state}"},
+    "groups": {"path": "Body path", "muscles": "Muscles"},
+    "parts": {"rx": "X", "ry": "Y", "rz": "Z", "x": "X", "y": "Y", "z": "Z", "yaw": "Turn", "pose": "Rest pose"},
+    "empty": "No keys yet: pose the character and Key pose",
+    "crowded": "Two keys would land on the same frame: move or scale less",
+    "limbs": {"clavicle": "Arm", "upperarm": "Arm", "thigh": "Leg", "spine": "Spine", "neck": "Neck"},
+    "search": "Search",
+    "search_tip": "Show only the objects, limbs, joints and channels whose name has this in it",
+    "breakdown": "breakdown",
+    "delete": "Delete key",
+    "delete_many": "Delete {n} keys",
+    "move_here": "Move to the playhead",
+    "copy_here": "Copy to the playhead",
+    "mirror_here": "Paste mirrored at the playhead",
+    "as_key": "Make it a key",
+    "as_breakdown": "Make it a breakdown",
+    "interp": "Interpolation",
+    "select_all": "Select all keys",
 }
 
 GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's notices

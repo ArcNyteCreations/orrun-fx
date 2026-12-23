@@ -152,7 +152,8 @@ def test_a_camera_move_never_runs_a_sim_again(engine, tmp_path):
     assert not RC.moves(engine.scene)
 
 
-def test_a_still_prop_becomes_a_field(engine, tmp_path, monkeypatch):
+@pytest.mark.parametrize("ext", ["abc", "usda", fbx()])
+def test_a_still_prop_becomes_a_field(engine, tmp_path, monkeypatch, ext):
     pytest.importorskip("splatchar")
     monkeypatch.setenv("ORRUNFX_IMPORT_CACHE_DIR", str(tmp_path / "cache"))
     d = M.Doc(materials=[M.Material("red", (0.8, 0.05, 0.05))])
@@ -161,15 +162,14 @@ def test_a_still_prop_becomes_a_field(engine, tmp_path, monkeypatch):
     b.uv = None
     d.add(M.Node("prop", -1, np.eye(4), b))
     lo, hi = b.points.min(0), b.points.max(0)
-    for ext in ("fbx", "abc", "usda"):
-        X.write(d, tmp_path / f"p.{ext}")
-        out = engine.import_scene(str(tmp_path / f"p.{ext}"), name=f"prop_{ext}")
-        assert out["kind"] == "field"
-        f = engine.field(out["node"])
-        mid = 0.5 * (lo + hi)
-        q = np.array([mid, [mid[0], mid[1], hi[2]], [mid[0], mid[1], hi[2] + 0.05]])
-        got = f.distance(q)
-        assert got[0] < -0.02 and abs(got[1]) < 2e-3 and abs(got[2] - 0.05) < 2e-3
+    X.write(d, tmp_path / f"p.{ext}")
+    out = engine.import_scene(str(tmp_path / f"p.{ext}"), name=f"prop_{ext}")
+    assert out["kind"] == "field"
+    f = engine.field(out["node"])
+    mid = 0.5 * (lo + hi)
+    q = np.array([mid, [mid[0], mid[1], hi[2]], [mid[0], mid[1], hi[2] + 0.05]])
+    got = f.distance(q)
+    assert got[0] < -0.02 and abs(got[1]) < 2e-3 and abs(got[2] - 0.05) < 2e-3
 
 
 def test_names_scale_offset_and_speed_of_file_geometry(engine, tmp_path):

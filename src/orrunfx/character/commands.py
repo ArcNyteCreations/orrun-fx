@@ -303,7 +303,9 @@ class CharacterCommands:
             return {"root": list(replaced["root"])}
         from ..solvers.character import root_at
 
-        root = root_at(self._find(name), float(time))
+        from .motion import without_layers
+
+        root = root_at(without_layers(self._find(name)), float(time))
         return {} if root is None else {"root": [round(float(x), 6) for x in root]}
 
     def _rig_key_at(self, name: str, time: float) -> tuple[list[dict], dict]:
@@ -459,12 +461,7 @@ class CharacterCommands:
             raise CommandError("joints: name at least one joint")
         keys = [dict(k, pose=dict(k["pose"])) for k in self._rig_character(name).get("keys", [])]
         if blend == "limits":  # whole-pose keys become per-joint keys with the same playback: each names every joint
-            from ..solvers.character import _dof_joint_names
-
-            # every joint any key names too: a joint without degrees of freedom left out of a key was at rest there
-            every = {*_dof_joint_names(_rig_limits(self._find(name).package)), *(j for k in keys for j in k["pose"])}
-            for k in keys:
-                k["pose"] = {**{j: [0.0, 0.0, 0.0] for j in sorted(every)}, **k["pose"]}
+            keys = _per_joint(_rig_limits(self._find(name).package), keys)
         picked = [k for k in keys if any(abs(k["time"] - float(t)) < KEY_SNAP for t in times)]
         if not picked or len(picked) != len({round(float(t) / KEY_SNAP) for t in times}):
             raise CommandError(f"times: every time must be one of {name!r}'s keys; keys: {[k['time'] for k in keys]}")
@@ -670,7 +667,12 @@ class CharacterCommands:
             raise CommandError(f"pose {pose_name!r} does not fit this body: {e}") from None
         cross = lib_owner is not obj
         if a < 1.0 or cross:
-            q0 = control.dofs_of(lim, self.char_rig_pose(name, time)["euler"])
+            from ..solvers.character import pose_at
+            from .motion import without_layers
+
+            # the pose under the layers: they play on top of the key this makes
+            under = pose_at(without_layers(self._find(name)), float(time), lim)
+            q0 = control.dofs_of(lim, {j: [float(x) for x in v] for j, v in under.items()})
             if cross:  # joints the other body does not have (or never turned) keep this body's angles
                 have = {lim.sk.index(j) for j in lib[pose_name] if j in lim.sk.joints}
                 keep = np.array([int(j) not in have for j in lim._dof_joint])
@@ -692,6 +694,15 @@ class CharacterCommands:
 
 
 KEY_SNAP = 1e-4  # s: two keys closer than this are the same key
+
+
+def _per_joint(lim, keys: list[dict]) -> list[dict]:
+    """Whole-pose keys (blend "limits") as per-joint keys (blend "channels") that play the same: each names every joint
+    that turns, and every joint any key names (one without degrees of freedom left out of a key was at rest there)."""
+    from ..solvers.character import _dof_joint_names
+
+    every = sorted({*_dof_joint_names(lim), *(j for k in keys for j in k["pose"])})
+    return [dict(k, pose={**{j: [0.0, 0.0, 0.0] for j in every}, **k["pose"]}) for k in keys]
 
 
 def _key_pose(lim, q, whole: bool) -> dict[str, list[float]]:

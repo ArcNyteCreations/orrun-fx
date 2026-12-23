@@ -46,6 +46,7 @@ TOKENS = {
     "dope.key": "#e8e8e8", "dope.key.small": "#9aa0a6", "dope.key.edge": "rgba(0, 0, 0, 0.78)",
     "dope.dim": "rgba(0, 0, 0, 0.35)", "dope.marker": "rgba(255, 255, 255, 0.2)",
     "dope.row.alt": "rgba(255, 255, 255, 0.03)", "dope.hold": "rgba(255, 255, 255, 0.18)",
+    "dope.live": "rgba(95, 211, 138, 0.75)",  # frames that fill themselves in between two keys
     "dope.box.edge": "rgba(255, 255, 255, 0.63)", "dope.box.fill": "rgba(255, 255, 255, 0.08)",
     "dope.ruler": "rgba(0, 0, 0, 0.24)",
     "accent.soft": "rgba(71, 114, 179, 0.45)",  # outliner selected row
@@ -109,6 +110,9 @@ TOKENS = {
     "rig.onion.before": "#4cc6e0",  # cyan: where the pose comes from
     "rig.onion.after": "#d77ad0",  # magenta: where it goes
     "rig.muscle": "#e8875f",  # muscle channels in the Dope Sheet: a warm flesh orange
+    "rig.pin": "#5fd38a",  # a joint held in place while others are dragged (drawn solid too)
+    # the physics ghost: its bones, and how far the motion is from it (the bar and the Lens say it in words too)
+    "rig.ghost": "#b48cff", "ghost.ok": "#5fd38a", "ghost.off": "#ff7a45", "ghost.open": "#8c9bab",
     # timeline (space_action)
     "tl.playhead": "#4772b3",  # .playhead
     "tl.marker": "#ffffff",  # .time_marker_selected
@@ -364,6 +368,7 @@ LIGHT_GLASS = {
     "pipe.poly.soft": "rgba(5, 96, 75, 0.12)", "pipe.splat.soft": "rgba(138, 29, 90, 0.12)",
     "rig.room": "#4c5d6d", "rig.near": "#8a5200", "rig.limit": "#b02818", "rig.onion.before": "#006a85",
     "rig.onion.after": "#8a2a84", "rig.muscle": "#9a4114",
+    "rig.pin": "#1b6b3c", "rig.ghost": "#6a3fc0", "ghost.ok": "#1b6b3c", "ghost.off": "#a83a0c", "ghost.open": "#4c5d6d",
     "axis.x": "#b0182f", "axis.y": "#3f6b00", "axis.z": "#0d55b0",
     "node.back": "#dce6ee", "node.canvas": "rgba(255, 255, 255, 0.25)", "node.grid": "#c0cfdb",
     "node.body": "#f0f5f9", "flag.display": "#0d5fb8", "flag.template": "#9a2a8f",
@@ -392,6 +397,8 @@ CONTRAST_PAIRS = [
     ("rig.room", "bg.app", 3.0), ("rig.near", "bg.app", 3.0), ("rig.limit", "bg.app", 3.0),
     ("rig.room", "bg.panel", 3.0), ("rig.near", "bg.panel", 3.0), ("rig.limit", "bg.panel", 3.0),
     ("rig.onion.before", "bg.app", 3.0), ("rig.onion.after", "bg.app", 3.0), ("rig.muscle", "bg.app", 3.0),
+    ("rig.pin", "bg.app", 3.0), ("rig.ghost", "bg.app", 3.0), ("ghost.ok", "bg.app", 3.0), ("ghost.off", "bg.app", 3.0),
+    ("ghost.open", "bg.app", 3.0),
     ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
 ] + [  # Gamma: every text role on the text bed over a white shot (the worst case), and the field edge
     (fg, "glass.textbed.worst", 4.5)
