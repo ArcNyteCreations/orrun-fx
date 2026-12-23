@@ -87,6 +87,22 @@
    "type": "float"
   }
  },
+ "attribute_transfer@1": {
+  "inputs": [
+   "geometry",
+   "source",
+   "index"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "nearest place",
+   "index": 0,
+   "names": "Cd",
+   "on": "point"
+  }
+ },
  "bake@1": {
   "inputs": [
    "geometry",
@@ -253,6 +269,114 @@
    "sound_material": "auto"
   }
  },
+ "curve_fillet@1": {
+  "inputs": [
+   "geometry",
+   "radius"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "count": 8,
+   "limit": true,
+   "radius": 0.25
+  }
+ },
+ "curve_from_edges@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "angle": 30.0,
+   "edges": "all"
+  }
+ },
+ "curve_info@1": {
+  "inputs": [
+   "step"
+  ],
+  "outputs": [
+   "curve",
+   "place",
+   "count",
+   "share",
+   "length",
+   "next",
+   "found"
+  ],
+  "params": {
+   "step": 0
+  }
+ },
+ "curve_make@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group",
+   "by"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": 0,
+   "loop": false
+  }
+ },
+ "curve_normal@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "side",
+   "tilt"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "how": "least twist",
+   "side": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "tilt": 0.0
+  }
+ },
+ "curve_point@1": {
+  "inputs": [
+   "curve",
+   "place",
+   "by"
+  ],
+  "outputs": [
+   "index",
+   "count"
+  ],
+  "params": {
+   "curve": 0,
+   "place": 0
+  }
+ },
+ "curve_quad@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "filled": false,
+   "height": 2.0,
+   "offset": 0.5,
+   "shape": "rectangle",
+   "top": 1.0,
+   "width": 2.0
+  }
+ },
  "curve_resample@1": {
   "inputs": [
    "geometry"
@@ -264,6 +388,36 @@
    "by": "count",
    "count": 50,
    "spacing": 0.05
+  }
+ },
+ "curve_reverse@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "curve_sample@1": {
+  "inputs": [
+   "target",
+   "value",
+   "at",
+   "curve"
+  ],
+  "outputs": [
+   "value",
+   "position",
+   "tangent",
+   "side"
+  ],
+  "params": {
+   "all": false,
+   "at": 0.0,
+   "curve": 0,
+   "measure": "share"
   }
  },
  "curve_shape@1": {
@@ -323,6 +477,60 @@
    "radius": 0.02,
    "sides": 12,
    "twist": 0.0
+  }
+ },
+ "curve_tube@2": {
+  "inputs": [
+   "geometry",
+   "outline"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "radius": 0.02,
+   "sides": 12,
+   "twist": 0.0
+  }
+ },
+ "edge_paths@1": {
+  "inputs": [
+   "end",
+   "cost"
+  ],
+  "outputs": [
+   "next",
+   "cost"
+  ],
+  "params": {
+   "cost": 1.0,
+   "length": false
+  }
+ },
+ "edge_paths_curves@1": {
+  "inputs": [
+   "geometry",
+   "start",
+   "next"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "next": -1
+  }
+ },
+ "edge_paths_on@1": {
+  "inputs": [
+   "start",
+   "next"
+  ],
+  "outputs": [
+   "value",
+   "passes"
+  ],
+  "params": {
+   "next": -1
   }
  },
  "effect_output@1": {
@@ -2466,6 +2674,150 @@
   ],
   "params": {}
  },
+ "instance_info@1": {
+  "inputs": [],
+  "outputs": [
+   "matrix",
+   "position",
+   "rotation",
+   "scale",
+   "thing",
+   "low",
+   "high",
+   "own_low",
+   "own_high"
+  ],
+  "params": {}
+ },
+ "instance_make@1": {
+  "inputs": [
+   "things"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "instance_on_points@1": {
+  "inputs": [
+   "points",
+   "things",
+   "where",
+   "pick",
+   "rotation",
+   "scale"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "apart": true,
+   "pick": -1,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "instance_realize@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "levels": 0
+  }
+ },
+ "instance_set_transform@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "matrix"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "instance_split@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group"
+  ],
+  "outputs": [
+   "geometry",
+   "group"
+  ],
+  "params": {
+   "group": 0,
+   "on": "prim"
+  }
+ },
+ "instance_to_points@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "size"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "size": 0.05
+  }
+ },
+ "instance_transform@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "move",
+   "rotation",
+   "scale",
+   "pivot"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "space": "own"
+  }
+ },
  "lightning@1": {
   "inputs": [
    "path"
@@ -3482,6 +3834,32 @@
    "strength": 1.0
   }
  },
+ "material_change@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "index"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "replace",
+   "index": 0,
+   "new": "glass",
+   "old": "steel"
+  }
+ },
+ "material_info@1": {
+  "inputs": [],
+  "outputs": [
+   "value",
+   "index"
+  ],
+  "params": {
+   "material": "steel"
+  }
+ },
  "merge@1": {
   "inputs": [
    "objects"
@@ -3601,6 +3979,185 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "near_accumulate@1": {
+  "inputs": [
+   "value",
+   "group"
+  ],
+  "outputs": [
+   "leading",
+   "trailing",
+   "total"
+  ],
+  "params": {
+   "group": 0
+  }
+ },
+ "near_blur@1": {
+  "inputs": [
+   "value",
+   "times",
+   "weight"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "times": 1,
+   "weight": 1.0
+  }
+ },
+ "near_cluster@1": {
+  "inputs": [
+   "position",
+   "distance",
+   "group",
+   "where"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "distance": 0.05,
+   "group": 0,
+   "how": "round one"
+  }
+ },
+ "near_element@1": {
+  "inputs": [
+   "target",
+   "position"
+  ],
+  "outputs": [
+   "index",
+   "distance"
+  ],
+  "params": {
+   "on": "point"
+  }
+ },
+ "near_index@1": {
+  "inputs": [
+   "target",
+   "value",
+   "index"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "clamp": false,
+   "index": 0,
+   "on": "point"
+  }
+ },
+ "near_neighbour@1": {
+  "inputs": [
+   "position",
+   "group"
+  ],
+  "outputs": [
+   "index",
+   "found"
+  ],
+  "params": {
+   "group": 0
+  }
+ },
+ "near_on@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "on": "prim"
+  }
+ },
+ "near_ray@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position",
+   "direction",
+   "length"
+  ],
+  "outputs": [
+   "hit",
+   "position",
+   "normal",
+   "distance",
+   "value"
+  ],
+  "params": {
+   "direction": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "length": 100.0,
+   "read": "mixed"
+  }
+ },
+ "near_statistics@1": {
+  "inputs": [
+   "value",
+   "group"
+  ],
+  "outputs": [
+   "mean",
+   "median",
+   "least",
+   "most",
+   "deviation",
+   "variance"
+  ],
+  "params": {
+   "group": 0
+  }
+ },
+ "near_surface@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position",
+   "group",
+   "own_group"
+  ],
+  "outputs": [
+   "value",
+   "position",
+   "normal",
+   "distance",
+   "inside",
+   "found"
+  ],
+  "params": {
+   "group": 0,
+   "own_group": 0,
+   "to": "faces"
+  }
+ },
+ "near_uv@1": {
+  "inputs": [
+   "target",
+   "value",
+   "uv"
+  ],
+  "outputs": [
+   "value",
+   "found"
+  ],
+  "params": {
+   "map": "uv",
+   "uv": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
  },
  "objects_to_points@1": {
   "inputs": [
@@ -4376,6 +4933,85 @@
    "density": 1000.0
   }
  },
+ "shape_bounds@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry",
+   "low",
+   "high"
+  ],
+  "params": {
+   "radius": false
+  }
+ },
+ "shape_hull@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "shape_join@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "distance",
+   "distance": 0.001,
+   "group": 0
+  }
+ },
+ "shape_name@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "name": "part"
+  }
+ },
+ "shape_repeat@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "times"
+  ],
+  "outputs": [
+   "geometry",
+   "copy"
+  ],
+  "params": {
+   "on": "point",
+   "times": 1
+  }
+ },
+ "shape_sort@1": {
+  "inputs": [
+   "geometry",
+   "where",
+   "group",
+   "by"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "down": false,
+   "group": 0,
+   "on": "point"
+  }
+ },
  "shell@1": {
   "inputs": [
    "geometry"
@@ -5047,6 +5683,15 @@
     0.0
    ]
   }
+ },
+ "uv_tangent@1": {
+  "inputs": [
+   "uv"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {}
  },
  "value_attribute@1": {
   "inputs": [],
@@ -6046,6 +6691,198 @@
   "params": {
    "dimensions": "3",
    "w": 0.0
+  }
+ },
+ "volume_clip@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "box": false,
+   "channel": "density",
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "least": 0.0,
+   "low": [
+    -1.0,
+    -1.0,
+    -1.0
+   ]
+  }
+ },
+ "volume_combine@1": {
+  "inputs": [
+   "geometry",
+   "volume"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "how": "either",
+   "mix": "first"
+  }
+ },
+ "volume_from_shape@1": {
+  "inputs": [
+   "geometry",
+   "radius"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "band": 3,
+   "density": 1.0,
+   "fade": 0.1,
+   "make": "fog",
+   "radius": 0.1,
+   "source": "faces",
+   "voxel": 0.05
+  }
+ },
+ "volume_from_value@1": {
+  "inputs": [
+   "value",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "above": 0.0,
+   "channel": "density",
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "low": [
+    -1.0,
+    -1.0,
+    -1.0
+   ],
+   "voxel": 0.05
+  }
+ },
+ "volume_import@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "file": "",
+   "grids": ""
+  }
+ },
+ "volume_info@1": {
+  "inputs": [
+   "target"
+  ],
+  "outputs": [
+   "matrix",
+   "voxel_size",
+   "count",
+   "low",
+   "high",
+   "outside"
+  ],
+  "params": {
+   "channel": "density"
+  }
+ },
+ "volume_outside@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "channel": "density",
+   "number": 0.0
+  }
+ },
+ "volume_place@1": {
+  "inputs": [
+   "geometry",
+   "matrix"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0,
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "voxel": 0.0
+  }
+ },
+ "volume_points@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 1000.0,
+   "channel": "density",
+   "how": "random",
+   "least": 0.1,
+   "seed": 0,
+   "spacing": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  }
+ },
+ "volume_sample@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position",
+   "voxel"
+  ],
+  "outputs": [
+   "value",
+   "inside"
+  ],
+  "params": {
+   "channel": "density",
+   "how": "smooth"
+  }
+ },
+ "volume_slope@1": {
+  "inputs": [
+   "target",
+   "value",
+   "position"
+  ],
+  "outputs": [
+   "gradient",
+   "curl",
+   "divergence",
+   "laplacian"
+  ],
+  "params": {
+   "channel": "density"
   }
  },
  "weather@1": {

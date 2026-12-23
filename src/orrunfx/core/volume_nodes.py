@@ -382,7 +382,7 @@ def _file_key(run, node_id: str) -> str:
 
 @geo_node("volume_import", "Import VDB", options={"file": (ParamSpec("File", text=True, max_len=1024, help="A .vdb file; #### stands for the frame's number"), ""),
                                                   "grids": (ParamSpec("Channels", text=True, max_len=256, help="Which of the file's grids; empty for all"), "")},
-          geos=(), category="gas", summary="Reads [{file}{?file}]", time_dependent=True)  # fmt: skip
+          geos=(), category="gas", summary="Reads a VDB file[, {file}]", time_dependent=True)  # fmt: skip
 def _import(G_, S, p, ctx):
     """Reads smoke, fire or a distance field from an OpenVDB file, from Blender, Houdini, EmberGen and others."""
     from ..gas.vdb import read_vdb

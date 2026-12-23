@@ -590,7 +590,7 @@ def _radial(S, p, ctx):
     "image": (ParamSpec("Image", text=True, max_len=4096, help="The picture's file: PNG, JPEG, BMP, WebP or Radiance HDR"), ""),
     "holds": (choice("Holds", ("colour", "data"), help="colour: as a screen shows it; data: numbers such as roughness or height"), "colour"),
     "outside": (choice("Outside", WRAPS), "repeat"), "smooth": (ParamSpec("Smooth", toggle=True), True)},
-            outs=("colour", "alpha"), summary="Shows {image}")  # fmt: skip
+            outs=("colour", "alpha"), summary="A picture[ from {image}]")  # fmt: skip
 def _image(S, p, ctx):
     """A picture file, laid out by the geometry's uv, or by any place you wire in (x to the right and y up, 0 to 1)."""
     if not p["image"].strip():
@@ -600,7 +600,7 @@ def _image(S, p, ctx):
 
 
 @value_node("value_ies", "Light Profile", {"direction": In("vector", free=lambda: V.attr("P", 3, "vector")), "strength": num("Strength", 1.0, 0.0, soft=(0.0, 10.0))}, {
-    "file": (ParamSpec("File", text=True, max_len=4096, help="An .ies file, as lamp makers publish them"), "")}, summary="Shines as {file}")  # fmt: skip
+    "file": (ParamSpec("File", text=True, max_len=4096, help="An .ies file, as lamp makers publish them"), "")}, summary="Shines as a real lamp does[, {file}]")  # fmt: skip
 def _ies(S, p, ctx):
     """How much light a real lamp sends each way, measured by its maker: an .ies file. The direction is the way the light goes;
     down (-z) is the lamp's axis."""

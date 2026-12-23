@@ -36,8 +36,8 @@ def _make(G, S, p, ctx):
 @geo_node("instance_on_points", "Copies on Points", {
     "where": _WHERE, "pick": VN.whole("Which thing", -1, lo=-1, help="Which of the things goes on a point, from 0; -1 uses them in turn"),
     "rotation": turn("Turn"), "scale": vec3("Scale", (1.0, 1.0, 1.0), soft=(0.0, 4.0))},
-          {"apart": (yes("Things apart", True, help="Off: every point gets all the things together").spec, True)},
-          geos=(Socket("points", "geometry"), _THINGS), summary="A light copy on each point[, all things together{?!apart}]")  # fmt: skip
+          {"together": (yes("All together", False, help="Every point gets all the things, not one of them").spec, False)},
+          geos=(Socket("points", "geometry"), _THINGS), summary="A light copy on each point[, all things together{?together}]")  # fmt: skip
 def _on_points(G, S, p, ctx):
     """Puts a copy of a thing on every point. The copies stay light: a million trees cost a million points until something needs
     their real faces. A copy keeps the attributes of its point."""
@@ -47,7 +47,7 @@ def _on_points(G, S, p, ctx):
     pick, q, scale = here.read(S["pick"], S["rotation"], S["scale"])
     m = here.mask(S["where"])
     which = np.where(pick < 0, np.arange(here.n), pick).astype(np.int64)
-    if not p["apart"] and len(things) > 1:
+    if p["together"] and len(things) > 1:
         things = [I.make(Geometry.from_points(np.zeros((len(things), 3))), things, np.arange(len(things)), np.eye(3))]
     if not things:
         return Geometry()
