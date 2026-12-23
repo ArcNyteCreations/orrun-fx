@@ -1382,7 +1382,7 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "value": -130.0, "material": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
         if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
             x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
@@ -1699,7 +1699,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "material") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],

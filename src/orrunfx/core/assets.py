@@ -32,7 +32,7 @@ PREFIX = "asset."
 FORMAT = "orrun-asset"
 FORMAT_VERSION = 1
 SUFFIX = ".orrunasset"
-INSIDE = ("geometry", "attribute", "modify", "asset")  # node categories an asset may hold
+INSIDE = ("geometry", "attribute", "modify", "asset", "value", "material")  # node categories an asset may hold
 MAX_BYTES = 32 * 2**20
 
 

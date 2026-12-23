@@ -468,7 +468,7 @@ def _gas(S, p, ctx):
 @node("look_output", "Material Output", "material", "attribute", inputs=[Socket("geometry", "geometry"), Socket("shader", "shader"), Socket("move", "value"), Socket("where", "value")],
       outputs=[Socket("geometry", "geometry")], params={
           "name": ParamSpec("Name", text=True, max_len=60, help="A name for the look. Objects and simulations whose material has this name take it too")},
-      defaults={"name": ""}, summary="{name}")  # fmt: skip
+      defaults={"name": ""}, summary="Puts a look on the surface[, for everything made of {?name}{name}]")  # fmt: skip
 def _output(ctx, inputs, p):
     """Puts a look on geometry: on all of it, or on the faces where a value is yes. A displacement moves its points. With a name,
     everything in the scene that uses the material of that name gets the look, simulated objects too."""

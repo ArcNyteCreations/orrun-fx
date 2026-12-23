@@ -135,6 +135,30 @@ def meshes(name: str, geo, item) -> list:
     return out
 
 
+def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
+    """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners."""
+    out = {}
+    keys = np.asarray([str(x) for x in geo.read("prim", LOOK)])
+    own = keys[geo.vertex_prim()]
+    here = U.Here(geo, "vertex")
+    for key, text in looks_on(geo).items():
+        at = np.nonzero(own == key)[0]
+        if not len(at):
+            continue
+        at = at[:: max(1, len(at) // most)]
+        try:
+            v = L.seen_colour(L.load(text)[0])
+            env = {k: a[at] for k in V.attrs_of([v]) if (a := here.find(k)) is not None}
+            if "Cd" in env:
+                env["Cd"] = np.clip(env["Cd"], 0.0, None) ** 2.2
+            c = V.evaluate([v], len(at), env)[0]
+        except (V.ValueError_, KeyError):  # a look from a newer version: the display colour
+            continue
+        c = np.nan_to_num(np.asarray(c, float)).mean(0)
+        out[key] = tuple(float(x) for x in np.clip(c, 0.0, 1.0) ** (1.0 / 2.2))
+    return out
+
+
 # -- into a scene -----------------------------------------------------------------------------------------------------------------
 def lamp_rows(scene) -> tuple[list, dict]:
     """The scene's lamps for matgraph.slang mg_lamp, and the values Lamp Info reads."""

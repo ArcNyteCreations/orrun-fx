@@ -79,6 +79,7 @@ _OPS = {"num", "const", "attr", "global", "table", "comp", "native", "call", "ve
 
 
 def dump_values(roots: dict[str, Value]) -> dict:
+    roots = dict(sorted(roots.items()))  # the same values in the same order, however the caller made them
     steps = V.order(list(roots.values()))
     at = {id(v): k for k, v in enumerate(steps)}
     rows = []
