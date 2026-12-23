@@ -154,3 +154,21 @@ def test_a_crowded_triangle_keeps_every_contact_it_has_room_for(core_cls):
             assert np.array_equal(c.positions(), d.positions())
         c.close()
         d.close()
+
+
+def test_crossings_are_found_beside_a_long_spike():
+    """Two sheets, one through the other along a line, and a spike 60 pieces long that crosses only the lower one."""
+    from orrunfx.solid.checks import crossings
+
+    a, t = grid_cloth(20, 20, 0.2, 0.2, origin=(0.0, 0.0, 0.0))
+    b, u = grid_cloth(20, 20, 0.2, 0.2, origin=(0.0031, 0.0017, 0.0))
+    b[:, 2] = 0.3 * (b[:, 0] - 0.1021)
+    x, tri = np.concatenate([a, b]), np.concatenate([t, u + len(a)])
+    flat = crossings(x, tri, which=True)
+    assert 20 <= len(flat) < 200 and np.abs(x[tri[flat]].mean(1)[:, 0] - 0.1021).max() < 0.02
+    tip = len(a) + int(np.linalg.norm(b[:, :2] - (0.18, 0.1), axis=1).argmin())
+    x[tip] = (0.18, 0.1, -0.6)
+    more = np.setdiff1d(crossings(x, tri, which=True), flat)
+    near = np.abs(x[tri[more]].mean(1)[:, :2] - (0.18, 0.1)).max(1)
+    assert len(more) and near.max() < 0.03
+    assert (more < len(t)).any()  # the lower sheet

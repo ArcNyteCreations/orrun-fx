@@ -33,7 +33,7 @@ FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
 THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
-MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "volume_pct": 2.0, "muscle_pct": 5.0}
+MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
@@ -88,12 +88,14 @@ def judge(model, x) -> dict:
 
     J, vol = model.J(x) / model.wanted, model.m.tet_p[:, 9].astype(float)  # against the volume each piece should have
     crossed = crossings(x, model.tri, which=True)
+    e = np.unique(np.sort(np.concatenate([model.tet[:, [a, b]] for a in range(4) for b in range(a)]), 1), axis=0)
+    long, was = (np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) for p in (x, model.x))
     size, now = (np.bincount(model.muscle + 1, v, len(model.names) + 1)[1:] for v in (vol, vol * J))
     change = {n: round(100 * (now[i] / size[i] - 1), 1) for i, n in enumerate(model.names) if size[i] > 0}
     big, small = ([n for i, n in enumerate(model.names) if size[i] > 0 and (size[i] >= SHOWS) == w] for w in (True, False))
     worst, thin = (max(k, key=lambda n: abs(change[n]), default="") for k in (big, small))
     out: dict[str, Any] = {"inside_out_pct": round(100 * float((J <= 0).mean()), 3), "crossed_pct": round(100 * len(crossed) / len(model.tri), 2),
-           "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
+           "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "longest": round(float((long / np.maximum(was, 1e-6)).max()), 1), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
            "muscle_pct": change.get(worst, 0.0), "muscle": worst,
            "small_muscle_pct": change.get(thin, 0.0), "small_muscle": thin}
     out["misses"] = [k for k, m in MARKS.items() if abs(out[k]) > m]

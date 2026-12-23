@@ -58,6 +58,7 @@ def test_a_shot_carries_on_from_a_checkpoint(engine):
 
 
 def test_a_box_dents_the_arm_and_comes_back_out(engine):
+    from orrunfx.flesh.check import judge
     from orrunfx.flesh.setup import prepare
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.solver import TissueSolver
@@ -83,6 +84,10 @@ def test_a_box_dents_the_arm_and_comes_back_out(engine):
         s.set_boxes(box(-0.02))
         s.step_frame()
     assert np.abs(s.nodes - was).max() < 0.004
+    assert "longest" not in judge(m, s.nodes)["misses"]
+    spike = s.nodes.copy()
+    spike[np.flatnonzero(free)[m.x[free][:, 2].argmax()]] += (0.0, 0.3, 0.0)  # one point pulled out sideways
+    assert "longest" in judge(m, spike)["misses"]
     s.close()
 
 
