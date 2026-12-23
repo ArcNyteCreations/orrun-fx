@@ -85,6 +85,13 @@ def _terrains() -> list[dict]:
     return [row(f"terrain:{k}", "terrain", p["label"], p["help"], tags=["landscape"]) for k, p in PRESETS.items()]
 
 
+def _rocks() -> list[dict]:
+    from ..rocks import presets as RP
+
+    return [row(f"rock:{k}", "object", RP.label(k), RP.about(k), tags=["rock", RP.group(k).lower()], group=f"Rocks: {RP.group(k).lower()}")
+            for k in RP.names()]
+
+
 def _starts() -> list[dict]:
     from ..scene.presets import PRESETS
 
@@ -101,7 +108,7 @@ def _smart() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def _built_in() -> tuple[dict, ...]:
-    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _starts, _smart) for r in make())
+    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _rocks, _starts, _smart) for r in make())
 
 
 def _shelf() -> list[dict]:

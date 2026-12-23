@@ -25,7 +25,30 @@ struct InstInfo
     float4 w2o1;
     float4 w2o2;
     int4 fx;          // x = its own instance number (FR6 float channel rows in g_f_r / g_f_t0), y = its store's neural
-                      // texture model + 1 (0 = texel tiles; ntc.slang), zw spare
+                      // texture model + 1 (0 = texel tiles; ntc.slang), z = motion row + 1, w = its
+                      // ground surface + 1 (g_gd_store; 0 = none)
+};
+
+struct GroundLayer    // ground surfaces (ground.slang, ground.py LAYER_DT): one layer of a palette
+{
+    int tex;          // slice of the texture arrays
+    float inv_m;      // 1 / metres a tile covers
+    float amp;        // metres the height map spans
+    float mean;       // its mean, 0..1
+    float3 tint;
+    float texel;      // metres a texel of mip 0
+    float height;     // the layer's height factor (its slopes scale with it)
+    float3 pad;
+};
+
+struct GroundStore    // one store's surface (ground.py STORE_DT)
+{
+    int pal;          // its palette's first layer
+    int n;            // layers
+    int first;        // its first brick in g_gd_w (250 words a brick)
+    int base;         // its first level-0 row
+    float cell;       // the cell the textures' height was put into the geometry at (0: it was not)
+    float3 pad;
 };
 
 struct NtcInfo        // neural texture tier (ntc.py): one store's model
@@ -151,6 +174,12 @@ struct SceneRes
     StructuredBuffer<NtcInfo> g_ntc;    // neural texture tier: per model (InstInfo.fx.y - 1)
     StructuredBuffer<uint> g_ntc_lat;   // 4-bit latents, 8 a word
     StructuredBuffer<half> g_ntc_w;     // MLP weights and biases
+    Texture2DArray<float4> g_gd_ca;     // ground: sRGB colour + height, a slice a material
+    Texture2DArray<float4> g_gd_nr;     // ground: the normal's x, y and the roughness
+    SamplerState g_gd_smp;
+    StructuredBuffer<GroundLayer> g_gd_layer;
+    StructuredBuffer<GroundStore> g_gd_store;
+    StructuredBuffer<uint> g_gd_w;      // per ground brick 125 corner samples of 8 bytes
     int g_smooth;
     float g_seam;
     int g_ao;

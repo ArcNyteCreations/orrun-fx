@@ -11,6 +11,7 @@
 
 import res;
 import field;
+import ground;
 import principled;
 import sampler;
 import rt;
@@ -472,6 +473,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 break;
             }
             float3 x = o + hh.t * d;
+            if (FIELD_GROUND) s_gd_foot = gd_foot(bounce, hh.t, 2.0 * tan_half / float(width));  // whatever was hit: the next bounce adds to it
             if (PT_STRANDS && hh.kind == 4)
             {
                 // FR8 strand: Huang 2022 near-field microfacet hair, pdf 1 for MIS as Cycles (render.py HAIR)

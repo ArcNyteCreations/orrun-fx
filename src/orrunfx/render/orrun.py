@@ -140,6 +140,23 @@ def tile_channels(store) -> dict:
             for k, ch in store.tile_channels.items()}
 
 
+def store_ground(store, bs):
+    """The store's ground surface (its ``ground`` palette and the voxel channel of the same name) for the renderer's
+    copy ``bs`` of it, or None."""
+    from orrunrender.ground import Ground, corner_weights
+
+    from ..fields.ground import CHANNEL
+
+    pal = getattr(store, "ground", None)
+    if pal is None or not store.levels or CHANNEL not in store.levels[0].voxels:
+        return None
+    lv = bs.levels[0]
+    shift = np.rint((bs.origin - np.asarray(store.origin, np.float64)) / (8 * bs.cell)).astype(np.int64)
+    rows = store.levels[0].find(lv.coord + shift)  # the renderer's own order of the same bricks
+    q = np.asarray(store.levels[0].voxels[CHANNEL]).reshape(-1, 4, 4, 4, 8)[rows]
+    return Ground(pal.layers, corner_weights(q, lv.coord.astype(np.int64), lv.find), pal.cell)
+
+
 def brickset_from_store(store, tiles: bool = True):
     """A U1 BrickStore (``orrunfx.unified.bricks``) as the renderer's ``orrunrender.field.BrickSet``: the same
     arrays (levels' coords, distances, sharp-edge records and, with ``tiles``, level 0's surface tiles), no
@@ -171,6 +188,7 @@ def brickset_from_store(store, tiles: bool = True):
     chans = tile_channels(store) if tiles and levels and levels[0].facing is not None else {}
     bs = F.BrickSet(cell=float(store.cell), origin=origin, levels=levels, band=float(store.band), top_box=top,
                     channels=chans)
+    bs.ground = store_ground(store, bs) if tiles else None
     bs.source_folder = getattr(store, "folder", None)  # the neural bake (NtcBaker) bakes from this saved folder
     return bs
 
@@ -1262,7 +1280,7 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
         return None
     if f is None:
         return None
-    parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
+    parts = textured_parts(f, ground=True)  # imports and painted fields: their own tiles, as the app's Render Image
     if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
         return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
     return [FieldItem(node, store=view_bricks(f, field_cells, True))]

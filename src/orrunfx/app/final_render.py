@@ -64,7 +64,7 @@ def textured_parts(live) -> list | None:
     def make():
         from ..core.import_nodes import store_instances, textured_parts as parts_of
 
-        parts = parts_of(f)
+        parts = parts_of(f, ground=True)
         if parts is None:
             return None
         return [x for st, m in parts for x in store_instances(st, m)]

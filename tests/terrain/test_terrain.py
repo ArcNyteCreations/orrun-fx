@@ -403,3 +403,18 @@ def test_mask_images_read_back_through_qt(tmp_path):
     write_png(tmp_path / "m16.png", a16)
     assert np.allclose(load_mask_image(str(tmp_path / "m8.png")), a8 / 255.0)
     assert np.allclose(load_mask_image(str(tmp_path / "m16.png")), a16 / 65535.0)
+
+
+def test_uneven_strata_are_continuous_and_leave_even_ones_alone():
+    from orrunfx.terrain.core import _strata
+
+    h = np.linspace(0.0, 400.0, 400_001)[None]
+    x = y = np.zeros_like(h)
+    s = {"spacing": 40.0, "amount": 1.0, "sharpness": 6.0, "warp": 0.0}
+    even, off = _strata(h, x, y, s, 3), _strata(h, x, y, {**s, "vary": 0.0}, 3)
+    np.testing.assert_array_equal(even, off)
+    got = h + _strata(h, x, y, {**s, "vary": 1.0}, 3)
+    step = np.diff(got[0])
+    assert step.min() > -1e-9 and step.max() < 0.05  # never folds back, never jumps
+    steep = np.array([v.max() for v in np.split(step[:400_000], 10)]) / 1e-3
+    assert steep.max() > 2 * steep.min()  # some layers stand as walls, others only slope

@@ -300,6 +300,15 @@ def terrain(e: Engine, key: str) -> None:
     e.apply_light_preset("golden_hour")
 
 
+def rock(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.library_place(f"rock:{key}")
+    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
+    look(e, (0.5 * (lo + hi)).tolist(), 2.0 * float(np.linalg.norm(hi - lo)), 32.0, 14.0)
+    e.apply_light_preset("golden_hour")
+
+
 def start(e: Engine, key: str) -> None:
     e.library_place(f"start:{key}")
     frame, target, distance = STARTS.get(key, (30, None, 0.0))
@@ -308,8 +317,13 @@ def start(e: Engine, key: str) -> None:
         look(e, target, distance, 28.0, 16.0)
 
 
+<<<<<<< HEAD
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
+        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
+=======
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force}  # the quick ones first
+>>>>>>> origin/main
 
 
 def picture(ref: str, out: Path) -> None:
@@ -337,8 +351,22 @@ def skies() -> None:
         store.activate()
 
 
+def surfaces() -> None:
+    """The scanned rock and ground surfaces; without them rocks and terrains are plain colours."""
+    from orrunfx.components import manifest, store
+    from orrunfx.fields.ground import scanned
+
+    store.activate()
+    if not scanned():
+        for name, why in store.install_many([manifest.load().get("ground-textures")]).items():
+            if why:
+                raise SystemExit(f"{name} did not download: {why}")
+        store.activate()
+
+
 def main(want: list[str]) -> int:
     skies()
+    surfaces()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
     if want:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
