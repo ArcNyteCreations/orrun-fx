@@ -24,6 +24,7 @@ Depth, Normal, Albedo, light passes and Cryptomatte, ``orrunrender.slang.aov``) 
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -53,6 +54,7 @@ class FieldItem:
     colour: tuple = (0.62, 0.60, 0.58)
     material: str | None = None
     roughness: float | None = None
+    look: str = ""  # a look made of nodes (core/looks.py dump)
 
 
 @dataclass
@@ -64,6 +66,9 @@ class MeshItem:
     triangles: np.ndarray
     material: str = "plastic"
     colour: tuple | None = None  # linear RGB in place of the material's base colour
+    look: str = ""  # a look made of nodes (core/looks.py dump) and the attributes it reads, a row a point
+    attrs: dict = field(default_factory=dict)
+    values: dict = field(default_factory=dict)  # other values in place of the material's
 
 
 @dataclass
@@ -82,6 +87,7 @@ class Shot:
     snap: Any = None
     look: Any = None
     camera: ShotCamera | None = None
+    cameras: dict = field(default_factory=dict)  # frame -> ShotCamera beside this one (motion blur of a moving camera)
     hidden: frozenset = frozenset()
     fields: list[FieldItem] = field(default_factory=list)
     meshes: list[MeshItem] = field(default_factory=list)
@@ -97,6 +103,7 @@ class Shot:
     # what is displayed or wired into an Effect Output: [(name, core.geometry.Geometry)]. Drawn from here are its points,
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
+    looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
     notes: list = field(default_factory=list)  # what could not be read, for the artist (build_scene hands them on)
 
@@ -178,6 +185,7 @@ class _Builder:
         self.notes: list[str] = list(shot.notes)
         self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
+        self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
         self.aspect = self.width / max(self.height, 1)
@@ -185,13 +193,13 @@ class _Builder:
         self.hi = np.full(3, -np.inf)
 
     # materials
-    def material(self, name: str, colour=None, roughness=None, **extra) -> int:
+    def material(self, name: str, colour=None, roughness=None, opacity: float = 1.0, **extra) -> int:
         """The Look's physical material ``name`` (scene override, library, else neutral), its base colour (linear)
         and roughness replaced when given. Made once per (name, colour, roughness)."""
         from orrunrender.look import material_from_look
 
         key = (name, None if colour is None else tuple(np.round(colour, 5)),
-               None if roughness is None else round(float(roughness), 5), tuple(sorted(extra.items())))
+               None if roughness is None else round(float(roughness), 5), float(opacity), tuple(sorted(extra.items())))
         if key in self.mats:
             return self.mats[key]
         look = self.shot.look
@@ -202,9 +210,31 @@ class _Builder:
         if roughness is not None:
             d["roughness"] = float(roughness)
         mat = material_from_look({**d, **extra, "name": name}, getattr(look, "working_space", "Rec709"))
+        if opacity < 1.0:
+            mat = replace(mat, opacity=float(opacity))
         self.sc.materials.append(mat)
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
+
+    def look(self, text: str, name: str, lo, hi, sizes: dict | None = None, field: bool = False, matrix=None, like: int | None = None) -> int:
+        """A material with a look made of nodes for the object ``name`` between ``lo`` and ``hi``; ``like``: the material it
+        takes over from."""
+        from dataclasses import replace
+
+        from .look_scene import object_values
+
+        if like is None:
+            i = self.sc.add_material(name=name)
+        else:
+            self.sc.materials.append(replace(self.sc.materials[like]))
+            i = len(self.sc.materials) - 1
+        colour = self.sc.materials[i].albedo if like is not None else (1.0, 1.0, 1.0)
+        self.looks[i] = (text, dict(sizes or {}), field, object_values(name, np.asarray(lo, float), np.asarray(hi, float), len(self.looks), matrix, colour))
+        return i
+
+    def named(self, mat: int) -> str:
+        """The look made of nodes that goes by this material's name, or ""."""
+        return self.shot.looks.get(self.sc.materials[mat].name, "") if self.shot.looks else ""
 
     def _grow(self, pts) -> None:
         p = np.asarray(pts, np.float64).reshape(-1, 3)
@@ -212,13 +242,36 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int, normals=None) -> None:
+    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None) -> None:
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         if not len(tris):
             return
         pts = np.asarray(pts, np.float64).reshape(-1, 3)
-        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals)
-        self._grow(pts[np.unique(tris)])
+        used = pts[np.unique(tris)]
+        text = look or (self.named(mat) if mat not in self.looks else "")
+        if text:
+            attrs = attrs or {}
+            if self.fill(text, name, pts, tris):
+                self._grow(used)
+                return
+            mat = self.look(text, name, used.min(0), used.max(0), {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in attrs.items()}, like=mat)
+        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals).attrs = attrs or None
+        self._grow(used)
+
+    def fill(self, text: str, name: str, pts, tris) -> bool:
+        """Puts what a look's Filling node says inside a closed shape. True if the look is nothing else, so no surface shows."""
+        from ..core import looks
+        from .look_scene import fill_shape
+
+        s, _more = looks.load(text)
+        if s.volume is None:
+            return False
+        vol = fill_shape(text, name, pts, tris)
+        if vol is None:
+            self.notes.append(f"{name}: a filling needs a closed shape, and this one has open edges; it was left out")
+        elif self.room():
+            self.sc.add_volume(vol)
+        return not s.lobes and s.emit is None and s.through is None and s.hole is None and not s.outs
 
     def room(self) -> bool:
         """Whether the scene can hold one more volume; if not, a note says that one is missing."""
@@ -229,8 +282,9 @@ class _Builder:
         self.notes.append(f"at most {MAX_VOLUMES} volumes a scene: one was left out")
         return False
 
-    def volume(self, vol: dict, grids: dict | None = None, look: str | None = None, ambient: float | None = None) -> None:
-        """Gas (``solvers.gas.GasDomainSolver.volume``'s layout) as one more volume of the scene."""
+    def volume(self, vol: dict, grids: dict | None = None, look: str | None = None, ambient: float | None = None, nodes: str = "") -> None:
+        """Gas (``solvers.gas.GasDomainSolver.volume``'s layout) as one more volume of the scene. ``nodes``: a look
+        made of nodes whose filling it takes."""
         from orrunrender.volume import Grid, pyro_volume
 
         if not self.room():
@@ -248,9 +302,16 @@ class _Builder:
             if {"temperature": v.temperature_grid, "flame": v.flame, "glow": v.glow_grid}.get(v.glow_from, True) is None:
                 self.notes.append(f"the gas has no {v.glow_from} to glow by: it glows by its smoke")
                 v.glow_from = "density"
+        if nodes:
+            from .look_scene import fill, object_values
+
+            t = np.asarray(v.density.tiles, float) * 8.0 * v.density.voxel_size + np.asarray(v.density.translation)
+            lo, hi = (t.min(0), t.max(0) + 8.0 * v.density.voxel_size) if len(t) else (np.zeros(3), np.ones(3))
+            extra = {k: vol[s] for k, s in (("glow", "glow_grid"), ("Cd", "colour_grid")) if vol.get(s) is not None}
+            fill(v, nodes, v.temperature, extra, object_values("gas", lo, hi, 0))
         self.sc.add_volume(v)
 
-    def field(self, name: str, store, mat: int, matrix=None, tiles: bool = False) -> None:
+    def field(self, name: str, store, mat: int, matrix=None, tiles: bool = False, look: str = "") -> None:
         key = (id(store), tiles)
         if key not in self.sets:
             self.sets[key] = brickset_from_store(store, tiles=tiles)
@@ -261,7 +322,13 @@ class _Builder:
         lo = bs.origin + lv0.coord.min(0) * side
         hi = bs.origin + (lv0.coord.max(0) + 1) * side
         corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
-        self._grow(corners @ inst.matrix[:, :3].T + inst.matrix[:, 3])
+        corners = corners @ inst.matrix[:, :3].T + inst.matrix[:, 3]
+        self._grow(corners)
+        text = look or self.named(mat)
+        if text:
+            inst.material = self.look(text, name, corners.min(0), corners.max(0), field=True, matrix=inst.matrix, like=mat)
+            if '"volume":null' not in text:
+                self.notes.append(f"{name}: a filling needs a mesh; put Field to Mesh before the Material Output")
 
 
 def _as_dict(m) -> dict:
@@ -505,16 +572,16 @@ def _fields(b: _Builder) -> None:
                     b.field(f"{f.name}.{j}", st, skin, matrix=m, tiles=True)
                     _scan_hair(b, st, m)
                 else:
-                    b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True)
+                    b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True, look=f.look)
             continue
         mat = b.material(f.material or "clay", colour=None if f.material else _linear(f.colour),
                          roughness=f.roughness)
-        b.field(f.name, f.store, mat)
+        b.field(f.name, f.store, mat, look=f.look)
 
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour))
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -572,7 +639,7 @@ def _liquid(b: _Builder) -> None:
         if body_of(name) not in b.shot.hidden:
             white = name.endswith(CAPS)
             b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER),
-                   vertex_normals(pts, tris))
+                   normals=vertex_normals(pts, tris))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
@@ -632,8 +699,9 @@ def _gas(b: _Builder) -> None:
     glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
+    nodes = next((b.shot.looks[n] for n in (*(d.name for d in domains), "gas") if n in b.shot.looks), "")
     b.volume({"glow": glows[0] if glows else None,
-              "flame_brightness": getattr(domains[0], "flame_brightness", 1.0)}, g, look, ambient)
+              "flame_brightness": getattr(domains[0], "flame_brightness", 1.0)}, g, look, ambient, nodes)
     for d in domains:
         b._grow([d.lo, d.hi])
 
@@ -819,6 +887,10 @@ def build_scene(shot: Shot, width: int, height: int):
         b.sc.add_material()
     b.sc.camera = render_camera(_camera_of(b), width, height)
     b.sc.unit_scale = 1.0
+    if b.looks:
+        from .look_scene import finish
+
+        finish(b)
     return b.sc, b.notes
 
 
@@ -888,7 +960,8 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             sides.append(None)
             continue
         other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None, cloud_volume=None, falling=False, effects=[])
+                                    gas_volume=None, cloud_volume=None, falling=False, effects=[],
+                                    camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
 
@@ -1029,6 +1102,15 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                                              .astype(np.float32), "RGBA")
             if lens is not None:  # what glare changed: Combined less this pass is the picture without it
                 layers.passes["Glare"] = ((img - clean).astype(np.float32), "RGB")
+            from .look_scene import HOLE
+
+            more = extra_passes(scene, spp, int(settings.seed), device)
+            if HOLE in more:  # Holdout: the picture's alpha is 0 there
+                rgba = layers.passes["Combined"][0].copy()
+                rgba[..., 3] *= 1.0 - np.clip(more.pop(HOLE).mean(-1), 0.0, 1.0)
+                layers.passes["Combined"] = (rgba, "RGBA")
+            for name, extra_img in more.items():
+                layers.passes[name] = (extra_img.astype(np.float32), "RGB")
             if denoised:
                 layers.passes["Noisy Image"] = (raw.astype(np.float32), "RGB")
             Path(exr).parent.mkdir(parents=True, exist_ok=True)
@@ -1041,6 +1123,33 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     finally:
         r.close()
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
+    return out
+
+
+def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.ndarray]:
+    """The Extra Pass nodes' pictures: the scene once more with those values as its only light, seen straight on."""
+    from orrunrender.scene import Material
+    from orrunrender.slang import FilmRenderer
+
+    from .look_scene import HOLE
+
+    out = {}
+    dark = Material(name="dark", albedo=(0.0, 0.0, 0.0))
+    for name, mats in sorted(getattr(scene, "look_passes", {}).items()):
+        img: Any = 0.0
+        for k, sign in enumerate((1.0,) if name == HOLE else (1.0, -1.0)):
+            sc = copy.copy(scene)
+            sc.materials = [replace(dark, name=m.name, graph=mats[i][k]) if i in mats else replace(dark, name=m.name, opacity=m.opacity)
+                            for i, m in enumerate(scene.materials)]
+            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars = [], [], [], [], [], None, None
+            sc.environment, sc.env_map, sc.sky, sc.wet, sc.max_bounces = (0.0, 0.0, 0.0), None, None, None, -1  # (nothing past the first hit)
+            r = FilmRenderer(sc, "vulkan", device=device)
+            try:
+                r.render(min(spp, 64), seed=seed, _image=False)
+                img = img + sign * r.image("srgb").astype(np.float64)
+            finally:
+                r.close()
+        out[name] = img
     return out
 
 
@@ -1114,7 +1223,6 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     from ..core.lighting_commands import scene_look
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
-    from ..paint.export import whole_picture
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
@@ -1134,21 +1242,9 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
             shot.strands.append(st)
     shot_outputs(shot, engine)
     if disp:
-        f = None
-        try:
-            f = engine.field(disp, frame=shot.frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
-        except Exception:  # noqa: BLE001 - not a field node
-            f = None
-        if f is not None:
-            from ..core.field_nodes import view_bricks
-            from ..core.import_nodes import store_instances, textured_parts
-
-            parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
-            if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
-                parts = [x for st, m in parts for x in store_instances(st, m)]
-                shot.fields.append(FieldItem(disp, parts=parts))
-            else:
-                shot.fields.append(FieldItem(disp, store=view_bricks(f, field_cells, True)))
+        items = field_items(engine, disp, shot.frame, field_cells)
+        if items is not None:
+            shot.fields.extend(items)
         else:
             try:
                 displayed_items(shot, disp, engine)
@@ -1157,10 +1253,52 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     return shot
 
 
+def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:
+    """The field that ``node`` makes at ``frame`` (its full bake); None when it makes none."""
+    from ..core.field_nodes import view_bricks
+    from ..core.import_nodes import store_instances, textured_parts
+    from ..paint.export import whole_picture
+
+    try:
+        f = engine.field(node, frame=frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
+    except Exception:  # noqa: BLE001 - not a field node
+        return None
+    if f is None:
+        return None
+    parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
+    if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
+        return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
+    return [FieldItem(node, store=view_bricks(f, field_cells, True))]
+
+
+def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:
+    """The faces as one mesh for each material: the scene's physical ones (``material``), a file's as the file says it
+    looks, and plastic for the rest."""
+    from ..core.file_nodes import face_materials
+
+    if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
+        return [MeshItem(name, P, tris, material="plastic")]
+    which, found = face_materials(geo)
+    of_tri, out = which[prim], []
+    for k in np.unique(of_tri):
+        t = tris[of_tri == k]
+        what, m = found[k] if k >= 0 else ("", None)
+        if m is None:
+            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic"))
+        else:  # on a neutral surface, not on the scene's material that happens to have the same name
+            values = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
+            if any(m.emission):
+                values |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
+            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, values=values))
+    return out
+
+
 def geometry_items(shot: Shot, name: str, geo) -> None:
     """A node's geometry into ``shot``: its surfaces by material, its hair, and its particles, curves and effects."""
     from ..core.effects import fibre_segments, surface_triangles
+    from ..core.instances import real
 
+    geo = real(geo)
     if geo is None or not geo.count("point"):
         return
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
@@ -1168,21 +1306,51 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
         if st is not None:
             shot.strands.append(st)
     elif geo.count("prim"):
+        if geo.has_attrib("prim", "look"):
+            from .look_scene import meshes
+
+            shot.meshes += meshes(name, geo)
+            shot.effects.append((name, geo))
+            return
         tris, prim = surface_triangles(geo)
-        P = np.asarray(geo.P, float)
-        mats = np.asarray([str(x) for x in geo.read("prim", "material")]) if geo.has_attrib("prim", "material") else None
-        for m in ([""] if mats is None else sorted(set(mats))) if len(tris) else ():
-            t = tris if mats is None else tris[mats[prim] == m]
-            if len(t):
-                shot.meshes.append(MeshItem(f"{name}.{m}" if m else name, P, t, m or "plastic"))
+        if len(tris):
+            shot.meshes.extend(_by_material(name, np.asarray(geo.P, float), tris, geo, prim))
     shot.effects.append((name, geo))
+
+
+def named_looks(engine, shot: Shot) -> dict[str, str]:
+    """{material name: look} of the scene's Material Output nodes that have a name."""
+    from ..core.look_nodes import looks_on
+    from ..core.scene_view import final
+
+    out = {}
+    for k, n in ((engine.scene.graph or {}).get("nodes") or {}).items():
+        name = str((n.get("params") or {}).get("name", "")).strip() if n.get("type") == "look_output" else ""
+        if not name or n.get("flags", {}).get("bypass"):
+            continue
+        try:
+            import json
+
+            with final():
+                geo = engine.geometry(k, frame=shot.frame)
+            for text in looks_on(geo).values():
+                if json.loads(text).get("name") == name:
+                    out[name] = text
+        except Exception as e:  # noqa: BLE001 - a broken look: the material shows without it
+            shot.notes.append(f"{k}: this look is missing from the picture ({e})")
+    return out
 
 
 def shot_outputs(shot: Shot, engine) -> None:
     """What the scene's Effect Output nodes carry at the shot's frame, into ``shot``."""
+    from ..core.scene_view import final
+
+    shot.looks |= named_looks(engine, shot)
     for k in engine.effect_outputs():
         try:
-            geometry_items(shot, k, engine.geometry(k, frame=shot.frame))
+            with final():
+                geo = engine.geometry(k, frame=shot.frame)
+            geometry_items(shot, k, geo)
         except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders
             shot.notes.append(f"{k}: this effect is missing from the picture ({e})")
 
@@ -1190,6 +1358,8 @@ def shot_outputs(shot: Shot, engine) -> None:
 def displayed_items(shot: Shot, node: str, engine) -> None:
     """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
     from ..core.effects import carried
+    from ..core.instances import real
+    from ..core.scene_view import final
 
     if any(k == node for k, _g in shot.effects):
         return
@@ -1197,7 +1367,8 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
     if bad.get("error") or bad.get("upstream_error"):
         shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
         return
-    geo = engine.geometry(node, frame=shot.frame)
+    with final():
+        geo = real(engine.geometry(node, frame=shot.frame))
     if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
         geometry_items(shot, node, geo)
 

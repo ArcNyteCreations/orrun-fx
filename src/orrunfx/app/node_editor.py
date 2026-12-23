@@ -59,14 +59,35 @@ SOCKET_R = L.SOCKET / 2
 # socket and wire colours by data type
 SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
                  for k in ("objects", "solver", "coupling", "geometry", "field", "terrain", "terrain_feature",
-                           "layers", "mask", "texture")}
+                           "layers", "mask", "texture", "value", "shader", "text", "bundle")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)",
              "terrain": "a terrain (a world, its erosion and its stages)",
              "terrain_feature": "a terrain feature (a shape, spline or mask that steers a terrain)",
              "layers": "paint layers, bottom first", "mask": "a mask (where a paint layer shows)",
-             "texture": "a texture (a value or colour for every point of the surface)"}
+             "texture": "a texture (a value or colour for every point of the surface)",
+             "value": "a value (a number, vector, colour, rotation or matrix, worked out where it is used)",
+             "shader": "a look (how a surface answers light)",
+             "text": "a text (letters, a name or a file's path)",
+             "bundle": "a bundle (several things under names, in one wire)"}
+# the Add menu parts the biggest kinds of node by what they are for: the start of a type's name -> its menu
+MENU = {"value": {"value_noise": "texture", "value_voronoi": "texture", "value_wave": "texture", "value_magic": "texture", "value_brick": "texture",
+                  "value_checker": "texture", "value_gradient": "texture", "value_gabor": "texture", "value_white_noise": "texture",
+                  "value_radial": "texture", "value_image": "texture", "value_ies": "texture", "value_mapping": "texture", "near_": "nearby",
+                  "volume_": "nearby", "curve_": "nearby", "edge_": "nearby", "uv_": "nearby", "material_info": "nearby", "instance_info": "copies",
+                  "scene_": "scene", "value_sound": "scene", "function_": "function", "list_": "function", "bundle_": "function"},
+        "attribute": {"curve_": "curve", "edge_": "curve", "instance_": "copies", "list_": "function"},
+        "geometry": {"curve_": "curve"}}
+
+
+def menu_of(kind: str, category: str) -> str:
+    """The Add menu a node type is in."""
+    if kind == "value_wavelength":
+        return "value"
+    return next((m for start, m in MENU.get(category, {}).items() if kind.startswith(start)), category)
+
+
 ZONE_HELP = {"foreach": "A start and an end: the nodes between run once per piece, point, primitive, object or copy",
              "repeat": "A start and an end: the nodes between run N times, each pass on the last result",
              "simulation": "A start and an end: the nodes between carry the state from frame to frame"}
@@ -2673,12 +2694,15 @@ class NodeView(QGraphicsView):
         m.search = search
         groups, hits = [], []
         for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
-                                ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
+                                ("attribute", "Attributes and groups"), ("curve", "Curves and edges"), ("copies", "Copies"),
+                                ("value", "Values and maths"), ("texture", "Textures"), ("nearby", "Look at geometry"),
+                                ("scene", "Camera, bones and sound"), ("text", "Text"), ("function", "Functions, lists and bundles"),
+                                ("material", "Materials"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"),
                                 ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
                                 ("gas", "Gas"), ("effects", "Energy and light effects"), ("solver", "Solvers"), ("output", "Output")):
-            group = [(k, t) for k, t in types.items() if t["category"] == category]
+            group = [(k, t) for k, t in types.items() if menu_of(k, t["category"]) == category]
             if category == "simulation" and kind is None and pick is None:
                 # a zone is its start and end added together (N4); the start and end alone are not listed
                 group = [(f"__zone_{z}__", {"label": f"{label} Zone", "category": "simulation", "help": ZONE_HELP[z]})

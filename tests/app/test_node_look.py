@@ -95,7 +95,8 @@ def test_text_never_goes_below_the_floor():
 
 
 def test_socket_shapes_tell_the_kind():
-    shapes = {k: L.socket_path(k, QPointF(0, 0)).toFillPolygon().count() for k in L.SOCKET_SHAPE if k != "coupling"}
+    shapes = {k: tuple((round(p.x(), 1), round(p.y(), 1)) for p in L.socket_path(k, QPointF(0, 0)).toFillPolygon())
+              for k in L.SOCKET_SHAPE if k != "coupling"}
     assert len(set(shapes.values())) == len(shapes)  # circle, square, diamond and hexagon all differ
     assert L.SOCKET_SHAPE["coupling"] == "ring"
 

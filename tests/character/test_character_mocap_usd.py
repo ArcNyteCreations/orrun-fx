@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
+from orrunfx_testing import fbx
 from orrunfx.core.commands import CommandError, Engine
 
 FPS = 30.0
@@ -118,8 +119,74 @@ def test_usd_limbs_units_and_axes_from_the_stage(packages, clips):
         e.char_rig_motion_limbs("hero", clips["still"])
     with pytest.raises(CommandError, match="no animated skeleton 'Nope'"):
         e.char_rig_motion_limbs("hero", clips["usd"], prim="Nope")
-    with pytest.raises(CommandError, match="BVH or USD"):
-        e.char_rig_motion_limbs("hero", clips["usd"].replace(".usda", ".fbx"))
+    with pytest.raises(CommandError, match="BVH, FBX, glTF or USD"):
+        e.char_rig_motion_limbs("hero", clips["usd"].replace(".usda", ".mov"))
+
+
+@pytest.mark.parametrize("ext", [fbx(), "glb"])
+def test_fbx_and_gltf_motion_is_the_usd_motion(packages, clips, tmp_path, ext):
+    """The same walk through FBX and glTF gives the keys the USD file gives (docs/plans/file-interchange.md)."""
+    from orrunfx import interchange as X
+
+    d = X.read(clips["usd"])
+    p = tmp_path / f"walk.{ext}"
+    X.write(d, p)
+    a, b = engine(packages["biped"]), engine(packages["biped"])
+    info = b.char_rig_motion_limbs("hero", str(p))
+    assert info["kind"] == ("fbx" if ext == "fbx" else "gltf") and info["frames"] == FRAMES and info["unit"] == 1.0
+    a.char_rig_import_motion("hero", clips["usd"], follow=0.0)
+    b.char_rig_import_motion("hero", str(p), follow=0.0)
+    ka, kb = a.scene.characters[0].keys, b.scene.characters[0].keys
+    assert len(ka) == len(kb)
+    for x, y in zip(ka, kb, strict=True):
+        assert abs(x.time - y.time) < 1e-6 and x.pose.keys() == y.pose.keys()
+        for j in x.pose:
+            off = (np.array(x.pose[j]) - np.array(y.pose[j]) + 180.0) % 360.0 - 180.0
+            assert np.abs(off).max() < 0.5, j
+
+
+@pytest.mark.parametrize("ext", [fbx(), "glb", "usdc", "abc"])
+def test_a_character_goes_out_with_its_skeleton(packages, tmp_path, ext):
+    """export_scene: the joints stand where the recording has them, and the skin follows them by the package's weights
+    (Alembic holds no skeleton: there the recorded skin itself)."""
+    from orrunfx import interchange as X
+    from orrunfx.interchange import model as M
+    from orrunfx.solvers.character import load_character
+
+    e = engine(packages["biped"])
+    ch = load_character(e.scene.characters[0])
+    arm = next(j for j in ch.skeleton.joints if "upperarm" in j)
+    e.set_param("hero", "keys", [{"time": 0.0, "pose": {}}, {"time": 0.1, "pose": {arm: [0.0, 40.0, 0.0]}}])
+    e.start_recording()
+    e.step(3)
+    out = e.export_scene(str(tmp_path / f"c.{ext}"), skeletons="on")
+    d = X.read(tmp_path / f"c.{ext}")
+    rec = e.recorder.frames
+    if ext == "abc":
+        skin = next(i for i, n in enumerate(d.nodes) if n.name == "hero_skin")
+        assert np.abs(d.world_points(skin) - np.stack([f["skins"]["hero"] for f in rec])).max() < 1e-5
+        return
+    assert any("skeleton" in n for n in out["notes"])
+    i = next(i for i, n in enumerate(d.nodes) if isinstance(n.data, M.Skeleton))
+    sk = d.nodes[i].data
+    want = np.stack([f["joints"]["hero"] for f in rec])
+    got = M.moved(np.broadcast_to(d.world(i), (len(rec), 4, 4)), sk.posed()[..., :3, 3])
+    order = [sk.names.index(j) for j in ch.skeleton.joints]
+    assert np.abs(got[:, order] - want[:, :, :3, 3]).max() < 1e-4
+    skin = next(i for i, n in enumerate(d.nodes) if isinstance(n.data, M.Mesh))
+    m = want @ np.linalg.inv(ch.skeleton.bind)
+    b = ch.body
+    rest = np.c_[b.points, np.ones(len(b.points))]
+    w = b.joint_weights / b.joint_weights.sum(1, keepdims=True)
+    posed = np.einsum("nk,fnkab,nb->fna", w, m[:, b.joint_indices], rest)[..., :3]
+    p = d.world_points(skin)
+    for f in range(len(rec)):  # some formats split points, so compare where the corners are
+        c = posed[f][b.face_indices]
+        q = p[f][d.nodes[skin].data.indices]
+        if len(c) == len(q):
+            assert np.abs(c - q).max() < 1e-4
+        else:
+            assert np.abs(c.min(0) - q.min(0)).max() < 1e-4 and np.abs(c.max(0) - q.max(0)).max() < 1e-4
 
 
 def test_usd_import_matches_the_same_walk_from_bvh(packages, clips):

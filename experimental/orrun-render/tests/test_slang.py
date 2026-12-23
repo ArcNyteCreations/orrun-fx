@@ -448,6 +448,25 @@ def test_film_recipe_relief():
     assert abs(float(fast.mean()) - float(exact.mean())) < 0.03 * float(exact.mean())
 
 
+def _film_glowing_gas(key, scene, **kw):
+    """The frozen pictures find glowing gas by its rays alone, so that is what is held against them sample by sample.
+    Light samples for the gas (FilmRenderer.gas_light, the default) draw other random numbers: same brightness."""
+    from orrunrender.slang import FilmRenderer
+
+    was, means = FilmRenderer.gas_light, {}
+    try:
+        for light in (False, True):
+            FilmRenderer.gas_light = light
+            if not light:
+                _film(key, scene, **kw)
+            r = FilmRenderer(scene, "vulkan", **kw)
+            means[light] = r.render(1024, seed=5).mean((0, 1))
+            assert r.vol_light == light
+    finally:
+        FilmRenderer.gas_light = was
+    assert means[True] == pytest.approx(means[False], rel=1e-3)
+
+
 def test_film_volume():
     from orrunrender.scene import Camera, Scene
     from orrunrender.volume import Grid, Volume
@@ -458,7 +477,7 @@ def test_film_volume():
     s.materials[0].albedo = (0, 0, 0)
     s.environment = (0.2, 0.2, 0.2)
     s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
-    _film("film_volume", s)
+    _film_glowing_gas("film_volume", s)
 
 
 def test_film_hero_instances():
@@ -571,7 +590,7 @@ def test_film_spectral():
     s.materials[0].albedo = (0, 0, 0)
     s.environment = (0.2, 0.2, 0.2)
     s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
-    _film("film_spectral_volume", s, spectral=True)
+    _film_glowing_gas("film_spectral_volume", s, spectral=True)
 
 
 def _plate_scene(plate: str):

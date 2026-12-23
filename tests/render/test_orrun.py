@@ -166,3 +166,33 @@ def test_old_scene_opens_with_blur_off_and_agx():
     e.load_scene(str(Path(__file__).resolve().parents[1] / "data" / "scenes" / "format13-prop-crate.orrun"))
     rs = e.scene.render
     assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (False, 0.5, "AgX", "sRGB")
+
+
+def test_displayed_faces_keep_the_materials_they_are_tagged_with():
+    from orrunfx.core.geometry import Geometry
+
+    P = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    g = Geometry.from_polys(P, [[0, 1, 2], [0, 2, 3]])
+    tri, prim = g.triangles()
+    assert [m.material for m in O._by_material("a", P, tri, g, prim)] == ["plastic"]
+    g.set_attrib("prim", "material", ["steel", ""])
+    out = {m.material: m for m in O._by_material("a", P, tri, g, prim)}
+    assert set(out) == {"steel", "plastic"} and all(len(m.triangles) == 1 for m in out.values())
+    assert set(np.ravel(out["steel"].triangles)) == {0, 1, 2}
+
+
+def test_the_sea_is_drawn_smooth_and_keeps_it_in_a_file(vulkan, tmp_path):
+    """The sea's sheet carries normals (without them the film shows every triangle), also once saved and read back."""
+    from orrunfx.scene.scene import LiquidBody
+
+    e = Engine()
+    e.new_scene()
+    e.scene.add(LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.25, ground=False, ocean_wind=11.0, ocean_fetch=8000.0))
+    e._invalidate()
+    e.step(1)
+    sc, _ = O.build_scene(O.shot_from_engine(e), 64, 48)
+    sea = _by_name(sc)["bay::sea"]
+    assert sea.normals.shape == np.shape(sea.vertices) and np.median(sea.normals[:, 2]) > 0.9
+    sc.save(tmp_path / "sea.npz")
+    again = _by_name(type(sc).load(tmp_path / "sea.npz"))["bay::sea"]
+    assert np.array_equal(again.normals, sea.normals)

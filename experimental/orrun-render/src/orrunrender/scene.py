@@ -32,6 +32,7 @@ import numpy as np
 
 from .glare import Glare
 from .hole import BlackHole, Stars
+from .matgraph import MatGraph
 from .portal import Portal
 from .principled import Principled
 from .skin import SkinParams
@@ -65,6 +66,8 @@ class Material:
     bsdf: Principled | None = None
     # OpenPBR geometry_opacity: the chance a ray stops at the surface (cutouts, leaves); 1 = solid. Tiles may vary it.
     opacity: float = 1.0
+    # a look made of nodes (film mode): replaces the surface above, which other renderers and the live view still show
+    graph: MatGraph | None = None
 
     @property
     def is_emissive(self) -> bool:
@@ -81,6 +84,7 @@ class Mesh:
     vertices_prev: np.ndarray | None = None
     vertices_next: np.ndarray | None = None
     normals: np.ndarray | None = None  # (n, 3) at the vertices: shaded smooth with them; None = each triangle flat
+    attrs: dict | None = None  # name -> (n,) or (n, up to 4) numbers a vertex, for looks made of nodes
 
 
 @dataclass
@@ -496,6 +500,8 @@ class Scene:
     # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
     # it; scenes saved without the key load as "absorbing" so they render as they did)
     skin_model: str = "layered"
+    # {name: {material: (graph, graph)}}: values that looks write into layers of their own (orrunfx.render.orrun.extra_passes)
+    look_passes: dict = field(default_factory=dict)
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -735,7 +741,8 @@ class Scene:
         meta = {
             "camera": self.camera.__dict__,
             "materials": [{**m.__dict__, "skin": None if m.skin is None else m.skin.__dict__,
-                           "bsdf": None if m.bsdf is None else m.bsdf.__dict__}
+                           "bsdf": None if m.bsdf is None else m.bsdf.__dict__,
+                           "graph": None if m.graph is None else m.graph.as_dict()}
                           for m in self.materials],
             "unit_scale": self.unit_scale,
             "skin_model": self.skin_model,
@@ -807,7 +814,8 @@ class Scene:
             arrays[f"mesh{i}_t"] = m.triangles
             if m.normals is not None:
                 arrays[f"mesh{i}_n"] = m.normals
-            meta["meshes"].append({"name": m.name, "material": m.material})
+            arrays.update({f"mesh{i}_a_{k}": np.asarray(v) for k, v in (m.attrs or {}).items()})
+            meta["meshes"].append({"name": m.name, "material": m.material, "attrs": sorted(m.attrs or {})})
         if self.gaussians is not None:
             g = self.gaussians
             arrays.update(g_pos=g.positions, g_scale=g.scales, g_rot=g.rotations, g_op=g.opacities, g_alb=g.albedos,
@@ -839,7 +847,8 @@ class Scene:
                                 float(m.get("subsurface_ior", 1.4)), float(m.get("subsurface_roughness", 1.0)),
                                 SkinParams(**m["skin"]) if m.get("skin") else None,
                                 str(m.get("name", "")), str(m.get("lightgroup", "")),
-                                _principled(m.get("bsdf")), float(m.get("opacity", 1.0)))
+                                _principled(m.get("bsdf")), float(m.get("opacity", 1.0)),
+                                MatGraph(**m["graph"]) if m.get("graph") else None)
                        for m in meta["materials"]],
             environment_lightgroup=str(meta.get("environment_lightgroup", "")),
             unit_scale=float(meta.get("unit_scale", 1.0)),
@@ -865,8 +874,9 @@ class Scene:
         scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else v for k, v in la.items()})
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
-            scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"],
-                           arrays[f"mesh{i}_n"] if f"mesh{i}_n" in arrays else None)
+            mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"],
+                                  arrays[f"mesh{i}_n"] if f"mesh{i}_n" in arrays else None)
+            mesh.attrs = {k: arrays[f"mesh{i}_a_{k}"] for k in m.get("attrs", ())} or None
         loaded: dict[int, object] = {}
         shells: dict[int, object] = {}
         for f in meta.get("fields", []):

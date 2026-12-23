@@ -246,6 +246,15 @@ def gas_volume(g: Geometry) -> dict | None:
             out[name] = a
     if g.has_attrib("detail", "gas_glow"):
         out["glow"] = json.loads(str(_one(g.read("detail", "gas_glow"))) or "{}")
+    if g.has_attrib("point", "Cd") and np.asarray(g.read("point", "Cd")).shape[1:] == (3,):
+        a = np.ones((len(tiles), 8, 8, 8, 3), np.float32)
+        a[row.reshape(-1), k[:, 0], k[:, 1], k[:, 2]] = np.clip(np.asarray(g.read("point", "Cd"))[m], 0.0, None) ** 2.2
+        out["colour_grid"] = a
+    if g.has_attrib("point", "look"):  # one look for all of it: the one most of it has
+        from .look_nodes import looks_on
+
+        names, count = np.unique(np.asarray(g.read("point", "look"), object)[m].astype(str), return_counts=True)
+        out["nodes"] = looks_on(g).get(str(names[np.argmax(count)]), "")
     if "density" not in out:
         out["density"] = np.zeros((len(tiles), 8, 8, 8), np.float32)
     return out

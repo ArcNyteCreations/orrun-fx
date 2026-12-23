@@ -45,6 +45,20 @@ def _end(v, side_of, length: float):
     return 0.5 * (e.min(0) + e.max(0))
 
 
+def _roller(v, mid, down, back, near: float = 0.06) -> np.ndarray:
+    """The axis a hinge joint turns about, as a point: the middle of the round, seen from the side, on which the other bone
+    rolls at the lower end of a thigh bone (``v`` its points, ``mid`` its lower end). Turned about the middle of the whole
+    end instead, a bent shin sinks 13 mm into the thigh and crushes what lies in the hollow of the knee."""
+    down = down / np.linalg.norm(down)
+    back = back - (back @ down) * down
+    back = back / np.linalg.norm(back)
+    a = np.radians(np.arange(-10.0, 71.0, 5.0))  # from straight back to well under: what the shin rolls over
+    look = np.stack([np.cos(a), np.sin(a)], 1)
+    far = ((v[np.linalg.norm(v - mid, axis=1) < near] - mid) @ (look @ np.stack([back, down])).T).max(0)  # how far it reaches each way
+    c = np.linalg.lstsq(np.c_[look, np.ones(len(a))], far, rcond=None)[0]
+    return mid + c[0] * back + c[1] * down
+
+
 class BonePose:
     def __init__(self, shapes, joints, bind, balls):
         """``shapes``: the fitted bones; ``joints``, ``bind``: the character's rig; ``balls``: part -> centre of its round end."""
@@ -61,10 +75,12 @@ class BonePose:
             blade = sc[sc[:, 2] < sc[:, 2].min() + 0.6 * np.ptp(sc[:, 2])]
             flat = np.linalg.svd(blade - blade.mean(0), full_matrices=False)[2][2]
             ball, hip = np.asarray(balls[f"{s} humerus"])[:3], np.asarray(balls[f"{s} thigh"])[:3]
+            thigh = v(f"{S} femur")
+            knee = _end(thigh, hip, 0.04)
             self.side[s] = {
                 "sign": sign, "inner": cl[o < o.min() + 0.012].mean(0), "outer": cl[o > o.max() - 0.012].mean(0), "flat": flat * np.sign(flat[1]),
                 "ball": ball, "elbow": _end(v(f"{S} humerus"), ball, 0.025), "wrist": at(f"{s[0]}_wrist"),
-                "hip": hip, "knee": _end(v(f"{S} femur"), hip, 0.04), "ankle": at(f"{s[0]}_foot")}
+                "hip": hip, "knee": _roller(thigh, knee, knee - hip, np.array([0.0, 1.0, 0.0])), "ankle": at(f"{s[0]}_foot")}
 
     def __call__(self, world) -> dict:
         """part -> (turn, shift) from rest, for the rig's joint matrices ``world`` (J, 4, 4)."""

@@ -155,7 +155,7 @@ class Ocean:
     water ``depth`` metres deep (0: deep). Waves shorter than ``shortest`` [m] are left out. ``seed`` picks the
     phases; ``height`` scales every wave. ``chop`` sharpens the crests (_Patch.height; 1 as at sea, 0 round as sines),
     ``align`` and ``peak`` are spreading's and jonswap's, ``against`` is the share kept of waves running into the wind.
-    ``as_saved``: the tables to the last digit as files from before scene format 29 had them (slower)."""
+    ``as_saved``: the tables to the last digit as files from before scene format 32 had them (slower)."""
 
     def __init__(self, wind: float = 10.0, fetch: float = 50_000.0, direction: float = 0.0, depth: float = 0.0,
                  shortest: float = 1.0, seed: int = 0, n: int = 256, max_patches: int = 3, height: float = 1.0,

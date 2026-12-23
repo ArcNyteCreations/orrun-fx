@@ -71,6 +71,9 @@ import portal;
 #ifndef FEAT_PORTAL  // see-through portals (portal.py)
 #define FEAT_PORTAL 0
 #endif
+#ifndef FEAT_GRAPH  // looks made of nodes (matgraph.py)
+#define FEAT_GRAPH 0
+#endif
 // Scenes with a black hole or glowing points and curves split the directions at a surface by the density its BSDF samples
 // them with: above SHARP_PDF (a mirror, polished metal, glass) only the BSDF's own rays bring light, and those are bent
 // and see small glowing things themselves; below it rays go straight and the usual light samples (MIS) hold.
@@ -336,8 +339,55 @@ bool mat_emits(int m)
 #endif
 }
 
+// a light sample at a surface or in a volume: the lamps, or glowing gas (material LAMP_GAS; ``tri`` is the volume). Half go to
+// each where there are both; ``g_lamp_k`` makes up for it
+static const int LAMP_GAS = -3;
+static float g_lamp_k = 1.0;
+LampSample film_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float3 n_pick, inout uint rng)
+{
+#if FEAT_VOL
+    if (VOL_LIGHT)
+    {
+        LampInfo la = R.g_lamps[0];
+        float pv = la.n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0 ? 0.5 : 1.0;
+        bool gas = randf(rng) < pv;
+        g_lamp_k = 1.0 / (gas ? pv : 1.0 - pv);
+        if (gas)
+        {
+            float u = randf(rng);
+            float3 r = float3(randf(rng), randf(rng), randf(rng));
+            VolLight vl = vol_light(u, r);
+            LampSample ls = (LampSample)0;
+            ls.o = dot(vl.y - origin, n_side) < 0.0 ? back : origin;
+            float3 w = vl.y - ls.o;
+            float d2 = max(dot(w, w), 1.0e-20);
+            ls.dist = sqrt(d2);
+            ls.wi = w / ls.dist;
+            ls.pdf = vl.p * d2;
+            ls.f = vl.deep;
+            ls.m = LAMP_GAS;
+            ls.tri = vl.vol;
+            return ls;
+        }
+    }
+#endif
+    return sample_lamp(ul, origin, back, n_side, n_pick);
+}
+
 Col lamp_le_c(LampSample ls, float4 lam)
 {
+#if FEAT_VOL
+    if (VOL_LIGHT)
+    {
+        if (ls.m == LAMP_GAS) return col4(vol_light_le(ls.tri, ls.o + ls.wi * ls.dist, lam, FEAT_SPEC)) * (ls.f * g_lamp_k);
+        ls.f *= g_lamp_k;
+#if FEAT_SPEC
+        if (ls.m < 0) return (ls.m == -2 ? env_emit4(lam, ls.wi) : sun_emit4(lam)) * g_lamp_k;
+#else
+        if (ls.m < 0) return lamp_le(ls) * g_lamp_k;
+#endif
+    }
+#endif
 #if FEAT_SPEC
     if (ls.m == -2) return env_emit4(lam, ls.wi);
     if (ls.m < 0) return sun_emit4(lam);
@@ -417,6 +467,16 @@ float3 mat_sigma(Hit h)
     PMat pm = pmat_lobes(R.g_pmats[pid]);
     return pm.transmission > 0.0 && pm.thin == 0.0 ? float3(pm.sig_r, pm.sig_g, pm.sig_b) : float3(0.0);
 }
+
+#if FEAT_GRAPH
+#include "matgraph.slang"
+
+// what a look made of nodes lets straight through
+Col mg_through(Hit h, float3 o, float3 d, float came, MgPath path, float4 lam)
+{
+    return mg_col(mg_cover(mg_in(h, o, d, came, path), 0.0).through, lam);
+}
+#endif
 
 // What passes straight through a hit: a cut-out's 1 - opacity, plus the thin wall's transmission on the rest
 Col thin_pass(Hit h, float3 d, float4 lam)
@@ -606,7 +666,7 @@ void film_body(uint3 tid)
     float tan_half = fr.cam_pos.w;
     LampInfo la = R.g_lamps[0];
     int n_lights = la.n_lights;
-    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
+    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0 || (FEAT_VOL != 0 && VOL_LIGHT);
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
     float3 odd = float3(0.0);
@@ -662,6 +722,7 @@ void film_body(uint3 tid)
         Col radiance = Col(0.0);
         float pdf_bsdf = 0.0;
         float3 n_prev = float3(0.0, 0.0, 1.0);
+        int vl_at = -9;  // the bounce whose vertex looked for glowing gas with a light sample (film_lamp)
         int prev_vol = 0;  // the path's last vertex scattered in the volume (VOL_EQUI: its lamp light came by equiangular)
         float4 vcol = float4(0.0);
         float4 vk = float4(0.0);
@@ -749,6 +810,11 @@ void film_body(uint3 tid)
         float3 hx = float3(0.0), hv = float3(0.0), hx1 = float3(0.0), hv1 = float3(0.0);
         float hh2 = 0.0;
         int hole_n = 0;
+#endif
+#if FEAT_GRAPH
+        MgPath mg_path = (MgPath)0;
+        MgLobe mg_l = (MgLobe)0;
+        bool mg_on = false;  // the surface the path is at has a look made of nodes
 #endif
         bool alive = true;
         uint t_mark = FILM_STATS == 3 ? getRealtimeClock().x : 0u;
@@ -936,10 +1002,21 @@ void film_body(uint3 tid)
                 float op = cut_opacity(q);
                 Col tg = thin_glass(q, rdir, lam);
                 Col tp = Col(1.0 - op) + tg * op;
+#if FEAT_GRAPH
+                if (mg_has(q))
+                {
+                    op = 1.0;
+                    tg = Col(0.0);
+                    tp = mg_through(q, ro, rdir, q.t + t_skip, mg_path, lam);
+                }
+#endif
                 float pp = min(colmax(tp), 1.0);
                 if (pp > 0.0 && randf(rng) < pp)
                 {
                     beta = beta * tp * (1.0 / pp);
+#if FEAT_GRAPH
+                    mg_path.passed += 1;
+#endif
                     float adv = q.t + THIN_STEP;
                     ro = ro + rdir * adv;
                     rtmax = rtmax - adv;
@@ -1040,6 +1117,7 @@ void film_body(uint3 tid)
                             float3 wi = y - xe;
                             float dist = length(wi);
                             float rho = vol_rho(xe);
+                            if (VOL_TINT) ecol = vol_tint_at(xe, lam, FEAT_SPEC, vol_col4(lam, FEAT_SPEC)) * float(VOL_COUNT);
                             if (ep.pmf > 0.0 && dist > 1.0e-6 && rho > 0.0)
                             {
                                 wi = wi / dist;
@@ -1095,6 +1173,9 @@ void film_body(uint3 tid)
                 vev.beta = float4(0.0);
                 vev.le = float4(0.0);
                 float vt = 0.0;
+#if FEAT_VOL
+                g_vl_pdf = vl_at == bounce - 1 && !sharp(pdf_bsdf) ? pdf_bsdf : 0.0;
+#endif
 #if FEAT_LAMPS
                 if (la.n_lamp_tris > 0 && bounce > 0)  // lamps add their light where a ray crosses one (not camera rays)
                 {
@@ -1155,7 +1236,8 @@ void film_body(uint3 tid)
                     nee_on = 0;
                     if (any_light)
                     {
-                        LampSample ls = sample_lamp(ul, xs, xs, float3(0.0), float3(0.0));
+                        LampSample ls = film_lamp(ul, xs, xs, float3(0.0), float3(0.0), rng);
+                        vl_at = bounce;
 #if VOL_EQUI
                         if (ls.m >= 0) ls.pdf = 0.0;  // lamps: the next segment's equiangular sample
 #endif
@@ -1365,7 +1447,8 @@ void film_body(uint3 tid)
                     nee_on = 0;
                     if (any_light)
                     {
-                        LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), float3(0.0));
+                        LampSample ls = film_lamp(ul, origin, origin, float3(0.0), float3(0.0), rng);
+                        vl_at = bounce;
                         if (ls.pdf > 0.0)
                         {
                             nee_on = 1;
@@ -1463,6 +1546,28 @@ void film_body(uint3 tid)
 #endif
                         add_light(radiance, ce, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
+#if FEAT_GRAPH
+                    mg_on = mg_has(h);
+                    MgIn mg_s;
+                    MgCover mg_c;
+                    if (mg_on)
+                    {
+#if MG_RAYS
+                        g_mg_rng = randi(rng);
+#endif
+                        mg_s = mg_in(h, o, d, h.t, mg_path);
+                        mg_c = mg_cover(mg_s, randf(rng));
+                        if (any(mg_c.emit > 0.0))
+                        {
+#if FEAT_SPEC
+                            Col ce = beta * rgb_emit4(mg_c.emit, lam);
+#else
+                            Col ce = beta * mg_c.emit;
+#endif
+                            add_light(radiance, ce, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                        }
+                    }
+#endif
                     if (bounce == last)
                     {
                         alive = false;
@@ -1479,6 +1584,24 @@ void film_body(uint3 tid)
                     }
                     else if (h.kind == 1 && R.g_has_vn != 0) n = mesh_shading_normal(h.prim, x, ng, d);
                     eps = h.eps;
+#if FEAT_GRAPH
+                    if (mg_on)
+                    {
+                        if (mg_c.pick < 0)
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        beta = beta * mg_col(mg_c.w, lam);
+                        mg_l = mg_lobe_default(mg_s);
+                        mg_lobe(mg_s, mg_c.pick, mg_l);
+                        n = dot(mg_l.n, mg_l.n) > 1.0e-12 ? normalize(mg_l.n) : mg_s.N;
+                        float nv = dot(n, -d);
+                        if (nv < 0.01) n = normalize(n - d * (0.01 - nv));  // a bump may not face away from the ray
+                        if (mg_l.mode == MG_TRANSLUCENT) n = -n;
+                        albedo = mg_col(mg_l.base, lam);
+                    }
+#endif
                     float away = max(h.t, max(abs(x.x), max(abs(x.y), abs(x.z))));
                     if (away > 1000.0) eps = max(eps, 1.0e-6 * away);  // a hit is only this exact there (32-bit positions)
                     origin = x + ng * eps;
@@ -1529,7 +1652,16 @@ void film_body(uint3 tid)
                         // skin always walks (as pt.slang): its weight is not the Principled subsurface share
                         float sssw = R.g_mat_skb[m].z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
                         PMat pm = pmat_lobes(R.g_pmats[pid]);
+#if FEAT_GRAPH
+                        if (mg_on)
+                        {
+                            pm = pmat_lobes(mg_l.pm);
+                            sssw = mg_l.sss;
+                        }
+                        if (fs.ok == 1 && !mg_on)
+#else
                         if (fs.ok == 1)
+#endif
                         {
                             float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                             pm.roughness = rmv.x;
@@ -1545,12 +1677,19 @@ void film_body(uint3 tid)
 #endif
                         int back = thin_hit == 0 && dot(h.normal, d) > 0.0 ? 1 : 0;  // a thin wall has air on both sides
                         #if FEAT_SPEC
-                        cl = closures_setup(pm, albedo, refl4(R.g_p_spec[pid].xyz, lam), refl4(R.g_p_coat[pid].xyz, lam),
-                                            refl4(R.g_p_sheen[pid].xyz, lam), sssw, n, -d, back);
+                        float4 tspec = refl4(R.g_p_spec[pid].xyz, lam), tcoat = refl4(R.g_p_coat[pid].xyz, lam);
+                        float4 tsheen = refl4(R.g_p_sheen[pid].xyz, lam);
+#if FEAT_GRAPH
+                        if (mg_on) { tspec = mg_col(mg_l.spec, lam); tcoat = mg_col(mg_l.coat, lam); tsheen = mg_col(mg_l.sheen, lam); }
+#endif
+                        cl = closures_setup(pm, albedo, tspec, tcoat, tsheen, sssw, n, -d, back);
                         closures_spectral(cl, pm, lam, back, hero_only);
 #else
-                        cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
-                                            -d, back);
+                        float4 tspec = R.g_p_spec[pid], tcoat = R.g_p_coat[pid], tsheen = R.g_p_sheen[pid];
+#if FEAT_GRAPH
+                        if (mg_on) { tspec = c4(mg_l.spec); tcoat = c4(mg_l.coat); tsheen = c4(mg_l.sheen); }
+#endif
+                        cl = closures_setup(pm, c4(albedo), tspec, tcoat, tsheen, sssw, n, -d, back);
 #endif
 #if !FEAT_SPEC
                         if (guide != 0)
@@ -1561,6 +1700,17 @@ void film_body(uint3 tid)
 #endif
                         cl.thin = thin_hit;
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
+#if FEAT_GRAPH
+                        if (mg_on)
+                        {
+                            cl.thin = pm.thin > 0.0 ? 1 : 0;
+                            if (mg_l.mode == MG_REFRACT)
+                            {
+                                cl.only_t = 1;
+                                cl.w_glass = float4(1.0 / max(cl.glass_es, 1.0e-9));  // single scatter, as Cycles' node
+                            }
+                        }
+#endif
                         nee_on = 0;
                         if (any_light)
                         {
@@ -1568,12 +1718,19 @@ void film_body(uint3 tid)
                             LampSample ls = portal_lamp(ul, origin, x - ng * eps, ng, n_pick, rng, via, via_o, via_d, via_t);
                             float3 lwi = via_d;
 #else
-                            LampSample ls = sample_lamp(ul, origin, x - ng * eps, ng, n_pick);
+                            LampSample ls = film_lamp(ul, origin, x - ng * eps, ng, n_pick, rng);
+                            vl_at = bounce;
                             float3 lwi = ls.wi;
 #endif
                             if (ls.pdf > 0.0)
                             {
+#if FEAT_GRAPH
+                                BsdfEval ev = {};
+                                if (mg_on && (mg_l.mode == MG_TOON || mg_l.mode == MG_TOON_GLOSSY)) ev = mg_toon_eval(mg_l, n, -d, lwi);
+                                else ev = closures_eval(cl, lwi);
+#else
                                 BsdfEval ev = closures_eval(cl, lwi);
+#endif
                                 if (ev.f.x + ev.f.y + ev.f.z + ev.f.w > 0.0 && !sharp(ev.pdf))
                                 {
                                     float tr = 1.0;
@@ -1623,7 +1780,13 @@ void film_body(uint3 tid)
             {
                 if (nee_on == 1 && q.kind != 0 && R.g_thin != 0)
                 {
+#if FEAT_GRAPH
+                    MgPath mg_sh = mg_path;
+                    mg_sh.kind = 8;
+                    Col tp = mg_has(q) ? mg_through(q, ro, rdir, q.t + t_skip, mg_sh, lam) : thin_pass(q, rdir, lam);
+#else
                     Col tp = thin_pass(q, rdir, lam);
+#endif
                     if (colmax(tp) > 0.0)
                     {
                         nee_b = nee_b * tp;
@@ -1703,6 +1866,9 @@ void film_body(uint3 tid)
                     d = nd;
                     n_prev = float3(0.0);
                     prev_vol = 1;
+#if FEAT_GRAPH
+                    mg_path.kind = 5;
+#endif
                     next_path = true;
 #endif
                 }
@@ -1732,7 +1898,13 @@ void film_body(uint3 tid)
                 else if (nee_next == AFTER_PRIN)
                 {
 #if FEAT_MAT
+#if FEAT_GRAPH
+                    BsdfSample bs = {};
+                    if (mg_on && (mg_l.mode == MG_TOON || mg_l.mode == MG_TOON_GLOSSY)) bs = mg_toon_sample(mg_l, n, -d, ub.xy);
+                    else bs = closures_sample(cl, ub);
+#else
                     BsdfSample bs = closures_sample(cl, ub);
+#endif
                     if (bs.ok == 0)
                     {
                         alive = false;
@@ -1747,6 +1919,22 @@ void film_body(uint3 tid)
                         }
                         if (R.g_ao == 1) beta = beta * shade_occlusion(fs);
                     }
+#if FEAT_GRAPH
+                    if (mg_on && bs.ok == 1 && bs.sss == 0)
+                    {
+                        // a bent normal sent it through the surface it should leave: that share is lost, as in Cycles
+                        if (bs.refract == 0 && (dot(bs.wo, ng) <= 0.0) != (mg_l.mode == MG_TRANSLUCENT))
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        bool dull = bs.pdf < 1.0e5 && dot(bs.pd, float4(1.0)) > dot(bs.pg, float4(1.0));
+                        mg_path.kind = bs.refract == 1 || mg_l.mode == MG_TRANSLUCENT ? 4 : (dull ? 1 : (bs.pdf >= 1.0e5 ? 3 : 2));
+                        mg_path.depth += int4(0, mg_path.kind == 1 ? 1 : 0, mg_path.kind == 2 || mg_path.kind == 3 ? 1 : 0, mg_path.kind == 4 ? 1 : 0);
+                    }
+                    else if (bs.sss == 1) { mg_path.kind = 1; mg_path.depth += int4(0, 1, 0, 0); }
+                    else { mg_path.kind = dot(bs.pd, float4(1.0)) > 2.0 ? 1 : (bs.refract == 1 ? 4 : 2); }
+#endif
                     beta = beta * col4(bs.w);
 #if FEAT_SPEC
                     // a dispersive refraction: only the hero wavelength (lane 0) follows this direction (bs.w already
@@ -1776,6 +1964,9 @@ void film_body(uint3 tid)
                             continue;
                         }
                         o = origin;
+#if FEAT_GRAPH
+                        if (mg_on && mg_l.mode == MG_TRANSLUCENT) o = x - ng * eps;
+#endif
                         if (bs.refract == 1)
                         {
                             o = x - ng * eps;
@@ -1783,6 +1974,9 @@ void film_body(uint3 tid)
                             // a mesh's normals may face either way)
                             in_solid = 1 - in_solid;
                             sig_in = in_solid != 0 ? mat_sigma(h) : float3(0.0);
+#if FEAT_GRAPH
+                            if (mg_on) sig_in = in_solid != 0 ? float3(mg_l.pm.sig_r, mg_l.pm.sig_g, mg_l.pm.sig_b) : float3(0.0);
+#endif
                         }
                         d = bs.wo;
                         n_prev = n_pick;
@@ -1831,6 +2025,14 @@ void film_body(uint3 tid)
                     skb = shade_skin_b(fs, skb);
                 }
                 if (skb.z > 0.0) sss_w = 1.0;
+#if FEAT_GRAPH
+                if (mg_on)
+                {
+                    sss_w = force_sss == 1 ? 1.0 : 0.0;
+                    ior = mg_l.pm.ior;
+                    rough = 1.0;
+                }
+#endif
                 if (sss_w > 0.0 && (ub.z < sss_w || force_sss == 1))
                 {
                     float ue1 = randf(rng);  // render.py draws them left to right
@@ -1847,6 +2049,13 @@ void film_body(uint3 tid)
                     float4 r4 = refl4(R.g_mat_sss_rc[m].xyz, lam) * R.g_mat_sss_rc[m].w;
                     float4 sig = float4(1.0 / max(r4.x, 1.0e-9), 1.0 / max(r4.y, 1.0e-9), 1.0 / max(r4.z, 1.0e-9),
                                         1.0 / max(r4.w, 1.0e-9));
+#if FEAT_GRAPH
+                    if (mg_on)
+                    {
+                        float mr = max(max(mg_l.radius.x, max(mg_l.radius.y, mg_l.radius.z)), 1.0e-9);
+                        sig = 1.0 / max(rgb_refl4(mg_l.radius / mr, lam) * mr, float4(1.0e-9));
+                    }
+#endif
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.w));
                     epi4 = float4(0.0);
                     if (FEAT_SKIN && skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
@@ -1863,6 +2072,9 @@ void film_body(uint3 tid)
                     }
 #else
                     float3 rad = R.g_mat_sss_r[m].xyz;
+#if FEAT_GRAPH
+                    if (mg_on) rad = max(mg_l.radius, float3(1.0e-9));
+#endif
                     float4 sig = float4(1.0 / rad.x, 1.0 / rad.y, 1.0 / rad.z, 1.0 / rad.x);
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.x));
                     epi4 = float4(0.0);
@@ -2031,7 +2243,8 @@ void film_body(uint3 tid)
                     LampSample ls = portal_lamp(ulk, origin, origin, float3(0.0), n, rng, via, via_o, via_d, via_t);
                     float cos_x = dot(n, via_d);
 #else
-                    LampSample ls = sample_lamp(ulk, origin, origin, float3(0.0), n);
+                    LampSample ls = film_lamp(ulk, origin, origin, float3(0.0), n, rng);
+                    vl_at = bounce;
                     float cos_x = dot(n, ls.wi);
 #endif
                     if (ls.pdf > 0.0 && cos_x > 0.0)
@@ -2079,6 +2292,10 @@ void film_body(uint3 tid)
                 }
                 rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
                 st = ST_PATH;
+#if FEAT_GRAPH
+                mg_path.depth.x = bounce;
+                if (nee_next == AFTER_LAMB) mg_path.kind = 1;
+#endif
                 ro = o;
                 rdir = d;
 #if FEAT_PORTAL
