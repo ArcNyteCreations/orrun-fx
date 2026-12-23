@@ -135,35 +135,24 @@ def distance_np(V: np.ndarray, T: np.ndarray, p: np.ndarray, normals=None, chunk
         o = 0.5 * (q.min(0) + q.max(0))
         r = np.sqrt(_dot(q - o, q - o).max())
         some = np.flatnonzero(np.sqrt(_dot(mid - o, mid - o)) - size <= r + reach.max() + slack)
-        pi, ti = np.nonzero(cdist(q, mid[some]) <= size[some] + reach[:, None])  # by point, then triangle
-        ti = some[ti]
-        for lo, hi in _runs(pi, chunk):
-            i, t = pi[lo:hi], ti[lo:hi]
+        per = max(1, chunk // len(some))  # (far from the mesh that can be every triangle)
+        for k in range(0, len(q), per):
+            i, t = np.nonzero(cdist(q[k:k + per], mid[some]) <= size[some] + reach[k:k + per, None])
+            i, t = i + k, some[t]  # by point, then triangle
             cl, ft = _closest(q[i], a[t], b[t], c[t])
             d = q[i] - cl
             d2 = _dot(d, d)
             start = np.flatnonzero(np.r_[True, i[1:] != i[:-1]])
             low = np.repeat(np.minimum.reduceat(d2, start), np.diff(np.r_[start, len(i)]))
             hit = np.flatnonzero(d2 == low)
-            r = hit[np.unique(i[hit], return_index=True)[1]]  # ties: the lowest triangle index, as the core
-            f, tr = ft[r].astype(np.int64), t[r]
+            first = hit[np.unique(i[hit], return_index=True)[1]]  # ties: the lowest triangle index, as the core
+            f, tr = ft[first].astype(np.int64), t[first]
             n = np.where((f == 0)[:, None], fn[tr],
                          np.where(((f >= 1) & (f <= 3))[:, None], en[tr, np.clip(f - 1, 0, 2)],
                                   vn[T[tr, np.clip(f - 4, 0, 2)]]))
-            sign = np.where(_dot(d[r], n) < 0, -1.0, 1.0)
-            out[s + i[r]] = sign * np.sqrt(d2[r])
+            sign = np.where(_dot(d[first], n) < 0, -1.0, 1.0)
+            out[s + i[first]] = sign * np.sqrt(d2[first])
     return out
-
-
-def _runs(pi: np.ndarray, most: int):
-    """Ranges of about ``most`` pairs that never split a point (``pi``: each pair's point, in order)."""
-    lo = 0
-    while lo < len(pi):
-        hi = min(lo + most, len(pi))
-        if hi < len(pi):
-            hi = int(np.searchsorted(pi, pi[hi - 1], "right"))
-        yield lo, hi
-        lo = hi
 
 
 def distance(points: np.ndarray, tris: np.ndarray, use_native: bool | None = None):

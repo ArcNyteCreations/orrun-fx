@@ -2394,6 +2394,11 @@ def check_consistent(w):
     assert [g.name for g in fresh.gas_sources] == [g.name for g in scene.gas_sources]
 
 
+# GitHub's Windows machines have no Vulkan driver, which every PC the app runs on has: a sim added there can only say so.
+# (ui-stress installs the app's lavapipe on them, which sets this variable, and runs 30 seeds a night with sims)
+NO_VULKAN = sys.platform == "win32" and "GITHUB_ACTIONS" in os.environ and not os.environ.get("ORRUNFX_LAVAPIPE_ICD")
+
+
 def run_monkey(app, w, errors, seed, steps):
     r = random.Random(seed)
     funcs, weights = zip(*ACTIONS, strict=True)
@@ -2418,6 +2423,8 @@ def run_monkey(app, w, errors, seed, steps):
     # worker failures from commands the engine refused are fine (they are messages to the user);
     # anything that is not a CommandError is a crash in the engine
     crashes = [m for m in w.failures if "Traceback" in m or "Error:" in m and "CommandError" not in m]
+    if NO_VULKAN:
+        crashes = [m for m in crashes if "no Vulkan device for the sims" not in m]
     assert not crashes, f"seed {seed}: worker crashed after {trail}\n" + "\n".join(crashes)
     try:
         check_consistent(w)
@@ -2427,9 +2434,7 @@ def run_monkey(app, w, errors, seed, steps):
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_monkey(app, window, errors, seed, vulkan):
-    """(Needs a Vulkan device, as every PC the app runs on has: without one each sim the monkey adds is an error. GitHub's
-    Windows machines have none; there ui-stress installs the app's lavapipe and runs 30 seeds a night.)"""
+def test_monkey(app, window, errors, seed):
     run_monkey(app, window, errors, seed, STEPS)
 
 
