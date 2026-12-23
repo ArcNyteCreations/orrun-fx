@@ -51,10 +51,8 @@ jobs:
           - name: together, rigid, hair, flow maps
             tests: >-
               tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py
-              tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/rigid
+              tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/coupling/test_forces.py tests/rigid
               tests/hair/test_hair_engines.py tests/gas/test_flow_map.py
-          - name: forces  # alone: it grows past 8.5 GB, and with the part above it fills the 16 GB runner
-            tests: tests/coupling/test_forces.py
           - name: energy effects  # every effect reaches the final picture (docs/EFFECTS.md)
             tests: tests/render/test_effects.py tests/render/test_orrun.py tests/core/test_effect_nodes.py tests/core/test_effect_presets.py
           - name: cameras and the anime look  # against the renderer itself (docs/CAMERAS.md)
