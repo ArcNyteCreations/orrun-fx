@@ -25,12 +25,12 @@ public int cell_coord(float v)
     return 0;  // NaN
 }
 
+// a modulo n, 0 or more. (Vulkan leaves % of a negative number undefined; NVIDIA cards take it as unsigned)
+int wrapped(int a, int n) { return a >= 0 ? a % n : n - 1 - (~a) % n; }
+
 public int hash_grid_index(HashGrid g, int x, int y, int z)
 {
-    int cx = x % g.dim_x, cy = y % g.dim_y, cz = z % g.dim_z;
-    if (cx < 0) cx += g.dim_x;
-    if (cy < 0) cy += g.dim_y;
-    if (cz < 0) cz += g.dim_z;
+    int cx = wrapped(x, g.dim_x), cy = wrapped(y, g.dim_y), cz = wrapped(z, g.dim_z);
     return cz * (g.dim_x * g.dim_y) + cy * g.dim_x + cx;
 }
 

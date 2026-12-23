@@ -138,7 +138,7 @@ def dev():
     from orrunfx.simkit import device
 
     try:
-        return device.make_device()
+        return device.sim_device()
     except Exception as e:  # no Vulkan driver at all
         pytest.skip(f"no Vulkan device: {e}")
 

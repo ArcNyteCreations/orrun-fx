@@ -10,7 +10,7 @@ import numpy as np
 import slangpy as spy
 
 from .film import FilmRenderer
-from .renderer import BUF, DISPATCH_W
+from .renderer import BUF, DISPATCH_W, kept_pipeline
 
 
 def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=None, space: str = "srgb",
@@ -92,7 +92,7 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
          "to_next": buf(to_next[:, :3, :].astype(np.float32)), **acc, **ids}
 
     prog = r.load_program("aov.slang", ["aov_main"])
-    kernel = dev.create_compute_kernel(prog)
+    kernel = kept_pipeline(dev, prog, "compute", lambda: dev.create_compute_kernel(prog))
     pos, right, up, fwd = (np.asarray(v, np.float64) for v in scene.camera.basis())
     tan_half = math.tan(math.radians(scene.camera.fov_deg) / 2)
     lens_r, focus = scene.camera.lens(scene.unit_scale)

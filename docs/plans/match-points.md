@@ -130,3 +130,11 @@ turned over (gathered towards the fold and the region's edge), and the edge slop
 degrees. **The owner's verdict on the look (2026-12-22): "really good"**, so this pair
 passes. That run used the first version of the finder. Reading, fitting and moving took 6 minutes and 28 GB with a source of 33 M
 triangles.
+
+## Nipples centred; lips dropped (2026-12-23)
+
+The nipple patch now sits evenly round the body's own tip (it had landed up to 11 mm beside it on Arc's bodies).
+`scripts/match_nipples.py` runs it without a window. Arc approved the result on CC4.
+
+Lips were tried twice and dropped by Arc: copying the source's surface creased CC4's coarse mouth, and one smooth change
+of shape was clean but carried no detail. The code is in this branch's history (commit 3b70e9b), not in the app.

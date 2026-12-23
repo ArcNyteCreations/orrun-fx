@@ -23,7 +23,7 @@ def main() -> None:
     imgs = {}
     for api in ("vulkan", "d3d12"):
         try:
-            imgs[api] = SlangRenderer(sc, api).render(4, seed=1)
+            imgs[api] = SlangRenderer(sc, api, still=True).render(4, seed=1)
             out[api] = "ok"
         except Exception as e:  # noqa: BLE001
             out[api] = f"{type(e).__name__}: {e}"[:2000]
