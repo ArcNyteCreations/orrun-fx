@@ -455,6 +455,9 @@ class Run:
         b, menu, seen = box.onto_btn, box.onto_menu, []
 
         def pick():  # the open menu runs a loop of its own, so the choice is made from inside it
+            if not menu.isVisible():
+                return
+            tick.stop()
             a = next((a for a in menu.actions() if a.text() == "button"), None)
             seen.append([a.text() for a in menu.actions()])
             if a is None:
@@ -463,9 +466,11 @@ class Run:
             c = menu.actionGeometry(a).center()
             h.click((c.x(), c.y()), menu)
 
-        QTimer.singleShot(700, menu, pick)
+        tick = QTimer(menu, interval=200)
+        tick.timeout.connect(pick)
+        tick.start()
         h.click((b.width() / 2, b.height() / 2), b)
-        h.wait(lambda: bool(seen), "the Project Onto menu", 10)
+        h.wait(lambda: bool(seen), "a click to open the Project Onto menu", 20)
         h.pump(0.8)
         assert "button" in sm.onto, f"the menu ({seen}) did not pick the ball"
         sm.strength = 1.0
