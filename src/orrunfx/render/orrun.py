@@ -1087,7 +1087,7 @@ class Settings:
     glare_size: float = 0.03
     glare_streaks: int = 0
     glare_angle: float = 0.0
-    options: dict = field(default_factory=dict)  # format 33: core/render_options.py
+    options: dict = field(default_factory=dict)  # format 32: core/render_options.py
 
     @staticmethod
     def of(d) -> Settings:

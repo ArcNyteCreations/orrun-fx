@@ -1,5 +1,5 @@
 {
- "api": "1.13",
+ "api": "1.14",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1230,6 +1230,13 @@
    "position": "optional",
    "size": "optional"
   },
+  "create_force": {
+   "attach_to": "optional",
+   "name": "optional",
+   "position": "optional",
+   "preset": "required",
+   "rotation": "optional"
+  },
   "create_node": {
    "name": "optional",
    "params": "optional",
@@ -2113,6 +2120,7 @@
   },
   "list_effects": {},
   "list_fastener_styles": {},
+  "list_force_presets": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"

@@ -10,7 +10,8 @@ import warp as wp
 from .air import sample_wind
 from .contact import HairGrid
 from .heat import Heat
-from .solver import AIR_VISCOSITY, FibreSolver
+from ..coupling.forces import kick
+from .solver import AIR_VISCOSITY, WHO, FibreSolver
 
 _TYPES = {0: wp.int32, 1: wp.float32, 3: wp.vec3, 4: wp.quat}
 
@@ -386,7 +387,7 @@ class WarpFibreSolver(FibreSolver):
         field = self.air_field
         for _ in range(p.substeps):
             sleep_on = (p.sleep and self.heat is None
-                        and self.wet is None)
+                        and self.wet is None and not self._pushed())
             body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                                 or not np.array_equal(self.body_rot, self._body_old[1])))
             if field is not None:
@@ -395,6 +396,12 @@ class WarpFibreSolver(FibreSolver):
                     if self.heat is None:
                         self.heat = Heat(self, self._dens)
                     self.heat.step(field, self, h)
+            if self.air_forces is not None:
+                here = self._force_wind(self.x.numpy())
+                self._wind_pt.assign(here if field is None else here + self._wind_pt.numpy())
+                if self._pushed():
+                    x, v = self.x.numpy(), self.v.numpy()
+                    self.v.assign(kick(v, self.air_forces.act(x, v, WHO, self.force_row), h).astype(np.float32))
             if self.wet is not None:  # wet hair (hair/wet.py): soak, buoyancy and drag under water, drying
                 self.wet.soak(self.liquid, self, h)
             wp.launch(_substep, dim=self.S, device=self.device, inputs=[
@@ -406,7 +413,7 @@ class WarpFibreSolver(FibreSolver):
                 wp.vec3(*(b.origin if b is not None else (0.0, 0.0, 0.0))), float(b.voxel if b is not None else 1.0),
                 int(b is not None), wp.vec3(*self.body_pos), wp.quat(*self.body_rot),
                 wp.vec3(*self._body_old[0]), wp.quat(*self._body_old[1]), float(p.gap), float(p.friction),
-                self._wind_pt, int(field is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
+                self._wind_pt, int(field is not None or self.air_forces is not None), self._air_k0, float(p.air), AIR_VISCOSITY, self._vane,
                 self._rest_vn,
                 # sleepers wake on a changed gas wind (in the kernel) and when hair or cloth pushes them (below);
                 # no sleep while fibres singe (heat changes their rest shape)

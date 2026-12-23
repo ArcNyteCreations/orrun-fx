@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 33
+FORMAT_VERSION = 32
 
 
 class FormatError(ValueError):
@@ -308,13 +308,15 @@ def _v29_to_v30(d: dict) -> dict:
     return d
 
 
-def _claimed(d: dict) -> dict:
-    """Formats 31 and 32 belong to work on other branches; this build changes nothing for them."""
+def _v30_to_v31(d: dict) -> dict:
+    """Format 31: ``forces``, the shot's force objects (docs/FORCES.md). Older files have none."""
+    if "forces" in d or "compose" not in d:
+        d.setdefault("forces", [])
     return d
 
 
-def _v32_to_v33(d: dict) -> dict:
-    """Format 33: camera nodes, ``render.active_camera``, ``render.options`` and ``render.viewing`` (docs/CAMERAS.md), a render camera's ``lens``, and
+def _v31_to_v32(d: dict) -> dict:
+    """Format 32: camera nodes, ``render.active_camera``, ``render.options`` and ``render.viewing`` (docs/CAMERAS.md), a render camera's ``lens``, and
     the object settings that renders read from now on (WAKING). Older files stored those while they did nothing, so what they
     hold is taken out: an old shot renders as it always did. Settings of the viewport stay."""
     r = d.get("render")
@@ -333,7 +335,7 @@ def _v32_to_v33(d: dict) -> dict:
     return d
 
 
-# settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
+# settings that change a render, which format 31 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
 
@@ -368,9 +370,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
     28: ("buckles hanging on cloth keep the solver of older files (VBD)", _v28_to_v29),
     29: ("value and material nodes (none in older files)", _v29_to_v30),
-    30: ("nothing to change", _claimed),
-    31: ("nothing to change", _claimed),
-    32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
+    30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
+    31: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v31_to_v32),
 }
 
 
