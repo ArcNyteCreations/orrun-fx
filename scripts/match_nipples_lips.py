@@ -116,15 +116,22 @@ class Side:
         V, F = b.V[first] * self.scale @ self.turn.T, wid[b.F]
         return V, F[MM.parts_under(V, F, S.query(V, F).closest(self.point("left_nipple")[None])[1])]
 
-    def nipples(self, size: float, path=None) -> list[float]:
-        """How far each nipple stands out of the ring of skin round it, mm."""
+    def nipples(self, size: float, path=None) -> list[dict[str, float]]:
+        """Left and right, mm: how far the nipple's top stands out of the ring of skin round it, and how far to the side
+        of the clicked point it is. The top is looked for: measured from the point alone, one beside it reads as flat."""
         V, F = self.skin(path)
         X, out = V[np.unique(F)], []
         for w in ("left", "right"):
-            r = np.linalg.norm(X - self.point(f"{w}_nipple"), axis=1)
-            ring = X[np.abs(r - 0.0145 * size) < 0.0015]
+            p = self.point(f"{w}_nipple")
+            r = np.linalg.norm(X - p, axis=1)
+            ring = X[np.abs(r - 0.030 * size) < 0.002]
             n = np.linalg.svd(ring - ring.mean(0), full_matrices=False)[2][2]
-            out.append(round(1e3 * float(np.abs((X[r < 0.009 * size] - ring.mean(0)) @ n).max()), 1))
+            n = n * np.sign((p - ring.mean(0)) @ n)
+            near = X[r < 0.020 * size]
+            top = near[np.argmax((near - p) @ n)]
+            foot = X[np.abs(np.linalg.norm(X - top, axis=1) - 0.0145 * size) < 0.0015].mean(0)
+            side = top - p - n * ((top - p) @ n)
+            out.append({"height": round(1e3 * float((top - foot) @ n), 1), "beside": round(1e3 * float(np.linalg.norm(side)), 1)})
         return out
 
     def face(self) -> tuple[dict, dict]:
@@ -154,7 +161,7 @@ def main(scene: str, folder: str, name: str, size: float = 0.85) -> None:
     keep, take = Side(m, "a"), Side(m, "b")
     t = time.time()
     say("nipples", e.match_transfer(m["name"], str(nipples), part="nipples", size=size, smooth=2))
-    say("nipple heights mm, source and new", [take.nipples(1.0), keep.nipples(size, nipples)])
+    say("nipples mm", {"source": take.nipples(1.0), "before": keep.nipples(size), "new": keep.nipples(size, nipples)})
     say("seconds", round(time.time() - t))
     faces = {}
     for s, side in (("a", keep), ("b", take)):

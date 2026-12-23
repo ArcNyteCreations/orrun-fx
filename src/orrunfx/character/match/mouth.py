@@ -273,11 +273,14 @@ def transfer(a: BodyMesh, m: MouthMap, match: dict, detail: float | None = None,
                   M=a.M if M is None else M)
     touched = T[(shift[T] != 0).any((1, 2))]
     n0, n1 = S.face_normals(X, touched), S.face_normals(X2, touched)
+    over = np.einsum("ij,ij->i", n0, n1) < -0.2
+    a2, b2, c2 = np.moveaxis(X2[touched[over]], 1, 0)
     before, after = (_through(Y, touched) for Y in (X, X2))
     report = {"detail_mm": round(1e3 * detail, 2), "size": 1.0, "smooth": smooth, "triangles": [given, len(F)],
               "points_in_region": int(free.sum()), "points_that_follow": int(follow.sum()),
               "moved_max_mm": round(1e3 * float(np.linalg.norm(shift, axis=1).max()), 2),
-              "turned_over": int((np.einsum("ij,ij->i", n0, n1) < -0.2).sum()),
+              "turned_over": int(over.sum()),
+              "turned_over_mm2": round(5e5 * float(np.linalg.norm(np.cross(b2 - a2, c2 - a2), axis=1).sum()), 2),
               "through_each_other_before_mm": before, "through_each_other_after_mm": after,
               "open_edges_added": TR._open_edges(G) - TR._open_edges(ids[a.F])}
     return out, report

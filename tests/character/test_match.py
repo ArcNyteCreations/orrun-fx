@@ -3,7 +3,7 @@
 here and easier than people: the measure on human shapes is scripts/match_points_check.py."""
 
 import copy
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import numpy as np
 import orrunfx_match_bodies as B
@@ -139,6 +139,27 @@ def test_nipple_size_and_the_fade_at_the_edge(pair):
         TR.transfer(a, mp, m, size=0.7)
     with pytest.raises(ValueError, match="size is"):
         TR.transfer(a, mp, m, part="nipples", size=2.0)
+
+def test_the_nipple_lands_on_the_bodys_own_tip(pair):
+    """However unevenly the map stretches the breast round it. On the owner's bodies it had landed 11 mm to the side."""
+    a, _, m, mp = pair
+    tips = {s: np.array([m["points"][f"{w}_nipple"][s] for w in ("left", "right")]) for s in "ab"}
+
+    class Uneven(type(mp)):  # true at the tips, and up to 2 cm further down the breast 4 cm from them
+        def __call__(self, x):
+            y = super().__call__(x)
+            r = np.linalg.norm(np.asarray(x)[:, None] - tips["a"], axis=2).min(1)
+            return self.b.query.closest(y - np.outer(0.02 * np.minimum(r / 0.04, 1.5) ** 2, [0, 1, 0]))[0]
+
+    uneven = Uneven(**{f.name: getattr(mp, f.name) for f in fields(mp)})
+    got = TR.transfer(a, uneven, m, detail=0.001, part="nipples")[0]
+    for tip, sign in zip(tips["a"], (1, -1), strict=True):
+        X = got.V[np.linalg.norm(got.V - tip, axis=1) < 0.02]
+        ring = X[np.linalg.norm(X - tip, axis=1) > 0.018]
+        n = np.linalg.svd(ring - ring.mean(0))[2][2]
+        h = (X - ring.mean(0)) @ (n * np.sign(n[2]))
+        top = X[h > h.max() - 0.0005].mean(0)
+        assert np.linalg.norm(top - tip - n * ((top - tip) @ n)) < 0.003, (sign, top - tip)
 
 
 def test_a_smoothed_body_keeps_its_points_seams_and_materials():
