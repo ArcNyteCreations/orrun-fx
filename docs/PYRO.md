@@ -87,6 +87,10 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 - **Soot** forms in hot fuel short of air, burns off at the edge and where the fuel has just run out, and turns to smoke once it stops glowing. It burns
   off at 150 a second at 1800 K and slower where cooler (Nagle and Strickland-Constable), so tips glow on. It radiates
   part of its heat away (`radiation` 0.3 of the thin-gas rate, since soot sheets are far thinner than a voxel), which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
+- **Smoke** is the share of escaping soot set by `soot`, and it does not feed back on the flame. The campfire at 0.2 gives
+  off about what dry wood does (1.5 % of its mass as soot, 8.7 m^2/g). The presets keep less so the flames stay clear:
+  0.05 for campfire and torch, 0.35 for the wreckage fire, none for the candle. Turn `soot` up for damp wood or burning
+  plastic.
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
   1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.
 - **Gates** (`gas/fire_gate.py`, `fire_gpu.py` on a GPU): height `0.235 Q^0.4 - 1.02 D` (Heskestad), puffing

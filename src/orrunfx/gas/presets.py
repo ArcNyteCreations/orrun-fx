@@ -120,7 +120,7 @@ PYRO_PRESETS: dict[str, Preset] = {
 
 def _real(**kw) -> dict:
     return {"combustion": "oxygen", "air": "fast", "turbulence": 0.0, "expansion": 1.0, "cooling": 0.2, "vorticity": 0.2,
-            "soot": 0.2, **kw}
+            "soot": 0.05, **kw}  # thinned for looks (owner 2026-12-23): 0.2 is about what dry wood gives off
 
 
 # Fires that burn with oxygen (Pyro Preset v5): the domain's changes, and each source's. ``fire_power`` is what such a
@@ -137,7 +137,7 @@ REAL_FIRES: dict[str, tuple[dict, dict]] = {
     "candle": (_real(voxel_size=0.00125, vorticity=0.0, soot=0.0),
                {"size": (0.004, 0.004, 0.004), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
     # the campfire four and a half times the size (Froude: power goes as size^2.5), and sootier
-    "wreckage_fire": (_real(voxel_size=0.05, soot=1.0, turbulence=2.5, turbulence_size=0.9),
+    "wreckage_fire": (_real(voxel_size=0.05, soot=0.35, turbulence=2.5, turbulence_size=0.9),
                       {"size": (1.5, 1.0, 0.05), "center": (0.0, 0.0, 0.05), "fire_power": 2000.0, "temperature": 900.0,
                        "density": 0.0, "noise": 1.0, "noise_size": 0.45}),
 }
