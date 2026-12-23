@@ -261,4 +261,10 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
         P = np.concatenate([P, P + d0 * max(H, step)])
         par, main, order = np.concatenate([par, np.arange(stems)]), np.ones(2 * stems, bool), np.zeros(2 * stems, np.int64)
         born, side = np.concatenate([born, np.ones(stems)]), np.concatenate([side, side])
+    if around.blocked is None and around.prune is None and around.shade is None:
+        # crooked species end short of the size their trunk stands for: brought to it, as long as that's a small change
+        a = np.arange(8) * np.pi / 4
+        wide = float(np.mean([(P[:, 0] * np.cos(k) + P[:, 1] * np.sin(k)).max() for k in a]))
+        up, out = np.clip(H / max(float(P[:, 2].max()), 1e-6), 0.8, 2.0), np.clip(R / max(wide, 1e-6), 0.8, 2.0)
+        P = P * [out, out, up]
     return Skeleton.of(P, par, main, order, born, side)

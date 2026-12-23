@@ -61,6 +61,7 @@ def leaves(s: Species, sk: Skeleton, reach: float, seed: int, amount: float = 1.
     mid = np.median(P[:, :2], 0)
     ground = np.pi * max(float(np.quantile(np.hypot(*(P[:, :2] - mid).T), 0.93)), 0.05) ** 2
     want = L.area_index * (1.0 + 0.35 * open_) * ground / each * amount
+    area = want * each
     grow = 1.0
     if budget and want > budget:
         grow = float(np.sqrt(want / budget))
@@ -120,7 +121,7 @@ def leaves(s: Species, sk: Skeleton, reach: float, seed: int, amount: float = 1.
     Z = unit(Z0 * (1.0 - L.face_up) + UP * L.face_up + rng.normal(0, 0.16, (len(k), 3)))
     Z = unit(Z - X * np.sum(Z * X, 1, keepdims=True))
     size = grow * np.exp(rng.normal(0, L.vary, len(k)) * 0.8) * (0.75 + 0.25 * np.repeat(rng.uniform(size=n), per))
-    size *= np.sqrt(want * each / max(float((size**2).sum()) * each, 1e-12)) if n * per else 1.0
+    size *= np.sqrt(area / max(float((size**2).sum()) * each, 1e-12)) if n * per else 1.0
     fol = Foliage()
     fol.parts["leaf"] = Organs(sheet, at_p, X, Z, size, rng.uniform(size=len(k)), _sun(at_p), np.repeat(on, per))
     # the twigs themselves
@@ -168,7 +169,7 @@ def _blossom(s: Species, fol: Foliage, N, D, on, rng, detail: int) -> None:
         hang = kind in ("catkin", "bell", "cone", "ball", "drop", "lantern", "winged", "pod")
         X = unit(rng.normal(0, 0.5 if not hang else 0.18, (len(t), 3)) + D[t, j + 1] * (0.7 if not hang else 0.0) + UP * (0.4 if not hang else -1.0))
         Z = across(X)
-        fol.parts[name] = Organs(make(F, detail), p, X, Z, np.exp(rng.normal(0, 0.12, len(t))), rng.uniform(size=len(t)), _sun(p), on[t])
+        fol.parts[name] = Organs(make(F, max(detail - 1, 0) if n > 400 else detail), p, X, Z, np.exp(rng.normal(0, 0.12, len(t))), rng.uniform(size=len(t)), _sun(p), on[t])
 
 
 def sheets(o: Organs) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -182,8 +183,8 @@ def sheets(o: Organs) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, n
     return P.reshape(-1, 3), T.reshape(-1, 3), np.tile(S.at, (n, 1)), np.tile(S.part, n), own
 
 
-def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The wood as a mesh of tubes: points, triangles, and the joint each point belongs to. ``keep``: which joints (the wood
+def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The wood as a mesh of tubes: points, triangles, the joint each point belongs to and where round it (0..1). ``keep``: which joints (the wood
     from their parent to them) are drawn."""
     n = len(sk)
     d = sk.dirs()
@@ -204,7 +205,8 @@ def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None) -> tuple
     A, B = low[j][:, None], (j * sides)[:, None]
     T = np.concatenate([np.stack([A + k, A + k1, B + k1], -1).reshape(-1, 3), np.stack([A + k, B + k1, B + k], -1).reshape(-1, 3)])
     used, T = np.unique(T, return_inverse=True)
-    return P[used], T.reshape(-1, 3), who[used]
+    turn = np.tile(np.arange(sides) / sides, len(who) // sides)
+    return P[used], T.reshape(-1, 3), who[used], turn[used]
 
 
 __all__ = ["Foliage", "Organs", "joined", "leaves", "sheets", "tubes"]

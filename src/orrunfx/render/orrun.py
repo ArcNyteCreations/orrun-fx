@@ -69,6 +69,8 @@ class MeshItem:
     physical: dict = field(default_factory=dict)  # other values in place of the material's
     look: str = ""  # a look made of nodes (core/looks.py dump) and the attributes it reads, a row a point
     attrs: dict = field(default_factory=dict)
+    copies: np.ndarray | None = None  # drawn once for each of these (k, 3, 4) matrices
+    copy_attrs: dict = field(default_factory=dict)  # attributes with a row a copy
 
 
 @dataclass
@@ -242,20 +244,28 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None) -> None:
+    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, copies=None, copy_attrs: dict | None = None) -> None:
+        """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once."""
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
-        if not len(tris):
+        if not len(tris) or copies is not None and not len(copies):
             return
         pts = np.asarray(pts, np.float64).reshape(-1, 3)
         used = pts[np.unique(tris)]
+        local = used
+        if copies is not None:
+            copies = np.asarray(copies, np.float64)
+            lo, hi = used.min(0), used.max(0)
+            box = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+            used = (np.einsum("kij,nj->kni", copies[:, :, :3], box) + copies[:, None, :, 3]).reshape(-1, 3)
         text = look or (self.named(mat) if mat not in self.looks else "")
         if text:
             attrs = attrs or {}
-            if self.fill(text, name, pts, tris):
+            if copies is None and self.fill(text, name, pts, tris):
                 self._grow(used)
                 return
-            mat = self.look(text, name, used.min(0), used.max(0), {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in attrs.items()}, like=mat)
-        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat).attrs = attrs or None
+            sizes = {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in {**attrs, **(copy_attrs or {})}.items()}
+            mat = self.look(text, name, local.min(0), local.max(0), sizes, like=mat)
+        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, copies, copy_attrs).attrs = attrs or None
         self._grow(used)
 
     def fill(self, text: str, name: str, pts, tris) -> bool:
@@ -581,7 +591,7 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.physical), m.look, m.attrs)
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.physical), m.look, m.attrs, m.copies, m.copy_attrs)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 

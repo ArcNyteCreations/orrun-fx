@@ -36,6 +36,16 @@ def _fan(lean, turn) -> tuple[np.ndarray, np.ndarray]:
     return e * s + UP * c, UP * s - e * c
 
 
+def _nod(d, degrees: float, rng) -> np.ndarray:
+    """Flowers turned to one side, most of them the same way (towards the light)."""
+    if not degrees:
+        return d
+    a = rng.uniform(0, 2 * np.pi) + rng.normal(0, 0.5, len(d))
+    e = np.column_stack([np.cos(a), np.sin(a), 0 * a])
+    w = np.radians(degrees) * rng.uniform(0.75, 1.15, len(d))
+    return unit(d * np.cos(w)[:, None] + e * np.sin(w)[:, None])
+
+
 def _stem(P, r0: float, r1: float, kind: int = 0) -> Skeleton:
     n = len(P)
     return Skeleton.of(P, np.arange(n) - 1, R=np.linspace(r0, r1, n), born=np.linspace(0, 1, n), order=np.full(n, kind))
@@ -142,7 +152,7 @@ def rosette(s: Species, age: float, rng, detail: int, vigour: float) -> tuple[Sk
         a = rng.uniform(0, 2 * np.pi, m)
         X2, _ = _fan(rng.uniform(0.02, 0.35, m), a)
         sk, e, d, last = _stalks(np.zeros((m, 3)), X2, H.height * rng.uniform(0.7, 1.15, m) * g, max(0.0008, s.flower.size * 0.045))
-        fol.parts["flower"] = _organs(flower_sheet(s.flower, detail), e, unit(d + UP * 0.5), across(d), rng.uniform(0.85, 1.12, m), rng, last)
+        fol.parts["flower"] = _organs(flower_sheet(s.flower, detail), e, _nod(unit(d + UP * 0.5), s.flower.nod, rng), across(d), rng.uniform(0.85, 1.12, m), rng, last)
     return sk, fol
 
 
@@ -187,6 +197,7 @@ def stem(s: Species, age: float, rng, detail: int, vigour: float) -> tuple[Skele
             base = p[t, j] + (p[t, j + 1] - p[t, j]) * (x - j)[:, None]
             o = turned(across(dd), dd, i * GOLD)
             dirs = unit(o + dd * 0.35 - UP * (0.9 if F.kind == "bell" else 0.0))
+        dirs = _nod(dirs, F.nod, rng)
         fol.parts["flower"] = _organs(flower_sheet(F, detail), base, dirs, across(dirs), np.exp(rng.normal(0, 0.1, len(t))) * (1 - 0.4 * i / per), rng, last[t])
     return sk, fol
 

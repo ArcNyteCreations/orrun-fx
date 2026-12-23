@@ -224,7 +224,7 @@ def leaf_sheet(L: Leaf, detail: int) -> Sheet:
         rachis = 0.0
     else:
         pairs = max(1, n // 2)
-        blade_len = size * (2.6 / (pairs + 2.0)) * (1.0 if L.compound == "feather" else 1.0)
+        blade_len = size * (L.leaflet or 2.6 / (pairs + 2.0))
         rachis = L.stalk + size
         for k in range(pairs):
             t = (k + 0.6) / (pairs + 0.4)
@@ -236,7 +236,7 @@ def leaf_sheet(L: Leaf, detail: int) -> Sheet:
                     parts.append(placed(one, [x, 0, 0], d, up, blade_len * fall))
                 else:  # each side arm is a feather itself
                     arm, m = blade_len * fall * 1.7, 9
-                    if detail == 0:  # an arm as one blade that covers as much
+                    if detail == 0 or detail == 1 and size < 0.15:  # an arm as one blade that covers as much
                         parts.append(placed(blade("ellipse", 0.34, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0), [x, 0, 0], d, up, arm))
                         continue
                     e = np.array(d) / np.linalg.norm(d)
@@ -265,7 +265,7 @@ def leaf_sheet(L: Leaf, detail: int) -> Sheet:
 # -- colour ------------------------------------------------------------------------------------------------------------------
 # How strongly each pigment takes red, green and blue light, a band's average of published leaf pigment spectra (a cm2 for each
 # microgram; brown: for its 0..1 share). The plate model is PROSPECT's (Jacquemoud and Baret 1990), in three bands.
-_TAKES = np.array([[0.034, 0.0105, 0.045],  # chlorophyll
+_TAKES = np.array([[0.021, 0.0105, 0.045],  # chlorophyll
                    [0.0003, 0.0125, 0.085],  # carotenoids
                    [0.010, 0.085, 0.035],  # anthocyanin
                    [0.45, 1.10, 2.30]])  # brown  # fmt: skip
@@ -285,8 +285,9 @@ def _plate(k: np.ndarray, n: float = 1.42) -> tuple[np.ndarray, np.ndarray]:
 
 
 def leaf_colour(chlorophyll: float, carotenoid: float, anthocyanin: float, brown: float, thick: float = 1.5, tint=(1.0, 1.0, 1.0)) -> tuple[np.ndarray, np.ndarray]:
-    """(what the leaf reflects, what it lets through) in linear RGB."""
-    k = (np.array([chlorophyll, carotenoid, anthocyanin, brown]) @ _TAKES + _BASE) / max(thick, 1.0)
+    """(what the leaf reflects, what it lets through) in linear RGB; amounts may be arrays, a leaf each."""
+    amounts = np.stack(np.broadcast_arrays(*(np.asarray(x, float) for x in (chlorophyll, carotenoid, anthocyanin, brown))), -1)
+    k = (amounts @ _TAKES + _BASE) / max(thick, 1.0)
     r, t = _plate(k)
     n = max(thick - 1.0, 1e-3)
     # Stokes: a pile of n plates on top of the first

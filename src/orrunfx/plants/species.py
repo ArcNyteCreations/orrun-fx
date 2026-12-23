@@ -88,6 +88,7 @@ class Leaf:
     outline: str = "ellipse"
     compound: str = "single"
     leaflets: int = 1
+    leaflet: float = 0.0  # length of a feather's leaflets over the leaf's; 0: by how many there are
     length: float = 0.09
     wide: float = 0.5  # width over length
     lobes: int = 0  # a side
@@ -131,6 +132,7 @@ class Flower:
     wide: float = 0.7
     cup: float = 35.0  # degrees petals stand up
     rows: int = 1
+    nod: float = 0.0  # degrees the flower turns from its stalk's way to the side
     colour: tuple = (0.85, 0.82, 0.8)
     inner: tuple = (0.75, 0.55, 0.08)
     per_shoot: float = 0.0  # how many on a leafy twig

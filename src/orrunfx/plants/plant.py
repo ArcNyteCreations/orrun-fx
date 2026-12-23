@@ -32,6 +32,12 @@ class State:
                 raise PlantError(f"a plant's {k} runs from 0 to 1; got {v!r}")
 
 
+def summer(s: Species) -> State:
+    """A healthy plant in full leaf in the middle of its warm season."""
+    F = s.flower
+    return State(flower=float(F.at <= 0.5 <= F.at + F.lasts), fruit=float(F.fruit_at <= 0.55 or s.form == "palm"))
+
+
 @dataclass
 class Plant:
     species: Species
@@ -66,7 +72,7 @@ def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: f
     return bent(sk, b.droop, b.tips_up)
 
 
-def plant(s: Species, age: float | None = None, seed: int = 0, state: State = State(), detail: int = 1, budget: int | None = 60_000, vigour: float = 1.0,
+def plant(s: Species, age: float | None = None, seed: int = 0, state: State | None = None, detail: int = 1, budget: int | None = 60_000, vigour: float = 1.0,
           open_: float = 0.0, around: Around | None = None, along: np.ndarray | None = None) -> Plant:  # fmt: skip
     """``detail`` 0 far, 1 middle, 2 close up. ``budget``: most leaves; fewer are then larger, with the same area in all.
     ``open_``: 0 grown in a wood, 1 in the open. ``along``: a path for a vine."""
@@ -76,6 +82,7 @@ def plant(s: Species, age: float | None = None, seed: int = 0, state: State = St
     if detail not in (0, 1, 2):
         raise PlantError("detail is 0, 1 or 2")
     vigour = float(np.clip(vigour, 0.05, 1.5))
+    state = summer(s) if state is None else state
     if s.form == "tree":
         sk = wood_of(s, age, seed, vigour, open_, around)
         amount = state.open**0.8 * (0.35 + 0.65 * state.health)
