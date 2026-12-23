@@ -5398,6 +5398,8 @@ class MainWindow(QMainWindow):
         """Final render of every cooked frame in the play range (Ctrl+F12)."""
         s = self.slider
         frames = [f for f in sorted(self.frames) if s.range_in <= f <= s.range_out]
+        if not self.engine.scene.object_names():  # nothing to simulate: the nodes and the camera move on their own
+            frames = list(range(int(s.range_in), int(s.range_out) + 1))
         if not frames:
             self.notice("Cook the play range first: Render Animation renders cooked frames", 5000)
             return False

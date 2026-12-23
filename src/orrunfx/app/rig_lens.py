@@ -174,7 +174,7 @@ def _limb_label(key: str) -> str:
 
 
 def _motion(panel: PropPanel, rig, name: str) -> None:
-    """Motion capture (A8): read a BVH or USD file, edit which of its limbs each of this body's limbs follows (and
+    """Motion capture (A8): read a BVH, FBX, glTF or USD file, edit which of its limbs each of this body's limbs follows (and
     how far behind in the step cycle; an arm or wing may follow through instead), set how loosely tails and such
     limbs swing after the body, then Import keys from the playhead."""
     head = QLabel(NAMES["motion"])

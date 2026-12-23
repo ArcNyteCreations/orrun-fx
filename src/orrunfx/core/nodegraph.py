@@ -2060,6 +2060,7 @@ from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field 
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
+from . import file_nodes  # noqa: E402,F401  (registers File Geometry: moving meshes and caches from other tools)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)

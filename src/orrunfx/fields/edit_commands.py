@@ -318,8 +318,8 @@ class FieldEditCommands:
         return res_out
 
     def field_import(self, path: str, name: str = "", scale: float = 1.0, detail: float = 0.75) -> dict:
-        """Bring a textured prop in as a Field Import node and show it: a .gltf or .glb with PBR textures (base
-        colour, metal + roughness, occlusion, normal map) or a saved brick store folder. The prop is baked into
+        """Bring a textured prop in as a Field Import node and show it: a glTF, USD, Alembic or FBX file (base
+        colour, metal + roughness and normal maps come along) or a saved brick store folder. The prop is baked into
         bricks with surface tiles now (minutes for a big prop, then cached), which Rendered shades with.
         ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. One undo step."""
         import os
@@ -327,10 +327,10 @@ class FieldEditCommands:
         from ..core import import_nodes as IN
 
         if not isinstance(path, str) or not path.strip():
-            raise _err("path must be a .gltf or .glb file, or a brick store folder")
+            raise _err(f"path must be a {', '.join(IN.ALL_EXTS)} file, or a brick store folder")
         path = os.path.abspath(os.path.expanduser(path.strip()))  # the node keeps it: a scene opens from anywhere
-        if not (os.path.isdir(path) or path.lower().endswith(IN.EXTS)):
-            raise _err("path must be a .gltf or .glb file, or a brick store folder")
+        if not (os.path.isdir(path) or IN.readable(path)):
+            raise _err(f"path must be a {', '.join(IN.ALL_EXTS)} file, or a brick store folder")
         if not (os.path.isdir(path) or os.path.isfile(path)):
             raise _err(f"no file at {path}")
         for k, v, lo, hi in (("scale", scale, 1e-4, 1e4), ("detail", detail, 0.1, 4.0)):

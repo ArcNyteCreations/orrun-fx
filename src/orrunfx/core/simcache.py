@@ -55,6 +55,10 @@ def sim_dict(scene) -> dict:
     d = json.loads(json.dumps(d, default=_plain))  # tuples -> lists, the same as after a save and load
     for k in SIM_IGNORED:
         d.pop(k, None)
+    if d.get("anim"):  # the render camera's keys move no sim
+        from .render_camera import without
+
+        d["anim"] = without(d["anim"])
     return d
 
 

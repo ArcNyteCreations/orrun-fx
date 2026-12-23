@@ -170,7 +170,10 @@ class _Reader:
         """Put the group's skeleton in the Doc: on its holder when that holds nothing, else on a node under it."""
         d = self.doc
         inv = np.linalg.inv(self._home(g))
-        bind = np.stack([binds.get(j, inv @ self.rest[j]) for j in g.joints])
+        # a joint no skin binds stands where the file's bind pose has it, else where it is with no motion
+        stood = {j: _square(self.nodes[j]["bind_world"]) if "bind_world" in self.nodes[j] else self.rest[j]
+                 for j in g.joints}
+        bind = np.stack([binds.get(j, inv @ stood[j]) for j in g.joints])
         local = np.stack([self.local[j] for j in g.joints], 1)
         sk = Skeleton([self.nodes[j]["name"] for j in g.joints],
                       np.array([g.rank.get(self.parent[j], -1) for j in g.joints]), bind, _settle(local))

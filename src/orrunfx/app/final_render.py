@@ -27,6 +27,8 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
 
+from ..core.render_camera import camera_at
+from ..core.render_commands import shot_camera
 from ..render import orrun as O
 
 
@@ -156,12 +158,6 @@ def _display_mesh(shot: O.Shot, m) -> None:
             shot.strands.append(st)
 
 
-def settings_camera(rs) -> O.ShotCamera | None:
-    from ..core.render_commands import shot_camera
-
-    return shot_camera(rs.camera)
-
-
 # -- the worker -----------------------------------------------------------------------------------------------------
 def worker_command(jobs: list[str]) -> list[str]:
     """The render worker: the app's own entry (components active; works frozen)."""
@@ -200,17 +196,27 @@ class FinalRender(QObject):
             return False
         rs = win.engine.scene.render
         settings = O.Settings.of(rs.__dict__)
-        cam = settings_camera(rs)
+        scene = win.engine.scene
+
+        def cam(f: float) -> O.ShotCamera | None:
+            return shot_camera(camera_at(scene, f))
+
         keep = win.slider.value() if frames else None
         self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
         self.jobs, self.results = [], []
         notes: set[str] = set()
         try:
             for f in frames or [None]:
-                if f is not None:
+                if f is not None and f in win.frames:  # a scene without a simulation has no cooked frames
                     win._show(win.frames[f])
                 try:
-                    shot = shot_from_view(win.viewport, win.engine, cam)
+                    now = f if f is not None else float(win.slider.value())
+                    shot = shot_from_view(win.viewport, win.engine, cam(now))
+                    if f is not None:
+                        shot.frame = f
+                        self._displayed_at(shot, float(f))
+                    if shot.camera is not None and scene.render.camera is not None:
+                        shot.cameras = {shot.frame - 1: cam(now - 1), shot.frame + 1: cam(now + 1)}
                 except ValueError as e:
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
@@ -237,6 +243,15 @@ class FinalRender(QObject):
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
         self.progress.emit(self._status(0, 0))
         return True
+
+    def _displayed_at(self, shot: O.Shot, frame: float) -> None:
+        """The displayed node as it is at ``frame`` when it changes over time (a file's moving mesh, keyed settings);
+        the view's own picture of it follows the playhead later than a render can wait for."""
+        e = self.win.engine
+        disp = (e.scene.graph or {}).get("display")
+        now = float(self.win.slider.value())
+        if disp and e.node_key(disp, frame, e.scene.graph) != e.node_key(disp, now, e.scene.graph):
+            shot.fields, shot.meshes = O.displayed(e, disp, frame)
 
     def _read(self, proc) -> None:
         try:

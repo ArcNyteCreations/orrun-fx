@@ -424,6 +424,16 @@ pub fn fbx_scene<'py>(
                 "rest_world",
                 shaped(py, rows(&n.node_to_world).to_vec(), &[3, 4])?,
             )?;
+            if let Some(p) = n.bind_pose.as_ref().and_then(|p| {
+                p.bone_poses
+                    .iter()
+                    .find(|b| b.bone_node.element.typed_id == n.element.typed_id)
+            }) {
+                d.set_item(
+                    "bind_world",
+                    shaped(py, rows(&p.bone_to_world).to_vec(), &[3, 4])?,
+                )?;
+            }
             if let Some(mesh) = &n.mesh {
                 d.set_item("mesh", mesh.element.typed_id)?;
                 let mats: Vec<i64> = n

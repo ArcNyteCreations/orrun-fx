@@ -336,6 +336,10 @@ class _Writer:
                 self.link(a, k)
                 ids.append(k)
             self.joints[i] = ids
+            if not any(isinstance(o.data, Mesh) and o.data.skin and o.data.skin.skeleton == i for o in d.nodes):
+                home = d.world(i)
+                home = home if home.ndim == 2 else home[0]
+                self._pose(n.name, [*zip(ids, home @ sk.bind, strict=True)])  # only a skin says it otherwise
 
     def _camera(self, model: int, name: str, c: Camera) -> None:
         k, r = self.object("NodeAttribute", name, "Camera")
@@ -528,10 +532,12 @@ class _Writer:
             r.add("TransformLink", bind[j].T.ravel())
             self.link(c, skin)
             self.link(ids[j], c)
+        self._pose(name, [(model, stand), *zip(ids, bind, strict=True)])
+
+    def _pose(self, name: str, poses: list[tuple[int, np.ndarray]]) -> None:
         _, r = self.object("Pose", name, "BindPose")
         r.add("Type", "BindPose")
         r.add("Version", _I32(100))
-        poses = [(model, stand), *((k, b) for k, b in zip(ids, bind, strict=True))]
         r.add("NbPoseNodes", _I32(len(poses)))
         for k, at in poses:
             q = r.add("PoseNode")

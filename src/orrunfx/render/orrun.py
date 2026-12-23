@@ -82,6 +82,7 @@ class Shot:
     snap: Any = None
     look: Any = None
     camera: ShotCamera | None = None
+    cameras: dict = field(default_factory=dict)  # frame -> ShotCamera beside this one (motion blur of a moving camera)
     hidden: frozenset = frozenset()
     fields: list[FieldItem] = field(default_factory=list)
     meshes: list[MeshItem] = field(default_factory=list)
@@ -838,7 +839,8 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             sides.append(None)
             continue
         other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None, cloud_volume=None, falling=False)
+                                    gas_volume=None, cloud_volume=None, falling=False,
+                                    camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
 
@@ -1031,19 +1033,20 @@ def strands_from_segments(segs, width: float = 7.0e-5, name: str = "hair"):
 
 
 # -- headless: the engine's own state ---------------------------------------------------------------------------------
-def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256) -> Shot:
+def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256,
+                     frame: int | None = None) -> Shot:
     """What the engine holds now (built and stepped, or the start state), as a Shot: every particle of the fluid,
     the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the scene's lighting by
-    default (its viewport studio when it has none; docs/plans/lighting.md)."""
+    default (its viewport studio when it has none; docs/plans/lighting.md). ``frame``: the frame a scene without a
+    simulation is read at."""
     from ..core.lighting_commands import scene_look
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
-    from ..paint.export import whole_picture
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
     shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
-                frame=int(getattr(sim, "frame", 0) or 0))
+                frame=int(getattr(sim, "frame", 0) or 0) if sim is not None or frame is None else int(frame))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()
@@ -1053,30 +1056,35 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     except Exception:  # noqa: BLE001 - no graph: nothing displayed
         disp = None
     if disp:
-        f = None
-        try:
-            f = engine.field(disp, frame=shot.frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
-        except Exception:  # noqa: BLE001 - not a field node
-            f = None
-        if f is not None:
-            from ..core.field_nodes import view_bricks
-            from ..core.import_nodes import store_instances, textured_parts
-
-            parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
-            if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
-                parts = [x for st, m in parts for x in store_instances(st, m)]
-                shot.fields.append(FieldItem(disp, parts=parts))
-            else:
-                shot.fields.append(FieldItem(disp, store=view_bricks(f, field_cells, True)))
-        else:
-            try:
-                geo = engine.geometry(disp, frame=shot.frame)
-                tris, _ = geo.triangles()
-                if len(tris):
-                    shot.meshes.append(MeshItem(disp, np.asarray(geo.P, float), tris, material="plastic"))
-            except Exception:  # noqa: BLE001 - nothing to draw
-                pass
+        shot.fields, shot.meshes = displayed(engine, disp, shot.frame, field_cells)
     return shot
+
+
+def displayed(engine, disp: str, frame: float, field_cells: int = 256) -> tuple[list[FieldItem], list[MeshItem]]:
+    """What the display node ``disp`` shows at ``frame``: its field (the full bake) or its faces."""
+    f = None
+    try:
+        from ..paint.export import whole_picture
+
+        f = engine.field(disp, frame=frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
+    except Exception:  # noqa: BLE001 - not a field node
+        f = None
+    if f is not None:
+        from ..core.field_nodes import view_bricks
+        from ..core.import_nodes import store_instances, textured_parts
+
+        parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
+        if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
+            return [FieldItem(disp, parts=[x for st, m in parts for x in store_instances(st, m)])], []
+        return [FieldItem(disp, store=view_bricks(f, field_cells, True))], []
+    try:
+        geo = engine.geometry(disp, frame=frame)
+        tris, _ = geo.triangles()
+        if len(tris):
+            return [], [MeshItem(disp, np.asarray(geo.P, float), tris, material="plastic")]
+    except Exception:  # noqa: BLE001 - nothing to draw
+        pass
+    return [], []
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------

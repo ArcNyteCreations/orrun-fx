@@ -113,6 +113,9 @@ def write(doc: Doc, path: str | Path) -> list[str]:
             _mesh(o, d, i, joint_nodes, times is not None, animate)
         elif isinstance(n.data, (Points, Curves)):
             _loose(o, n, i, notes)
+    skinned = {n.data.skin.skeleton for n in d.nodes if isinstance(n.data, Mesh) and n.data.skin}
+    for i in joint_nodes.keys() - skinned:  # only a skin says which nodes are joints, and how they stood at rest
+        _joints(o, i, d.nodes[i].name, joint_nodes[i], np.linalg.inv(d.nodes[i].data.bind))
     g["scenes"] = [{"nodes": [i for i, n in enumerate(d.nodes) if n.parent < 0]}]
     g["scene"] = 0
     if channels:
@@ -237,8 +240,13 @@ def _mesh(o: _Out, d: Doc, i: int, joint_nodes: dict, moving: bool, animate) -> 
     if m.skin is not None:
         sk = d.nodes[m.skin.skeleton].data
         ibm = np.linalg.inv(sk.bind) @ m.skin.bind
-        g["skin"] = o.item("skins", {"joints": joint_nodes[m.skin.skeleton], "skeleton": m.skin.skeleton,
-                                     "inverseBindMatrices": o.array(np.swapaxes(ibm, 1, 2).reshape(-1, 16), "MAT4")})
+        g["skin"] = _joints(o, m.skin.skeleton, "", joint_nodes[m.skin.skeleton], ibm)
+
+
+def _joints(o: _Out, skeleton: int, name: str, nodes: list[int], ibm: np.ndarray) -> int:
+    skin = {"joints": nodes, "skeleton": skeleton,
+            "inverseBindMatrices": o.array(np.swapaxes(ibm, 1, 2).reshape(-1, 16), "MAT4")}
+    return o.item("skins", {"name": name, **skin} if name else skin)
 
 
 def _skin_attributes(o: _Out, at: dict, skin: Skin, p: np.ndarray) -> None:

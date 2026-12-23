@@ -1995,8 +1995,8 @@ def field_cage_import(path: str, name: str = '', scale: float = 1.0, levels: int
 
 def field_import(path: str, name: str = '', scale: float = 1.0, detail: float = 0.75) -> dict:
     """
-    Bring a textured prop in as a Field Import node and show it: a .gltf or .glb with PBR textures (base
-    colour, metal + roughness, occlusion, normal map) or a saved brick store folder. The prop is baked into
+    Bring a textured prop in as a Field Import node and show it: a glTF, USD, Alembic or FBX file (base
+    colour, metal + roughness and normal maps come along) or a saved brick store folder. The prop is baked into
     bricks with surface tiles now (minutes for a big prop, then cached), which Rendered shades with.
     ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. One undo step.
 
@@ -4623,6 +4623,43 @@ def render_final(frames: str = '', output: str = '', spp: int = 0, width: int = 
     Returns {image (the last PNG), exr, frames, seconds, notes}.
 
     [group: render; reads only]
+    """
+
+
+# --- files -----------------------------------------------------------------------------------------------
+
+def describe_file(path: str) -> dict:
+    """
+    What a USD, Alembic, glTF or FBX file holds, without bringing it in: its objects (kind, faces, joints, lens),
+    materials, frame range, whether anything moves, its size in metres (bounds) and what could not be read
+    (notes). Frames are at the scene's fps.
+
+    [group: files; reads only]
+    """
+
+def import_scene(path: str, kind: str = 'auto', name: str = '', scale: float = 1.0, offset: float = 0.0, camera: bool = True) -> dict:
+    """
+    Bring a USD, Alembic, glTF or FBX file in as one undo step. ``kind``: "geometry" makes a File Geometry node
+    that moves as the file does (caches, animated characters, sets), "field" makes a Field Import of a still prop to
+    model with, "camera" takes only the camera, and "auto" picks geometry for what moves and a field for what
+    stands still. ``camera``: also make the file's first camera, with its movement, the render camera. ``scale``:
+    on top of the file's units (an Alembic file names none and is read as metres: 0.01 for centimetres).
+    ``offset``: frames to move its motion along the timeline. Characters to pose or simulate come in with
+    import_body, motion for them with char_rig_import_motion. Returns {node, kind, camera, start, end, notes}.
+
+    [group: files; changes the scene (undoable)]
+    """
+
+def export_scene(path: str, start: int | None = None, end: int | None = None, skeletons: str = 'auto') -> dict:
+    """
+    Write the shot for another tool, by the file's ending: .usd/.usda/.usdc, .abc (Alembic), .gltf/.glb or .fbx.
+    In it: every recorded frame of the simulation (or ``start`` to ``end``; without a recording, the frame it is
+    on), the displayed node, characters and the render camera. ``skeletons``: "on" writes a character as its mesh
+    bound to a moving skeleton, "off" writes its simulated skin frame by frame, "auto" is on for glTF and FBX.
+    Metres and Z up, turned to each format's own habit. Changes nothing in the scene.
+    Returns {path, start, end, objects, bytes, notes (what the format cannot hold)}.
+
+    [group: files; reads only]
     """
 
 

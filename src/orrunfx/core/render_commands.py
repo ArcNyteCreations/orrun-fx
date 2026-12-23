@@ -152,6 +152,10 @@ class RenderCommands:
         if new == self.scene.render:  # OK with nothing changed: no undo step
             return self.get_render_settings()
         self._checkpoint("render settings")
+        if new.camera != self.scene.render.camera:  # a camera set by hand, or none: the old one's keys go with it
+            from .render_camera import without
+
+            self.scene.anim = without(self.scene.anim)
         self.scene.render = new
         return self.get_render_settings()
 
@@ -179,9 +183,14 @@ class RenderCommands:
         except (ValueError, TypeError) as e:
             raise CommandError(str(e)) from None
         settings = O.Settings.of(rs.__dict__)
-        cam = shot_camera(rs.camera)
+        from .render_camera import camera_at
+
+        def cam(f: float):
+            return shot_camera(camera_at(self.scene, f))
+
         rows = []
-        if todo:
+        sims = bool(self.scene.object_names())  # without a simulation the frames are the node graph's and the camera's
+        if todo and sims:
             sim = self._ensure_sim()
             if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides
                 raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
@@ -199,7 +208,7 @@ class RenderCommands:
                 snaps[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
 
         for i, f in enumerate(todo or [None]):
-            if f is not None:
+            if f is not None and sims:
                 n = f - self.sim.frame
                 if blur > 0.0 and n >= 1:  # the frame before f is where the shutter opens from
                     if n > 1:
@@ -208,9 +217,14 @@ class RenderCommands:
                     n = 1
                 if n > 0:
                     self.step(n)
-            shot = O.shot_from_engine(self, camera=cam)
+            now = f if f is not None else int(getattr(self.sim, "frame", 0) or 0)
+            shot = O.shot_from_engine(self, camera=cam(now), frame=now)
+            shot.cameras = {now - 1: cam(now - 1), now + 1: cam(now + 1)}
             nxt = None
-            if blur > 0.0 and f is not None:  # where things go next: one frame on
+            if blur > 0.0 and f is not None and not sims:
+                snaps = {f - 1: shot.snap, f + 1: shot.snap}
+                nxt = shot.snap
+            elif blur > 0.0 and f is not None:  # where things go next: one frame on
                 snaps[shot.frame] = shot.snap
                 if i < len(todo) - 1 or not _look_ahead(self, snaps):  # the last frame: the sim stays on it
                     self.step(1)

@@ -386,7 +386,11 @@ class _Reader:
         for prim in self.stage.Traverse(Usd.TraverseInstanceProxies()):
             if not prim.IsA(UsdGeom.Imageable) or prim.IsA(UsdGeom.Scope):
                 continue
-            if UsdGeom.Imageable(prim).ComputePurpose() in (UsdGeom.Tokens.guide, UsdGeom.Tokens.proxy):
+            seen = UsdGeom.Imageable(prim)
+            if seen.ComputeVisibility(self._first()) == UsdGeom.Tokens.invisible \
+                    and not seen.GetVisibilityAttr().ValueMightBeTimeVarying():
+                continue
+            if seen.ComputePurpose() in (UsdGeom.Tokens.guide, UsdGeom.Tokens.proxy):
                 continue
             shape = self._shape(prim)
             i = self._node(prim, shape)
@@ -475,6 +479,11 @@ class _Reader:
         if prim.IsA(UsdGeom.PointInstancer):
             self.doc.notes.append(f"{prim.GetName()}: its copies came in as points where they stand")
             return Points(self._same_count(self._every(UsdGeom.PointInstancer(prim).GetPositionsAttr(), _rows)))
+        if prim.IsA(UsdGeom.Cube):
+            h = 0.5 * float(UsdGeom.Cube(prim).GetSizeAttr().Get(self._first()))
+            p = h * np.array([[x, y, z] for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)], float)
+            faces = [0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5]
+            return Mesh(p, np.full(6, 4), np.array(faces), material=self._face_materials(prim, 6))
         kind = prim.GetTypeName()
         self.unread[kind] = self.unread.get(kind, 0) + 1
         return None

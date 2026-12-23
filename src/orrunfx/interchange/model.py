@@ -166,6 +166,53 @@ class Doc:
             out += skin.weights[:, k, None] * (np.einsum("...nij,...nj->...ni", mk[..., :3, :3], rest) + mk[..., :3, 3])
         return moved(self.world(skin.skeleton), out)
 
+    def at(self, frame: float) -> Doc:
+        """The scene standing still at ``frame``: between two samples straight lines join them, before the first and
+        after the last it holds. What changes its number of points or faces keeps the sample before."""
+        k = float(np.interp(frame, self.frames, np.arange(len(self.frames))))
+        i = min(int(np.floor(k + 1e-9)), len(self.frames) - 1)
+        w = max(k - i, 0.0) if i + 1 < len(self.frames) else 0.0
+
+        def pick(a, still_dims: int):
+            a = np.asarray(a, float)
+            if a.ndim <= still_dims:
+                return a
+            return a[i] if w < 1e-6 else (1.0 - w) * a[i] + w * a[i + 1]
+
+        nodes = []
+        for n in self.nodes:
+            d = n.data
+            if isinstance(d, MeshFrames):
+                d = d.frames[i] if d.frames else None
+            elif isinstance(d, Points):
+                d = replace(d, points=d.points[i] if isinstance(d.points, list) else pick(d.points, 2))
+            elif isinstance(d, (Mesh, Curves)):
+                d = replace(d, points=pick(d.points, 2))
+            elif isinstance(d, Skeleton):
+                d = replace(d, local=pick(d.local, 3))
+            elif isinstance(d, Camera):
+                d = replace(d, focal=float(pick(d.focal, 0)))
+            nodes.append(replace(n, matrix=pick(n.matrix, 2), data=d))
+        return replace(self, nodes=nodes, frames=np.array([float(frame)]))
+
+    def moves(self) -> bool:
+        """True when anything but a camera changes over time."""
+        if len(self.frames) < 2:
+            return False
+        held = [i for i, n in enumerate(self.nodes) if n.data is not None and not isinstance(n.data, Camera)]
+        for i in held:
+            d = self.nodes[i].data
+            if isinstance(d, MeshFrames) or (isinstance(d, Points) and isinstance(d.points, list)):
+                return True
+            arrays = [(self.world(i), 2)]
+            if isinstance(d, (Mesh, Points, Curves)):
+                arrays.append((np.asarray(d.points), 2))
+            elif isinstance(d, Skeleton):
+                arrays.append((np.asarray(d.local), 3))
+            if any(a.ndim > k and not still(a, 1e-9) for a, k in arrays):
+                return True
+        return False
+
     def in_basis(self, turn: np.ndarray, scale: float = 1.0) -> Doc:
         """The same scene with other axes and units: a point ``p`` becomes ``scale * turn @ p``. Node matrices stay
         free of that scale and turn, and cameras keep looking down their own -Z."""

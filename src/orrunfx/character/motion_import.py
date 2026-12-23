@@ -33,17 +33,20 @@ _KEEP = 6
 
 
 USD_EXT = (".usd", ".usda", ".usdc", ".usdz")
-MOTION_EXT = (".bvh", *USD_EXT)
+SCENE_EXT = {".fbx": "fbx", ".gltf": "gltf", ".glb": "gltf"}  # read through orrunfx.interchange
+MOTION_EXT = (".bvh", *USD_EXT, *SCENE_EXT)
 
 
 def kind_of(path: str) -> str:
-    """"bvh" or "usd" by the file's extension."""
+    """"bvh", "usd", "fbx" or "gltf" by the file's extension."""
     ext = os.path.splitext(os.fspath(path))[1].lower()
     if ext in USD_EXT:
         return "usd"
     if ext == ".bvh":
         return "bvh"
-    raise ValueError(f"motion files are BVH or USD ({', '.join(MOTION_EXT)}), got {os.path.basename(path)!r}")
+    if ext in SCENE_EXT:
+        return SCENE_EXT[ext]
+    raise ValueError(f"motion files are BVH, FBX, glTF or USD ({', '.join(MOTION_EXT)}), got {os.path.basename(path)!r}")
 
 
 def _read(path: str):
@@ -153,6 +156,32 @@ def _read_usd(path: str, prim: str = "") -> UsdClip:
     return UsdClip(_leaf_names(sq.GetJointOrder()), parents, rest, pos, fps, path_, [f[0] for f in found], unit, up)
 
 
+def _read_scene(path: str, prim: str = "") -> UsdClip:
+    """The animated skeleton named ``prim`` (default: the first) of an FBX or glTF file, in metres and Z up."""
+    from ..interchange import read
+    from ..interchange.model import Skeleton, moved, still
+
+    p = os.fspath(path)
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"no file at {p!r}")
+    d = read(p)
+    found = [(i, n) for i, n in enumerate(d.nodes) if isinstance(n.data, Skeleton)
+             and n.data.local.ndim == 4 and not still(n.data.local)]
+    if not found:
+        raise ValueError("the file has no animated skeleton")
+    hit = [x for x in found if not prim or x[1].name == prim]
+    if not hit:
+        raise ValueError(f"no animated skeleton {prim!r}; the file has: {[n.name for _, n in found]}")
+    i, n = hit[0]
+    if len(d.frames) / d.fps > MAX_SECONDS:
+        raise ValueError(f"the clip is longer than {MAX_SECONDS:g} s; cut it first")
+    sk, world = n.data, d.world(i)
+    pos = moved(world, sk.posed()[..., :3, 3])
+    rest = moved(world if world.ndim == 2 else world[0], sk.bind[:, :3, 3])
+    return UsdClip(_leaf_names(sk.names), np.asarray(sk.parents, np.int64), rest, pos, d.fps, n.name,
+                   [x.name for _, x in found], 1.0, "z")
+
+
 def _up_of(clip) -> str:
     rest = clip.rest()
     span = rest.max(0) - rest.min(0)
@@ -179,8 +208,8 @@ def motion_of(path: str, unit: float | str = "auto", up: str = "auto", prim: str
 
 def _motion_info(path: str, unit, up, prim: str = ""):
     """``motion_of`` plus the skeleton read and every animated skeleton in the file (USD; "" and [] for BVH)."""
-    if kind_of(path) == "usd":
-        return _usd_motion(_read_usd(path, prim), unit, up)
+    if kind_of(path) != "bvh":
+        return _usd_motion(_read_usd(path, prim) if kind_of(path) == "usd" else _read_scene(path, prim), unit, up)
     clip = _read(path)
     up = _up_of(clip) if up == "auto" else up
     up = str(up).lower()

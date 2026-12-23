@@ -91,6 +91,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
              "skel_export"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
+    # USD, Alembic, glTF and FBX files of other tools, both ways (docs/INTERCHANGE.md)
+    "files": ("describe_file", "import_scene", "export_scene"),
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "history": ("undo", "redo", "get_history"),
