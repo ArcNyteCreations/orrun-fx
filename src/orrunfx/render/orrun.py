@@ -66,9 +66,9 @@ class MeshItem:
     triangles: np.ndarray
     material: str = "plastic"
     colour: tuple | None = None  # linear RGB in place of the material's base colour
-    physical: dict = field(default_factory=dict)  # other values in place of the material's
     look: str = ""  # a look made of nodes (core/looks.py dump) and the attributes it reads, a row a point
     attrs: dict = field(default_factory=dict)
+    values: dict = field(default_factory=dict)  # other values in place of the material's
     copies: np.ndarray | None = None  # drawn once for each of these (k, 3, 4) matrices
     copy_attrs: dict = field(default_factory=dict)  # attributes with a row a copy
 
@@ -604,7 +604,7 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.physical), m.look, m.attrs, m.copies, m.copy_attrs)
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, m.copies, m.copy_attrs)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -1306,10 +1306,10 @@ def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarr
         if m is None:
             out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic"))
         else:  # on a neutral surface, not on the scene's material that happens to have the same name
-            look = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
+            values = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
             if any(m.emission):
-                look |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
-            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, physical=look))
+                values |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
+            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, values=values))
     return out
 
 
@@ -1377,7 +1377,7 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
         if geo.has_attrib("prim", "look"):
             from .look_scene import meshes
 
-            shot.meshes += meshes(name, geo, MeshItem)
+            shot.meshes += meshes(name, geo)
             shot.effects.append((name, geo))
             return
         tris, prim = surface_triangles(geo)

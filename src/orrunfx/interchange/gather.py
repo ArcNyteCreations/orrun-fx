@@ -230,7 +230,9 @@ def _shape_at(engine, disp: str, frame: float, doc: Doc) -> dict:
 
         geo = field_geometry(f, FIELD_CELLS, quads=True, who=disp)
     else:
-        geo = engine.geometry(disp, frame=frame)
+        from ..core.instances import real
+
+        geo = real(engine.geometry(disp, frame=frame))  # copies as the shapes they stand for
     return shapes_of(geo, doc.materials)
 
 
@@ -270,9 +272,17 @@ def _materials_of(geo, face: np.ndarray, materials: list[Material]) -> np.ndarra
     from ..core.file_nodes import face_materials
     from ..look import material
 
-    if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
+    if not any(geo.has_attrib("prim", k) for k in ("material", "file_material", "look")):
         return None
     which, found = face_materials(geo)
+    if geo.has_attrib("prim", "look"):  # a material made of nodes: a plain one of about its colour
+        from ..render.look_scene import shown_colours
+
+        keys = np.asarray(geo.read("prim", "look"), object).reshape(-1)
+        which = which.copy()
+        for key, c in shown_colours(geo).items():
+            which[keys == key] = len(found)
+            found.append((key, Material(f"nodes_{key[:6]}", colour=tuple(float(x) ** 2.2 for x in c))))
     table = []
     for name, m in found:
         if m is None:

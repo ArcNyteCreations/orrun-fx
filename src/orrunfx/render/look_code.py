@@ -11,6 +11,7 @@ import re
 
 import numpy as np
 
+from ..core import nodegraph as _G  # noqa: F401  (first: the node modules load through it)
 from ..core import look_nodes, looks
 from ..core import pointprog as PP
 from ..core import values as V
