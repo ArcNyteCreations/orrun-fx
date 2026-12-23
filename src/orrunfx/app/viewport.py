@@ -1535,6 +1535,19 @@ class Viewport(ViewportControls, QWidget):
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
 
+    def _sheet(self, p, pts, tris, rgb, hides: float, w, h) -> None:
+        """A window's flat faces in their own colours."""
+        xy, z = self.camera.project(pts, w, h)
+        tris = tris[(z[tris] > 0.01).all(1)]
+        p.setPen(Qt.PenStyle.NoPen)
+        shade = rgb[tris].mean(1).astype(np.uint8)
+        kinds, which = np.unique(shade, axis=0, return_inverse=True)
+        for k, c in enumerate(kinds):
+            p.setBrush(QColor(*(int(x) for x in c), round(255 * hides)))
+            for a, b, d in xy[tris[which.reshape(-1) == k]]:
+                p.drawConvexPolygon([QPointF(*a), QPointF(*b), QPointF(*d)])
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
     def _draw_field(self, p, w, h, live, colour: QColor) -> None:
         """A field in the software view: the surface cells of its bricks (U2's surface view) splatted into a closed,
         shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field."""
@@ -1599,6 +1612,8 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
             for pts, col in O.colour_groups(m.lines.reshape(-1, 6), m.line_rgb) if len(m.lines) else ():
                 self._segments(p, pts.reshape(-1, 3), w, h, QColor.fromRgbF(*col), 1.5)  # curves and effects in their own colours
+        for sheet in O.far_first((self.overlay_display, *self.overlay_effects), self.camera.eye()):
+            self._sheet(p, *sheet, w, h)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
         self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)

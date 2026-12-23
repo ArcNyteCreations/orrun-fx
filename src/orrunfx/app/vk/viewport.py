@@ -38,7 +38,7 @@ from ...solvers.weather import owner
 from ...weather.falling import view_cone
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
-from .raster import OPAQUE, State, make_targets
+from .raster import OPAQUE, OVERLAY, State, make_targets
 
 if TYPE_CHECKING:
     from .raster import Raster
@@ -859,8 +859,16 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo"), state=st, first=3 * first,
                        count=3 * n, inside=inside, keep=keep)
 
-    def _draw_overlay_lines(self):
+    def _draw_light_sheets(self) -> None:
+        """Windows: flat faces in their own light, over what is behind them."""
+        up = np.array([0.0, 0.0, 1.0], np.float32)
+        for i, (pts, tris, rgb, hides) in enumerate(O.far_first((self.overlay_display, *self.overlay_effects), self.camera.eye())):
+            self.raster.mesh(pts, np.broadcast_to(up, pts.shape), tris, rgb=rgb, flat=True, veil=1.0 - hides, state=OVERLAY, keep=(f"sheet_{i}", (pts,)))
+
+    def _draw_overlay_lines(self, sheets: bool = True):
         self.stream_overlay()
+        if sheets:
+            self._draw_light_sheets()
         cross = max(self.camera.distance * 0.012, 1e-4)
         self._draw_template_fields()
         r, g, b = _rgb("geo.template")
@@ -1049,7 +1057,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._vp, self._view_px = R.view_proj, (width, height)
         if self.show_bodies:
             self._draw_selection()
-        self._draw_overlay_lines()
+        self._draw_overlay_lines(sheets=False)  # (the traced picture has the windows, with their glow)
         self._draw_handles()
         return True
 

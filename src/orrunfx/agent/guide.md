@@ -414,6 +414,18 @@ fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
 ```
 
+### Game windows in the scene: status, level up, quests, warnings
+
+`create_window` adds a glowing window as a subnet of ordinary nodes: kinds and looks from `list_windows`. Texts, rows, bars and timing are settings on the nodes its reply names; `move_in_window` and `take_from_window` rearrange it. `docs/WINDOWS.md` has the marks for texts (`[b]`, `[gold]`, `:heart:`, `{a}`) and rows (`Name | value`, `# heading`, `> note`, `---`, `12 -> 15`).
+
+```python
+w = create_window(kind="level_up", look="system", position=[0, 0, 1.4])
+set_node_param(name=w["nodes"]["gains"], param="rows", value="Strength | 12 -> 14\\nAgility | 17 -> 20")
+set_node_param(name=w["window"], param="start", value=10)       # opens at frame 10 and writes itself
+bar = add_to_window(window=w["net"], part="bar", params={"label": "Health", "value": 80})
+set_keyframe(node=bar["node"], param="value", frame=30, value=80)
+```
+
 ### Weather: clouds, rain, snow, wet ground
 
 One `weather` object per scene. `create_weather` starts from a preset: `rain`, `downpour`, `snowfall`, `blizzard` and `after_rain` need no simulated air and are cheap; `storm_sky` and `clouds` cover the whole sky with ready-made moving clouds and are cheap too; `fair` and `storm` simulate moist air in which clouds grow by themselves (distances in metres, a sky kilometres wide).

@@ -72,6 +72,10 @@ class ParamSpec:
         return d
 
 
+class LinesSpec(ParamSpec):
+    """A text to read, of many lines (not a name, a pattern or stored data): the app gives it a larger box."""
+
+
 def _fmt(v: float) -> str:
     return "∞" if v == INF else "-∞" if v == -INF else f"{v:g}"
 
