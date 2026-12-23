@@ -7,7 +7,9 @@ share a shape (a few seeds, ages and states of each species), turned and scaled 
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -103,7 +105,7 @@ def lay(ground, m: Mix, now: Now, before: Sequence[Placed] = ()) -> Placed:
 
 
 WHOLE = 2.5  # heights away within which a tree may have more leaves than "near" gives it, in a final
-SHARED = 1_000_000  # leaves (or needles) the trees of a layer have between them there
+SHARED = 1_000_000  # leaves (or shoots of needles) the trees of a layer have between them there
 
 
 def _level(d, tall, fine) -> np.ndarray:
@@ -123,7 +125,8 @@ def _leaves(p: Placed, m: Mix, now: Now, dist: np.ndarray) -> np.ndarray:
         age = largest(m, s)
         q[rows] = np.maximum(dist[rows] / np.maximum(p.scale[rows] * s.tall(age), 0.15) / max(now.fine, 1e-3), 0.2)
         cap[rows] = most_leaves(s)
-        full[rows] = np.minimum(s.leaf.area_index * np.pi * (p.scale[rows] * s.reach(age)) ** 2 / max(leaf_sheet(s.leaf, 1).area(), 1e-9), cap[rows])
+        each = leaf_sheet(s.leaf, 1).area() * (max(1, int(s.leaf.per_shoot)) if s.leaf.outline in NEEDLES else 1)
+        full[rows] = np.minimum(s.leaf.area_index * np.pi * (p.scale[rows] * s.reach(age)) ** 2 / max(each, 1e-9), cap[rows])
     full[q >= WHOLE] = 0.0
     if not full.any():
         return np.zeros(len(p), np.int64)
@@ -208,7 +211,8 @@ def grown(p: Placed, m: Mix, now: Now):
                 A[r] = A[r] * np.stack([np.ones(len(r)), np.ones(len(r)), fix], 1)[:, None, :]
             else:
                 A[r] = A[r] * fix[:, None, None]
-    refs = [patch(*j) if m.patch else made(*j) for j in refs]
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        refs = list(pool.map(lambda j: patch(*j) if m.patch else made(*j), refs))
     pts = Geometry.from_points(p.P)
     for name, v in (("species", np.array([s.name for s in m.species], object)[p.thing]), ("layer", np.full(n, p.name, object))):
         pts.set_attrib("point", name, v, type="string")

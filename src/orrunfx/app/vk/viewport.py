@@ -19,7 +19,7 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer
@@ -838,7 +838,31 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
             self._overlay_mesh_faces(m, f"_{i}" if i else "")
 
+    def _overlay_copies(self, m, tag: str) -> None:
+        """A forest: its copies, as fine as this camera sees them."""
+        if m is None or m.copies is None:
+            self._drop_cached("overlay_copies" + tag)
+            self._drop_cached("overlay_copies" + tag + "_picked")
+            return
+        w, h = getattr(self, "_view_px", None) or (max(1, self.width()), max(1, self.height()))
+        eye, view, proj = self._camera(w, h)[:3]
+        lit = self._film is not None
+        basis = (-view[2, :3], view[0, :3], view[1, :3])
+        if O.refresh_copies(m, eye, basis, 2.0 * np.arctan(1.0 / abs(proj[1, 1])), w / h, h, outside=0.1 if lit else 0.0,
+                            wait=getattr(self, "_picture", False)):
+            self.update()  # (a better choice for this camera is on its way)
+        display = _rgb("geo.display")
+        c = self._colour(display, "geo")
+        kw: dict[str, Any] = {"base": c, "own": tuple(c) == tuple(display), "name": "overlay_copies" + tag}
+        if lit:
+            prog, st, rough, metal = self._film
+            self.raster.copies(m.copies, m.picked, state=st, prog=prog, extra=(float(rough), float(metal), 0.0, 0.0), **kw)
+            return
+        st = self._mesh_state
+        self.raster.copies(m.copies, m.picked, state=st, veil=self._veil, flat=self._veil_flat, **kw)
+
     def _overlay_mesh_faces(self, m, tag: str) -> None:
+        self._overlay_copies(m, tag)
         if m is None or not len(m.tris):
             if not tag:
                 self._drop_cached("overlay_faces")

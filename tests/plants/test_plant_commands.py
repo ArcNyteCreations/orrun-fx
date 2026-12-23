@@ -185,8 +185,10 @@ def test_a_community_brings_the_climate_it_lives_in(land, kind):
 
 def test_a_wood_past_the_size_limit_reaches_the_renderer_as_copies(land, monkeypatch):
     from orrunfx.core import geometry
+    from orrunfx.plants import stand
     from orrunfx.render.orrun import shot_from_engine
 
+    monkeypatch.setattr(stand, "SHARED", 100_000)  # (a full-detail wood holds 8 GB, too much beside other tests)
     land.plants_add("fern", size=20.0)
     land.plants_add("birch wood", size=30.0)
     monkeypatch.setattr(geometry, "MAX_ELEMENTS", 2_000_000, raising=True)

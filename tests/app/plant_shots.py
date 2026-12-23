@@ -100,10 +100,21 @@ def finals(out: Path, rep: dict) -> dict:
         return make
 
     def windfall(name):
-        e, _ = landscape("mixed forest", size, 0.3)
+        from orrunfx.core import instances
+
+        e, plants = landscape("mixed forest", size, 0.3)
         for what in ("leaf litter", "old logs", "fresh windfall"):
             e.life_add(what, size=size, density=1.0 if what == "leaf litter" else 2.0)
-        LP.crowd(e, LP.newest(e, "scatter_things"), 24.0, 16.0, 11.0)
+        lo, hi = instances.bounds(e.geometry(plants))
+        big = (0.5 * (lo + hi))[hi[:, 2] - lo[:, 2] > 3.0, :2]
+        free = {}
+        for yaw in range(0, 360, 15):  # from where no trunk stands before the camera
+            LP.crowd(e, LP.newest(e, "scatter_things"), yaw, 16.0, 11.0)
+            c = e.scene.render.camera
+            a, b = (np.asarray(c[k], float)[:2] for k in ("eye", "target"))
+            t = np.clip(((big - a) @ (b - a)) / max(float((b - a) @ (b - a)), 1e-9), 0.0, 0.8)
+            free[yaw] = np.linalg.norm(big - (a + t[:, None] * (b - a)), axis=1).min()
+        LP.crowd(e, LP.newest(e, "scatter_things"), max(free, key=free.get), 16.0, 11.0)
         final(e, name, out, rep)
 
     def other(name):
@@ -203,9 +214,21 @@ def windows(out: Path, rep: dict) -> dict:
         return mid[np.argmin(np.linalg.norm((mid - np.median(mid, 0))[:, :2], axis=1))]
 
     def memory() -> float:
-        import psutil
+        """The most this process has held, GB."""
+        if sys.platform != "win32":
+            import resource
 
-        return round(psutil.Process().memory_info().rss / 2**30, 2)
+            return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 2)
+        import ctypes
+
+        class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS
+            _fields_ = [("cb", ctypes.c_uint32), ("faults", ctypes.c_uint32), *((k, ctypes.c_size_t) for k in ("peak", "now", "a", "b", "c", "d", "e", "f"))]
+
+        c = Counters(cb=ctypes.sizeof(Counters))
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.K32GetProcessMemoryInfo(ctypes.c_void_p(k.GetCurrentProcess()), ctypes.byref(c), c.cb)
+        return round(c.peak / 2**30, 2)
 
     def forest(w, name: str) -> None:
         ground(w, 256.0, 1.0)

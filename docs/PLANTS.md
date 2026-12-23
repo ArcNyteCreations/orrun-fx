@@ -121,8 +121,8 @@ keyframed rushes its gusts past plants while it changes; the node's own keyframe
 ## Distance
 
 In a final, trees within 2.5 times their height of the camera have leaves of their own, each at its true size. A layer of trees has about a
-million between them: the nearest keep every one (90,000 for a large beech, 400,000 needles for a spruce) and those behind them have a half, a quarter or an eighth as
-many, larger ones. *Every leaf up close* turns that on in the view too, or off. A single tree from Grow Plant has all its leaves in a final (*Every leaf*).
+million between them: the nearest keep every one and those behind them have a half, a quarter or an eighth as many, larger ones. Needles come by the shoot, some
+forty on each at their true size, and a shoot counts as one leaf. *Every leaf up close* turns that on in the view too, or off. A single tree from Grow Plant has all its leaves in a final (*Every leaf*).
 
 Small plants that fade out (*Small plants to*, *Low plants to*) are only laid where the camera can see them, so grass over many square kilometres costs what the
 nearest few hundred metres do.
@@ -131,6 +131,10 @@ Everywhere else there are four levels: close, near, middle, far. Simpler ones ha
 solved so that the plant covers the same part of the picture in the same colour (`python -m orrunfx.plants.match` writes
 `plants/data/levels.json`; run it after a species' numbers change). `tests/plants/test_plant_match.py` holds both within 5 %. A species
 you made yourself is solved the first time it is drawn far away.
+
+In the app a forest too large to draw as it is keeps each different tree once on the graphics card, and draws it wherever it stands. Every
+tree and every branch of leaves gets as much detail as it is large on screen, about 4 million triangles in all, picked again as you move.
+The Rendered view traces the same copies as a final does.
 
 ## Against Blender
 

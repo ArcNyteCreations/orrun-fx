@@ -481,7 +481,8 @@ def _heap(s, name, r, high, seed, colour, long=1.0, rings=60, hole=0.0) -> Piece
         z = z * (1 - k) - 2.2 * hole * k
         z = np.where(x < at, z * (0.25 + 0.75 * np.clip(1 - (at - x) / (0.5 * r), 0, 1)), z)
         c = c * (1 - 0.95 * k)[:, None]
-    z[f >= 1] = -0.3 * r  # its rim goes into the ground, which is seldom flat
+    z = z - 0.16 * r * f**5  # it thins out into the ground, which is seldom flat
+    z[f >= 1] = -0.35 * r
     return _painted(s, name, np.stack([x, y, z], 1), _disc(rings, around), c)
 
 

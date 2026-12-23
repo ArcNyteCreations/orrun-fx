@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import copy
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -266,7 +268,9 @@ class _Builder:
         if not len(tris) or copies is not None and not len(copies):
             return
         pts = np.asarray(pts, np.float64).reshape(-1, 3)
-        used = pts[np.unique(tris)]
+        seen = np.zeros(len(pts), bool)
+        seen[tris] = True
+        used = pts[seen]
         local = used
         if copies is not None:
             copies = np.asarray(copies, np.float64)
@@ -1367,6 +1371,12 @@ ALONE_FROM = 5_000  # triangles: a thing larger than this that stands in one pla
 LAID_LIGHTS = 1_000_000  # things that give light are laid out up to here, because only then does the renderer aim at them
 
 
+def _all_used(at, n: int) -> bool:
+    seen = np.zeros(n, bool)
+    seen[at] = True
+    return bool(seen.all())
+
+
 def _stays_one(shot: Shot, thing, k: int) -> bool:
     """Whether the renderer draws this thing at its ``k`` places from one mesh. Hair, points, curves and filled shapes are laid out."""
     from ..core import looks as L
@@ -1377,7 +1387,7 @@ def _stays_one(shot: Shot, thing, k: int) -> bool:
     if not faces or not thing.prim_closed.all() or effect_prims(thing).any():
         return False
     tris = int(np.maximum(np.diff(thing.prim_start) - 2, 0).sum()) * k
-    if tris < (LIGHT_FROM if k > 1 else ALONE_FROM) or thing.count("point") > len(np.unique(thing.vertex_point)):
+    if tris < (LIGHT_FROM if k > 1 else ALONE_FROM) or not _all_used(thing.vertex_point, thing.count("point")):
         return False
     texts = list(looks_on(thing).values())
     if thing.has_attrib("prim", "material"):
@@ -1388,7 +1398,7 @@ def _stays_one(shot: Shot, thing, k: int) -> bool:
     return tris > LAID_LIGHTS or not any(s.emit is not None for s in shaders)
 
 
-def _copies(shot: Shot, name: str, m) -> None:
+def _copies(shot: Shot, name: str, m) -> list:
     """A thing that is drawn many times, as meshes with copies."""
     alone = Shot(shot.scene)
     geometry_items(alone, name, m.geo)
@@ -1403,7 +1413,7 @@ def _copies(shot: Shot, name: str, m) -> None:
             item.copy_attrs = {k: np.asarray(v, float) for k, v in m.attrs.items() if k in need}
             if "Cd" in item.copy_attrs:
                 item.copy_attrs["Cd"] = np.clip(item.copy_attrs["Cd"], 0.0, None) ** 2.2
-        shot.meshes.append(item)
+    return alone.meshes
 
 
 def geometry_items(shot: Shot, name: str, geo) -> None:
@@ -1416,8 +1426,10 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
     if geo.refs:
         shot.held.append(geo)
     geo, many = light(geo, lambda thing, k: _stays_one(shot, thing, k))
-    for i, m in enumerate(many):
-        _copies(shot, f"{name}.{i + 1}", m)
+    if many:
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            for got in pool.map(lambda a: _copies(shot, f"{name}.{a[0] + 1}", a[1]), enumerate(many)):
+                shot.meshes += got
     if geo is None or not geo.count("point"):
         return
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():

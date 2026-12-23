@@ -1,22 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A light stand-in for huge numbers of copies, for the working view (docs/PLANTS.md).
-
-A forest can hold billions of triangles as copies. The final renderer draws them all from one mesh each; the working view gets
-this: every thing with fewer triangles, sheets such as leaves as fewer and larger ones with the same area in all, solid parts
-with their near points joined, and the whole within a budget."""
+"""Lighter versions of things that stand in huge numbers of copies, for the working view (core/copies_draw.py)."""
 
 from __future__ import annotations
-
-import os
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from .geometry import Geometry
-from .instances import Many, _alike, _laid, light
+from .instances import Many
 
-MOST = 900_000  # triangles in all
-LEAST = 8  # triangles a copy, before copies are left out
 SMALL = 0.2  # a loose piece under this share of the thing's size is a leaf, not a trunk
 
 
@@ -35,33 +26,6 @@ def real_tris(g: Geometry, depth: int = 4) -> int:
     return n
 
 
-def stand_in(g: Geometry, most: int = MOST) -> Geometry:
-    """``g`` as real geometry of about ``most`` triangles."""
-    base, many = light(g, lambda thing, k: thing.count("prim") > 0 and bool(np.all(thing.prim_closed)))
-    parts = [base] if base is not None and base.count("point") else []
-    left = max(most - sum(tris_of(b) for b in parts), most // 4)
-    if many:
-        full = np.array([tris_of(m.geo) for m in many], float)
-        k = np.array([len(m.M) for m in many], float)
-        size = np.array([_size(m) for m in many])
-        give = _share(full, k, size, left)
-        keeps = np.where(give < LEAST, np.minimum(np.maximum(give / np.minimum(LEAST, full), 1.0 / k), 1.0), 1.0)
-        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
-            smalls = list(pool.map(lambda a: simpler(a[0].geo, max(int(a[1]), LEAST)), zip(many, give, strict=True)))
-        for m, small, keep in zip(many, smalls, keeps, strict=True):
-            M, attrs = m.M, m.attrs
-            if keep < 1.0:  # fewer, larger copies, spread evenly through them all
-                rows = np.random.default_rng(len(M)).permutation(len(M))[: max(int(len(M) * keep), 1)]
-                M = M[rows].copy()
-                M[:, :, :3] *= min(keep**-0.5, 3.0)
-                attrs = {a: v[rows] for a, v in attrs.items()}
-            if small.count("prim"):
-                parts.append(_laid(small, M, attrs))
-    if not parts:
-        return Geometry()
-    return Geometry.merge(_alike(parts)) if len(parts) > 1 else parts[0]
-
-
 def _size(m: Many) -> float:
     P = np.asarray(m.geo.P, float)
     return float(np.linalg.norm(np.ptp(P, axis=0)) * np.cbrt(np.abs(np.linalg.det(m.M[:, :, :3]))).mean()) if len(P) else 0.0
@@ -78,98 +42,97 @@ def _share(full: np.ndarray, k: np.ndarray, size: np.ndarray, most: float) -> np
     return np.minimum(full, lo * size)
 
 
-def simpler(g: Geometry, tris: int) -> Geometry:
-    """``g`` with about ``tris`` triangles, kept for the next one who asks."""
-    if tris_of(g) <= tris:
-        return g
-    kept = g.__dict__.get("simple")
-    if kept is not None and kept[0] == tris:
-        return kept[1]
-    out = _simpler(g, max(tris, 2))
-    g.__dict__["simple"] = (tris, out)
-    return out
-
-
-def _simpler(g: Geometry, tris: int) -> Geometry:
+def levels(P, T, counts) -> list[tuple]:
+    """Lighter versions of a surface with about ``counts`` triangles each, finest first: (points, triangles, the triangle of ``T``
+    that each stands for). Small loose pieces such as leaves turn into fewer and larger ones with the same area in all, which keep
+    their shape in the finest and are plain sheets after that; solid parts get their near points joined."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
-    T, own = g.triangles()
-    T, own, P = np.asarray(T, np.int64), np.asarray(own, np.int64), np.asarray(g.P, float)
+    P, T = np.asarray(P, float), np.asarray(T, np.int64)
     n = len(P)
     e = np.concatenate([T[:, :2], T[:, 1:]])
     _, piece = connected_components(coo_matrix((np.ones(len(e), np.int8), (e[:, 0], e[:, 1])), (n, n)), directed=False)
+    lo, hi = np.full((3, n), np.inf), np.full((3, n), -np.inf)
+    for k in range(3):
+        np.minimum.at(lo[k], piece, P[:, k])
+        np.maximum.at(hi[k], piece, P[:, k])
+    small = np.linalg.norm(hi - lo, axis=0) < SMALL * np.linalg.norm(np.ptp(P, axis=0))
     of = piece[T[:, 0]]
-    _, of = np.unique(of, return_inverse=True)
-    C = P[T]
-    N = np.cross(C[:, 1] - C[:, 0], C[:, 2] - C[:, 0])
-    area = 0.5 * np.linalg.norm(N, axis=1)
-    order = np.argsort(of, kind="stable")
-    at = np.flatnonzero(np.r_[True, np.diff(of[order]) > 0])
-    lo, hi = np.minimum.reduceat(C.min(1)[order], at), np.maximum.reduceat(C.max(1)[order], at)
-    small = np.linalg.norm(hi - lo, axis=1) < SMALL * np.linalg.norm(np.ptp(P, axis=0))
-    if small.sum() < 8:
-        small[:] = False
     sheet = small[of]
-    # the budget by area, but a trunk always keeps enough to have a shape
+    if len(np.unique(of[sheet])) < 8:
+        sheet[:] = False
+    C = P[T]
+    area = 0.5 * np.linalg.norm(np.cross(C[:, 1] - C[:, 0], C[:, 2] - C[:, 0]), axis=1)
     share = area[sheet].sum() / max(area.sum(), 1e-30)
-    for_sheets = int(np.clip(tris * share, 0, max(tris - 12, tris // 2))) if (~sheet).any() else tris
-    bits = []
-    if sheet.any():
-        bits.append(_quads(P, T[sheet], own[sheet], of[sheet], area[sheet], max(for_sheets // 2, 1)))
-    if (~sheet).any():
-        bits.append(_joined(P, T[~sheet], own[~sheet], tris - (for_sheets if sheet.any() else 0)))
-    Q, at, U, prim = [], [], [], []
-    n = 0
-    for q, src, t, p in bits:
-        Q.append(q)
-        at.append(src)
-        U.append(t + n)
-        prim.append(p)
-        n += len(q)
-    at, prim = np.concatenate(at), np.concatenate(prim)
-    out = Geometry.from_polys(np.concatenate(Q), np.concatenate(U))
-    for i in g.attrib_info("point"):
-        if i.name not in ("P", "N"):
-            out.set_attrib("point", i.name, np.asarray(g.read("point", i.name))[at], type=i.type)
-    for i in g.attrib_info("prim"):
-        out.set_attrib("prim", i.name, np.asarray(g.read("prim", i.name))[prim], type=i.type)
-    for name, a in dict.items(g.attribs["detail"]):
-        out.attribs["detail"][name] = np.asarray(a).copy()
+    which = np.flatnonzero(sheet)
+    leaves = _sheets(C[sheet], which, of[sheet], area[sheet]) if len(which) else None
+    solid = (P, T[~sheet], np.flatnonzero(~sheet))
+    out = []
+    for most in counts:
+        # the budget by area, but a trunk always keeps enough to have a shape
+        some = int(np.clip(most * share, 0, max(most - 12, most // 2))) if len(solid[1]) else most
+        bits = []
+        if leaves is not None and not out:
+            mid, _x, _y, A, _own, whose = leaves
+            keep, g = _some(A, max(int(some * len(A) / len(which)), 1))
+            stays = np.zeros(len(A), bool)
+            stays[keep] = True
+            on = stays[whose]
+            m = mid[whose[on]][:, None]
+            use, t = np.unique(T[which[on]], return_inverse=True)
+            Q = np.empty((len(use), 3))
+            Q[t.reshape(-1)] = (m + g * (C[which[on]] - m)).reshape(-1, 3)
+            bits.append((Q, t.reshape(-1, 3), which[on]))
+        elif leaves is not None:
+            bits.append(_quads(*leaves[:5], max(some // 2, 1)))
+        if len(solid[1]):
+            room = max(most - (some if leaves is not None else 0), 2)
+            if len(solid[1]) > room:
+                solid = _joined(*solid, room)
+            bits.append(solid)
+        at = np.cumsum([0, *(len(b[0]) for b in bits)])
+        out.append((np.concatenate([b[0] for b in bits]), np.concatenate([b[1] + a for b, a in zip(bits, at, strict=False)]), np.concatenate([b[2] for b in bits])))
     return out
 
 
-def _quads(P, T, own, of, area, most):
-    """``most`` flat four-cornered sheets in place of all the small pieces, with their area in all."""
-    ids, of = np.unique(of, return_inverse=True)
-    m = len(ids)
+def _sheets(C, own, of, area):
+    """Every piece as a flat four-cornered sheet: (middles, half its length, half its width, areas, a triangle
+    of it), and the piece of every triangle."""
+    _, first, of = np.unique(of, return_index=True, return_inverse=True)
+    m = len(first)
     A = np.bincount(of, area, m)
-    pick = np.arange(m)
-    if m > most:
-        pick = np.sort(np.random.default_rng(m).choice(m, most, replace=False, p=A / A.sum())) if A.sum() > 0 and (A > 0).sum() >= most else np.linspace(0, m - 1, most).astype(int)
-    big = A.sum()
-    new = np.full(m, -1)
-    new[pick] = np.arange(len(pick))
-    on = new[of] >= 0
-    T, own, of, area, A, m = T[on], own[on], new[of[on]], area[on], A[pick], len(pick)
-    G = P[T].mean(1)
-    mid = np.stack([np.bincount(of, G[:, k] * area, m) for k in range(3)], 1) / np.maximum(A, 1e-30)[:, None]
-    D = P[T].reshape(-1, 3) - np.repeat(mid[of], 3, 0)
-    w = np.repeat(area / 3, 3)
-    f = np.repeat(of, 3)
-    S = np.stack([np.stack([np.bincount(f, D[:, i] * D[:, j] * w, m) for j in range(3)], 1) for i in range(3)], 1)
+    mid = np.stack([np.bincount(of, C[:, :, k].mean(1) * area, m) for k in range(3)], 1) / np.maximum(A, 1e-30)[:, None]
+    D = (C - mid[of][:, None]).reshape(-1, 3)
+    w, f = np.repeat(area / 3, 3), np.repeat(of, 3)
+    S = np.empty((m, 3, 3))
+    for i in range(3):
+        for j in range(i, 3):
+            S[:, i, j] = S[:, j, i] = np.bincount(f, D[:, i] * D[:, j] * w, m)
     val, vec = np.linalg.eigh(S)
-    x, y = vec[:, :, 2], vec[:, :, 1]
-    long = np.sqrt(np.maximum(val[:, 1:2] / np.maximum(val[:, 2:3], 1e-30), 0.01))  # width over length
-    a = A[:, None] * big / max(A.sum(), 1e-30)
-    h = np.sqrt(a / long) / 2
-    x, y, c = x * h, y * h * long, mid
-    first = np.zeros(m, np.int64)
-    first[of[::-1]] = np.arange(len(T))[::-1]
-    Q = np.stack([c - x - y, c + x - y, c + x + y, c - x + y], 1).reshape(-1, 3)
-    j = 4 * np.arange(m)[:, None]
-    t = np.concatenate([j + [0, 1, 2], j + [0, 2, 3]])
-    return Q, np.repeat(T[first, 1], 4), t, np.tile(own[first], 2)
+    wide = np.sqrt(np.maximum(val[:, 1] / np.maximum(val[:, 2], 1e-30), 0.01))[:, None]  # width over length
+    h = np.sqrt(A[:, None] / wide) / 2
+    return mid, vec[:, :, 2] * h, vec[:, :, 1] * h * wide, A, own[first], of
+
+
+def _some(A, most):
+    """``most`` of the pieces, larger ones likelier and the same ones from level to level, and how much longer they get to cover
+    what they all did."""
+    m = len(A)
+    if m <= most:
+        return np.arange(m), 1.0
+    chance = np.random.default_rng(m).random(m) ** (A.mean() / np.maximum(A, 1e-6 * A.mean() + 1e-30))
+    keep = np.sort(np.argpartition(-chance, most)[:most])
+    return keep, float(np.sqrt(A.sum() / max(A[keep].sum(), 1e-30)))
+
+
+def _quads(mid, x, y, A, own, most):
+    """``most`` of the sheets, pointed like a leaf."""
+    keep, g = _some(A, most)
+    g *= np.sqrt(2.0)  # (from the middle to a corner)
+    mid, x, y, own = mid[keep], x[keep] * g, y[keep] * g, own[keep]
+    j = 4 * np.arange(len(mid))[:, None]
+    return np.stack([mid - x, mid - y, mid + x, mid + y], 1).reshape(-1, 3), np.concatenate([j + [0, 1, 2], j + [0, 2, 3]]), np.tile(own, 2)
 
 
 def _joined(P, T, own, most):
@@ -183,23 +146,23 @@ def _joined(P, T, own, most):
     for _ in range(9):
         k = np.sqrt(a * b)
         q = np.floor((X - lo) / max(wide / k, 1e-12)).astype(np.int64)
-        _, src, to = np.unique(q[:, 0] * 4_194_304**2 + q[:, 1] * 4_194_304 + q[:, 2], return_index=True, return_inverse=True)
+        _, to = np.unique(q[:, 0] * 4_194_304**2 + q[:, 1] * 4_194_304 + q[:, 2], return_inverse=True)
         t = to.reshape(-1)[T]
         good = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
         if good.sum() <= most:
-            a, best = k, (src, to.reshape(-1), t[good], own[good])
+            a, best = k, (to.reshape(-1), t[good], own[good])
         else:
             b = k
-    if best is None or not len(best[2]):  # too few for any shape: a post along it
+    if best is None or not len(best[1]):  # too few for any shape: a post along it
         c, (lo, hi) = X.mean(0), (X.min(0), X.max(0))
         k = int(np.argmax(hi - lo))
         r = float(np.sort(hi - lo)[1]) / 4
         side = np.eye(3)[(k + 1) % 3] * r
         p0, p1 = c.copy(), c.copy()
         p0[k], p1[k] = lo[k], hi[k]
-        return np.stack([p0 - side, p0 + side, p1 + side, p1 - side]), np.repeat(use[:1], 4), np.array([[0, 1, 2], [0, 2, 3]]), np.repeat(own[:1], 2)
-    src, to, t, prim = best
-    n = len(src)
+        return np.stack([p0 - side, p0 + side, p1 + side, p1 - side]), np.array([[0, 1, 2], [0, 2, 3]]), np.repeat(own[:1], 2)
+    to, t, prim = best
+    n = int(np.max(to)) + 1
     mean = np.stack([np.bincount(to, X[:, k], n) for k in range(3)], 1) / np.bincount(to, minlength=n)[:, None]
     live, t = np.unique(t, return_inverse=True)
-    return mean[live], use[src[live]], t.reshape(-1, 3), prim
+    return mean[live], t.reshape(-1, 3), prim

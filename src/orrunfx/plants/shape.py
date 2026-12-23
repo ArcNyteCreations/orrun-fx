@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import astuple, dataclass
+from threading import Lock
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .foliage import NEEDLES
 from .plant import Plant, State, plant
 from .species import Species
 
@@ -105,20 +107,16 @@ def geometry(p: Plant, level: str | Level = "near", thinner: float = np.inf):
 
 _MADE: OrderedDict = OrderedDict()
 _MOST = 400
-
-
-NEEDLES = ("needle", "scale")
+_KEEPING = Lock()  # (a stand makes its shapes side by side)
 
 
 def most_leaves(s: Species) -> int:
-    """All the leaves a tree is ever drawn with: about as many as a large beech has. Needles are smaller and many more."""
-    return 400_000 if s.leaf.outline in NEEDLES else 90_000
+    """All the leaves a tree is ever drawn with: about as many as a large beech has. Needles count by the shoot, some forty at a time."""
+    return 120_000 if s.leaf.outline in NEEDLES else 90_000
 
 
 def whole(s: Species, leaves: int) -> Level:
-    """A plant with its own leaves, ``leaves`` at most, every one a copy of a finely made leaf. Needles are drawn as triangles."""
-    if s.leaf.outline in NEEDLES:
-        return Level(0, leaves, 4, True, 0, held=True)
+    """A plant with its own leaves, ``leaves`` at most, every one (of needles: every shoot of them) a copy of a finely made one."""
     return Level(1, leaves, 4, True, 0, apart=True)
 
 
@@ -133,10 +131,11 @@ def made(s: Species, age: float, seed: int, state: State, level: str | int, vigo
     if g is None:
         L = whole(s, level) if not isinstance(level, str) else LEVELS[level]
         g = geometry(plant(s, age, seed, state, L.detail, L.budget, vigour, open_), L, thinner)
-        _MADE[k] = g
-        while len(_MADE) > _MOST:
-            _MADE.popitem(last=False)
-        for old in [q for q in _MADE if isinstance(q, tuple) and not isinstance(q[4], str)][:-96]:  # (these are large)
-            del _MADE[old]
+        with _KEEPING:
+            _MADE[k] = g
+            while len(_MADE) > _MOST:
+                _MADE.popitem(last=False)
+            for old in [q for q in _MADE if isinstance(q, tuple) and not isinstance(q[4], str)][:-96]:  # (these are large)
+                del _MADE[old]
     return g
 

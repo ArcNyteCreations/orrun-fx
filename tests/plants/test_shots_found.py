@@ -88,7 +88,9 @@ def test_a_forest_is_drawn_without_wires_in_the_view():
     e = Engine()
     e.create_node("box_mesh", "floor", {"size": (20.0, 20.0, 0.1)})
     node = e.plants_add("birch wood", size=12.0, on="floor")["nodes"]["plants"]
-    m = O.build(e.geometry(node))
-    assert m.fine and len(m.tris) and not len(m.edges)
+    g = e.geometry(node)
+    m = O.build(g)
+    assert m.copies is not None and not len(m.edges) and len(m.copies.M) >= g.count("point")
+    assert np.allclose(m.box, m.copies.box)
     e.create_node("box_mesh", "crate", {})
     assert len(O.build(e.geometry("crate")).edges) and not O.build(e.geometry("crate")).fine

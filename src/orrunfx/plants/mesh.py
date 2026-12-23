@@ -16,6 +16,7 @@ from ..terrain.fmath import hash2, unit
 from .plant import Plant
 
 THIN = 4.0  # times the radius of a twig's end: wood thinner than this may be left out from far away
+ROUND_FROM = 0.05  # radius, m, of wood whose sides would show
 
 
 @dataclass
@@ -111,7 +112,8 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
             drawn = ~thin | (unit(hash2(np.arange(len(sk)), len(parts), 5, 63)) < share)
             radius = np.where(thin, sk.R * twig / share, sk.R)
         thick = sk.R >= max(6.0 * W.tip, 0.012)
-        for k, keep in ((max(3, sides // 2), ~thick), (sides * 2, thick)):
+        trunk = thick & (sk.R >= ROUND_FROM) & (sides > 3)  # (you may stand next to it)
+        for k, keep in ((max(3, sides // 2), ~thick), (sides * 2, thick & ~trunk), (sides * 6, trunk)):
             keep = keep & (sk.R < thinner) & (sk.R >= least) & drawn
             if not keep.any():
                 continue

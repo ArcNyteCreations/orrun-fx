@@ -343,7 +343,7 @@ def earth(e: Engine, grass: float = 1.0, rise: float = 0.7) -> None:
     e.create_node("terrain_macro", "land", {"size": 64, "cell": 2.0, "steps": 10, "uplift": 0.0, "base_relief": 1.5})
     e.create_node("terrain_noise", "bumps", {"amplitude": rise, "scale": 28.0, "octaves": 5})
     e.create_node("terrain_material", "soil", {"grass": grass, "sand": 0.0})
-    e.create_node("terrain_to_field", "ground", {"size": 96.0, "cell": 0.2})
+    e.create_node("terrain_to_field", "ground", {"size": 96.0, "cell": 0.28})
     e.connect("land", "terrain", "bumps", "terrain")
     e.connect("bumps", "terrain", "soil", "terrain")
     e.connect("soil", "terrain", "ground", "terrain")
@@ -402,14 +402,14 @@ def growth(e: Engine, key: str) -> None:
     seen(e, node, 24.0, 14.0, 0.8, 48.0)
 
 
-LARGE = {"fresh_windfall": 30.0, "old_logs": 24.0, "felled_trees": 26.0, "standing_dead_trees": 34.0, "burnt_patch": 34.0}  # m the camera stands away
+LARGE = {"fresh_windfall": 20.0, "old_logs": 11.0, "felled_trees": 13.0, "standing_dead_trees": 26.0, "burnt_patch": 24.0, "old_stumps": 4.5, "broken_branches": 4.0}  # m the camera stands away at most
 
 
 def life(e: Engine, key: str) -> None:
     earth(e, 0.6, 5.0 if key == "burrows" else 0.7)  # (dug into banks)
-    if key in LARGE or key in ("old_stumps", "browsed_bushes", "broken_branches"):
+    if key == "browsed_bushes" or LARGE.get(key, 0.0) > 5.0:
         e.library_place("growth:meadow")
-        for k, v in {"size": 60.0, "layers": "grass", "density": 0.5}.items():
+        for k, v in {"size": 60.0, "layers": "grass", "density": 0.05}.items():
             e.set_node_param(newest(e, "plant_community"), k, v)
     e.library_place(f"life:{key}")
     node = newest(e, "scatter_things", "footprints")
@@ -418,7 +418,7 @@ def life(e: Engine, key: str) -> None:
     if key == "animal_trail":
         seen(e, node, 24.0, 28.0, 0.6, 9.0)
     elif key in LARGE:
-        seen(e, node, 24.0, 16.0, 2.0, LARGE[key])
+        crowd(e, node, 24.0, 16.0, LARGE[key])
     else:
         crowd(e, node, 24.0, 26.0, 9.0)
 

@@ -17,6 +17,7 @@ far away, with flat normals worked out off the UI thread). A built LOD is kept i
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -28,6 +29,7 @@ MAX_DRAW_POINTS = 2_000_000
 MAX_CROSSES = 200_000
 MAX_BOXES = 50_000
 MAX_WIRED = 50_000  # polygons of copies that still get wires and outlines; a wood of leaves would be nothing but lines
+PICK_HERE = 60_000  # copies chosen for a camera while the frame waits; more are chosen in the background
 MAX_DRAW_TRIS = 2_000_000
 MAX_STREAM_TRIS = 1_000_000  # a streamed mesh's triangles per camera
 
@@ -50,6 +52,10 @@ class OverlayMesh:
     line_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     geo: object = None  # the geometry it draws: Rendered and final renders read its particles, curves and effects
     whole: object = None  # the same with its copies still copies: the hand tools find scattered things in it
+    copies: Any = None  # more copies than can be made real (core/copies_draw.CopyDraw): the view draws them as copies
+    picked: Any = None  # which of them, and how fine, for the camera of picked_key
+    picked_key: Any = None
+    picking: Any = None  # (key, Future) of a choice made in the background
     label: str = ""
     # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
     tri_shape: np.ndarray = field(default_factory=lambda: np.zeros(0, object))
@@ -66,7 +72,7 @@ class OverlayMesh:
     stream_pick: object = None  # the camera's selection being gathered off the UI thread (a Future)
     stream_error_px: float = 0.0  # the error bound the last selection needed (above 1 px: budget-limited)
     stream_kind: str = ""  # "points", "objects" (boxes) or "mesh" (triangles)
-    box: object = None  # (lo, hi) of a streamed geometry once known (what Frame All frames)
+    box: Any = None  # (lo, hi) of a streamed geometry once known (what Frame All frames)
     stream_scale: object = None  # a streamed object cloud's scale (read only for the fallback)
 
 
@@ -95,15 +101,17 @@ BOX_EDGES = _box_edges()  # 12 edges of the unit cube [-1, 1]^3 as 24 points
 
 def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     """The drawable pieces of a geometry, or None when there is nothing to draw."""
-    from ..core.copies_view import real_tris, stand_in
+    from ..core.copies_view import real_tris
     from ..core.instances import real
 
-    whole = geo  # a forest of copies is never made real here: the view draws a light stand-in, renders take the copies
+    whole = geo  # a forest of copies is never made real here: views and renders draw the copies
     many = isinstance(geo, Geometry) and bool(geo.refs) and real_tris(geo) > MAX_DRAW_TRIS
-    geo = stand_in(geo) if many else real(geo)
+    if many:
+        return _copies(geo, label)
+    geo = real(geo)
     if geo is None or geo.count("point") == 0:
         return None
-    m = OverlayMesh(label=label, geo=whole if many else geo, whole=whole)
+    m = OverlayMesh(label=label, geo=geo, whole=whole)
     objects = geo.has_attrib("point", "scale") and geo.read("point", "scale").shape[1:] == (3,)
     rgb = point_rgb(geo)
     npts = geo.count("point")
@@ -130,6 +138,66 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     m.fine = isinstance(whole, Geometry) and bool(whole.refs) and geo.count("prim") > MAX_WIRED
     _draw_first(m, geo, rgb)
     return m
+
+
+def _copies(whole: Geometry, label: str) -> OverlayMesh | None:
+    """A geometry with more copies than can be made real: what is loose in it as ever, its copies as copies."""
+    from ..core import copies_draw
+    from ..core.instances import light
+    from .character_view import vertex_normals
+
+    base, many = light(whole, copies_draw.closed)
+    m = build(base, label) if base is not None and base.count("point") else None
+    m = m or OverlayMesh(label=label)
+    m.geo = m.whole = whole
+    m.copies = copies_draw.make(many, _face_colours, vertex_normals)
+    if m.copies is not None:
+        P = m.box if m.box is not None else m.points
+        ends = [m.copies.box, *([np.array([np.min(P, 0), np.max(P, 0)])] if len(P) else [])]
+        m.box = _corners(np.min(ends, axis=(0, 1)), np.max(ends, axis=(0, 1)))
+    return m
+
+
+def _face_colours(g: Geometry) -> np.ndarray:
+    """The colour of every face: its look's, its material's or the display colour."""
+    from ..render.look_scene import named, shown_colours
+    from .theme import TOKENS
+
+    plain = tuple(int(str(TOKENS["geo.display"]).lstrip("#")[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    name = next((k for k in ("look", "material") if g.has_attrib("prim", k)), None)
+    if name is None:
+        return np.tile(np.asarray(plain, float), (g.count("prim"), 1))
+    of = shown_colours(g).get if name == "look" else material_rgb
+    names, at = named(g.read("prim", name))
+    return np.array([(of(x) if x else None) or plain for x in names], float).reshape(-1, 3)[at]
+
+
+def refresh_copies(m: OverlayMesh | None, eye, basis, fov: float, aspect: float, height_px: int, budget: int | None = None, outside: float = 0.0,
+                   wait: bool = False) -> bool:
+    """Choose the copies for this camera. True while a better choice is still being made: the last one is drawn meanwhile."""
+    global _picker
+    if m is None or m.copies is None:
+        return False
+    from ..core.copies_draw import BUDGET
+
+    budget = BUDGET if budget is None else budget
+    if m.picking is not None and m.picking[1].done():
+        m.picked_key, m.picked = m.picking[0], m.picking[1].result()
+        m.picking = None
+    key = (*np.round(np.concatenate([np.ravel(eye), np.ravel(basis)]), 5), round(float(fov), 6), round(float(aspect), 4), int(height_px), int(budget), outside)
+    if key == m.picked_key:
+        return False
+    args = (eye, basis, fov, aspect, height_px, budget, outside)
+    if wait or m.picked is None or len(m.copies.M) <= PICK_HERE:
+        m.picked_key, m.picked, m.picking = key, m.copies.pick(*args), None
+        return False
+    if m.picking is None:
+        if _picker is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _picker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orrunfx-stream-pick")
+        m.picking = (key, _picker.submit(m.copies.pick, *args))
+    return True
 
 
 def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:

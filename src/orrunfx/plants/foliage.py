@@ -4,12 +4,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
-from .leaf import Sheet, joined, leaf_sheet
+from .leaf import Leaf, Sheet, joined, leaf_sheet, placed
 from .skeleton import UP, Skeleton, across, carried, turned, unit
 from .species import Species
+
+
+NEEDLES = ("needle", "scale")
 
 
 @dataclass
@@ -47,9 +51,36 @@ def shoot_joints(sk: Skeleton, tip: float, thin: float = 3.2) -> np.ndarray:
     return np.flatnonzero(ok)
 
 
+@lru_cache(maxsize=64)
+def spray(L: Leaf, per: int, tip: float) -> Sheet:
+    """One shoot with ``per`` of its needles, in metres: from the origin along x, its side along z. Fewer than it has are larger,
+    with the area of them all. ``tip``: the radius of its wood."""
+    rng = np.random.default_rng(29)
+    full = max(1, int(L.per_shoot))
+    group = {"opposite": 2, "whorl": 3}.get(L.order, 1)
+    one, grow = leaf_sheet(L, 1), float(np.sqrt(full / per))
+    k = np.arange(per)
+    ring = k // group
+    u = np.clip((ring + 0.6 + rng.uniform(-0.2, 0.2, per)) / max(1, -(-per // group)), 0.02, 1.0)
+    turn = np.radians({"opposite": ring * 90.0 + (k % 2) * 180.0, "whorl": ring * 60.0 + (k % 3) * 120.0, "two rows": k * 180.0}.get(L.order, k * 137.5) + rng.normal(0, 9, per))
+    ang = np.radians(np.clip(L.angle * (1.15 - 0.45 * u) + rng.normal(0, 8, per), 3, 120))
+    X = np.column_stack([np.cos(ang), -np.sin(turn) * np.sin(ang), np.cos(turn) * np.sin(ang)])
+    along = np.array([1.0, 0.0, 0.0])
+    Z = np.cross(X, np.cross(along, X))  # facing up the shoot, or up where the shoot lies flat
+    Z = unit(Z * (1.0 - L.face_up) + np.array([0.0, -1.0, 0.0]) * (L.face_up if L.order == "two rows" else 0.0) + rng.normal(0, 0.16, (per, 3)))
+    bend = lambda x: np.column_stack([x, 0.05 * L.shoot * (x / L.shoot) ** 2, 0 * x])  # noqa: E731
+    parts = [placed(one, p, x, z, grow * f) for p, x, z, f in zip(bend(u * L.shoot), X, Z, np.exp(rng.normal(0, 0.8 * L.vary, per)), strict=True)]
+    a, at = np.arange(3) * 2 * np.pi / 3, bend(np.array([0.0, 0.5, 1.0]) * L.shoot)
+    r = np.array([1.1, 0.75, 0.35]) * tip
+    P = (at[:, None] + r[:, None, None] * np.column_stack([0 * a, np.cos(a), np.sin(a)])[None]).reshape(-1, 3)
+    T = np.array([t for j in (0, 3) for i in range(3) for t in ([j + i, j + (i + 1) % 3, j + 3 + (i + 1) % 3], [j + i, j + 3 + (i + 1) % 3, j + 3 + i])])
+    return joined([*parts, Sheet(P, T, np.zeros((9, 3)), np.ones(9))])
+
+
 def leaves(s: Species, sk: Skeleton, reach: float, seed: int, amount: float = 1.0, detail: int = 1, budget: int | None = None, open_: float = 0.0) -> Foliage:
     """Leafy twigs over the thin wood. As many leaves as the species' leaf area index asks for over the ground the crown
-    covers. With a ``budget`` there are fewer leaves, larger ones, with the same area in all."""
+    covers. With a ``budget`` there are fewer leaves, larger ones, with the same area in all. Needles come as whole shoots
+    (``spray``), except far away, and the budget counts those."""
     rng = np.random.default_rng([int(seed) & 0x7FFFFFFF, 73])
     L = s.leaf
     sheet = leaf_sheet(L, detail)
@@ -63,11 +94,14 @@ def leaves(s: Species, sk: Skeleton, reach: float, seed: int, amount: float = 1.
     want = L.area_index * (1.0 + 0.35 * open_) * ground / each * amount
     area = want * each
     grow = 1.0
+    per = max(1, int(L.per_shoot))
+    shoots = L.outline in NEEDLES and detail > 0 and per > 1
+    if shoots and budget:
+        budget = budget * per
     if budget and want > budget:
         grow = float(np.sqrt(want / budget))
         want = budget
-    per = max(1, int(L.per_shoot))
-    if grow > 1.6 and per > 4:
+    if grow > 1.6 and per > 4 and not shoots:
         per = max(3, int(per / grow))
     n = max(1, int(round(want / per)))
     # tips first, then further back along the young wood
@@ -99,6 +133,16 @@ def leaves(s: Species, sk: Skeleton, reach: float, seed: int, amount: float = 1.
         nodes.append(nodes[-1] + d * (length / J)[:, None])
         dirs.append(d)
         sides.append(side)
+    if shoots:
+        some = per if grow < 2.0 else max(per // 3, min(per, 5))
+        size = length / L.shoot
+        size *= np.sqrt(area / max(float((size**2).sum()) * per * each, 1e-12))
+        X = unit(nodes[-1] - p0)
+        S = sides[0] - X * np.sum(sides[0] * X, 1, keepdims=True)
+        fol = Foliage()
+        fol.parts["leaf"] = Organs(spray(L, some, s.wood.tip), p0, X, unit(S), size, rng.uniform(size=n), _sun(p0), on)
+        _blossom(s, fol, np.stack(nodes, 1), np.stack(dirs, 1), on, rng, detail)
+        return fol
     # leaves along the twig
     k = np.tile(np.arange(per), n)
     t = np.repeat(np.arange(n), per)

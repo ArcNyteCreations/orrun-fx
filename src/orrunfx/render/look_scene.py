@@ -118,8 +118,11 @@ def meshes(name: str, geo) -> list:
         return []
     text = looks_on(geo)
     n = geo.count("prim")
-    mats, keys = (np.asarray([str(x) for x in geo.read("prim", k)]) if geo.has_attrib("prim", k) else np.full(n, "") for k in ("material", LOOK))
-    pair, which = np.unique(np.stack([mats, keys], 1), axis=0, return_inverse=True)
+    (mats, a), (keys, b) = (named(geo.read("prim", k)) if geo.has_attrib("prim", k) else ([""], np.zeros(n, np.int64)) for k in ("material", LOOK))
+    both, which = np.unique(a * len(keys) + b, return_inverse=True)
+    pair = [(mats[i // len(keys)], keys[i % len(keys)]) for i in both]
+    order = sorted(range(len(pair)), key=pair.__getitem__)  # (by name, whichever comes first in the geometry)
+    pair, which = [pair[i] for i in order], np.argsort(order)[which.reshape(-1)]
     P, vp, out = np.asarray(geo.P, float), geo.vertex_point, []
     for k, (m, key) in enumerate(pair):
         c = corners[which.reshape(-1)[prim] == k]
@@ -161,14 +164,25 @@ def meshes(name: str, geo) -> list:
     return out
 
 
+def named(names) -> tuple[list[str], np.ndarray]:
+    """(the different names, which one each row has), quick for the long runs of one name that geometry comes in."""
+    a = np.asarray(names, object).reshape(-1)
+    if not len(a):
+        return [], np.zeros(0, np.int64)
+    cut = np.r_[0, np.flatnonzero(a[1:] != a[:-1]) + 1]
+    seen: dict[str, int] = {}
+    of = np.array([seen.setdefault(str(x), len(seen)) for x in a[cut]], np.int64)
+    return list(seen), np.repeat(of, np.diff(np.r_[cut, len(a)]))
+
+
 def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
     """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners."""
     out = {}
-    keys = np.asarray([str(x) for x in geo.read("prim", LOOK)])
-    own = keys[geo.vertex_prim()]
+    names, which = named(geo.read("prim", LOOK))
+    which = which[geo.vertex_prim()]
     here = U.Here(geo, "vertex")
     for key, text in looks_on(geo).items():
-        at = np.nonzero(own == key)[0]
+        at = np.flatnonzero(which == names.index(key)) if key in names else ()
         if not len(at):
             continue
         at = at[:: max(1, len(at) // most)]

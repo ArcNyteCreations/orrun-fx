@@ -59,6 +59,25 @@ def test_many_copies_pack_like_few():
     assert np.abs(a - b).mean() < 0.01 * b.mean()
 
 
+@pytest.mark.parametrize("n", [40, 2500])
+def test_the_preview_draws_copies_too(n):
+    """The view's own core (Rendered while things move): the same picture as with real triangles, few copies or many."""
+    from orrunrender.slang.renderer import SlangRenderer
+
+    sc = _scene(n)
+    sc.meshes = [m for m in sc.meshes if m.name != "lights"]
+    got = []
+    for s in (sc, sc.without_copies()):
+        try:
+            r = SlangRenderer(s, still=True)
+        except RuntimeError as e:
+            pytest.skip(f"no Vulkan device ({e})")
+        r.render(16)
+        got.append(np.asarray(r.image(), float))
+        r.close()
+    assert got[0].mean() > 0.01 and np.abs(got[0] - got[1]).mean() < 0.01 * got[1].mean()
+
+
 def test_saved_and_opened(tmp_path):
     sc = _scene(5)
     sc.meshes[1].copy_attrs = {"tone": np.arange(5.0)}

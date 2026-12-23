@@ -48,6 +48,10 @@ struct Draw {
     StructuredBuffer<float> val;  // inside (rings), or per-sprite value (speed, heat)
     ByteAddressBuffer rec;  // surfels: positions then records
     StructuredBuffer<float4> boxes;  // surfels: chunk boxes lo, hi
+    int copies;  // meshes, 1: drawn at many places: ``place`` has three rows a copy, ``which`` and ``grown`` a value an instance
+    StructuredBuffer<float4> place;
+    StructuredBuffer<uint> which;
+    StructuredBuffer<float> grown;
 };
 ParameterBlock<Draw> D;
 
@@ -152,15 +156,24 @@ struct MeshOut {
 };
 
 [shader("vertex")]
-MeshOut mesh_vs(uint vid : SV_VertexID) { return mesh_vert(vid); }
+MeshOut mesh_vs(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) { return mesh_vert(vid, iid); }
 
-MeshOut mesh_vert(uint vid) {
+MeshOut mesh_vert(uint vid, uint iid) {
     uint k = D.first + vid;
     uint v = D.indexed != 0 ? D.idx[k] : k;
     float4 w = mul(D.model, float4(D.pos[v], 1.0));
     MeshOut o;
-    o.wpos = w.xyz;
     o.n = mul((float3x3)D.model, D.nrm[v]);
+    if (D.copies != 0) {
+        uint c = 3 * D.which[iid];
+        float4 a = D.place[c], b = D.place[c + 1], e = D.place[c + 2];
+        float3 p = w.xyz * D.grown[iid];
+        w = float4(dot(a.xyz, p) + a.w, dot(b.xyz, p) + b.w, dot(e.xyz, p) + e.w, 1.0);
+        // (the way a stretched surface faces is not the stretched way it faced)
+        o.n = float3(dot(cross(b.xyz, e.xyz), o.n), dot(cross(e.xyz, a.xyz), o.n), dot(cross(a.xyz, b.xyz), o.n));
+        o.n *= 1.0 / max(length(o.n), 1e-30);
+    }
+    o.wpos = w.xyz;
     o.inside = D.stripes != 0 ? D.val[v] : 0.0;
     o.rgb = D.base.rgb;
     if (D.stripes == 3) {  // a whole number under 2^24, which a float holds exactly

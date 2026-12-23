@@ -371,39 +371,6 @@ class FilmRenderer(SlangRenderer):
             a.update(matgraph.arrays(scene, which, self._per_copy))
             self.has_sss = self.has_sss or any(g is not None and g.subsurface for g in matgraph.graphs(scene))
 
-    def _copies(self, scene, a: dict) -> None:
-        """Which triangle BLASes there are and where each stands: runs of meshes drawn once, a mesh with copies by itself, then
-        a row for every TLAS instance of them in the order ``_accel`` adds them (g_cp_i, g_cp_m)."""
-        self._tri_runs: list[tuple] = []  # (first triangle, end, copies' matrices or None)
-        at = 0
-        ids, mats, row = [], [], 0
-        for k, m in enumerate(scene.meshes):
-            n = len(m.triangles)
-            if at >= self.lamp_base:
-                break
-            if m.copies is not None:
-                if n and len(m.copies):
-                    self._tri_runs.append((at, at + n, np.asarray(m.copies, np.float32)))
-                    c = np.zeros((len(m.copies), 4), np.int32)
-                    c[:, 0], c[:, 1] = at, row + np.arange(len(c))
-                    if self._per_copy and self._per_copy[k][2]:
-                        first, slots, mask = self._per_copy[k]
-                        c[:, 2], c[:, 3] = first + slots * np.arange(len(c)), mask
-                    ids.append(c)
-                    mats.append(np.asarray(m.copies, np.float32).reshape(-1, 4))
-                    row += len(c)
-            elif n:
-                if self._tri_runs and self._tri_runs[-1][2] is None and self._tri_runs[-1][1] == at:
-                    self._tri_runs[-1] = (self._tri_runs[-1][0], at + n, None)
-                else:
-                    self._tri_runs.append((at, at + n, None))
-                    ids.append(np.array([[at, -1, 0, 0]], np.int32))
-            at += n
-        if ids:
-            a["g_cp_i"] = np.concatenate(ids)
-        if mats:
-            a["g_cp_m"] = np.concatenate(mats)
-
     def _motion(self, scene, arrays: dict, a: dict) -> None:
         """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =
         its row + 1 in g_inst_mo), moving mesh vertices' keys (g_verts w = row + 1 in g_verts_mo; their triangles

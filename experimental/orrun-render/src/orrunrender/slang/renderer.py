@@ -263,7 +263,21 @@ def _tlas(device, blases, mats, mask=0xFF):
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
 
 
-def _tlas_many(device, blases, mats: np.ndarray, masks: np.ndarray):
+class _Rows:
+    """An instance list with millions of rows: ``write`` changes one of its first rows, as the driver's own list does."""
+
+    def __init__(self, device, small, buf, rows):
+        self._dev, self._small, self._buf, self._rows = device, small, buf, rows
+
+    def write(self, j: int, d: dict) -> None:
+        self._rows[j, :12] = np.asarray(d["transform"].to_numpy(), np.float32).reshape(12).view(np.uint32)
+        self._buf.copy_from_numpy(self._rows)
+
+    def build_input_instances(self):
+        return self._small
+
+
+def _tlas_many(device, blases, mats: np.ndarray, masks: np.ndarray, own=None):
     """As ``_tlas`` for up to millions of instances: each BLAS's record is written once by the driver's own packing, then
     copied and its matrix, id and mask filled in with numpy (VkAccelerationStructureInstanceKHR, 64 bytes)."""
     ids = np.fromiter((id(b) for b in blases), np.int64, len(blases))
@@ -283,21 +297,24 @@ def _tlas_many(device, blases, mats: np.ndarray, masks: np.ndarray):
     rows = np.frombuffer(back.to_numpy().tobytes(), np.uint32).reshape(len(first), 16)[which].copy()
     n = len(rows)
     rows[:, :12] = np.ascontiguousarray(mats, np.float32).reshape(n, 12).view(np.uint32)
-    rows[:, 12] = (np.arange(n, dtype=np.uint32) & 0xFFFFFF) | (masks.astype(np.uint32) << 24)
+    rows[:, 12] = (np.asarray(np.arange(n) if own is None else own).astype(np.uint32) & 0xFFFFFF) | (masks.astype(np.uint32) << 24)
     buf = device.create_buffer(usage=AS_IN, data=rows)
     small.instance_buffer = spy.BufferOffsetPair(buf)
     small.instance_count = n
     small.instance_stride = 64
     d = spy.AccelerationStructureBuildDesc({"inputs": [small]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
-    return _build(device, d, spy.AccelerationStructureKind.top_level), buf
+    return _build(device, d, spy.AccelerationStructureKind.top_level), buf if own is None else _Rows(device, small, buf, rows)
 
 
 def _tlas_entries(device, entries, mats):
-    """TLAS of (instance, level, blas, mask) entries; the instance id carries instance | level << 20."""
+    """TLAS of (instance, level, blas, mask) entries at ``mats``; the instance id carries instance | level << 20."""
+    if len(entries) > 2000:
+        return _tlas_many(device, [e[2] for e in entries], np.asarray(mats, np.float32).reshape(-1, 3, 4),
+                          np.array([e[3] for e in entries], np.uint32), np.array([e[0] | e[1] << 20 for e in entries], np.uint32))
     il = device.create_acceleration_structure_instance_list(max(len(entries), 1))
     for j, (k, lvl, blas, mask) in enumerate(entries):
-        il.write(j, tlas_instance(mats[k] if k != TRI_ID else np.eye(4)[:3], k, lvl, blas, mask))
+        il.write(j, tlas_instance(mats[j], k, lvl, blas, mask))
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
@@ -598,7 +615,6 @@ class SlangRenderer:
         self._room_at: dict[int, dict[str, int]] = {}  # store -> channel -> where its QUICK_R tiles go (texels)
         self._still = still
         if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
-            scene = scene.without_copies()  # the real-time core draws no mesh copies yet
             self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
             scene = self._geo.scene
         if textures not in ("full", "neural", "auto"):
@@ -885,6 +901,7 @@ class SlangRenderer:
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
                       "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_has_vn": 0, "g_cp_first": 0, "g_cp_mo": 0, "g_use_passes": 0, "g_use_guides": 0,
                       "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
+        self.flags["g_cp_first"] = getattr(self, "_first_tri", 0)
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
         self.clear()
@@ -1034,11 +1051,47 @@ class SlangRenderer:
 
         a = empty_arrays()
         light_arrays(self, scene, self._geo, a)
+        self._copies(scene, a)
         if self.has_sss and scene.fields:  # skin tiles (FR6 float channels) for per-surface skin
             from .film import FilmRenderer
 
             FilmRenderer._fields_fr6(self, scene, a, stores, float(getattr(scene, "unit_scale", 1.0)))  # noqa: SLF001
         arrays.update(a)
+
+    _per_copy: list = []  # per mesh (first, slots, mask) of the attributes its copies have of their own (FilmRenderer)
+
+    def _copies(self, scene, a: dict) -> None:
+        """Which triangle BLASes there are and where each stands: runs of meshes drawn once, a mesh with copies by itself, then
+        a row for every TLAS instance of them in the order ``_accel`` adds them (g_cp_i, g_cp_m)."""
+        self._tri_runs: list[tuple] = []  # (first triangle, end, copies' matrices or None)
+        at = 0
+        ids, mats, row = [], [], 0
+        for k, m in enumerate(scene.meshes):
+            n = len(m.triangles)
+            if at >= self.lamp_base:
+                break
+            if m.copies is not None:
+                if n and len(m.copies):
+                    self._tri_runs.append((at, at + n, np.asarray(m.copies, np.float32)))
+                    c = np.zeros((len(m.copies), 4), np.int32)
+                    c[:, 0], c[:, 1] = at, row + np.arange(len(c))
+                    if self._per_copy and self._per_copy[k][2]:
+                        first, slots, mask = self._per_copy[k]
+                        c[:, 2], c[:, 3] = first + slots * np.arange(len(c)), mask
+                    ids.append(c)
+                    mats.append(np.asarray(m.copies, np.float32).reshape(-1, 4))
+                    row += len(c)
+            elif n:
+                if self._tri_runs and self._tri_runs[-1][2] is None and self._tri_runs[-1][1] == at:
+                    self._tri_runs[-1] = (self._tri_runs[-1][0], at + n, None)
+                else:
+                    self._tri_runs.append((at, at + n, None))
+                    ids.append(np.array([[at, -1, 0, 0]], np.int32))
+            at += n
+        if ids:
+            a["g_cp_i"] = np.concatenate(ids)
+        if mats:
+            a["g_cp_m"] = np.concatenate(mats)
 
     def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:
         """BLAS per store (procedural brick boxes) and per uploaded coarse level, TLAS over the field instances.
@@ -1070,18 +1123,23 @@ class SlangRenderer:
         from .film import _tri_blas
 
         verts, tris = self._tri
-        for lo_t, hi_t, opaque in ((0, self.lamp_base, True), (self.lamp_base, len(tris), False)):
+        moved = len(entries)  # what move_instance may move
+        self._first_tri = moved
+        places = [mats[k] for k, *_ in entries]
+        for lo_t, hi_t, copies in (*self._tri_runs, (self.lamp_base, len(tris), None)):
             if hi_t > lo_t:
-                b, bufs = _tri_blas(dev, verts, tris[lo_t:hi_t], opaque=opaque)
-                entries.append((TRI_ID, 0, b, MASK_PLAIN))
+                b, bufs = _tri_blas(dev, verts, tris[lo_t:hi_t], opaque=lo_t < self.lamp_base)
+                at = [np.eye(4)[:3]] if copies is None else list(copies)
+                entries += [(TRI_ID, 0, b, MASK_PLAIN)] * len(at)
+                places += at
                 self.keep += [b] + bufs
         if entries:
-            self.tlas, il = _tlas_entries(dev, entries, mats)
+            self.tlas, il = _tlas_entries(dev, entries, places)
         else:  # strands only: a masked-off dummy instance keeps the binding valid
             db, dbuf = _aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3)))
             self.tlas, il = _tlas(dev, [db], [np.eye(4)[:3]], mask=0)
             self.keep += [db, dbuf]
-        self.il, self.il_entries = il, entries
+        self.il, self.il_entries = il, entries[:moved]
         self.blases = blases
         self.keep += blases + [il]
 

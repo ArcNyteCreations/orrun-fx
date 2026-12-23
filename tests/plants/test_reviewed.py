@@ -264,7 +264,7 @@ def test_copies_moved_by_keys_blur(turned):
         M = np.tile(np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0.0]]), (4, 1, 1))
         M[:, 0, 3] = np.arange(4) * 3 + 0.2 * f
         sc = Scene()
-        sc.add_mesh("m", V, T, sc.add_material(), M)
+        sc.add_mesh("m", V, T, sc.add_material(), copies=M)
         return sc
 
     now, a, b = at(0), at(-1), at(1)

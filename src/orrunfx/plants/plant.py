@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
+from threading import Lock
 
 import numpy as np
 
@@ -93,6 +94,7 @@ def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: f
 
 
 _WOOD: OrderedDict = OrderedDict()
+_KEEPING = Lock()
 
 
 def _kept_wood(s: Species, age: float, seed: int, vigour: float, open_: float) -> Skeleton:
@@ -100,12 +102,14 @@ def _kept_wood(s: Species, age: float, seed: int, vigour: float, open_: float) -
     k = repr((s, age, int(seed), vigour, open_))
     sk = _WOOD.get(k)
     if sk is None:
-        sk = _WOOD[k] = wood_of(s, age, seed, vigour, open_)
+        sk = wood_of(s, age, seed, vigour, open_)
         for a in vars(sk).values():
             if isinstance(a, np.ndarray):
                 a.flags.writeable = False
-        while len(_WOOD) > 64:
-            _WOOD.popitem(last=False)
+        with _KEEPING:
+            _WOOD[k] = sk
+            while len(_WOOD) > 64:
+                _WOOD.popitem(last=False)
     return sk
 
 

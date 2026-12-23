@@ -289,7 +289,8 @@ class Raster:
         self._frame_keep.clear()
 
     # -- draws ---------------------------------------------------------------------------------------------------
-    def _draw(self, prog: str, st: State, count: int, d: dict, extra_blocks: dict | None = None) -> None:
+    def _draw(self, prog: str, st: State, count: int, d: dict, extra_blocks: dict | None = None, parts=None) -> None:
+        """``parts``: [(first vertex, vertices, first instance, instances)] instead of one draw of ``count``."""
         if count <= 0 or self.rp is None:
             return
         spy = self.spy
@@ -307,7 +308,8 @@ class Raster:
         full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
                 "extra": (0, 0, 0, 0), "centre": (0, 0, 0, 0), "first": 0, "indexed": 0, "stripes": 0, "flags": 0,
                 "chunk": 1, "lighting_override": 0, "alpha": 1.0, "fine": 0.0, "pos": e["f3"], "nrm": e["f3"],
-                "idx": e["u"], "val": e["f"], "rec": e["raw"], "boxes": e["f4"]}
+                "idx": e["u"], "val": e["f"], "rec": e["raw"], "boxes": e["f4"],
+                "copies": 0, "place": e["f4"], "which": e["u"], "grown": e["f"]}
         full.update(d)
         for k, v in full.items():
             if k == "model":
@@ -316,7 +318,7 @@ class Raster:
                 dd[k] = spy.float4(*_f4(v, 1.0 if k in ("base", "tint") else 0.0))
             elif k in ("first", "chunk", "lighting_override"):
                 dd[k] = int(v)
-            elif k in ("indexed", "stripes", "flags"):
+            elif k in ("indexed", "stripes", "flags", "copies"):
                 dd[k] = int(v)
             elif k in ("alpha", "fine"):
                 dd[k] = float(v)
@@ -332,8 +334,13 @@ class Raster:
                                                               "max_depth": 1.0})],
                                   "scissor_rects": [spy.ScissorRect({"min_x": x0, "min_y": y0, "max_x": x0 + w,
                                                                      "max_y": y0 + h})]})
-        self.rp.draw({"vertex_count": int(count)})
-        self.draws += 1
+        if parts is None:
+            self.rp.draw({"vertex_count": int(count)})
+            self.draws += 1
+            return
+        for v0, n, i0, k in parts:
+            self.rp.draw({"vertex_count": n, "start_vertex_location": v0, "instance_count": k, "start_instance_location": i0})
+        self.draws += len(parts)
 
     def backdrop(self, top, bottom) -> None:
         self._draw("bg", State(depth_test=False, depth_write=False), 3, {"tint": top, "foam": bottom})
@@ -384,6 +391,21 @@ class Raster:
         if bv is not None:
             d["val"] = bv
         self._draw(prog, state, int(n), d)
+
+    def copies(self, c, picked, *, base=(1, 1, 1), own: bool = True, veil: float = 0.0, state: State = OPAQUE, flat: bool = False,
+               name: str = "copies", prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
+        """The copies ``picked`` of ``c`` (core/copies_draw), in colours of their ``own`` or all in ``base``."""
+        if not picked.draws:
+            return
+        P, N, I, C, M = self.kept(name, (c,), lambda: (
+            self.static_buffer(c.P, cols=3), self.static_buffer(c.N, cols=3), self.static_buffer(c.T.ravel(), np.uint32),
+            self.static_buffer(c.rgb), self.static_buffer(c.M, cols=4)))
+        which, grown = self.kept(name + "_picked", (picked,), lambda: (
+            self.static_buffer(picked.rows, np.uint32), self.static_buffer(picked.grown)))
+        self._draw(prog, state, 1, {
+            "base": (*base[:3], 1.0 - veil), "tint": (*base[:3], 0.0 if own else 1.0), "indexed": 1, "stripes": 3, "lighting_override": int(flat),
+            "extra": extra, "fine": 1.0, "pos": P, "nrm": N, "idx": I, "val": C, "copies": 1, "place": M, "which": which, "grown": grown},
+            parts=[(3 * t, 3 * n, a, k) for t, n, a, k in picked.draws])
 
     def lines(self, pts, rgba, width: float = 1.0, depth: bool = True, keep: tuple | None = None) -> None:
         """Segments (pairs of points) ``width`` device pixels wide, blended; ``depth`` False draws on top."""
