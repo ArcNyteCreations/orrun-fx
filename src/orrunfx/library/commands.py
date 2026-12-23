@@ -295,9 +295,11 @@ class LibraryCommands:
         def change(g):
             t = g.add_node("terrain_preset", g.unique_id(key), {"preset": key})
             x, y = g.nodes[t]["pos"]
-            f = g.add_node("terrain_to_field", g.unique_id(f"{key}_field"), pos=[x + 220.0, y])
+            f = g.add_node("terrain_to_field", g.unique_id(f"{key}_field"), {"near": 0.0625, "radius": 5.0},
+                           pos=[x + 220.0, y])  # quick to stand there; Build and the node make it finer
             g.connect(t, "terrain", f, "terrain")
             made.extend((t, f))
+            last = f
             kind = TP.rocks_of(key)
             if kind:  # the preset scatters rocks: a few different ones of its own stone
                 k = g.add_node("rock_preset", g.unique_id(f"{key}_rocks"), {"preset": kind, "count": 4, "variants": 4, "detail": 0.35},
@@ -308,7 +310,8 @@ class LibraryCommands:
                 m = g.add_node("field_transform", g.unique_id(f"{key}_place"), {"translate": pos}, pos=[x + 440.0, y])
                 g.connect(f, "field", m, "field")
                 made.append(m)
-            g.data["display"] = made[-1]
+                last = m
+            g.data["display"] = last
 
         self._edit(f"add {key}", change)
         return r["name"], {"nodes": made}

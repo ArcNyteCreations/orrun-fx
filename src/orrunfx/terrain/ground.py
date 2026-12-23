@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -36,6 +37,7 @@ BRICK = 8
 BASE = 0.2  # metres: under this cell the terrain's own height is read this fine and curved between (the rest is
 #             relief and texture, which have their own detail)
 OVERLAP = 3  # bricks (of the outer ring) two rings share
+SKIN_MOST = 6e6  # terrain samples one shared view of the cliffs may hold (about 0.5 GB)
 TILE = 64  # brick columns a side of one work tile
 CARVE_SLOPE = 2.0
 STEEP_KEEP = 2.5  # a cliff's distance changes at most this fast (tests/terrain/test_ground.py measures it)
@@ -100,6 +102,31 @@ class Sheet:
         self.cliffs = Cliffs(t, cut[-1]) if cut else None
         self.lines = spec.lines() if spec.path is not None else None
         self.reach = [spec.radius * 2**k for k in range(len(cells) - 1)] + [np.inf]
+        self.box = None  # the whole region being built (x0, y0, x1, y1), when known: its cliffs are then read once
+        self._skin, self._lock = None, threading.Lock()
+
+    def skin(self, x0, x1):
+        """The cliffs' view of the ground round a box: one for every ring and level while that is not too much to hold."""
+        cl = self.cliffs
+        with self._lock:
+            if self._skin is None and self.box is not None:
+                self._skin = False
+                hold = [k for k, c in enumerate(self.cells) if cl.fade(c) > 0]
+                if hold:
+                    a, b = np.array(self.box[:2], float), np.array(self.box[2:], float)
+                    R = self.reach[hold[-1]] + 2 * BRICK * self.cells[hold[-1]]
+                    if np.isfinite(R) and self.lines is not None:
+                        a = np.maximum(a, np.min([p.min(0) - R for p, _ in self.lines], axis=0))
+                        b = np.minimum(b, np.max([p.max(0) + R for p, _ in self.lines], axis=0))
+                    big = BRICK * self.cells[-1] * 8  # room for the coarse bricks that reach past the edge
+                    region = (*(a - big), *(b + big))
+                    if (b > a).all() and cl.samples(region) < SKIN_MOST:
+                        self._skin = (region, cl.skin(region))
+            if self._skin:
+                r, s = self._skin
+                if x0[0] >= r[0] and x0[1] >= r[1] and x1[0] <= r[2] and x1[1] <= r[3]:
+                    return s
+        return cl.skin((*x0, *x1))
 
     def away(self, x, y) -> np.ndarray:
         """How far points count as from the lines."""
@@ -245,7 +272,7 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
     zlo, zhi = col.min((1, 2)) - pad, col.max((1, 2)) + pad
     if sh.cliffs is not None and f["cliff"].max() > 0:
         x0, x1 = ij.min(0) * BRICK * cl, (ij.max(0) + 1) * BRICK * cl
-        skin = sh.cliffs.skin((*x0, *x1))
+        skin = sh.skin(x0, x1)
         if skin.any:
             half = 0.87 * BRICK * cl  # half a brick's diagonal
             wall, a_, b_ = skin.spans((ij[:, 0] + 0.5) * BRICK * cl, (ij[:, 1] + 0.5) * BRICK * cl, half)
@@ -504,6 +531,7 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
     rings, _ = ring_cells(spec.near, cell) if hero else ([], cell)
     sh = Sheet(t, spec if hero else _without_path(spec), [*rings, cell])
     far = len(sh.cells) - 1
+    sh.box = box
     i0, j0, nx, ny = region_indices(box, cell)
     H = t.raster(i0, j0, nx, ny, cell, surface=False)["height"]
     top = BRICK * cell * 64

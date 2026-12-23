@@ -54,7 +54,7 @@ listed, no code was copied.
 | Effect turbulence, depth, size, offset, height, invert | each Terrain Noise node has its own full set | Better |
 | Water plane, level | *water* and puddles (Weather), lakes found by the terrain itself | Better |
 | Vertex group from terrain, weight from slope | *Terrain Mask* and the six ground weights | Better |
-| Land material | six ground layers, each from 14 surfaces | Better |
+| Land material | six ground layers, each from 15 surfaces | Better |
 | At cursor | *Center* | Have |
 | Smooth, triangulate, remove doubles | choices of a mesh; ours has none until export | Not needed |
 | Refresh, auto refresh, operator presets | the node graph recooks by itself; 28 presets | Better |

@@ -12,6 +12,9 @@ tile, ring or level gives the same cliff.
 from __future__ import annotations
 
 import math
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -26,10 +29,20 @@ DEFAULTS = {"rock": "sandstone", "block": 3.0, "depth": 0.6, "slope": 42.0, "fal
 SOFT = 9.0  # degrees either side of the slope they start at
 
 
+def _heights(t, i0: int, j0: int, nx: int, ny: int, c: float) -> np.ndarray:
+    """The terrain's raster, a large one in strips side by side (any part of a terrain is the same however it is cut)."""
+    rows = 192
+    if ny <= 2 * rows:
+        return t.raster(i0, j0, nx, ny, c, surface=False)["height"].astype(np.float64)
+    with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as pool:
+        return np.concatenate(list(pool.map(
+            lambda j: t.raster(i0, j0 + j, nx, min(rows, ny - j), c, surface=False)["height"].astype(np.float64), range(0, ny, rows))))
+
+
 class Skin:
     """The terrain's surface round a box as the cliffs see it: how far any 3D point is from it, and how much of a cliff
     the nearest spot is. Read from points on a grid fixed in the world; :meth:`at` is worked out in chunks of a second
-    fixed grid, only where asked."""
+    fixed grid, only where asked. Several threads may ask at once."""
 
     def __init__(self, cl: Cliffs, box):
         from scipy.ndimage import gaussian_filter, minimum_filter
@@ -42,7 +55,7 @@ class Skin:
         self.i0, self.j0 = int(math.floor((box[0] - pad) / c)), int(math.floor((box[1] - pad) / c))
         nx, ny = int(math.ceil((box[2] + pad) / c)) - self.i0 + 2, int(math.ceil((box[3] + pad) / c)) - self.j0 + 2
         m = 4  # the filter's reach
-        h = cl.t.raster(self.i0 - m, self.j0 - m, nx + 2 * m, ny + 2 * m, c, surface=False)["height"].astype(np.float64)
+        h = _heights(cl.t, self.i0 - m, self.j0 - m, nx + 2 * m, ny + 2 * m, c)
         gy, gx = np.gradient(gaussian_filter(h, 1.0, truncate=3.0), c)
         h, gx, gy = (v[m:-m, m:-m] for v in (h, gx, gy))
         self.h = h
@@ -61,6 +74,7 @@ class Skin:
         self.m = self.wall * np.clip(rise / (0.8 * cl.small), 0, 1).ravel()
         steep = tris[(self.wall[tris] > 0.5).any(1)]
         self.any = len(steep) > 0
+        self.wide: dict[int, tuple] = {}  # :meth:`spans`' filters by width
         if not self.any:
             return
         # the cracks run on into the ground behind a wall's top, not into the ground before its foot
@@ -95,8 +109,11 @@ class Skin:
         n = 2 * int(math.ceil((max(a, b) + wide) / c)) + 1
         i = np.clip(np.rint(x / c).astype(np.int64) - self.i0, 0, self.h.shape[1] - 1)
         j = np.clip(np.rint(y / c).astype(np.int64) - self.j0, 0, self.h.shape[0] - 1)
-        m = self.m[: self.h.size].reshape(self.h.shape)
-        return maximum_filter(m, n)[j, i] > 0, minimum_filter(self.h, n)[j, i] - a, maximum_filter(self.h, n)[j, i] + b
+        got = self.wide.get(n)
+        if got is None:
+            m = self.m[: self.h.size].reshape(self.h.shape)
+            got = self.wide[n] = (maximum_filter(m, n) > 0, minimum_filter(self.h, n), maximum_filter(self.h, n))
+        return got[0][j, i], got[1][j, i] - a, got[2][j, i] + b
 
     # -- the grid ------------------------------------------------------------------------------------------------------
     def _grid(self, box) -> None:
@@ -108,7 +125,9 @@ class Skin:
         self.a = np.floor((lo - 2 * c) / c).astype(np.int64) // 8
         self.size = np.floor((hi + 2 * c) / c).astype(np.int64) // 8 - self.a + 1
         self.slot = np.full(int(np.prod(self.size)), -1, np.int32)  # per chunk of 8 cells: its row in ``got``
-        self.got = np.zeros((0, 729, 8), np.float32)  # chunks hold their far edges too, so a cell never spans two
+        self.got = np.zeros((64, 729, 8), np.float32)  # chunks hold their far edges too, so a cell never spans two
+        self.used = 0
+        self.lock = threading.Lock()
 
     def _chunks(self, ids) -> np.ndarray:
         """What bends the cracks (3) and the soft beds (1), the distance, how much of a cliff, bare rock, the lean."""
@@ -133,9 +152,24 @@ class Skin:
         return np.stack(v, 1).astype(np.float32).reshape(len(ids), 729, 8)
 
     def fill(self, ids) -> None:
-        if len(ids):
-            self.slot[ids] = len(self.got) + np.arange(len(ids))
-            self.got = np.concatenate([self.got, self._chunks(np.asarray(ids))])
+        """Works out the chunks ``ids`` that aren't yet. Readers take ``slot`` first and ``got`` after it: rows are written
+        before a new ``slot`` names them, and a row never changes."""
+        if not len(ids):
+            return
+        with self.lock:
+            ids = np.asarray(ids)
+            ids = ids[self.slot[ids] < 0]  # another thread may have been here
+            if not len(ids):
+                return
+            n = self.used + len(ids)
+            if n > len(self.got):
+                more = np.zeros((max(n, 2 * len(self.got)), 729, 8), np.float32)
+                more[: self.used] = self.got[: self.used]
+                self.got = more
+            self.got[self.used:n] = self._chunks(ids)
+            slot = self.slot.copy()
+            slot[ids] = np.arange(self.used, n)
+            self.used, self.slot = n, slot
 
     def at(self, p) -> np.ndarray:
         """(m, 8) of :meth:`_chunks` at points."""
@@ -146,7 +180,8 @@ class Skin:
         b = (b[:, 0] * self.size[1] + b[:, 1]) * self.size[2] + b[:, 2]
         self.fill(np.unique(b[self.slot[b] < 0]))
         i &= 7
-        at = self.slot[b].astype(np.int64) * 729 + (i[:, 0] * 9 + i[:, 1]) * 9 + i[:, 2]
+        slot = self.slot
+        at = slot[b].astype(np.int64) * 729 + (i[:, 0] * 9 + i[:, 1]) * 9 + i[:, 2]
         v = self.got.reshape(-1, 8)
         out = np.zeros((len(p), 8), np.float32)
         for k in range(8):
@@ -184,6 +219,10 @@ class Cliffs:
 
     def skin(self, box) -> Skin:
         return Skin(self, box)
+
+    def samples(self, box) -> float:
+        """Roughly how many terrain samples :meth:`skin` reads for ``box``."""
+        return (box[2] - box[0]) * (box[3] - box[1]) / self.read**2
 
     # -- the lattice ---------------------------------------------------------------------------------------------------
     def _edge(self, a: int, i, row):
@@ -253,9 +292,10 @@ class Cliffs:
             return self._cut(p, ground, m, skin, c)
         p, ground, m = (np.ascontiguousarray(v, np.float64) for v in (p, ground, m))
         while True:
+            slot = skin.slot  # before ``got`` (Skin.fill)
             d, missing = native._core.cliff_cut(
                 p, ground, m, *self._numbers(c), skin.mesh._impl, skin.n, (skin.c, skin.a.tolist(), skin.size.tolist()),
-                skin.slot, skin.got.reshape(-1))
+                slot, skin.got.reshape(-1))
             if not len(missing):
                 return d
             skin.fill(missing)
