@@ -69,7 +69,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y -q mesa-vulkan-drivers libvulkan1 \
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3  # Qt, which writes the final frames
           python -m pip install -q -U pip
-          python -m pip install -q -e ".[dev]" ./experimental/orrun-render
+          python -m pip install -q -e ./packages/splatchar -e ".[dev]" ./experimental/orrun-render
       - name: Tests
         env:
           QT_QPA_PLATFORM: offscreen  # the runner has no screen
