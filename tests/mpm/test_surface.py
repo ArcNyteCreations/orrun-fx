@@ -106,9 +106,10 @@ def test_a_level_built_in_parts_is_the_same_surface(monkeypatch):
     from orrunfx.mpm import surface
 
     p = np.random.default_rng(3).uniform(0.0, (0.6, 0.4, 0.3), (60, 3)).astype(np.float32)
-    whole = surface.points_store(p, 0.02, aniso=False)
+    dev = _device()  # (skips where there is no Vulkan, as the others here do)
+    whole = surface.points_store(p, 0.02, aniso=False, dev=dev)
     monkeypatch.setattr(surface, "PART", 37)
-    parts = surface.points_store(p, 0.02, aniso=False)
+    parts = surface.points_store(p, 0.02, aniso=False, dev=dev)
     assert max(len(lv) for lv in whole.levels) > 3 * 37
     for a, b in zip(whole.levels, parts.levels, strict=True):
         assert np.array_equal(a.coord, b.coord) and np.array_equal(a.sdf, b.sdf)
