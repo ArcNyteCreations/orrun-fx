@@ -72,7 +72,7 @@ LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
 
 
 # soot fires, as orrunrender.volume: SOOT_K, SOOT_WHITE_K, FIRE_EXPOSURE; LUM_K = c2 / 560 nm
-SOOT_K, SOOT_WHITE_K, FIRE_EXPOSURE, LUM_K = 8.75, 1800.0, 100.0, 25690.0
+SOOT_K, SOOT_WHITE_K, FIRE_EXPOSURE, LUM_K = 8.75, 1800.0, 200.0, 25690.0
 
 
 def pyro_material(ambient: float, density: float, flame: float, look: str = "soot", soot: bool = False,
