@@ -60,24 +60,31 @@ def shaped(win, kind, key):
     return json.loads(n["params"].get(key) or "[]") if n else []
 
 
+def a_birch(app, win):
+    """Plant mode on a birch, all of it in view; planted here when no earlier test did (CI spreads tests over workers)."""
+    if win.edit_mode.mode != "plant":
+        win._graph_edit("plants_add", what="one birch", center=[3.0, 1.0, 0.0])
+        wait_until(lambda: not win.busy, 90, pump=app.processEvents)
+        done(app, win)
+        win.pick_node("birch")
+        app.processEvents()
+        win.plant_panel.findChild(QPushButton).click()
+        assert win.edit_mode.mode == "plant"
+        m, vp = win.plant_mode, win.viewport
+        m.wait()
+        assert m.wood is not None and m.panel.isVisible(), m.error
+        assert np.allclose(m.own[0], [3.0, 1.0, 0.0])  # drawn where it stands, kept in its own metres
+        lo, hi = m.wood.min(0), m.wood.max(0)
+        vp.camera.target, vp.camera.distance = (lo + hi) / 2, 3.2 * float(np.linalg.norm(hi - lo))
+    return win.plant_mode
+
+
 def test_there_has_to_be_a_tree(app, win):
     assert not win.edit_mode.set_mode("plant") and win.edit_mode.mode == "object"
 
 
 def test_draw_a_branch_then_trim_it(app, win):
-    win._graph_edit("plants_add", what="one birch", center=[3.0, 1.0, 0.0])
-    wait_until(lambda: not win.busy, 90, pump=app.processEvents)
-    done(app, win)
-    win.pick_node("birch")
-    app.processEvents()
-    win.plant_panel.findChild(QPushButton).click()
-    assert win.edit_mode.mode == "plant"
-    m, vp = win.plant_mode, win.viewport
-    m.wait()
-    assert m.wood is not None and m.panel.isVisible(), m.error
-    assert np.allclose(m.own[0], [3.0, 1.0, 0.0])  # drawn where it stands, kept in its own metres
-    lo, hi = m.wood.min(0), m.wood.max(0)
-    vp.camera.target, vp.camera.distance = (lo + hi) / 2, 3.2 * float(np.linalg.norm(hi - lo))
+    m, vp = a_birch(app, win), win.viewport
     before = float(m.wood[:, 2].max())
     top = m.wood[np.argmax(m.wood[:, 2])]
     xy = m.project([top])[0][0]
@@ -110,7 +117,7 @@ def test_draw_a_branch_then_trim_it(app, win):
 
 
 def test_a_stroke_can_be_dropped_and_the_plant_can_go(app, win):
-    m, vp = win.plant_mode, win.viewport
+    m, vp = a_birch(app, win), win.viewport
     m.set_tool("branch")
     xy = m.project([m.wood[len(m.wood) // 2]])[0][0]
     QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, QPoint(int(xy[0]), int(xy[1])))
