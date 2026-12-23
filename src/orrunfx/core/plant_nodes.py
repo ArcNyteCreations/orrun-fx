@@ -28,7 +28,7 @@ from ..plants.stand import Mix, Now, grown, lay
 from ..scatter import Layer
 from . import instances as I
 from .geometry import Geometry
-from .nodegraph import GraphError, Socket
+from .nodegraph import Bundle, GraphError, Socket
 from .scatter_nodes import (BEFORE, GROUND, HAND, MAPS, RULES, OwnMap, Below, box_of, box_param, flag, from_json, ground_of, maps_of, num, pick,
                             placed_of, rules_in, said, text, vec, whole)  # fmt: skip
 from .value_geo_nodes import GEO, geo_node
@@ -693,21 +693,23 @@ class _OnLine:
 
 
 # -- motion ----------------------------------------------------------------------------------------------------------
-@geo_node("plant_wind", "Wind in Plants", options={"speed": num("Wind", 5.0, 0.0, 100.0, (0.0, 25.0), "m/s", "2 a light breeze, 5 leaves and twigs move, 10 whole branches, 20 a storm", 0.5, 1), "way": num("Blows towards", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
+@geo_node("plant_wind", "Wind in Plants", options={"speed": num("Wind", 5.0, 0.0, 100.0, (0.0, 25.0), "m/s", "The node's own wind, on top of the forces wired in: 2 a light breeze, 5 leaves and twigs move, 10 whole branches, 20 a storm", 0.5, 1), "way": num("Blows towards", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
           "gusts": num("Gusts", 0.5, 0.0, 1.0, (0.0, 1.0)), "gust_size": num("Between gusts", 30.0, 0.1, 1e5, (2.0, 200.0), "m", step=1.0, dec=1), "bend": num("Bend", 1.0, 0.0, 10.0, (0.0, 3.0), help="How much whole plants give"), "branches": num("Branches", 1.0, 0.0, 10.0, (0.0, 3.0)),
           "leaves": num("Leaves", 1.0, 0.0, 10.0, (0.0, 3.0), help="Flutter"), "poses": whole("Shared poses", 4, 1, 64, (1, 12), "How many moments of its sway each shape has at once. More looks livelier and takes longer"),
           "own_within": num("Own pose within", 8.0, 0.0, 1e4, (0.0, 50.0), "m", "Plants this near the camera each move on their own"), "most_own": whole("Own poses at most", 60, 0, 100_000, (0, 500))},
-          geos=(GEO,), category="plants", copies=True, timed=lambda p: p.get("speed", 1) > 0, summary="{speed} towards {way}")  # fmt: skip
+          geos=(GEO, Socket("forces", "objects", multi=True)), category="plants", copies=True, time_dependent=True, summary="{speed} towards {way}")  # fmt: skip
 def _wind(G, S, p, ctx):
     """Wind through plants: trunks bend from the foot, branches sway, leaves flutter, and gusts run over the land. Works on
-    anything scattered, and on a single plant standing on its foot."""
-    from ..plants.motion import Wind, blow
+    anything scattered, and on a single plant standing on its foot. Wire the scene's Force nodes into ``forces`` and the plants
+    feel the same Wind, Fan, Whirlwind and Turbulence as the simulations do."""
+    from ..plants.motion import Wind, air_of, blow, travelled
 
-    g = G["geometry"]
-    if not g.count("point") or p["speed"] <= 0:
+    g, t = G["geometry"], ctx.frame / max(ctx.fps, 1e-6)
+    air = air_of(Bundle.merge(G["forces"] or []).forces, ctx.fps, t, ctx.node_id)
+    if not g.count("point") or p["speed"] <= 0 and air is None:
         return g
-    w = Wind(p["speed"], p["way"], p["gusts"], p["gust_size"], p["bend"], p["branches"], p["leaves"])
-    return blow(g, w, ctx.frame / max(ctx.fps, 1e-6), p["poses"], tuple(ctx.view["eye"]) if ctx.view else None, p["own_within"], p["most_own"])
+    w = Wind(p["speed"], p["way"], p["gusts"], p["gust_size"], p["bend"], p["branches"], p["leaves"], gone=travelled(ctx.keys["speed"], ctx.frame, ctx.fps) if ctx.keys.get("speed") else None)
+    return blow(g, w, t, p["poses"], tuple(ctx.view["eye"]) if ctx.view else None, p["own_within"], p["most_own"], air)
 
 
 @geo_node("plant_react", "Plants React", options={"reach": num("Within", 1.5, 0.0, 1e5, (0.1, 20.0), "m"), "how": pick("They lean", ("away", "towards", "not at all"), "away"), "most": num("At most", 40.0, 0.0, 90.0, (0.0, 90.0), "°", step=1.0, dec=0),

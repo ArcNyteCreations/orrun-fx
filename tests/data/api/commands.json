@@ -1213,6 +1213,13 @@
    "position": "optional",
    "size": "optional"
   },
+  "create_force": {
+   "attach_to": "optional",
+   "name": "optional",
+   "position": "optional",
+   "preset": "required",
+   "rotation": "optional"
+  },
   "create_node": {
    "name": "optional",
    "params": "optional",
@@ -2090,6 +2097,7 @@
   "list_bricks": {},
   "list_effects": {},
   "list_fastener_styles": {},
+  "list_force_presets": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"
@@ -2530,6 +2538,11 @@
   },
   "plants_list": {
    "settings": "optional"
+  },
+  "plants_wind": {
+   "node": "optional",
+   "speed": "optional",
+   "way": "optional"
   },
   "pose_drag": {
    "balance": "optional",

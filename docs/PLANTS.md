@@ -110,6 +110,13 @@ land. Copies share a few poses, so a forest moves for the price of a handful of 
 **Plants React** leans plants away from (or towards) what passes. For single blades that touch each other, wire them into the
 **Fibre Solver**.
 
+*Move in the wind* in the Plant section (`plants_wind` for scripts) puts that node behind what grows the plants, and wires in every
+Wind, Fan, Whirlwind and Turbulence of the scene (docs/FORCES.md). A force added later is wired in by itself. Plants then bend in
+the same air as cloth, hair and smoke, on top of the node's own Wind, which starts at 0 when the scene has such a force. In a
+force's Weights, `plants 0.5` is all plants and `ferns_wind 0` the plants of one wind node. What acts on mass (Push, Magnet, Spring,
+Drag, Bend) does not move plants. A force that rides on a box blows from where its own position says, and one whose speed is
+keyframed rushes its gusts past plants while it changes; the node's own keyframed wind does not.
+
 ## Distance
 
 Four levels: close, near, middle, far. Simpler ones have fewer, larger leaves. How much larger, how many twigs, and a slight tint are
@@ -137,7 +144,7 @@ Read from Blender 5.3.1 and its add-ons: names only, no code.
 | Instances rendered without copying | Yes, in the view and in finals |
 | Simplify; camera and distance culling | Levels, *Fine*, fade out, leave out what the view can't see |
 | Translucent leaves, alpha cut-out | Two-sided leaf look; leaves have their true outline, so no cut-out is needed |
-| Wind field | Wind in Plants |
+| Wind field, Turbulence, Vortex; weights per object | Wind in Plants, with the scene's forces wired in; Weights of a force |
 
 **Sapling** (Weber and Penn): levels, shape and custom shape, base, branch count, rings, distribution, length and its variation, joints, curve,
 curve back, splits with their angle, height, bias and by length, attraction up, outward, down angle, turn, ratio and its power, taper,

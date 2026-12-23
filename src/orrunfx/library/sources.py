@@ -66,6 +66,12 @@ def _weather() -> list[dict]:
             for d in describe()]
 
 
+def _forces() -> list[dict]:
+    from ..coupling.force_presets import describe
+
+    return [row(f"force:{d['name']}", "effect", d["label"], d["help"], tags=["force"], group="Forces") for d in describe()]
+
+
 def _covers() -> list[dict]:
     from ..weather.cover import describe
 
@@ -113,7 +119,7 @@ def _smart() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def _built_in() -> tuple[dict, ...]:
-    return tuple(r for make in (_lighting, _effects, _weather, _covers, _terrains, _plants, _starts, _smart) for r in make())
+    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _plants, _starts, _smart) for r in make())
 
 
 def _shelf() -> list[dict]:

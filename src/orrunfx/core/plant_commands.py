@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-PLANT_COMMANDS = ("plants_list", "plants_add", "life_add", "scatter_edit", "plant_set", "plant_shape", "own_map_add", "own_maps", "land_draw", "own_map_picture")
+PLANT_COMMANDS = ("plants_list", "plants_add", "life_add", "scatter_edit", "plant_set", "plant_shape", "plants_wind", "own_map_add", "own_maps", "land_draw", "own_map_picture")
 PLANT_READS = ("plants_list", "own_maps", "own_map_picture")
 DRAWN_ON = ("own_map", "terrain_mask", "terrain_spline")
 
@@ -420,6 +420,47 @@ class PlantCommands:
         self._edit(f"{ {'branch': 'draw a branch', 'cut': 'trim', 'clear': 'undo shaping'}[action]} on {chain[0]}", change)
         return {"node": made.get("node", end), "plant": chain[0]}
 
+    def plants_wind(self, node: str = "", speed: float | None = None, way: float | None = None) -> dict:
+        """Let plants move in the wind. ``node``: what grows them (Grow Plant, Scatter Plants, Plant Community), or a Plant node before it;
+        empty: all plants shown. ``speed`` m/s and ``way`` (degrees from +x it blows to) are the plants' own wind, on top of the scene's
+        forces that move air, which they feel too; without a speed it is 5, or 0 when the scene has such a force."""
+        graph = self.scene.graph
+        nodes = graph["nodes"]
+        if node and node not in nodes:
+            raise _refuse(f"no node {node!r}")
+        ends = grown_by(graph, node) if node else list(dict.fromkeys(e for k, n in nodes.items() if n["type"] in GROWERS for e in grown_by(graph, k)))
+        if not ends:
+            raise _refuse(f"{node!r} grows no plants" if node else "the scene has no plants")
+        for key, v, lo, hi in (("speed", speed, 0.0, 100.0), ("way", way, -36000.0, 36000.0)):
+            if v is not None and not lo <= float(v) <= hi:
+                raise _refuse(f"{key} is {lo:g} to {hi:g}")
+        forces = [k for k, n in nodes.items() if n["type"] == "force"]
+        moving = [k for k in forces if moves_air(nodes[k])]
+        made: list[str] = []
+
+        def change(g):
+            for end in ends:
+                at = end
+                if g.nodes[end]["type"] != "plant_wind":
+                    pos = g.nodes[end].get("pos") or [0.0, 0.0]
+                    at = _free(g, end + "_wind")
+                    after = [ln for ln in g.data["links"] if ln["from"] == end and ln["out"] == "geometry"]
+                    g.add_node("plant_wind", at, {"speed": 0.0 if moving else 5.0}, pos=[float(pos[0]) + 60.0, float(pos[1]) + 120.0])
+                    for ln in list(after):
+                        g.disconnect(ln["from"], ln["out"], ln["to"], ln["in"])
+                        _wire(g, at, "geometry", ln["to"], ln["in"])
+                    _wire(g, end, "geometry", at, "geometry")
+                    if g.data.get("display") == end:
+                        g.set_flag(at, "display", True)
+                feel(g, at, moving)
+                for key, v in (("speed", speed), ("way", way)):
+                    if v is not None:
+                        g.set_param(at, key, float(v))
+                made.append(at)
+
+        self._edit("wind in the plants", change)
+        return {"nodes": made, "forces": moving}
+
     # -- the user's own maps ------------------------------------------------------------------------------------------
     def own_map_add(self, name: str, join: str = "add") -> dict:
         """Add a map of your own under any name: a value at every place of the land, to paint, draw or fill and then use in rules,
@@ -647,6 +688,45 @@ class PlantCommands:
         top = max(float(v.max()), 1e-9)
         p = write_png(path, np.repeat((np.clip(v / top, 0, 1) * 255).astype(np.uint8)[::-1, :, None], 3, 2))
         return {"node": nid, "path": str(p), "extent": list(box), "range": [float(v.min()), float(v.max())]}
+
+
+GROWERS = ("grow_plant", "grow_plants", "plant_community")
+PASS = ("plant_react",)  # what may stand between them and the wind
+
+
+def moves_air(node: dict) -> bool:
+    from ..coupling.forces import AIR, KIND
+
+    return KIND.get(node["params"].get("type", "wind")) in AIR
+
+
+def feel(g, wind: str, forces: list[str]) -> None:
+    """Wire Force nodes into a Wind in Plants node that it does not feel yet."""
+    has = {ln["from"] for ln in g.data["links"] if ln["to"] == wind and ln["in"] == "forces"}
+    for k in forces:
+        if k not in has:
+            _wire(g, k, "objects", wind, "forces")
+
+
+def grown_by(graph: dict, node: str) -> list[str]:
+    """Where the plants that ``node`` grows (or is a part of) come out: past what edits the scatter, up to a wind node if it has one."""
+    kinds, links = graph["nodes"], graph.get("links", [])
+    todo, seen, out = [node], set(), []
+    while todo:
+        k = todo.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        t = kinds[k]["type"]
+        if t not in GROWERS and t not in PASS and t != "plant_wind":
+            todo += [ln["to"] for ln in links if ln["from"] == k and ln["in"] in ("plant", "plants")]
+            continue
+        after = [ln["to"] for ln in links if ln["from"] == k and ln["in"] == "geometry" and kinds[ln["to"]]["type"] in (*PASS, "plant_wind")]
+        if t == "plant_wind" or not after:
+            out.append(k)
+        else:
+            todo += after
+    return out
 
 
 def plant_chain(graph: dict, node: str) -> list[str]:

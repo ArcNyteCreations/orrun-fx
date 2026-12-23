@@ -27,6 +27,7 @@ class Wind:
     branches: float = 1.0
     leaves: float = 1.0
     calm_under: float = 0.0  # no wind lower than this over the ground, m (deep in a wood)
+    gone: float | None = None  # m the gusts have travelled since the shot began; None: speed x time
 
     def ahead(self) -> np.ndarray:
         a = np.radians(self.way)
@@ -43,7 +44,7 @@ def beat(height: float, trunk_cm: float | None = None) -> float:
 def gust(w: Wind, xy: np.ndarray, t: float) -> np.ndarray:
     """Wind speed over the mean, at places and a time: waves that travel with the wind."""
     d = w.ahead()[:2]
-    s = (xy @ d - w.speed * t) / max(w.gust_size, 1e-3)
+    s = (xy @ d - (w.speed * t if w.gone is None else w.gone)) / max(w.gust_size, 1e-3)
     c = xy @ np.array([-d[1], d[0]]) / max(w.gust_size, 1e-3)
     n = np.sin(2 * np.pi * s + 1.7 * np.sin(1.9 * c)) * 0.5 + np.sin(2 * np.pi * (0.43 * s + 0.31 * c) + 2.1) * 0.35 + np.sin(2 * np.pi * (2.3 * s - 0.6 * c) + 4.4) * 0.15
     return np.maximum(1.0 + w.gusts * n, 0.0)
@@ -194,6 +195,38 @@ def blow(g: Geometry, w: Wind, t: float, poses: int = 4, eye=None, own_within: f
     out.refs = tuple(refs)
     out.set_attrib("point", I.REF, new, type="int")
     return out
+
+
+def travelled(keys, frame: float, fps: float) -> float:
+    """How far a wind whose speed is keyframed has carried its gusts by a frame: the sum of its speeds, not the last one times
+    the time, which would rush gusts past while the speed changes."""
+    from ..core.animation import evaluate_keys
+
+    n = max(int(np.ceil(abs(frame))), 1) * 2
+    at = np.linspace(0.0, frame, n + 1)
+    return float(np.trapezoid([evaluate_keys(keys, f) for f in at], at) / max(fps, 1e-6))
+
+
+PLANTS = "plants"  # the name a force's Weights use for every plant
+
+
+def air_of(forces, fps: float, t: float, name: str = ""):
+    """The moving air of the scene's force objects at a time, as ``blow`` takes it; None when none of them moves air. A force's
+    Weights name the plants by their wind node (``name``), or all of them as "plants". One that rides on a box counts where its
+    own position says."""
+    from ..coupling.forces import AIR, FEELS, KIND, ForceField, air_at, read_weights
+
+    on = [f for f in forces if KIND.get(f.type) in AIR]
+    if not on:
+        return None
+    field = ForceField(on, fps)
+    field.advance(t)
+    table = [read_weights(f.weights) for f in on]
+    weights = np.array([own.get(name, own.get(PLANTS, rest)) for own, rest in table], float)
+    recs, who = field.recs, sum(FEELS.values())
+    if not len(recs) or not weights.any():
+        return None
+    return lambda P, _t: air_at(recs, P, who, weights)[0]
 
 
 def _air(w: Wind, P: np.ndarray, t: float, force) -> tuple[np.ndarray, np.ndarray]:

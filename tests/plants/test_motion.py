@@ -8,7 +8,7 @@ import pytest
 
 from orrunfx.core import instances as I
 from orrunfx.core import nodegraph as G
-from orrunfx.core.commands import Engine
+from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.geometry import Geometry
 from orrunfx.plants import motion as M
 from orrunfx.plants.plant import summer
@@ -107,3 +107,69 @@ def test_the_nodes_move_a_scatter_and_reacting_plants_say_how_near():
     near = a.attrib("point", "near")
     d = np.linalg.norm(a.P[:, :2], axis=1)
     assert near[d < 1.0].min() > near[d > 3.8].max()
+
+
+def meadow(e: Engine) -> None:
+    e.create_node("grid", "ground", {"size": [8.0, 8.0, 0.0]})
+    e.create_node("plant", "p", {"species": "fern"})
+    e.create_node("grow_plants", "ferns", {"per_ha": 20000.0, "by_camera": False, "seeds": 1, "ages": 1})
+    e.connect("ground", "geometry", "ferns", "surface")
+    e.connect("p", "plant", "ferns", "plants")
+    e.set_node_flag("ferns", "display")
+
+
+def lean(e: Engine, node: str, frame: float = 12.0) -> np.ndarray:
+    """How far the ferns are from where they stand without wind, on average, m."""
+    g = G.Graph(e.scene.graph)
+    a, b = (I.real(g.evaluate(k, frame=frame)["geometry"]).P for k in (node, "ferns"))
+    return (np.asarray(a, float) - b)[:, :2].mean(0)
+
+
+def test_plants_feel_the_scenes_wind_and_only_what_moves_air():
+    e = Engine()
+    meadow(e)
+    e.create_force("push", "shove")
+    e.create_force("wind", "gale", position=[0.0, 0.0, 1.0])
+    made = e.plants_wind()
+    assert made["forces"] == ["gale"] and e.scene.graph["display"] == made["nodes"][0]
+    w = made["nodes"][0]
+    assert e.scene.graph["nodes"][w]["params"]["speed"] == 0.0
+    e.set_node_param("gale", "speed", 12.0)
+    along = lean(e, w)
+    assert along[0] > 0.01 and abs(along[1]) < 0.5 * along[0], along
+    e.set_node_param("gale", "rotation", [0.0, 90.0, 180.0])  # it blows along its own Z: now to -x
+    assert lean(e, w)[0] < -0.01
+    for weights in ("plants 0", f"{w} 0", "* 0"):
+        e.set_node_param("gale", "weights", weights)
+        assert np.abs(lean(e, w)).max() < 1e-9, weights
+    # asking again changes nothing, and a force made later is wired in by itself
+    assert e.plants_wind("p")["nodes"] == [w]
+    e.create_force("turbulence", "stir")
+    assert {ln["from"] for ln in e.scene.graph["links"] if ln["to"] == w and ln["in"] == "forces"} == {"gale", "stir"}
+
+
+def test_a_fan_moves_only_the_plants_in_front_of_it():
+    from orrunfx.scene.scene import ForceObject
+
+    fan = ForceObject("fan", type="wind", shape="ball", position=(0.0, 0.0, 0.5), radius=2.0, speed=10.0)
+    v = M.air_of([fan], 24.0, 0.0)(np.array([[0.2, 0.0, 0.5], [9.0, 0.0, 0.5]]), 0.0)
+    assert np.linalg.norm(v[0]) > 1.0 and np.linalg.norm(v[1]) == 0.0
+    assert M.air_of([ForceObject("m", type="magnet")], 24.0, 0.0) is None
+
+
+def test_a_wind_that_picks_up_does_not_rush_its_gusts():
+    e = Engine()
+    meadow(e)
+    w = e.plants_wind(speed=2.0)["nodes"][0]
+    assert M.travelled([[0.0, 2.0, "linear"], [2400.0, 2.0, "linear"]], 1200.0, 24.0) == pytest.approx(100.0)
+    e.set_keyframe(w, "speed", 2400.0, 2.0)
+    e.set_keyframe(w, "speed", 2424.0, 12.0)
+    keys = e.scene.graph["nodes"][w]["anim"]["speed"]
+    a, b = M.travelled(keys, 2411.0, 24.0), M.travelled(keys, 2412.0, 24.0)
+    assert 2.0 / 24 < b - a < 12.0 / 24
+    assert not np.allclose(lean(e, w, 2412.0), lean(e, w, 2413.0))
+
+
+def test_wind_needs_plants():
+    with pytest.raises(CommandError, match="no plants"):
+        Engine().plants_wind()

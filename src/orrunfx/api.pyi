@@ -114,7 +114,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
     mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
-    density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
+    density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+    force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
+    create_force and describe_params).
     For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach.
 
     [group: scene; changes the scene (undoable)]
@@ -1475,6 +1477,27 @@ def export_baked_gas(folder: str, start: int = 1, end: int = 0, every: int = 1) 
     wrote, so this process's own sim never steps (unlike export_gas_sequence). Bake a scene with gas first.
 
     [group: gas; reads only]
+    """
+
+
+# --- forces ----------------------------------------------------------------------------------------------
+
+def list_force_presets() -> list[dict]:
+    """
+    Ready-made force objects for create_force: wind, fan, whirlwind, whirlpool, turbulence, magnet, push, drag, spring,
+    bend.
+
+    [group: forces; reads only]
+    """
+
+def create_force(preset: str, name: str = '', position: list[float] | None = None, rotation: list[float] | None = None, attach_to: str = '') -> dict:
+    """
+    Put a wind, fan, whirlwind, whirlpool, turbulence, magnet, push, drag, spring or bend in the scene (see list_force_presets): a Force node wired into
+    a Force Solver, felt by every simulation near it. It points along its own Z (rotation: XYZ Euler, degrees; wind and
+    fan blow along +X unless turned). attach_to names a rigid or animated box it rides on: position is then in that
+    box's own frame. Change any value afterwards with set_param; keyframe it with set_keyframe.
+
+    [group: forces; changes the scene (undoable)]
     """
 
 
@@ -4797,6 +4820,15 @@ def plant_shape(node: str, action: str, points: list | None = None, size: float 
     along ``points`` ([[x, y, z], ...] in the plant's own metres, its foot at 0; from the wood out); "cut" takes away what is
     within ``size`` metres of the points; "clear" undoes all shaping by hand. ``shoots``: side shoots of drawn branches, 0 bare .. 1.
     A cut takes branches drawn before it, not those drawn after.
+
+    [group: plants; changes the scene (undoable)]
+    """
+
+def plants_wind(node: str = '', speed: float | None = None, way: float | None = None) -> dict:
+    """
+    Let plants move in the wind. ``node``: what grows them (Grow Plant, Scatter Plants, Plant Community), or a Plant node before it;
+    empty: all plants shown. ``speed`` m/s and ``way`` (degrees from +x it blows to) are the plants' own wind, on top of the scene's
+    forces that move air, which they feel too; without a speed it is 5, or 0 when the scene has such a force.
 
     [group: plants; changes the scene (undoable)]
     """
