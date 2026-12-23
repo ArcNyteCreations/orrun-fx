@@ -3,11 +3,13 @@
 
 SlangPy's ``Buffer.to_numpy`` maps memory the CPU does not cache, which it reads at some 100 MB/s on a PC with a
 graphics card. ``fetch`` copies the buffer into cached host memory on the GPU and reads that. It uses the queue the
-recorded kernels run on (``vkreplay``), so it sees everything submitted before it."""
+recorded kernels run on (``vkreplay``), so it sees everything submitted before it. Any thread may read: one at a time
+uses the shared memory (the app reads a sim's stats while the sim steps on another thread)."""
 
 from __future__ import annotations
 
 import ctypes as C
+import threading
 
 import numpy as np
 
@@ -59,10 +61,11 @@ class _Reader:
     @staticmethod
     def of(device) -> _Reader:
         """The device's reader, made on first use."""
-        r = _readers.get(id(device))
-        if r is None:
-            r = _readers[id(device)] = _Reader(device)
-        return r
+        with _one:
+            r = _readers.get(id(device))
+            if r is None:
+                r = _readers[id(device)] = _Reader(device)
+            return r
 
     def _grow(self, size: int) -> None:
         a = self.a
@@ -112,6 +115,7 @@ class _Reader:
 
 
 _readers: dict[int, _Reader] = {}  # by device (each holds its device, so an id is not reused)
+_one = threading.RLock()  # a reader has one staging buffer, one command buffer and one fence
 
 
 def fetch(device, buf, nbytes: int | None = None, offset: int = 0) -> np.ndarray:
@@ -122,4 +126,6 @@ def fetch(device, buf, nbytes: int | None = None, offset: int = 0) -> np.ndarray
 
 def fetch_all(device, parts: list) -> list[np.ndarray]:
     """``fetch`` for several (buffer, bytes, offset) at once, with one wait for the GPU. None may be empty."""
-    return _Reader.of(device).fetch([(int(b.native_handle.value), int(n), int(o)) for b, n, o in parts])
+    want = [(int(b.native_handle.value), int(n), int(o)) for b, n, o in parts]
+    with _one:
+        return _Reader.of(device).fetch(want)

@@ -90,6 +90,17 @@ def test_memory_guard_readings_and_limits():
     assert "limit" in MemoryGuard(reserve=0, rss_limit=1).check()
 
 
+def test_the_ram_reserve_can_be_set_from_outside(monkeypatch):
+    total, _ = system_memory()
+    default = max(1 << 30, total // 20)
+    for text, want in (("0", 0), ("2.5", 5 << 29), ("lots", default), ("nan", default), ("inf", default)):
+        monkeypatch.setenv("ORRUNFX_RAM_RESERVE_GB", text)
+        assert MemoryGuard().reserve == want, text
+    assert MemoryGuard(reserve=7).reserve == 7  # a caller's own limit wins
+    monkeypatch.delenv("ORRUNFX_RAM_RESERVE_GB")
+    assert MemoryGuard().reserve == default
+
+
 def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch, reference):
     import threading
 

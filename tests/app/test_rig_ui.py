@@ -66,7 +66,7 @@ def test_pose_tool_draws_controls_and_keys_a_drag(app, window):
     shapes = g.shapes(w.viewport.camera, w.viewport.height())
     parts = {s.part for s in shapes if s.part}
     assert "hand.L" in parts and "hand.L" in w.rig.ends
-    assert {s.token for s in shapes} <= {"rig.room", "rig.near", "rig.limit", "handle.hot"}
+    assert {s.token for s in shapes} <= {"rig.room", "rig.near", "rig.limit", "rig.pin", "handle.hot"}
     start = np.asarray(w.rig.positions["hand.L"], float)
     g.hot = "hand.L"
     w._on_handle(g, "hand.L", {"by": [0.0, -0.1, 0.15]}, False)
