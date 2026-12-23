@@ -89,7 +89,8 @@ Change Material. Curve Tube 2 takes an outline and follows Curve Sides; tubes in
 ## Camera, bones, sound
 
 Render Camera gives the shot's camera, Is Final Render is on only in final renders, Bone reads a joint of a rig, and Sound Level
-gives how loud a sound is between two pitches. A graph that reads the camera cooks again when the camera moves.
+gives how loud a sound is between two pitches. A graph that reads the camera cooks again when the camera moves, on every frame for a
+camera that moves during the shot. What feeds a simulation sees the camera the shot starts with.
 
 ## Files
 

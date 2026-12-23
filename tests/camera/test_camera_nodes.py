@@ -232,3 +232,17 @@ def test_the_guide_lists_every_setting():
 
     text = (Path(__file__).parents[2] / "docs" / "CAMERAS.md").read_text(encoding="utf-8")
     assert not [k for k in (*render_options.OPTIONS, *view_options.OPTIONS) if f"`{k}`" not in text]
+
+
+def test_nodes_that_look_through_a_moving_camera_follow_it(e):
+    from orrunfx.core import nodegraph as G
+
+    e.create_node("scene_camera", "seen")
+    e.create_node("box_mesh", "box", {})
+    e.create_node("value_position_set", "at", {})
+    e.connect("box", "geometry", "at", "geometry")
+    e.connect("seen", "position", "at", "position")
+    chain(e, ("camera_move", {"move": "push in", "amount": 2.0, "start": 0, "length": 10}), position=[0.0, -6.0, 1.0], target=[0.0, 0.0, 1.0])
+    for f in (0, 5, 10):
+        assert np.asarray(e.geometry("at", frame=f).P)[0] == pytest.approx(camera_at(e.scene, f)["eye"], abs=1e-4)
+    assert camera_at(e.scene, 0)["eye"] != camera_at(e.scene, 10)["eye"] and G.Graph(e.scene.graph).time_dependent("seen")

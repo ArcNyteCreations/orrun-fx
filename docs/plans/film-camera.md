@@ -42,37 +42,37 @@ picture it was before.
 
 ## Settings (Blender 5.3.1's list)
 
-"Have" was there before this work. "Add" is part of this PR.
+"Have" was there before this work, "done" came with it.
 
 | Area | Setting | Status |
 |---|---|---|
 | Camera | perspective, field of view | have |
-| Camera | orthographic + scale; focal length in mm; sensor width, height, fit | add |
-| Camera | equirectangular (+ limits), cube face, mirror ball, fisheye equidistant, equisolid, lens polynomial, central cylindrical | add |
-| Camera | custom camera code | add |
-| Camera | shift x, y; tilt-shift (focus plane tilt, roll); near and far clip | add |
-| Focus | on/off, object or bone, distance, f-stop | add |
-| Focus | blades, rotation, ratio; blade curvature; picture that shapes the blur | add |
-| Lens | distortion (radial, uneven, from a map); squeeze; colour fringing sideways and in depth; natural and optical dark corners; focus breathing; per-camera exposure | add |
+| Camera | orthographic + scale; focal length in mm; sensor width, height, fit | done |
+| Camera | equirectangular (+ limits), cube face, mirror ball, fisheye equidistant, equisolid, lens polynomial, central cylindrical | done |
+| Camera | custom camera code | done |
+| Camera | shift x, y; tilt-shift (focus plane tilt, roll); near and far clip | done |
+| Focus | on/off, object or bone, distance, f-stop | done |
+| Focus | blades, rotation, ratio; blade curvature; picture that shapes the blur | done |
+| Lens | distortion (radial, uneven, from a map); squeeze; colour fringing sideways and in depth; natural and optical dark corners; focus breathing; per-camera exposure | done |
 | Motion | blur on/off, shutter | have |
-| Motion | shutter position, opening curve; rolling shutter, direction, duration; per-object blur and steps | add |
+| Motion | shutter position, opening curve; rolling shutter, direction, duration; per-object blur and steps | done |
 | Time | frame rate | have |
-| Time | time remapping, frame step | add |
-| 3D | parallel, off-axis, toe-in; eye spacing, convergence, pivot; spherical 3D, pole merge | add |
-| Views | several named views in one go; cameras bound to markers; aim, follow, attach, limit | add |
-| Viewport | look through, camera to view, safe areas, sensor outline, limits; thirds, centre, diagonals, golden, harmony; surround; background pictures | add |
+| Time | time remapping, frame step | done |
+| 3D | parallel, off-axis, toe-in; eye spacing, convergence, pivot; spherical 3D, pole merge | done |
+| Views | several named views in one go; cameras bound to markers; aim, follow, attach, limit | done |
+| Viewport | look through, camera to view, safe areas, sensor outline, limits; thirds, centre, diagonals, golden, harmony; surround; background pictures | done |
 | Frame | width, height | have |
-| Frame | percentage, pixel shape, render region, crop | add |
+| Frame | percentage, pixel shape, render region, crop | done |
 | Film | exposure, view, display | have |
-| Film | transparent, transparent glass, pixel filter and width; look, gamma, curves, white balance | add |
+| Film | transparent, transparent glass, pixel filter and width; look, gamma, curves, white balance | done |
 | Sampling | samples, adaptive, minimum, time limit, denoise, seed | have |
-| Sampling | light threshold; denoiser quality and guides; viewport samples and denoise | add |
+| Sampling | light threshold; denoiser quality and guides; viewport samples and denoise | done |
 | Light paths | total bounces, clamping | have |
-| Light paths | bounces by type, minimum bounces, caustics, glossy blur, fast ambient light | add |
+| Light paths | bounces by type, minimum bounces, caustics, glossy blur, fast ambient light | done |
 | Output | layered EXR, PNG | have |
-| Output | EXR compression and depth; JPEG, TIFF, WebP, AVIF, DPX, Cineon, JPEG 2000; video; burn-in; metadata; overwrite or skip | add |
-| Object | hide in viewport, hide in renders; seen by camera, diffuse, glossy, glass, volume, shadow; holdout; shadow catcher | add |
-| Object | name, axes, wireframe, bounds, in front; display style; colour; motion path; light linking | add |
+| Output | EXR compression and depth; JPEG, TIFF, WebP, AVIF, DPX, Cineon, JPEG 2000; video; burn-in; metadata; overwrite or skip | done |
+| Object | hide in viewport, hide in renders; seen by camera, diffuse, glossy, glass, volume, shadow; holdout; shadow catcher | done |
+| Object | name, axes, wireframe, bounds, in front; display style; colour; motion path; light linking | done |
 
 Settings with nothing to act on in our renderer. They get no control, because a control that does nothing is worse than
 none:
@@ -86,7 +86,20 @@ none:
 | GPU debug, tile size | Tune Blender's own engine. |
 
 RenderMan and Arnold, from their public guides: bokeh shaping, shutter curves, rolling shutter, filters, holdouts, ray
-visibility and light linking are covered above. This table is updated at the end with what was really built.
+visibility and light linking are covered above.
+
+### Where a setting does less than Blender's
+
+| Setting | What is missing |
+|---|---|
+| Per-object blur steps | An object's own blur can be turned off. Movement in the shutter is read at three moments for everything (before, at and after the frame), so there is no count to raise. |
+| Box filter width | The box filter is one pixel wide. The other two filters take any width. |
+| View transform, look, curves | One set for the scene. A camera has its own exposure and shutter only. |
+| Time stretching | Shows whole simulated frames. It does not blend between two. |
+| Guides, side views, red and cyan preview | In Solid and Material. The Rendered view shows the camera's picture alone. |
+| Ray visibility | Loose grains, loose points, smoke and fire can be hidden from renders, not from single kinds of rays. A lamp has no ray switches. |
+| Drawn lines | On surfaces. Hair has none. |
+| Camera code | Renders and the Rendered view follow it. Solid shows a plain camera for it. |
 
 ## Out of scope
 
@@ -101,7 +114,7 @@ camera to real footage. AI restyling of pictures.
 4. Recorded shake plays back as recorded at strength 1; frame N alone equals frame N in a range.
 5. A blast shakes the camera on the frame its front arrives, harder when closer.
 6. Moving or changing a camera re-runs no simulation.
-7. Every row marked "add" has a test that the setting changes the result it names, and every one of the 18 object
+7. Every row marked "done" has a test that the setting changes the result it names, and every one of the 18 object
    settings has one.
 8. Shutter, filter, holdout, shadow catcher, transparent film and ray visibility agree with Cycles on small scenes.
 9. New actions are in the UI monkey test; the node contract only grows.

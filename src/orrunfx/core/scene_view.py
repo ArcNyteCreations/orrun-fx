@@ -24,8 +24,11 @@ def final():
         _final.reset(was)
 
 
-def for_picture(data: dict) -> dict:
-    """The graph to cook now: ``data``, marked as final while :func:`final` is open."""
+def for_picture(data: dict, scene=None, frame: float = 0.0, motion=None) -> dict:
+    """The graph to cook now: ``data``, with ``scene``'s camera where it is at ``frame`` when that moves, marked as final while
+    :func:`final` is open."""
+    if scene is not None and moves(data):
+        data = {**data, "view": view_of(scene, frame, motion) or data["view"]}
     return {**data, "final": True} if _final.get() else data
 
 
@@ -49,22 +52,27 @@ def reads(data: dict | None) -> bool:
     return any(reads(d.get("graph")) for versions in data.get("assets", {}).values() for d in versions.values())
 
 
-def view_of(scene) -> dict | None:
-    from .render_camera import camera_at, camera_of
+def moves(data: dict) -> bool:
+    """Whether the camera the graph sees is another one from frame to frame."""
+    return bool((data.get("view") or {}).get("moves"))
+
+
+def view_of(scene, frame: float = 0.0, motion=None) -> dict | None:
+    """The camera in use at ``frame``. What feeds a simulation sees the one the shot starts with."""
+    from .nodegraph import GraphError
+    from .render_camera import camera_at
+    from .render_camera import moves as moving
 
     r = scene.render
-    cam = r.camera
-    if camera_of(scene, 0.0):  # a camera made of nodes: where the shot starts
-        from .nodegraph import GraphError
-
-        try:
-            cam = camera_at(scene, 0.0)
-        except GraphError:
-            cam = None
+    try:
+        cam = camera_at(scene, frame, motion=motion)
+    except GraphError:
+        cam = None
     if not cam:
         return None
-    return {"eye": [float(x) for x in cam["eye"]], "target": [float(x) for x in cam["target"]], "up": [float(x) for x in cam.get("up") or (0, 0, 1)],
-            "fov": float(cam.get("fov", 40.0)), "width": int(r.width), "height": int(r.height)}  # fmt: skip
+    size = cam.get("size") or (r.width, r.height)
+    return {**({"moves": True} if moving(scene) else {}), "eye": [float(x) for x in cam["eye"]], "target": [float(x) for x in cam["target"]], "up": [float(x) for x in cam.get("up") or (0, 0, 1)],
+            "fov": float(cam.get("fov", 40.0)), "width": int(size[0]), "height": int(size[1])}  # fmt: skip
 
 
 def sync(data: dict, scene) -> None:

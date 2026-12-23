@@ -1325,7 +1325,7 @@ class Graph:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
         t = self.type_of(node_id)
-        if n.get("expr") or t.time_dependent:
+        if n.get("expr") or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
