@@ -36,7 +36,7 @@ leaves free. Sheets without hung hardware keep OGC's ball, so their results do n
 
 1. The solve above, for pieces cloth points are attached to. Loose pieces (a strap only runs through them) keep their
    step after the cloth's.
-2. `auto` gives groups with hung hardware to the unified solver in new files; format 28 keeps VBD in older ones.
+2. `auto` gives groups with hung hardware to the unified solver in new files; format 29 keeps VBD in older ones.
 3. A list of what still needs VBD. It goes only if nothing does.
 
 ## Out of scope

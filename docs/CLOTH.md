@@ -34,7 +34,7 @@ hardware moved by keys, drags and releases, springy attachments, cloth resting o
 and say why). Rigid hardware rides on it (`solid/rigid.py`). A free piece the cloth is attached to (a buckle on a
 strap's end, a charm, a weight) is solved together with the cloth: its attached points are points of the piece, so
 the strap feels the piece's true weight and swing, whatever it weighs. "auto" gives such groups to this solver in
-files of format 28 and newer (`settings.cloth_unified_hung`); older files keep VBD for them. A loose piece the strap
+files of format 29 and newer (`settings.cloth_unified_hung`); older files keep VBD for them. A loose piece the strap
 only runs through takes its own implicit step after the cloth's. Strap points on a buckle bar also check points
 along their edges, so a 4 mm bar cannot slip between points a centimetre apart. Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
 after two green nightlies of the side-by-side runner, `experimental/unified-solver/side_by_side.py`). It builds the

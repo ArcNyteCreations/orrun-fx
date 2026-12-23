@@ -40,7 +40,16 @@ def _smooth(t: float) -> float:
 def root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
     """Where the keys put the whole skeleton at time ``t``: ``(x, y, z, yaw degrees)`` on top of the character's
     position, in a straight line between the keys that have a root (held before the first and after the last);
-    None when no key has one (format 5 on; an imported walk)."""
+    None when no key has one (format 5 on; an imported walk). Live in-betweens and layers included."""
+    if not (getattr(c, "live", None) or getattr(c, "layers", None)):
+        return base_root_at(c, t)
+    from ..character.motion import played_root
+
+    return played_root(c, t)
+
+
+def base_root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
+    """``root_at`` from the keys alone, without live in-betweens and layers."""
     if getattr(c, "blend", "euler") == "curves":
         got = _curves(c, t).root
         return None if got is None else (float(got[0]), float(got[1]), float(got[2]), float(got[3]))
@@ -116,7 +125,7 @@ def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool =
 
     fps = float(getattr(c, "fps", 24.0))
     post = None
-    if getattr(c, "blend", "euler") != "curves":
+    if getattr(c, "blend", "euler") != "curves" or getattr(c, "live", None) or getattr(c, "layers", None):
         def post(p):
             p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
             r = root_at(c, p.t / fps)
@@ -136,7 +145,16 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
-    when the caller has them."""
+    when the caller has them. Live in-betweens and layers (format 28) are included."""
+    if not (getattr(c, "live", None) or getattr(c, "layers", None)):
+        return base_pose_at(c, t, lim)
+    from ..character.motion import played_pose
+
+    return played_pose(c, t, lim)
+
+
+def base_pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
+    """``pose_at`` from the keys alone, without live in-betweens and layers."""
     if getattr(c, "blend", "euler") == "curves":
         return {j: v.copy() for j, v in _curves(c, t).rotations.items()}
     if not c.keys:
@@ -350,7 +368,8 @@ def motion_signature(c: Character, fps: float) -> tuple:
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
             repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"),
-            repr(sorted((getattr(c, "channels", None) or {}).items())))  # fmt: skip
+            repr(sorted((getattr(c, "channels", None) or {}).items())),
+            repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live")]))  # fmt: skip
 
 
 def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list[str], np.ndarray] | None:
@@ -1033,6 +1052,20 @@ class CharacterSolver:
         return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 
+def moves_until(c: Character) -> float:
+    """Seconds up to which the character's keys or layers move it; 0 when it stands still."""
+    from ..anim.curve import channel_parts
+    from ..anim.keys import frame
+
+    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+    for ly in getattr(c, "layers", None) or []:
+        for ch in () if ly.get("mute") else ly["channels"].values():
+            fs = [frame(k) for k in channel_parts(ch)[0]]
+            if len(fs) > 1:
+                last = max(last, max(fs) / float(c.fps))
+    return last
+
+
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
     (ZOZO takes moving colliders as keyframes): (times (K,), frames (K, V, 3), triangles (T, 3), friction).
@@ -1048,7 +1081,7 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     solver = CharacterSolver()
     try:
         solver.build(scene, device)
-        last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+        last = moves_until(c)
         n = int(math.ceil((last + after) * fps)) if last > 0 else 0
         frames = [solver.skin_mesh(c.name)[0]]
         for f in range(1, n + 1):

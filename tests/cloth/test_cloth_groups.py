@@ -79,7 +79,7 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     s.straps.append(Strap("strap", (0.2, 0.3, 1.3), (0.2, 0.3, 1.08), width=0.02, across=(1, 0, 0)))
     s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "buckle")]
     assert G.plan(s, available=on).group_of("buckle").backend == "unified"  # a free piece hanging on cloth
-    s.settings.cloth_unified_hung = False  # a file from before format 28
+    s.settings.cloth_unified_hung = False  # a file from before format 29
     assert G.plan(s, available=on).group_of("buckle").backend == "vbd"
 
 

@@ -76,7 +76,7 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
 
 def auto_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     """Why "auto" keeps this scene's cloth off the unified solver though the solver can run it (None = it may take
-    it): a file from before format 28 keeps VBD where a free piece hangs on cloth, as saved; so does a group with a
+    it): a file from before format 29 keeps VBD where a free piece hangs on cloth, as saved; so does a group with a
     modeled piece (a mesh ring), whose own surface its cloth points would push against."""
     refusal = scene_refusal(scene, solver)
     if refusal is not None:
@@ -89,7 +89,7 @@ def auto_refusal(scene: Scene, solver: str = "cloth") -> str | None:
         return None
     for a in scene.attachments:
         if a.target in hung:
-            return f"free hardware {a.target!r} hanging on {a.object} (a file from before format 28 keeps VBD)"
+            return f"free hardware {a.target!r} hanging on {a.object} (a file from before format 29 keeps VBD)"
     return None
 
 
@@ -284,7 +284,9 @@ class UnifiedClothSolver(ClothSolver):
         from splatchar.flesh.solver import FleshSettings
 
         sim = FleshSettings.preset(character.tier, **character.flesh).mode == "sim"
-        return sim and (two_way or len(character.keys) > 1)
+        from .character import moves_until
+
+        return sim and (two_way or moves_until(character) > 0.0)
 
     # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
     def _push_mesh(self, rebuild: bool, surf=None) -> None:
