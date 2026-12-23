@@ -327,8 +327,7 @@ def _v31_to_v32(d: dict) -> dict:
     nodes = g.get("nodes") if isinstance(g, dict) else None
     nodes = list(nodes.values()) if isinstance(nodes, dict) else nodes if isinstance(nodes, list) else []
     rows = [n.get("params") for n in nodes if isinstance(n, dict) and n.get("type") == "liquid_body"]
-    bodies = d.get("liquid_bodies")
-    for b in (*rows, *(bodies if isinstance(bodies, list) else [])):
+    for b in (*rows, *_list(d, "liquid_bodies")):
         if isinstance(b, dict):
             for k, v in old.items():
                 b.setdefault(k, v)
