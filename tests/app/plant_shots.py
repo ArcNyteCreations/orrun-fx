@@ -6,6 +6,7 @@ Not a pytest file: ``python tests/app/plant_shots.py <out> [name ...]``.
   view's milliseconds a frame and the process's memory; ``app_map``: a map of the person's own being drawn.
 - finals through ``render_final`` (Render Image's own path): woods at eye height, landscapes, a windfall, plants of other worlds
   at night, and tall grass in a gale without and with motion blur.
+- ``library``: the Library's pictures of landscapes and signs of life.
 Prints PLANTS <json> and the pictures as VK_SHOT lines. PLANTS_QUICK=1: tiny pictures for a smoke run."""
 
 from __future__ import annotations
@@ -238,12 +239,18 @@ def windows(out: Path, rep: dict) -> dict:
     return {"app_forest": window(forest), "app_map": window(drawn), "app_kilometre": window(kilometre)}
 
 
+def library(_name: str) -> None:
+    """The Library's own pictures of landscapes and signs of life, made again (the workflow gives a script no arguments)."""
+    if LP.main(["growth:", "life:"]):
+        raise RuntimeError("some Library pictures failed")
+
+
 def main(argv: list[str]) -> int:
     out, want = Path(argv[0] if argv else "plant_shots"), argv[1:]
     out.mkdir(parents=True, exist_ok=True)
     LP.skies()
     rep: dict = {}
-    jobs = windows(out, rep) | finals(out, rep)
+    jobs = windows(out, rep) | finals(out, rep) | {"library": library}
     bad = 0
     for name in want or jobs:
         t = time.perf_counter()
