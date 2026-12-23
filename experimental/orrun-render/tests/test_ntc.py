@@ -139,9 +139,9 @@ def test_neural_tier_frees_texels_and_renders_close(scene, baked):
     from orrunrender.slang import ntc as N
 
     _, model = baked
-    with SlangRenderer(scene, "vulkan") as r:
+    with SlangRenderer(scene, "vulkan", still=True) as r:
         full, full_bytes = r.render(8, seed=3), r.nbytes
-    with SlangRenderer(scene, "vulkan", textures="neural", ntc_settings=N.TrainSettings(**SMALL)) as r:
+    with SlangRenderer(scene, "vulkan", still=True, textures="neural", ntc_settings=N.TrainSettings(**SMALL)) as r:
         neural, neural_bytes = r.render(8, seed=3), r.nbytes
     texels = model.ntiles * model.r ** 2
     # the texel buffers (14 bytes a texel; this store has no occlusion tiles: 12) gave way to the model

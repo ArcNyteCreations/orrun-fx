@@ -19,7 +19,8 @@ import numpy as np
 import slangpy as spy
 
 from .. import matgraph
-from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas
+from .backend import is_cpu_adapter
+from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
 NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
@@ -904,7 +905,8 @@ class FilmRenderer(SlangRenderer):
     def _main_kernel(self) -> tuple:
         prog = self._program()
         # film v2: a film program built for the ray-tracing pipeline only (_rg) has no compute kernel
-        return prog, None if self._rg is not None else self.dev.create_compute_kernel(prog)
+        return prog, None if self._rg is not None else \
+            kept_pipeline(self.dev, prog, "compute", lambda: self.dev.create_compute_kernel(prog))
 
     def _program(self):
         feats = self.features()
@@ -944,22 +946,28 @@ class FilmRenderer(SlangRenderer):
             name, src, film = f"{name}_{self.graph_name}", src + head, film + code
         mod = self.dev.load_module_from_source(name, src + film)
         self._rg = None
-        if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
+        rt = self.film_rt
+        if rt is None:
+            rt = 0 if is_cpu_adapter(self.dev.info.adapter_name, 0) else 1
+        if rt and spy.Feature.ray_tracing in self.dev.features:
             # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
-            rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
-                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + film)
+            rmod = mod if rt == 1 else self.dev.load_module_from_source(
+                name + f"_ser{rt - 1}", src + f"#define FILM_SER {rt - 1}\n" + film)
             rprog = self.link([rmod], ["film_rg"])
-            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=self.rt_recursion,
-                                                        max_ray_payload_size=16)
-            self._rg = (pipe, self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"]))
+            rec = int(self.rt_recursion)
+            self._rg = kept_pipeline(self.dev, rprog, f"rt{rec}", lambda: (
+                self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=rec,
+                                                     max_ray_payload_size=16),
+                self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"])))
             return rprog  # no compute kernel: half the compile time (every render goes through the RT pipeline)
         return self.link([mod], ["film_main"])
 
     # Film v2 R0 (2026-12-20, MoonHome 4080, tools/slang/film_v2_profile.py): the film kernel run as a ray-generation
     # shader is 1.6-2.1x the same kernel in compute (head 43 -> 83-92 spp/s, body 65 -> 113), picture bit-identical,
     # and faster than every compute wavefront tried (state in buffers, separate walk / shadow / ray kernels): the
-    # default where the device has RT pipelines (lavapipe has them too). 0 = compute, 2 = + SER (3-4x slower).
-    film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
+    # default on GPUs with RT pipelines. 0 = compute, 2 = + SER (3-4x slower). None: lavapipe, which has RT pipelines
+    # too but takes about twice as long to compile one (minutes, on one core) and gains nothing, gets compute.
+    film_rt = int(os.environ["ORRUNRENDER_FILM_RT"]) if os.environ.get("ORRUNRENDER_FILM_RT") else None
     rt_recursion = int(os.environ.get("ORRUNRENDER_RT_RECURSION", "1"))  # the raygen traces inline only
     # Render settings (Cycles' Light Paths > Clamping): the largest light one sample adds at its first hit (direct)
     # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
@@ -1072,7 +1080,7 @@ class FilmRenderer(SlangRenderer):
 
     def link(self, modules: list, entries: list):
         extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
-        return self.dev.link_program(list(modules) + extra, [modules[0].entry_point(e) for e in entries])
+        return kept_program(self.dev, list(modules) + extra, entries)
 
     def load_program(self, file: str, entries: list):
         return self.link([self.dev.load_module(file)], entries)

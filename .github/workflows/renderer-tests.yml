@@ -25,9 +25,10 @@ jobs:
   test:
     name: renderer tests (CPU, Cycles agreement, ${{ matrix.part }})
     runs-on: ubuntu-latest
-    # two parts on two runners: one job ran 19-23 min on main and PR 454 (Slang FR8/FR9 on lavapipe) hit 35 min on
-    # a slow runner; the Slang lavapipe tests (most of the time) run beside the rest
-    timeout-minutes: 40  # + lavapipe film-mode tests (~8 min, in the slang part)
+    # two parts on two runners, four test processes on each. Nearly all the time is lavapipe compiling shaders, on one
+    # core a program: a test that only wants a still picture passes still=True, and the live view's tests (all in the
+    # core part) share one device (tests/conftest.py view_dev: its program takes 6 GB and minutes to compile)
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -56,9 +57,19 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/src
         run: for i in 1 2 3; do python -m orrunfx.components.cli install oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+      - name: Compiled shaders and photos of earlier runs
+        # Mesa keys a compiled program by its code, so an old cache can't give a wrong picture. The photos: Wikimedia
+        # rate-limits back-to-back downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.cache/orrun-bench/fr7/photos
+          key: renderer-tests-v1-${{ matrix.part }}-${{ hashFiles('experimental/orrun-render/src/orrunrender/slang/**') }}
+          restore-keys: renderer-tests-v1-${{ matrix.part }}-
       - name: Tests
         env:
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
           PYTHONPATH: ${{ github.workspace }}/src
           ORRUNFX_REQUIRE_OIDN: "1"  # the step above installed it: film mode's denoiser test must not skip
-        run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread ${{ matrix.select }}
+        run: python -m pytest -q -p no:cacheprovider -n 4 --dist loadgroup --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.select }}
