@@ -219,7 +219,7 @@ class Sheet:
         fade = cf.fade(c) if cf is not None else 0.0
         out["cliff"] = np.full_like(h, fade)
         if sp.depth > 0:
-            from orrunrender.ground import GEO_CELLS, displacement
+            from ..look.ground import GEO_CELLS, displacement
 
             n = np.stack([-gx * nz, -gy * nz, nz], -1).reshape(-1, 3)
             p = np.stack([X, Y, h], -1).reshape(-1, 3)

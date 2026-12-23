@@ -597,7 +597,7 @@ bundle = false
 source = "url"
 dest = "{components}/ground"
 env = { ORRUNFX_GROUND_DIR = "{dest}" }
-modules = ["orrunrender.ground"]
+modules = ["orrunfx.look.ground"]
 
 [[component.files]]
 url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_mud_rocks_01/brown_mud_rocks_01_diff_2k.jpg"

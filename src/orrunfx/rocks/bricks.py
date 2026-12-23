@@ -167,7 +167,7 @@ def drop_crumbs(store, vol: _Volume, share: float = 0.02, limit: int = 80_000_00
 
 def build(spec: RockSpec, look: RockLook | None = None, cell: float = 0.02, name: str = "rock", workers: int | None = None):
     """The rock as a brick store with its ground surface."""
-    from orrunrender.ground import GEO_CELLS, displacement
+    from ..look.ground import GEO_CELLS, displacement
 
     from ..unified.bricks import BrickStore
 

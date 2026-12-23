@@ -143,9 +143,8 @@ def tile_channels(store) -> dict:
 def store_ground(store, bs):
     """The store's ground surface (its ``ground`` palette and the voxel channel of the same name) for the renderer's
     copy ``bs`` of it, or None."""
-    from orrunrender.ground import Ground, corner_weights
-
     from ..fields.ground import CHANNEL
+    from ..look.ground import Ground, corner_weights
 
     pal = getattr(store, "ground", None)
     if pal is None or not store.levels or CHANNEL not in store.levels[0].voxels:

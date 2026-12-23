@@ -72,7 +72,7 @@ def open_sides(st) -> int:
 
 
 def test_the_app_and_the_renderer_know_the_same_surfaces():
-    from orrunrender.ground import MATERIALS
+    from orrunfx.look.ground import MATERIALS
 
     assert set(FG.MATERIALS) == set(MATERIALS)
 

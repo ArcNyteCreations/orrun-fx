@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The surface of terrain and rocks: scanned layers (rock, soil, moss, snow ...) mixed by weights that live in the
-bricks (docs/plans/rocks-and-ground.md). The renderer's side, with the textures, is ``orrunrender/ground.py``.
+bricks (docs/plans/rocks-and-ground.md). The textures and the shader's numpy twin are in ``orrunfx.look.ground``.
 
 A store with a ground surface carries ``store.ground`` (a :class:`Surface`: its layers and the cell their height was
 built into the shape at) and the voxel channel ``ground``: six layer weights, a tint (0.5 = none) and how much
@@ -17,7 +17,7 @@ import numpy as np
 CHANNEL = "ground"
 WIDTH = 8
 TINT, UP = 6, 7
-# the scanned materials a layer can be (orrunrender.ground.MATERIALS, which may not be installed where nodes load)
+# the scanned materials a layer can be (orrunfx.look.ground.MATERIALS, which is not loaded with the nodes)
 MATERIALS = ("grey rock", "granite", "scree", "dirt", "grass", "sand", "snow", "sandstone", "basalt", "limestone", "slate",
              "marble", "tuff", "moss", "lichen")
 # the outline a texture's height gets where the surface leans: laid on from above up to this lean, from the sides past it
@@ -26,17 +26,17 @@ UP_LO, UP_HI = 0.55, 0.85
 
 @dataclass(frozen=True)
 class Surface:
-    layers: tuple  # orrunrender.ground.Layer
+    layers: tuple  # orrunfx.look.ground.Layer
     cell: float = 0.0  # 0: the textures' height is not in the shape (their relief shows as shading only)
 
     def meta(self) -> dict:
-        from orrunrender.ground import layers_json
+        from ..look.ground import layers_json
 
         return json.loads(layers_json(self.layers, self.cell))
 
     @classmethod
     def from_meta(cls, d: dict) -> Surface:
-        from orrunrender.ground import layers_from_json
+        from ..look.ground import layers_from_json
 
         return cls(*layers_from_json(json.dumps(d)))
 
@@ -44,7 +44,7 @@ class Surface:
 def layers_of(materials, tints=None, scale: float = 1.0, height: float = 1.0, midlevel: float = 0.5, fine: float = 1.0) -> tuple:
     """The palette's layers. ``height`` 0: the textures' height is not built into the shape, so it is all shading, at its
     real size. ``midlevel`` (0..1): the height in a texture that stays on the shape's own surface."""
-    from orrunrender.ground import Layer
+    from ..look.ground import Layer
 
     tints = tints or [(1.0, 1.0, 1.0)] * len(materials)
     return tuple(Layer(m, tuple(t), float(scale), float(height) or 1.0, 0.5 - float(midlevel), float(fine)) for m, t in zip(materials, tints, strict=True))
