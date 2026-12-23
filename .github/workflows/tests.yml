@@ -30,7 +30,7 @@ jobs:
   where:
     # Windows tests run on GitHub's windows-latest first. The spare runner on Tora's PC (label pc-ci) is a last
     # resort: only when hosted jobs are already stuck waiting for a slot and the PC is idle with nothing queued,
-    # so they never wait on a busy or switched-off PC either. Fork PRs get
+    # so they never wait on a busy or switched-off PC either (off for now, issue 665: see the pick step). Fork PRs get
     # no secrets, so they always stay on GitHub's runners.
     # It also skips every test job for a pull request that only touches docs or notes (*.md, docs/,
     # LICENSE). A skipped job counts as passed for branch protection, so such PRs merge in a minute.
@@ -210,7 +210,9 @@ jobs:
         # Fork PRs never get the PC runner (the PC's job guard refuses them too; see packaging/runners).
         # Merge queue runs stay on GitHub's runners: the PC's guard refuses merge_group, and the queue's
         # check is the one that lands code on main, so it runs on the clean hosted image.
-        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # Off since 2026-12-23 (issue 665): on the PC every test that opens a Vulkan device crashed its worker. While
+        # this step is off, `windows` is windows-latest. Repository variable CI_PC_TESTS=on turns the PC back on.
+        if: vars.CI_PC_TESTS == 'on' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}  # empty on fork PRs, which then stay on GitHub's runners
           GH_ACTIONS_TOKEN: ${{ github.token }}

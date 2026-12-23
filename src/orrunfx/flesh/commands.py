@@ -16,7 +16,7 @@ from ..core import progress
 FLESH_COMMANDS = ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove")
 SETUP_STEPS = 10  # the words flesh/fit.py and flesh/tissue.py say on the way
 FLESH_READS = ("flesh_info", "flesh_test")
-QUALITY = {"draft": {"cell": 0.012, "substeps": 8}, "final": {"cell": 0.008, "substeps": 16}}  # finer pieces need smaller steps
+QUALITY = {"draft": {"cell": 0.012, "substeps": 8}, "final": {"cell": 0.008, "substeps": 24}}  # finer pieces need smaller steps
 # name -> (label, setting, low, high, what the ends mean); a slider goes 0..1 in even steps of ratio
 SLIDERS = {
     "flex": ("Flex strength", "flex", None, 1.5, "How much muscles tighten and bulge with the motion"),
@@ -31,6 +31,7 @@ FIXES = {"broke_down": ("The simulation broke down", {"substeps": 2}, "Take smal
          "inside_out_pct": ("Some tissue turned inside out", {"substeps": 2}, "Take smaller steps"),
          "crossed_pct": ("Skin passes through itself", {"substeps": 2}, "Take smaller steps"),
          "stretch_p99": ("Skin stretched to more than twice its size", {"fat": 0.5}, "Soften the fat"),
+         "longest": ("A bit of flesh is pulled out into a spike", {"substeps": 2}, "Take smaller steps"),
          "volume_pct": ("The body changes volume", {"volume": 4}, "Keep volume harder"),
          "muscle_pct": ("A muscle changes volume", {}, "No setting is known to help")}  # fmt: skip
 
