@@ -15,6 +15,7 @@ from .shape import Rock, RockSpec
 
 MAIN, BAND, FILL, MOSS, LICHEN, SNOW = range(6)
 LIPSCHITZ = 1.9  # tests/rocks measures it
+CRUST = (2.8, 2.5, 2.4)  # the lichen scan is of near-black rock: lifted to the pale grey-green of a crust, or a patch reads as a hole
 VOLUME = 72  # cells along the longest side of the coarse volume lean and hollows are read from
 
 
@@ -39,7 +40,7 @@ def layers(spec: RockSpec, look: RockLook) -> tuple:
     t = spec.type
     m = np.asarray(look.tint, float)
     mats = (t.main, t.band, look.fill, "moss", "lichen", "snow")
-    tints = (tuple(m * t.main_tint), tuple(m * t.band_tint), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1))
+    tints = (tuple(m * t.main_tint), tuple(m * t.band_tint), (1, 1, 1), (1, 1, 1), CRUST, (1, 1, 1))
     # the scans are of rock faces a metre or two wide: a stone smaller than that wears them smaller, relief and all
     g = float(np.prod(spec.size)) ** (1 / 3) * (0.35 if spec.form == "pile" else 1.0)
     return FG.layers_of(mats, tints, scale=look.texture_size * min(g / 0.9, 1.0), height=look.depth, midlevel=look.midlevel, fine=look.fine)
@@ -108,7 +109,10 @@ def weights(rock: Rock, look: RockLook, p, n, hollow, lift) -> tuple[np.ndarray,
     low = np.clip(hollow - 0.35 * lift, -1, 1)
     fill = look.dirt * np.clip(1.6 * _step(0.12, 0.5, low) + 1.2 * _step(0.6, 0.95, up) * _step(-0.3, 0.4, a), 0, 1)
     moss = _step(1 - 1.25 * look.moss, 1.35 - 1.25 * look.moss, 0.42 + 0.34 * up + 0.25 * a + 0.35 * low) if look.moss > 0 else 0
-    lich = _step(1.05 - 0.95 * look.lichen, 1.3 - 0.95 * look.lichen, 0.5 + 0.55 * b + 0.12 * up) if look.lichen > 0 else 0
+    lich = 0
+    if look.lichen > 0:  # ragged crusts: patches broken up by ever finer noise, never round spots
+        c = 0.5 * N.smooth(p * np.float32(27.0 / size), s + 305) + 0.35 * N.smooth(p * np.float32(61.0 / size) + 3.3, s + 306)
+        lich = _step(1.05 - 0.95 * look.lichen, 1.25 - 0.95 * look.lichen, 0.5 + 0.4 * b + 0.45 * c + 0.12 * up)
     snow = _step(1 - look.snow, 1.18 - look.snow, up + 0.12 * b) if look.snow > 0 else 0
     left = np.ones(len(p), np.float32)
     for k, v in ((SNOW, snow), (MOSS, moss), (LICHEN, lich), (FILL, fill)):
