@@ -73,7 +73,8 @@ CASES = {
 @pytest.mark.parametrize("case", CASES)
 def test_light_samples_agree_with_rays(case):
     sc, spectral = CASES[case]()
-    a, b = _look(sc, True, 8192, spectral), _look(sc, False, 16384, spectral, seed=9)
+    k = 6 if case == "fire_on_gloss" else 1  # one run of the fire is 1.4 % noise, too much to check 2 %; over four seeds both agree to 0.2 %
+    a, b = _look(sc, True, 8192 * k, spectral), _look(sc, False, 16384 * k, spectral, seed=9)
     lit = b[3:]  # the floor and the gas in front of it
     assert lit.mean() > 0.003
     assert a[3:].mean((0, 1)) == pytest.approx(lit.mean((0, 1)), rel=0.02, abs=0.01 * lit.mean())
