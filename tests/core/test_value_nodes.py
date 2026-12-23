@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Value nodes on geometry (docs/VALUES.md)."""
 
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,18 +9,22 @@ from orrunfx.core import nodegraph as N
 from orrunfx.core import value_use as U
 from orrunfx.core import values as V
 from orrunfx.core.geometry import Geometry, GeometryError
+from orrunfx.fields.model import FieldModel
 
 VALUE = [k for k in N.NODE_TYPES if N.NODE_TYPES[k].category == "value"]
+
+
+VIEW = {"eye": [4.0, -6.0, 3.0], "target": [0.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0], "fov": 35.0, "width": 1920, "height": 1080}
 
 
 def run(name, /, _frame=0, **kw):
     """Cook one node: inputs and settings by name; its only output, or all of them."""
     t = N.NODE_TYPES[name]
     ins = {s.name for s in t.inputs}
-    given = {k: v for k, v in kw.items() if k in ins and (k not in t.params or V.is_value(v) or isinstance(v, Geometry))}
+    given = {k: v for k, v in kw.items() if k in ins and (k not in t.params or V.is_value(v) or isinstance(v, (Geometry, FieldModel)))}
     p = {**t.defaults, **{k: v for k, v in kw.items() if k not in given}}
     assert set(p) == set(t.params), sorted(set(p) ^ set(t.params))
-    ctx = SimpleNamespace(node_id="n", frame=_frame, fps=24.0, dt=None, step=1 / 24, time=_frame / 24, iteration=0)
+    ctx = N.Ctx("n", _frame, view=VIEW)
     out = t.cook(ctx, {s.name: given.get(s.name) for s in t.inputs}, p)
     return next(iter(out.values())) if len(out) == 1 else out
 
@@ -38,11 +41,27 @@ def quads(n=4):
     return g
 
 
+def wired(name):
+    """What a value node looks at: a surface, a volume, a curve or a rig."""
+    kind = name.split("_")[0]
+    if name == "value_choose":
+        return {"first": V.const(2.0)}
+    ends = [s.name for s in N.NODE_TYPES[name].inputs if s.type == "geometry"]
+    if name == "scene_bone":
+        return {"field": run("rig", field=run("field_sphere"))}
+    if kind == "volume":
+        return dict.fromkeys(ends, run("volume_from_value", voxel=0.25))
+    if kind == "curve":
+        return dict.fromkeys(ends, Geometry.from_polys(quads().P[:5], [[0, 1, 2, 3, 4]], closed=False))
+    g = quads()
+    g.set_attrib("point", "uv", np.asarray(g.P) / 4)
+    return dict.fromkeys(ends, g)
+
+
 @pytest.mark.parametrize("name", VALUE)
 def test_every_value_node_gives_numbers(name):
     t = N.NODE_TYPES[name]
-    wired = {"first": V.const(2.0)} if name == "value_choose" else {}
-    out = run(name, **wired)
+    out = run(name, **wired(name))
     for v in out.values() if isinstance(out, dict) else [out]:
         got = U.Here(quads()).read(v)[0]
         assert len(got) == 25 and np.isfinite(got).all()
