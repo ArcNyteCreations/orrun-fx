@@ -3317,6 +3317,7 @@
    "fine": 1.0,
    "largest": 1.0,
    "lean": 2.0,
+   "leaves": "in finals",
    "name": "trees",
    "patch": 0.0,
    "patches": 20.0,
@@ -5739,6 +5740,7 @@
    "grass_to": 140.0,
    "kind": "broadleaf forest",
    "layers": "",
+   "leaves": "in finals",
    "seed": 1,
    "size": 0.0
   }
@@ -6226,7 +6228,9 @@
   ],
   "params": {
    "align": 0.0,
+   "amount": 0,
    "apart": 0.0,
+   "axis": "z",
    "by_hand": "",
    "by_high": 1.0,
    "by_low": 0.0,
@@ -6252,6 +6256,7 @@
    "in_order": false,
    "keep_turn": false,
    "lean": 0.0,
+   "lean_least": 0.0,
    "least": 0.0,
    "margin": 10.0,
    "move": [
@@ -6273,6 +6278,7 @@
    "scale_high": 1.2,
    "scale_low": 0.8,
    "seed": 1,
+   "shown": 1.0,
    "sink": 0.0,
    "size": 0.0,
    "size_high": 1.0,

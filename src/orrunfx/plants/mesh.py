@@ -115,6 +115,8 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
             if not keep.any():
                 continue
             P, T, who, turn = fo.tubes(sk, k, keep, radius)
+            if not len(T):
+                continue
             parts.append((P, T, np.column_stack([path[who], turn, sk.R[who]])))
     if not parts:
         return None

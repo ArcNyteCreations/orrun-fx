@@ -284,7 +284,7 @@ def fallen(s: Species, age: float | None = None, seed: int = 0, stage: int = 1, 
         cut = 0.0
     else:
         top = float(sk.P[trunk, 2].max())
-        cut = break_at or (rng.uniform(0.25, 0.5) if how == "cut" else float(np.clip(rng.lognormal(0.35, 0.6), 0.4, 0.45 * top)))
+        cut = min(break_at, 0.9 * top) or (rng.uniform(0.25, 0.5) if how == "cut" else float(np.clip(rng.lognormal(0.35, 0.6), 0.4, 0.45 * top)))
         sk, i = _split(sk, trunk, cut)
         up = _above(sk, i)
         cut = float(sk.P[i, 2])
@@ -339,7 +339,7 @@ def fallen(s: Species, age: float | None = None, seed: int = 0, stage: int = 1, 
     if how != "uprooted":
         d = lay.dirs()[min(first + 1, len(lay) - 1)]
         out.append(broken_end(q, lay.P[first], -d, float(lay.R[first]) * 0.99, seed + 1, how, grey))
-    out += _moved(leafy, M, foot + [0, 0, lift] - about @ M.T)
+    out += [_only(x, x.P[:, 2] > -0.08) for x in _moved(leafy, M, foot + [0, 0, lift] - about @ M.T)]  # (what is under the ground broke off)
     if how == "uprooted":
         plate = root_plate(q, max(girth, 0.03), seed, r)
         out += _moved(plate, M, lay.P[first] - [0.05 * girth, 0, 0])
@@ -416,6 +416,7 @@ def limb(s: Species, age: float | None = None, seed: int = 0, stage: int = 2, si
     r = STAGES[stage]
     q = rotten(s, r)
     rng = np.random.default_rng([int(seed) & 0x7FFFFFFF, 85])
+    r = replace(r, least=min(r.least, 0.35 * size))  # (a branch this thick is still there)
     sk = wood_of(q, s.age if age is None else age, seed % 7)
     starts = np.flatnonzero((sk.parent >= 0) & ~sk.main)
     near = np.argsort(np.abs(np.log(sk.R[starts] / size)))[:8]

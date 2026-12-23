@@ -347,7 +347,21 @@ def earth(e: Engine, grass: float = 1.0, rise: float = 0.7) -> None:
     e.connect("land", "terrain", "bumps", "terrain")
     e.connect("bumps", "terrain", "soil", "terrain")
     e.connect("soil", "terrain", "ground", "terrain")
-    e.set_node_flag("ground", "display")
+    earthy(e, "ground", grass)
+
+
+def earthy(e: Engine, node: str, grass: float) -> None:
+    """Soil with patches of short green on the field model ``node`` makes."""
+    soil, green = (0.115, 0.082, 0.052), (0.062, 0.070, 0.026)
+    e.create_node("paint_fill", "earth", {"albedo": list(soil), "set_roughness": True, "roughness": 0.95})
+    e.create_node("mask_noise", "patches", {"scale": 2.5, "octaves": 6, "roughness": 0.65, "lo": max(0.0, 0.6 - 0.6 * grass), "hi": 1.0 - 0.4 * grass})
+    e.create_node("paint_fill", "uneven", {"albedo": list(green if grass > 0.2 else (0.21, 0.165, 0.11))})
+    e.connect("patches", "mask", "uneven", "mask")
+    e.create_node("field_paint", "painted_ground", {"resolution": 512})
+    e.connect("earth", "layers", "uneven", "layers")
+    e.connect("uneven", "layers", "painted_ground", "layers")
+    e.connect(node, "field", "painted_ground", "field")
+    e.set_node_flag("painted_ground", "display")
 
 
 def newest(e: Engine, *types: str) -> str:

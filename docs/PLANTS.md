@@ -119,7 +119,10 @@ keyframed rushes its gusts past plants while it changes; the node's own keyframe
 
 ## Distance
 
-Four levels: close, near, middle, far. Simpler ones have fewer, larger leaves. How much larger, how many twigs, and a slight tint are
+In a final, the nearest trees of each kind (14 at most, within 2.5 times their height) have every one of their leaves, at its true size;
+*Every leaf up close* turns that on in the view too, or off. Conifers have too many needles for that and get 2 million between them.
+
+Everywhere else there are four levels: close, near, middle, far. Simpler ones have fewer, larger leaves. How much larger, how many twigs, and a slight tint are
 solved so that the plant covers the same part of the picture in the same colour (`python -m orrunfx.plants.match` writes
 `plants/data/levels.json`; run it after a species' numbers change). `tests/plants/test_match.py` holds both within 5 %. A species
 you made yourself is solved the first time it is drawn far away.
@@ -130,9 +133,9 @@ Read from Blender 5.3.1 and its add-ons: names only, no code.
 
 | Blender | Here |
 |---|---|
-| Scatter on Surface | Scatter Things: density or amount, even or loose, distance apart, masks, align, offset, random turn, scale, flip |
+| Scatter on Surface | Scatter Things: density or amount, share shown in the view, even or loose, distance apart, masks, align and which side is up, offset, random turn, scale, flip |
 | Instance on Elements; instancing on vertices and faces | Copies on Points, Copies on Parts (pick by number or at random, scale by face area, corner and edge offsets) |
-| Randomize Transforms, Random Rotation | Vary Copies |
+| Randomize Transforms, Random Rotation | Vary Copies; Scatter Things has *Lean at least* and *Lean by chance* for the least and most zenith |
 | Array | Array of Copies |
 | Particle instancing (weights, pick random, whole collection, keep rotation and scale) | Scatter Things: shares, in order, together, keep its own turn |
 | Children (count, radius, roundness, length, parting) | Duplicate Curves, Fur, partings in Groom Strokes |
@@ -155,6 +158,7 @@ growth is *grow*.
 
 - **Hair Dynamics' Stretchiness, Time Scale and randomness settings.** Our fibres keep their length exactly, and run in real time;
   to vary stiffness, vary thickness.
+- **Collider's Softness, Margin, Filter and Error Threshold.** Fibres touch at their own thickness, and what they touch is what you wire in.
 - **Sapling's armature.** Wind needs none here, and a plant can't be posed bone by bone. Bend it with curves or trims.
 - **Blender's viewport particle display options** and its **boids, fluid and keyed particle solvers**: not plant features.
 

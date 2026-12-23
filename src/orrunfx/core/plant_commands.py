@@ -216,7 +216,7 @@ class PlantCommands:
         used = next((nodes[ln["from"]] for ln in self.scene.graph["links"] if ln["to"] == made.get("plants") and ln["in"] == "climate"), None)
         if used is not None and used["type"] == "climate" and "kind" in used["params"]:
             now = used["params"]["kind"]
-            if now in KINDS and suits(mixes, now) < 0.05:
+            if now in KINDS and now != lives and suits(mixes, now) < 0.05:
                 out["note"] = f"{kind} can't live in the scene's {now} climate, so little or nothing grows; it does well in {lives} (pass climate={lives!r})"
         return out
 

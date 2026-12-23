@@ -45,6 +45,14 @@ def new(name: str, join: str = "add") -> dict:
     return check({"name": name, "join": join, "most": 1.0, "marks": []})
 
 
+def _finite(v) -> bool:
+    if isinstance(v, dict):
+        return all(map(_finite, v.values()))
+    if isinstance(v, list | tuple):
+        return all(map(_finite, v))
+    return not isinstance(v, float) or np.isfinite(v)
+
+
 def check(m: dict) -> dict:
     """``m`` if it is a map that can be used, or a :class:`MapError` that says what is wrong with it."""
     name = str(m.get("name", "")).strip()
@@ -53,6 +61,8 @@ def check(m: dict) -> dict:
     if m.get("join", "add") not in JOINS:
         raise MapError(f"{name}: join must be one of {', '.join(JOINS)}")
     for i, k in enumerate(m.get("marks") or []):
+        if not isinstance(k, dict) or not _finite(k):
+            raise MapError(f"{name}, mark {i + 1}: a mark is made of plain numbers, none of them endless or missing")
         if k.get("kind") not in MARKS:
             raise MapError(f"{name}, mark {i + 1}: kind must be one of {', '.join(MARKS)}")
         if k["kind"] == "fill" and k.get("of") not in FILLS:

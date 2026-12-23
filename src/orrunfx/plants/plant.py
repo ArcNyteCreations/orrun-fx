@@ -64,6 +64,9 @@ def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: f
         h, w = s.grown_size(age, vigour, open_)
         if open_ > 0:  # in the open the crown comes further down
             r = replace(r, base=r.base * (1.0 - 0.6 * open_))
+        few = min(1.0, 2.0 * s.tall(age) / max(s.tall(s.age), 1e-6)) ** 0.6
+        if few < 1.0:  # a young tree hasn't grown all its branches yet
+            r = replace(r, branches=(r.branches[0], *(max(2, int(round(n * few))) if n else 0 for n in r.branches[1:])), rings=max(3, int(round(r.rings * few))) if r.rings else 0)
         sk = rules.sized(r, h, w, seed)
         if around is not None and around.prune is not None:
             sk = sk.only(np.asarray(around.prune(sk.P), bool) | (sk.parent < 0))
@@ -73,7 +76,9 @@ def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: f
     else:
         sk = grow(s, age, seed, vigour, open_, around, detail)
         sk.R = radii(sk, s.wood.tip, s.wood.power, max(s.trunk(age) / 200.0 * vigour, s.wood.tip * 1.5) / max(1, b.stems) ** (1.0 / s.wood.power), s.wood.flare, s.wood.flare_height)
-    sk = bent(sk, b.droop, b.tips_up)
+    # (the shoots of a young tree are light)
+    young = min(1.0, (float(sk.R.max()) / 0.08) ** 2) if b.how == "rules" and len(sk) else 1.0
+    sk = bent(sk, b.droop, b.tips_up, 0.02 * young)
     if b.how == "rules" and r.hang_to > 0:  # every shoot at its own height, so the hem is ragged
         low = r.hang_to * h * (0.4 + 1.2 * unit(hash2(np.floor(sk.P[:, 0] / 0.12), np.floor(sk.P[:, 1] / 0.12), int(seed))))
         sk = sk.only((sk.P[:, 2] >= low) | (sk.order == 0) | (sk.parent < 0))

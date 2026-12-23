@@ -103,8 +103,22 @@ _MADE: OrderedDict = OrderedDict()
 _MOST = 400
 
 
-def made(s: Species, age: float, seed: int, state: State, level: str, vigour: float = 1.0, open_: float = 0.0, thinner: float = np.inf):
-    """A plant's geometry, kept for the next one who wants the same."""
+NEEDLES = ("needle", "scale")
+
+
+def whole(s: Species, share: float) -> Level:
+    """A plant with each of its leaves, every one a copy of a finely made leaf. Needles are too many for that: they are drawn as
+    triangles, ``share`` of the 4 million that all trees of a kind may have."""
+    if s.leaf.outline in NEEDLES:
+        return Level(0, int(2_000_000 * share), 4, True, 0, held=True)
+    return Level(1, ALL, 4, True, 0, apart=True)
+
+
+ALL = 90_000  # leaves: about as many as a large beech has
+
+
+def made(s: Species, age: float, seed: int, state: State, level: str | float, vigour: float = 1.0, open_: float = 0.0, thinner: float = np.inf):
+    """A plant's geometry, kept for the next one who wants the same. ``level``: one of LEVELS, or a number for all its leaves (see whole)."""
     k = (s, round(age, 6), seed, astuple(state), level, vigour, open_, thinner)
     try:
         hash(k)
@@ -112,10 +126,12 @@ def made(s: Species, age: float, seed: int, state: State, level: str, vigour: fl
         k = repr(k)
     g = _MADE.get(k)
     if g is None:
-        L = LEVELS[level]
+        L = whole(s, level) if not isinstance(level, str) else LEVELS[level]
         g = geometry(plant(s, age, seed, state, L.detail, L.budget, vigour, open_), L, thinner)
         _MADE[k] = g
         while len(_MADE) > _MOST:
             _MADE.popitem(last=False)
+        for old in [q for q in _MADE if isinstance(q, tuple) and not isinstance(q[4], str)][:-24]:  # (these are large)
+            del _MADE[old]
     return g
 

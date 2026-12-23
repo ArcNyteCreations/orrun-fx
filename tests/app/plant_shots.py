@@ -82,9 +82,8 @@ def finals(out: Path, rep: dict) -> dict:
 
     def windfall(name):
         e, _ = landscape("mixed forest", size, 0.3)
-        fallen = e.plants_add("fresh windfall", size=size, density=2.0)["nodes"]
-        old = e.plants_add("old logs", size=size, density=2.0)["nodes"]
-        rep["windfall_nodes"] = [fallen, old]
+        for what in ("leaf litter", "old logs", "fresh windfall"):
+            e.life_add(what, size=size, density=1.0 if what == "leaf litter" else 2.0)
         LP.crowd(e, LP.newest(e, "scatter_things"), 24.0, 16.0, 11.0)
         final(e, name, out, rep)
 
@@ -146,6 +145,9 @@ def windows(out: Path, rep: dict) -> dict:
     def ground(w, width: float, cell: float) -> None:
         do(w, "create_node", type="terrain_preset", name="land", params={"preset": "hills"})
         do(w, "terrain_build", size=width, cell=cell)
+        LP.earthy(w.engine, "terrain_build", 0.4)
+        w._refresh_scene()
+        quiet(w)
 
     def grab(w, name: str, shading: str) -> None:
         vp, ms = w.viewport, []

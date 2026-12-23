@@ -15,7 +15,7 @@ from .. import climate as C
 from ..scatter import Layer, Placed, ScatterError, scatter
 from ..terrain.fmath import hash2, rehash, unit
 from .plant import State
-from .shape import LEVELS, made
+from .shape import LEVELS, NEEDLES, made
 from .species import Species
 
 LOW = ("grass", "moss", "rosette", "stem", "mushroom")  # small enough to stand in patches
@@ -49,6 +49,7 @@ class Now:
     eye: tuple | None = None  # plants further off are made more simply
     fine: float = 1.0  # above 1: more detail further away
     maps: object = None
+    whole: bool = False  # the nearest trees have every leaf; else large ones stand for many
 
 
 def age_of(s: Species, share, most: float) -> np.ndarray:
@@ -97,6 +98,10 @@ def lay(ground, m: Mix, now: Now, before=()) -> Placed:
         to = m.seen_to * now.fine
         L = replace(L, camera={"eye": now.eye, "fade_from": 0.55 * to, "fade_to": to})
     return scatter(ground, L, before, now.maps)
+
+
+WHOLE = 2.5  # heights away within which a tree has all its leaves in a final
+WHOLE_MOST = 14  # trees of a kind at most, the nearest
 
 
 def _level(d, tall, fine) -> np.ndarray:
@@ -153,16 +158,22 @@ def grown(p: Placed, m: Mix, now: Now):
         lv = np.full(len(rows), 1 if len(rows) < 60 else 2) if dist is None else _level(dist[rows], tall[rows] if not m.patch else np.maximum(tall[rows], m.patch), now.fine)
         far = lv == 3
         seed[far] = 0
+        if now.whole and dist is not None and s.form in ("tree", "palm") and not m.patch:  # their own leaves can be told apart
+            near = dist[rows] / np.maximum(tall[rows], 0.15) / max(now.fine, 1e-3)
+            by = np.argsort(near, kind="stable")[:WHOLE_MOST]
+            by = by[near[by] < WHOLE]
+            lv[by], seed[by] = -1, 0 if s.leaf.outline in NEEDLES else seed[by] % 2
         if m.patch:
             lv = np.maximum(lv, 1)
         combo = np.stack([step, seed, st, lv], 1)
         kinds, own = np.unique(combo, axis=0, return_inverse=True)
         own = own.reshape(-1)
+        each = round(1.0 / max(int((kinds[:, 3] < 0).sum()), 1), 4)
         for i, (a, sd, si, level) in enumerate(kinds):
             q = (k, a, sd, si, level)
             if q not in ref:
                 ref[q] = len(refs)
-                refs.append((s, int(sd), states[si], names[level], m.patch, m.tufts, float(years[a])) if m.patch else (s, float(years[a]), int(sd) + 101 * int(a), states[si], names[level], 1.0, m.open_))
+                refs.append((s, int(sd), states[si], names[level], m.patch, m.tufts, float(years[a])) if m.patch else (s, float(years[a]), int(sd) + 101 * int(a), states[si], names[level] if level >= 0 else each, 1.0, m.open_))
             r = rows[own == i]
             which[r] = ref[q]
             # the shape stands at its own height; A already holds the share

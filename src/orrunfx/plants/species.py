@@ -189,6 +189,13 @@ class Needs:
     turn_time: float = 32.0  # days it takes
 
 
+HEADS = ("none", "ear", "plume", "flower")
+# numbers a plant can't grow outside of
+LIMITS = {"crown.height": (0.02, 300.0), "crown.height_rate": (0.1, 10_000.0), "crown.girth": (0.001, 50.0), "crown.width": (0.001, 50.0), "crown.width_power": (0.0, 3.0),
+          "branching.vary": (0.0, 180.0), "branching.gnarl": (0.0, 180.0), "branching.stems": (1, 200), "branching.space": (0.02, 5.0),
+          "wood.power": (1.0, 6.0), "wood.tip": (0.0001, 0.5), "wood.flare": (0.0, 20.0), "rules.levels": (1, 4)}  # fmt: skip
+
+
 # plants without wood: their radius from their height and from their foot
 LOW = {"grass": (1.15, 0.0), "rosette": (1.05, 0.0), "stem": (0.3, 1.5), "vine": (0.75, 0.0), "mushroom": (0.0, 1.15), "moss": (0.0, 1.35)}
 

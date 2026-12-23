@@ -173,14 +173,15 @@ def radii(sk: Skeleton, tip: float, power: float, base: float, flare: float = 1.
     return r
 
 
-def bent(sk: Skeleton, amount: float, up: float = 0.0) -> Skeleton:
+def bent(sk: Skeleton, amount: float, up: float = 0.0, load: float = 0.02) -> Skeleton:
     """``sk`` hanging under its own weight. Each joint turns by the weight beyond it times how far out that hangs, over the
-    fourth power of its thickness, so thick wood stays and long thin wood droops. ``up``: tips that turn up again."""
+    fourth power of its thickness, so thick wood stays and long thin wood droops. ``up``: tips that turn up again.
+    ``load``: what each tip carries, kg."""
     if amount <= 0.0 and up <= 0.0:
         return sk
     by, par = groups(sk.parent), sk.parent
     L = sk.lengths()
-    mass = 900.0 * np.pi * sk.R**2 * L + 0.02 * sk.tips()
+    mass = 900.0 * np.pi * sk.R**2 * L + load * sk.tips()
     M = inward(par, mass, by)
     C = np.column_stack([inward(par, mass * sk.P[:, k], by) for k in range(3)]) / np.maximum(M, 1e-12)[:, None]
     arm = C - sk.P

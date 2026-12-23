@@ -14,6 +14,7 @@ import numpy as np
 from .. import usermaps as M
 from ..scatter import Along, Ground, Land, Placed, ScatterError, Skin, Within, scatter, trails
 from ..terrain.core import Terrain
+from ..terrain.fmath import hash2, unit
 from ..terrain.shapes import TerrainError
 from . import instances as I
 from .geometry import Geometry
@@ -359,9 +360,15 @@ CAMERA = {"cull": flag("Only in view", help="Leaves out what the camera doesn't 
           "least": num("But keep", 0.0, 0.0, 1.0, (0.0, 1.0), help="Share that stays however far")}  # fmt: skip
 
 
+# turns that stand a thing's own x, y or -z, -y, -x up
+STANDS = {"x": np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]), "y": np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]),
+          "-x": np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]]), "-y": np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]), "-z": np.diag([1.0, -1.0, -1.0])}  # fmt: skip
+
+
 @geo_node("scatter_things", "Scatter Things", options={
           "name": text("Layer name", "things", "Later layers find this one by its name", 60), "on": pick("On", ONS, "surface"),
-          "density": num("Density", 0.1, 0.0, 1e6, (0.0, 10.0), "", "Places a m² (a metre along curves, a m³ inside)", 0.01, 4), "even": flag("Even", True, "Spread out, or wholly by chance"),
+          "density": num("Density", 0.1, 0.0, 1e6, (0.0, 10.0), "", "Places a m² (a metre along curves, a m³ inside)", 0.01, 4),
+          "amount": whole("Amount", 0, 0, 20_000_000, (0, 10_000), "How many places in all, before rules take some away; 0: by density"), "shown": num("Shown in the view", 1.0, 0.0, 1.0, (0.0, 1.0), help="Share of them drawn while you work. Finals always have all"), "even": flag("Even", True, "Spread out, or wholly by chance"),
           "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)), "weights": text("Shares", "", "How often each thing is picked, in the order they are wired: 3, 1, 1. Empty: all the same", 4096),
           "in_order": flag("Take turns", help="Things follow each other in place of being picked by chance"), "together": flag("All together", help="Every place gets all the things, as they stand to each other"),
           "patches": num("Patches", 0.0, 0.0, 1e5, (0.0, 100.0), "m", "The same thing gathers in patches this large"), "apart": num("Least distance", 0.0, 0.0, 1e5, (0.0, 20.0), "m"),
@@ -371,7 +378,8 @@ CAMERA = {"cull": flag("Only in view", help="Leaves out what the camera doesn't 
           "scale_axes": vec("Stretch by chance", (0.0, 0.0, 0.0), help="Extra change along each axis, a share", soft=(0.0, 1.0), lo=0.0, hi=1.0),
           "scale_by": text("Size by", "", "A fact, attribute or map that changes the size", 60), "by_low": num("From value", 0.0, -1e9, 1e9, (0.0, 1.0)), "by_high": num("To value", 1.0, -1e9, 1e9, (0.0, 1.0)),
           "size_low": num("Size at the first", 1.0, 0.0, 1e3, (0.0, 2.0)), "size_high": num("Size at the second", 1.0, 0.0, 1e3, (0.0, 2.0)),
-          "align": num("Follow the ground", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 upright, 1 square to it"), "lean": num("Lean by chance", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0),
+          "align": num("Follow the ground", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 upright, 1 square to it"), "axis": pick("Up is", ("z", "y", "x", "-z", "-y", "-x"), "z", "Which way of the thing stands up from the ground"),
+          "lean": num("Lean by chance", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0), "lean_least": num("Lean at least", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0),
           "turn_low": num("Turn from", 0.0, -1e6, 1e6, (-180.0, 360.0), "°", step=1.0), "turn_high": num("Turn to", 360.0, -1e6, 1e6, (-180.0, 360.0), "°", step=1.0),
           "face": pick("Look", ("any way", "downhill", "uphill", "along", "point", "away"), "any way", "What a turn of 0 looks at (+y of the thing)"), "face_at": vec("Point", (0.0, 0.0, 0.0), "m"),
           "up": num("Lift", 0.0, -1e5, 1e5, (-1.0, 1.0), "m"), "sink": num("Sink", 0.0, -10.0, 10.0, (0.0, 0.5), help="A share of its size"), "move": vec("Move by chance", (0.0, 0.0, 0.0), "m", "Along the ground and up", (0.0, 1.0), 0.0),
@@ -397,11 +405,20 @@ def _scatter(G, S, p, ctx):
         where, near, own = rules_in(G["rules"])
         L = {"name": p["name"].strip() or "things", "weights": w, "size": radii, "where": where, "near": near, "camera": camera_of(ctx, p), "by_hand": from_json(p["by_hand"], "the hand edits", {}),
              "scale": (p["scale_low"], p["scale_high"]), "turn": (p["turn_low"], p["turn_high"]), "face": "" if p["face"] == "any way" else p["face"]}  # fmt: skip
-        L |= {k: p[k] for k in ("density", "even", "seed", "in_order", "patches", "apart", "room", "clump", "clump_size", "scale_even", "scale_axes", "align", "lean", "face_at", "up", "sink", "move", "flip")}
+        L |= {k: p[k] for k in ("density", "even", "seed", "in_order", "patches", "apart", "room", "clump", "clump_size", "scale_even", "scale_axes", "align", "lean", "lean_least", "face_at", "up", "sink", "move", "flip")}
         if p["scale_by"].strip():
             L["scale_by"] = ({"what": p["scale_by"].strip(), "low": p["by_low"], "high": p["by_high"], "from": p["size_low"], "to": p["size_high"]},)
         maps = maps_of([*(G["maps"] or []), *own])
-        return things, scatter(ground_of(G, p["on"], box_of(p, G), maps=maps), L, placed_of(G["before"]), maps)
+        ground = ground_of(G, p["on"], box_of(p, G), maps=maps)
+        if p["amount"]:
+            size = ground.area()
+            L["density"] = p["amount"] / size if size > 0 else 0.0
+        d = scatter(ground, L, placed_of(G["before"]), maps)
+        if p["shown"] < 1.0 and not ctx.final:
+            d = d.take(unit(hash2(d.id & 0xFFFFFFFF, d.id >> 32, 7, 409)) < p["shown"])
+        if p["axis"] != "z":
+            d.A = d.A @ STANDS[p["axis"]]
+        return things, d
 
     things, d = said(ctx, run)
     pts = Geometry.from_points(d.P)

@@ -42,6 +42,7 @@ class Layer:
     scale_by: tuple = ()  # ({"what", "low", "high", "from", "to"}, ...)
     align: float = 0.0  # 0 upright .. 1 square to the ground
     lean: float = 0.0  # degrees by chance
+    lean_least: float = 0.0  # and never less than this
     turn: tuple = (0.0, 360.0)
     face: str = ""  # one of FACES: what a turn of 0 looks at
     face_at: tuple = (0.0, 0.0, 0.0)
@@ -265,9 +266,9 @@ def _stand(L: Layer, s: Spots, scale) -> tuple[np.ndarray, np.ndarray]:
     R = np.stack([np.cross(y, z), y, z], 2)
     a, b = L.turn
     R = _spin(z, np.radians(a + (b - a) * u(21))) @ R
-    if L.lean:
+    if L.lean or L.lean_least:
         w = 2 * np.pi * u(22)
-        R = _spin(np.column_stack([np.cos(w), np.sin(w), 0 * w]), np.radians(L.lean) * np.sqrt(u(23))) @ R
+        R = _spin(np.column_stack([np.cos(w), np.sin(w), 0 * w]), np.radians(np.sqrt(L.lean_least**2 + (max(L.lean, L.lean_least) ** 2 - L.lean_least**2) * u(23)))) @ R
     S = np.repeat(scale[:, None], 3, 1)
     if any(L.scale_axes):
         S = S * np.stack([1 + float(v) * (2 * u(24 + k) - 1) for k, v in enumerate(L.scale_axes)], 1)
@@ -309,7 +310,55 @@ def _added(L: Layer, ground) -> tuple[Spots | None, np.ndarray, np.ndarray, np.n
         N = np.array([a.get("normal", (0, 0, 1)) for a in add], float)
         know = _plain(P, N)
     s = Spots(P, N, ids, know, hash2(ids, ids * 0, L.seed, 91), None if not hasattr(ground, "curves") else np.tile([0.0, 1.0, 0.0], (len(P), 1)))
-    return s, np.array([int(a.get("thing", 0)) for a in add]), np.array([float(a.get("scale", 1.0)) for a in add]), np.array([float(a.get("turn", np.nan)) for a in add])
+    return s, np.array([int(a.get("thing", 0)) for a in add]), np.array([float(a.get("scale", 1.0)) for a in add]), np.array([float(np.nan if a.get("turn") is None else a["turn"]) for a in add])
+
+
+def _hand(L: Layer) -> None:
+    """Says what is wrong with changes by hand, before any is made."""
+    d = L.by_hand
+    if not isinstance(d, dict) or (bad := set(d) - {"erase", "add", "move", "remove"}):
+        raise ScatterError(f"{L.name}: changes by hand are erase, add, move and remove" + (f"; not {', '.join(map(str, bad))}" if isinstance(d, dict) else ""))
+
+    def numbers(v, least, what):
+        try:
+            a = np.asarray(v, float)
+        except (TypeError, ValueError):
+            a = np.zeros(0)
+        if a.ndim != 1 or len(a) < least or not np.isfinite(a).all():
+            raise ScatterError(f"{L.name}: a {what} by hand needs {'a place, x and y' if least == 2 else 'a number'}; got {v!r}")
+
+    def thing(k):
+        if isinstance(k, bool) or not isinstance(k, int | np.integer) or not 0 <= k < len(L.weights):
+            raise ScatterError(f"{L.name}: there is no thing number {k!r}; there {'is only number 0' if len(L.weights) == 1 else f'are 0 to {len(L.weights) - 1}'}")
+
+    if not isinstance(d.get("move") or {}, dict) or not all(isinstance(d.get(k) or [], list | tuple) for k in ("erase", "add", "remove")):
+        raise ScatterError(f"{L.name}: erase, add and remove by hand are lists, and move is by the thing's id")
+    for e in d.get("erase") or []:
+        pts = (e.get("points") or [e.get("at")]) if isinstance(e, dict) else [None]
+        for q in pts:
+            numbers(q, 2, "rubbed place")
+        for k in ("size", "soft", "strength"):
+            numbers([e.get(k, 1.0)], 1, f"rubber's {k}")
+    for e in d.get("add") or []:
+        numbers(e.get("at") if isinstance(e, dict) else None, 2, "thing added")
+        thing(e.get("thing", 0))
+        for k in ("scale", "turn"):
+            if e.get(k) is not None:
+                numbers([e[k]], 1, k)
+    try:
+        [int(i) for i in [*(d.get("remove") or []), *(d.get("move") or {})]]
+    except (TypeError, ValueError):
+        raise ScatterError(f"{L.name}: things changed by hand are found by their id, a whole number") from None
+    for m in (d.get("move") or {}).values():
+        if not isinstance(m, dict):
+            raise ScatterError(f"{L.name}: a thing changed by hand has at, turn, scale or thing; got {m!r}")
+        if m.get("at") is not None:
+            numbers(m["at"], 2, "thing moved")
+        if m.get("thing") is not None:
+            thing(m["thing"])
+        for k in ("scale", "turn"):
+            if m.get(k) is not None:
+                numbers([m[k]], 1, k)
 
 
 def scatter(ground, layer, before: list[Placed] = (), maps=None) -> Placed:
@@ -319,6 +368,8 @@ def scatter(ground, layer, before: list[Placed] = (), maps=None) -> Placed:
         raise ScatterError(f"{L.name}: the density must be 0 or more; got {L.density}")
     if len(L.scale) != 2 or min(L.scale) <= 0:
         raise ScatterError(f"{L.name}: scale is the smallest and the largest, both above 0")
+    if L.by_hand:
+        _hand(L)
     maps = maps or getattr(ground, "maps", None)
     first = None
     if L.clump or L.by_hand.get("erase"):

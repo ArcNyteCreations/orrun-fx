@@ -199,9 +199,11 @@ class PlantPanel(PropPanel):
             pp.setVisible(not q)
         self.found.setVisible(bool(q))
         if q:
-            hits = [k for k, s in SETTINGS.items() if q in k.replace("_", " ").replace(".", " ") or q in s.help.lower()][:30]
-            for k in hits:
+            hits = [k for k, s in SETTINGS.items() if q in k.replace("_", " ").replace(".", " ") or q in s.help.lower()]
+            for k in hits[:30]:
                 self.found_lay.addWidget(self.row(k))
+            if len(hits) > 30:
+                self.found_lay.addWidget(QLabel(f"{len(hits) - 30} more: type more of the name"))
             if not hits:
                 self.found_lay.addWidget(QLabel("Nothing by that name"))
 

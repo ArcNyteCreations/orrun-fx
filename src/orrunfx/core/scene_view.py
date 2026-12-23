@@ -12,6 +12,7 @@ from contextvars import ContextVar
 READS = {"scene_camera"}
 MAY_READ = {"scatter_things": ("cull", "fade_to"), "grow_plants": ("by_camera",), "plant_community": ("by_camera",), "plant_wind": ("own_within",)}  # only with one of these settings on
 FINAL = "scene_final"
+DIFFER = {FINAL, "plant_wind", "scatter_things", "grow_plants", "plant_community"}  # nodes that make something else for the final picture
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
 
 
@@ -41,7 +42,7 @@ def key_part(kind: str, category: str, data: dict, params: dict | None = None) -
     out = ()
     if data.get("view") is not None and (inside or sees(kind, params)):
         out += (data["view"],)
-    if data.get("final") and (inside or kind == FINAL):
+    if data.get("final") and (inside or kind in DIFFER):
         out += ("final",)
     return out
 

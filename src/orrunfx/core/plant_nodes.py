@@ -51,7 +51,7 @@ class Setting:
 
 CHOICES = {"wood.glow_by": SP.GLOW_BY, "leaf.glow_by": SP.GLOW_BY, "flower.glow_by": SP.GLOW_BY,
            "branching.how": SP.BRANCHING, "branching.order": SP.LEAF_ORDER, "leaf.order": SP.LEAF_ORDER, "leaf.outline": SP.OUTLINES, "leaf.compound": SP.COMPOUND,
-           "wood.bark": SP.BARKS, "flower.kind": SP.FLOWERS, "flower.fruit": SP.FRUITS, "rules.shape": R.SHAPES, "rules.side_shape": R.SHAPES}  # fmt: skip
+           "wood.bark": SP.BARKS, "flower.kind": SP.FLOWERS, "herb.head": SP.HEADS, "flower.fruit": SP.FRUITS, "rules.shape": R.SHAPES, "rules.side_shape": R.SHAPES}  # fmt: skip
 
 
 def _notes(cls) -> dict[str, str]:
@@ -76,6 +76,8 @@ def _all_settings() -> dict[str, Setting]:
                     out[f"{k}.{i + 1}"] = Setting(f"{k}.{i + 1}", x, notes.get(f.name, ""))
             else:
                 out[k] = Setting(k, v, notes.get(f.name, ""), tuple(CHOICES.get(k, ())))
+    for k in ("rules.height", "rules.length.2"):  # the crown's height and width say these
+        del out[k]
     return out
 
 
@@ -92,6 +94,10 @@ def write_setting(s: Species, path: str, v) -> Species:
     if path not in SETTINGS:
         raise PlantError(f"a plant has no setting {path!r}")
     part, name, *i = path.split(".")
+    if (lim := SP.LIMITS.get(f"{part}.{name}")) and not lim[0] <= float(v) <= lim[1]:
+        raise PlantError(f"{path} is {lim[0]:g} to {lim[1]:g}; got {float(v):g}")
+    if (c := SETTINGS[path].choices) and v not in c:
+        raise PlantError(f"{path} is one of {', '.join(c)}; got {v!r}")
     if i:
         old = list(read_setting(s, f"{part}.{name}"))
         old[int(i[0]) - 1] = v
@@ -473,12 +479,13 @@ def _climate_ground(G, S, p, ctx):
 
 
 # -- many plants ------------------------------------------------------------------------------------------------------
-def now_of(ctx, w: Weather, by_camera: bool, fine: float) -> Now:
+def now_of(ctx, w: Weather, by_camera: bool, fine: float, leaves: str = "never") -> Now:
     eye = tuple(ctx.view["eye"]) if by_camera and ctx.view else None
-    return Now(list(w.areas), w.when, w.year, eye, fine, w.map)
+    return Now(list(w.areas), w.when, w.year, eye, fine, w.map, whole=leaves == "always" or leaves == "in finals" and bool(ctx.final))
 
 
-_MANY = {"by_camera": flag("Simpler far away", True, "Plants far from the render camera are made more simply"), "fine": num("Detail", 1.0, 0.05, 20.0, (0.25, 4.0), help="Above 1, more detail further away"), **box_param()}
+_MANY = {"by_camera": flag("Simpler far away", True, "Plants far from the render camera are made more simply"), "fine": num("Detail", 1.0, 0.05, 20.0, (0.25, 4.0), help="Above 1, more detail further away"),
+         "leaves": pick("Every leaf up close", ("in finals", "always", "never"), "in finals", "Trees near the render camera have all their leaves; else fewer, larger ones stand for them"), **box_param()}
 
 
 @geo_node("grow_plants", "Scatter Plants", options={"name": text("Layer name", "trees", "", 60), "shares": text("Shares", "", "How many of each plant, in the order they are wired: 3, 1. Empty: all the same"),
@@ -513,7 +520,7 @@ def _grow_plants(G, S, p, ctx):
 def _stand(G, ctx, p, mixes, own=()):
     w = weather_in(G)
     maps = maps_of([*(G["maps"] or []), *own, *w.maps])
-    ground, now = ground_of(G, "surface", box_of(p, G), maps=maps), replace(now_of(ctx, w, p["by_camera"], p["fine"]), maps=maps)
+    ground, now = ground_of(G, "surface", box_of(p, G), maps=maps), replace(now_of(ctx, w, p["by_camera"], p["fine"], p["leaves"]), maps=maps)
     down, out = placed_of(G["before"]), []
     for m in mixes:
         d = lay(ground, m, now, down)
@@ -602,8 +609,8 @@ def on_it(g: Geometry, grows: dict, seed: int) -> Geometry:
         if not len(P):
             continue
         s = preset(kinds[name][0])
-        age = 6.0 if name == "sapling" else s.age
-        refs = [made(s, age, 5 * seed + k, summer(s), "middle") for k in range(3)]
+        young = name == "sapling"
+        refs = [made(s, 4.0 if young else s.age, 5 * seed + k, summer(s), "near" if young else "middle", open_=float(young)) for k in range(3)]
         rng = np.random.default_rng([seed, len(P), 17])
         n = len(P)
         up = np.array([0.0, 0.0, 1.0])
@@ -617,7 +624,7 @@ def on_it(g: Geometry, grows: dict, seed: int) -> Geometry:
             x = np.cross([0.0, 1.0, 0.0], z)
             x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-6)
             A = _spin(z, rng.uniform(0, 6.283, n)) @ np.stack([x, np.cross(z, x), z], 2)
-        out.append(I.make(Geometry.from_points(P), refs, rng.integers(0, 3, n), A * rng.uniform(0.6, 1.3, n)[:, None, None]))
+        out.append(I.make(Geometry.from_points(P), refs, rng.integers(0, 3, n), A * (rng.uniform(0.25, 0.9, n) if name == "sapling" else rng.uniform(0.6, 1.3, n))[:, None, None]))
     return Geometry.merge(out) if len(out) > 1 else g
 
 

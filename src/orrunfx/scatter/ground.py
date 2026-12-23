@@ -73,25 +73,100 @@ class Ground:
         ``even``: spread out; otherwise wholly by chance, with bare spots and crowds. ``first(x, y)``: a quick look that says
         which places cannot be kept anyway, before the ground is asked about them."""
         x0, y0, x1, y1 = self.box
-        many = 1 if even else 4
-        cell = (many / max(density, 1e-9)) ** 0.5
         _enough(self.area() * density, "Scatter")
-        i = np.arange(int(np.floor(x0 / cell)), int(np.floor(x1 / cell)) + 1)
-        j = np.arange(int(np.floor(y0 / cell)), int(np.floor(y1 / cell)) + 1)
-        I, J = (a.ravel() for a in np.meshgrid(i, j))
+        Q, ids, h = nested((x0, y0), (x1, y1), density, seed, even)
+        x, y = Q[:, 0], Q[:, 1]
+        keep = (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
+        if first is not None:
+            keep[keep] = first(x[keep], y[keep])
+        P, N, know = self.at(x[keep], y[keep])
+        return Spots(P, N, ids[keep], know, h[keep])
+
+
+TOP = 65536.0  # m: the widest cells, from which all smaller ones are halved
+FINEST = 30
+
+
+def nested(lo, hi, density: float, seed: int, even: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Places at random in the cells that meet a box of 2 or 3 dimensions: (places, ids, random bits). A denser set holds all the
+    places of a thinner one, under the same ids.
+
+    ``even``: cells are halved again and again; a cell passes its place on to the half that holds it, and the other halves get
+    one of their own, so there is one place in each cell and between two sizes of cell some of the halves have theirs. Otherwise
+    each size of cell adds places by chance, which together are as random as rain."""
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    dim = len(lo)
+    halves = 1 << dim
+    none = np.zeros((0, dim)), np.zeros(0, np.int64), np.zeros(0, np.uint64)
+    if not density > 0 or not (hi > lo).all():
+        return none
+    full = lambda n: (2.0**n / TOP) ** dim  # places a cell of size n makes  # noqa: E731
+    last = int(np.clip(np.ceil(np.log2(TOP * density ** (1.0 / dim))), 0, FINEST))
+    part = density / full(last)  # how many of the cells of the last size have a place
+    if part > 1.0 + 1e-9:
+        raise ScatterError("these places are too dense. Lower the density")
+    bits = 54 // dim  # of an id for each way; 9 more hold the cell's size and which of its places it is
+
+    def cells(n):
+        c = TOP / 2.0**n
+        a, b = np.floor(lo / c).astype(np.int64) & ~1, np.floor(hi / c).astype(np.int64) | 1  # (whole families of halves)
+        if np.abs([a, b]).max() >= 1 << (bits - 1):
+            raise ScatterError("this is too far from the middle of the world for places so close together")
+        I = np.stack([g.ravel() for g in np.meshgrid(*(np.arange(p, q + 1) for p, q in zip(a, b, strict=True)), indexing="ij")], 1)
+        return c, a, b - a + 1, I
+
+    def chance(I, n, salt):
+        h = hash2(I[:, 0], I[:, 1], seed, salt + 64 * n)
+        return hash2(h.astype(np.int64), I[:, 2], seed, salt) if dim > 2 else h
+
+    def name(I, n, k=0):
+        out = np.zeros(len(I), np.int64)
+        for d in range(dim):
+            out = out << bits | (I[:, d] & ((1 << bits) - 1))
+        return out << 9 | n << 4 | k
+
+    spot = lambda I, h, c: (I + np.stack([unit(rehash(h, 1 + d)) for d in range(dim)], 1)) * c  # noqa: E731
+    if not even:
         out = []
-        for k in range(1 if even else 13):  # by chance: a Poisson number of places in each cell
-            h = hash2(I, J, seed, 31 + k)
-            on = slice(None) if even else k < _poisson(unit(hash2(I, J, seed, 11)), many)
-            a, b, h = I[on], J[on], h[on]
-            x, y = (a + unit(rehash(h, 1))) * cell, (b + unit(rehash(h, 2))) * cell
-            keep = (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
-            if first is not None:
-                keep[keep] = first(x[keep], y[keep])
-            out.append((x[keep], y[keep], ((a[keep].astype(np.int64) & 0x3FFFFFF) << 30 | (b[keep].astype(np.int64) & 0x3FFFFFF) << 4 | k), rehash(h[keep], 3)))
-        x, y, i, h = (np.concatenate(c) for c in zip(*out, strict=True))
-        P, N, know = self.at(x, y)
-        return Spots(P, N, i, know, h)
+        for n in range(last + 1):
+            c, _, _, I = cells(n)
+            mean = (min(density, full(n)) - (full(n - 1) if n else 0.0)) * c**dim
+            most = 1.0 - (0.5**dim if n else 0.0)
+            how = _poisson(unit(chance(I, n, 11)), most)
+            for k in range(int(how.max(initial=0))):
+                J = I[how > k]
+                h = chance(J, n, 1000 + k)
+                on = unit(rehash(h, 9)) * most < mean  # (thinned, so that more density only adds)
+                out.append((spot(J[on], h[on], c), name(J[on], n, k), rehash(h[on], 5)))
+        return tuple(np.concatenate(v) for v in zip(*out, strict=True)) if out else none
+    at = who = key = big = pa = pn = None
+    for n in range(last + 1):
+        c, a, size, I = cells(n)
+        h = chance(I, n, 31)
+        P, ids, bit = spot(I, h, c), name(I, n), rehash(h, 5)
+        if n:
+            up = I >> 1
+            j = np.ravel_multi_index(tuple((up - pa).T), pn)
+            mine = (np.floor(at[j] / c).astype(np.int64) == I).all(1)
+            if n == last and part < 1.0:  # the emptier halves of a cell wait their turn
+                want = np.clip((part * halves - 1.0) / (halves - 1), 0.0, 1.0) * (halves - 1)
+                turn = np.zeros(len(I), np.int64)
+                wait = np.where(mine, -1.0, unit(rehash(h, 7)))
+                for q in range(halves):
+                    S = (up << 1) + [(q >> d) & 1 for d in range(dim)]
+                    turn += wait[np.ravel_multi_index(tuple((S - a).T), tuple(size))] < wait
+                some = unit(rehash(big[j], 8))
+                on = mine | (turn <= np.floor(want + some))
+            else:
+                on = np.ones(len(I), bool)
+            P, ids, bit = np.where(mine[:, None], at[j], P), np.where(mine, who[j], ids), np.where(mine, key[j], bit)
+            if n == last:
+                return P[on], ids[on], bit[on]
+        elif n == last:
+            on = unit(rehash(h, 9)) < part
+            return P[on], ids[on], bit[on]
+        at, who, key, big, pa, pn = P, ids, bit, h, a, tuple(size)
+    return none
 
 
 def _poisson(u, mean):
@@ -196,25 +271,41 @@ class Skin:
         return float(self.size.sum())
 
     def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
+        """How many a triangle holds only grows with the density, and its first places stay where they are."""
         want = self.size * density
         _enough(want.sum(), "Scatter")
         f = np.arange(len(self.T))
-        if even:  # the running total of area decides how many a triangle holds, so small triangles share fairly
-            total = np.concatenate([[0.0], np.cumsum(want)]) + unit(hash2(np.zeros(1, int), np.zeros(1, int), seed, 5))[0]
-            n = np.diff(np.floor(total)).astype(np.int64)
+        if even:  # neighbours take turns: golden steps along a walk that keeps near triangles together
+            u = np.empty(len(f))
+            u[self._walk()] = (np.arange(len(f)) * 0.6180339887498949 + unit(hash2(np.zeros(1, int), np.zeros(1, int), seed, 5))[0]) % 1.0
         else:
             u = unit(hash2(f, 0 * f, seed, 5))
-            whole = np.floor(want)
-            n = (whole + (u < want - whole)).astype(np.int64)
+        whole = np.floor(want)
+        n = (whole + (u < want - whole)).astype(np.int64)
         t = np.repeat(f, n)
         k = np.arange(len(t)) - np.repeat(np.cumsum(n) - n, n)
         h = hash2(t, k, seed, 21)
-        u, v = np.sqrt(unit(rehash(h, 1))), unit(rehash(h, 2))
+        a, b = unit(rehash(h, 1)), unit(rehash(h, 2))
+        if even:  # many in one triangle: each next one falls in the widest gap
+            g = hash2(t, 0 * t, seed, 22)
+            a, b = (unit(rehash(g, 1)) + (k + 1) * 0.7548776662466927) % 1.0, (unit(rehash(g, 2)) + (k + 1) * 0.5698402909980532) % 1.0
+        u, v = np.sqrt(a), b
         w = np.stack([1 - u, u * (1 - v), u * v], 1)
         P = np.einsum("nk,nkd->nd", w, self.P[self.T[t]]) if len(t) else np.zeros((0, 3))
         N = np.einsum("nk,nkd->nd", w, self.N[self.T[t]]) if self.N is not None and len(t) else self.face[t]
         N = N / np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
         return Spots(P, N, t << 24 | k, self._know(P, N, t, w), rehash(h, 3))
+
+    def _walk(self) -> np.ndarray:
+        """The triangles in an order in which those near each other come near each other (a Z curve through their middles)."""
+        c = self.P[self.T].mean(1)
+        lo = c.min(0) if len(c) else np.zeros(3)
+        q = ((c - lo) / max(float(np.ptp(c, axis=0).max()) if len(c) else 1.0, 1e-300) * 0xFFFFF).astype(np.uint64)
+        code = np.zeros(len(c), np.uint64)
+        for b in range(20):
+            for d in range(3):
+                code |= ((q[:, d] >> np.uint64(b)) & np.uint64(1)) << np.uint64(3 * b + d)
+        return np.argsort(code, kind="stable")
 
     def _know(self, P, N, t, w) -> dict:
         know = _plain(P, N) | {"under_water": np.zeros(len(P))}
@@ -305,17 +396,12 @@ class Within:
 
     def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
         lo, hi = self.P.min(0), self.P.max(0)
-        cell = (1.0 / max(density, 1e-9)) ** (1 / 3)
-        _enough(np.prod(np.maximum(hi - lo, cell)) * density, "Scatter")
-        I, J, K = (a.ravel() for a in np.meshgrid(*(np.arange(int(np.floor(a / cell)), int(np.floor(b / cell)) + 1) for a, b in zip(lo, hi, strict=True)), indexing="ij"))
-        h = hash2(I, J, seed, 51)
-        h = hash2(h.astype(np.int64), K, seed, 52)
-        P = (np.stack([I, J, K], 1) + np.stack([unit(rehash(h, k)) for k in (1, 2, 4)], 1)) * cell
+        _enough(np.prod(np.maximum(hi - lo, 1e-9)) * density, "Scatter")
+        P, i, h = nested(lo, np.maximum(hi, lo + 1e-9), density, seed, even)
         on = self._inside(P)
-        P, h = P[on], h[on]
+        P, i, h = P[on], i[on], h[on]
         N = np.tile([0.0, 0.0, 1.0], (len(P), 1))
-        i = (I[on].astype(np.int64) & 0xFFFFF) << 40 | (J[on].astype(np.int64) & 0xFFFFF) << 20 | (K[on].astype(np.int64) & 0xFFFFF)
-        return Spots(P, N, i, _plain(P, N), rehash(h, 3))
+        return Spots(P, N, i, _plain(P, N), h)
 
     def _inside(self, P) -> np.ndarray:
         """Straight up from each place: an odd number of crossings is inside."""
