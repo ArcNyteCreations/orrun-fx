@@ -137,3 +137,19 @@ def test_a_fire_carries_on_from_a_checkpoint_as_if_never_stopped():
         b.step(1)
         assert np.array_equal(ga.grid.active_tiles(), gb.grid.active_tiles())
         assert np.allclose(ga.grid.values("temperature"), gb.grid.values("temperature"), rtol=1e-4, atol=0.05)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_fields_left_out_of_a_checkpoint_come_back_as_zeros(split, monkeypatch):
+    """A sleeping tile holds zeros in every field, and a tile that wakes counts on it. New buffers hold whatever the
+    memory held before, so a restore has to clear those the checkpoint leaves out."""
+    from orrunfx.gas import vk
+
+    s = vk.VkGasSolver(GasSettings(lo=(-0.4,) * 3, hi=(0.4,) * 3, dx=0.1, split=split, scalar_advection="conservative"), [Channel("density")])
+    make = s.r.buffer
+    monkeypatch.setattr(s.r, "buffer", lambda nbytes, data=None: make(nbytes, np.full(nbytes // 4, 7.0, np.float32) if data is None else data))
+    s.before_checkpoint()
+    s.after_restore()
+    for g in (s.grid, s.cg):
+        for name in g.fields:
+            assert not g.fields[name].to_numpy().view(np.uint32).any(), name

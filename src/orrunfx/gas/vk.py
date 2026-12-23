@@ -68,7 +68,7 @@ R_AIR = 287.05  # J/(kg K)
 
 
 BED_RIM = 0.4  # share of its half-size over which a patchy box bed dies away (gas.slang bed_taper)
-# fields a step fills before it reads them: no checkpoint needs them
+# fields a step fills in every awake tile before it reads them (and that are zero in the sleeping ones): no checkpoint needs them
 SCRATCH = frozenset(("u2", "v2", "w2", "rhs", "tmp_a", "tmp_b", "tmp_c", "cx", "cy", "cz", "cmag", "conf_mask", "pcg_r", "pcg_z",
                      "pcg_p", "pcg_ap", "pcg_rows", "mg_t"))
 
@@ -832,6 +832,8 @@ class VkGasSolver:
                 g.fields[name] = self.r.buffer(g.capacity * TILE_VOXELS * 4)
                 if pre + name in self.ckpt:
                     g.set_field(name, self.ckpt[pre + name])
+                else:  # zero, as in every sleeping tile: a step swaps u2 with u, so what is left there is wind once it wakes
+                    g.clear(name)
             g._dev.d = {}  # the index arrays came back from the checkpoint: upload them whole
             g._upload(True)
         self.pressure.forget_levels()
