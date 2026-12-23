@@ -67,14 +67,15 @@ def test_smoke_column_matches_warp(advection):
 
 def test_fire_with_turbulence_and_a_box_source_matches_warp():
     st = GasSettings(lo=(-0.4, -0.4, 0), hi=(0.4, 0.4, 1.2), dx=0.04, scalar_advection="conservative", vorticity=0.5)
-    fuel = Source(shape=BOX, transform=(0, 0, 0.1, 0, 0, 0.3826834, 0.9238795), size=(0.1, 0.06, 0.05),
+    # off the middle of the grid and at an odd angle: in a fire that mirrors itself exactly, the vorticity force divides
+    # by a gradient that is zero but for rounding, so rounding picks its direction. A 1e-6 change to the Warp solver's
+    # own air made it differ from itself by 3.5e-3 there, and by less than 1e-5 here
+    fuel = Source(shape=BOX, transform=(0.013, 0.007, 0.1, 0, 0, 0.31, 0.9507366), size=(0.1, 0.06, 0.05),
                   values={"fuel": 1.0, "temperature": 700.0}, velocity=(0.0, 0.0, 0.5), seed=9)
     chans = [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5), Channel("fuel"),
              Channel("flame", decay=flame_decay(0.12))]
     a, b = _pair(st, chans, [fuel], fire=True, turbulence=True)
-    # turbulence and combustion grow float-order differences step by step: lavapipe stays under 1e-4, the 4090's
-    # driver reached 2.4e-4 of the peak density (2026-12-20 run 50568614087), so the limit is 2x that
-    _compare(a, b, 8, ("density", "temperature", "fuel", "flame", "w"), tol=5e-4)
+    _compare(a, b, 8, ("density", "temperature", "fuel", "flame", "w"))
 
 
 @pytest.mark.parametrize(("closed", "wind"), [(ALL & ~HI_Z, (0.0, 0.0, 0.0)), (LO_Z, (0.4, 0.0, 0.0))],

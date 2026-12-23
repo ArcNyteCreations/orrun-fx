@@ -124,6 +124,9 @@ def test_a_bed_weighs_less_by_the_water_it_displaces_and_lies_still():  # W5, W6
     want = -dry.box_impulses()[0, 2] / H * (1.0 - displaced / (s.n * s.mats[0, 3] * G))
     assert np.mean(load[-60:]) == pytest.approx(want, abs=0.1 * float(displaced))
     assert np.sqrt((s.read("v") ** 2).sum(1).mean()) < 0.02
+    # a cell in the bed that runs out of water particles is not a hole to the sky: that halved the pressure round it for
+    # a step, and the load jumped by a fifth from one step to the next
+    assert np.abs(np.diff(load[-60:])).max() < 0.03 * want
 
 
 def pressure_level(w, z=0.1):
