@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +22,9 @@ from .nodegraph import KEY_EXTRA, GraphError, node
 from .params import ParamSpec
 
 KEEP = 2  # files held in memory
+GREY = (0.8, 0.8, 0.8)  # what a face without a material shows
 _DOCS: OrderedDict[tuple, M.Doc] = OrderedDict()
+_LOOKS: dict[str, tuple[tuple, dict[str, M.Material]]] = {}  # file -> (its version, its materials by name)
 _LOCK = threading.Lock()
 
 
@@ -39,10 +42,81 @@ def file_doc(path: str | Path, fps: float) -> M.Doc:
         d = _DOCS.get(key)
         if d is None:
             d = _DOCS[key] = read(path, fps=fps)
+            _LOOKS[key[0]] = key[1], {m.name: m for m in d.materials}
             while len(_DOCS) > KEEP:
                 _DOCS.popitem(last=False)
         _DOCS.move_to_end(key)
         return d
+
+
+def file_materials(path: str, fps: float = 24.0) -> dict[str, M.Material]:
+    """The materials of a file that File Geometry read, by name; none when it can no longer be read."""
+    had = _LOOKS.get(path)
+    try:
+        if had is None or had[0] != version(path):
+            file_doc(path, fps)
+            had = _LOOKS[path]
+    except (OSError, ValueError):
+        pass
+    return had[1] if had else {}
+
+
+def face_materials(geo) -> tuple[np.ndarray, list[tuple[str, M.Material | None]]]:
+    """What each face of ``geo`` is made of: (an index a face, -1 for nothing; the materials it points at). One is
+    (name, None) for a physical material of the scene (``material``), or (name, how the file says it looks) for a face
+    of a file (``file_material``) that was given none. A colour (Cd) set after the file was read replaces its own."""
+    n = len(geo.prim_start) - 1
+
+    def words(key: str) -> np.ndarray:
+        if not geo.has_attrib("prim", key):
+            return np.full(n, "", object)
+        return np.asarray(geo.read("prim", key), object).reshape(-1)
+
+    own, theirs, source = words("material"), words("file_material"), words("file")
+    cd = np.asarray(geo.read("prim", "Cd"), float).reshape(n, -1) if geo.has_attrib("prim", "Cd") else None
+    known: dict[tuple, int] = {}
+    seen: dict[tuple, int] = {}
+    found: list[tuple[str, M.Material | None]] = []
+    if not n:
+        return np.zeros(0, np.int64), found
+    new = np.ones(n, bool)  # faces lie in runs of one material: one look at each run
+    new[1:] = (own[1:] != own[:-1]) | (theirs[1:] != theirs[:-1]) | (source[1:] != source[:-1])
+    if cd is not None:
+        new[1:] |= (cd[1:] != cd[:-1]).any(1)
+    runs = np.flatnonzero(new)
+    out = np.full(len(runs), -1, np.int64)
+    for r, k in enumerate(runs):
+        key = (own[k], None, None) if own[k] else (None, source[k], theirs[k])
+        if key[0] is None and cd is not None and (theirs[k] or source[k]):
+            key = (*key, *cd[k].tolist())
+        at = seen.get(key)
+        if at is None:
+            what = _face_material(key)
+            if what is None:
+                at = -1
+            else:
+                name, m = what
+                same = (name, None) if m is None else (name, id(m.images), m.colour)
+                at = known.setdefault(same, len(found))
+                if at == len(found):
+                    found.append(what)
+            seen[key] = at
+        out[r] = at
+    return np.repeat(out, np.diff(np.append(runs, n))), found
+
+
+def _face_material(key: tuple) -> tuple[str, M.Material | None] | None:
+    if key[0]:
+        return str(key[0]), None
+    source, name, cd = str(key[1]), str(key[2]), key[3:]
+    m = file_materials(source).get(name) if source else None
+    if m is None:
+        if not name:  # the file gave it nothing; a colour other than File Geometry's grey was set by a node
+            return None if not cd or np.allclose(cd, GREY, atol=1e-5) else ("coloured", M.Material("coloured", cd))
+        return name, M.Material(name, cd if len(cd) == 3 else GREY)
+    if len(cd) == 3 and not np.allclose(cd, m.colour, atol=1e-5):
+        m = replace(m, colour=cd)
+    return name, m
 
 
 def _wanted(d: M.Doc, names: str) -> list[int]:
@@ -59,9 +133,10 @@ def _wanted(d: M.Doc, names: str) -> list[int]:
     return sorted(on)
 
 
-def doc_geometry(d: M.Doc, frame: float, names: str = "", scale: float = 1.0) -> Geometry:
+def doc_geometry(d: M.Doc, frame: float, names: str = "", scale: float = 1.0, source: str = "") -> Geometry:
     """``d`` at ``frame`` as one geometry: points P (and pscale), faces with ``name``, ``file_material`` and Cd, UVs and
-    normals on their corners, curves as open lines."""
+    normals on their corners, curves as open lines. ``source``: the file, kept on the faces as ``file``, which is how
+    their materials are found again (``face_materials``)."""
     s = d.at(frame)
     points, start, corners, closed, owner, colour, mats = [], [0], [], [], [], [], []
     uvs, normals, widths = [], [], []
@@ -81,7 +156,7 @@ def doc_geometry(d: M.Doc, frame: float, names: str = "", scale: float = 1.0) ->
             start.extend((start[-1] + np.cumsum(x.counts)).tolist())
             closed.append(np.ones(len(x.counts), bool))
             which = x.material if x.material is not None else np.full(len(x.counts), -1)
-            table = np.array([*(m.colour for m in s.materials), (0.8, 0.8, 0.8)], float)
+            table = np.array([*(m.colour for m in s.materials), GREY], float)
             colour.append(table[which])
             mats.append(np.array([*(m.name for m in s.materials), ""], object)[which])
             uvs.append(np.asarray(x.uv, float) if x.uv is not None else np.zeros((k, 2)))
@@ -112,6 +187,8 @@ def doc_geometry(d: M.Doc, frame: float, names: str = "", scale: float = 1.0) ->
         g.prim_closed = np.concatenate(closed)
         g.set_attrib("prim", "name", np.concatenate(owner), type="string")
         g.set_attrib("prim", "file_material", np.concatenate(mats), type="string")
+        if source:
+            g.set_attrib("prim", "file", np.full(len(g.prim_closed), source, object), type="string")
         g.set_attrib("prim", "Cd", np.concatenate(colour))
         g.set_attrib("vertex", "uv", np.concatenate(uvs))
         g.set_attrib("vertex", "N", np.concatenate(normals))
@@ -149,15 +226,17 @@ def _corner_normals(x: M.Mesh, p: np.ndarray, s: M.Doc, i: int) -> np.ndarray:
       summary="The meshes, points and curves in a file, moving as they do there")  # fmt: skip
 def _file_geometry(ctx, inputs, p):
     """The meshes, points and curves of a USD, Alembic, glTF or FBX file, moving as they do in the file: a cache from
-    another tool, a walking character, a set. Faces get name, file_material and Cd; corners get uv and N. Before the
+    another tool, a walking character, a set. Faces get name, file, file_material and Cd; corners get uv and N. Before the
     file's first frame and after its last it stands still."""
     path = str(p["path"]).strip()
     if not path:
         raise GraphError(f"node {ctx.node_id!r}: pick a file (File)")
     try:
-        d = file_doc(Path(path).expanduser(), ctx.fps)
+        path = str(Path(path).expanduser())
+        d = file_doc(path, ctx.fps)
         first = float(d.frames[0])
-        g = doc_geometry(d, first + (ctx.frame - p["offset"] - first) * p["speed"], str(p["objects"]), float(p["scale"]))
+        g = doc_geometry(d, first + (ctx.frame - p["offset"] - first) * p["speed"], str(p["objects"]), float(p["scale"]),
+                         path)
     except (OSError, ValueError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     if not len(g.P) and str(p["objects"]).strip():
@@ -171,4 +250,4 @@ def _key(run, node_id: str):
 
 
 KEY_EXTRA["file_geometry"] = _key
-__all__ = ["doc_geometry", "file_doc", "version"]
+__all__ = ["doc_geometry", "face_materials", "file_doc", "file_materials", "version"]

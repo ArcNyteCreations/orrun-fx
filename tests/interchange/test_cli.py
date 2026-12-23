@@ -32,8 +32,7 @@ def run(*args, code=0):
     r = subprocess.run([sys.executable, "-m", "orrunfx.interchange.cli", *map(str, args)], capture_output=True, text=True,
                        timeout=500, env=os.environ)
     assert r.returncode == code, r.stderr[-2000:]
-    lines = r.stdout.splitlines()
-    return json.loads(lines[-1]) if lines else {}, r.stderr
+    return json.loads(r.stdout) if r.stdout else {}, r.stderr  # the result alone, whatever libraries print
 
 
 def test_parts_cover_the_frames_once():
@@ -50,7 +49,8 @@ def test_parts_cover_the_frames_once():
 
 def test_a_wrong_command_line_is_code_2(capsys):
     for bad in (["render", "a.orrun"], ["render", "a.orrun", "--frames", "x"], ["convert", "a.fbx"], ["boil"],
-                ["render", "a.orrun", "--frames", "1-4", "--chunk", "5/4"], ["convert", "a", "b", "--scale", "0"]):
+                ["render", "a.orrun", "--frames", "1-4", "--chunk", "5/4"], ["convert", "a", "b", "--scale", "0"],
+                ["export", "a.orrun", "b.abc", "--frames", "1-6x2"]):
         with pytest.raises(SystemExit) as e:
             main(bad)
         assert e.value.code == 2, bad

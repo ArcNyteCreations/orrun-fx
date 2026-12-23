@@ -133,6 +133,11 @@ class FileCommands:
                 out["node"] = n
 
             self._edit(f"import {p.name}", change)
+            if any(m.images for m in d.materials):
+                notes.append("its textures stay with it for an export but do not show in renders; "
+                             "kind \"field\" brings a still object in with them")
+            if any(isinstance(n.data, (M.Points, M.Curves)) for n in shapes):
+                notes.append("its loose points and curves show in the view but not in renders")
         if cams and (camera or kind == "camera"):
             if out["node"] is None:  # with a node the edit above is already this command's undo step
                 self._checkpoint(f"import the camera of {p.name}")
@@ -183,6 +188,7 @@ class FileCommands:
             if not any(n.data is not None for n in d.nodes):
                 raise _err("nothing to export: the scene is empty")
             p.parent.mkdir(parents=True, exist_ok=True)
+            shapes = [n.name for n in d.nodes if n.data is not None]
             notes = write(d, p)
             progress.report(3, 3, "")
         except InterchangeError as e:
@@ -190,7 +196,7 @@ class FileCommands:
         except OSError as e:
             raise _err(f"could not write {p}: {e.strerror or e}") from None
         return {"path": str(p), "start": int(d.frames[0]), "end": int(d.frames[-1]),
-                "objects": [n.name for n in d.nodes if n.data is not None], "bytes": p.stat().st_size, "notes": notes}
+                "objects": [n for n in shapes if not any(x.startswith(f"{n}: ") and "left out (" in x for x in notes)], "bytes": p.stat().st_size, "notes": notes}
 
 
 __all__ = ["FILE_COMMANDS", "FileCommands", "describe"]

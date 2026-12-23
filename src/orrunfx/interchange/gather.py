@@ -256,34 +256,32 @@ def shapes_of(geo, materials: list[Material]) -> dict:
         ids = vp[line[corner_prim]]
         w = 0.001 if wide is None else wide[ids]
         out["lines"] = Curves(P[ids], size[line], w)
-    if not len(size) and len(P):
-        out["dots"] = Points(P) if wide is None else Points(P, wide)
+    loose = np.ones(len(P), bool)
+    loose[vp] = False
+    if loose.any():
+        out["dots"] = Points(P[loose]) if wide is None else Points(P[loose], wide[loose])
     return out
 
 
 def _materials_of(geo, face: np.ndarray, materials: list[Material]) -> np.ndarray | None:
+    from ..core.file_nodes import face_materials
     from ..look import material
 
-    key = next((k for k in ("material", "file_material") if geo.has_attrib("prim", k)), None)
-    if key is None:
+    if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
         return None
-    names = np.asarray(geo.read("prim", key), object).reshape(-1)[face]
-    cd = np.asarray(geo.read("prim", "Cd"), float)[face] if geo.has_attrib("prim", "Cd") else None
-    have = {m.name: i for i, m in enumerate(materials)}
-    kinds, first, which = np.unique(names.astype(str), return_index=True, return_inverse=True)
+    which, found = face_materials(geo)
     table = []
-    for name, k in zip(kinds, first, strict=True):
-        if not name:
-            table.append(-1)
-            continue
-        if name not in have:
-            have[name] = len(materials)
+    for name, m in found:
+        if m is None:
             m = _plain(name, material(name))
-            if key == "file_material" and cd is not None:
-                m.colour = (float(cd[k][0]), float(cd[k][1]), float(cd[k][2]))
+        same = (k for k, x in enumerate(materials) if x.name == m.name and x.colour == m.colour
+                and (x.images is m.images or not (x.images or m.images)))
+        k = next(same, None)
+        if k is None:
+            k = len(materials)
             materials.append(m)
-        table.append(have[name])
-    return np.array(table, np.int64)[which]
+        table.append(k)
+    return np.array([*table, -1], np.int64)[which[face]]
 
 
 # -- the camera -----------------------------------------------------------------------------------------------------

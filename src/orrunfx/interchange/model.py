@@ -174,7 +174,7 @@ class Doc:
 
     def at(self, frame: float) -> Doc:
         """The scene standing still at ``frame``: between two samples straight lines join them, before the first and
-        after the last it holds. What changes its number of points or faces keeps the sample before."""
+        after the last it holds; what turns, turns along the shortest way. What changes its number of points or faces keeps the sample before."""
         k = float(np.interp(frame, self.frames, np.arange(len(self.frames))))
         i = min(int(np.floor(k + 1e-9)), len(self.frames) - 1)
         w = max(k - i, 0.0) if i + 1 < len(self.frames) else 0.0
@@ -184,6 +184,10 @@ class Doc:
             if a.ndim <= still_dims:
                 return a
             return a[i] if w < 1e-6 else (1.0 - w) * a[i] + w * a[i + 1]
+
+        def place(a, still_dims: int):
+            a = np.asarray(a, float)
+            return pick(a, still_dims) if a.ndim <= still_dims or w < 1e-6 else between(a[i], a[i + 1], w)
 
         nodes = []
         for n in self.nodes:
@@ -195,10 +199,10 @@ class Doc:
             elif isinstance(d, (Mesh, Curves)):
                 d = replace(d, points=pick(d.points, 2))
             elif isinstance(d, Skeleton):
-                d = replace(d, local=pick(d.local, 3))
+                d = replace(d, local=place(d.local, 3))
             elif isinstance(d, Camera):
                 d = replace(d, focal=float(pick(d.focal, 0)))
-            nodes.append(replace(n, matrix=pick(n.matrix, 2), data=d))
+            nodes.append(replace(n, matrix=place(n.matrix, 2), data=d))
         return replace(self, nodes=nodes, frames=np.array([float(frame)]))
 
     def moves(self) -> bool:
@@ -270,6 +274,24 @@ def moved(m: np.ndarray, p: np.ndarray) -> np.ndarray:
     """Points ``p`` (N, 3) or (F, N, 3) through ``m`` (4, 4) or (F, 4, 4)."""
     m, p = np.asarray(m, float), np.asarray(p, float)
     return p @ np.swapaxes(m[..., :3, :3], -1, -2) + m[..., None, :3, 3]
+
+
+def between(a: np.ndarray, b: np.ndarray, w: float) -> np.ndarray:
+    """The placement ``w`` of the way from ``a`` to ``b``, matrices (..., 4, 4): its turn goes along the shortest arc,
+    its place and its stretch in straight lines. Blending the matrices themselves would shrink what turns."""
+    from scipy.spatial.transform import Rotation
+
+    def parts(m):
+        u, s, vt = np.linalg.svd(m[..., :3, :3])
+        flip = np.where(np.linalg.det(u @ vt) < 0, -1.0, 1.0)[..., None, None]
+        return flip * (u @ vt), flip * (np.swapaxes(vt, -1, -2) * s[..., None, :] @ vt)
+
+    (ra, sa), (rb, sb) = parts(a), parts(b)
+    turn = Rotation.from_matrix((np.swapaxes(ra, -1, -2) @ rb).reshape(-1, 3, 3)).as_rotvec()
+    part = Rotation.from_rotvec(w * turn).as_matrix().reshape(ra.shape)
+    out = (1.0 - w) * a + w * b
+    out[..., :3, :3] = ra @ part @ ((1.0 - w) * sa + w * sb)
+    return out
 
 
 def reversed_corners(counts: np.ndarray) -> np.ndarray:

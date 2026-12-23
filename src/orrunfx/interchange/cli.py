@@ -14,7 +14,9 @@ it worked, 1 when something failed (the JSON line says what) and 2 for a wrong c
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -40,6 +42,25 @@ def chunk_of(frames: list[int], text: str) -> list[int]:
 
 def _say(done: int, total: int, message: str) -> None:
     print(f"[{done}/{total}] {message}" if message else f"[{done}/{total}]", file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def _clean_stdout():
+    """Everything printed meanwhile goes to standard error, from compiled libraries (Warp, Slang) and worker processes
+    too, so that standard output holds the result alone."""
+    sys.stdout.flush()
+    try:
+        keep = os.dup(1)
+    except OSError:  # started without a standard output
+        yield
+        return
+    try:
+        os.dup2(2, 1)
+        with contextlib.redirect_stdout(sys.stderr):
+            yield
+    finally:
+        os.dup2(keep, 1)
+        os.close(keep)
 
 
 def _open(path: str, allow_broken: bool = False):
@@ -165,6 +186,13 @@ def _frames(text: str) -> list[int]:
     return out
 
 
+def _range(text: str) -> list[int]:
+    out = _frames(text)
+    if out != list(range(out[0], out[-1] + 1)):
+        raise argparse.ArgumentTypeError(f'a file holds every frame of a range, like "1-240"; got {text!r}')
+    return out
+
+
 def _chunk(text: str) -> str:
     try:
         chunk_of([], text)
@@ -207,7 +235,7 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export", help="write a scene's shot as USD, Alembic, glTF or FBX")
     p.add_argument("scene", help=scene_help)
     p.add_argument("out", help="the new file: .usd .usda .usdc .abc .gltf .glb .fbx")
-    p.add_argument("--frames", type=_frames, default=None, help='"1-240": simulate to the last, write the range '
+    p.add_argument("--frames", type=_range, default=None, help='"1-240": simulate to the last, write the range '
                                                                "(default: the start only)")
     p.add_argument("--skeletons", choices=("auto", "on", "off"), default="auto",
                    help="characters as a mesh on a moving skeleton (auto: for glTF and FBX)")
@@ -228,7 +256,8 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
     try:
-        out, code = {"ok": True, **a.run(a)}, 0
+        with _clean_stdout():
+            out, code = {"ok": True, **a.run(a)}, 0
     except _Failed as e:
         out, code = {"ok": False, "error": str(e), **e.result}, 1
     except KeyboardInterrupt:

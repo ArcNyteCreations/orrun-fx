@@ -64,6 +64,7 @@ class MeshItem:
     triangles: np.ndarray
     material: str = "plastic"
     colour: tuple | None = None  # linear RGB in place of the material's base colour
+    look: dict = field(default_factory=dict)  # other values in place of the material's
 
 
 @dataclass
@@ -181,13 +182,13 @@ class _Builder:
         self.hi = np.full(3, -np.inf)
 
     # materials
-    def material(self, name: str, colour=None, roughness=None, **extra) -> int:
+    def material(self, name: str, colour=None, roughness=None, opacity: float = 1.0, **extra) -> int:
         """The Look's physical material ``name`` (scene override, library, else neutral), its base colour (linear)
         and roughness replaced when given. Made once per (name, colour, roughness)."""
         from orrunrender.look import material_from_look
 
         key = (name, None if colour is None else tuple(np.round(colour, 5)),
-               None if roughness is None else round(float(roughness), 5), tuple(sorted(extra.items())))
+               None if roughness is None else round(float(roughness), 5), float(opacity), tuple(sorted(extra.items())))
         if key in self.mats:
             return self.mats[key]
         look = self.shot.look
@@ -198,6 +199,8 @@ class _Builder:
         if roughness is not None:
             d["roughness"] = float(roughness)
         mat = material_from_look({**d, **extra, "name": name}, getattr(look, "working_space", "Rec709"))
+        if opacity < 1.0:
+            mat = replace(mat, opacity=float(opacity))
         self.sc.materials.append(mat)
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
@@ -480,7 +483,7 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour))
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.look))
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -1088,11 +1091,25 @@ def displayed(engine, disp: str, frame: float, field_cells: int = 256) -> tuple[
 
 
 def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:
-    """The faces as one mesh for each physical material they are tagged with; untagged ones are plastic."""
-    if not geo.has_attrib("prim", "material"):
+    """The faces as one mesh for each material: the scene's physical ones (``material``), a file's as the file says it
+    looks, and plastic for the rest."""
+    from ..core.file_nodes import face_materials
+
+    if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
         return [MeshItem(name, P, tris, material="plastic")]
-    tags = np.asarray(geo.read("prim", "material"), object).reshape(-1).astype(str)[prim]
-    return [MeshItem(f"{name}.{t}" if t else name, P, tris[tags == t], material=t or "plastic") for t in np.unique(tags)]
+    which, found = face_materials(geo)
+    of_tri, out = which[prim], []
+    for k in np.unique(of_tri):
+        t = tris[of_tri == k]
+        what, m = found[k] if k >= 0 else ("", None)
+        if m is None:
+            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic"))
+        else:  # on a neutral surface, not on the scene's material that happens to have the same name
+            look = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
+            if any(m.emission):
+                look |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
+            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, look=look))
+    return out
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------

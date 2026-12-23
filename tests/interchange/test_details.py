@@ -187,3 +187,62 @@ def test_materials_of_a_mesh_whose_faces_change(tmp_path, ext):
     b.material[:] = 1
     notes = write(M.Doc([M.Node("w", -1, np.eye(4), M.MeshFrames([a, b]))], mats, np.arange(2.0)), tmp_path / f"c.{ext}")
     assert any("which material" in n for n in notes)
+
+
+def _mixed(tmp_path):
+    """A file with a painted, a glowing and a textured part, loose points and a curve, and the scene that shows it."""
+    b = shot.box()
+    mats = [M.Material("steel", (0.6, 0.2, 0.1), 1.0, 0.25), M.Material("lamp", (0.1, 0.1, 0.1), 0.0, 0.4, 1.0, (2.0, 1.0, 0.0)),
+            M.Material("cloth", (1.0, 1.0, 1.0), 0.0, 0.9, 0.5, images={"colour": images.png(np.full((4, 4, 4), 99, np.uint8), "c.png")})]
+    d = M.Doc([M.Node("a", -1, np.eye(4), b), M.Node("b", -1, shot.shift((2, 0, 0)), replace(b, material=np.full(6, 2))),
+               M.Node("dust", -1, np.eye(4), M.Points(np.eye(3) * 3, 0.02)),
+               M.Node("wire", -1, np.eye(4), M.Curves(np.eye(3) * 4, np.array([3]), 0.01))], mats)
+    write(d, tmp_path / "mixed.usda")
+    e = Engine()
+    out = e.import_scene(str(tmp_path / "mixed.usda"), kind="geometry")
+    return d, e, out
+
+
+def test_a_file_exported_again_keeps_everything(tmp_path):
+    pytest.importorskip("pxr")
+    d, e, out = _mixed(tmp_path)
+    assert any("textures" in n for n in out["notes"]) and any("points" in n for n in out["notes"])
+    e.export_scene(str(tmp_path / "again.usdc"))
+    got = read(tmp_path / "again.usdc")
+    kinds = sorted(type(n.data).__name__ for n in got.nodes if n.data is not None and not isinstance(n.data, M.Camera))
+    assert kinds == ["Curves", "Mesh", "Points"]
+    dots = next(n.data for n in got.nodes if isinstance(n.data, M.Points))
+    assert np.allclose(dots.points, np.eye(3) * 3) and np.allclose(dots.widths, 0.02)
+    by_name = {m.name: m for m in got.materials}
+    assert set(by_name) == {"steel", "lamp", "cloth"}
+    for m in d.materials:
+        g = by_name[m.name]
+        assert (*g.colour, g.metallic, g.roughness, g.opacity, *g.emission) == pytest.approx(
+            (*m.colour, m.metallic, m.roughness, m.opacity, *m.emission), abs=1e-5), m.name
+    assert (images.pixels(by_name["cloth"].images["colour"]) == 99).all()
+    fbx_out = e.export_scene(str(tmp_path / "again.fbx"))
+    assert not any("points" in n or "lines" in n for n in fbx_out["objects"]) and len(fbx_out["notes"]) >= 2
+
+
+def test_a_file_renders_in_its_own_materials(tmp_path):
+    pytest.importorskip("pxr")
+    pytest.importorskip("orrunrender")
+    from orrunfx.render import orrun as O
+
+    _, e, out = _mixed(tmp_path)
+    sc, _notes = O.build_scene(O.shot_from_engine(e), 16, 16)
+    seen = {m.name.rsplit(".", 1)[-1]: sc.materials[m.material] for m in sc.meshes if m.name.startswith(out["node"])}
+    assert set(seen) == {"steel", "lamp", "cloth"}
+    steel = seen["steel"]
+    assert steel.albedo == pytest.approx((0.6, 0.2, 0.1), abs=1e-4)
+    assert (steel.bsdf.metallic, steel.bsdf.roughness) == pytest.approx((1.0, 0.25))
+    assert seen["cloth"].opacity == pytest.approx(0.5) and steel.opacity == 1.0
+    assert seen["lamp"].emission == pytest.approx((2.0, 1.0, 0.0), abs=1e-4)
+
+
+def test_a_fast_turn_keeps_its_size_between_frames():
+    m = np.stack([shot.turn(2, 0.0), shot.turn(2, 90.0) @ np.diag([1, 2, 1, 1.0])])
+    half = M.Doc([M.Node("a", -1, m, shot.box())], frames=np.arange(2.0)).at(0.5).nodes[0].matrix
+    assert np.allclose(half, shot.turn(2, 45.0) @ np.diag([1, 1.5, 1, 1.0]))
+    flip = np.diag([-1.0, 1, 1, 1])
+    assert np.allclose(M.between(flip, shot.turn(2, 90.0) @ flip, 0.5), shot.turn(2, 45.0) @ flip)

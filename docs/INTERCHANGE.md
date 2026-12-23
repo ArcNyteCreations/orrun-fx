@@ -31,6 +31,9 @@ Pick **USD** or **Alembic** for simulations and long caches, **FBX** or **glTF**
 - **File > Export > Shot…** writes the play range: baked frames, the displayed node, characters, materials and the
   render camera. A simulated scene has to be baked first; the menu says so.
 
+File Geometry shows its materials' colour, metal, roughness, opacity and glow in renders, but not their pictures, loose
+points or curves. Exporting again keeps all of them; the displayed node goes out as one object.
+
 Nothing imported becomes a polygon object to model on: a prop turns into a field, and File Geometry stays the file's
 own mesh. If the file changes on disk, File Geometry follows at the next cook.
 
@@ -55,7 +58,9 @@ orrunfx-shot convert walk.fbx walk.usdc
 - `--chunk 3/8` renders the third of eight even parts, so a farm can give each machine the same command with another
   number. `--skip-existing` leaves out frames whose pictures are there, so a job that was stopped carries on.
 - A machine that renders a later part of a **simulated** scene first simulates up to it. To avoid that, export the
-  simulation once and render a scene that reads it through File Geometry.
+  simulation once and render a scene that reads it through File Geometry. That works for solid objects, cloth and characters, not
+  for liquids, which such a file holds as loose points.
+- `export` writes every frame of a range, so its `--frames` takes no steps (`1-240`, not `1-240x2`).
 
 ## Units and axes
 
