@@ -3105,8 +3105,15 @@
    "contact_angle": 90.0,
    "density": 1000.0,
    "flip": 0.9,
+   "flow": "body",
+   "flow_rate": 1.0,
    "foam": 0.0,
+   "foam_bubbles": true,
    "foam_life": 3.0,
+   "foam_most": 200000,
+   "foam_rise": 0.25,
+   "foam_speed": 0.6,
+   "foam_spray": true,
    "ground": true,
    "hi": [
     0.2,
@@ -3119,20 +3126,35 @@
     -0.2,
     0.0
    ],
+   "map_cell": 0.0,
+   "most_steps": 500,
+   "ocean_against": 1.0,
+   "ocean_alignment": 1.0,
+   "ocean_chop": 1.0,
    "ocean_depth": 0.0,
    "ocean_direction": 0.0,
    "ocean_extent": 50.0,
    "ocean_fetch": 50.0,
+   "ocean_height": 1.0,
+   "ocean_peak": 3.3,
+   "ocean_reach": 0.0,
+   "ocean_shortest": 0.0,
    "ocean_wind": 0.0,
+   "roughness": 0.035,
    "seed": 0,
    "shape": "box",
+   "step_cells": 1.0,
+   "surface_detail": 1.0,
+   "surface_radius": 1.2,
+   "surface_smooth": 0.9,
    "tension": 0.0,
    "velocity": [
     0.0,
     0.0,
     0.0
    ],
-   "viscosity": 0.0
+   "viscosity": 0.0,
+   "whitecaps": 1.0
   }
  },
  "liquid_solver@1": {

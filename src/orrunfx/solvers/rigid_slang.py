@@ -60,7 +60,7 @@ class _Glue:
 def tank_statics(scene, mu: float = 0.5) -> list:
     """The tank's floor and walls, or a ground plane."""
     if scene.tank is None:
-        return [Plane(friction=mu)]
+        return [Plane((0.0, 0.0, scene.ground_height()), friction=mu)]
     lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
     c, h = (lo + hi) / 2, (hi - lo) / 2
     walls = [((c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL))]

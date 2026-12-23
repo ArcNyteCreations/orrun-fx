@@ -702,7 +702,8 @@ class ZozoClothSolver:
 
     def _add_statics(self, zs) -> None:
         if self.scene.tank is None:
-            zs.add.invisible.wall([0.0, 0.0, -self._floor_drop(0.0)], [0.0, 0.0, 1.0])
+            z = self.scene.ground_height()
+            zs.add.invisible.wall([0.0, 0.0, z - self._floor_drop(z)], [0.0, 0.0, 1.0])
             return
         lo, hi = np.array(self.scene.tank.lo, float), np.array(self.scene.tank.hi, float)
         lo[2] -= self._floor_drop(float(lo[2]))

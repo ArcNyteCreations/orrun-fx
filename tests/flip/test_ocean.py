@@ -44,6 +44,38 @@ def test_the_sea_has_its_winds_spectrum(wind, fetch, depth):
     assert abs(o.wave_height() / (4 * math.sqrt(total[-1])) - 1) < 0.01
 
 
+def test_the_waves_settings_do_what_they_say():
+    """Chop leaves the sea's level and height alone and leans it to sharp crests by Stokes' second order (skewness 3 times
+    the mean wavenumber over the height's spread); alignment, waves against the wind and the peak move the energy round."""
+    from orrunfx.flip.ocean import Ocean
+
+    kw = dict(wind=10.0, fetch=50_000.0, shortest=4.0, seed=1)
+    round_, sharp = Ocean(**kw), Ocean(**kw, chop=1.0)
+    skew, want = [], []
+    for t in range(0, 200, 10):
+        p = sharp.patches[0]
+        even = p.parts(float(t))[0]
+        a, b = p.height(even, 0.0), p.height(even, 1.0)
+        assert abs(b.mean()) < 2e-3 * a.std() and b.std() == pytest.approx(a.std(), rel=0.02)
+        skew.append((b**3).mean() / b.std() ** 3 - (a**3).mean() / a.std() ** 3)
+        want.append(3 * (np.abs(p.h0) ** 2 * p.k).sum() / 2 / a.std())
+    assert np.mean(skew) == pytest.approx(np.mean(want), rel=0.25)
+    xy = np.random.default_rng(0).uniform(-50, 50, (300, 2))
+    np.testing.assert_allclose(sharp.height_at(xy, 3.0), sharp.smooth(3.0)(xy), atol=0.002 * round_.wave_height())
+
+    def share(o, way):  # of the energy that runs within 90 degrees of ``way``
+        e = [(np.abs(p.h0) ** 2, np.cos(np.arctan2(p.ky, p.kx) - way) > 1e-9) for p in o.patches]
+        return sum(a[on].sum() for a, on in e) / sum(a.sum() for a, _ in e)
+
+    def peaked(o):
+        return max((np.abs(p.h0) ** 2).max() for p in o.patches) / o.wave_height() ** 2
+
+    assert share(Ocean(**kw, align=0.0), 0.0) == pytest.approx(0.5, abs=0.02)
+    assert share(Ocean(**kw, align=8.0), 0.0) > share(round_, 0.0) > 0.8
+    assert share(Ocean(**kw, against=0.0), math.pi) < 1e-3 < share(round_, math.pi)
+    assert peaked(Ocean(**kw, peak=7.0)) > peaked(round_) > peaked(Ocean(**kw, peak=1.0))
+
+
 def test_the_water_under_the_waves_moves_with_them():
     """The velocity at the surface is how fast the surface rises; under it, the flow keeps its volume and dies out."""
     from orrunfx.flip.ocean import OceanTank, Ocean
@@ -103,13 +135,9 @@ def test_a_tank_moves_as_the_sea_round_it(vulkan):
     assert math.sqrt(np.mean(err)) < 0.05 * o.wave_height(), math.sqrt(np.mean(err)) / o.wave_height()
 
 
-def _rim(tris) -> int:
-    """How many points the sheet's hanging rim has (it comes last: its top row, then its low one)."""
-    return int(tris[-1, 2] - tris[-1, 0])
-
-
 def test_an_ocean_in_a_scene(vulkan):
-    """Water with Ocean wind in the app's scene: it does not sleep, the sea is drawn round it, and it refuses a tank."""
+    """Water with Ocean wind in the app's scene: the sea is drawn with its simulated patch left out, it does not
+    sleep, and it refuses a tank."""
     from orrunfx.core.commands import Engine
     from orrunfx.core.snapshot import snapshot
     from orrunfx.core.validate import validate_scene
@@ -118,34 +146,15 @@ def test_an_ocean_in_a_scene(vulkan):
     e = Engine()
     e.create_object("liquid_body", "bay", lo=[-2, -2, -1], hi=[2, 2, 0], cell=0.25, ocean_wind=8.0, ocean_fetch=1.0,
                     ocean_extent=5.0)
-    e.create_object("rigid_box", "crate", position=[0, 0, 0.6], half_extents=[0.4, 0.4, 0.4], density=400.0)
-    e.step(8)
+    e.step(1)
+    pts, tris = snapshot(e).seas["bay::sea"]  # nothing in it: all of it is the drawn sea
+    assert pts[:, 0].min() == pytest.approx(-7) and pts[:, 1].max() == pytest.approx(7)
+    e.create_object("rigid_box", "crate", position=[0, 0, 0.3], half_extents=[0.4, 0.4, 0.4], density=400.0)
+    e.step(3)
     s = snapshot(e)
     pts, tris = s.seas["bay::sea"]
-    assert pts[:, 0].min() == pytest.approx(-7) and pts[:, 1].max() == pytest.approx(7)
     mid = pts[tris].mean(1)
-    # the simulated piece is left out, but for the cells at its edge that the sea is drawn over
     assert not ((np.abs(mid[:, 0]) < 1.2) & (np.abs(mid[:, 1]) < 1.2)).any()
-    # the drawn sea crosses the tank's drawn surface within the overlap: over it at the tank's edge, under it further in
-    ocean, extent = e.sim.solvers["liquid"].c.ocean, 5.0
-
-    def rims(pts, tris):
-        p = pts[np.unique(tris[(tris < len(pts) - 2 * _rim(tris)).all(1)])]  # (without the rim that hangs down)
-        return p, 2.0 - np.abs(p[:, :2]).max(1)
-
-    p, d = rims(pts, tris)
-    gap = s.liquid_surfaces["bay"].sample_sdf(p)
-    assert d.max() == pytest.approx(0.75) and gap[np.abs(d) < 0.07].min() > 0
-    assert (gap[d > 0.74] < 0).mean() > 0.95
-    assert np.abs(gap[(d > 0.3) & (d < 0.6)]).max() < 0.12  # half a cell: no lip there
-    # and follows it up and down (at other cell sizes the drawn water stands over the sea instead of under it)
-    free, _ = ocean.sheet(extent)
-    for up in (-0.2, 0.2):
-        q, _ = ocean.sheet(extent, top=lambda xy, z, up=up: z + up)
-        lift = (q - free)[:, 2]
-        off = np.abs(q[:, :2]).max(1) - 2.0
-        assert lift[np.abs(off) < 0.1] == pytest.approx(up, abs=1e-3)
-        assert np.abs(lift[off > 2.6]).max() < 1e-6
     assert e.sim.solvers["liquid"].stats()["asleep"] is False
     assert set(s.liquid_surfaces) >= {"bay"}
     sc = e.scene
@@ -154,13 +163,52 @@ def test_an_ocean_in_a_scene(vulkan):
         validate_scene(sc)
 
 
+def test_the_drawn_sea_follows_the_water_in_it():
+    """The sheet round a square patch: at the water's own height there whatever that is, as the open sea 10 cells out."""
+    from orrunfx.flip import sheet
+
+    dx, mask = 0.25, np.ones((32, 32), bool)
+
+    def flat(xy):
+        return np.zeros(len(xy))
+
+    free = sheet.build(flat, dx, (-20, -20), (28, 28), (0, 0), mask)
+    out = np.maximum(-free.points[:, :2], free.points[:, :2] - 8.0).max(1)  # metres outside the patch
+    n = len(free.x) * len(free.y)
+    for up in (-0.2, 0.2):
+        got = sheet.build(flat, dx, (-20, -20), (28, 28), (0, 0), mask, top=lambda xy, z, up=up: np.full(len(xy), up))
+        lift = (got.points - free.points)[:n, 2]
+        assert lift[np.abs(out[:n]) < 0.1] == pytest.approx(up, abs=0.02 * dx)
+        assert np.abs(lift[out[:n] > 10.5 * dx]).max() < 1e-6
+    gone = np.setdiff1d(np.arange(n), free.triangles)
+    assert out[gone].max() < -5 * dx + 1e-6  # nothing is left out but the middle
+
+
+def test_a_sea_from_before_keeps_its_box(vulkan):
+    """Format 24 (saved by the version before this one): the box is the piece simulated, on the old solve."""
+    from pathlib import Path
+
+    from orrunfx.core.commands import Engine
+    from orrunfx.flip.ocean import OceanTank
+
+    e = Engine()
+    e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format24-open-sea.orrun"))
+    assert e.scene.settings.open_water is False and e.scene.ground_height() == 0.0
+    b = e.scene.liquid_bodies[0]
+    assert (b.ocean_chop, b.most_steps) == (0.0, 0)  # its waves as round as they were, its steps not held back
+    e.step(2)
+    tank = e.sim.solvers["liquid"].c.ocean
+    assert tank.ocean.as_saved  # (its sums in the old order)
+    assert type(tank) is OceanTank and tuple(tank.hi) == (1, 1, 0)
+
+
 def test_an_ocean_resumes_bit_for_bit(vulkan):
     from orrunfx.core import checkpoint
     from orrunfx.core.simulation import Simulation
-    from orrunfx.scene.scene import LiquidBody, Scene
+    from orrunfx.scene.scene import LiquidBody, Scene, Settings
 
     def sim():
-        return Simulation(Scene(liquid_bodies=[LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.125, foam=1.0,
+        return Simulation(Scene(settings=Settings(open_water=False), liquid_bodies=[LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.125, foam=1.0,
                                                           ocean_wind=6.0, ocean_fetch=1.0)]))
 
     a = sim()
