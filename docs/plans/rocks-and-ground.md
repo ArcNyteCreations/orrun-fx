@@ -99,8 +99,8 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
   with the gaps by name (vector displacement maps, displacing along other axes, whole planets, rivers that lay down sediment).
 - **Measured** (4 CPU cores, no GPU): bare boulders 6.53 faces and 9.07 corners on average; surface roughness within 0.03 of
   each rock's Hurst exponent on fine lags; a 256 m terrain with 2 cm ground 29 s, 12 to 20 s after the view moved; a 512 m
-  granite mountain with cliffs and 3 cm ground 60 s. In the app on MoonHome (run 51309671220) the 2 cm ground took 50 to
-  58 s to catch up after a stop in free flight, much longer than the build alone here: that is the number to expect.
+  granite mountain with cliffs and 3 cm ground 60 s. In the app on MoonHome (run 51418629620) the 2 cm ground took 62 to
+  75 s to catch up after a stop in free flight, much longer than the build alone here: that is the number to expect.
 - **Repaired after the first app pictures:** cliffs tore along closed cracks (a neighbouring block that reaches past its crack
   was skipped), stood behind fins at their foot (a hollow may not go lower than the ground before it now) and kept thin
   wedges. Terrain Strata has *Uneven*: hard layers stand as walls, soft ones as slopes, so a canyon is no wedding cake.
