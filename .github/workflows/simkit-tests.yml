@@ -6,7 +6,7 @@
 # The unified solid solver (src/orrunfx/solid, tests/solid: leather vs elastica, momentum, determinism) too.
 # MPM Lite (src/orrunfx/mpm, tests/mpm: the numpy twin and the physics gates, ~5 min on lavapipe) runs here too,
 # and the water (src/orrunfx/flip, tests/flip: FLIP's CI gates, ~9 min). So does the gate that every energy effect
-# shows in a final render (tests/render/test_effects.py): the main suite has no renderer.
+# shows in a final render (tests/render/test_effects.py), and the cameras, render settings and drawn look: the main suite has no renderer.
 name: simkit-tests
 
 on:
@@ -21,6 +21,10 @@ on:
             "src/orrunfx/destruction/bonds.py", "src/orrunfx/render/broken.py", "tests/destruction/test_broken_look.py", "src/orrunfx/hair/solver*.py", "tests/hair/test_hair_engines.py",
             "src/orrunfx/solvers/character.py", "tests/coupling/test_flesh.py", "src/orrunfx/solvers/gas.py", "src/orrunfx/core/effect*.py", "src/orrunfx/core/gpupoints.py",
             "src/orrunfx/core/p*_nodes.py", "src/orrunfx/core/pointprog.py", "src/orrunfx/render/effects.py", "src/orrunfx/render/orrun.py",
+            "src/orrunfx/camera/**", "src/orrunfx/render/picture.py", "src/orrunfx/render/object_settings.py", "src/orrunfx/render/look_*.py",
+            "src/orrunfx/core/render_*.py", "src/orrunfx/core/camera_commands.py", "src/orrunfx/core/scene_view.py", "src/orrunfx/core/anime_nodes.py",
+            "src/orrunfx/app/shot_view.py", "src/orrunfx/app/camera_view.py", "src/orrunfx/app/object_marks.py",
+            "tests/camera/**", "tests/render/test_render_options.py", "tests/render/test_anime.py", "tests/render/test_object_settings.py",
             "tests/render/test_effects.py", "tests/core/test_effect*.py", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
 
@@ -51,6 +55,10 @@ jobs:
               tests/hair/test_hair_engines.py tests/gas/test_flow_map.py tests/destruction/test_broken_look.py
           - name: energy effects  # every effect reaches the final picture (docs/EFFECTS.md)
             tests: tests/render/test_effects.py tests/render/test_orrun.py tests/core/test_effect_nodes.py tests/core/test_effect_presets.py
+          - name: cameras and the anime look  # against the renderer itself (docs/CAMERAS.md)
+            tests: >-
+              tests/camera tests/render/test_render_options.py tests/render/test_anime.py tests/render/test_object_settings.py
+              tests/app/test_shot_view.py tests/app/test_camera_view.py tests/app/test_object_marks.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -63,11 +71,10 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y -q mesa-vulkan-drivers libvulkan1 \
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3  # Qt, which writes the final frames
           python -m pip install -q -U pip
-          python -m pip install -q -e ".[dev]" ./experimental/orrun-render
-      - name: Install the character core (field nodes need it; the water's island test has one)
-        if: matrix.part.name == 'water'
-        run: python -m pip install -q -e ./packages/splatchar
+          python -m pip install -q -e ./packages/splatchar -e ".[dev]" ./experimental/orrun-render
       - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen  # the runner has no screen
         run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.part.tests }}
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
         if: startsWith(matrix.part.name, 'kit')

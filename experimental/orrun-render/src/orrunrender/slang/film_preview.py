@@ -47,7 +47,24 @@ def camera_key(camera) -> tuple:
     return (tuple(np.round(np.asarray(camera.position, np.float64), 9)),
             tuple(np.round(np.asarray(camera.target, np.float64), 9)),
             tuple(np.round(np.asarray(getattr(camera, "up", (0.0, 0.0, 1.0)), np.float64), 9)),
-            round(float(camera.fov_deg), 9), int(camera.width), int(camera.height))
+            round(float(camera.fov_deg), 9), int(camera.width), int(camera.height), *_more(camera))
+
+
+def steps_to(most: int) -> list[int]:
+    """The sample counts a picture is shown at, on the way to ``most``."""
+    out = [n for n in STEPS if n < most]
+    while out and out[-1] * 2 < most:
+        out.append(out[-1] * 2)
+    return [*out, most]
+
+
+def _more(camera) -> tuple:
+    """The lens of a film camera, as something that compares by value."""
+    if not hasattr(camera, "extra"):
+        return ()
+    film = camera.extra()
+    lens = (float(camera.fstop), float(camera.focus_distance), float(camera.lens_mm)) if camera.fstop else ()
+    return lens if film is None else (*lens, pickle.dumps(film))
 
 
 MAGIC = b"\x00OFXFP1\x00"  # starts every message: bytes before it (native code writing to stdout) are skipped
@@ -418,6 +435,9 @@ def serve(fin=None, fout=None) -> int:
             if r is not None and ((r.width, r.height) != (int(cam.width), int(cam.height)) or n_src != scene_n):
                 r.close()
                 r = None
+            if r is not None and not r.move_camera(copy.copy(cam)):
+                r.close()
+                r = None
             if r is None:
                 scene_n = n_src
                 try:
@@ -426,15 +446,13 @@ def serve(fin=None, fout=None) -> int:
                     _send(fout, ("status", f"no film preview: {e}"))
                     done_gen = gen
                     continue
-            r.scene.camera = copy.copy(cam)
-            r.reset()
-            den_ok = denoise and oidn.available()
-            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw", gen))
+            most, clean = getattr(src, "preview", None) or (0, True)  # the shot's own choice of samples and denoising
+            clean = clean and denoise
+            den_ok = clean and oidn.available()
+            _send(fout, ("status", "rendering" if den_ok or not clean else "raw", gen))
             t0, n_done = time.perf_counter(), 0
             try:
-                for n in STEPS:
-                    if n > max_spp:
-                        break
+                for n in steps_to(most or max_spp):
                     r.render(n - n_done, seed=0, _image=False)
                     n_done = n
                     rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok else r.image("srgb")

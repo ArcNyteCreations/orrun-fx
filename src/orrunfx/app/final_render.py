@@ -19,22 +19,26 @@ import subprocess
 import sys
 import tempfile
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
+                               QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
-from ..core.render_camera import camera_at
-from ..core.render_commands import shot_camera
+from ..core import render_options as RO
+from ..core import scene_view
+from ..core.camera_commands import take_output
+from ..core.render_camera import camera_of
+from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
 def view_camera(viewport) -> O.ShotCamera:
-    cam = viewport.camera
+    cam = viewport.free_camera if hasattr(viewport.camera, "pose") else viewport.camera  # (a camera's own view is wider than its picture)
     return O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
                         float(cam.fov))
 
@@ -222,16 +226,18 @@ class FinalRender(QObject):
         self.jobs: list[dict] = []
         self.results: list[dict] = []
         self.tmp: tempfile.TemporaryDirectory | None = None
+        self.output = ""
         self._line.connect(self._on_line)
 
     def busy(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
     def outputs(self, frame: int, many: bool = False) -> tuple[str | None, str]:
-        return O.output_paths(self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
+        return O.output_paths(self.output or self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
 
-    def start(self, frames: list[int] | None = None) -> bool:
-        """Render the frame on screen (``frames`` None) or these cooked frames. False when nothing was started."""
+    def start(self, frames: list[int] | None = None, camera: str = "", take: str = "") -> bool:
+        """Render the frame on screen (``frames`` None) or these cooked frames, through ``camera`` (a Camera node) or the
+        scene's own choice. ``take``: a name added to the files' names. False when nothing was started."""
         win = self.win
         if self.busy():
             win.notice("A render is running: Esc stops it", 4000)
@@ -240,41 +246,72 @@ class FinalRender(QObject):
         settings = O.Settings.of(rs.__dict__)
         scene = win.engine.scene
 
-        def cam(f: float) -> O.ShotCamera | None:
-            return shot_camera(camera_at(scene, f))
+        g = RO.of(rs)
+        if not camera and hasattr(getattr(win.viewport, "camera", None), "pose") and not camera_of(scene, float(win.slider.value())):
+            camera = win.viewport.camera.node  # no camera is in use, and the view looks through this one
+        self.output = take_output(rs.output, take) if take else rs.output
+        clip = O.video_path(self.output, win._folder("paths.renders"))
+        if clip:
+            from ..render.picture import video_problem
 
+            if why := video_problem(clip, g) or video_sizes(scene, rs, [f for _, f in RO.frame_pairs(rs, frames or [])], camera):
+                win.notice(f"Not rendered: {why}", 8000)
+                return False
+        motion = win.engine.motion
+        pairs = RO.frame_pairs(rs, frames) if frames else [(None, None)]
         keep = win.slider.value() if frames else None
         self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
         self.jobs, self.results = [], []
         notes: set[str] = set()
+        stills: list[str] = []
         try:
-            for f in frames or [None]:
+            for number, f in pairs:
                 if f is not None and f in win.frames:  # a scene without a simulation has no cooked frames
                     win._show(win.frames[f])
                 try:
                     now = f if f is not None else float(win.slider.value())
-                    shot = shot_at(win.viewport, win.engine, cam(now), f)
-                    if shot.camera is not None and scene.render.camera is not None:
-                        shot.cameras = {shot.frame - 1: cam(now - 1), shot.frame + 1: cam(now + 1)}
+                    look, beside = shot_cameras(scene, now, camera or None, motion)
+                    with scene_view.through(camera):
+                        shot = shot_at(win.viewport, win.engine, look, f)
+                    if look is not None:
+                        shot.cameras = {shot.frame - 1: beside[now - 1], shot.frame + 1: beside[now + 1]}
                 except ValueError as e:
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
                 # without a simulation nothing recorded moves, and the frame's own snapshot stands on both sides
                 near = (neighbour_snaps(win.frames, shot.frame, settings.motion_blur) if scene.object_names()
                         else (shot.snap, shot.snap))
-                built, n = O.build_motion_scene(shot, settings.width, settings.height,
-                                                settings.shutter if settings.motion_blur else 0.0, *near)
+                w, h = RO.picture_size(rs, look.size if look is not None else None)
+                opened, position = O.shutter_for(settings, look)
+                exr, png = self.outputs(shot.frame if number is None else number, many=bool(frames) and len(pairs) > 1)
+                lens = look.lens if look is not None else {}
+                files = O.frame_files(exr, png, lens, g)
+                if clip is None and not g["overwrite"] and RO.there(files):
+                    notes.add("Frames that were there already were kept")
+                    continue
+                built, n = O.build_motion_scene(shot, w, h, opened, *near, position)
                 notes.update(n)
                 if not O.has_content(built):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
                     return False
-                exr, png = self.outputs(shot.frame, many=bool(frames) and len(frames) > 1)
+                use = camera or camera_of(scene, now)
+                whole = (w, h) if RO.region(rs, w, h) and not g["region_crop"] else None
+                per_frame = replace(settings, seed=settings.seed + (shot.frame if number is None else number)) if g["animate_seed"] else settings
+                more: dict = {"info": frame_info(scene, shot.frame if number is None else number, look, use, (w, h), getattr(win.engine, "scene_path", None)), "whole": whole}
+                if clip is None:  # the worker marks a frame as taken when it comes to it
+                    more["files"] = files
+                stills.append(png)
+                if clip and len(stills) == len(pairs):
+                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
-                O.write_job(path, built, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
-                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
+                O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
+                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})
         finally:
             if keep is not None:
                 win._scrub(keep)
+        if not self.jobs:
+            win.notice("Nothing to render: every frame is there already (Render Settings > Files > Replace)", 6000)
+            return False
         self.notes = sorted(notes)
         self.spp = settings.spp
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
@@ -310,6 +347,8 @@ class FinalRender(QObject):
         elif kind == "RENDER_EXIT":
             code = json.loads(rest)["code"]
             self.proc = None
+            if code != 0 and len(self.results) < len(self.jobs):  # stopped in the middle of a frame
+                RO.unclaim(self.jobs[len(self.results)]["files"])
             out = {"jobs": self.jobs, "results": self.results, "notes": self.notes, "code": code,
                    "stopped": getattr(self, "_stopped", False)}
             self._stopped = False
@@ -333,6 +372,16 @@ def _three(v) -> tuple[float, float, float]:
 
 
 # -- dialogs --------------------------------------------------------------------------------------------------------
+def _scrolled(page: QWidget) -> QScrollArea:
+    """A page that scrolls in a short panel."""
+    s = QScrollArea()
+    s.setWidgetResizable(True)
+    s.setFrameShape(QScrollArea.Shape.NoFrame)
+    s.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    s.setWidget(page)
+    return s
+
+
 class RenderSettingsDialog(QDialog):
     """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
 
@@ -345,7 +394,14 @@ class RenderSettingsDialog(QDialog):
             self.setObjectName("renderPanel")
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
-        form = QFormLayout(self)
+        outer = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("renderTabs")
+        outer.addWidget(self.tabs, 1)
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setSizeConstraint(QFormLayout.SizeConstraint.SetNoConstraint)  # as narrow as the card it is in
+        self.tabs.addTab(_scrolled(page), "Main")
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)
         size = QHBoxLayout()
@@ -435,8 +491,13 @@ class RenderSettingsDialog(QDialog):
         form.addRow("Colour", colour)
         self.output_edit = QLineEdit(rs.output)
         self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
-                                    "folder (Preferences > File Paths). .exr writes the passes and a .png beside it")
+                                    "folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx "
+                                    ".cin .jp2 are pictures, .mp4 .mov .mkv .webm a video")
         form.addRow("Output", self.output_edit)
+        from .option_form import OptionForm
+
+        self.options_form = OptionForm(RO.OPTIONS, RO.of(rs), name="renderOptions")
+        self.tabs.addTab(self.options_form, "All settings")
         self.camera_label = QLabel()
         self.camera_label.setObjectName("faint")
         self.camera = rs.camera
@@ -450,13 +511,15 @@ class RenderSettingsDialog(QDialog):
         cam_row.addWidget(self.camera_label, 1)
         cam_row.addWidget(lock)
         cam_row.addWidget(free)
-        form.addRow("Camera", cam_row)
+        cam_row.insertWidget(0, QLabel("Camera"))
+        outer.addLayout(cam_row)
         self._show_camera()
         if embedded:
             from PySide6.QtWidgets import QAbstractSpinBox
 
             for b in self.findChildren(QAbstractSpinBox):  # scrub fields like the Lens's: the arrows ate the number
                 b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+                b.setMinimumWidth(44)  # the page is as narrow as the card
             for box, short in ((self.denoise_box, "Denoise"), (self.spectral_box, "Spectral"),
                                (self.blur_box, "Motion blur")):
                 box.setToolTip(box.text())  # a side card is narrow: the word, with the explanation on hover
@@ -477,7 +540,7 @@ class RenderSettingsDialog(QDialog):
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(self.apply)
             buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        outer.addWidget(buttons)
 
     def reload(self) -> None:
         """Show the scene's render settings (after an undo, a loaded scene or Revert)."""
@@ -497,6 +560,7 @@ class RenderSettingsDialog(QDialog):
         self.view_combo.setCurrentText(rs.view)
         self.display_combo.setCurrentText(rs.display)
         self.output_edit.setText(rs.output)
+        self.options_form.load(RO.of(rs))
         self.camera = rs.camera
         self._show_camera()
 
@@ -531,6 +595,11 @@ class RenderSettingsDialog(QDialog):
         return b
 
     def _show_camera(self) -> None:
+        use = camera_of(self.win.engine.scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
+        if use:
+            self.camera_label.setText(str(self.win.engine.scene.graph["nodes"][use]["params"].get("name") or use))
+            self.camera_label.setToolTip("The camera in use, from the Cameras panel")
+            return
         self.camera_label.setText("the viewport's view" if self.camera is None else
                                   "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
 
@@ -554,7 +623,7 @@ class RenderSettingsDialog(QDialog):
                 "time_limit": round(self.time_box.value(), 1), "clamp_direct": round(self.clamp_d_box.value(), 2),
                 "clamp_indirect": round(self.clamp_i_box.value(), 2), "glare": round(self.glare_box.value(), 3),
                 "glare_size": round(self.glare_size_box.value(), 4), "glare_streaks": self.streak_box.value(),
-                "glare_angle": round(self.streak_angle_box.value(), 1)}
+                "glare_angle": round(self.streak_angle_box.value(), 1), **self.options_form.values()}
 
     def apply(self) -> None:
         from ..core.commands import CommandError
@@ -573,12 +642,13 @@ class RenderSettingsDialog(QDialog):
 class RenderResult(QDialog):
     """The finished picture (the display PNG), with where its files went."""
 
-    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool):
+    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool,
+                 video: str | None = None):
         super().__init__(parent)
         self.setObjectName("renderResult")
         self.setWindowTitle(f"Render: {Path(png).name}")
         lay = QVBoxLayout(self)
-        files = f"Saved {png}" + (f" and {exr}" if exr else "")
+        files = f"Saved {video or png}" + (f" and {exr}" if exr else "")
         info = QLabel(f"{files}  ·  {seconds:.0f} s{'  ·  denoised' if denoised else ''}")
         info.setObjectName("faint")
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -590,6 +660,8 @@ class RenderResult(QDialog):
             lay.addWidget(lab)
         pic = QLabel()
         pic.setPixmap(QPixmap(png))
+        if pic.pixmap().isNull():  # a video, or a format the window can't show
+            pic.setText("Open the file to see it")
         area = QScrollArea()
         area.setWidget(pic)
         lay.addWidget(area, 1)

@@ -70,6 +70,12 @@ why = "Warp is Apache-2.0; its native library links NVIDIA NVRTC, libmathdx and 
 [override.usd-core]
 licence = "LicenseRef-TOST-1.0"
 why = "Tomorrow Open Source Technology License 1.0 (modified Apache-2.0)"
+[override.av]
+licence = "BSD-3-Clause AND GPL-2.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND BSD-2-Clause AND MIT AND ISC"
+why = "PyAV is BSD-3-Clause; its wheels carry FFmpeg built with x264 and x265 (GPL-2.0-or-later as a whole), GnuTLS and libunistring (LGPL), SVT-AV1, libvpx, dav1d, Opus and WebP (BSD), HarfBuzz and FreeType (MIT-style)"
+[override.OpenEXR]
+licence = "BSD-3-Clause AND MIT AND BSD-2-Clause"
+why = "no License field; LICENSE.md in the wheel is BSD-3-Clause, and it links Imath (BSD-3-Clause), libdeflate (MIT) and OpenJPH (BSD-2-Clause)"
 [override.opencolorio]
 licence = "BSD-3-Clause"
 why = "License field holds only the copyright line; LICENSE in the wheel is BSD-3-Clause"

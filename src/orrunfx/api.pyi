@@ -110,9 +110,10 @@ def create_object(kind: str, name: str, **params) -> dict:
     top,bottom, weld_strength in N per metre of seam (0 = never lets go), tear (0 = never rips; 1 = rips where real metal does), tear_size
     in m, velocity; rigid boxes hit it).
     gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
-    combustion: ignition, burn_rate, heat, soot, flame_lifetime, flame_brightness, expansion, turbulence; see describe_params);
+    combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; look: smoke_color, smoke_opacity,
+    smoke_scatter, flame_brightness, flame_tint; time_scale, gravity_scale; see describe_params);
     gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
-    mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
+    push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
     mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
     density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
@@ -4848,7 +4849,9 @@ def get_render_settings() -> dict:
     noise_threshold and min_samples (adaptive sampling; 0 = off / automatic), time_limit (seconds; 0 = none) and
     clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap), glare (the share of the light a lens
     spreads round bright things; 0 = off, 0.1 clear, 0.3 misty), glare_size (the halo's radius as a share of the
-    picture's longer side), glare_streaks (points of the star, 0 = none) and glare_angle (degrees).
+    picture's longer side), glare_streaks (points of the star, 0 = none) and glare_angle (degrees). active_camera: the
+    Camera node renders look through ("" = the camera above). Then every option of the frame, time, film, light paths,
+    colour and files (docs/CAMERAS.md "Render settings"), such as transparent, percent, frame_step, look or burn_in.
 
     [group: render; reads only]
     """
@@ -4860,16 +4863,116 @@ def set_render_settings(**values) -> dict:
     [group: render; changes the scene (undoable)]
     """
 
-def render_final(frames: str = '', output: str = '', spp: int = 0, width: int = 0, height: int = 0) -> dict:
+def render_final(frames: str = '', output: str = '', spp: int = 0, width: int = 0, height: int = 0, camera: str = '') -> dict:
     """
     Render the scene with Orrun Render's film mode (the final render; no Blender needed): what the engine holds
     now, or with ``frames`` ("1-48", "12", "1-48x2") the simulation stepped to each frame and rendered. Writes
     ``output`` (default the settings' output; ``#`` = frame number): an .exr gets Blender's multilayer passes and a
-    .png display picture beside it. ``spp``, ``width``, ``height`` override the settings for this render.
+    .png display picture beside it; .jpg, .tif, .webp, .avif, .dpx, .cin and .jp2 are pictures, .mp4, .mov, .mkv and .webm
+    a video of the frames. ``spp``, ``width``, ``height`` override the settings for this render, ``camera`` (a Camera
+    node or its name) the camera.
     Returns {image (the last PNG), exr, frames, seconds, notes, and failed ({frame: why}) when the displayed node
     did not cook at a frame, whose picture then lacks it}.
 
     [group: render; reads only]
+    """
+
+
+# --- cameras ---------------------------------------------------------------------------------------------
+
+def list_cameras(frame: float = 0.0) -> dict:
+    """
+    The scene's cameras: {in_use, cuts, cameras: [{camera, name, take, size, nodes, at}]}. ``at`` is where it is at ``frame``
+    {eye, target, up, fov (vertical degrees), lens, size}; in_use is the camera renders look through at that frame ("" = the
+    render settings' own camera or the viewport's view). cuts are the frames where a marker named after a camera cuts to it.
+
+    [group: cameras; reads only]
+    """
+
+def list_shots() -> dict:
+    """
+    The ready shots create_camera can place: {name: {label, help, nodes}}.
+
+    [group: cameras; reads only]
+    """
+
+def create_camera(name: str = 'Camera', shot: str = 'plain', subject: str = '', eye: list | None = None, target: list | None = None, fov: float | None = None, use: bool = True) -> dict:
+    """
+    Add a camera as a chain of nodes (one undo step) and, with ``use``, look through it. ``shot`` is a ready shot
+    (list_shots) placed round ``subject`` (an object's name; "" = everything in the scene). ``eye`` and ``target`` [m] put it
+    exactly there instead, ``fov`` (vertical degrees) sets the lens. Returns {camera, name, nodes: {type: node}}.
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def use_camera(camera: str = '') -> dict:
+    """
+    Look through a camera (its node or its name) for renders, exports and the view; "" goes back to the render settings'
+    own camera or the viewport's view. Returns {in_use}.
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def aim_camera(camera: str, eye: list | None = None, target: list | None = None, fov: float | None = None, roll: float | None = None, frame: float | None = None) -> dict:
+    """
+    Move a camera's body to ``eye``, point it at ``target`` [m], set its lens to ``fov`` (vertical degrees) or lean it by
+    ``roll`` degrees: what is left out stays. Where a setting already has keys, a key at ``frame`` is set instead. Rig,
+    operator and shake still play on top. Returns where the camera is then.
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def focus_camera(camera: str, on: Any, fstop: float | None = None, frame: float | None = None, pull_from: float | None = None, pull_over: float = 18.0) -> dict:
+    """
+    What a camera is sharp on: ``on`` is a point [x, y, z], a distance [m], an object's name or name/joint ("hero/head").
+    A Focus node is added when the camera has none. ``fstop`` sets how fast the rest blurs. With ``pull_from`` (a frame) the
+    focus goes over to ``on`` from what it is on now, over ``pull_over`` frames. Returns the Focus node's settings.
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def direct_camera(camera: str, shot: list) -> dict:
+    """
+    Tell a camera what to do, as a director would: ``shot`` is a list of steps, each a camera node's settings with ``do``
+    naming it: {"do": "move", "move": "push in", "amount": 2, "start": 0, "length": 72}, {"do": "rig", "rig": "steadicam",
+    "follow": "hero"}, {"do": "operator", "follow": "hero"}, {"do": "shake", "shake": "walking"}, {"do": "impact"}, {"do": "focus",
+    "on": "object", "object": "hero"}, {"do": "lens", "focal": 85}, {"do": "body", ...} or {"do": "stereo", ...}. Each step adds its
+    node before the Camera node; body, lens, focus, rig, operator, impact and stereo change the one that is there already.
+    describe_node_types lists each node's settings. One undo step. Returns {camera, nodes} in the order they work.
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def cut_to_camera(camera: str, frame: int) -> dict:
+    """
+    Cut to a camera at a frame: a marker with its name. Before the first cut the camera in use (use_camera) counts.
+    Remove a cut with remove_marker. Returns {cuts}.
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def get_view_settings() -> dict:
+    """
+    What the view through a camera shows (docs/CAMERAS.md "The view"): shaded surround, guides, safe areas, an action crop,
+    the sensor, focus highlight, camera bodies, a background picture and the cameras beside the view. Never changes a render.
+
+    [group: cameras; reads only]
+    """
+
+def set_view_settings(settings: dict) -> dict:
+    """
+    Change any of get_view_settings, e.g. {"thirds": true, "crop": "2.39", "sharp": "highlight"} (one undo step).
+
+    [group: cameras; changes the scene (undoable)]
+    """
+
+def render_takes(frames: str = '', cameras: list | None = None, spp: int = 0) -> dict:
+    """
+    Render the shot once through each camera, from one simulation: every camera with Render As Its Own Take on, or those in
+    ``cameras``. Files take the output's name with the camera's added, so shot_####.exr gives shot_Wide_0001.exr. ``frames`` as in
+    render_final. Returns {takes: {name: render_final's answer}}.
+
+    [group: cameras; reads only]
     """
 
 

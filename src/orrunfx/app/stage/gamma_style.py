@@ -252,6 +252,9 @@ class GammaStyle(QProxyStyle):
                 grow = (QFontMetrics(caps_font(f)).horizontalAdvance(text.replace("&", ""))
                         - QFontMetrics(f).horizontalAdvance(text.replace("&", "")))
                 s.setWidth(s.width() + max(0, int(grow) + 6))
+        elif ct == CT.CT_TabBarTab and w is not None and getattr(opt, "text", ""):  # the words are drawn in capitals
+            f = w.font()
+            s.setWidth(s.width() + max(0, QFontMetrics(caps_font(f)).horizontalAdvance(opt.text) - QFontMetrics(f).horizontalAdvance(opt.text)) + 4)
         elif ct == CT.CT_MenuItem and isinstance(opt, QStyleOptionMenuItem):
             if opt.menuItemType == QStyleOptionMenuItem.MenuItemType.Separator:
                 s.setHeight(24 if opt.text else 9)

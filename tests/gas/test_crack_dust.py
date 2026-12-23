@@ -126,7 +126,8 @@ def test_the_block_map_comes_back_from_the_tiles():
     g._leaf_put(c, np.arange(5))
     g._leaf_put(c[:2], -1)  # the first block is empty again
     g._coord = c.astype(np.int32)
+    g._active, g.capacity = np.array([2, 3, 4]), 5
     want = dict(g._top)
     g._top = {(9, 9, 9): 0}
-    g.find_blocks()
+    g.reindex()
     assert g._top == want and len(want) == 2

@@ -371,18 +371,26 @@ def _check_gas(scene, seen: set) -> None:
         for side in d.closed:
             check_choice(side, GAS_SIDES, "domain side")
         check_int(d.max_steps, "gas max steps", 1, 64)
+        check_int(d.min_steps, "gas min steps", 1, 64)
         check_int(d.pad, "gas pad", 0, 8)
         check_int(d.max_tiles, "gas max tiles", 1, 4_000_000)
-        for name in ("ambient", "cfl"):
+        for name in ("ambient", "cfl", "time_scale"):
             if getattr(d, name) <= 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} must be above 0")
         for name in ("burn_rate", "flame_lifetime", "heat", "max_temperature"):
             if getattr(d, name) <= 0:
                 raise ValueError(f"gas domain {d.name!r}: {name.replace('_', ' ')} must be above 0")
         for name in ("dissipation", "cooling", "vorticity", "soot", "expansion", "turbulence", "ignition",
-                     "flame_brightness"):
+                     "flame_brightness", "flame_vorticity", "smoke_opacity"):
             if getattr(d, name) < 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} cannot be negative")
+        for name in ("smoke_color", "flame_tint"):
+            if min(check_vec(getattr(d, name), f"gas domain {d.name!r} {name.replace('_', ' ')}")) < 0:
+                raise ValueError(f"gas domain {d.name!r}: {name.replace('_', ' ')} cannot be negative")
+        if not -1.0 < d.smoke_scatter < 1.0:
+            raise ValueError(f"gas domain {d.name!r}: smoke scatter must be between -1 and 1")
+        check_choice(d.combustion, ("simple", "oxygen"), "gas combustion")
+        check_choice(d.air, ("full", "fast"), "gas air motion")
         check_choice(d.solver, SOLVERS, "solver")
     for g in getattr(scene, "gas_sources", []):
         check_name(g.name)
@@ -391,7 +399,7 @@ def _check_gas(scene, seen: set) -> None:
         seen.add(g.name)
         _check_finite(g, f"gas source {g.name!r}")
         check_choice(g.shape, ("sphere", "box"), "source shape")
-        check_choice(g.mode, ("max", "add"), "source mode")
+        check_choice(g.mode, ("max", "add", "remove"), "source mode")
         check_vec(g.center, f"gas source {g.name!r} centre")
         size = check_vec(g.size, f"gas source {g.name!r} size")
         if min(size[:1] if g.shape == "sphere" else size) <= 0:
