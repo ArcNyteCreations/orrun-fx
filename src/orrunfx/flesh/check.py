@@ -79,6 +79,15 @@ def judge(model, x) -> dict:
     return out
 
 
+def shown(rest, faces, x) -> dict:
+    """The skin as it is seen (``x``), against ``rest``: how many edges are pulled past three times their length, and how far
+    the worst of them grew."""
+    e = np.unique(np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1), axis=0)
+    was, now = (np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) for p in (np.asarray(rest, float), np.asarray(x, float)))
+    torn = (now > 3 * was) & (was > 1e-6)
+    return {"shown_torn": int(torn.sum()), "shown_torn_mm": round(1e3 * float((now - was)[torn].max(initial=0.0)), 1)}
+
+
 def run(solver, move: str, frames: int = 24, progress=None) -> dict:
     """Play a test move (0.8 of the frames moving, the rest settling) and judge the end; ``worst_inside_out_pct`` is over all frames."""
     solver.reset()
@@ -105,7 +114,7 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
             progress(k + 1, frames)
     own = np.unique(solver.model.tet)
     moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
-    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes)}
+    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes), **shown(solver.rest, solver.faces, solver.points())}
 
 
 def main(argv=None) -> None:

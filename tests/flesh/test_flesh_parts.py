@@ -11,6 +11,7 @@ from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
 from orrunfx.flesh.geom import volume
 from orrunfx.flesh.groin import Groin
 from orrunfx.flesh.model import TissueModel, TissueSettings
+from orrunfx.flesh.skin import Bind
 
 
 @pytest.fixture(scope="module")
@@ -156,3 +157,49 @@ def test_genitals_only_where_the_mesh_has_them(body):
     w = g.near(q, e)
     assert g.sure == 1 and w[q[:, 1].argmin() if q[:, 1].min() < -0.25 else (d < 0.4) & (q[:, 1] < -0.15)].min() > 0.5
     assert not w[np.abs(q[:, 0]) > 0.06].any() and not w[q[:, 2] > 0.9].any()
+
+
+def _block(x0, x1, h=0.01):
+    """A box of tissue pieces, ``h`` a cell, from ``x0`` to ``x1`` cells across."""
+    n = (x1 - x0 + 1, 13, 5)
+    g = np.stack(np.meshgrid(*(np.arange(k) for k in n), indexing="ij"), -1).reshape(-1, 3)
+    at = lambda c: c[..., 0] * n[1] * n[2] + c[..., 1] * n[2] + c[..., 2]  # noqa: E731
+    c = g[(g < np.array(n) - 1).all(1)]
+    tet = []
+    for order in ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)):
+        steps = np.cumsum(np.concatenate([[[0, 0, 0]], np.eye(3, dtype=int)[list(order)]]), 0)
+        tet.append(at(c[:, None] + steps[None]))
+    return (g + [x0, 0, 0]) * h, np.concatenate(tet)
+
+
+def _plate(x0, x1, step, z):
+    u, v = np.arange(x0, x1, step), np.arange(0.04, 0.08, step)
+    p = np.stack([*np.meshgrid(u, v, indexing="ij"), np.full((len(u), len(v)), z)], -1)
+    i = np.arange(len(u) * len(v)).reshape(len(u), len(v))
+    return p.reshape(-1, 3), np.concatenate([np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:]], -1).reshape(-1, 3), np.stack([i[:-1, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 3)])
+
+
+def test_a_very_fine_skin_moves_as_smoothly_as_the_flesh_under_it():
+    """Skin points a quarter of a millimetre apart, lying a little outside pieces of 10 mm that moved unevenly."""
+    from orrunfx.flesh.check import shown
+
+    x, tet = _block(0, 12)
+    p, f = _plate(0.04, 0.08, 0.00025, 0.045)
+    b = Bind(p, x, tet, np.tile([0.0, 0, -1], (len(p), 1)))
+    assert b.covered.all() and np.allclose(b(x), p, atol=1e-12)
+    T = np.array([[0.9, -0.3, 0.1], [0.3, 0.9, 0.0], [0.0, 0.2, 1.1]])
+    assert np.allclose(b(x @ T.T + 0.1), p @ T.T + 0.1, atol=1e-9)  # one turn or stretch of everything comes out exactly
+    moved = x + np.random.default_rng(3).normal(0, 0.002, x.shape)
+    r = shown(p, f, b(moved))
+    assert r == {"shown_torn": 0, "shown_torn_mm": 0.0}
+    push = np.random.default_rng(4).normal(size=p.shape)
+    assert np.allclose((b.back @ push).sum(0), push.sum(0))  # no push gets lost on its way to the flesh
+
+
+def test_skin_follows_its_own_side_where_two_bodies_touch():
+    (a, ta), (c, tc) = _block(0, 6), _block(6, 12)  # they touch at x = 60 mm
+    x, tet = np.concatenate([a, c]), np.concatenate([ta, tc + len(a)])
+    p = np.array([[0.0599, 0.05, 0.02], [0.0601, 0.05, 0.02], [0.0602, 0.06, 0.02], [0.0598, 0.06, 0.02]])
+    inward = np.array([[-1.0, 0, 0], [1, 0, 0], [-1, 0, 0], [1, 0, 0]])  # the last two are pressed a little into the other side
+    moved = x + np.where(np.arange(len(x)) < len(a), 0.0, 0.03)[:, None] * [0, 0, 1]
+    assert np.allclose(Bind(p, x, tet, inward)(moved)[:, 2] - p[:, 2], [0, 0.03, 0, 0.03], atol=1e-9)

@@ -12,28 +12,78 @@ from scipy.spatial import KDTree
 
 
 class Bind:
-    """Points tied to the tissue piece they lie in, or the nearest one."""
+    """Points carried by the tissue pieces round them. Each piece moves a point as if the point were part of it; the pieces
+    near a point share it, more for the nearer ones, so neighbouring points move alike however fine the skin is."""
 
-    def __init__(self, points, x, tet, k: int = 60, reach: float = 1.2):
-        """``reach``: how far outside its piece a point may lie (in piece sizes) and still count as covered."""
-        points, x = np.asarray(points, float), np.asarray(x, float)
-        self.rest, k = points, min(k, len(tet))
-        near = KDTree(x[tet].mean(1)).query(points, k)[1].reshape(len(points), k)
+    NEAR = 40  # pieces looked at round a point
+    WIDE = 0.8  # how much farther than the nearest piece one may lie and still count, in grid cells
+
+    def __init__(self, points, x, tet, inward=None, reach: float = 1.2, soft: float = 0.6):
+        """``inward``: the way into the body at each point; where two skins touch it says which one a point is on. ``reach``: how
+        far outside its piece a point may lie (in piece sizes) and still be covered, fading out over the last ``soft``."""
+        points, x, tet = np.asarray(points, float), np.asarray(x, float), np.asarray(tet)
         a = x[tet]
-        inv = np.linalg.inv(np.stack([a[:, j] - a[:, 0] for j in (1, 2, 3)], 2))
-        best, of, w = np.full(len(points), -np.inf), np.zeros(len(points), int), np.zeros((len(points), 4))
-        for t in near.T:
-            u = np.einsum("nij,nj->ni", inv[t], points - a[t, 0])
-            u = np.c_[1 - u.sum(1), u]
-            better = u.min(1) > best
-            best[better], of[better], w[better] = u.min(1)[better], t[better], u[better]
-        self.covered = best > -reach
-        self.nodes, self.w, self.x = np.asarray(tet)[of], w, x
+        edges = np.stack([a[:, j] - a[:, 0] for j in (1, 2, 3)], 2)
+        inv, middle = np.linalg.inv(edges), a.mean(1)
+        h = float(np.median(np.abs(np.linalg.det(edges)))) ** (1 / 3)
+        tree = KDTree(middle)
+        probe = points if inward is None else points + 0.4 * h * np.asarray(inward, float)
+        # nodes with another one beside them: a wall between two skins, or between parts that slide
+        beside = np.zeros(len(x), bool)
+        beside[np.unique(KDTree(x).query_pairs(0.6 * h, output_type="ndarray"))] = True
+        wall = beside[tet].any(1)
+        k, best, rows, cols, vals = min(self.NEAR, len(tet)), np.empty(len(points)), [], [], []
+        for at in range(0, len(points), 20000):
+            p, q = points[at:at + 20000], probe[at:at + 20000]
+            far, near = (z.reshape(len(p), k) for z in tree.query(q, k))
+            u = np.einsum("nkij,nkj->nki", inv[near], q[:, None] - a[near, 0])
+            first = np.concatenate([1 - u.sum(2, keepdims=True), u], 2).min(2).argmax(1)  # the piece the point is of
+            use = np.ones(near.shape, bool)
+            w = np.nonzero(wall[near].any(1))[0]
+            if len(w):
+                use[w] = self._one_side(tet[near[w]], first[w])
+            u = np.einsum("nkij,nkj->nki", inv[near], p[:, None] - a[near, 0])
+            u = np.concatenate([1 - u.sum(2, keepdims=True), u], 2)
+            best[at:at + 20000] = np.where(use, u.min(2), -np.inf).max(1)
+            far = np.where(use, far, np.inf)
+            share = np.maximum(1 - (far - far.min(1, keepdims=True)) / (self.WIDE * h), 0) ** 2
+            share /= share.sum(1, keepdims=True)
+            n, c = np.nonzero(share)
+            rows.append(np.repeat(n + at, 4))
+            cols.append(tet[near[n, c]].ravel())
+            vals.append((share[n, c, None] * u[n, c]).ravel())
+        self.rest, self.x = points, x
+        self.W = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(len(points), len(x)))
+        t = np.clip((best + reach) / soft, 0, 1)
+        self.cover = t * t * (3 - 2 * t)  # 0 where the tissue does not reach .. 1
+        self.covered = self.cover > 0
+        P = self.W.multiply(self.cover[:, None]).tocsr()  # what presses on a point goes to the nodes that carry it
+        P.data = np.maximum(P.data, 0)
+        self.back = (sp.diags(1 / np.maximum(np.asarray(P.sum(1)).ravel(), 1e-12)) @ P).T.tocsr()
 
-    def __call__(self, x):
-        """Where the points are when the tissue nodes are at ``x``; points the tissue does not cover stay."""
-        moved = np.einsum("nk,nkd->nd", self.w, np.asarray(x, float)[self.nodes] - self.x[self.nodes])
-        return self.rest + moved * self.covered[:, None]
+    @staticmethod
+    def _one_side(nodes, first) -> np.ndarray:
+        """Which of each point's pieces hang together with its ``first`` one: not those across a wall."""
+        n, k = nodes.shape[:2]
+        on = np.zeros((n, k), bool)
+        on[np.arange(n), first] = True
+        order = np.argsort(nodes.reshape(n, -1), 1)
+        flat = np.take_along_axis(nodes.reshape(n, -1), order, 1)
+        group = np.empty((n, 4 * k), int)  # the same number for the same node
+        np.put_along_axis(group, order, np.c_[np.zeros(n, int), (np.diff(flat, axis=1) != 0).cumsum(1)], 1)
+        row = np.repeat(np.arange(n), 4 * k)
+        for _ in range(3):
+            hit = np.zeros((n, 4 * k), bool)
+            m = np.repeat(on, 4, 1)
+            hit[row[m.ravel()], group[m]] = True
+            on = np.take_along_axis(hit, group, 1).reshape(n, k, 4).any(2)
+        return on
+
+    def __call__(self, x, off=None):
+        """Where the points are when the tissue nodes are at ``x``. ``off``: where the points go that the tissue does not cover;
+        by default they stay."""
+        off = self.rest if off is None else np.asarray(off, float)
+        return off + self.cover[:, None] * (self.rest + self.W @ (np.asarray(x, float) - self.x) - off)
 
 
 class Relax:
