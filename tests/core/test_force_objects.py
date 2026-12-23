@@ -117,3 +117,16 @@ def test_the_outline_points_where_the_force_does():
     assert set(seen) == set(FORCE_PRESETS) and all(len(p) % 2 == 0 and np.isfinite(p).all() for p in seen.values())
     assert seen["fan"][:, 0].max() > 1.0 and seen["fan"][:, 0].min() > -0.01  # along +X from where it stands
     assert not lines(e.scene, 0.0, hidden=set(FORCE_PRESETS))
+
+
+def test_a_force_is_picked_where_it_stands_or_rides():
+    from orrunfx.app.picking import pick
+
+    e = Engine()
+    e.create_object("rigid_box", "b", position=[0, 0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    e.create_force("fan", "f", position=[2.0, 0, 1.0])
+    e.create_force("magnet", "m", position=[0.0, 0, 1.0], attach_to="b")
+    down = np.array([0, 0, -1.0])
+    assert pick(e.scene, None, np.array([2.0, 0, 5.0]), down) == "f"
+    assert pick(e.scene, None, np.array([0.0, 0, 5.0]), down) == "m"  # 1 m over the box
+    assert pick(e.scene, None, np.array([0.0, 0, 5.0]), down, hidden={"m"}) == "b"

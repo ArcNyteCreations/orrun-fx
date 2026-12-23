@@ -185,6 +185,55 @@ def cover(e: Engine, key: str) -> None:
     e.step(1)
 
 
+def force(e: Engine, key: str) -> None:
+    """Each force on what shows it best: a flag, a jet of smoke, a twister of smoke and crates, a tank, iron and wood."""
+    if key == "wind":
+        panel = {"name": "p", "outline": [[0, 0], [0.9, 0], [0.9, 0.6], [0, 0.6]], "position": [0, 0, 1.0], "rotation": [90, 0, 0],
+                 "material": "silk"}
+        e.create_object("garment", "flag", panels=[panel], resolution=0.025)
+        e.attach("flag", "p:3")
+        e.create_object("rigid_box", "pole", position=[-0.03, 0, 0.8], half_extents=[0.02, 0.02, 0.8], density=2700.0)
+        e.create_force("wind", "force")
+        e.step(40)
+        look(e, [0.4, 0.0, 1.2], 3.2, 20.0, 4.0)
+        e.apply_light_preset("golden_hour")
+    elif key in ("fan", "whirlwind"):
+        fan = key == "fan"
+        e.create_object("gas_domain", "air", lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 2.0], voxel_size=0.025, vorticity=0.4)
+        e.create_object("gas_source", "smoke", center=[-0.8, 0.0, 0.6] if fan else [0.0, 0.0, 0.12], temperature=0.0,
+                        size=[0.1, 0.1, 0.1] if fan else [0.5, 0.5, 0.06], density=1.5, noise=0.5, shape="sphere" if fan else "box")
+        e.create_force(key, "force", position=[-1.1, 0.0, 0.6] if fan else [0.0, 0.0, 0.0])
+        if not fan:
+            e.set_param("force", "height", 2.2)
+            e.set_param("force", "radius", 0.22)
+            e.set_param("force", "speed", 6.0)
+            e.set_param("force", "inflow", 2.5)
+            e.set_param("force", "lift", 3.0)
+        e.step(36)
+        look(e, [0.2, 0.0, 0.65] if fan else [0.0, 0.0, 0.9], 4.2, 20.0, 6.0)
+        e.apply_light_preset("overcast")
+    elif key == "whirlpool":
+        e.set_tank([0.0, 0.0, 0.0], [0.8, 0.8, 0.6])
+        e.create_object("liquid_body", "water", lo=[0.0, 0.0, 0.0], hi=[0.8, 0.8, 0.35], cell=0.0125)
+        e.create_force("whirlpool", "force", position=[0.4, 0.4, 0.0])
+        e.set_param("force", "speed", 2.2)
+        e.step(48)
+        look(e, [0.4, 0.4, 0.25], 2.0, 28.0, 38.0)
+        e.apply_light_preset("product")
+    else:
+        for i, (x, y) in enumerate([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0)]):
+            e.create_object("breakable", f"steel{i}", position=[0.12 * x, 0.12 * y, 0.036], half_extents=[0.035] * 3, material="steel",
+                            pieces=2, strength=1000.0)
+        for i, (x, y) in enumerate([(-0.42, -0.2), (0.4, -0.26), (-0.14, -0.42), (0.36, 0.3), (-0.34, 0.32)]):
+            e.create_object("breakable", f"wood{i}", position=[x, y, 0.046], half_extents=[0.045] * 3, material="oak", pieces=2,
+                            strength=1000.0)
+        e.create_force("magnet", "force", position=[0.0, 0.0, 0.32])
+        e.set_param("force", "boost", 25.0)
+        e.step(30)
+        look(e, [0.0, 0.0, 0.2], 1.7, 25.0, 12.0)
+        e.apply_light_preset("product")
+
+
 def terrain(e: Engine, key: str) -> None:
     import numpy as np
 
@@ -203,7 +252,7 @@ def start(e: Engine, key: str) -> None:
 
 
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
-        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
+        "hdri": hdri, "cover": cover, "weather": weather, "force": force}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

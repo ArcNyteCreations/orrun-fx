@@ -39,7 +39,8 @@ Things inside simulated smoke feel the smoke's own air, which already carries th
 
 A **magnet** is a bar with two poles. The pull on iron is `M grad|B|`, with `M = 3B/mu0` levelling off at iron's
 saturation, 1.71 MA/m. It fades within a few radii, as real ones do; Boost is there for a crane magnet's reach. It pulls
-bodies whose material is iron or steel, and what Also pulls names. Magnets do not act on each other.
+bodies whose material is iron or steel, and what Also pulls names. Magnets do not act on each other. Bodies take the
+pull as it is at the end of each handover, so pieces settle on a pole instead of overshooting it and being thrown out.
 
 The swirl is the Burgers-Rott vortex with Baker's inflow and updraft; gusts are waves without sources
 or sinks. Keyframes are played while the simulation runs; expressions are read at the first frame.

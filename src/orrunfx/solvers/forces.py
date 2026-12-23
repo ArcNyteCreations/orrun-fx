@@ -148,10 +148,25 @@ class ForceSolver:
             T += np.cross(arm, f).sum(1) / (1.0 + self._dt * (k * (arm**2).sum(2)).sum(1) / np.maximum(inertia, 1e-18))[:, None]
         if self.field.has_pull(who) and self._iron[:n].any():
             f = (self._iron[:n] * mass / 8.0)[:, None, None] * self.field.pull(x, who).reshape(n, 8, 3)
-            F += f.sum(1)
+            iron = np.flatnonzero((self._iron[:n] > 0) & (mass > 0))
+            total = f.sum(1)
+            total[iron] = mass[iron, None] * self._steady(total[iron] / mass[iron, None], q[iron, :3], vel[iron, :3], who)
+            F += total
             T += np.cross(arm, f).sum(1)
         F[mass <= 0.0] = T[mass <= 0.0] = 0.0
         return F, T
+
+    def _steady(self, a, x, v, who) -> np.ndarray:
+        """The pull ``a`` as it is at the end of the handover. Close to a pole it changes within millimetres, and one held
+        still for a whole handover would overshoot the pole and gain speed on every pass; where it varies little over
+        the way a body goes, this changes nothing."""
+        h, dt = 0.002, self._dt
+        steps = h * np.eye(3)
+        J = np.stack([(self.field.pull(x + e, who) - self.field.pull(x - e, who)) / (2 * h) for e in steps], 2)
+        w, V = np.linalg.eigh(0.5 * (J + J.transpose(0, 2, 1)))
+        w = np.minimum(w, 0.0)  # only directions that pull back: they are the ones that overshoot
+        along = np.einsum("nji,nj->ni", V, a) + dt * w * np.einsum("nji,nj->ni", V, v)
+        return np.einsum("nij,nj->ni", V, along / (1.0 - dt * dt * w))
 
     # -- reports -------------------------------------------------------------------------------------------------------
     def stats(self) -> dict:

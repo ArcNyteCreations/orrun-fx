@@ -54,16 +54,21 @@ def outline(p: dict) -> np.ndarray:
     return np.concatenate([_arrow(-0.5 * SHOW, 0.5 * SHOW, x, y) for x, y in ((0, 0), (gap, gap), (-gap, gap), (gap, -gap), (-gap, -gap))]) * flip
 
 
-def lines(scene, frame: float, frames: dict | None = None, hidden=()) -> list[tuple[str, bool, np.ndarray]]:
-    """(name, on, world line pairs) of each force. ``frames``: name -> (position, rotation matrix) of the boxes now."""
+def places(scene, frame: float, frames: dict | None = None) -> list[tuple[str, dict, np.ndarray, np.ndarray]]:
+    """(name, values, position, rotation matrix) of each force at a frame. ``frames``: name -> (position, rotation matrix)
+    of the boxes they ride on."""
     out = []
     for f in getattr(scene, "forces", ()):
-        if f.name in hidden:
-            continue
         p = at_frame(f, frame)
         x, R = pose({**p, "attach_to": ""})
         ride = (frames or {}).get(p["attach_to"]) if p["attach_to"] else None
         if ride is not None:
             x, R = np.asarray(ride[0], float) + ride[1] @ x, ride[1] @ R
-        out.append((f.name, bool(p["on"]), (outline(p) @ R.T + x).astype(np.float32)))
+        out.append((f.name, p, x, R))
     return out
+
+
+def lines(scene, frame: float, frames: dict | None = None, hidden=()) -> list[tuple[str, bool, np.ndarray]]:
+    """(name, on, world line pairs) of each force that is not hidden."""
+    return [(n, bool(p["on"]), (outline(p) @ R.T + x).astype(np.float32)) for n, p, x, R in places(scene, frame, frames)
+            if n not in hidden]

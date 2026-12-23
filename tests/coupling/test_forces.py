@@ -167,6 +167,18 @@ def test_a_magnet_lifts_iron_and_leaves_wood(vulkan):
     assert q[0, 2] > 0.21 and q[1, 2] < 0.17
 
 
+def test_steel_pulled_together_by_a_strong_magnet_stays_there(vulkan):
+    """Close to a pole the pull turns round within millimetres: held still for a handover it threw pieces out at 10 m/s."""
+    mag = ForceObject("m", type="magnet", position=(0.0, 0.0, 0.35), strength=1.3, radius=0.12, height=0.12, reach=2.0, boost=10.0)
+    steel = [RigidBox(f"s{i}", (0.16 * x, 0.16 * y, 0.045), (0.04,) * 3, density=7850.0)
+             for i, (x, y) in enumerate([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)])]
+    sim = run(scene(mag, rigid_boxes=steel), 16)
+    for _ in range(3):
+        far = np.linalg.norm(sim.solvers["rigid"].body_transforms()[:, :3] - [0.0, 0.0, 0.35], axis=1)
+        assert far.max() < 0.12
+        sim.step()
+
+
 # -- 6: cloth ------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("backend", ["unified", "vbd"])
 def test_hanging_cloth_leans_as_drag_against_weight_says(backend, vulkan):
