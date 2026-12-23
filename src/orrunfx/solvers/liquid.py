@@ -115,7 +115,8 @@ def _turn(q, v) -> np.ndarray:
 def _half_sizes(q, h) -> np.ndarray:
     """Half the size of the upright boxes round boxes of half extents ``h`` turned by ``q``."""
     h = np.asarray(h, np.float64)
-    return sum(np.abs(_turn(q, np.eye(3)[a] * h[:, a : a + 1])) for a in range(3))
+    x, y, z = (np.abs(_turn(q, np.eye(3)[a] * h[:, a : a + 1])) for a in range(3))
+    return x + y + z
 
 
 def _box_sdf(half, planes=()):
@@ -187,7 +188,7 @@ class LiquidSolver:
             raise ValueError("water: cell must be more than 0")
         self.dx = dx
         xs, vs = [], []
-        self.ranges: dict[str, tuple[int, int]] = {}
+        self.ranges: dict[str, tuple[int, int | None]] = {}  # (None: to the end)
         n0 = 0
         sea = ocean_of(self.bodies[0], dx) if self.bodies else None  # (one body then: check_scene)
         wet = 0
@@ -229,7 +230,7 @@ class LiquidSolver:
             self.river = River(Flood(self.core.dev, self.core.rp, k * dx, self._ground, rough=float(first.roughness)))
             Patches(self.core, self.river, reach=float(first.ocean_reach), tile_cells=k * max(-(-8 // k), 1))
             self.ranges = {first.name: (0, None)}
-        elif self.open:
+        elif self.open and sea is not None:
             from ..flip.patches import Patches, Sea
 
             Patches(self.core, Sea(sea, float(first.hi[2])), reach=float(first.ocean_reach))
@@ -444,10 +445,11 @@ class LiquidSolver:
         """The ground's height at places (nan: none)."""
         from ..flip.river import ground_height
 
+        assert self.river is not None  # (only a river asks)
         parts, boxes, planes = self._still()
         f = self._t.fields
         solids, lows, highs = [], [], []
-        if parts:
+        if parts and f is not None:
             q, lo, hi, stores = f.transform.numpy(), f.lower.numpy(), f.upper.numpy(), f.bricks()
             for k in parts:
                 r = _half_sizes(q[k : k + 1, 3:7], 0.5 * (hi - lo)[k : k + 1])[0]
@@ -482,10 +484,13 @@ class LiquidSolver:
 
     def _run_river(self, h: float) -> None:
         """The river ``h`` seconds on, over the ground as it is now."""
+        assert self.river is not None
         flood = self.river.flood
         parts, boxes, planes = self._still()
         f = self._t.fields
-        key = boxes[:, :10].tobytes() + b"".join(w.tobytes() for w in planes) + (np.array([f.version]).tobytes() + f.transform.numpy()[parts].tobytes() if parts else b"")
+        key = boxes[:, :10].tobytes() + b"".join(w.tobytes() for w in planes)
+        if parts and f is not None:
+            key += np.array([f.version]).tobytes() + f.transform.numpy()[parts].tobytes()
         if not flood.nx:
             flood.inlets, flood.showers = self._inlets()
             flood.open()
@@ -505,7 +510,7 @@ class LiquidSolver:
         out, rain = [], []
         for b in self.bodies:
             lo, hi = np.asarray(b.lo, np.float64), np.asarray(b.hi, np.float64)
-            c, r = 0.5 * (lo + hi), 0.5 * float((hi - lo)[:2].max())
+            c, r = 0.5 * (lo + hi), 0.5 * float(np.max((hi - lo)[:2]))
             if b.flow in ("spring", "drain"):
                 out.append(Inlet(float(c[0]), float(c[1]), r, float(b.flow_rate) * (1.0 if b.flow == "spring" else -1.0)))
             elif b.flow == "rain":
@@ -549,13 +554,23 @@ class LiquidSolver:
         kept = t.shores.by.get(k)
         if kept is None or kept[0] != key:
             s, T = patches.source, patches.size
-            a, b = np.floor(lo[:2] / T).astype(int), np.ceil(hi[:2] / T).astype(int)
-            g = np.stack(np.meshgrid(np.arange(a[0], b[0]), np.arange(a[1], b[1]), indexing="ij"), -1).reshape(-1, 2)
+            a, b = np.floor(lo[:2] / T).astype(int) - 1, np.ceil(hi[:2] / T).astype(int) + 1  # (its side may be a tile's)
+            g = np.stack(np.meshgrid(np.arange(a[0], b[0]), np.arange(a[1], b[1]), indexing="ij"), -1).reshape(-1, 2).astype(np.float64)
             store = f.bricks()[k]
-            p = np.column_stack([(g + 0.5) * T, np.full(len(g), s.level)])
-            d = np.abs(np.asarray(store.sample_sdf(_turn(np.tile([-at[3], -at[4], -at[5], at[6]], (len(p), 1)), p - at[:3])), np.float64))
+
+            def dist(xy):
+                p = np.column_stack([xy, np.full(len(xy), s.level)])
+                back = np.tile([-at[3], -at[4], -at[5], at[6]], (len(p), 1))
+                return np.asarray(store.sample_sdf(_turn(back, p - at[:3])), np.float64)
+
+            # at the part, and not wholly inside it: 4 x 4 places in the tile say so (deep inside, the stored distance
+            # is the same all over)
+            d = dist((g + 0.5) * T)
+            g = g[np.abs(d) < 0.75 * T]
+            q = (np.stack(np.meshgrid(range(4), range(4), indexing="ij"), -1).reshape(-1, 2) + 0.5) / 4.0
+            g = g[(dist(((g[:, None] + q) * T).reshape(-1, 2)).reshape(-1, len(q)) > 0.0).any(1)]
             floor = max(s.level - s.base(self.c.dx), s.lowest())
-            kept = (key, [Need(tuple(i * T), tuple((i + 1) * T), floor, tuple(i * T), tuple((i + 1) * T - 1e-6)) for i in g[d < 1.5 * T]])
+            kept = (key, [Need(tuple(i * T), tuple((i + 1) * T), floor, tuple(i * T), tuple((i + 1) * T - 1e-6)) for i in g])
             t.shores.by[k] = kept
         return kept[1]
 

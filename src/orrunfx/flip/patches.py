@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .ocean import CATCH_UP, G, LAYER, LEVELS, Ocean, OceanTank
+from .ocean import CATCH_UP, G, LAYER, LEVELS, Ocean, OceanTank, in_chunks
 
 ENTRIES = ("fo_tick", "fo_spare", "fo_want", "fo_place", "fo_fill", "fo_have")
 CELLS = 8  # cells a tile is wide (or a multiple, over a coarse height map)
@@ -522,7 +522,7 @@ class Patches:
         self._go(rec, "fo_place", self._places)
         self._go(rec, "fo_fill", c.n)
 
-    _go = OceanTank._go
+    _go = in_chunks
 
     def end(self, dt: float) -> None:
         self.time += dt

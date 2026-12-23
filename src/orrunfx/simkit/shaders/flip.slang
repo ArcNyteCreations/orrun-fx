@@ -2625,6 +2625,22 @@ float3 place_at(FlipSim s, OceanSim o, int j)
     return origin(s) + (corner + 0.5 * (half_ + r)) * s.dx;
 }
 
+// Whether p is inside a field part. (Deep inside one its stored distance is the same all over, so ``solid_at``, which
+// needs a way out, does not count it as a hit.)
+bool in_part(FlipSim s, float3 p)
+{
+    for (int j = 0; j < s.n_parts; j++)
+    {
+        int o = j * PART;
+        float4 qr = float4(s.parts[o + 3], s.parts[o + 4], s.parts[o + 5], s.parts[o + 6]);
+        float3 lp = quat_inv_rot(qr, p - float3(s.parts[o], s.parts[o + 1], s.parts[o + 2]));
+        float3 lo = float3(s.parts[o + 16], s.parts[o + 17], s.parts[o + 18]);
+        float3 hi = float3(s.parts[o + 19], s.parts[o + 20], s.parts[o + 21]);
+        if (all(lp >= lo) && all(lp <= hi) && brick_query(*s.bricks, int(s.parts[o + 13]), lp).x < 0.0) return true;
+    }
+    return false;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void fo_want(uint3 t: SV_DispatchThreadID)
 {
@@ -2635,7 +2651,7 @@ void fo_want(uint3 t: SV_DispatchThreadID)
     if (j >= o.places) return;
     float3 p = place_at(s, o, j);
     o.want[j] = p.z < ocean_top(o, ocean_at(o, p.xy)) ? 1u : 0u;
-    if (o.tiled != 0 && o.want[j] != 0u && solid_at(s, p, 0.0, true).hit) o.want[j] = 0u;
+    if (o.tiled != 0 && o.want[j] != 0u && (in_part(s, p) || solid_at(s, p, 0.0, true).hit)) o.want[j] = 0u;
 }
 
 [shader("compute")][numthreads(64, 1, 1)]

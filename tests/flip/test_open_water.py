@@ -70,6 +70,28 @@ def test_two_things_far_apart_are_two_patches(vulkan):
     assert not p.active and (c.read("flag") == 2).all()
 
 
+def test_a_big_island_has_full_water_along_its_shore_only(vulkan):
+    """A field part wider than six tiles asks for water where its side meets the sea, not under all of it, and none is
+    made inside it. (One side is inside a tile, the others are at a tile's edge.)"""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", "island", {"size": [15.4, 16.0, 6.0], "center": [0.3, 0.0, 0.0]})
+    e.field_collider("island", cell=0.1)
+    e.scene.add(LiquidBody("sea", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.25, ground=False, ocean_wind=1.0,
+                           ocean_fetch=0.05))
+    e._invalidate()
+    e.step(2)
+    c = e.sim.solvers["liquid"].c
+    x = c.read("x")[c.read("flag") < 2]
+    off = np.maximum(np.abs(x[:, 0] - 0.3) - 7.7, np.abs(x[:, 1]) - 8.0)  # how far out from the shore
+    assert len(x) and off.max() < 3 * c.ocean.size
+    assert off[x[:, 2] > -2.9].min() > -0.1
+    round_it = np.histogram(np.arctan2(x[:, 1], x[:, 0]), 16, (-math.pi, math.pi))[0]
+    assert (round_it > 0).all()
+    assert c.ocean.missing == 0
+
+
 def test_the_patch_follows_a_towed_box(vulkan):
     """P2: 30 m at 5 m/s, always inside simulated water, with no particle missing and the patch not growing."""
     from orrunfx.flip.ocean import Ocean

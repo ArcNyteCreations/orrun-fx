@@ -137,7 +137,7 @@ def build(surface, dx: float, lo, hi, first=(0, 0), mask: np.ndarray | None = No
     xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
     z = np.asarray(surface(xy), np.float64)
     inside = np.full(len(xy), -1e9)
-    if some:
+    if mask is not None and some:
         def at(field, p, fill):
             return map_coordinates(field, (p / dx - first - 0.5).T, order=1, mode="constant", cval=fill)
 

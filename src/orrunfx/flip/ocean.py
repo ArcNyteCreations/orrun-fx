@@ -300,6 +300,14 @@ def layer_cells(lo, hi, dx: float, origin, wave: float) -> np.ndarray:
     return c[~inside]
 
 
+def in_chunks(tank, rec, kernel: str, count: int) -> None:
+    """Record ``kernel`` of ``tank`` (an OceanTank or Patches) over ``count`` items, a bounded number to a dispatch."""
+    from .core import CHUNK
+
+    for off in range(0, count, CHUNK):
+        rec.dispatch(tank.k[kernel], min(CHUNK, count - off), tank.core._push(0.0, off), barrier=off + CHUNK >= count)
+
+
 class OceanTank:
     """Joins ``core`` (particles from seed_tank, ``water`` of them wet) to ``ocean`` round the tank ``lo`` .. ``hi``.
     ``ease``: share of the tank's smaller side, at each side, over which its water is eased to the ocean's."""
@@ -387,11 +395,7 @@ class OceanTank:
         self._go(rec, "fo_place", self.places)
         self._go(rec, "fo_fill", c.n)
 
-    def _go(self, rec, kernel: str, count: int) -> None:
-        from .core import CHUNK
-
-        for off in range(0, count, CHUNK):
-            rec.dispatch(self.k[kernel], min(CHUNK, count - off), self.core._push(0.0, off), barrier=off + CHUNK >= count)
+    _go = in_chunks
 
     def end(self, dt: float) -> None:
         got = self.bufs["count"].to_numpy().view(np.uint32)

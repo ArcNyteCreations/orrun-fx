@@ -44,7 +44,7 @@ class River:
 
     def highest(self) -> float:
         wet = self.now[..., 3] > 0
-        return float(self.now[..., 0][wet].max()) if wet.any() else self.lowest()
+        return float(np.max(self.now[..., 0][wet])) if wet.any() else self.lowest()
 
     def crest(self, lo, hi) -> float:
         a, b = (np.floor(np.asarray(v, np.float64) / self.cell).astype(np.int64) - self.flood.first for v in (lo, hi))
@@ -53,7 +53,7 @@ class River:
             return -math.inf
         m = self.now[a[0] : b[0], a[1] : b[1]]
         wet = m[..., 3] > 0.01
-        return float(m[..., 0][wet].max()) if wet.any() else -math.inf
+        return float(np.max(m[..., 0][wet])) if wet.any() else -math.inf
 
     # -- per tile ---------------------------------------------------------------------------------------------------
     def _of(self, field: np.ndarray, tiles: np.ndarray, size: float, fill: float) -> np.ndarray:
