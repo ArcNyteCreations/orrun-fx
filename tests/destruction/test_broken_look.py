@@ -89,6 +89,7 @@ def _hit_wall(**kw):
 
 def test_a_render_has_shards_and_the_inside_of_the_wall(vulkan):
     """P1 of docs/plans/destruction-film.md, by the pixels each object covers (Cryptomatte's ids)."""
+    pytest.importorskip("orrunrender")
     from orrunfx.render import orrun as O
     from orrunrender.slang.aov import render_layers
 
@@ -115,6 +116,7 @@ def test_a_render_has_shards_and_the_inside_of_the_wall(vulkan):
 def test_blur_knows_shards_and_what_broke_in_the_shutter(vulkan):
     """P3 of docs/plans/destruction-film.md."""
     from orrunfx.core.snapshot import snapshot
+    pytest.importorskip("orrunrender")
     from orrunfx.render import orrun as O
 
     e = _hit_wall()

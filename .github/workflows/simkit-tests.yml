@@ -17,7 +17,7 @@ on:
             "src/orrunfx/solvers/cloth_unified.py", "src/orrunfx/coupling/**",
             "tests/coupling/test_material_in_water.py", "tests/coupling/test_sims_together.py", "tests/coupling/test_material_in_air.py",
             "src/orrunfx/gas/mixture.py", "src/orrunfx/gas/vk.py", "src/orrunfx/gas/flow_map_stability_gpu.py", "tests/gas/test_flow_map.py", "src/orrunfx/rigid/**", "src/orrunfx/solvers/rigid_slang.py", "tests/rigid/**",
-            "src/orrunfx/destruction/bonds.py", "src/orrunfx/hair/solver*.py", "tests/hair/test_hair_engines.py",
+            "src/orrunfx/destruction/bonds.py", "src/orrunfx/render/broken.py", "tests/destruction/test_broken_look.py", "src/orrunfx/hair/solver*.py", "tests/hair/test_hair_engines.py",
             "src/orrunfx/solvers/character.py", "tests/coupling/test_flesh.py", "src/orrunfx/solvers/gas.py", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
 
@@ -43,7 +43,7 @@ jobs:
             tests: >-
               tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py
               tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/rigid
-              tests/hair/test_hair_engines.py tests/gas/test_flow_map.py
+              tests/hair/test_hair_engines.py tests/gas/test_flow_map.py tests/destruction/test_broken_look.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0

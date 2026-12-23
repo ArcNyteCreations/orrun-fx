@@ -301,7 +301,11 @@ def _pieces(b: _Builder) -> None:
                 broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
     broken.bars(b)
     broken.chunks(b, brk)
-    broken.dust(b, brk)
+    cloud = broken.dust(b, brk)
+    if cloud is not None:
+        from orrunrender.volume import Grid, pyro_volume
+
+        b.sc.add_volume(pyro_volume({"density": Grid(*cloud)}, 0.0, look="dust"))
 
 
 def _sheets(b: _Builder) -> None:

@@ -141,15 +141,15 @@ def chunks(b, brk: list) -> None:
             b.mesh(f"{br.name}.shards" + (f".{m}" if m else ""), v, np.concatenate(fs), mat)
 
 
-def dust(b, brk: list) -> None:
-    """Dust points (scenes whose dust is not in the gas) as a thin cloud: each a soft blob that spreads and fades."""
+def dust(b, brk: list) -> tuple | None:
+    """Dust points (scenes whose dust is not in the gas) as a thin cloud: each a soft blob that spreads and fades. Its
+    grid: (tiles (T, 3), values (T, 8, 8, 8), voxel size, origin); None: nothing to draw."""
     x, age = getattr(b.shot.snap, "dust", None), getattr(b.shot.snap, "dust_age", None)
     if x is None or age is None or not len(x) or all(br.name in b.shot.hidden for br in brk):
-        return
+        return None
     if b.sc.volumes or b.shot.gas_volume is not None or b.shot.gas_grids is not None or b.shot.gas_vdb:
         b.notes.append("dust points left out: the scene's one volume is taken (a dust cloud goes into the gas instead)")
-        return
-    from orrunrender.volume import Grid, pyro_volume
+        return None
     from scipy.ndimage import gaussian_filter
 
     lo, hi = np.percentile(x, 0.2, axis=0) - 0.3, np.percentile(x, 99.8, axis=0) + 0.3
@@ -166,9 +166,7 @@ def dust(b, brk: list) -> None:
     t = np.argwhere(np.ones(n // 8, bool))
     blocks = out.reshape(n[0] // 8, 8, n[1] // 8, 8, n[2] // 8, 8).transpose(0, 2, 4, 1, 3, 5).reshape(-1, 8, 8, 8)
     keep = blocks.reshape(len(blocks), -1).max(1) > 1.0e-4
-    if keep.any():
-        b.sc.add_volume(pyro_volume({"density": Grid(t[keep].astype(np.int64), blocks[keep], h, tuple(map(float, lo)))},
-                                    0.0, look="dust"))
+    return (t[keep].astype(np.int64), blocks[keep], h, tuple(map(float, lo))) if keep.any() else None
 
 
 def solid_sheet(pts, tris, thickness: float) -> tuple[np.ndarray, np.ndarray]:

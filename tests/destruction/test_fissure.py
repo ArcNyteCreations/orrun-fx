@@ -153,7 +153,7 @@ def test_active_from_holds_it_still_until_then():
     assert (r.core.read("x").reshape(-1, 3)[:5, 2] < x0.reshape(-1, 3)[:5, 2] - 1e-3).all()
 
 
-def test_what_waits_and_what_can_break_again_share_a_scene_that_sleeps():
+def test_what_waits_and_what_can_break_again_share_a_scene_that_sleeps(vulkan):
     from orrunfx.solvers.rigid_slang import SlangRigidSolver
 
     s = Scene()
@@ -206,7 +206,7 @@ def test_the_command_uses_the_ground_and_curve_there_are():
             e.create_fissure(name="x", **bad)
 
 
-def test_the_floor_stays_between_and_beside_the_grounds_that_open():
+def test_the_floor_stays_between_and_beside_the_grounds_that_open(vulkan):
     """The pit is only under the slabs: crates between two of them, and by the side of a turned one, stay on the floor."""
     from orrunfx.solvers.rigid_slang import SlangRigidSolver
 

@@ -119,6 +119,7 @@ def test_a_checkpoint_after_a_cut_resumes_to_the_bit():
 
 
 def test_the_engine_records_draws_and_exports_what_broke(tmp_path):
+    pytest.importorskip("orrunrender")
     pytest.importorskip("pxr")
     from orrunfx.core.commands import Engine
     from orrunfx.core.snapshot import snapshot
