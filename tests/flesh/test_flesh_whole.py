@@ -103,8 +103,10 @@ def test_no_muscle_shows_through_the_fat(engine):
         n /= np.linalg.norm(n, axis=1)[:, None]
         middle, q = f.mean(1), p["muscles"][a.under["muscles"][3]]  # hands and feet have no fat to lie under
         d, j = KDTree(middle).query(q)
-        out = (d < 0.03) & (np.einsum("pc,pc->p", q - middle[j], n[j]) > 0)
-        assert out.mean() < 0.02, (move, out.mean())  # 0.08 to 0.10 without; what is left lies in creases, where two folds of skin meet
+        # in a crease the nearest fat may be the other fold's, whose far side says nothing: 1 to 2 % in a bent joint
+        own = np.linalg.norm(a.skin[a.tris["fat"][j]].mean(1) - a.rest["muscles"][a.under["muscles"][3]], axis=1) < 0.06
+        out = own & (d < 0.03) & (np.einsum("pc,pc->p", q - middle[j], n[j]) > 0)
+        assert out.mean() < 0.01, (move, out.mean())
     rest = np.asarray(ch.skeleton.bind, float)
     moved = np.linalg.norm(a.at(rest)["bones"] - a.at(rest, want=("bones",))["bones"], axis=1)
     assert moved.max() < 0.03  # only what lies right under the skin is pushed in
