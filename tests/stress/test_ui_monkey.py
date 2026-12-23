@@ -430,12 +430,36 @@ def _test_scan() -> Path:
     return _SCAN[0]
 
 
+_SCENE_FILE: list = []
+
+
+def _test_scene_file() -> Path:
+    """A small glTF with a box that slides past a camera."""
+    if not _SCENE_FILE:
+        import numpy as np
+
+        from orrunfx.interchange import write
+        from orrunfx.interchange.model import Camera, Doc, Mesh, Node
+
+        move = np.repeat(np.eye(4)[None], 4, 0)
+        move[:, 0, 3] = np.arange(4) * 0.1
+        p = np.array([[x, y, z] for x in (0, 0.2) for y in (0, 0.2) for z in (0, 0.2)], float)
+        faces = np.array([0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3])
+        back = np.eye(4)
+        back[2, 3] = 3.0
+        out = Path(tempfile.mkdtemp(prefix="monkey-scene-")) / "slide.glb"
+        write(Doc([Node("slider", -1, move, Mesh(p, np.full(6, 4), faces)), Node("cam", -1, back, Camera(35.0))],
+                  frames=np.arange(4.0), fps=24.0), out)
+        _SCENE_FILE.append(out)
+    return _SCENE_FILE[0]
+
+
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
-                   "stage", "bake", "grab", "tab_menu", "export", "prop", "scan"])
+                   "stage", "bake", "grab", "tab_menu", "export", "prop", "scan", "scene_file"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
@@ -662,6 +686,8 @@ def a_window(r, w):
         w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "prop":  # File > Import Textured Prop with a small textured glTF (no dialog: the path is given)
         w.import_prop(str(_test_prop()))
+    elif op == "scene_file":  # File > Import Scene File: a moving box and a camera (no dialog: the path is given)
+        w.import_scene_file(str(_test_scene_file()))
     elif op == "scan":  # File > Import Scanned Skin with a small OBJ scan, then Skin Adjust on it (no dialog)
         w.import_scan_skin(str(_test_scan()))
         if r.random() < 0.7:  # queued behind the import; a refusal (no node yet) lands in the log

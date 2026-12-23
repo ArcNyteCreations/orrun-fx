@@ -205,7 +205,7 @@ class _Reader:
         for k, known in g.nodes:
             if all(np.allclose(known[j], b, rtol=1e-6, atol=1e-7) for j, b in binds.items() if j in known):
                 known.update(binds)
-                sk = self.doc.nodes[k].data
+                sk = self.doc.nodes[k].skeleton()
                 for j, b in binds.items():
                     sk.bind[g.rank[j]] = b
                 break
@@ -215,7 +215,8 @@ class _Reader:
         vertex, cluster, weight = vertex[order], cluster[order], weight[order]
         n = np.bincount(vertex, minlength=count)
         slot = np.arange(len(vertex)) - np.repeat(np.cumsum(n) - n, n)
-        j, w = np.zeros((count, n.max()), np.int64), np.zeros((count, n.max()))
+        most = int(np.max(n))
+        j, w = np.zeros((count, most), np.int64), np.zeros((count, most))
         rank = np.array([g.rank.get(int(b), 0) for b in bones])
         j[vertex, slot], w[vertex, slot] = rank[cluster], weight
         loose = n == 0

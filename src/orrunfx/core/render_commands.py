@@ -123,6 +123,7 @@ class RenderCommands:
         def _checkpoint(self, label: str) -> None: ...
         def _ensure_sim(self) -> Any: ...
         def step(self, frames: int = 1) -> dict: ...
+        def _geo_evaluate(self, g: Any, node: str, frame: float, graph: dict) -> dict: ...
 
     def get_render_settings(self) -> dict:
         """The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
@@ -164,12 +165,14 @@ class RenderCommands:
         now, or with ``frames`` ("1-48", "12", "1-48x2") the simulation stepped to each frame and rendered. Writes
         ``output`` (default the settings' output; ``#`` = frame number): an .exr gets Blender's multilayer passes and a
         .png display picture beside it. ``spp``, ``width``, ``height`` override the settings for this render.
-        Returns {image (the last PNG), exr, frames, seconds, notes}."""
+        Returns {image (the last PNG), exr, frames, seconds, notes, and failed ({frame: why}) when the displayed node
+        did not cook at a frame, whose picture then lacks it}."""
         from dataclasses import replace
 
         from importlib.util import find_spec
 
         from ..render import orrun as O
+        from . import progress
         from .commands import CommandError
 
         if find_spec("orrunrender") is None:
@@ -189,6 +192,7 @@ class RenderCommands:
             return shot_camera(camera_at(self.scene, f))
 
         rows = []
+        failed: dict[str, str] = {}
         sims = bool(self.scene.object_names())  # without a simulation the frames are the node graph's and the camera's
         if todo and sims:
             sim = self._ensure_sim()
@@ -242,13 +246,31 @@ class RenderCommands:
             look = shot.look
             res = O.render_scene(scene, settings, exr, png, exposure=float(getattr(look, "exposure", 0.0)))
             res.pop("image", None)
+            if not shot.fields and not shot.meshes and (why := self._not_cooked(now)):
+                failed[str(shot.frame)] = why
             rows.append({"frame": shot.frame, **res, "notes": notes + res["notes"]})
+            progress.report(len(rows), len(todo) or 1, f"frame {shot.frame}: {png}")
         last = rows[-1]
         return {"image": last["png"], "exr": last.get("exr"), "width": settings.width, "height": settings.height,
                 "frames": [r["frame"] for r in rows], "seconds": round(sum(r["seconds"] for r in rows), 2),
                 "denoised": last["denoised"], "notes": sorted({str(n) for r in rows for n in _notes(r)}),
                 "caption": f"Orrun Render film, {settings.spp} spp, frame {last['frame']}"
-                           + (f" ({len(rows)} frames)" if len(rows) > 1 else "")}
+                           + (f" ({len(rows)} frames)" if len(rows) > 1 else ""),
+                **({"failed": failed} if failed else {})}
+
+    def _not_cooked(self, frame: float) -> str:
+        """Why the displayed node does not cook at ``frame`` ("" when it does, or nothing is displayed)."""
+        from . import nodegraph as G
+
+        graph = self.scene.graph
+        disp = (graph or {}).get("display")
+        if not disp:
+            return ""
+        try:
+            self._geo_evaluate(G.Graph(graph), disp, float(frame), graph)
+        except G.GraphError as e:
+            return str(e)
+        return ""
 
 
 def _notes(row: dict) -> list:

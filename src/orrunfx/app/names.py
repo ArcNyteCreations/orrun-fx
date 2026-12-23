@@ -97,6 +97,9 @@ GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's n
 
 EXPORT = {  # File > Export (app/export.py)
     "menu": "Export",
+    "scene": "Shot (USD, Alembic, glTF, FBX)…",
+    "scene_tip": "The shot over the play range for another tool: baked frames, the displayed node, characters, "
+                 "materials and the render camera with its movement. glTF and FBX get characters on a moving skeleton",
     "cache": "Cache (USD)…",
     "cache_tip": "The baked frames as one USD file for Blender, Houdini or Orrun Render: rigid bodies, fluid, "
                  "characters' skin and cloth, animated",
@@ -118,6 +121,7 @@ EXPORT = {  # File > Export (app/export.py)
                     "MaterialX file side by side, for Blender, Unreal, Unity or any renderer",
     "greyed": "Greyed out",
     "need_bake": "bake first",
+    "need_scene": "the scene is empty",
     "need_gas": "no smoke or fire in the scene",
     "need_hair": "select a hair node",
     "need_field": "show a field node first",

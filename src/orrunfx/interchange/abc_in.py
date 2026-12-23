@@ -378,7 +378,7 @@ class _Reader:
 
         def one(k: int, p: np.ndarray) -> Mesh:
             c, i = (np.asarray(x[min(k, len(x) - 1)], np.int64) for x in (counts, idx))
-            if (c < 0).any() or c.sum() != len(i) or (len(i) and not 0 <= i.min() <= i.max() < p.shape[-2]):
+            if (c < 0).any() or c.sum() != len(i) or (len(i) and not 0 <= np.min(i) <= np.max(i) < p.shape[-2]):
                 raise InterchangeError(f"{self.f.name}: the faces of {o.name} do not fit its points")
             end = np.cumsum(c)
             turned = np.repeat(end + end - c - 1, c) - np.arange(c.sum())  # Alembic goes round a face the other way

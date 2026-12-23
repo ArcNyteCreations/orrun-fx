@@ -100,7 +100,7 @@ class _Writer:
         data = self.d.nodes[k].data
         return not (isinstance(data, Mesh) and data.skin is not None)
 
-    def _samples(self, attr, a: np.ndarray, convert) -> None:
+    def _samples(self, attr, a: np.ndarray | list, convert) -> None:
         """Set ``attr`` from one value, or from one a frame (first axis), keeping still ones as plain values."""
         if len(a) == 1:
             attr.Set(convert(a[0]))
@@ -654,7 +654,7 @@ class _Reader:
             return None, ""
 
         c, e = value("diffuseColor", (0.18, 0.18, 0.18)), value("emissiveColor", (0, 0, 0))
-        out.colour, out.emission = tuple(map(float, c)), tuple(map(float, e))
+        out.colour, out.emission = (float(c[0]), float(c[1]), float(c[2])), (float(e[0]), float(e[1]), float(e[2]))
         out.metallic, out.roughness = float(value("metallic", 0.0)), float(value("roughness", 0.5))
         out.opacity = float(value("opacity", 1.0))
         for key, name in SPOT.items():
@@ -743,7 +743,7 @@ class _Reader:
         if own:  # this mesh numbers the joints its own way
             order = {str(p): i for i, p in enumerate(self.skels.GetSkelQuery(skel).GetJointOrder())}
             j = np.array([order.get(str(p), 0) for p in own], np.int64)[j]
-        if len(j) != count or (len(j) and not 0 <= j.min() <= j.max() < len(sk.names)):
+        if len(j) != count or (len(j) and not 0 <= np.min(j) <= np.max(j) < len(sk.names)):
             raise InterchangeError(f"{self.path.name}: the skin of {prim.GetName()} does not fit its points or bones")
         total = w.sum(1, keepdims=True)
         loose = total[:, 0] <= 0
@@ -791,6 +791,6 @@ def _per_corner(v: np.ndarray, kind: str, idx: np.ndarray, face: np.ndarray, ord
     """A primvar's values at each corner of ``order``, from any of USD's ways to spread them; None if they don't fit."""
     at = {"faceVarying": np.arange(len(idx)), "vertex": idx, "varying": idx, "uniform": face,
           "constant": np.zeros(len(idx), np.int64)}.get(kind)
-    if at is None or (len(at) and at.max() >= len(v)):
+    if at is None or (len(at) and np.max(at) >= len(v)):
         return None
     return v[at][order]

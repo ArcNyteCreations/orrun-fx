@@ -88,7 +88,8 @@ def write(doc: Doc, path: str | Path) -> list[str]:
 
     _materials(o, d, path, binary)
     d.nodes = first_faces(d, "glTF", notes)
-    g["nodes"] = [{"name": n.name} for n in d.nodes]
+    rows: list[dict] = [{"name": n.name} for n in d.nodes]
+    g["nodes"] = rows
     joint_nodes: dict[int, list[int]] = {}
     for i, n in enumerate(d.nodes):
         place(i, np.asarray(n.matrix, float))
@@ -115,7 +116,7 @@ def write(doc: Doc, path: str | Path) -> list[str]:
             _loose(o, n, i, notes)
     skinned = {n.data.skin.skeleton for n in d.nodes if isinstance(n.data, Mesh) and n.data.skin}
     for i in joint_nodes.keys() - skinned:  # only a skin says which nodes are joints, and how they stood at rest
-        _joints(o, i, d.nodes[i].name, joint_nodes[i], np.linalg.inv(d.nodes[i].data.bind))
+        _joints(o, i, d.nodes[i].name, joint_nodes[i], np.linalg.inv(d.nodes[i].skeleton().bind))
     g["scenes"] = [{"nodes": [i for i, n in enumerate(d.nodes) if n.parent < 0]}]
     g["scene"] = 0
     if channels:
@@ -132,7 +133,8 @@ def write(doc: Doc, path: str | Path) -> list[str]:
 def _save(o: _Out, path: Path, binary: bool) -> None:
     g, blob = o.g, bytes(o.blob) + b"\0" * (-len(o.blob) % 4)
     if blob:
-        g["buffers"] = [{"byteLength": len(blob)}]
+        whole: dict = {"byteLength": len(blob)}
+        g["buffers"] = [whole]
     if not binary:
         side = path.with_suffix(".bin")
         if blob:
@@ -196,6 +198,7 @@ def _materials(o: _Out, d: Doc, path: Path, binary: bool) -> None:
 def _mesh(o: _Out, d: Doc, i: int, joint_nodes: dict, moving: bool, animate) -> None:
     n = d.nodes[i]
     m = n.data
+    assert isinstance(m, Mesh)
     pts = np.asarray(m.points, float)
     base = pts if pts.ndim == 2 else pts[0]
     corner, poly = triangles(m.counts, m.indices)
@@ -238,7 +241,7 @@ def _mesh(o: _Out, d: Doc, i: int, joint_nodes: dict, moving: bool, animate) -> 
     g = o.g["nodes"][i]
     g["mesh"] = o.item("meshes", mesh)
     if m.skin is not None:
-        sk = d.nodes[m.skin.skeleton].data
+        sk = d.nodes[m.skin.skeleton].skeleton()
         ibm = np.linalg.inv(sk.bind) @ m.skin.bind
         g["skin"] = _joints(o, m.skin.skeleton, "", joint_nodes[m.skin.skeleton], ibm)
 
@@ -267,6 +270,7 @@ def _skin_attributes(o: _Out, at: dict, skin: Skin, p: np.ndarray) -> None:
 def _loose(o: _Out, n: Node, i: int, notes: list[str]) -> None:
     """Points as glTF points, curves as line strips; still only."""
     d = n.data
+    assert isinstance(d, (Points, Curves))
     pts = d.points
     if isinstance(pts, list) or np.ndim(pts) == 3:
         if len(pts) > 1:
@@ -381,7 +385,7 @@ class _Reader:
             idx = self._part(at["bufferView"], at.get("byteOffset", 0), DTYPES[at["componentType"]], 1, sp["count"])
             out[idx.ravel()] = self._part(val["bufferView"], val.get("byteOffset", 0), dtype, width, sp["count"])
         if a.get("normalized") and out.dtype.kind in "iu":
-            out = np.maximum(out.astype(np.float32) / np.iinfo(dtype).max, -1.0)
+            out = np.maximum(out.astype(np.float32) / np.iinfo(str(out.dtype)).max, -1.0)
         return out
 
     def doc(self) -> Doc:
@@ -565,7 +569,7 @@ class _Reader:
         for p in mesh["primitives"]:
             pos = self.array(p["attributes"]["POSITION"]).astype(float)
             idx = self.array(p["indices"]).ravel().astype(np.int64) if "indices" in p else np.arange(len(pos))
-            if len(idx) and idx.max() >= len(pos):
+            if len(idx) and np.max(idx) >= len(pos):
                 raise InterchangeError(f"{self.path.name}: {name} names a point that does not exist")
             pos = self._morphed(pos, p, mesh, n, weights)
             mode = p.get("mode", 4)

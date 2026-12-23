@@ -1,5 +1,5 @@
 {
- "api": "1.9",
+ "api": "1.10",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1283,6 +1283,9 @@
    "version": "optional"
   },
   "describe_composition": {},
+  "describe_file": {
+   "path": "required"
+  },
   "describe_geometry": {
    "frame": "optional",
    "node": "required"
@@ -1392,6 +1395,12 @@
    "end": "optional",
    "node": "required",
    "path": "required",
+   "start": "optional"
+  },
+  "export_scene": {
+   "end": "optional",
+   "path": "required",
+   "skeletons": "optional",
    "start": "optional"
   },
   "export_usd_layers": {
@@ -1785,6 +1794,32 @@
    "net": "required",
    "save": "optional"
   },
+  "flesh_info": {
+   "name": "required"
+  },
+  "flesh_part": {
+   "both": "optional",
+   "name": "required",
+   "part": "required",
+   "values": "optional"
+  },
+  "flesh_remove": {
+   "name": "required"
+  },
+  "flesh_set": {
+   "name": "required",
+   "settings": "optional",
+   "sliders": "optional"
+  },
+  "flesh_setup": {
+   "name": "required",
+   "quality": "optional"
+  },
+  "flesh_test": {
+   "frames": "optional",
+   "moves": "optional",
+   "name": "required"
+  },
   "flip_seam": {
    "garment": "required",
    "index": "required"
@@ -1890,6 +1925,14 @@
    "position": "optional",
    "prim": "optional",
    "start": "optional"
+  },
+  "import_scene": {
+   "camera": "optional",
+   "kind": "optional",
+   "name": "optional",
+   "offset": "optional",
+   "path": "required",
+   "scale": "optional"
   },
   "import_sim_ready": {
    "material": "optional",

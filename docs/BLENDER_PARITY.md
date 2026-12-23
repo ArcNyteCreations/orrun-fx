@@ -188,7 +188,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Mask | Partial | Blast node with groups. |
 | Mesh Cache | Unverified | Cache and USD import exist (`CACHE_FORMATS.md`). |
 | Mesh Deform | Missing | |
-| Mesh Sequence Cache (Alembic, USD) | Partial | USD layers and references (`COMPOSITION.md`). Alembic read Unverified. |
+| Mesh Sequence Cache (Alembic, USD) | Built | File Geometry node: USD, Alembic, glTF and FBX files that move along the timeline (`INTERCHANGE.md`). USD layers and references: `COMPOSITION.md`. |
 | Mesh to Volume | Different | A field already is a volume. |
 | Mirror | Have | Field Mirror, sculpt mirror. |
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |

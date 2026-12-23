@@ -175,7 +175,7 @@ def _read_scene(path: str, prim: str = "") -> UsdClip:
     i, n = hit[0]
     if len(d.frames) / d.fps > MAX_SECONDS:
         raise ValueError(f"the clip is longer than {MAX_SECONDS:g} s; cut it first")
-    sk, world = n.data, d.world(i)
+    sk, world = n.skeleton(), d.world(i)
     pos = moved(world, sk.posed()[..., :3, 3])
     rest = moved(world if world.ndim == 2 else world[0], sk.bind[:, :3, 3])
     return UsdClip(_leaf_names(sk.names), np.asarray(sk.parents, np.int64), rest, pos, d.fps, n.name,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Reading FBX files (binary and ASCII, FBX 3000 to 7700) through ufbx, the reader Blender and Godot use.
 //!
-//! ufbx turns the file into metres, Z up, cameras looking down -Z, and works out pivots, rotation orders and inherited
+//! ufbx turns the file into metres, Y or Z up as it was, and works out pivots, rotation orders and inherited
 //! scale, so what goes to Python is plain: nodes with one matrix a frame, polygon meshes, skins, shapes, cameras and
 //! materials. `orrunfx.interchange.fbx_in` makes a `Doc` of it. Files the scene names (textures, caches) are never
 //! opened here. There is no numpy twin: `native.COMPILED_ONLY`.
@@ -37,9 +37,9 @@ fn shaped<'py>(py: Python<'py>, v: Vec<f64>, shape: &[usize]) -> PyResult<Bound<
     Ok(array(py, v).reshape(shape.to_vec())?.into_any())
 }
 
-fn allocator() -> ufbx::AllocatorOpts {
+fn allocator(limit: usize) -> ufbx::AllocatorOpts {
     ufbx::AllocatorOpts {
-        memory_limit: MAX_BYTES,
+        memory_limit: limit,
         ..Default::default()
     }
 }
@@ -100,7 +100,12 @@ fn mesh_points(mesh: &ufbx::Mesh, anim: &ufbx::Anim, times: &[f64]) -> PyResult<
     let frames = if moves { times.len() } else { 1 };
     let mut out = filled(count(&[frames, n, 3], "fbx mesh")?, 0.0f64, "fbx mesh")?;
     for (f, block) in out.chunks_exact_mut((n * 3).max(1)).enumerate() {
-        for (q, p) in block.chunks_exact_mut(3).zip(mesh.vertices.iter()) {
+        for (q, p) in block
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(mesh.vertices.iter())
+        {
             q.copy_from_slice(&[p.x, p.y, p.z]);
         }
         for (ch, w) in channels.iter().zip(&weights) {
@@ -299,6 +304,56 @@ fn material_dict<'py>(
     Ok(d)
 }
 
+/// The scene in an FBX file, in metres, and whether it came out Y up (else Z up).
+fn load(data: &[u8], full: bool) -> Result<(ufbx::SceneRoot, bool), String> {
+    let limit = if full { MAX_BYTES } else { 1 << 28 };
+    // Z up files stay as they are and all others come out Y up, so that only nodes the file itself turned carry
+    // a turn; the caller turns the whole scene
+    let look = ufbx::LoadOpts {
+        temp_allocator: allocator(limit),
+        result_allocator: allocator(limit),
+        load_external_files: false,
+        ignore_all_content: true,
+        file_format: ufbx::FileFormat::Fbx,
+        ..Default::default()
+    };
+    let settings = ufbx::load_memory(data, look).map_err(|e| e.description.to_string())?;
+    let y_up = settings.settings.axes.up != ufbx::CoordinateAxis::PositiveZ;
+    let opts = ufbx::LoadOpts {
+        temp_allocator: allocator(limit),
+        result_allocator: allocator(limit),
+        load_external_files: false,
+        clean_skin_weights: true,
+        use_blender_pbr_material: true,
+        file_format: ufbx::FileFormat::Fbx,
+        geometry_transform_handling: ufbx::GeometryTransformHandling::HelperNodes,
+        inherit_mode_handling: ufbx::InheritModeHandling::Compensate,
+        space_conversion: ufbx::SpaceConversion::ModifyGeometry,
+        target_axes: if y_up {
+            ufbx::CoordinateAxes::right_handed_y_up()
+        } else {
+            ufbx::CoordinateAxes::right_handed_z_up()
+        },
+        target_unit_meters: 1.0,
+        normalize_normals: true,
+        ..Default::default()
+    };
+    let scene = ufbx::load_memory(data, opts).map_err(|e| e.description.to_string())?;
+    Ok((scene, y_up))
+}
+
+/// Fuzzing entry point (`crate::fuzzing::fbx_load`): the reader and the settings `fbx_scene` uses, with less memory.
+/// Returns how many nodes it found; hostile bytes must end in an error.
+pub fn load_only(data: &[u8]) -> usize {
+    load(data, false).map_or(0, |(s, _)| {
+        for n in s.nodes.iter() {
+            let x = ufbx::evaluate_transform(&s.anim, n, s.anim.time_begin);
+            std::hint::black_box(ufbx::transform_to_matrix(&x));
+        }
+        s.nodes.len()
+    })
+}
+
 /// The scene in an FBX file's bytes, as plain dicts and arrays (see the module text). `fps`: how often to sample its
 /// animation, None for the file's own rate. Raises ValueError with ufbx's reason for a file it can't read.
 #[pyfunction]
@@ -310,38 +365,7 @@ pub fn fbx_scene<'py>(
     clip: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
     guard("fbx_scene", || {
-        // Z up files stay as they are and all others come out Y up, so that only nodes the file itself turned carry
-        // a turn; the caller turns the whole scene
-        let look = ufbx::LoadOpts {
-            temp_allocator: allocator(),
-            result_allocator: allocator(),
-            load_external_files: false,
-            ignore_all_content: true,
-            file_format: ufbx::FileFormat::Fbx,
-            ..Default::default()
-        };
-        let settings = ufbx::load_memory(data, look).map_err(|e| bad(&*e.description))?;
-        let y_up = settings.settings.axes.up != ufbx::CoordinateAxis::PositiveZ;
-        let opts = ufbx::LoadOpts {
-            temp_allocator: allocator(),
-            result_allocator: allocator(),
-            load_external_files: false,
-            clean_skin_weights: true,
-            use_blender_pbr_material: true,
-            file_format: ufbx::FileFormat::Fbx,
-            geometry_transform_handling: ufbx::GeometryTransformHandling::HelperNodes,
-            inherit_mode_handling: ufbx::InheritModeHandling::Compensate,
-            space_conversion: ufbx::SpaceConversion::ModifyGeometry,
-            target_axes: if y_up {
-                ufbx::CoordinateAxes::right_handed_y_up()
-            } else {
-                ufbx::CoordinateAxes::right_handed_z_up()
-            },
-            target_unit_meters: 1.0,
-            normalize_normals: true,
-            ..Default::default()
-        };
-        let scene = ufbx::load_memory(data, opts).map_err(|e| bad(&*e.description))?;
+        let (scene, y_up) = load(data, true).map_err(bad)?;
         // of several clips the fullest is read: some are empty leftovers
         let weigh =
             |s: &ufbx::AnimStack| -> usize { s.layers.iter().map(|l| l.anim_props.len()).sum() };
@@ -415,7 +439,7 @@ pub fn fbx_scene<'py>(
             d.set_item("visible", n.visible)?;
             d.set_item("bone", n.bone.is_some())?;
             let mut m = filled(count(&[frames, 12], "fbx motion")?, 0.0f64, "fbx motion")?;
-            for (q, &t) in m.chunks_exact_mut(12).zip(&times) {
+            for (q, &t) in m.as_chunks_mut::<12>().0.iter_mut().zip(&times) {
                 let x = ufbx::evaluate_transform(anim, n, t);
                 q.copy_from_slice(&rows(&ufbx::transform_to_matrix(&x)));
             }

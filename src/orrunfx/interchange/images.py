@@ -46,7 +46,7 @@ def png(a: np.ndarray, name: str) -> Image:
     q = QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888)
     buf = QBuffer()
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
-    if not q.save(buf, "PNG"):
+    if not q.save(buf, b"PNG"):
         raise InterchangeError(f"texture {name}: could not be written")
     return Image(name, data=bytes(buf.data().data()))
 

@@ -103,11 +103,12 @@ def _bind_characters(doc: Doc, scene, frames: list[dict]) -> None:
             doc.notes.append(f"{c.name}: its character file cannot be read ({e}); its skin is written frame by frame")
             continue
         b = ch.body
-        joints = doc.nodes[rig].data.names
+        skeleton = doc.nodes[rig].skeleton()
+        joints = skeleton.names
         if b.joint_indices is None or b.joint_weights is None or len(joints) != len(ch.skeleton.joints):
             doc.notes.append(f"{c.name}: no skin weights; its skin is written frame by frame")
             continue
-        doc.nodes[rig].data.names = list(ch.skeleton.joints)
+        skeleton.names = list(ch.skeleton.joints)
         w = np.asarray(b.joint_weights, float)
         w = w / np.maximum(w.sum(1, keepdims=True), 1e-30)
         uv = None if b.uvs is None or len(b.uvs) != len(b.face_indices) else np.asarray(b.uvs, float)
@@ -149,8 +150,8 @@ def _paint(doc: Doc, scene) -> None:
 
 def _plain(name: str, m) -> Material:
     get = lambda k, other: getattr(m, k, other)  # noqa: E731
-    c = tuple(float(x) for x in get("base_color", (0.8, 0.8, 0.8)))[:3]
-    return Material(name, c, float(get("metallic", 0.0)), float(get("roughness", 0.5)))
+    r, g, b = (float(x) for x in tuple(get("base_color", (0.8, 0.8, 0.8)))[:3])
+    return Material(name, (r, g, b), float(get("metallic", 0.0)), float(get("roughness", 0.5)))
 
 
 # -- the displayed node -----------------------------------------------------------------------------------------------
@@ -275,7 +276,8 @@ def _camera(doc: Doc, scene) -> None:
         doc.notes.append("no camera: the render settings use the viewport's view")
         return
     high = FILM * scene.render.height / scene.render.width
-    cams = [camera_at(scene, float(f)) for f in (doc.frames if moves(scene) else doc.frames[:1])]
+    seen = (camera_at(scene, float(f)) for f in (doc.frames if moves(scene) else doc.frames[:1]))
+    cams = [c for c in seen if c is not None]
     m = np.stack([look_matrix(c) for c in cams])
     focal = np.array([0.5 * high / np.tan(0.5 * np.radians(c.get("fov", 40.0))) for c in cams])
     if len(cams) == 1:

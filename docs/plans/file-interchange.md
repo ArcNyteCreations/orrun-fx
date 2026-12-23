@@ -24,9 +24,10 @@ command line.
   weights), points, curves, cameras, skeletons with motion, materials. Always metres, Z up, column vectors.
 - One module per format reads to and writes from `Doc`. Unit and axis changes happen only there.
 - `gather` turns the engine's recorded frames, displayed geometry, characters and camera into a `Doc`.
-- Libraries: OpenUSD (already shipped) for USD. For Alembic and FBX reading, the existing libraries are evaluated
-  first (Alembic's own C++ library; ufbx). FBX writing has no free library, so it is ours. glTF is JSON plus
-  numpy buffers.
+- Libraries, as chosen: OpenUSD (already shipped) for USD. ufbx (MIT or Unlicense, the reader Blender uses) reads FBX in
+  the compiled core. FBX writing has no free library, so it is ours. Alembic has no official Python package and its
+  C++ library would add a second native build, so reading and writing its Ogawa container is ours, checked against
+  Blender's Alembic. glTF is JSON plus numpy buffers.
 - What comes in: a still prop becomes a field (Field Import reads every format); a moving mesh becomes geometry
   that follows the timeline (new File Geometry node); a skinned character goes through Import Body, its motion
   through the existing retargeting; a camera becomes the render camera.

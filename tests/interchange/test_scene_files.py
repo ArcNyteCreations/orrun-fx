@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 import shot
 
+from orrunfx_testing import fbx
 from orrunfx import interchange as X
 from orrunfx.core import render_camera as RC
 from orrunfx.core import simcache
@@ -37,7 +38,7 @@ def _node(d, name):
     return next(i for i, n in enumerate(d.nodes) if n.name == name)
 
 
-@pytest.mark.parametrize("ext", ["usdc", "abc", "glb", "fbx"])
+@pytest.mark.parametrize("ext", ["usdc", "abc", "glb", fbx()])
 def test_a_recorded_sim_goes_out_as_it_was_recorded(engine, tmp_path, ext):
     _sim(engine)
     out = engine.export_scene(str(tmp_path / f"s.{ext}"))
@@ -60,6 +61,26 @@ def test_a_recorded_sim_goes_out_as_it_was_recorded(engine, tmp_path, ext):
         assert np.abs(sheet.min(1) - want.min(1)).max() < 1e-5 and np.abs(sheet.max(1) - want.max(1)).max() < 1e-5
 
 
+@pytest.mark.parametrize("ext", ["usdc", "abc", "glb", fbx()])
+def test_recorded_cloth_goes_out_as_it_was_recorded(engine, tmp_path, ext):
+    engine.create_object("strap", "belt", start=[0.11, 0, 1], end=[0.3, 0, 1], material="leather")
+    engine.start_recording()
+    engine.step(3)
+    engine.export_scene(str(tmp_path / f"s.{ext}"))
+    d = X.read(tmp_path / f"s.{ext}")
+    want = np.stack([f["cloth"]["belt"] for f in engine.recorder.frames])
+    assert np.abs(want[-1] - want[0]).max() > 1e-3  # it falls
+    got = [d.world_points(i) for i, n in enumerate(d.nodes) if isinstance(n.data, M.Mesh)]
+    got = next(g for g in got if g.ndim == 3 and abs(np.ptp(g[0], 0) - np.ptp(want[0], 0)).max() < 1e-4)
+    if ext in ("usdc", "abc"):
+        assert np.abs(got - want).max() < 1e-6
+    else:  # points split at corners: the same places, frame by frame
+        from scipy.spatial import cKDTree
+
+        for a, b in zip(got, want, strict=True):
+            assert max(cKDTree(a).query(b)[0].max(), cKDTree(b).query(a)[0].max()) < 1e-5
+
+
 def test_only_some_frames_and_plain_refusals(engine, tmp_path):
     _sim(engine)
     out = engine.export_scene(str(tmp_path / "s.abc"), start=1, end=3)
@@ -76,7 +97,7 @@ def test_only_some_frames_and_plain_refusals(engine, tmp_path):
     assert not (tmp_path / "x.abc").exists()
 
 
-@pytest.mark.parametrize("ext", ["usdc", "abc", "glb", "fbx"])
+@pytest.mark.parametrize("ext", ["usdc", "abc", "glb", fbx()])
 def test_a_moving_file_comes_in_and_moves(engine, tmp_path, ext):
     a = shot.make()
     p = tmp_path / f"s.{ext}"

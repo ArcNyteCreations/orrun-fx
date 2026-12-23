@@ -123,6 +123,12 @@ class Node:
     matrix: np.ndarray = field(default_factory=lambda: np.eye(4))  # (4, 4) or (F, 4, 4), in the parent
     data: Mesh | MeshFrames | Points | Curves | Camera | Skeleton | None = None
 
+    def skeleton(self) -> Skeleton:
+        """The skeleton this node holds, where one is known to be (a skin's)."""
+        if not isinstance(self.data, Skeleton):
+            raise InterchangeError(f"{self.name} is not a skeleton")
+        return self.data
+
 
 @dataclass
 class Doc:

@@ -19,7 +19,7 @@ import numpy as np
 from . import images
 from .fbx_in import CAMERA
 from .files import replace_file
-from .model import (Y_UP_TO_Z_UP, Camera, Curves, Doc, Image, InterchangeError, Material, Mesh, Node, Points, Skeleton,
+from .model import (Y_UP_TO_Z_UP, Camera, Curves, Doc, Image, InterchangeError, Material, Mesh, Node, Points, Skeleton, Skin,
                     first_faces, still, trs)
 
 SECOND = 46186158000  # FBX's clock ticks in one second
@@ -466,7 +466,7 @@ class _Writer:
         if self.moving and pts.ndim == 3 and not still(pts):
             self._shapes(geo, n.name, pts)
         if m.skin is not None:
-            self._skin(geo, model, n.name, m, home, stand)
+            self._skin(geo, model, n.name, m.skin, home, stand)
 
     @staticmethod
     def _layer(geo: Rec, kind: str, name: str, mapped: str, stored: str) -> Rec:
@@ -508,9 +508,8 @@ class _Writer:
             v = np.where(np.arange(len(pts))[near] == f, 100.0, 0.0)
             self._curves(channel, "DeformPercent", "DeformPercent", [("DeformPercent", t, v)])
 
-    def _skin(self, geo: int, model: int, name: str, m: Mesh, home: np.ndarray, stand: np.ndarray) -> None:
-        s = m.skin
-        sk, ids = self.d.nodes[s.skeleton].data, self.joints[s.skeleton]
+    def _skin(self, geo: int, model: int, name: str, s: Skin, home: np.ndarray, stand: np.ndarray) -> None:
+        sk, ids = self.d.nodes[s.skeleton].skeleton(), self.joints[s.skeleton]
         bind = home @ sk.bind
         skin, r = self.object("Deformer", name, "Skin")
         r.add("Version", _I32(101))

@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
+from orrunfx_testing import fbx
 from orrunfx.core.commands import CommandError, Engine
 
 FPS = 30.0
@@ -122,7 +123,7 @@ def test_usd_limbs_units_and_axes_from_the_stage(packages, clips):
         e.char_rig_motion_limbs("hero", clips["usd"].replace(".usda", ".mov"))
 
 
-@pytest.mark.parametrize("ext", ["fbx", "glb"])
+@pytest.mark.parametrize("ext", [fbx(), "glb"])
 def test_fbx_and_gltf_motion_is_the_usd_motion(packages, clips, tmp_path, ext):
     """The same walk through FBX and glTF gives the keys the USD file gives (docs/plans/file-interchange.md)."""
     from orrunfx import interchange as X
@@ -144,7 +145,7 @@ def test_fbx_and_gltf_motion_is_the_usd_motion(packages, clips, tmp_path, ext):
             assert np.abs(off).max() < 0.5, j
 
 
-@pytest.mark.parametrize("ext", ["fbx", "glb", "usdc", "abc"])
+@pytest.mark.parametrize("ext", [fbx(), "glb", "usdc", "abc"])
 def test_a_character_goes_out_with_its_skeleton(packages, tmp_path, ext):
     """export_scene: the joints stand where the recording has them, and the skin follows them by the package's weights
     (Alembic holds no skeleton: there the recorded skin itself)."""

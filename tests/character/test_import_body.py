@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("splatchar")
 pytest.importorskip("scipy")
 
+from orrunfx_testing import fbx
 from orrunfx import skeleton as S
 from orrunfx.character import import_body as I
 from orrunfx.skeleton import body as B
@@ -299,7 +300,7 @@ def test_every_visible_mesh_of_a_file_is_read(tmp_path):
         I.read_body(tmp_path / "none.usda")
 
 
-@pytest.mark.parametrize("ext", ["fbx", "abc"])
+@pytest.mark.parametrize("ext", [fbx(), "abc"])
 def test_a_body_in_fbx_or_alembic_keeps_its_points(tmp_path, ext):
     """They go through USD: the same points in the same order, with the body's own unit and axes sorted out."""
     from orrunfx import interchange as X

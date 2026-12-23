@@ -162,9 +162,9 @@ class _Writer:
         roots = [i for i in self.children.get(-1, []) if i not in apart or i in self.children]
         names = unique_names([d.nodes[i].name for i in [*apart, *roots]])
         for i, name in zip(apart, names, strict=False):  # a skinned mesh: its points where the bones put them
-            pts = d.world_points(i)
-            top.add(self._xform(name, np.eye(4), Mesh(pts, d.nodes[i].data.counts, d.nodes[i].data.indices, d.nodes[i].data.uv,
-                                                     material=d.nodes[i].data.material), []))
+            m = d.nodes[i].data
+            assert isinstance(m, Mesh)
+            top.add(self._xform(name, np.eye(4), Mesh(d.world_points(i), m.counts, m.indices, m.uv, material=m.material), []))
         for i, name in zip(roots, names[len(apart):], strict=True):
             top.add(self._node(i, name))
         if any(isinstance(n.data, Skeleton) for n in d.nodes):

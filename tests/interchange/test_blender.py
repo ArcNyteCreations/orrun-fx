@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 import shot
 
+from orrunfx.core import native
 from orrunfx.interchange import model as M
 from orrunfx.interchange import read, write
 
@@ -77,6 +78,8 @@ def made(tmp_path_factory):
 
 @pytest.mark.parametrize("file", ["b.fbx", "b.glb", "b.abc", "b.usdc", "y_up.usda"])
 def test_we_see_what_blender_wrote(made, file):
+    if file.endswith(".fbx") and not native.has("fbx_scene"):
+        pytest.skip("reading FBX needs the compiled core")
     truth = np.load(made / "truth.npz")
     d = read(made / file)
     assert len(d.frames) == 5

@@ -519,6 +519,11 @@ pub mod fuzzing {
         crate::cache::read_all(bytes)
     }
 
+    /// Any bytes through the FBX reader with the settings `fbx_scene` uses.
+    pub fn fbx_load(bytes: &[u8]) -> usize {
+        crate::fbx::load_only(bytes)
+    }
+
     pub use crate::cache::FuzzPart;
 
     /// Array parts with valid checksums and fuzzer-chosen `raw`, `row0`, `shuffle`, codec and payload, written
