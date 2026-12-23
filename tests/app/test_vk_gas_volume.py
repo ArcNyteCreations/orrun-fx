@@ -217,22 +217,15 @@ def test_flame_brightness_scales_the_glow_in_the_viewport_and_finals():
     assert glow({**hot, "flame_brightness": 40.0}) == pytest.approx(40.0 * one, rel=1e-3)
 
     pytest.importorskip("orrunrender.volume")
-    from types import SimpleNamespace
-
     from orrunfx.render import orrun
     from orrunfx.scene.scene import GasDomain, Scene
 
     for brightness in (1.0, 40.0):
         dom = GasDomain("fire", flame_brightness=brightness)
-        shot = SimpleNamespace(gas_grids=None, gas_volume=hot, gas_vdb=None, scene=Scene(gas_domains=[dom]), hidden=(),
-                               snap=None)
-        added = []
-        builder = SimpleNamespace(shot=shot, notes=[], _grow=lambda box: None,
-                                  sc=SimpleNamespace(volumes=[], add_volume=added.append))
-        builder.room = lambda: True
-        builder.volume = lambda *args: orrun._Builder.volume(builder, *args)
-        orrun._gas(builder)  # what a final render draws
-        assert added[0].blackbody == pytest.approx(6.0 * brightness)
+        shot = orrun.Shot(scene=Scene(gas_domains=[dom]), gas_volume=hot)
+        b = orrun._Builder(shot, 64, 48)
+        orrun._gas(b)  # what a final render draws
+        assert b.sc.volumes[0].blackbody == pytest.approx(6.0 * brightness)
 
 
 def test_tint_and_thickness_change_the_drawn_gas():
