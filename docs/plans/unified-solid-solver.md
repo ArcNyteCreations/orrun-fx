@@ -93,7 +93,7 @@ Verify: a fresh subagent checks the diff against this file; its report goes in t
 
 ## Status (2026-12-21)
 
-- Merge-queue fixes (2026-12-21): pieces now collide with moving colliders (a buckle swung into the turning torso and dragged its held cloth points inside it); the piece step takes the pin force as the cloth solve leaves it (lambda, not rho C + lambda, which counted the strap's pull twice) and the cloth's own stiffness at the held points (from the block-Jacobi blocks) instead of the pin penalty; SolidCore checkpoints its GPU buffers, so a resumed run is bit-identical. Open: on the cloth gate the free buckles still swing too freely for the heavy one to load its strap clearly more than the light one, so "auto" keeps free hardware hanging on cloth on VBD (cloth_unified.auto_refusal); picking the unified solver by name still runs it.
+- Merge-queue fixes (2026-12-21): pieces now collide with moving colliders (a buckle swung into the turning torso and dragged its held cloth points inside it); the piece step takes the pin force as the cloth solve leaves it (lambda, not rho C + lambda, which counted the strap's pull twice) and the cloth's own stiffness at the held points (from the block-Jacobi blocks) instead of the pin penalty; SolidCore checkpoints its GPU buffers, so a resumed run is bit-identical. Free hardware hanging on cloth stayed on VBD under "auto" until format 28: [hung-hardware.md](hung-hardware.md).
 Done: core (1-4, 6b), backend + selector + format 20 (7), gas drag and MPM surface forces as VBD takes them, A1 (1x
 -1.7%, 10x -2.5%, 100x -1.2% at the gate's 6.25 mm; -8.7% at 3.125 mm), A3 (momentum to a two-way box exact to
 float), A6, body contact (resting weight within 5%), side-by-side runner. Rigid pieces on cloth (2, owner chose

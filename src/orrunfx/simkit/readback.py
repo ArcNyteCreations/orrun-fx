@@ -9,7 +9,9 @@ uses the shared memory (the app reads a sim's stats while the sim steps on anoth
 from __future__ import annotations
 
 import ctypes as C
+import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -25,6 +27,8 @@ _MemHeap = _st("VkMemoryHeap", [("size", _U64), ("flags", _U32)])
 _MemProps = _st("VkPhysicalDeviceMemoryProperties", [("nt", _U32), ("types", _MemType * 32), ("nh", _U32),
                                                      ("heaps", _MemHeap * 16)])
 _VISIBLE, _COHERENT, _CACHED = 2, 4, 8
+_PIECE = 2 << 20  # bytes one thread copies at a time
+_copiers: ThreadPoolExecutor | None = None
 _ALL, _TRANSFER, _HOST = 0x10000, 0x1000, 0x4000  # pipeline stages
 
 
@@ -109,9 +113,25 @@ class _Reader:
         got = np.ctypeslib.as_array(C.cast(self.at, C.POINTER(C.c_uint8)), (size,))
         out, at = [], 0
         for _h, n, _o in parts:
-            out.append(got[at:at + n].copy())
+            out.append(_copy(got[at:at + n]))
             at += n
         return out
+
+
+def _copy(a: np.ndarray) -> np.ndarray:
+    """A copy, made by several threads when it is long (most of the time goes into the new memory's first use)."""
+    global _copiers
+    if len(a) <= _PIECE:
+        return a.copy()
+    if _copiers is None:  # (not core/rows.py's: its threads may themselves be waiting for the caller)
+        _copiers = ThreadPoolExecutor(min(6, os.cpu_count() or 1), thread_name_prefix="read-back")
+    out = np.empty_like(a)
+
+    def job(lo: int) -> None:
+        out[lo:lo + _PIECE] = a[lo:lo + _PIECE]
+
+    list(_copiers.map(job, range(0, len(a), _PIECE)))
+    return out
 
 
 _readers: dict[int, _Reader] = {}  # by device (each holds its device, so an id is not reused)

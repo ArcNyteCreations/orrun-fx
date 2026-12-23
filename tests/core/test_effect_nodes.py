@@ -385,6 +385,34 @@ def test_old_frames_leave_the_card_and_keep_their_values(monkeypatch, vulkan):
             assert np.abs(np.asarray(a.read("point", k)) - np.asarray(b.read("point", k))).max() < 2e-3, k
 
 
+def test_frames_that_cannot_move_stay_on_the_card(monkeypatch, vulkan):
+    monkeypatch.setenv("ORRUNFX_POINTS", "gpu")
+    gpu = GP.gpu()
+    monkeypatch.setattr(GP, "_budget", lambda: 8 * 4000)
+    want = [np.arange(1000, dtype=np.float32) + k for k in range(20)]
+    real, calls = gpu.move_out, []
+
+    def move_out(parts):
+        calls.append(len(parts))
+        if len(calls) < 3:
+            raise RuntimeError("no memory")
+        return real(parts)
+
+    monkeypatch.setattr(gpu, "move_out", move_out)
+    cols = []
+    for a in want:
+        cols.append(GP.Column.of(a))
+        with GP._LOCK:
+            cols[-1].buffer()
+        cols[-1]._host = None  # (as if a kernel had made it)
+    with GP._LOCK:
+        while GP._moves:
+            GP._land(wait=True)
+    assert len(calls) >= 3 and any(c._buf is None for c in cols) and cols[-1]._buf is not None
+    for a, c in zip(want, cols, strict=True):
+        assert (c.array() == a).all()
+
+
 def test_buffers_are_cut_from_chunks_and_used_again(vulkan, monkeypatch):
     monkeypatch.setenv("ORRUNFX_POINTS", "gpu")
     pool = type(GP.gpu().pool)(GP.gpu().device)

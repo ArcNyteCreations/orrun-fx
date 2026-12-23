@@ -93,6 +93,7 @@ from ..scene.scene import _plain
 from . import nodegraph as G
 from . import params as P
 from . import progress
+from . import scene_view
 from . import validate as V
 from . import checkpoint as sim_checkpoint
 from . import simcache
@@ -105,6 +106,7 @@ from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
+from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
@@ -506,7 +508,7 @@ def hardware_piece(hw, name: str, position=None):
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
-             HealthCommands, NetworkEditCommands, ScriptCommands):
+             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -653,6 +655,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         if scene.graph is None:
             scene.graph = G.graph_from_scene(scene)
         try:
+            scene_view.sync(scene.graph, scene)
             g = G.Graph(scene.graph)
             if check:
                 g.validate()
@@ -671,6 +674,19 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
         cooked.apply(scene)
         self._note(cooked)
+
+    def _camera_moved(self) -> None:
+        """The render camera changed: a graph that looks through it cooks again."""
+        old = self.scene
+        if not scene_view.reads(old.graph):
+            return
+        scene = _with_graph(old, dict(old.graph))
+        self._adopt(scene, check=False)
+        self.scene = scene
+        if _sim_changed(old, scene):
+            self._invalidate()
+        elif self.sim is not None:
+            self.sim.scene = scene
 
     def _note(self, cooked: G.Cooked) -> None:
         self._report = {"cooked": cooked.cooked, "reused": cooked.reused, "warnings": cooked.warnings,
@@ -725,6 +741,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 drop_unfed_placements(g)
         except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
             raise CommandError(str(e)) from None
+        scene_view.sync(g.data, old)
         try:
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
@@ -2562,7 +2579,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             cache = dict(self._geo_cache)
-        value = g.evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
+        shown = scene_view.for_picture(g.data)
+        value = (g if shown is g.data else G.Graph(shown)).evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
         with self._geo_lock:
             self._geo_cache.update(cache)
         return value
@@ -3634,6 +3652,8 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in FILE_COMMANDS:  # files of other tools: bringing one in is one undo step; the rest only read
+    setattr(Engine, _name, _guarded(mutates=_name == "import_scene")(getattr(Engine, _name)))
 for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
     setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
 for _name in MATCH_COMMANDS:  # matched points: each one is an undo step; checking and moving a shape write no scene
@@ -3672,5 +3692,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

@@ -45,6 +45,9 @@ class Settings:
     # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
     # False in files saved before format 20: those groups stay on VBD, as saved.
     cloth_unified: bool = True
+    # with it: also groups where a free piece of hardware hangs on the cloth (a buckle at a strap's end). False in
+    # files saved before format 29: those stay on VBD, as saved.
+    cloth_unified_hung: bool = True
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 24: there they pass through each other, as saved.
     sims_together: bool = True

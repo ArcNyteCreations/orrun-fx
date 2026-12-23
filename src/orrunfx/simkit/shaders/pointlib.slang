@@ -13,6 +13,14 @@ public __generic<let N : int> vector<float, N> pp_pow(vector<float, N> a, vector
 {
     return pow(max(a, vector<float, N>(1e-30)), b);
 }
+// (0, 0) has no direction; every card gives something else there, NumPy gives 0
+public __generic<let N : int> vector<float, N> pp_atan2(vector<float, N> y, vector<float, N> x)
+{
+    vector<float, N> r;
+    for (int i = 0; i < N; i++) r[i] = pp_atan2(y[i], x[i]);
+    return r;
+}
+public float pp_atan2(float y, float x) { return x == 0.0 && y == 0.0 ? 0.0 : atan2(y, x); }
 public float pp_pow(float a, float b) { return pow(max(a, 1e-30), b); }
 
 #define PP_EACH1(NAME, BODY) \

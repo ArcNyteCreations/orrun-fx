@@ -95,11 +95,19 @@ def worker_env(**more: str) -> dict[str, str]:
     return dict(os.environ, ORRUN_SHADER_CACHE=str(shader_cache_dir() or 0), **more)
 
 
+def graph_libs() -> list:
+    """Where the textures and functions of looks made of nodes are (Orrun FX's texlib.slang, pointlib.slang)."""
+    import importlib.util
+
+    spec = importlib.util.find_spec("orrunfx")
+    return [] if spec is None or not spec.submodule_search_locations else [Path(next(iter(spec.submodule_search_locations))) / "simkit" / "shaders"]
+
+
 def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
     """``salt``: a number compiled into the program (cold-compile measurements: no cache can serve it).
     ``luid``: the adapter to use (backend.pick() chooses it); None: the driver's default."""
     opts = spy.SlangCompilerOptions()
-    opts.include_paths = [HERE]
+    opts.include_paths = [HERE, *graph_libs()]
     if salt is None and os.environ.get("ORRUN_COLD_SALT"):  # the same for every process of a cold-start check
         salt = int(os.environ["ORRUN_COLD_SALT"])
     if salt is not None:
@@ -183,7 +191,8 @@ def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0, switches: di
 def _build(device, desc, kind):
     sizes = device.get_acceleration_structure_sizes(desc)
     scratch = device.create_buffer(size=max(sizes.scratch_size, 256), usage=spy.BufferUsage.unordered_access)
-    acc = device.create_acceleration_structure(kind=kind, size=sizes.acceleration_structure_size)
+    # (lavapipe reads a triangle's node as long as a box's, 56 bytes: past the end, and into no memory, when the last one ends a page)
+    acc = device.create_acceleration_structure(kind=kind, size=sizes.acceleration_structure_size + 64)
     enc = device.create_command_encoder()
     enc.build_acceleration_structure(desc=desc, dst=acc, src=None, scratch_buffer=scratch)
     device.submit_command_buffer(enc.finish())

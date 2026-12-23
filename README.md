@@ -38,6 +38,7 @@ orrun-fx is an original work. It is built from published papers, public document
 - [Architecture](docs/ARCHITECTURE.md): layers, coupling framework, command and MCP API
 - [Roadmap](docs/ROADMAP.md): phases and the test shot that gates each one
 - [Phase 1 spec](docs/PHASE1_SPEC.md): the multi-solver coupling framework
+- [Moving shots between tools](docs/INTERCHANGE.md): USD, Alembic, glTF and FBX in and out, and rendering without the app
 - [UI design](docs/UI_DESIGN.md): goals and standards for the interface
 - [Cloth engine](docs/CLOTH.md): garments from sewing patterns, straps, hardware and the phase-2 cloth gate
 - [Characters](docs/characters/orrun-fx-merge-plan.md): inside-out anatomical characters (packages/splatchar), polygon and splat outputs on one core
