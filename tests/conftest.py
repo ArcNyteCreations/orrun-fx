@@ -84,6 +84,9 @@ def pytest_configure(config):
     import orrunfx_trail  # ORRUNFX_TEST_TRAIL: which test each process was in when it died
 
     orrunfx_trail.register(config)
+    # The memory guard stops a bake or play early, without an error, when the machine is short of RAM, and several test
+    # workers on one 16 GB runner make it so (issue 655). Tests of the guard pass their own limits.
+    os.environ.setdefault("ORRUNFX_RAM_RESERVE_GB", "0")
     from orrunfx_gpu_guard import GpuGuard  # a test that kills the CUDA context fails alone, by name
 
     config.pluginmanager.register(GpuGuard(), "orrunfx-gpu-guard")
