@@ -231,6 +231,12 @@ struct SceneRes
     StructuredBuffer<float4> g_hole;
     StructuredBuffer<float4> g_stars;
     StructuredBuffer<float4> g_portal;    // see-through portals (portal.slang)
+    // looks made of nodes (matgraph.slang): per material its program (-1: none), first number, -, slot of N; the numbers;
+    // per mesh vertex its first row of attributes
+    StructuredBuffer<int4> g_mg_m;
+    StructuredBuffer<float> g_mg_u;
+    StructuredBuffer<int> g_mg_v;
+    StructuredBuffer<float4> g_mg_a;
     // spectral tables: CIE 1931 per nm (xyz), D65 per nm
     StructuredBuffer<float4> g_cmf;
     StructuredBuffer<float> g_d65;

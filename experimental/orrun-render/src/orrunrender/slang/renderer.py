@@ -95,11 +95,19 @@ def worker_env(**more: str) -> dict[str, str]:
     return dict(os.environ, ORRUN_SHADER_CACHE=str(shader_cache_dir() or 0), **more)
 
 
+def graph_libs() -> list:
+    """Where the textures and functions of looks made of nodes are (Orrun FX's texlib.slang, pointlib.slang)."""
+    import importlib.util
+
+    spec = importlib.util.find_spec("orrunfx")
+    return [] if spec is None or not spec.submodule_search_locations else [Path(next(iter(spec.submodule_search_locations))) / "simkit" / "shaders"]
+
+
 def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
     """``salt``: a number compiled into the program (cold-compile measurements: no cache can serve it).
     ``luid``: the adapter to use (backend.pick() chooses it); None: the driver's default."""
     opts = spy.SlangCompilerOptions()
-    opts.include_paths = [HERE]
+    opts.include_paths = [HERE, *graph_libs()]
     if salt is None and os.environ.get("ORRUN_COLD_SALT"):  # the same for every process of a cold-start check
         salt = int(os.environ["ORRUN_COLD_SALT"])
     if salt is not None:

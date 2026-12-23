@@ -18,6 +18,7 @@ import time
 import numpy as np
 import slangpy as spy
 
+from .. import matgraph
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 10  # float channel slots per instance (field_layout.NF)
@@ -76,6 +77,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_portal": np.zeros((1, 4), np.float32),
+        "g_mg_m": np.full((1, 4), -1, np.int32), "g_mg_u": np.zeros(1, np.float32), "g_mg_v": np.zeros(1, np.int32), "g_mg_a": f4,
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -315,6 +317,7 @@ class FilmRenderer(SlangRenderer):
         self._wet(scene, a)
         self._hole(scene, a)
         self._glow(scene, a)
+        self._graph(scene, a)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -335,9 +338,17 @@ class FilmRenderer(SlangRenderer):
         # OpenPBR geometry_opacity tiles: rays and shadow rays step through cut-outs the way they pass thin walls
         thin = thin or any("openpbr_mask" in getattr(f.bricks.levels[0], "tiles", {}) for f in scene.fields) \
             or any(m.bsdf is not None and getattr(m, "opacity", 1.0) < 1.0 for m in scene.materials)
+        thin = thin or any(g is not None and g.passes for g in matgraph.graphs(scene))
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
                        "g_px_angle": self._px,
                        "g_thin": int(thin)}
+
+    def _graph(self, scene, a: dict) -> None:
+        """Looks made of nodes (matgraph.py)."""
+        self.graph_name, self.graph_code, which = matgraph.program(scene)
+        if self.graph_name:
+            a.update(matgraph.arrays(scene, which))
+            self.has_sss = self.has_sss or any(g is not None and g.subsurface for g in matgraph.graphs(scene))
 
     def _motion(self, scene, arrays: dict, a: dict) -> None:
         """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =
@@ -900,12 +911,16 @@ class FilmRenderer(SlangRenderer):
         if getattr(self, "vol_white", False):
             src += "#define FILM_VOL_RR 0\n"
             name += "_vw"
-        mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
+        film = '#include "film.slang"\n'
+        if getattr(self, "graph_name", ""):
+            head, _, code = self.graph_code.partition("//@@\n")
+            name, src, film = f"{name}_{self.graph_name}", src + head, film + code
+        mod = self.dev.load_module_from_source(name, src + film)
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
             # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
             rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
-                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + '#include "film.slang"\n')
+                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + film)
             rprog = self.link([rmod], ["film_rg"])
             pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=self.rt_recursion,
                                                         max_ray_payload_size=16)
@@ -986,7 +1001,10 @@ class FilmRenderer(SlangRenderer):
             return -1
         used = {1: pm["metallic"], 2: pm["transmission"], 4: pm["coat_w"], 8: pm["sheen_w"], 16: pm["tf_w"],
                 32: np.maximum(pm["aniso"], pm["coat_aniso"]), 64: pm["diff_rough"], 128: pm["disp_vd"]}
-        return sum(bit for bit, v in used.items() if np.any(np.asarray(v) != 0.0))
+        bits = sum(bit for bit, v in used.items() if np.any(np.asarray(v) != 0.0))
+        for g in matgraph.graphs(self.scene):
+            bits |= 0 if g is None else g.lobe_bits
+        return bits
 
     # film v2: leave brick-field code out of the program for a scene of meshes only (ORRUNRENDER_MESH_ONLY=0: keep it)
     mesh_only = os.environ.get("ORRUNRENDER_MESH_ONLY", "1") != "0"
