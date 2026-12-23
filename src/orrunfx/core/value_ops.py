@@ -537,7 +537,7 @@ def curve_table(points, lo: float = 0.0, hi: float = 1.0, n: int = 257) -> np.nd
         if abs(u[0]) + abs(v[0]) > room:  # handles that would make it run backwards
             u, v = (x * room / (abs(u[0]) + abs(v[0])) for x in (u, v))
         q = [p[k], p[k] + u, p[k + 1] + v, p[k + 1]]
-        c = sum(np.outer(w, v) for w, v in zip(((1 - s) ** 3, 3 * s * (1 - s) ** 2, 3 * s * s * (1 - s), s**3), q, strict=True))
+        c = np.stack([(1 - s) ** 3, 3 * s * (1 - s) ** 2, 3 * s * s * (1 - s), s**3], 1) @ np.stack(q)
         xs.append(c[:, 0]), ys.append(c[:, 1])
     x, y = np.concatenate(xs), np.concatenate(ys)
     return np.interp(np.linspace(lo, hi, n), np.maximum.accumulate(x), y)

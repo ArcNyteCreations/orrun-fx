@@ -42,11 +42,16 @@ class Face:
                 return i, c[ord(ch)]
         return 0, ".notdef"
 
+    def ratio(self, i: int) -> float:
+        """The first file's units to a line over file ``i``'s."""
+        first, own = (getattr(self.fonts[k]["head"], "unitsPerEm") for k in (0, i))  # noqa: B009  (fontTools makes it as it reads)
+        return first / own
+
     def width(self, ch: str) -> float:
         if ch in "\n\r":
             return 0.0
         i, g = self.find(" " if ch == "\t" else ch)
-        return float(self.sets[i][g].width) * self.unit * (4 if ch == "\t" else 1) * (self.fonts[0]["head"].unitsPerEm / self.fonts[i]["head"].unitsPerEm)
+        return float(self.sets[i][g].width) * self.unit * (4 if ch == "\t" else 1) * self.ratio(i)
 
     def outline(self, ch: str, steps: int) -> list[np.ndarray]:
         """The letter's closed lines, (n, 2) each, with every bend cut into ``steps``."""
@@ -57,7 +62,7 @@ class Face:
             i, g = self.find(ch)
             pen = _Flat(self.sets[i], steps)
             self.sets[i][g].draw(pen)
-            s = self.unit * self.fonts[0]["head"].unitsPerEm / self.fonts[i]["head"].unitsPerEm
+            s = self.unit * self.ratio(i)
             self._outlines[key] = [np.asarray(c, float) * s for c in pen.done if len(c) > 2]
         return self._outlines[key]
 
@@ -73,7 +78,7 @@ class Face:
         for look in self._pairs[i]:
             v = look(l, r)
             if v is not None:
-                return v * self.unit * self.fonts[0]["head"].unitsPerEm / self.fonts[i]["head"].unitsPerEm
+                return v * self.unit * self.ratio(i)
         return 0.0
 
 
@@ -85,26 +90,26 @@ def _Flat(glyphs, steps: int):
             super().__init__(glyphs)
             self.done: list = []
 
-        def _moveTo(self, p):
-            self.done.append([p])
+        def _moveTo(self, pt):
+            self.done.append([pt])
 
-        def _lineTo(self, p):
-            self.done[-1].append(p)
+        def _lineTo(self, pt):
+            self.done[-1].append(pt)
 
-        def _curveToOne(self, a, b, c):
+        def _curveToOne(self, pt1, pt2, pt3):
             p = self.done[-1][-1]
             for k in range(1, steps + 1):
                 t = k / steps
                 u = 1.0 - t
                 w = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
-                self.done[-1].append(tuple(sum(m * q[i] for m, q in zip(w, (p, a, b, c), strict=True)) for i in (0, 1)))
+                self.done[-1].append(tuple(sum(m * q[i] for m, q in zip(w, (p, pt1, pt2, pt3), strict=True)) for i in (0, 1)))
 
-        def _qCurveToOne(self, a, c):  # (as it is, not raised to a cubic)
+        def _qCurveToOne(self, pt1, pt2):  # (as it is, not raised to a cubic)
             p = self.done[-1][-1]
             for k in range(1, steps + 1):
                 t = k / steps
                 u = 1.0 - t
-                self.done[-1].append(tuple(u * u * p[i] + 2 * u * t * a[i] + t * t * c[i] for i in (0, 1)))
+                self.done[-1].append(tuple(u * u * p[i] + 2 * u * t * pt1[i] + t * t * pt2[i] for i in (0, 1)))
 
         def _closePath(self):
             c = self.done[-1]

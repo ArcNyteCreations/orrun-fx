@@ -162,7 +162,7 @@ def chains(e: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
         out.append(line)
         sizes.append(len(line))
 
-    for p in np.flatnonzero((many > 0) & (many != 2)):
+    for p in np.flatnonzero((many > 0) & (many != 2)).tolist():
         for k in nbr[start[p]:start[p + 1]]:
             if not used[k]:
                 walk(int(p), int(k))
@@ -325,7 +325,7 @@ def sides(t: np.ndarray, at: np.ndarray, loop: np.ndarray, how: str = "least twi
         i = first[order[n[order] > k]] + k
         out[i] = _carry(out[i - 1], t[i - 1], t[i])
     if loop.any():  # spread what is missing to meet the start again over the whole loop
-        for c in np.flatnonzero(loop):
+        for c in np.flatnonzero(loop).tolist():
             r = np.arange(at[c], at[c + 1])
             end, want, axis = out[r[-1]], out[r[0]], t[r[-1]]
             off = np.arctan2(np.dot(np.cross(end, want), axis), np.dot(end, want))
@@ -370,7 +370,7 @@ def uv_tangents(g: Geometry, uv: np.ndarray, N: np.ndarray) -> np.ndarray:
     side = np.zeros(n, np.int64)
     side[tri.ravel()] = np.repeat(way, 3)
     bucket = meet * 2 + side
-    total = np.zeros((int(meet.max()) * 2 + 2, 3))
+    total = np.zeros((int(np.max(meet)) * 2 + 2, 3))
     for k in range(3):
         v = tri[:, k]
         p, q, r = P[v], P[tri[:, (k + 1) % 3]], P[tri[:, (k + 2) % 3]]

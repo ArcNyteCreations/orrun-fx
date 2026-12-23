@@ -80,7 +80,7 @@ def _from_value(G_, S, p, ctx):
     name, ids, vals = one_name(p["channel"]), [], []
     for z in range(0, n[0], max(1, int(2_000_000 // (n[1] * n[2])))):  # slab by slab, so an empty box needs little memory
         x = np.arange(z, min(n[0], z + max(1, int(2_000_000 // (n[1] * n[2])))))
-        ijk = np.stack(np.meshgrid(x, np.arange(n[1]), np.arange(n[2]), indexing="ij"), -1).reshape(-1, 3)
+        ijk = np.stack(np.meshgrid(x, np.arange(n[1]), np.arange(n[2]), indexing="ij"), -1).reshape(-1, 3).astype(np.int64)
         h = U.Here(Geometry.from_points(lo + (ijk + 0.5) * dx), "point", ctx)
         a, m = h.read(S["value"])[0], h.mask(S["where"])
         keep = (np.abs(a).max(1) if a.ndim > 1 else a) > p["above"]
@@ -252,7 +252,7 @@ def _combine(G_, S, p, ctx):
     ijk = a.ijk[has] if p["how"] == "both" else a.ijk[~has] if p["how"] == "first only" else np.concatenate([a.ijk, there[i < 0]])
     P = a.first + ijk * a.dx
     names = [n for n in dict.fromkeys([*a.vol.channels, *b.vol.channels, "Cd", "v"]) if n in a.g.attribs["point"] or n in b.g.attribs["point"]]
-    got = {}
+    got: dict[str, np.ndarray] = {}
     ia, ib = a.find(ijk) >= 0, (b.find(ijk - shift) >= 0 if same else b.find(np.floor((P - b.first) / b.dx + 0.5).astype(np.int64)) >= 0)
     for n in names:
         parts = []
@@ -266,7 +266,7 @@ def _combine(G_, S, p, ctx):
             parts.append(grid.at(x, ijk, out) if at is None else grid.at(x, ijk - shift, out) if same else grid.mixed(x, at, out))
         x, y = parts
         if x is None or y is None:
-            v = x if y is None else y
+            v = np.asarray(x if y is None else y)  # (a name comes from one of the two)
         else:
             both = {"first": x, "add": x + y, "multiply": x * y, "largest": np.maximum(x, y), "smallest": np.minimum(x, y)}[p["mix"]]
             v = np.where((ia & ib)[:, None], both, np.where(ia[:, None], x, y))

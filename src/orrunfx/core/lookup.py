@@ -129,9 +129,9 @@ def spread(a: np.ndarray, ids: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def tree(P: np.ndarray):
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    return cKDTree(P)
+    return KDTree(P)
 
 
 def by_group(ids: np.ndarray, asked: np.ndarray):

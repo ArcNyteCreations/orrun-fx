@@ -674,8 +674,10 @@ def slang(t: Typed, pre: str, tables: Callable | None = None) -> str:
         if op == "powi":
             return f"pp_pow{v[3]}({ex(v[2])})"
         if op == "table":
+            assert tables is not None
             return tables(v[2], t.params[v[2]], ex(v[3]))
         if op == "image":  # (``tables`` of materials only: point code with a picture runs in NumPy)
+            assert tables is not None
             return tables(v[2], t.params[v[2]], ex(v[6]), v[3:6])
         if op == "native":
             return NATIVE[v[2]].gpu(v[3], *(ex(x) for x in v[4:]))

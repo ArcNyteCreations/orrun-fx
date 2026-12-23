@@ -48,7 +48,7 @@ def pointiness(P: np.ndarray, tris: np.ndarray) -> np.ndarray:
     n = len(P)
     _, same = np.unique(P, axis=0, return_inverse=True)
     same = same.reshape(-1)
-    m = int(same.max()) + 1 if n else 0
+    m = int(np.max(same)) + 1 if n else 0
     first = np.zeros(m, np.int64)
     first[same] = np.arange(n)
     Q, t = P[first], same[tris]
@@ -256,8 +256,8 @@ def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict 
         for k, size in want.items():
             if k == "P":
                 env[k] = ((t[:, None] * 8.0 + v) * d.voxel_size + np.asarray(d.translation)).reshape(-1, 3)
-            elif grids.get(k) is not None:
-                x = np.asarray(grids[k][a:a + _LEAVES], float).reshape(m, -1)
+            elif (blocks := grids.get(k)) is not None:
+                x = np.asarray(blocks[a:a + _LEAVES], float).reshape(m, -1)
                 env[k] = (x[:, 0] if size == 1 else x) + (ambient if k == "temperature" else 0.0)
             elif k in GAS or k not in look_code.SEEN:
                 env[k] = np.full(m if size == 1 else (m, size), {"Cd": 1.0, "temperature": ambient}.get(k, 0.0))
@@ -274,7 +274,7 @@ def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict 
     vol.density, vol.density_scale, vol.look, vol.blackbody, vol.glow = grid(rho), 1.0, "nodes", 0.0, 0.0
     vol.color_grid, vol.glow_rgb = None, None
     vol.color = tuple(float(x) for x in col.reshape(-1, 3).mean(0)) if n else (0.5, 0.5, 0.5)
-    if n and np.ptp(col.reshape(-1, 3), axis=0).max() > 1e-4:
+    if n and np.max(np.ptp(col.reshape(-1, 3), axis=0)) > 1e-4:
         vol.color_grid = grid(col, 3)
     if glow.any():
         vol.glow_rgb = grid(glow, 3)

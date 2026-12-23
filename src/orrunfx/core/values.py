@@ -301,7 +301,7 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "") -> 
     """A program that sets each attribute of ``outs``, and its parameters. ``attrs``: size of each attribute there is; one that
     is missing gives its default. Every step is worked out once. ``prefix`` keeps parameters of joined programs apart."""
     roots = list(outs.values())
-    params: dict[str, tuple] = {}
+    params: dict[str, tuple | np.ndarray] = {}
     now: dict[int, tuple] = {}
     body: list = []
     local: dict[str, int] = {}

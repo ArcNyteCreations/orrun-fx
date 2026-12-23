@@ -184,8 +184,8 @@ def _sound(S, p, ctx):
         return loudness(x, rate, t, lo, hi, int(p["size"]), p["window"])
 
     known = [V.constant(v) for v in (at, S["low"], S["high"])]
-    if all(k is not None for k in known):  # one number for everything: any node can use it
-        a = [np.array([float(k[0])]) for k in known]
+    if None not in known:  # one number for everything: any node can use it
+        a = [np.array([float(k[0])]) for k in known if k is not None]
         return V.const(float(loudness(x, rate, *a, int(p["size"]), p["window"])[0]), "number")
     return V.host(1, level, "number")
 

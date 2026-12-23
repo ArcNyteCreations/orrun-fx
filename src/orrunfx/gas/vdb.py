@@ -523,7 +523,7 @@ def _grid(r: _Reader, name: str, kind: str) -> dict:
         n, dim = 1 << (3 * log2dim), 1 << log2dim
         child, value = bits(n), bits(n)
         got = values(n, value)
-        for off in np.flatnonzero(value):
+        for off in np.flatnonzero(value).tolist():
             o = origin + (np.array([off >> (2 * log2dim), (off >> log2dim) & (dim - 1), off & (dim - 1)]) << child_total)
             if log2dim == 4:
                 filled.append((o, got[off]))
@@ -532,7 +532,7 @@ def _grid(r: _Reader, name: str, kind: str) -> dict:
                 filled.extend((o + x, got[off]) for x in a)
             if len(filled) > MOST_LEAVES:
                 raise ValueError(f"grid {name!r}: has too many voxels")
-        for off in np.flatnonzero(child):
+        for off in np.flatnonzero(child).tolist():
             o = origin + (np.array([off >> (2 * log2dim), (off >> log2dim) & (dim - 1), off & (dim - 1)]) << child_total)
             if log2dim == 4:
                 leaves.append((o, bits(512)))

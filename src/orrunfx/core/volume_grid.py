@@ -167,7 +167,7 @@ def ball_distance(P: np.ndarray, radius: np.ndarray, dx: float, band: float) -> 
         for s in range(0, len(rows), max(1, 4_000_000 // len(a))):
             c = np.floor(P[rows[s:s + max(1, 4_000_000 // len(a))]] / dx + 0.5).astype(np.int64)
             parts.append(np.unique(_keys((c[:, None] + a[None]).reshape(-1, 3))))
-    k = np.unique(np.concatenate(parts))
+    k: np.ndarray = np.unique(np.concatenate(parts)).astype(np.int64)
     ijk = np.column_stack([k >> 42, (k >> 21) & (_BIG - 1), k & (_BIG - 1)]) - (_BIG >> 1)
     if len(ijk) > 4 * gas.MAX_GAS_VOXELS:
         raise GeometryError(f"the volume would have about {len(ijk):,} voxels; the most is {gas.MAX_GAS_VOXELS:,}. Use bigger voxels")
