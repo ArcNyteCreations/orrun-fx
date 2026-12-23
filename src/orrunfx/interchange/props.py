@@ -15,11 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import READS, images, read
-from . import gltf_io, usd_io
-from .model import Doc, Image, InterchangeError, Material, Mesh, Node, moved, triangles
+from . import READS, gltf_io, images, read, usd_io
+from .files import parts
+from .model import Doc, Image, InterchangeError, Material, Mesh, Node, facing, moved, triangles
 
-VERSION = 1
+VERSION = 2
 NATIVE = (".gltf", ".glb")  # Field Import reads these itself
 EXTS = tuple(e for e in READS if e not in NATIVE)
 PLAIN = 64  # texels a side of the flat picture a surface without a texture gets
@@ -39,7 +39,7 @@ def as_glb(path: str | Path, folder: str | Path) -> Path:
     except (OSError, ValueError, AttributeError):
         pass
     d = read(path)
-    reads = {str(path)} | {im.path for m in d.materials for im in m.images.values() if im.path} | _layers(path)
+    reads = {str(path)} | {im.path for m in d.materials for im in m.images.values() if im.path} | set(parts(path))
     stamps = {p: _stamp(p) for p in reads}
     folder.mkdir(parents=True, exist_ok=True)
     gltf_io.write(prop(d), out)
@@ -57,20 +57,11 @@ def _stamp(p: str) -> list:
         return []
 
 
-def _layers(path: Path) -> set[str]:
-    """A USD file's other layers on disk."""
-    if not path.suffix.lower().startswith(".usd"):
-        return set()
-    from pxr import Usd
-
-    stage = Usd.Stage.Open(str(path))
-    return {x.realPath for x in stage.GetUsedLayers() if x.realPath and os.path.isfile(x.realPath)}
-
-
 def prop(d: Doc) -> Doc:
     """``d`` standing still at its first frame as separate meshes in the scene's own space, one material each, every one
     with texture coordinates and a colour picture (what the tile baker needs)."""
     s = d.at(float(d.frames[0]))
+    s.materials = [replace(m, images=images.for_web(m.images)[0]) for m in s.materials]
     out = Doc(fps=d.fps)
     grey = Material("plain", (0.8, 0.8, 0.8))
     for i, n in enumerate(s.nodes):
@@ -78,9 +69,11 @@ def prop(d: Doc) -> Doc:
         if not isinstance(x, Mesh) or not len(x.counts):
             continue
         p = s.world_points(i)
+        place = s.world(i) if x.skin is None else s.world(x.skin.skeleton) @ x.skin.bind
+        x = facing(x, place)
         N = None
         if x.normals is not None and x.skin is None:
-            N = np.asarray(x.normals, float) @ np.linalg.pinv(s.world(i)[:3, :3])
+            N = np.asarray(x.normals, float) @ np.linalg.pinv(place[:3, :3])
             size = np.linalg.norm(N, axis=1, keepdims=True)
             N = N / np.where(size > 0, size, 1.0)
         corner, poly = triangles(x.counts, x.indices)
@@ -112,7 +105,7 @@ def body_usd(path: str | Path, folder: str | Path) -> Path:
         x = n.data
         if isinstance(x, Mesh) and len(x.counts):
             place = s.world(i) if x.skin is None else s.world(x.skin.skeleton) @ x.skin.bind
-            out.add(Node(n.name, -1, np.eye(4), replace(x, points=moved(place, x.points), skin=None, normals=None)))
+            out.add(Node(n.name, -1, np.eye(4), replace(facing(x, place), points=moved(place, x.points), skin=None, normals=None)))
     if not out.nodes:
         raise InterchangeError("the file holds no visible mesh")
     to = Path(folder) / f"{Path(path).stem}.usdc"

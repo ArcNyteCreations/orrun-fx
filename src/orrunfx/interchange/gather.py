@@ -49,23 +49,38 @@ def _recording(engine, start: int | None, end: int | None):
     if not engine.scene.object_names():
         return None
     src = engine.recorder
-    frames = list(src.frames) if src is not None else []
-    if not frames:
+    if src is None or not len(src.frames):
         src = CacheRecorder()
         src.record(engine._ensure_sim())
-        frames = list(src.frames)
-    a = frames[0]["frame"] if start is None else start
-    b = frames[-1]["frame"] if end is None else end
-    kept = [f for f in frames if a <= f["frame"] <= b]
-    if len(kept) != b - a + 1:
-        have = f"{frames[0]['frame']} to {frames[-1]['frame']}"
+    ids = src.frame_numbers()
+    a = ids[0] if start is None else start
+    b = ids[-1] if end is None else end
+    at = [k for k, f in enumerate(ids) if a <= f <= b]
+    if len(at) != b - a + 1:
+        have = f"{ids[0]} to {ids[-1]}"
         raise InterchangeError(f"frames {a} to {b} are not all recorded (recorded: {have}); bake or record them first")
     out = CacheRecorder()
-    out.frames, out.fps, out.faces = kept, src.fps, src.faces
+    out.frames, out.fps, out.faces = _Some(src.frames, at), src.fps, src.faces
     for k in ("sheet_faces", "cloth_faces"):
         if hasattr(src, k):
             setattr(out, k, getattr(src, k))
     return out
+
+
+class _Some:
+    """Some of a recording's frames, each loaded when it is asked for (a recording may be larger than memory)."""
+
+    def __init__(self, frames, at: list[int]):
+        self.frames, self.at = frames, at
+
+    def __len__(self) -> int:
+        return len(self.at)
+
+    def __getitem__(self, i):
+        return [self.frames[k] for k in self.at[i]] if isinstance(i, slice) else self.frames[self.at[i]]
+
+    def __iter__(self):
+        return (self.frames[k] for k in self.at)
 
 
 def _recorded(rec, scene) -> Doc:
@@ -74,20 +89,16 @@ def _recorded(rec, scene) -> Doc:
         rec.write_usda(str(p), scene)
         doc = usd_io.read(p, fps=rec.fps)
     a, b = rec.frames[0]["frame"], rec.frames[-1]["frame"]
-    if len(doc.frames) != b - a + 1:  # nothing moved, so the file has one sample for them all
-        doc.frames = np.arange(a, b + 1, dtype=float) if len(doc.frames) == 1 and _still(doc) else doc.frames
+    if len(doc.frames) == 1:  # nothing moved, or one frame was asked for: a file with one sample names no frame
+        doc.frames = np.arange(a, b + 1, dtype=float)
     return doc
-
-
-def _still(doc: Doc) -> bool:
-    return not doc.moves()
 
 
 def _named(doc: Doc, name: str) -> int | None:
     return next((i for i, n in enumerate(doc.nodes) if n.name == name), None)
 
 
-def _bind_characters(doc: Doc, scene, frames: list[dict]) -> None:
+def _bind_characters(doc: Doc, scene, frames) -> None:
     """Replace each character's per-frame skin by its rest mesh bound to its skeleton."""
     from ..core.cache import _unique_idents
     from ..solvers.character import load_character
@@ -187,9 +198,16 @@ def _displayed(doc: Doc, engine) -> None:
             doc.add(Node(f"{disp}_lines", -1, np.eye(4), lines[0]))
             doc.notes.append(f"{disp}: its lines change in number; the first frame is written")
     if any(x is not None for x in kinds["dots"]):
-        parts = [x if x is not None else np.zeros((0, 3)) for x in kinds["dots"]]
-        same = len({len(x) for x in parts}) == 1
-        doc.add(Node(f"{disp}_points", -1, np.eye(4), Points((np.stack(parts) if len(parts) > 1 else parts[0]) if same else parts)))
+        dots = [x if x is not None else Points(np.zeros((0, 3))) for x in kinds["dots"]]
+        parts = [np.asarray(x.points) for x in dots]
+        if len({len(x) for x in parts}) == 1:
+            doc.add(Node(f"{disp}_points", -1, np.eye(4), Points(np.stack(parts) if len(parts) > 1 else parts[0],
+                                                                 dots[0].widths)))
+        else:  # one size for all of them: a list of sizes holds only while the count does
+            sizes = np.concatenate([np.broadcast_to(x.widths, len(p)) for x, p in zip(dots, parts, strict=True)])
+            if np.ptp(sizes) > 1e-9:
+                doc.notes.append(f"{disp}: its points change in number, so they are written with one average size")
+            doc.add(Node(f"{disp}_points", -1, np.eye(4), Points(parts, float(sizes.mean()))))
 
 
 def _joined(ms: list[Mesh]) -> Mesh | MeshFrames:
@@ -239,7 +257,7 @@ def shapes_of(geo, materials: list[Material]) -> dict:
         w = 0.001 if wide is None else wide[ids]
         out["lines"] = Curves(P[ids], size[line], w)
     if not len(size) and len(P):
-        out["dots"] = P
+        out["dots"] = Points(P) if wide is None else Points(P, wide)
     return out
 
 

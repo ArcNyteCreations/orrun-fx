@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import struct
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -86,7 +87,7 @@ def write(doc: Doc, path: str | Path) -> list[str]:
             if v.ndim == 2 and times is not None and not still(v):
                 animate(node, key, v, kind)
 
-    _materials(o, d, path, binary)
+    _materials(o, d, path, binary, notes)
     d.nodes = first_faces(d, "glTF", notes)
     rows: list[dict] = [{"name": n.name} for n in d.nodes]
     g["nodes"] = rows
@@ -153,7 +154,7 @@ def _save(o: _Out, path: Path, binary: bool) -> None:
     replace_file(path, struct.pack("<4sII", b"glTF", 2, len(body) + 12) + body)
 
 
-def _materials(o: _Out, d: Doc, path: Path, binary: bool) -> None:
+def _materials(o: _Out, d: Doc, path: Path, binary: bool, notes: list[str]) -> None:
     done: dict[tuple, int] = {}
 
     def texture(im: Image) -> dict:
@@ -161,8 +162,6 @@ def _materials(o: _Out, d: Doc, path: Path, binary: bool) -> None:
         if key not in done:
             data = images.data_of(im)
             kind = images.kind_of(data)
-            if not kind:
-                raise InterchangeError(f"texture {im.name}: glTF takes PNG and JPEG images only")
             if binary:
                 at = o.item("images", {"name": im.name, "mimeType": "image/" + kind, "bufferView": o.view(data)})
             else:
@@ -173,6 +172,9 @@ def _materials(o: _Out, d: Doc, path: Path, binary: bool) -> None:
         return {"index": done[key]}
 
     for m in d.materials:
+        ims, lost = images.for_web(m.images)
+        notes += lost
+        m = replace(m, images=ims)
         pbr = {"baseColorFactor": [*map(float, m.colour), float(m.opacity)], "metallicFactor": float(m.metallic),
                "roughnessFactor": float(m.roughness)}
         out: dict = {"name": m.name, "pbrMetallicRoughness": pbr}
@@ -391,6 +393,7 @@ class _Reader:
     def doc(self) -> Doc:
         nodes = self.g.get("nodes", [])
         self.doc_ = d = Doc(fps=self.fps)
+        self.uneven: set[int] = set()  # materials whose pictures are placed differently
         self._animation(d)
         for m in self.g.get("materials", ()):
             d.materials.append(self._material(m))
@@ -611,18 +614,44 @@ class _Reader:
                 out += w[..., k, None, None] * delta
         return out
 
+    def _uv_of(self, p: dict) -> np.ndarray | None:
+        """A primitive's texture coordinates as its pictures use them: the set its material names, moved, turned and
+        scaled as KHR_texture_transform says."""
+        k = p.get("material", -1)
+        m = self.g["materials"][k] if k >= 0 else {}
+        pbr = m.get("pbrMetallicRoughness", {})
+        refs = [r for r in (pbr.get("baseColorTexture"), pbr.get("metallicRoughnessTexture"), m.get("normalTexture"),
+                            m.get("emissiveTexture")) if r is not None]
+        ways = []
+        for r in refs or [{}]:
+            x = r.get("extensions", {}).get("KHR_texture_transform", {})
+            ways.append((int(x.get("texCoord", r.get("texCoord", 0))), tuple(map(float, x.get("offset", (0, 0)))),
+                         float(x.get("rotation", 0)), tuple(map(float, x.get("scale", (1, 1))))))
+        if any(w != ways[0] for w in ways) and k not in self.uneven:
+            self.uneven.add(k)
+            self.doc_.notes.append(f"material {m.get('name', k)}: its pictures lie on it in different ways; all of them "
+                                   "came in as the first one does")
+        which, (ox, oy), r, (sx, sy) = ways[0]
+        a = p["attributes"].get(f"TEXCOORD_{which}")
+        if a is None:
+            return None
+        u, v = self.array(a).astype(float).T[:2]
+        c, s = np.cos(r), np.sin(r)
+        return np.stack([c * sx * u + s * sy * v + ox, c * sy * v - s * sx * u + oy], 1)
+
     def _surface(self, parts: list) -> Mesh:
         shape = np.broadcast_shapes(*(pos.shape[:-2] for _p, pos, _i, _m in parts))
         pts, idx, uv, nrm, mat, at = [], [], [], [], [], 0
-        has_uv = any("TEXCOORD_0" in p["attributes"] for p, *_ in parts)
-        has_n = all("NORMAL" in p["attributes"] for p, *_ in parts)
-        for p, pos, tri, _mode in parts:
+        coords = [self._uv_of(p) for p, *_ in parts]
+        has_uv = any(t is not None for t in coords)
+        # normals of moving points would be the first frame's
+        has_n = all("NORMAL" in p["attributes"] for p, *_ in parts) and not shape
+        for (p, pos, tri, _mode), t in zip(parts, coords, strict=True):
             pts.append(np.broadcast_to(pos, (*shape, *pos.shape[-2:])))
             idx.append(tri + at)
             at += pos.shape[-2]
             if has_uv:
-                a = p["attributes"].get("TEXCOORD_0")
-                t = np.zeros((pos.shape[-2], 2)) if a is None else self.array(a).astype(float)
+                t = np.zeros((pos.shape[-2], 2)) if t is None else t
                 uv.append(np.stack([t[tri, 0], 1 - t[tri, 1]], 1))
             if has_n:
                 nrm.append(self.array(p["attributes"]["NORMAL"]).astype(float)[tri])

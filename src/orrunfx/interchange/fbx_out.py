@@ -379,7 +379,7 @@ class _Writer:
         p.prop("DiffuseFactor", "number", 1.0, flags="A")
         p.prop("EmissiveColor", "color", *(v / peak for v in m.emission), flags="A")
         p.prop("EmissiveFactor", "number", peak, flags="A")
-        p.prop("TransparentColor", "color", *[1 - m.opacity] * 3, flags="A")
+        p.prop("TransparentColor", "color", 1.0, 1.0, 1.0, flags="A")
         p.prop("TransparencyFactor", "number", 1 - m.opacity, flags="A")
         p.prop("Opacity", "number", m.opacity, flags="A")
         p.prop("SpecularFactor", "number", 0.25, flags="A")

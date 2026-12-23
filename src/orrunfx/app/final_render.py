@@ -220,16 +220,18 @@ class FinalRender(QObject):
                 except ValueError as e:
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
-                scene, n = O.build_motion_scene(shot, settings.width, settings.height,
-                                                settings.shutter if settings.motion_blur else 0.0,
-                                                *neighbour_snaps(win.frames, shot.frame, settings.motion_blur))
+                # without a simulation nothing recorded moves, and the frame's own snapshot stands on both sides
+                near = (neighbour_snaps(win.frames, shot.frame, settings.motion_blur) if scene.object_names()
+                        else (shot.snap, shot.snap))
+                built, n = O.build_motion_scene(shot, settings.width, settings.height,
+                                                settings.shutter if settings.motion_blur else 0.0, *near)
                 notes.update(n)
-                if not O.has_content(scene):
+                if not O.has_content(built):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
                     return False
                 exr, png = self.outputs(shot.frame, many=bool(frames) and len(frames) > 1)
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
-                O.write_job(path, scene, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
+                O.write_job(path, built, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
         finally:
             if keep is not None:

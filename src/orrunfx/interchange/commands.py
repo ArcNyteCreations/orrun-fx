@@ -121,6 +121,9 @@ class FileCommands:
         if kind == "field":
             if not 1e-4 <= scale <= 1e4:
                 raise _err("scale for a field must be from 0.0001 to 10000")
+            from . import images
+
+            notes += [line for m in d.materials for line in images.for_web(m.images)[1]]
             out["node"] = self.field_import(str(p), nid, float(scale))["node"]
         elif kind == "geometry":
             def change(g):

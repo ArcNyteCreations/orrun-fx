@@ -93,8 +93,11 @@ class _Reader:
                 self._joint(i)
             else:
                 self.at[i] = d.add(self._under(i, n["name"] or f"node_{i}"))
+        self.hidden = 0
         for i, n in enumerate(self.nodes):
             self._hold(i, n)
+        if self.hidden:
+            d.notes.append(f"{self.hidden} hidden object{'s' if self.hidden > 1 else ''} left out")
 
     # -- skeletons
     def _up(self, i: int) -> list[int]:
@@ -239,6 +242,9 @@ class _Reader:
             d.nodes[self.at[i]].data = Camera(float(f[0]) if still(f, EPS) else f, float(c["width"]),
                                               float(c["height"]), near, far)
         elif "mesh" in n:
+            if not all(self.nodes[k]["visible"] for k in (i, *self._up(i))):
+                self.hidden += 1
+                return
             m = self.raw["meshes"][n["mesh"]]
             if not len(m["counts"]):
                 return
@@ -250,7 +256,8 @@ class _Reader:
             mats, face = np.array(n["materials"], np.int64), m["face_material"]
             material = np.where((face >= 0) & (face < len(mats)), mats[np.clip(face, 0, len(mats) - 1)], -1) \
                 if len(mats) else None
-            d.nodes[self.at[i]].data = Mesh(pts, m["counts"], m["indices"], m.get("uv"), m.get("normals"), material,
+            d.nodes[self.at[i]].data = Mesh(pts, m["counts"], m["indices"], m.get("uv"),
+                                            m.get("normals") if pts.ndim == 2 else None, material,  # moving: the first frame's
                                             self._skin(m["skin"], pts.shape[-2], n["name"]) if "skin" in m else None)
 
     def _material(self, m: dict) -> Material:

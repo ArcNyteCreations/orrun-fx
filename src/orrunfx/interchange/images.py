@@ -46,9 +46,20 @@ def png(a: np.ndarray, name: str) -> Image:
     q = QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888)
     buf = QBuffer()
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
-    if not q.save(buf, b"PNG"):
+    if not q.save(buf, "PNG"):  # ty: ignore[no-matching-overload]
         raise InterchangeError(f"texture {name}: could not be written")
     return Image(name, data=bytes(buf.data().data()))
+
+
+def for_web(ims: dict[str, Image]) -> tuple[dict[str, Image], list[str]]:
+    """The images as PNG or JPEG, the only kinds glTF holds, and a line for each that cannot be turned into one."""
+    out, lost = {}, []
+    for key, im in ims.items():
+        try:
+            out[key] = im if kind_of(data_of(im)) else png(pixels(im), Path(im.name).stem + ".png")
+        except InterchangeError as e:
+            lost.append(f"{e}; left out")
+    return out, lost
 
 
 def split(metal_rough: Image) -> tuple[Image, Image]:

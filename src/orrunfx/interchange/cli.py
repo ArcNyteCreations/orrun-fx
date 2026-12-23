@@ -100,6 +100,10 @@ def _render(a) -> dict:
         res = e.render_final(frames=",".join(map(str, frames)), output=out, spp=a.spp, width=a.width, height=a.height)
     res["skipped"] = skipped
     if res.get("failed") and not a.allow_broken:
+        for f in res["failed"]:  # pictures that lack the node: --skip-existing must not take them for finished ones
+            for p in output_paths(pattern, int(f)):
+                if p is not None:
+                    Path(p).unlink(missing_ok=True)
         raise _Failed("the displayed node did not cook at frame " + "; ".join(f"{k}: {v}" for k, v in
                                                                               res["failed"].items()), res)
     return res

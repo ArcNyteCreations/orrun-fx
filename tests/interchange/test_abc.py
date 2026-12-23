@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +16,7 @@ from orrunfx.interchange import model as M
 def test_round_trip(tmp_path):
     a = shot.make()
     notes = abc_out.write(a, tmp_path / "s.abc")
-    assert len(notes) == 1 and "skeleton" in notes[0]
+    assert len(notes) == 2 and "skeleton" in notes[0] and "material settings" in notes[1]
     b = abc_in.read(tmp_path / "s.abc")
     assert b.fps == 24 and np.allclose(b.frames, a.frames) and b.notes == []
     for name in ("crate", "flag", "arm"):
@@ -90,3 +91,25 @@ def test_every_kind_of_transform_step():
     assert np.allclose(turn, shot.turn(2, 90.0)) and np.allclose(abc_in._op(4, np.array([30.0])), shot.turn(0, 30.0))
     assert np.allclose(abc_in._op(1, np.array([1.0, 2, 3])), shot.shift([1, 2, 3]))
     assert np.allclose(abc_in._op(0, np.array([1.0, 2, 3])), np.diag([1, 2, 3, 1]))
+
+
+def test_hidden_objects_and_what_is_under_them_stay_out(tmp_path, monkeypatch):
+    box = replace(shot.box(), material=None)
+    d = M.Doc([M.Node("group"), M.Node("hull", 0, np.eye(4), box), M.Node("shown_again", 0, np.eye(4), box),
+               M.Node("cam", 0, np.eye(4), M.Camera()), M.Node("other", -1, np.eye(4), box)])
+    cls = next(c for c in vars(abc_out).values() if isinstance(c, type) and hasattr(c, "_xform"))
+    inner = cls._xform
+
+    def with_visible(self, name, *a):
+        o = inner(self, name, *a)
+        if name in ("group", "shown_again"):
+            o.props.scalar("visible", 0 if name == "group" else 1, np.int8)
+        return o
+
+    monkeypatch.setitem(abc_out.PODS, np.dtype(np.int8), 2)
+    monkeypatch.setattr(cls, "_xform", with_visible)
+    abc_out.write(d, tmp_path / "v.abc")
+    got = abc_in.read(tmp_path / "v.abc")
+    shapes = [n for n in got.nodes if isinstance(n.data, M.Mesh)]
+    assert len(shapes) == 2 and not any("hull" in n.name for n in shapes)
+    assert any(isinstance(n.data, M.Camera) for n in got.nodes) and "1 hidden object" in got.notes[-1]

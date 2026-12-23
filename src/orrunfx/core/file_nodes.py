@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..interchange import model as M
+from ..interchange.files import parts, stamp
 from .geometry import Geometry
 from .geo_nodes import GEO_OUT
 from .nodegraph import KEY_EXTRA, GraphError, node
@@ -24,20 +25,16 @@ _DOCS: OrderedDict[tuple, M.Doc] = OrderedDict()
 _LOCK = threading.Lock()
 
 
-def stamp(path: str | Path) -> tuple:
-    """What tells one version of a file from the next."""
-    try:
-        st = Path(path).stat()
-        return str(path), st.st_size, st.st_mtime_ns
-    except OSError:
-        return str(path), 0, 0
+def version(path: str | Path) -> tuple:
+    """What tells one version of a scene file from the next, the files it is made of included."""
+    return tuple(stamp(p) for p in parts(path))
 
 
 def file_doc(path: str | Path, fps: float) -> M.Doc:
     """The file read at ``fps``, kept while it is among the last ones used."""
     from ..interchange import read
 
-    key = (*stamp(path), float(fps))
+    key = (str(path), version(path), float(fps))
     with _LOCK:
         d = _DOCS.get(key)
         if d is None:
@@ -75,6 +72,8 @@ def doc_geometry(d: M.Doc, frame: float, names: str = "", scale: float = 1.0) ->
         if not isinstance(x, (M.Mesh, M.Points, M.Curves)):
             continue
         p = s.world_points(i) * scale
+        if isinstance(x, M.Mesh):
+            x = M.facing(x, s.world(i) if x.skin is None else s.world(x.skin.skeleton) @ x.skin.bind)
         wide = np.zeros(len(p))
         if isinstance(x, M.Mesh):
             k = int(np.sum(x.counts))
@@ -168,8 +167,8 @@ def _file_geometry(ctx, inputs, p):
 
 def _key(run, node_id: str):
     """The file's version: saving it again in the other tool brings the new one in."""
-    return stamp(Path(str(run.params_of(node_id)["path"]).strip()).expanduser())
+    return version(Path(str(run.params_of(node_id)["path"]).strip()).expanduser())
 
 
 KEY_EXTRA["file_geometry"] = _key
-__all__ = ["doc_geometry", "file_doc", "stamp"]
+__all__ = ["doc_geometry", "file_doc", "version"]

@@ -185,3 +185,41 @@ def test_names_scale_offset_and_speed_of_file_geometry(engine, tmp_path):
     with pytest.raises(CommandError, match="nothing in the file"):
         engine.set_node_param(n, "objects", "nobody")
         engine.geometry(n, frame=1.0)
+
+
+@pytest.mark.parametrize("ext", ["usdc", "abc"])
+def test_one_recorded_frame_keeps_its_number(engine, tmp_path, ext):
+    _sim(engine, 3)
+    out = engine.export_scene(str(tmp_path / f"s.{ext}"), start=2, end=2)
+    d = X.read(tmp_path / f"s.{ext}")
+    assert (out["start"], out["end"]) == (2, 2) and (ext == "abc" or np.allclose(d.frames, [2]))
+    assert np.abs(d.world_points(_node(d, "flag")) - engine.recorder.frames[2]["sheets"]["flag"]).max() < 1e-6
+
+
+def test_export_loads_only_the_frames_it_writes(engine, tmp_path, monkeypatch):
+    from orrunfx.core import cache
+
+    engine.set_tank(lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 1.0])
+    engine.create_object("metal_sheet", "flag", position=[0.5, 0.0, 0.8], size=[0.4, 0.3], welded="none")
+    engine.start_recording(str(tmp_path / "take.orc"))
+    engine.step(8)
+    loaded, load = set(), cache._DiskFrames.__getitem__
+    monkeypatch.setattr(cache._DiskFrames, "__getitem__", lambda self, i: (loaded.add(i), load(self, i))[1])
+    engine.export_scene(str(tmp_path / "s.abc"), start=3, end=4)
+    assert loaded and loaded <= {3, 4}
+
+
+def test_sizes_of_points_go_out():
+    from orrunfx.core.geometry import Geometry
+    from orrunfx.interchange import gather
+
+    g = Geometry.from_points(np.eye(3))
+    g.set_attrib("point", "pscale", np.array([0.01, 0.02, 0.03], np.float32))
+    assert np.allclose(gather.shapes_of(g, [])["dots"].widths, [0.02, 0.04, 0.06])
+
+
+def test_keying_the_camera_by_hand_never_runs_a_sim_again(engine):
+    _sim(engine, 2)
+    sim = engine.sim
+    engine.anim_set_key(RC.PATHS[0], 1.0, [2.0, -2.0, 1.0])
+    assert engine.sim is sim

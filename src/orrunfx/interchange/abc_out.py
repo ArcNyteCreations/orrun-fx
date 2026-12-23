@@ -18,7 +18,7 @@ from typing import BinaryIO
 import numpy as np
 
 from .files import whole
-from .model import (Y_UP_TO_Z_UP, Camera, Curves, Doc, InterchangeError, Mesh, MeshFrames, Points, Skeleton, still,
+from .model import (Y_UP_TO_Z_UP, Camera, Curves, Doc, InterchangeError, Mesh, MeshFrames, Points, Skeleton, reversed_corners, still,
                     unique_names)
 
 DATA = 1 << 63  # marks an offset as a data block's
@@ -169,7 +169,7 @@ class _Writer:
             top.add(self._node(i, name))
         if any(isinstance(n.data, Skeleton) for n in d.nodes):
             self.notes.append("Alembic holds no skeletons; what they move is written as moving points")
-        if any(m.images for m in d.materials):
+        if d.materials:
             self.notes.append("Alembic holds no textures or material settings, only which faces share a material")
         root = top.close()
         t = np.asarray(d.frames, float) / d.fps
@@ -234,7 +234,7 @@ class _Writer:
         o, g, meta = self._shape(name, "PolyMesh")
         frames = m.frames if isinstance(m, MeshFrames) else [m]
         many = isinstance(m, MeshFrames)
-        turned = [_reversed(f) for f in frames]  # Alembic goes round a face the other way
+        turned = [reversed_corners(f.counts) for f in frames]  # Alembic goes round a face the other way
         self._place(g, [np.asarray(f.points, float) for f in frames] if many else np.asarray(m.points, float))
 
         def put(where: _Props, key: str, parts: list, dtype, extent: int = 1, said: str = "") -> None:
@@ -250,6 +250,8 @@ class _Writer:
                 _param("fvr", "normal", 3))
         o.props.compound(".geom", g, meta)
         first = frames[0] if frames else None
+        if many and any(f.material is not None for f in frames):
+            self.notes.append(f"{name}: its faces change over time, so which material each has is left out")
         if first is not None and first.material is not None and not many:
             used = [int(k) for k in np.unique(first.material) if k >= 0]
             for k, group in zip(used, unique_names([self.d.materials[k].name for k in used]), strict=True):
@@ -302,10 +304,3 @@ class _Writer:
         g.scalar(".core", core[:1] if still(core) else core, np.float64, 16)
         o.props.compound(".geom", g, CAMERA)
         return o
-
-
-def _reversed(m: Mesh) -> np.ndarray:
-    """Corner numbers with every polygon's corners in the opposite order."""
-    counts = np.asarray(m.counts, np.int64)
-    end = np.cumsum(counts)
-    return np.repeat(end + end - counts - 1, counts) - np.arange(counts.sum())

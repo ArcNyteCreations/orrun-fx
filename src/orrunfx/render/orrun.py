@@ -1079,12 +1079,20 @@ def displayed(engine, disp: str, frame: float, field_cells: int = 256) -> tuple[
         return [FieldItem(disp, store=view_bricks(f, field_cells, True))], []
     try:
         geo = engine.geometry(disp, frame=frame)
-        tris, _ = geo.triangles()
+        tris, prim = geo.triangles()
         if len(tris):
-            return [], [MeshItem(disp, np.asarray(geo.P, float), tris, material="plastic")]
+            return [], _by_material(disp, np.asarray(geo.P, float), tris, geo, prim)
     except Exception:  # noqa: BLE001 - nothing to draw
         pass
     return [], []
+
+
+def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:
+    """The faces as one mesh for each physical material they are tagged with; untagged ones are plastic."""
+    if not geo.has_attrib("prim", "material"):
+        return [MeshItem(name, P, tris, material="plastic")]
+    tags = np.asarray(geo.read("prim", "material"), object).reshape(-1).astype(str)[prim]
+    return [MeshItem(f"{name}.{t}" if t else name, P, tris[tags == t], material=t or "plastic") for t in np.unique(tags)]
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------

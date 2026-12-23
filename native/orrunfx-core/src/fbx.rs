@@ -436,7 +436,13 @@ pub fn fbx_scene<'py>(
             }
             d.set_item("parent", parent)?;
             d.set_item("root", n.is_root)?;
-            d.set_item("visible", n.visible)?;
+            // one that comes and goes is kept: the first frame does not speak for the rest
+            let blinks = anim.layers.iter().any(|l| {
+                l.anim_props.iter().any(|p| {
+                    p.element.element_id == n.element.element_id && &*p.prop_name == "Visibility"
+                })
+            });
+            d.set_item("visible", n.visible || blinks)?;
             d.set_item("bone", n.bone.is_some())?;
             let mut m = filled(count(&[frames, 12], "fbx motion")?, 0.0f64, "fbx motion")?;
             for (q, &t) in m.as_chunks_mut::<12>().0.iter_mut().zip(&times) {

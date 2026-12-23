@@ -128,3 +128,20 @@ def test_a_frame_that_fails_is_code_1(tmp_path):
     (tmp_path / "set.usda").unlink()
     out, _ = run("render", tmp_path / "s.orrun", "--frames", "2", "--out", tmp_path / "b.png", code=1)
     assert "set.usda" in out["error"], out
+
+
+@pytest.mark.skipif(not VULKAN, reason="needs Orrun Render and a Vulkan device")
+def test_a_picture_without_its_node_is_rendered_again(tmp_path):
+    write(shot.make(), tmp_path / "set.usda")
+    e = Engine()
+    e.import_scene(str(tmp_path / "set.usda"), kind="geometry")
+    e.create_object(kind="rigid_box", name="crate", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    e.set_render_settings(width=32, height=24, spp=1, denoise=False)
+    e.save_scene(str(tmp_path / "s.orrun"))
+    (tmp_path / "set.usda").rename(tmp_path / "away.usda")
+    args = ("render", tmp_path / "s.orrun", "--frames", "1", "--out", tmp_path / "r_##.exr", "--skip-existing")
+    run(*args, code=1)
+    assert not list(tmp_path.glob("r_*"))
+    (tmp_path / "away.usda").rename(tmp_path / "set.usda")
+    out, _ = run(*args)
+    assert out["frames"] == [1] and not out["skipped"] and (tmp_path / "r_01.png").exists()

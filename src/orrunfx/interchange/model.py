@@ -272,6 +272,23 @@ def moved(m: np.ndarray, p: np.ndarray) -> np.ndarray:
     return p @ np.swapaxes(m[..., :3, :3], -1, -2) + m[..., None, :3, 3]
 
 
+def reversed_corners(counts: np.ndarray) -> np.ndarray:
+    """Corner numbers with every polygon's corners in the opposite order."""
+    counts = np.asarray(counts, np.int64)
+    end = np.cumsum(counts)
+    return np.repeat(end + end - counts - 1, counts) - np.arange(counts.sum())
+
+
+def facing(m: Mesh, place: np.ndarray) -> Mesh:
+    """``m`` for points that ``place`` has already moved: a mirroring matrix turns every face inside out, so its corners
+    go round the other way."""
+    if np.linalg.det(np.asarray(place, float).reshape(-1, 4, 4)[0, :3, :3]) >= 0:
+        return m
+    t = reversed_corners(m.counts)
+    return replace(m, indices=np.asarray(m.indices)[t], uv=None if m.uv is None else np.asarray(m.uv)[t],
+                   normals=None if m.normals is None else np.asarray(m.normals)[t])
+
+
 def triangles(counts: np.ndarray, indices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Fan triangles of polygons, as (corner numbers (T, 3), polygon of each triangle (T,)). ``indices[corners]`` gives
     the points; per-corner UVs and normals follow by the same corner numbers. Polygons under 3 corners are dropped."""

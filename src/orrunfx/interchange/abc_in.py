@@ -227,7 +227,11 @@ class _Reader:
         found: list[_Prop] = []
         self._walk(lambda o, _: self._moving(o.props, found) or 0)
         self._timeline(found, fps)
+        self.hidden: set[int] = set()  # nodes that are hidden, with what is under them
+        self.left = 0
         self._walk(self._object)
+        if self.left:
+            d.notes.append(f"{self.left} hidden object{'s' if self.left > 1 else ''} left out")
         for kind, n in self.unread.items():
             d.notes.append(f"{n} {kind} object{'s' if n > 1 else ''} not read")
 
@@ -322,8 +326,21 @@ class _Reader:
     # -- objects
     def _object(self, o: _Object, parent: int) -> int:
         d, kind = self.doc, o.schema
+        seen = o.props.get("visible")  # 0 hidden, 1 shown, -1 as its parent is
+        said = int(seen.sample(0).ravel()[0]) if seen is not None and seen.kind == 1 and seen.count else -1
+        if seen is not None and seen.moves:
+            said = 1  # it comes and goes: kept, as the first frame does not speak for the rest
+        hidden = said == 0 or (said != 1 and parent in self.hidden)
         if kind == "Xform":
-            return d.add(Node(o.name, *self._xform(o.props.get(".xform"), parent)))
+            i = d.add(Node(o.name, *self._xform(o.props.get(".xform"), parent)))
+            if hidden:
+                self.hidden.add(i)
+            return i
+        if hidden and kind in ("PolyMesh", "SubD", "Points", "Curve"):
+            self.left += 1
+            i = d.add(Node(o.name, parent))
+            self.hidden.add(i)
+            return i
         g = o.props[".geom"].inside if ".geom" in o.props else {}
         if kind in ("PolyMesh", "SubD"):
             data = self._mesh(o, g)

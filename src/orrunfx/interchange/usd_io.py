@@ -62,7 +62,7 @@ class _Writer:
         UsdGeom.SetStageMetersPerUnit(stage, 1.0)
         stage.SetTimeCodesPerSecond(d.fps)
         stage.SetFramesPerSecond(d.fps)
-        if self.moving:
+        if self.moving or d.frames[0] != 0:
             stage.SetStartTimeCode(float(d.frames[0]))
             stage.SetEndTimeCode(float(d.frames[-1]))
         top = UsdGeom.Xform.Define(stage, "/Scene")
@@ -176,6 +176,13 @@ class _Writer:
                           lambda a: Vt.Vec3fArray.FromNumpy(np.ascontiguousarray(a, np.float32)))
             g.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
         if isinstance(m, MeshFrames):
+            used = {int(k) for f in frames for k in (np.unique(f.material) if f.material is not None else [-1])
+                    if len(f.counts)}
+            if len(used) == 1 and min(used) >= 0:
+                UsdShade.MaterialBindingAPI.Apply(prim).Bind(self.materials[min(used)])
+            elif used - {-1}:
+                self.notes.append(f"{path.rsplit('/', 1)[-1]}: its faces change over time, and USD cannot change which "
+                                  "material each has; they are left out")
             return
         if m.material is not None:
             mat = np.asarray(m.material)
@@ -314,6 +321,7 @@ def read(path: str | Path, fps: float | None = None, clip: str | None = None) ->
             stage = Usd.Stage.Open(str(path))
         except Tf.ErrorException:  # its own words name USD's source files, not what is wrong
             raise InterchangeError(f"{path.name} is not a USD file this can read (damaged, or not USD)") from None
+        stage.Reload()  # a layer another stage still holds is as old as that stage
         return _Reader(stage, path, fps).read()
     except InterchangeError:
         raise
@@ -357,6 +365,8 @@ class _Reader:
                     t = a.GetTimeSamples()
                     lo, hi = min(lo, t[0]), max(hi, t[-1])
         if lo > hi:
+            if stage.HasAuthoredTimeCodeRange() and stage.GetStartTimeCode() == stage.GetEndTimeCode():
+                d.frames = np.array([stage.GetStartTimeCode() / self.per])  # one frame of a shot
             return
         if stage.HasAuthoredTimeCodeRange() and stage.GetEndTimeCode() > stage.GetStartTimeCode():
             lo, hi = stage.GetStartTimeCode(), stage.GetEndTimeCode()
@@ -383,7 +393,10 @@ class _Reader:
         for prim in self.stage.Traverse(Usd.TraverseInstanceProxies()):
             if prim.IsA(UsdSkel.Root):
                 self.skels.Populate(UsdSkel.Root(prim), Usd.TraverseInstanceProxies())
-        for prim in self.stage.Traverse(Usd.TraverseInstanceProxies()):
+        prims = iter(Usd.PrimRange(self.stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()))
+        for prim in prims:
+            if prim.IsA(UsdGeom.PointInstancer):
+                prims.PruneChildren()  # what it copies is drawn only where it puts the copies
             if not prim.IsA(UsdGeom.Imageable) or prim.IsA(UsdGeom.Scope):
                 continue
             seen = UsdGeom.Imageable(prim)
