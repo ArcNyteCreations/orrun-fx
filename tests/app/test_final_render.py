@@ -153,6 +153,7 @@ def test_render_settings_keep_the_sim(app):
 
 def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkeypatch):
     """Render Animation of a scene without a simulation: each frame has its own camera, blurred by its move."""
+    pytest.importorskip("orrunrender")
     from types import SimpleNamespace
 
     from PySide6.QtCore import QObject
