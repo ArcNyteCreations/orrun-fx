@@ -223,3 +223,43 @@ def test_keying_the_camera_by_hand_never_runs_a_sim_again(engine):
     sim = engine.sim
     engine.anim_set_key(RC.PATHS[0], 1.0, [2.0, -2.0, 1.0])
     assert engine.sim is sim
+
+
+def test_node_materials_and_copies_go_with_a_files_own_materials(engine, tmp_path):
+    from orrunfx.core import looks as L
+    from orrunfx.core import values as V
+    from orrunfx.core.look_nodes import put
+    from orrunfx.interchange.gather import shapes_of
+    from orrunfx.render import orrun as O
+
+    a = M.Doc([M.Node("crate", -1, np.eye(4), shot.box())], shot.make().materials)
+    X.write(a, tmp_path / "c.usdc")
+    n = "crate"
+    engine.create_node("file_geometry", n, {"path": str(tmp_path / "c.usdc")})
+    geo = engine.geometry(n).copy()
+    red = np.array(["red" in str(x) for x in geo.read("prim", "file_material")])
+    assert red.sum() == 3
+    geo.set_attrib("prim", "mine", (~red).astype(float))
+    glow = L.Shader(emit=V.to(0.9, 3))
+    put(geo, L.dump(glow), V.attr("mine", 1))
+
+    s = O.Shot(scene=engine.scene, camera=O.ShotCamera((0, -4, 0), (0, 0, 0), fov=0.4))
+    O.geometry_items(s, "crate", geo)
+    assert len(s.meshes) == 2 and sum(len(m.triangles) for m in s.meshes) == 12
+    nodes, plain = sorted(s.meshes, key=lambda m: not m.look)
+    assert nodes.look and not plain.look and np.allclose(plain.colour, (0.8, 0.1, 0.05), atol=1e-3)
+    assert plain.values["roughness"] == pytest.approx(0.4, abs=1e-3)
+
+    mats: list = []
+    got = shapes_of(geo, mats)["mesh"]
+    assert np.allclose(mats[got.material[red][0]].colour, (0.8, 0.1, 0.05), atol=1e-3)
+    assert mats[got.material[~red][0]].name.startswith("nodes_")
+
+    engine.create_node("instance_on_points", "copies", {})
+    engine.connect(n, "geometry", "copies", "points")
+    engine.connect(n, "geometry", "copies", "things")
+    engine.set_node_flag("copies", "display")
+    engine.export_scene(str(tmp_path / "copies.usdc"), start=1, end=1)
+    d = X.read(tmp_path / "copies.usdc")
+    faces = [len(x.data.counts) for x in d.nodes if isinstance(x.data, M.Mesh)]
+    assert sum(faces) == 6 * engine.geometry(n).count("point")

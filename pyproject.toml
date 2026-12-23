@@ -20,6 +20,7 @@ dependencies = [
   "opentimelineio>=0.17",
   "pedalboard>=0.9",
   "praat-parselmouth>=0.4.4",
+  "fonttools>=4.60",  # outlines and kerning of fonts for Text to Shape (core/letters.py; MIT)
   "manifold3d>=3.0",  # exact mesh booleans for fracture (destruction; Apache-2.0)
   "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
   "opencolorio==2.6.0",  # colour views: ACES 2.0 and AgX through OpenColorIO (renderer ocio.py; BSD-3)

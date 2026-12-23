@@ -148,7 +148,10 @@ def _pack(outputs: dict[str, Geometry]) -> tuple[bytes, list[np.ndarray]]:
         arrays.append(a)
         items.append(info)
 
-    for name, geo in outputs.items():
+    todo = list(outputs.items())
+    for name, geo in todo:  # the things it holds copies of follow it, under names no output can have
+        for j, r in enumerate(geo.refs):
+            todo.append((f"{name}\n{j}", r))
         items: list[dict] = []
         head["outputs"][name] = items
         add(geo.vertex_point, role="vertex_point")
@@ -273,7 +276,9 @@ def read_file(path: Path, verify_bytes: int = 64 << 20, mmap_bytes: int = 16 << 
             g.attribs = {c: _CowDict(_own(d)) for c, d in attribs.items()}
             g.groups = {c: _CowDict(_own(d)) for c, d in groups.items()}
             out[name] = g
-        return out
+        for name in [k for k in out if "\n" in k]:  # copied things: each after what holds it, in order
+            out[name.rpartition("\n")[0]].refs += (out[name],)
+        return {k: g for k, g in out.items() if "\n" not in k}
 
 
 # -- the cache ---------------------------------------------------------------------------------------
