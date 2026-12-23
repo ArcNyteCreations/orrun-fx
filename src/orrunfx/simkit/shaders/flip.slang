@@ -1149,7 +1149,8 @@ void fm_claim(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         int e = insert_key(s.mg->keys, s.hmask, s.max_probe, mg_key(c, l), fresh);
         if (e < 0) s.counts[C_OVERFLOW] = 1u;
         if (!fresh) continue;
-        int n = int(((Atomic<uint>*)(s.mg->count + l - 3)).add(1u));  // (never more than the blocks)
+        int at = l - 3;  // (first: a pointer moved back by a constant loses NVIDIA cards, driver 617)
+        int n = int(((Atomic<uint>*)(s.mg->count + at)).add(1u));  // (never more than the blocks)
         int* k = mg_link(s, l, n);
         k[0] = c.x; k[1] = c.y; k[2] = c.z; k[3] = e;
         for (int q = 0; q < 8; q++) k[10 + q] = -1;
