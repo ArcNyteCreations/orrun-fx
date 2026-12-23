@@ -90,7 +90,7 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 - **Smoke** is the share of escaping soot set by `soot`, and it does not feed back on the flame. The campfire at 0.2 gives
   off 0.38 m^2 of smoke a second; dry wood gives about 0.65 (1.5 % of its mass as soot, 8.7 m^2/g, 13 MJ/kg), a share of
   0.35. The presets keep less so the flames stay clear:
-  0.05 for campfire and torch, 0.35 for the wreckage fire, none for the candle. Turn `soot` up for damp wood or burning
+  0.05 for campfire and torch, 0.12 for the wreckage fire, none for the candle. Turn `soot` up for damp wood or burning
   plastic.
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
   1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.

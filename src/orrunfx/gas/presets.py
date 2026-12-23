@@ -128,7 +128,7 @@ def _real(**kw) -> dict:
 REAL_FIRES: dict[str, tuple[dict, dict]] = {
     # (a patchy bed dies away towards its rim, so it burns on about 0.55 of its box)
     # a thin, patchy bed under slightly restless air: an even one in still air draws into a single column
-    "campfire": (_real(voxel_size=0.0125, turbulence=2.5, turbulence_size=0.2),
+    "campfire": (_real(voxel_size=0.0125, turbulence=1.0, turbulence_size=0.2),
                  {"size": (0.28, 0.28, 0.0125), "center": (0.0, 0.0, 0.0125), "fire_power": 65.0, "temperature": 900.0,
                   "noise": 1.0, "noise_size": 0.1}),
     "torch": (_real(voxel_size=0.005, turbulence=2.5, turbulence_size=0.06),
@@ -137,7 +137,7 @@ REAL_FIRES: dict[str, tuple[dict, dict]] = {
     "candle": (_real(voxel_size=0.00125, vorticity=0.0, soot=0.0),
                {"size": (0.004, 0.004, 0.004), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
     # the campfire four and a half times the size (Froude: power goes as size^2.5), and sootier
-    "wreckage_fire": (_real(voxel_size=0.05, soot=0.35, turbulence=2.5, turbulence_size=0.9),
+    "wreckage_fire": (_real(voxel_size=0.05, soot=0.12, turbulence=1.5, turbulence_size=0.9),
                       {"size": (1.5, 1.0, 0.05), "center": (0.0, 0.0, 0.05), "fire_power": 2000.0, "temperature": 900.0,
                        "density": 0.0, "noise": 1.0, "noise_size": 0.45}),
 }
