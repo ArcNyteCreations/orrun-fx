@@ -202,6 +202,28 @@ def test_a_stone_sinks_out_of_the_full_water(vulkan):
     assert (z[-7] - z[-1]) * 4 == pytest.approx(v, rel=0.05)
 
 
+def test_water_at_the_patch_side_is_not_spray(vulkan):
+    """J1: still water in the outermost cells, half empty as nothing lies beyond, was drawn as a row of droplets."""
+    from scipy.ndimage import binary_erosion
+
+    s, liq = _sea([RigidBox("crate", position=(0, 0, 0.5), half_extents=(0.4,) * 3, density=500.0)], wind=6.0, fetch=5.0)
+    edge = 0
+    for _ in range(12):
+        s.step()
+        o, f, x = liq.c.ocean, liq.c.read("flag"), liq.c.read("x")
+        if not o.active:
+            continue
+        p = x[f == 1]
+        first, mask = o.cell_mask()
+        inner = binary_erosion(mask)
+        i = np.floor(p[:, :2] / liq.c.dx).astype(int) - first
+        ok = ((i >= 0) & (i < mask.shape)).all(1)
+        deep = np.zeros(len(p), bool)
+        deep[ok] = inner[i[ok, 0], i[ok, 1]]
+        edge += int((~deep & (p[:, 2] < o.source.height(p[:, :2], o.time) + 0.25 * liq.c.dx)).sum())
+    assert o.active and (f == 0).sum() > 1000 and edge == 0
+
+
 def test_the_sea_meets_the_patch(vulkan):
     """J1: across the join the drawn sea and the drawn water have the same height and slope where one goes under the
     other, and the sea lies over the water's own edge."""

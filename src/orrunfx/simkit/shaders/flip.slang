@@ -2370,6 +2370,13 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         drop = ph0 < s.spray_phi;
     }
     if (drop) drop = !on_floor(s, x);
+    if (drop && s.has_ocean != 0 && s.ocean->tiled != 0 && tiles_inside(*s.ocean, x.xy) < s.dx)
+    {
+        // at the patch's side the cells beyond hold no water, so still water there reads half empty: it is spray only
+        // over the open water's surface (else a row of droplets draws the patch's outline)
+        OceanSim o = *s.ocean;
+        drop = x.z > ocean_top(o, ocean_at(o, x.xy)) + 0.5 * s.dx;
+    }
     fl = drop ? SPRAY : LIQUID;
     if (was) ((Atomic<uint>*)(s.counts + C_SPRAY)).add(drop ? 1u : 0u);
     if (x.z < s.kill_z || any(isnan(x)))

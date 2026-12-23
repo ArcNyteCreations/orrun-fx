@@ -49,7 +49,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
     lamps["sun_lg"] = lamps["env_lg"] = -1
     return {
         "g_verts": np.array([[1e6, 1e6, 1e6, 0.0]], np.float32), "g_tris": np.zeros((1, 4), np.int32),
-        "g_verts_mo": f4, "g_mo_tri": np.zeros(1, np.int32),
+        "g_verts_mo": f4, "g_vn": f4, "g_mo_tri": np.zeros(1, np.int32),
         "g_tri_area": np.ones(1, np.float32), "g_tri_pmf": np.zeros(1, np.float32),
         "g_light_tri": np.zeros(1, np.int32), "g_lt_lo": f4, "g_lt_hi": f4, "g_lt_power": np.zeros(1, np.float32),
         "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
@@ -165,6 +165,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         tr4[:, :3] = tris
         tr4[:, 3] = mats
         a["g_tris"] = tr4
+        if any(m.normals is not None for m in scene.meshes):
+            a["g_vn"] = _f4(np.concatenate([np.zeros((len(m.vertices), 3)) if m.normals is None else m.normals
+                                            for m in scene.meshes]))
         a["g_tri_area"] = np.maximum(area, 1e-20).astype(np.float32)
         a["g_tri_pmf"] = np.where(is_lamp, -pmf, pmf).astype(np.float32)
         if r.n_lights:
@@ -337,7 +340,7 @@ class FilmRenderer(SlangRenderer):
             or any(m.bsdf is not None and getattr(m, "opacity", 1.0) < 1.0 for m in scene.materials)
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
                        "g_px_angle": self._px,
-                       "g_thin": int(thin)}
+                       "g_has_vn": int(any(m.normals is not None for m in scene.meshes)), "g_thin": int(thin)}
 
     def _motion(self, scene, arrays: dict, a: dict) -> None:
         """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =

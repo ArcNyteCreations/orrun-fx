@@ -19,12 +19,14 @@ import numpy as np
 EVERY = 0.25  # s between the moments looked at
 LIFE = 3.0  # s over which foam loses one standard deviation of the acceleration that made it
 SLOTS = 32  # moments looked back at (8 s)
-LACE = 1.1  # how ragged foam's edge is, in standard deviations
+LACE = 7.0  # how much foam's own web adds to it or takes, in standard deviations, but
+MORE = 1.0  # it adds no more than this (what is further under the threshold needs no look)
 NEAR = 48.0  # m round the middle at the finest spacing; twice as coarse each time the distance doubles
-FINE = 8  # foam's own grid is this much finer than the one the waves are read on
+GRAIN = 1.0 / 32.0  # m between the points of foam's own web within NEAR, four times that in the next ring, and twice as much in each after it
 WIDEST = 1024  # points a side of the grids the waves are read on
-MOST = 500_000  # fine cells drawn at most
-OVER = 0.01  # m the foam lies on the water
+MOST = 1_000_000  # fine cells drawn at most
+OVER = 0.006  # m the foam lies on the water at its edge, and
+THICK = 0.05  # how much thicker it is where it is thickest
 
 
 def cover(wind: float) -> float:
@@ -100,9 +102,10 @@ class Whitecaps:
         a, b = xy[:, 0] * c + xy[:, 1] * s, xy[:, 1] * c - xy[:, 0] * s
         a = a + 0.5 * _noise(a / 1.3, b / 1.3, 4)
         b = b + 0.35 * _noise(a / 0.9, b / 0.9, 5)
-        web = [1.0 - np.abs(2.0 * _noise(a / p, b / q, k) - 1.0) for p, q, k in ((0.9, 0.45, 1), (0.36, 0.2, 2))]
-        n = 0.4 * _noise(a / 3.5, b / 0.6, 3) + 0.35 * web[0] + 0.25 * web[1]
-        return (LACE * 2.0 * (n - 0.55)).astype(np.float32)
+        # strands round holes, large and small, in streaks (rounded: triangles would cut a sharp ridge off)
+        web = [(1.0 - (2.0 * _noise(a / p, b / q, k) - 1.0) ** 2) ** 4 for p, q, k in ((0.5, 0.3, 1), (0.2, 0.13, 2))]
+        n = 0.24 * _noise(a / 3.5, b / 0.6, 3) + 0.42 * web[0] + 0.34 * web[1]
+        return np.minimum(LACE * (n - 0.55), MORE).astype(np.float32)
 
     def _limit(self) -> float:
         rng = np.random.default_rng(12345)
@@ -130,17 +133,21 @@ class Whitecaps:
         found, level, inner = [], 0, 0.0
         while inner < far:
             step, outer = g * 2.0**level, NEAR * 2.0**level
-            found.append((step, *self._level(mid, step, inner, outer, lo, hi, time, level)))
+            c, s = self._level(mid, step, inner, outer, lo, hi, time, level)
+            found.append((step, c, s, 1.0 if level == 0 else 0.5))
             inner, level = outer, level + 1
-        n = sum(len(c) for _, c, _ in found)
-        fine = min(FINE, max(int(math.sqrt(MOST / max(n, 1))), 1))
-        pts = [self._cells(step, c, s, fine) for step, c, s in found if len(c)]
+        n = sum(len(c) * share**2 for _, c, _, share in found)
+        fine = min(g / GRAIN, math.sqrt(MOST / max(n, 1)))
+        pts = [self._cells(step, c, s, max(int(fine * share), 1)) for step, c, s, share in found if len(c)]
         if not pts:
             return none
-        p = np.concatenate(pts)
+        p = np.concatenate(pts)  # (x, y, how far over the threshold)
         z, on = _height(sheet, p[:, :2])
         ok = on.reshape(-1, 3).all(1).repeat(3)
-        p = np.column_stack([p[ok], z[ok] + OVER]).astype(np.float32)
+        p, z = p[ok], z[ok]
+        # froth: thicker where it broke harder, and lumpy
+        thick = THICK * (1.0 - np.exp(-1.5 * p[:, 2])) * (0.35 + 0.65 * _noise(p[:, 0] / 0.11, p[:, 1] / 0.11, 6))
+        p = np.column_stack([p[:, :2], z + OVER + thick]).astype(np.float32)
         if not len(p):
             return none
         key = np.round((p[:, :2].astype(np.float64) - lo) * 4096.0).astype(np.int64)  # (corners shared to 1/4 mm)
@@ -161,12 +168,12 @@ class Whitecaps:
         cx, cy = x[:-1] + 0.5 * step, y[:-1] + 0.5 * step
         top[(cx < lo[0]) | (cx > hi[0])] = -np.inf
         top[:, (cy < lo[1]) | (cy > hi[1])] = -np.inf
-        c = np.argwhere(top > -0.9 * LACE)
+        c = np.argwhere(top > -MORE)
         corners = np.stack([s[c[:, 0], c[:, 1]], s[c[:, 0] + 1, c[:, 1]], s[c[:, 0], c[:, 1] + 1], s[c[:, 0] + 1, c[:, 1] + 1]], 1)
         return np.column_stack([x[c[:, 0]], y[c[:, 1]]]), corners
 
     def _cells(self, step, at, s, fine) -> np.ndarray:
-        """The foam in those cells: corners of triangles, three by three (x, y)."""
+        """The foam in those cells: corners of triangles, three by three (x, y, how far over the threshold)."""
         t = np.linspace(0.0, 1.0, fine + 1)
         u, v = (q.ravel() for q in np.meshgrid(t, t, indexing="ij"))
         xy = at[:, None] + np.stack([u, v], 1) * step
@@ -175,14 +182,14 @@ class Whitecaps:
         i, j = (q.ravel() for q in np.meshgrid(np.arange(fine), np.arange(fine), indexing="ij"))
         a = i * (fine + 1) + j
         tri = np.concatenate([np.stack([a, a + fine + 1, a + fine + 2], 1), np.stack([a, a + fine + 2, a + 1], 1)])
-        return _clip(xy[:, tri].reshape(-1, 3, 2), f[:, tri].reshape(-1, 3))
+        return _clip(np.concatenate([xy, f[..., None]], -1)[:, tri].reshape(-1, 3, 3), f[:, tri].reshape(-1, 3))
 
 
 def _clip(p: np.ndarray, f: np.ndarray) -> np.ndarray:
-    """The part of the triangles ``p`` (m, 3, 2) where ``f`` (at the corners, linear between) is over 0."""
+    """The part of the triangles ``p`` (m, 3, any) where ``f`` (at the corners, linear between) is over 0."""
     up = f > 0.0
     k = up.sum(1)
-    out = [p[k == 3].reshape(-1, 2)]
+    out = [p[k == 3].reshape(-1, p.shape[2])]
     for count in (1, 2):
         q = np.nonzero(k == count)[0]
         if not len(q):
@@ -194,9 +201,9 @@ def _clip(p: np.ndarray, f: np.ndarray) -> np.ndarray:
         ab = P + (A - P) * (fo / (fo - fa))[:, None]
         ac = P + (B - P) * (fo / (fo - fb))[:, None]
         if count == 1:
-            out.append(np.stack([P, ab, ac], 1).reshape(-1, 2))
+            out.append(np.stack([P, ab, ac], 1).reshape(-1, p.shape[2]))
         else:
-            out += [np.stack([ab, A, B], 1).reshape(-1, 2), np.stack([ab, B, ac], 1).reshape(-1, 2)]
+            out += [np.stack(c, 1).reshape(-1, p.shape[2]) for c in ((ab, A, B), (ab, B, ac))]
     return np.concatenate(out)
 
 

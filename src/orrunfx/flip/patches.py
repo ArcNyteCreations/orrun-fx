@@ -80,6 +80,11 @@ class Sea:
         read = OceanTank.sampler(self.ocean, time, 1.0)
         return lambda xy: self.level + read(np.column_stack([xy, np.zeros(len(xy))]), True)
 
+    def seen(self, time: float):
+        """``look`` for the eye: smooth between the tables' places, where the solver's straight lines show as facets."""
+        read = self.ocean.smooth(time)
+        return lambda xy: self.level + read(xy)
+
     def surface(self, xy: np.ndarray) -> np.ndarray:
         """The surface's z at places, as of the last ``begin``."""
         return self.level + self.read(np.column_stack([xy, np.zeros(len(xy))]), True)
@@ -569,7 +574,7 @@ class Patches:
         """The source's surface now, ``extent`` metres round ``lo`` .. ``hi`` and the patches (flip/sheet.py)."""
         from .sheet import build
 
-        surface = self.source.look(self.time)
+        surface = self.source.seen(self.time)
         lo, hi = np.asarray(lo, np.float64)[:2], np.asarray(hi, np.float64)[:2]
         first, mask, b = np.zeros(2, np.int64), None, self.bounds()
         if b is not None:

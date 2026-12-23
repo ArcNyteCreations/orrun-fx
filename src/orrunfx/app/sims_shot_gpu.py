@@ -8,6 +8,7 @@ comma separated; ``ORRUNFX_SHOT_COARSE``: cell sizes times this (local tries on 
 
 from __future__ import annotations
 
+import faulthandler
 import math
 import os
 import subprocess
@@ -89,11 +90,18 @@ def shot(name: str) -> int:
     _wait(app, 4.0)
     t0 = time.time()
     w.cook_to(max(frames))
+    before, still = -1, 0
     for _ in range(15):  # a line a minute: a stuck cook shows in the log, and the cap ends it
         _wait(app, 60.0, lambda: w.cooking is None and w.last_cooked >= max(frames))
         print(f"{name}: cooked {w.last_cooked} / {max(frames)} in {time.time() - t0:.0f} s", failures[:2], flush=True)
         if w.last_cooked >= max(frames) or failures:
             break
+        still = still + 1 if w.last_cooked == before else 0
+        before = w.last_cooked
+        if still:  # no frame in a minute: where every thread is
+            faulthandler.dump_traceback(all_threads=True)
+            if still == 3:
+                break
         if w.cooking is None:  # the cook stopped short: go on from there
             w.cook_to(max(frames))
     cam = w.viewport.camera

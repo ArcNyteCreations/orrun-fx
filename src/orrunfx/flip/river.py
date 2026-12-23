@@ -145,6 +145,8 @@ class River:
         z, _ = self._filled()
         return lambda xy: self._at(z, xy)
 
+    seen = look  # (flip/patches.py Sea.seen)
+
     def _at(self, field: np.ndarray, xy: np.ndarray) -> np.ndarray:
         from scipy.ndimage import map_coordinates
 

@@ -186,6 +186,21 @@ class Ocean:
             out.append((np.ascontiguousarray(eta, np.float32), vel))
         return out
 
+    def smooth(self, t: float):
+        """height(xy) at ``t``, read from the tables with cubics (the solver reads them with straight lines)."""
+        from scipy.ndimage import map_coordinates, spline_filter
+
+        tables = [spline_filter(p.field(p.modes(t)).astype(np.float64), 3, mode="grid-wrap") for p in self.patches]
+
+        def height(xy):
+            xy = np.asarray(xy, np.float64)
+            out = np.zeros(len(xy))
+            for p, h in zip(self.patches, tables, strict=True):
+                out += map_coordinates(h, (xy * (p.n / p.size)).T % p.n, order=3, mode="grid-wrap", prefilter=False)
+            return out
+
+        return height
+
     def _decay(self, k, z):
         """How much of a wave's surface motion is left ``z`` under the surface: along it, and up and down."""
         if self.depth <= 0:

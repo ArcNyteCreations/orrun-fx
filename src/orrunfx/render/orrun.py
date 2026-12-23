@@ -212,12 +212,12 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int) -> None:
+    def mesh(self, name: str, pts, tris, mat: int, normals=None) -> None:
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         if not len(tris):
             return
         pts = np.asarray(pts, np.float64).reshape(-1, 3)
-        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat)
+        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals)
         self._grow(pts[np.unique(tris)])
 
     def room(self) -> bool:
@@ -557,6 +557,7 @@ def _mpm(b: _Builder) -> None:
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
+    from ..core.character_view import vertex_normals
     from ..solvers.liquid import CAPS, FOAM, FOAM_COLOUR, RIVER, SEA, body_of
     from ..solvers.weather import owner
 
@@ -569,7 +570,8 @@ def _liquid(b: _Builder) -> None:
     for name, (pts, tris) in seas.items():
         if body_of(name) not in b.shot.hidden:
             white = name.endswith(CAPS)
-            b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER))
+            b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER),
+                   vertex_normals(pts, tris))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
