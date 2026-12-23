@@ -9,17 +9,6 @@ import pytest
 pytest.importorskip("slangpy")
 
 
-@pytest.fixture
-def vulkan():
-    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe)."""
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 def _engine_with_sand():
     from orrunfx.core.commands import Engine
 
