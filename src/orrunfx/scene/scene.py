@@ -999,7 +999,7 @@ class Weather:
 
 @dataclass
 class ForceObject:
-    """Wind, a vortex or a magnet, placed in the scene and felt by every simulation near it (docs/FORCES.md).
+    """Wind, a vortex, a magnet, a push, a spring..., placed in the scene and felt by every simulation near it (docs/FORCES.md).
 
     ``position`` and ``rotation`` (XYZ Euler, degrees) place it; it points along its own +Z: where wind blows to, the
     vortex's upward axis, the magnet's north pole. ``attach_to`` names a rigid or animated box it rides on: both are then
@@ -1015,6 +1015,19 @@ class ForceObject:
     *Magnet*: a bar of ``radius`` and ``height`` magnetised to ``strength`` tesla (a neodymium magnet: 1.2). It pulls
     iron and steel bodies, and what ``pulls`` names (comma separated) as if made of iron; ``boost`` multiplies the pull,
     ``repel`` turns it round.
+
+    *Push*: an acceleration of ``push`` [m/s^2] away from what it ``acts_from``: a point, its axis (line), the plane square
+    to it, or along the axis everywhere (direction); below 0 it draws in. *Turbulence*: air of swirls alone, ``speed`` their
+    root mean square. *Drag*: slows by ``damping`` [1/s] and ``drag`` [1/m, times the speed]; a push, spring or magnet can
+    have both as well. *Spring*: ``stiffness`` [1/s^2] back to ``rest`` metres from what it acts from. *Bend*: turns the path
+    of what moves round its axis at ``bend`` radians a second, as a magnetic field turns charges.
+
+    Every force can fall off: over a ``zone`` "sphere" (with distance), "tube" (along the axis, and ``across_*`` from it) or
+    "cone" (along the axis, and with the angle to it in degrees). Up to ``near`` it is whole, then it goes down as
+    1 / (1 + metres past near) ^ ``falloff``, and it ends at ``far`` (0: nowhere); ``side`` keeps it to one side of its foot.
+
+    ``weights`` says how strongly it acts on objects by name ("flag 0.5, crate 0, * 2"; ``*`` is all others; below 0 turns it
+    round); ``moves`` and ``turns`` whether solid bodies are pushed along and spun.
 
     The switches say which simulations feel it. ``anim`` holds keyframes of its numbers by channel (the node's own),
     played while the simulation runs."""
@@ -1041,6 +1054,27 @@ class ForceObject:
     boost: float = 1.0
     repel: bool = False
     pulls: str = ""
+    push: float = 10.0
+    acts_from: str = "point"
+    stiffness: float = 20.0
+    rest: float = 0.0
+    damping: float = 0.0
+    drag: float = 0.0
+    bend: float = 5.0
+    zone: str = "sphere"
+    side: str = "both"
+    falloff: float = 0.0
+    near: float = 0.0
+    far: float = 0.0
+    across_falloff: float = 0.0
+    across_near: float = 0.0
+    across_far: float = 0.0
+    churn: float = 0.0
+    world_gusts: bool = False
+    slip: float = 0.0
+    weights: str = ""
+    moves: bool = True
+    turns: bool = True
     seed: int = 0
     solids: bool = True
     cloth: bool = True

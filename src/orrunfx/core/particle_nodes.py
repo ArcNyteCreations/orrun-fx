@@ -873,12 +873,13 @@ _FEELS_DEFAULTS = {"drag": 2.0, "iron": False, "group": "", "gas": False}
     },
     defaults=_FEELS_DEFAULTS,
     time_dependent=True,
-    summary="Takes the wind and vortices wired in, {drag} a second[, and magnets{?iron}]",
+    summary="Takes the forces wired in, wind at {drag} a second[, and magnets{?iron}]",
 )
 def _force_objects(ctx, inputs, p):
-    """Force objects (wind, vortex, magnet) acting on particles, the same ones the simulations feel: wire the Force
-    nodes into ``forces``. One that rides on a box counts where its own position says."""
-    from ..coupling.forces import FEELS, ForceField
+    """Force objects (wind, vortex, magnet, push, spring...) acting on particles, the same ones the simulations feel: wire
+    the Force nodes into ``forces``. One that rides on a box counts where its own position says, and of its weights the one
+    for everything else (``*``)."""
+    from ..coupling.forces import FEELS, IRON_ROW, PLAIN, ForceField, kick
     from .nodegraph import Bundle
 
     who, dt, k = FEELS["particles"], float(ctx.step), float(p["drag"])
@@ -889,7 +890,8 @@ def _force_objects(ctx, inputs, p):
         u, w, stir = field.air(P, who)
         # exact over the step, however hard the grip
         out = ((1.0 - np.exp(-(k * w + stir) * dt)) / max(dt, 1e-9))[:, None] * (u - v)
-        return out + field.pull(P, who) if p["iron"] else out
+        h = max(dt, 1e-9)
+        return out + (kick(v, field.act(P, v, who, IRON_ROW if p["iron"] else PLAIN), h) - v) / h
 
     return {"geometry": apply_force(_in(inputs, ctx), ctx, p, accel)}
 

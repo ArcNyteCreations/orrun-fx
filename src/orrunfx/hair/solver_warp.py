@@ -10,7 +10,8 @@ import warp as wp
 from .air import sample_wind
 from .contact import HairGrid
 from .heat import Heat
-from .solver import AIR_VISCOSITY, FibreSolver
+from ..coupling.forces import kick
+from .solver import AIR_VISCOSITY, WHO, FibreSolver
 
 _TYPES = {0: wp.int32, 1: wp.float32, 3: wp.vec3, 4: wp.quat}
 
@@ -386,7 +387,7 @@ class WarpFibreSolver(FibreSolver):
         field = self.air_field
         for _ in range(p.substeps):
             sleep_on = (p.sleep and self.heat is None
-                        and self.wet is None)
+                        and self.wet is None and not self._pushed())
             body_moved = int(b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                                 or not np.array_equal(self.body_rot, self._body_old[1])))
             if field is not None:
@@ -398,6 +399,9 @@ class WarpFibreSolver(FibreSolver):
             if self.air_forces is not None:
                 here = self._force_wind(self.x.numpy())
                 self._wind_pt.assign(here if field is None else here + self._wind_pt.numpy())
+                if self._pushed():
+                    x, v = self.x.numpy(), self.v.numpy()
+                    self.v.assign(kick(v, self.air_forces.act(x, v, WHO, self.force_row), h).astype(np.float32))
             if self.wet is not None:  # wet hair (hair/wet.py): soak, buoyancy and drag under water, drying
                 self.wet.soak(self.liquid, self, h)
             wp.launch(_substep, dim=self.S, device=self.device, inputs=[

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ..coupling.forces import AIR_DENSITY, BOX_DRAG, FEELS, ForceField, _matrix
+from ..coupling.forces import AIR_DENSITY, BOX_DRAG, FEELS, ForceField, _matrix, act_at, kick, things
 from ..coupling.interfaces import BoxColliders, ForceBatch
 from ..coupling.coupler import CouplingMode
 from ..scene.scene import Scene
@@ -33,7 +33,7 @@ class ForceSolver:
 
     def build(self, scene: Scene, device: str) -> None:
         self.device = device
-        self.field = ForceField([f for f in scene.forces if f.on], scene.settings.fps)
+        self.field = ForceField([f for f in scene.forces if f.on], scene.settings.fps, things(scene))
         self._first = 1.0 / 576.0  # s, the handover's length until one has gone by
         self._t = SimpleNamespace(riders=[], cols=None, solvers={}, rides={f.attach_to for f in scene.forces if f.on and f.attach_to})
         self.deaf: list[str] = []  # simulations of the scene that cannot feel a force meant for them
@@ -44,7 +44,7 @@ class ForceSolver:
         already gives."""
         self._t.solvers = {k: s for k, s in solvers.items() if k in ("rigid", "anim")}
         if "rigid" in solvers:
-            self._iron = self._which_iron(scene, solvers["rigid"])
+            self._rows = self._which_rows(scene, solvers["rigid"])
         gas = solvers.get("gas")
         if gas is not None and hasattr(gas, "simulated"):
             # who the gas's air pushes: lagged rules hand its drag back to their source, field rules its flow to their target
@@ -73,9 +73,9 @@ class ForceSolver:
             log.warning("force objects are not felt by %s", ", ".join(self.deaf))
         self.advance_to(0.0)
 
-    def _which_iron(self, scene: Scene, rigid) -> np.ndarray:
-        """The mask of magnets that pull each body of the rigid solver."""
-        yes = {o.name: self.field.magnets(o) for o in (*scene.rigid_boxes, *scene.breakables)}
+    def _which_rows(self, scene: Scene, rigid) -> np.ndarray:
+        """The row of weights of each body of the rigid solver."""
+        yes = {o.name: self.field.row(o) for o in (*scene.rigid_boxes, *scene.breakables)}
         out = np.array([yes.get(n, 0) for n in rigid.names], np.int64)
         pieces = getattr(rigid, "breakables", None) or []
         n = max([len(out), *(b.first_body + len(b.fracture.pieces) for b in pieces)])
@@ -130,7 +130,7 @@ class ForceSolver:
     def on_bodies(self, q, half, vel, mass) -> tuple[np.ndarray, np.ndarray]:
         """Force and torque on boxes: the wind's drag on their faces, and what magnets pull. Each is taken at eight
         points, so uneven air or a near pole turns a body; the drag is that at the end of the handover, which keeps
-        light bodies in a storm steady."""
+        light bodies in a storm steady. Pushes, springs, drag and bends act on its mass."""
         who, n = FEELS["solids"], len(q)
         q, half, vel, mass = (np.asarray(a, float) for a in (q, half, vel, mass))
         R = np.array([_matrix(a) for a in q[:, 3:7]])
@@ -138,30 +138,55 @@ class ForceSolver:
         x = (q[:, None, :3] + arm).reshape(-1, 3)
         F, T = np.zeros((n, 3)), np.zeros((n, 3))
         safe = np.maximum(mass, 1e-12)
+        sq = half**2
+        inertia = safe / 3.0 * (sq.sum(1) - sq.max(1))  # the smallest
+        rows = self._rows[:n]
+        eight = np.repeat(rows, 8)
+        slipping = vel[:, None, :3] + np.cross(vel[:, None, 3:6], arm)
         if self.field.has_air(who):
-            u, w = self.field.wind(x, who)
-            w = (w * self._dry(x, R, half)).reshape(n, 8)
-            slip = u.reshape(n, 8, 3) - (vel[:, None, :3] + np.cross(vel[:, None, 3:6], arm))
-            size = np.linalg.norm(slip, axis=2)
-            along = np.abs(np.einsum("nji,nkj->nki", R, slip)) / np.maximum(size, 1e-12)[..., None]  # in the box's frame
-            face = 4.0 * np.stack([half[:, 1] * half[:, 2], half[:, 0] * half[:, 2], half[:, 0] * half[:, 1]], 1)
-            face *= self._bare(q, R, half, face)
-            k = 0.5 * AIR_DENSITY * BOX_DRAG / 8.0 * (along * face[:, None]).sum(2) * size * w  # N s/m at each point
-            f = k[..., None] * slip
-            sq = half**2
-            inertia = safe / 3.0 * (sq.sum(1) - sq.max(1))  # the smallest
-            F += f.sum(1) / (1.0 + self._dt * k.sum(1) / safe)[:, None]
-            T += np.cross(arm, f).sum(1) / (1.0 + self._dt * (k * (arm**2).sum(2)).sum(1) / np.maximum(inertia, 1e-18))[:, None]
-        if self.field.has_pull(who) and self._iron[:n].any():
-            mask = self._iron[:n]
-            f = (mass / 8.0)[:, None, None] * self.field.pull(x, who, np.repeat(mask, 8)).reshape(n, 8, 3)
-            iron = np.flatnonzero((mask > 0) & (mass > 0))
-            total = f.sum(1)
-            total[iron] = mass[iron, None] * self._steady(total[iron] / mass[iron, None], q[iron, :3], vel[iron, :3], who, mask[iron])
-            F += total
-            T += np.cross(arm, f).sum(1)
+            dry = self._dry(x, R, half)
+            face = None
+            for moves, turns, only in self._effects(who):
+                u, w = self.field.wind(x, who, rows=eight, only=only)
+                w = (w * dry).reshape(n, 8)
+                slip = u.reshape(n, 8, 3) - slipping
+                size = np.linalg.norm(slip, axis=2)
+                along = np.abs(np.einsum("nji,nkj->nki", R, slip)) / np.maximum(size, 1e-12)[..., None]  # in the box's frame
+                if face is None:
+                    face = 4.0 * np.stack([half[:, 1] * half[:, 2], half[:, 0] * half[:, 2], half[:, 0] * half[:, 1]], 1)
+                    face *= self._bare(q, R, half, face)
+                k = 0.5 * AIR_DENSITY * BOX_DRAG / 8.0 * (along * face[:, None]).sum(2) * size * w  # N s/m at each point
+                f = k[..., None] * slip
+                if moves:
+                    F += f.sum(1) / (1.0 + self._dt * k.sum(1) / safe)[:, None]
+                if turns:
+                    T += np.cross(arm, f).sum(1) / (1.0 + self._dt * (k * (arm**2).sum(2)).sum(1) / np.maximum(inertia, 1e-18))[:, None]
+        if self.field.has_pull(who, rows):
+            live = np.flatnonzero((self.field.weights(rows) != 0.0).any(1) & (mass > 0))
+            dt, m = self._dt, mass[live, None]
+            for moves, turns, only in self._effects(who):
+                recs = self.field.recs if only is None else self.field.recs[self.field.recs[:, only] != 0.0]
+                wt = self.field.weights(eight.reshape(n, 8)[live].ravel())
+                a, c, s = act_at(recs, self.field.time, x.reshape(n, 8, 3)[live].reshape(-1, 3), slipping[live].reshape(-1, 3), who, wt)
+                a, c, s = a.reshape(-1, 8, 3), c.reshape(-1, 8), s.reshape(-1, 8, 3)
+                if moves:
+                    v = vel[live, :3]
+                    steady = self._steady(a.mean(1), q[live, :3], v, who, rows[live], recs)
+                    F[live] += m * (kick(v, (steady, c.mean(1), s.mean(1)), dt) - v) / dt
+                if turns:
+                    part = (m / 8.0)[:, None]
+                    slow = 1.0 / (1.0 + dt * c.mean(1))[:, None]
+                    T[live] += slow * np.cross(arm[live], part * (a - c[..., None] * slipping[live])).sum(1)
         F[mass <= 0.0] = T[mass <= 0.0] = 0.0
         return F, T
+
+    def _effects(self, who: int) -> list[tuple[bool, bool, int | None]]:
+        """(push along, spin, column of the records that says which forces) of each sum there is to make: one, unless some
+        force only moves bodies or only turns them."""
+        r = self.field._mine(who)
+        if (r[:, 46:48] != 0.0).all():
+            return [(True, True, None)]
+        return [(True, False, 46), (False, True, 47)]
 
     def _dry(self, x, R, half) -> np.ndarray:
         """Share of the wind that reaches each of the bodies' points: none under water, asked just outside the faces next
@@ -202,13 +227,15 @@ class ForceSolver:
         out[many] = np.minimum(1.0, whole / np.maximum(parts, 1e-30))[group][many]
         return out
 
-    def _steady(self, a, x, v, who, mask) -> np.ndarray:
+    def _steady(self, a, x, v, who, rows, recs) -> np.ndarray:
         """The pull ``a`` as it is at the end of the handover. Close to a pole it changes within millimetres, and one held
         still for a whole handover would overshoot the pole and gain speed on every pass; where it varies little over
         the way a body goes, this changes nothing."""
         h, dt = 0.002, self._dt
         steps = h * np.eye(3)
-        J = np.stack([(self.field.pull(x + e, who, mask) - self.field.pull(x - e, who, mask)) / (2 * h) for e in steps], 2)
+        wt = self.field.weights(rows)
+        at = lambda y: act_at(recs, self.field.time, y, 0.0 * y, who, wt)[0]  # noqa: E731
+        J = np.stack([(at(x + e) - at(x - e)) / (2 * h) for e in steps], 2)
         w, V = np.linalg.eigh(0.5 * (J + J.transpose(0, 2, 1)))
         w = np.minimum(w, 0.0)  # only directions that pull back: they are the ones that overshoot
         along = np.einsum("nji,nj->ni", V, a) + dt * w * np.einsum("nji,nj->ni", V, v)
@@ -229,12 +256,11 @@ def wanted(scene: Scene, solvers) -> bool:
 
 
 def _solids_feel(scene: Scene) -> bool:
-    """A wind for solid bodies, or a magnet and something it pulls."""
+    """Whether any force has a solid body to act on."""
     on = [f for f in scene.forces if f.on and f.solids]
-    if any(f.type != "magnet" for f in on):
-        return True
-    field = ForceField(on, scene.settings.fps)
-    return any(field.magnets(o) for o in (*scene.rigid_boxes, *scene.breakables))
+    solid = (*scene.rigid_boxes, *scene.breakables)
+    field = ForceField(on, scene.settings.fps, solid)
+    return bool(len(on)) and any((field.weights(field.row(o)) != 0.0).any() for o in solid)
 
 
 def default_rules(solvers: dict, scene: Scene) -> list[dict]:

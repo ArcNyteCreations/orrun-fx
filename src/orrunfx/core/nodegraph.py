@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from ..anim import keys as _K
+from ..coupling.forces import lengths
 from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, ForceObject, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank, Weather)
@@ -464,8 +465,7 @@ def _transform(ctx, inputs, p):
                                   ground_size=w.ground_size * s, ground_cell=w.ground_cell * s,
                                   patch_size=w.patch_size * s, trigger_radius=w.trigger_radius * s,
                                   trigger_height=w.trigger_height * s),
-        force=lambda f: replace(f, position=f.position if f.attach_to else pt(f.position), radius=f.radius * s, reach=f.reach * s,
-                                height=f.height * s, gust_size=f.gust_size * s),
+        force=lambda f: replace(f, position=f.position if f.attach_to else pt(f.position), **{k: getattr(f, k) * s for k in lengths(f)}),
     )}  # fmt: skip
 
 
@@ -787,7 +787,7 @@ _FORCE_DEFAULTS = {f: getattr(ForceObject("x"), f) for f in P.SPECS["force"]}
 @node("force", "Force", "source", "geometry", outputs=[OBJ_OUT], makes="force",
       params=P.SPECS["force"], defaults=_FORCE_DEFAULTS, summary="{type}")
 def _force(ctx, inputs, p):
-    """Wind, a vortex or a magnet at a place in the scene, named after the node. Through the Force Solver every
+    """Wind, a vortex, a magnet, a push, a spring... at a place in the scene, named after the node. Through the Force Solver every
     simulation near it feels it: solid bodies, cloth, hair, sand, water, smoke. Its keyframes play while they run."""
     return {"objects": Bundle(forces=(ForceObject(ctx.node_id, **p),), makers=((ctx.node_id, ctx.node_id),))}
 
@@ -834,7 +834,7 @@ node("weather_solver", "Weather Solver", "solver", "filter", inputs=_SOLVER_IN, 
      summary="Simulates the weather wired into it")(_solver("weather"))
 
 node("force_solver", "Force Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="force",
-     help="Moves the Force objects wired into it (wind, vortex, magnet) through the shot and gives them to every other "
+     help="Moves the Force objects wired into it (wind, vortex, magnet, push, spring...) through the shot and gives them to every other "
           "solver in the scene; nothing else has to be wired.",
      summary="Gives the forces wired into it to every simulation")(_solver("force"))
 
@@ -1726,7 +1726,7 @@ class Graph:
                 res.warnings.append(f"{maker}: its position is keyframed and moved by a later node; the keyframes are left out")
                 continue
             keys[chan] = copy.deepcopy(k)
-            if name in ("radius", "reach", "height", "gust_size"):  # a later node may have scaled the force
+            if name in lengths(f):  # a later node may have scaled the force
                 start = float(self._start(n, name)[0])
                 if start and abs(getattr(f, name) / start - 1.0) > 1e-9:
                     self._scale_keys(keys[chan], getattr(f, name) / start)

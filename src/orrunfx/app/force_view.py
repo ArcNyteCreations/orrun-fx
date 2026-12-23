@@ -24,6 +24,61 @@ def _arrow(z0: float, z1: float, x: float = 0.0, y: float = 0.0) -> np.ndarray:
     return np.array([(x, y, z0), tip, tip, (x + 0.5 * head, y, z1 - head), tip, (x - 0.5 * head, y, z1 - head)])
 
 
+def _ball(r: float) -> np.ndarray:
+    c = _ring(r, 0.0)
+    return np.concatenate([c, c[:, [2, 0, 1]], c[:, [1, 2, 0]]])
+
+
+def _extent(p: dict) -> np.ndarray:
+    """Where the falloff starts and ends (near and far)."""
+    out = [np.zeros((0, 3))]
+    ends = {"both": (-1, 1), "front": (1,), "back": (-1,)}[p["side"]]
+    for r in (float(p["near"]), float(p["far"])):
+        if r <= 0.0:
+            continue
+        if p["zone"] == "sphere":
+            out.append(_ball(r))
+            continue
+        across = float(p["across_far"]) or float(p["across_near"])
+        wide = across if p["zone"] == "tube" else r * np.tan(np.radians(min(across, 85.0)))
+        for end in ends:
+            out.append(_ring(wide or 0.25 * SHOW, end * r))
+            if wide:
+                foot = wide if p["zone"] == "tube" else 0.0
+                rays = [((foot * x, foot * y, 0.0), (wide * x, wide * y, end * r)) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1))]
+                out.append(np.array(rays, float).reshape(-1, 3))
+    return np.concatenate(out)
+
+
+def _acting(p: dict) -> np.ndarray:
+    """What a push, spring, drag, bend or turbulence acts from, and which way."""
+    kind, r = p["type"], max(0.5 * float(p["radius"]), 0.1)
+    if kind == "turbulence":
+        t = np.linspace(0.0, 1.0, 49)
+        curl = np.stack([r * t * np.cos(12.0 * t), r * t * np.sin(12.0 * t), 0 * t], 1)
+        one = np.stack([curl[:-1], curl[1:]], 1).reshape(-1, 3)
+        return np.concatenate([one, one[:, [2, 0, 1]], one[:, [1, 2, 0]]])
+    if kind == "bend":
+        return np.concatenate([_ring(r, 0.0), _arrow(-r, r)])
+    if kind == "drag":
+        return _ball(r)
+    inward = kind == "spring" or float(p["push"]) < 0.0
+    a = _arrow(2.0 * r, r) if inward else _arrow(r, 2.0 * r)
+    at = p["acts_from"]
+    if at == "direction" and kind == "push":
+        return _arrow(r, -r) if inward else _arrow(-r, r)
+    ends = np.concatenate([a, a * (1.0, 1.0, -1.0)])  # along z, both ways
+    if at == "plane":
+        s = 2.0 * r
+        c = np.array([(-s, -s, 0), (s, -s, 0), (s, -s, 0), (s, s, 0), (s, s, 0), (-s, s, 0), (-s, s, 0), (-s, -s, 0)], float)
+        return np.concatenate([c, ends])
+    side = np.concatenate([ends[:, [2, 0, 1]], ends[:, [1, 2, 0]]])
+    if at == "line":
+        return np.concatenate([np.array([(0, 0, -2.0 * r), (0, 0, 2.0 * r)]), side])
+    rest = [_ball(float(p["rest"]))] if kind == "spring" and float(p["rest"]) > 0.0 else []
+    return np.concatenate([ends, side, *rest])
+
+
 def outline(p: dict) -> np.ndarray:
     """Line pairs in the force's own frame (it points along +Z). ``p``: its values (``forces.at_frame``)."""
     r = float(p["radius"])
@@ -33,6 +88,8 @@ def outline(p: dict) -> np.ndarray:
         side = np.stack([r * np.cos(a), r * np.sin(a), 0 * a], 1)
         bars = np.stack([side - (0, 0, half), side + (0, 0, half)], 1).reshape(-1, 3)
         return np.concatenate([_ring(r, -half), _ring(r, 0.0), _ring(r, half), bars, _arrow(half, half + max(2.0 * r, 0.05))])
+    if p["type"] in ("push", "spring", "drag", "bend", "turbulence"):
+        return np.concatenate([_acting(p), _extent(p)])
     flip = np.array([1.0, 1.0, -1.0 if float(p["speed"]) < 0.0 and p["type"] == "wind" else 1.0])
     if p["type"] == "vortex":
         top = float(p["height"]) or max(4.0 * r, 0.3)

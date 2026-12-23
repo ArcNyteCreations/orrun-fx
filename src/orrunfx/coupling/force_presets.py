@@ -31,6 +31,16 @@ FORCE_PRESETS: dict[str, ForcePreset] = {
                                          cloth=False, hair=False, sand=False, smoke=False, particles=False)),
     "magnet": ForcePreset("Magnet", "Pulls iron and steel, and whatever you name as if it were iron",
                           ForceObject("", type="magnet", strength=1.3, radius=0.12, height=0.12, reach=2.0), 0.8),
+    "turbulence": ForcePreset("Turbulence", "Swirling air with no direction of its own: smoke curls, light things tumble",
+                              ForceObject("", type="turbulence", speed=4.0, gust_size=0.8, far=3.0), 1.0),
+    "push": ForcePreset("Push", "Drives everything away from a point; below 0 it draws in",
+                        ForceObject("", type="push", push=30.0, radius=0.1, falloff=1.0, far=3.0), 0.5),
+    "drag": ForcePreset("Drag", "A ball of thick air that slows whatever crosses it",
+                        ForceObject("", type="drag", damping=4.0, drag=0.5, far=1.0), 0.5),
+    "spring": ForcePreset("Spring", "Holds things to a place: they swing about it and settle",
+                          ForceObject("", type="spring", stiffness=40.0, damping=2.0, far=3.0), 1.0),
+    "bend": ForcePreset("Bend", "Turns the path of what moves into circles, as a magnetic field turns charges",
+                        ForceObject("", type="bend", bend=6.0, far=3.0), 1.0),
 }
 
 

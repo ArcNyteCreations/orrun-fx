@@ -73,6 +73,7 @@ SYNONYMS = {
     **dict.fromkeys(("water", "liquid", "ocean", "splash", "wave"), ("fluid", "splash", "dam")),
     **dict.fromkeys(("cloud", "clouds", "sky", "fog", "storm", "puddle", "puddles", "wet"), ("weather",)),
     **dict.fromkeys(("tornado", "twister", "breeze", "blow", "ferrofluid"), ("whirlwind", "wind", "magnet")),
+    **dict.fromkeys(("attract", "repel", "gravity", "harmonic", "viscosity", "noise", "charge"), ("push", "spring", "drag", "turbulence")),
     **dict.fromkeys(("cube", "crate", "block"), ("box",)),
     **dict.fromkeys(("explode", "blast", "boom"), ("explosion", "breakable")),
     **dict.fromkeys(("flame", "burn", "candle"), ("fire", "candle", "torch")),

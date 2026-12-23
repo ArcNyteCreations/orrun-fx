@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Wind, vortex and magnet force objects on every simulation (docs/plans/force-objects.md, gates 1 to 11)."""
+"""Force objects on every simulation (docs/plans/force-objects.md, gates 1 to 11 and 13 to 18)."""
 
 from __future__ import annotations
 
@@ -65,7 +65,15 @@ def force_mix() -> list[ForceObject]:
     return [wind(5.0, gusts=0.4), wind(8.0, name="fan", shape="beam", radius=0.3, reach=2.0, spread=9.0, gusts=0.2, position=(-0.5, 0.1, 0.2)),
             ForceObject("twister", type="vortex", speed=4.0, radius=0.3, reach=1.5, height=1.2, inflow=1.0, lift=2.0, gusts=0.3, stir=3.0),
             ForceObject("mag", type="magnet", position=(0.2, 0.2, 0.1), rotation=(30.0, 10.0, 0.0), strength=1.2, radius=0.06, height=0.1, reach=1.0),
-            wind(3.0, name="ball", shape="ball", radius=0.6)]
+            wind(3.0, name="ball", shape="ball", radius=0.6, weights="heap -0.5"),
+            ForceObject("swirls", type="turbulence", speed=2.0, gust_size=0.4, churn=1.0, world_gusts=True, far=0.9, position=(0.3, 0, 0)),
+            ForceObject("out", type="push", push=20.0, radius=0.1, falloff=2.0, near=0.2, far=1.5, gusts=0.3, gust_size=0.5, damping=1.0),
+            ForceObject("cone", type="push", push=-9.0, acts_from="direction", zone="cone", side="front", across_near=10.0, across_far=60.0,
+                        across_falloff=0.5, falloff=1.0, rotation=(20.0, 40.0, 0.0)),
+            ForceObject("tube", type="drag", damping=3.0, drag=2.0, zone="tube", side="back", across_near=0.2, across_far=0.8, across_falloff=1.0, far=0.7),
+            ForceObject("shell", type="spring", stiffness=30.0, rest=0.3, damping=0.5, acts_from="line", weights="heap 2, * 0.7"),
+            ForceObject("sheet", type="spring", stiffness=12.0, acts_from="plane"),
+            ForceObject("round", type="bend", bend=4.0, rotation=(50.0, 0.0, 0.0), far=2.0)]
 
 
 # -- 1, 3, 5: the formulas ---------------------------------------------------------------------------------------------
@@ -75,21 +83,23 @@ def test_the_gpu_and_numpy_agree(vulkan):
     from orrunfx.simkit.prims import buffer
     from orrunfx.simkit.readback import fetch
 
-    field = F.ForceField(force_mix())
+    heap = MpmBody("heap")
+    field = F.ForceField(force_mix(), things=[heap])
     field.advance(0.37)
     dev = sim_device()
     x = RNG.uniform(-1.0, 1.0, (4000, 3)).astype(np.float32)
     x[0] = 0.0  # on the axes
     pts = PointForces(dev, field, F.FEELS["sand"])
-    for got, want in zip(pts.air(x), field.air(x, F.FEELS["sand"]), strict=True):
+    for row in (F.PLAIN, field.row(heap)):
+        for got, want in zip(pts.air(x, row), field.air(x, F.FEELS["sand"], row), strict=True):
+            assert np.abs(got - want).max() < 1e-4 * np.abs(want).max()
+    v = RNG.uniform(-3.0, 3.0, x.shape).astype(np.float32)
+    for row in (F.PLAIN, F.IRON_ROW, field.row(heap)):
+        moving = buffer(dev, 0, v)
+        pts.run("fp_kick", len(x), x=buffer(dev, 0, x), v=moving, dt=0.02, row=row)
+        got = fetch(dev, moving).view(np.float32).reshape(-1, 3)
+        want = F.kick(v, field.act(x, v, F.FEELS["sand"], row), 0.02)
         assert np.abs(got - want).max() < 1e-4 * np.abs(want).max()
-    # the magnet, through the water kernel: every particle iron, a tiny push
-    v, flag = buffer(dev, 12 * len(x), np.zeros_like(x)), buffer(dev, 4 * len(x), np.zeros(len(x), np.uint32))
-    iron = buffer(dev, 0, np.array([(0, len(x), F.ALL)], np.float32))
-    pts.run("fp_water", len(x), x=buffer(dev, 0, x), v=v, flag=flag, iron=iron, rows=1, air=False, dt=1.0)
-    got, want = fetch(dev, v).view(np.float32).reshape(-1, 3), field.pull(x, F.FEELS["water"])
-    stir = field.air(x, F.FEELS["water"])[2] > 0
-    assert np.abs(got - want)[~stir].max() < 1e-4 * np.abs(want).max()
 
 
 def test_the_vortex_peaks_at_its_radius():
@@ -396,11 +406,180 @@ def test_a_breakable_in_one_piece_is_blown_as_one_box(vulkan):
 
 def test_a_magnet_pulls_only_what_it_names():
     a, b = (ForceObject(n, type="magnet", strength=1.3, radius=0.1, reach=2.0, pulls=p) for n, p in (("a", "sand"), ("b", "")))
-    field, x = F.ForceField([a, b]), np.array([[0.0, 0.0, 0.3]])
-    sand, iron = field.magnets(MpmBody("sand")), field.magnets(RigidBox("i", (0, 0, 0), (0.1,) * 3, density=7870.0))
-    one, both = field.pull(x, F.FEELS["sand"], sand), field.pull(x, F.FEELS["sand"], iron)
-    assert np.allclose(2.0 * one, both) and np.abs(one).max() > 0
-    assert field.magnets(MpmBody("mud")) == 0
+    sand, iron, mud = MpmBody("sand"), RigidBox("i", (0, 0, 0), (0.1,) * 3, density=7870.0), MpmBody("mud")
+    field, x = F.ForceField([a, b], things=[sand, iron, mud]), np.array([[0.0, 0.0, 0.3]])
+    one, both, none = (field.pull(x, F.FEELS["sand"], field.row(o)) for o in (sand, iron, mud))
+    assert np.allclose(2.0 * one, both) and np.abs(one).max() > 0 and not none.any()
+    assert not field.has_pull(F.FEELS["sand"], field.row(mud))
+
+
+# -- 13 to 18: what Blender's force fields have (docs/FORCES.md) -----------------------------------------------------------
+def acting(x, v=(0, 0, 0), who="solids", **kw):
+    field = F.ForceField([ForceObject("f", gusts=0.0, **kw)])
+    x = np.atleast_2d(np.asarray(x, float))
+    return field.act(x, np.broadcast_to(np.asarray(v, float), x.shape), F.FEELS[who])
+
+
+def test_a_push_goes_away_from_a_point_a_line_a_plane_or_one_way():
+    x = (0.6, 0.0, 0.8)
+    for acts_from, want in (("point", (0.6, 0, 0.8)), ("line", (1, 0, 0)), ("plane", (0, 0, 1)), ("direction", (0, 0, 1))):
+        a = acting(x, type="push", push=7.0, radius=0.01, acts_from=acts_from)[0][0]
+        assert np.allclose(a, 7.0 * np.array(want), atol=1e-6), acts_from
+    assert np.allclose(acting(x, type="push", push=-7.0, radius=0.01)[0][0], (-4.2, 0, -5.6))
+
+
+def test_the_falloff_is_what_the_settings_say():
+    """1 / (1 + distance past near) ^ power, as Blender's, and nothing past far, behind the front side, or off the tube or cone."""
+    kw = dict(type="push", push=1.0, radius=0.001, falloff=2.0, near=1.0)
+    size = lambda x, **more: float(np.linalg.norm(acting(x, **{**kw, **more})[0]))  # noqa: E731
+    assert abs(size((0.5, 0, 0)) - 1.0) < 1e-6 and abs(size((3.0, 0, 0)) - 1.0 / 9.0) < 1e-6
+    assert size((3.0, 0, 0), far=2.9) == 0.0 and size((0, 0, -0.5), side="front") == 0.0 and size((0, 0, -0.5), side="back") == 1.0
+    tube = dict(zone="tube", across_near=0.5, across_falloff=1.0, across_far=4.0)
+    assert abs(size((1.5, 0, 0.5), **tube) - 0.5) < 1e-6 and size((4.1, 0, 0.5), **tube) == 0.0
+    cone = dict(zone="cone", across_far=30.0)
+    assert abs(size((0.1, 0, 0.5), **cone) - 1.0) < 1e-6 and size((0.5, 0, 0.5), **cone) == 0.0
+
+
+def test_a_spring_swings_and_damping_settles_it(vulkan):
+    """x = cos(w t) without damping; with a rest length things settle that far away."""
+    def path(frames, **kw):
+        s = scene(ForceObject("s", type="spring", position=(0, 0, 2.0), **kw), gravity=False,
+                  rigid_boxes=[RigidBox("b", (0.5, 0, 2.0), (0.05,) * 3)])
+        sim = Simulation(s)
+        out = []
+        for _ in range(frames):
+            sim.step()
+            out.append(sim.solvers["rigid"].body_transforms()[0, 0])
+        return np.array(out)
+
+    w = 2.0 * math.pi  # a swing a second
+    x = path(24, stiffness=w * w)
+    assert np.abs(x - 0.5 * np.cos(w * np.arange(1, 25) / 24.0)).max() < 0.04, x
+    assert abs(path(60, stiffness=60.0, damping=12.0, rest=0.3)[-1] - 0.3) < 0.01
+
+
+def test_drag_slows_by_its_law(vulkan):
+    """Linear: v = v0 e^(-c t); quadratic: v = v0 / (1 + k v0 t)."""
+    for kw, want in ((dict(damping=2.0), 4.0 * math.exp(-2.0)), (dict(damping=0.0, drag=1.0), 4.0 / 5.0)):
+        s = scene(ForceObject("d", type="drag", **kw), gravity=False, rigid_boxes=[RigidBox("b", (0, 0, 2.0), (0.05,) * 3, velocity=(4.0, 0, 0))])
+        sim = run(s, 23)
+        a = sim.solvers["rigid"].body_transforms()[0, 0]
+        sim.step()
+        sim.step()
+        v = (sim.solvers["rigid"].body_transforms()[0, 0] - a) * 12.0
+        assert abs(v / want - 1.0) < 0.05, (kw, v, want)
+
+
+def test_a_bend_turns_the_path_into_a_circle(vulkan):
+    """Speed v and rate w make a circle of radius v / w."""
+    s = scene(ForceObject("m", type="bend", bend=2.0 * math.pi), gravity=False,
+              rigid_boxes=[RigidBox("b", (0, 0, 2.0), (0.05,) * 3, velocity=(2.0 * math.pi * 0.5, 0, 0))])
+    sim = Simulation(s)
+    x = []
+    for _ in range(24):
+        sim.step()
+        x.append(sim.solvers["rigid"].body_transforms()[0, :3])
+    x = np.array(x)
+    assert np.abs(np.linalg.norm(x[:, :2] - (0.0, 0.5), axis=1) - 0.5).max() < 0.03
+    assert np.linalg.norm(x[-1] - (0, 0, 2.0)) < 0.05
+
+
+def test_weights_say_who_feels_how_much(vulkan):
+    box = lambda n, y: RigidBox(n, (0, y, 2.0), (0.05,) * 3)  # noqa: E731
+    s = scene(ForceObject("p", type="push", push=5.0, acts_from="direction", rotation=(0, 90, 0), weights="half 0.5, not 0, back -1, * 2"),
+              gravity=False, rigid_boxes=[box("half", 0), box("not", 1), box("back", 2), box("other", 3)])
+    x = run(s, 12).solvers["rigid"].body_transforms()[:, 0]
+    full = 0.5 * 5.0 * 0.25
+    assert np.allclose(x, full * np.array([0.5, 0.0, -1.0, 2.0]), atol=0.05 * full), x
+
+
+def test_moves_and_turns_can_be_left_out(vulkan):
+    def end(**kw):
+        f = ForceObject("j", type="wind", shape="beam", speed=12.0, radius=0.15, spread=0.0, rotation=(0, 90, 0), position=(-1, 0.1, 2.0), **kw)
+        q = run(scene(f, gravity=False, rigid_boxes=[RigidBox("b", (0, 0, 2.0), (0.1,) * 3, density=60.0)]), 6).solvers["rigid"].body_transforms()[0]
+        return q[0], np.linalg.norm(q[3:6])
+
+    both, slide, spin = end(), end(turns=False), end(moves=False)
+    assert both[0] > 0.01 and both[1] > 0.01
+    assert abs(slide[0] / both[0] - 1.0) < 0.2 and slide[1] < 1e-4  # turned, it shows the wind another side
+    assert abs(spin[0]) < 1e-4 and spin[1] > 0.5 * both[1]
+
+
+LIFT = dict(type="push", push=2.0 * G, acts_from="direction")  # up, twice as hard as gravity: things fall upwards
+
+
+@pytest.mark.parametrize("what", ["unified", "vbd", "mpm", "liquid", "hair", "hair warp"])
+def test_every_simulation_is_pushed_and_by_its_weight(what, vulkan):
+    """The same push moves cloth, sand, water and hair alike, and one whose weight is a half just carries its weight."""
+    from orrunfx.hair import sim_gate
+    from orrunfx.hair.solver import FibreParams, FibreSolver
+
+    def rise(weights):
+        f = ForceObject("up", weights=weights, **LIFT)
+        if what.startswith("hair"):
+            from orrunfx.hair.solver_slang import SlangFibreSolver
+
+            Solver = SlangFibreSolver if what == "hair" else FibreSolver
+            s = Solver(sim_gate.straight_fibre(25, 0.06), FibreParams(gravity=(0, 0, -G), hold=0.0, drag=0.0, air=0.0), device="cpu")
+            if weights is not None:
+                s.set_air_forces(F.ForceField([f]))
+            for _ in range(4):
+                s.step(1 / 48)
+            return s.points()[0, -1, 2]
+        s = scene(*([f] if weights is not None else []))
+        if what in ("unified", "vbd"):
+            s.garments = [Garment("a", [Panel("p", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)], position=(0, 0, 1.0))], resolution=0.05)]
+            s.settings.cloth_backend = what
+            read = lambda k: k["cloth"].positions("a")[:, 2]  # noqa: E731
+        elif what == "mpm":
+            s.mpm_bodies = [MpmBody("a", lo=(0, 0, 0.5), hi=(0.1, 0.1, 0.6))]
+            read = lambda k: k["mpm"].c.read("x")[:, 2]  # noqa: E731
+        else:
+            s.tank = None
+            s.liquid_bodies = [LiquidBody("a", lo=(0, 0, 0.5), hi=(0.1, 0.1, 0.6), cell=0.025, ground=False)]
+            read = lambda k: k["liquid"].c.read("x")[:, 2]  # noqa: E731
+        sim = Simulation(s)
+        before = np.mean(read(sim.solvers))
+        for _ in range(3):
+            sim.step()
+        return np.mean(read(sim.solvers)) - before
+
+    none, half, full = rise(None), rise("* 0.5"), rise("a 1")
+    if what.startswith("hair"):
+        base = 0.5 * (none + full)  # up as far as down
+        assert abs(half - base) < 0.15 * abs(full - none) and full > none + 1e-3, (none, half, full)
+        return
+    # against the fall without it, which each simulation slows (cloth in air) or steps (water) its own way
+    assert none < -0.04 and abs(half) < 0.2 * abs(none) and abs(full + none) < 0.35 * abs(none), (none, half, full)
+
+
+def test_a_push_moves_smoke_and_leaves_clear_air(vulkan):
+    s = fan_and_puff()
+    s.forces = [ForceObject("p", type="push", push=20.0, acts_from="direction", rotation=(0, 90, 0))]
+    still = fan_and_puff()
+    still.forces = []
+    a, b = (run(q, 10).solvers["gas"].gas.grid for q in (s, still))
+
+    def middle(g):
+        d = g.values("density")
+        return float((d * g.values("u")).sum() / d.sum())
+
+    assert middle(a) > 0.2 and abs(middle(b)) < 0.05
+
+
+def test_slip_lets_wind_along_a_sheet_pass(vulkan):
+    """A sheet lying in the wind is dragged along it; with slip 1 it is not."""
+    ends = []
+    for slip in (0.0, 1.0):
+        s = scene(wind(5.0, slip=slip), gravity=False)
+        s.garments = [Garment("a", [Panel("p", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)], position=(0, 0, 1.0))], resolution=0.05)]
+        s.settings.cloth_backend = "unified"
+        sim = Simulation(s)
+        x0 = np.mean(sim.solvers["cloth"].positions("a")[:, 0])
+        for _ in range(4):
+            sim.step()
+        ends.append(np.mean(sim.solvers["cloth"].positions("a")[:, 0]) - x0)
+    assert ends[0] > 1e-3 and abs(ends[1]) < 0.05 * ends[0], ends
 
 
 def test_grip_says_how_hard_a_wind_holds(vulkan):

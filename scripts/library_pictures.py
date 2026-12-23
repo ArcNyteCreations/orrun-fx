@@ -185,6 +185,44 @@ def cover(e: Engine, key: str) -> None:
     e.step(1)
 
 
+def crates(e: Engine, key: str) -> None:
+    """Small crates that show what a push, drag, spring or bend does to them."""
+    def crate(i: int, x: float, y: float, z: float, v: float = 0.0) -> None:
+        e.create_object("breakable", f"crate{i}", position=[x, y, z], half_extents=[0.04] * 3, material="oak", pieces=2,
+                        strength=1000.0, anchored="off", velocity=[v, 0.0, 0.0])
+
+    if key == "push":  # a floor of them, thrown out from the middle
+        for i in range(25):
+            crate(i, 0.13 * (i % 5 - 2), 0.13 * (i // 5 - 2), 0.041)
+        e.create_force("push", "force", position=[0.0, 0.0, -0.05])
+        e.set_param("force", "push", 35.0)
+        e.step(6)
+    elif key == "drag":  # a falling layer: the middle hangs back
+        for i in range(25):
+            crate(i, 0.2 * (i % 5 - 2), 0.2 * (i // 5 - 2), 0.95)
+        e.create_force("drag", "force", position=[0.0, 0.0, 0.75])
+        for k, v in {"damping": 25.0, "far": 0.42}.items():
+            e.set_param("force", k, v)
+        e.step(9)
+    elif key == "spring":  # gathered to a ball in the air
+        for i in range(25):
+            crate(i, 0.2 * (i % 5 - 2), 0.2 * (i // 5 - 2), 0.041)
+        e.create_force("spring", "force", position=[0.0, 0.0, 0.55])
+        for k, v in {"stiffness": 150.0, "damping": 8.0, "rest": 0.28}.items():
+            e.set_param("force", k, v)
+        e.step(40)
+    else:  # a row flying the same way, the faster ones on wider circles
+        for i in range(9):
+            crate(i, -0.3, -0.5, 0.05 + 0.09 * i, 0.6 + 0.5 * i)
+        e.create_force("bend", "force", position=[0.0, 0.0, 0.0])
+        for k, v in {"bend": 4.0, "far": 0.0}.items():
+            e.set_param("force", k, v)
+        e.create_force("push", "float", rotation=[0.0, 0.0, 0.0])
+        for k, v in {"push": 9.81, "acts_from": "direction", "falloff": 0.0, "far": 0.0}.items():
+            e.set_param("float", k, v)
+        e.step(12)
+
+
 def force(e: Engine, key: str) -> None:
     """Each force on what shows it best: a flag, a jet of smoke, a twister of smoke and crates, a tank, iron and wood."""
     if key == "wind":
@@ -226,6 +264,19 @@ def force(e: Engine, key: str) -> None:
         e.step(48)
         look(e, [0.4, 0.4, 0.25], 2.0, 28.0, 38.0)
         e.apply_light_preset("product")
+    elif key == "turbulence":
+        e.create_object("gas_domain", "air", lo=[-0.8, -0.8, 0.0], hi=[0.8, 0.8, 1.8], voxel_size=0.025, vorticity=0.2)
+        e.create_object("gas_source", "smoke", center=[0.0, 0.0, 0.12], size=[0.12] * 3, density=5.0, temperature=300.0, noise=0.3)
+        e.create_force("turbulence", "force", position=[0.0, 0.0, 0.9])
+        for k, v in {"speed": 1.5, "gust_size": 0.45, "far": 1.2}.items():
+            e.set_param("force", k, v)
+        e.step(40)
+        look(e, [0.0, 0.0, 0.85], 3.8, 20.0, 6.0)
+        e.apply_light_preset("overcast")
+    elif key in ("push", "drag", "spring", "bend"):
+        crates(e, key)
+        look(e, [0.0, 0.0, 0.3], 3.0 if key in ("push", "bend") else 2.4, 28.0, 35.0 if key in ("push", "bend") else 12.0)
+        e.apply_light_preset("overcast")
     else:
         for i, (x, y) in enumerate([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0)]):
             e.create_object("breakable", f"steel{i}", position=[0.12 * x, 0.12 * y, 0.036], half_extents=[0.035] * 3, material="steel",

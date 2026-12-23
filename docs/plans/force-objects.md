@@ -28,6 +28,10 @@ Object, Weather). This adds one kind of object, placed in the scene, that every 
 5. App: Add menu (Wind, Fan, Whirlwind, Whirlpool, Magnet), outliner group, properties, drawn in the viewport, moved with
    the usual tools; palette, code mode, Library, docs/FORCES.md.
 
+6. Added 2026-12-23, after Arc's "anything we make cant be WORSE than Blender", settings included: the types push, turbulence,
+   drag, spring and bend; falloff by sphere, tube and cone; noise in world space; weights per object; moves and turns; slip.
+   The comparison with Blender's list, and what is still missing, is in docs/FORCES.md.
+
 Out of scope: magnets acting on each other or on cloth hardware, forces on falling rain and snow, on characters' flesh, on
 metal sheets, on the old SPH fluid and on destruction dust; waves raised by wind (Ocean wind does that); ZOZO and NeDO cloth (auto picks another
 solver, a pinned one says so).
@@ -48,3 +52,9 @@ solver, a pinned one says so).
 | 10 | Twice the handovers | results within 5 % |
 | 11 | Resume from a checkpoint | bit for bit |
 | 12 | Create, move, keyframe, undo, delete in the app and in code mode; UI monkey presses the new actions | no error |
+| 13 | Push direction for each thing it acts from; falloff, side, tube and cone against their formulas | 1e-6 |
+| 14 | Spring swings as cos(wt) and settles at its rest length; drag follows its two laws | 8 %, 1 cm; 5 % |
+| 15 | Bend makes a circle of radius speed / rate | 3 cm of 0.5 m |
+| 16 | Weights 0.5, 0, -1, 2 on boxes; a push of twice gravity lifts cloth, sand, water and hair, and at half weight carries them | 5 %; 20 % of the fall |
+| 17 | Moves and turns off; slip 1 lets wind along a sheet pass | no turn, no travel; 5 % |
+| 18 | A push moves smoke | faster than 0.2 m/s in 10 frames |

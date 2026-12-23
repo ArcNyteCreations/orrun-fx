@@ -263,11 +263,14 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
-    "force": (("Force", ("type", "on", "position", "rotation", "attach_to")),
-              ("Air (wind, vortex)", ("shape", "speed", "radius", "reach", "spread", "gusts", "gust_size", "grip", "stir")),
+    "force": (("Force", ("type", "on", "position", "rotation", "attach_to", "radius")),
+              ("Air (wind, vortex, turbulence)", ("speed", "shape", "reach", "spread", "grip", "stir", "slip")),
               ("Vortex", ("height", "inflow", "lift")),
               ("Magnet", ("strength", "boost", "repel", "pulls")),
-              ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles")), ("Detail", ("seed",))),
+              ("Push, spring, drag, bend", ("push", "acts_from", "stiffness", "rest", "damping", "drag", "bend")),
+              ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
+              ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
+              ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
     "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
                                "lightning", "lightning_power")),
                 ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
@@ -2575,7 +2578,7 @@ class MainWindow(QMainWindow):
         self._scene_changed(target)
 
     def add_force(self, preset: str) -> None:
-        """Add a wind, fan, whirlwind, whirlpool or magnet (docs/FORCES.md) in the middle of the scene, where its
+        """Add a force object (docs/FORCES.md) in the middle of the scene, where its
         handles move it."""
         name = self._new_name(preset)
         target = self.slider.value()

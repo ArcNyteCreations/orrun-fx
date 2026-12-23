@@ -292,7 +292,7 @@ def _v27_to_v28(d: dict) -> dict:
 
 
 def _v28_to_v29(d: dict) -> dict:
-    """Format 29: ``forces``, the shot's wind, vortex and magnet objects (docs/FORCES.md). Older files have none."""
+    """Format 29: ``forces``, the shot's force objects (docs/FORCES.md). Older files have none."""
     if "forces" in d or "compose" not in d:
         d.setdefault("forces", [])
     return d

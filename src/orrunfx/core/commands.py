@@ -993,7 +993,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
         mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
         density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
-        force (type wind|vortex|magnet, position, rotation: it points along its own Z, speed, radius, reach...; see
+        force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
         create_force and describe_params).
         For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach."""
         _check(V.check_choice, kind, KINDS, "kind")
@@ -1827,7 +1827,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     @_guarded(mutates=False)
     def list_force_presets(self) -> list[dict]:
-        """Ready-made force objects for create_force: wind, fan, whirlwind, whirlpool, magnet."""
+        """Ready-made force objects for create_force: wind, fan, whirlwind, whirlpool, turbulence, magnet, push, drag, spring,
+        bend."""
         from ..coupling.force_presets import describe
 
         return describe()
@@ -1835,7 +1836,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
     @_guarded(mutates=True)
     def create_force(self, preset: str, name: str = "", position: list[float] | None = None,
                      rotation: list[float] | None = None, attach_to: str = "") -> dict:
-        """Put a wind, fan, whirlwind, whirlpool or magnet in the scene (see list_force_presets): a Force node wired into
+        """Put a wind, fan, whirlwind, whirlpool, turbulence, magnet, push, drag, spring or bend in the scene (see list_force_presets): a Force node wired into
         a Force Solver, felt by every simulation near it. It points along its own Z (rotation: XYZ Euler, degrees; wind and
         fan blow along +X unless turned). attach_to names a rigid or animated box it rides on: position is then in that
         box's own frame. Change any value afterwards with set_param; keyframe it with set_keyframe."""

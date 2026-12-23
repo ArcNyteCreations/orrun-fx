@@ -90,6 +90,10 @@ class Mixture:
 
         who = FEELS["water" if src.kind == 1 else "sand"]
         blown = self.wind is not None and self.wind.has_air(who)
+        if blown and src.kind == 0 and src.solver.bodies:  # water's bodies share one record: its spray has weight 1
+            rows = np.array([self.wind.row(b) for b in src.solver.bodies], np.float32)
+            if not np.array_equal(src.rec[:, 3], rows):
+                src.rec[:, 3], src.buf = rows, None
         return p, s, (core.n, src.kind, b.n, src.place, who if blown else 0)
 
     def force(self, solver, pl, dt: float) -> None:

@@ -5,7 +5,8 @@ import grid;
 import forces;
 
 // p0 u, p1 v, p2 w, p3 points (3 floats each), p4 out, p5 the scene's force objects (when i1 says who hair is among those
-// they act on, i2 the same for smoke), p6 share of each point under water (when i3); i0 points
+// they act on, i2 the same for smoke), p6 share of each point under water (when i3); i0 points, i4 the
+// hair's row of weights
 [shader("compute")][numthreads(64, 1, 1)]
 void hair_wind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
@@ -19,7 +20,7 @@ void hair_wind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     {   // inside the gas its air carries the wind of the forces smoke feels (i2)
         bool inside = index(pc.g, int3(floor((q - origin(pc.g)) * pc.g.inv_dx))) >= 0;
         float dry = A.i[3] != 0 ? 1.0 - ((float*)A.p[6])[i] : 1.0;
-        u += dry * fibre_wind(force_air(A.p[5], q, A.i[1], inside ? A.i[2] : 0, 0));
+        u += dry * fibre_wind(force_air(A.p[5], q, A.i[1], A.i[4], inside ? A.i[2] : 0, 0));
     }
     float* o = A.p[4];
     o[3 * i] = u.x; o[3 * i + 1] = u.y; o[3 * i + 2] = u.z;

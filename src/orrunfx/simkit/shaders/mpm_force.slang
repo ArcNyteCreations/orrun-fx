@@ -10,7 +10,7 @@ static const float RHO = 1.2, MUA = 1.81e-5;  // air
 static const float FREE = 0.2, HELD = 0.5;    // share of full density at which a grain starts to be shielded, and is
 
 struct ForceLink { float* f; float* rows; int air; int pad; };
-// rows, 4 per material: grain density, 1 / size, mask of the magnets that pull it, density
+// rows, 4 per material: grain density, 1 / size, its row of weights, density
 // air: 0 none, 1 all of the wind, 2 what a gas around the grains does not bring them
 
 // drag rate [1/s]: as gas_mix.slang's air_drag (Schiller and Naumann, Newton's constant past Re 1000)
@@ -30,11 +30,12 @@ void mpm_force(uint3 t: SV_DispatchThreadID)
     if (i >= s.n || (s.mat[i] & GONE) != 0u) return;
     float* row = L.rows + 4 * int(s.mat[i]);
     float3 x = ld3(s.x, i), v = ld3(s.v, i);
-    if (row[2] > 0.0) v += pc.dt * force_pull(L.f, x, SAND, int(row[2]));
-    Air a = force_air(L.f, x, SAND);
+    int who = int(row[2]);
+    v = force_kick(force_act(L.f, x, v, SAND, who), v, pc.dt);
+    Air a = force_air(L.f, x, SAND, who);
     float stir = a.stir;
     float3 whirl = a.u;
-    if (L.air == 2) a = force_air(L.f, x, SAND, SMOKE, 0);
+    if (L.air == 2) a = force_air(L.f, x, SAND, who, SMOKE, 0);
     bool wet = false;  // in water: the water is what flows past it
     if (s.has_push > 0.5) wet = any(ld3(s.push, i) != float3(0.0));
     if (a.w > 0.0 && L.air != 0 && !wet)

@@ -11,10 +11,11 @@ struct Push
     float* v;      // 3 per point
     uint* flag;    // water: 0 body, 1 spray, 2 gone
     float* out;    // fp_air: 5 per point; fp_wind: 3 per point
-    float* iron;   // water: 3 per row: first point, end, mask of the magnets that pull it
+    float* iron;   // water: 3 per body: first point, end, its row of weights
     uint* moved;   // water: fastest speed (float bits), points changed
     int n, who, rows, air;
-    float dt, drag, pad0, pad1;
+    float dt, drag;
+    int row, pad;  // the points' row of weights
 };
 [[vk::push_constant]] ConstantBuffer<Push> pc;
 
@@ -28,7 +29,7 @@ void fp_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     int i = int(thread_flat(gid, lt, 64));
     if (i >= pc.n) return;
-    Air a = force_air(pc.f, at(pc.x, i), pc.who);
+    Air a = force_air(pc.f, at(pc.x, i), pc.who, pc.row);
     float* o = pc.out + 5 * i;
     o[0] = a.u.x; o[1] = a.u.y; o[2] = a.u.z; o[3] = a.w; o[4] = a.stir;
 }
@@ -39,12 +40,23 @@ void fp_wind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     int i = int(thread_flat(gid, lt, 64));
     if (i >= pc.n) return;
-    float3 u = fibre_wind(force_air(pc.f, at(pc.x, i), pc.who));
+    float3 u = fibre_wind(force_air(pc.f, at(pc.x, i), pc.who, pc.row));
     if (pc.rows != 0) u *= 1.0 - pc.v[i];
     pc.out[3 * i] = u.x; pc.out[3 * i + 1] = u.y; pc.out[3 * i + 2] = u.z;
 }
 
-// water: spray flies with the wind, magnets pull what counts as iron, a stirring force turns the body of it
+// the forces that act on mass, for dt seconds
+[shader("compute")][numthreads(64, 1, 1)]
+void fp_kick(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    int i = int(thread_flat(gid, lt, 64));
+    if (i >= pc.n) return;
+    float3 v = at(pc.v, i);
+    v = force_kick(force_act(pc.f, at(pc.x, i), v, pc.who, pc.row), v, pc.dt);
+    pc.v[3 * i] = v.x; pc.v[3 * i + 1] = v.y; pc.v[3 * i + 2] = v.z;
+}
+
+// water: forces on mass act on all of it, spray flies with the wind, a stirring force turns the body of it
 [shader("compute")][numthreads(64, 1, 1)]
 void fp_water(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
@@ -53,14 +65,14 @@ void fp_water(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     uint fl = pc.flag[i];
     if (fl == 2u) return;
     float3 x = at(pc.x, i), v0 = at(pc.v, i), v = v0;
-    int iron = 0;
+    int row = 0;
     for (int r = 0; r < pc.rows; r++)
-        if (float(i) >= pc.iron[3 * r] && float(i) < pc.iron[3 * r + 1]) iron = int(pc.iron[3 * r + 2]);
-    if (iron != 0) v += pc.dt * force_pull(pc.f, x, pc.who, iron);
-    Air a = force_air(pc.f, x, pc.who);
+        if (float(i) >= pc.iron[3 * r] && float(i) < pc.iron[3 * r + 1]) row = int(pc.iron[3 * r + 2]);
+    v = force_kick(force_act(pc.f, x, v, pc.who, row), v, pc.dt);
+    Air a = force_air(pc.f, x, pc.who, row);
     if (fl == 1u && pc.air != 0)
     {
-        if (pc.air == 2) a = force_air(pc.f, x, pc.who, SMOKE, 0);  // a gas brings the rest
+        if (pc.air == 2) a = force_air(pc.f, x, pc.who, row, SMOKE, 0);  // a gas brings the rest
         float3 slip = a.u - v;
         float k = pc.dt * pc.drag * length(slip) * a.w;
         v += slip * (k / (1.0 + k));

@@ -337,7 +337,7 @@ class SlangFibreSolver(FibreSolver):
         f = self.air_forces
         blown = f is not None and f.has_air(WHO)
         pl.add("hair_wind", n, g.addr, p=(g["u"], g["v"], g["w"], b(self.x), b(self._wind_pt), *((f.buffer(r.dev), *([] if self.wet is None else [b(self.wet.phi)])) if blown else ())),
-               i=(n, WHO if blown else 0, FEELS["smoke"], int(self.wet is not None)))
+               i=(n, WHO if blown else 0, FEELS["smoke"], int(self.wet is not None), self.force_row))
         if "temperature" in gas.channels:
             if self.heat is None:
                 self.heat = Heat(self, self._dens)
@@ -346,14 +346,18 @@ class SlangFibreSolver(FibreSolver):
                    s=(h, SINGE_ON, CHAR_FULL, CHAR_TIME), i=(n,))
         pl.run()
 
-    def _blow(self) -> None:
-        """The wind of force objects at the points, where no gas is coupled."""
+    def _reader(self):
+        """What reads the force objects at the points."""
         from ..coupling.forces_gpu import PointForces
 
         if self.sim.blow is None or self.sim.blow.field is not self.air_forces:
             self.sim.blow = PointForces(self.sim.dev, self.air_forces, WHO, rp=self.sim.rp)
-        self.sim.blow.run("fp_wind", self.S * self.n, x=self.x.buf.b, out=self._wind_pt.buf.b,
-                          v=None if self.wet is None else self.wet.phi.buf.b, rows=int(self.wet is not None))
+        return self.sim.blow
+
+    def _blow(self) -> None:
+        """The wind of force objects at the points, where no gas is coupled."""
+        self._reader().run("fp_wind", self.S * self.n, x=self.x.buf.b, out=self._wind_pt.buf.b, row=self.force_row,
+                           v=None if self.wet is None else self.wet.phi.buf.b, rows=int(self.wet is not None))
 
     def _sample_warp(self, field, h: float) -> None:
         import warp as wp
@@ -407,13 +411,16 @@ class SlangFibreSolver(FibreSolver):
         if self.wet is not None and self.liquid is not None:
             self._take_liquid()
         for k in range(p.substeps):
-            sleep_on = p.sleep and self.heat is None and self.wet is None
+            pushed = self._pushed()
+            sleep_on = p.sleep and self.heat is None and self.wet is None and not pushed
             moved = b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                        or not np.array_equal(self.body_rot, self._body_old[1]))
             if field is not None:
                 self._sample_air(field, h)
             elif blown:
                 self._blow()
+            if pushed:
+                self._reader().run("fp_kick", self.S * self.n, x=self.x.buf.b, v=self.v.buf.b, dt=h, row=self.force_row)
             if k < 2 or blown:  # from the third substep on, nothing in it changes
                 self._write_info(h, wake or moved, sleep_on, blown)
             rest = p.substeps - k if k >= 2 and not blown else 1  # the ones left are all alike: one submit

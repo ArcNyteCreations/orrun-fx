@@ -308,6 +308,10 @@ def _namespace(parts: dict, ref: str) -> dict:
             for key in ("attach_to", "pulls"):
                 if isinstance(p.get(key), str) and p[key]:
                     p[key] = ", ".join(rn(x) if x in nodes else x for x in (y.strip() for y in p[key].split(",")) if x)
+            if isinstance(p.get("weights"), str) and p["weights"]:
+                from ..coupling.forces import rename_weights
+
+                p["weights"] = rename_weights(p["weights"], lambda x: rn(x) if x in nodes else x)
         new_nodes[rn(nid)] = n
     # graph-wide view state (the display flag) stays the scene's own: a reference brings nodes, not a view
     out_g = {"nodes": new_nodes,

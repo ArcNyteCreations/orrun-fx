@@ -103,7 +103,7 @@ class HairSolver:
                     self._missed[name] = self._missed.get(name, 0.0) + h
                 continue
             s.set_air_field(self._field)
-            s.set_air_forces(self._forces)
+            s.set_air_forces(self._forces, name)
             s.step(h)
 
     # -- activity regions (core/activity.py) ------------------------------------------------------------
@@ -150,7 +150,7 @@ class HairSolver:
             steps = max(1, math.ceil(t * self.fps * self.want() - 1e-9))
             s = self.solvers[name]
             s.set_air_field(self._field)
-            s.set_air_forces(self._forces)
+            s.set_air_forces(self._forces, name)
             for _ in range(steps):
                 s.step(t / steps)
             self.catch_up_steps += steps

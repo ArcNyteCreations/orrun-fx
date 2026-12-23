@@ -248,6 +248,7 @@ class FibreSolver:
         self._vane = self._arr(vane.ravel(), 1)
         self._rest_vn = self._arr(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), 3)
         self.air_forces: Any = None  # the scene's force objects (coupling.forces.ForceField), set by set_air_forces
+        self.force_row = 0  # and its row of weights there
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
@@ -346,16 +347,21 @@ class FibreSolver:
         on this solver's device, or None for still air (plus ``params.wind``)."""
         self.air_field = field
 
-    def set_air_forces(self, field) -> None:
-        """Feel the wind of the scene's force objects (docs/FORCES.md), or None."""
+    def set_air_forces(self, field, name: str = "") -> None:
+        """Feel the scene's force objects (docs/FORCES.md), or None; ``name``: what their weights call this hair."""
         self.air_forces = field
+        self.force_row = 0 if field is None else field.row(name)
+
+    def _pushed(self) -> bool:
+        """Whether a force acts on the fibres' mass itself (a push, a spring): such hair stays awake."""
+        return self.air_forces is not None and self.air_forces.has_pull(WHO, self.force_row)
 
     def _force_wind(self, x: np.ndarray) -> np.ndarray:
         """Wind of the force objects at points ``x``, where a gas solver's air does not carry it already."""
         f = self.air_forces
         if f is None:
             return np.zeros_like(x)
-        u, w = f.wind(x, WHO)
+        u, w = f.wind(x, WHO, rows=self.force_row)
         dry = 1.0 if self.wet is None else 1.0 - self.wet.phi.numpy()[: len(x)]
         return (u * (w**0.75 * dry)[:, None]).astype(np.float32)  # with its grip, as forces.slang's fibre_wind
 

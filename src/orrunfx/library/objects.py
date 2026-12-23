@@ -19,6 +19,7 @@ import numpy as np
 
 from ..core import network_edit as NE
 from ..core import nodegraph as G
+from ..coupling.forces import rename_weights
 from .store import LibraryError
 
 # A placed node's own position settings (others are moved by a Transform node after them, or can't be moved).
@@ -372,6 +373,8 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
                 for p, v in list(g.nodes[k]["params"].items()):
                     if p in ("attach_to", "weld") and isinstance(v, str) and v:
                         g.set_param(k, p, _new_name(v, names))
+                    elif p == "weights" and v and g.nodes[k]["type"] == "force":
+                        g.set_param(k, p, rename_weights(v, lambda x: _new_name(x, names)))
                     elif p == "pulls" and v:
                         g.set_param(k, p, ", ".join(_new_name(x.strip(), names) for x in v.split(",") if x.strip()))
             if not still:

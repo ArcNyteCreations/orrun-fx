@@ -152,7 +152,7 @@ class GasDomainSolver:
         """Force objects blow the smoke along (docs/FORCES.md)."""
         from ..gas.blow import Blow
 
-        self.blow = Blow(field)
+        self.blow = Blow(field, field.row(self.domain), 1.0 / self.fps)
         self.gas.forces.insert(0, self.blow)  # before the drag of what flies in this air
         if self.mixture is not None:
             self.mixture.wind = field

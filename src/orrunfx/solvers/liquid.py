@@ -292,15 +292,15 @@ class LiquidSolver:
 
     def set_forces(self, field) -> None:
         """Feel the scene's force objects (docs/FORCES.md): spray flies with the wind, a stirring force turns the water,
-        magnets pull the bodies they take for iron."""
+        pushes, springs and the like act on all of it, magnets on the bodies they take for iron."""
         from ..coupling.forces import FEELS
         from ..coupling.forces_gpu import PointForces
         from ..simkit.prims import buffer
 
-        pulled = {b.name: field.magnets(b) for b in self.bodies}
-        rows = [(a, b, float(pulled[n])) for n, (a, b) in self.ranges.items() if pulled.get(n)]
+        rows = [(a, b, float(field.row(n))) for n, (a, b) in self.ranges.items()]
         self._wind = field
         self._blow = SimpleNamespace(points=PointForces(self.c.dev, field, FEELS["water"], rp=self.c.rp), rows=len(rows),
+                                     named=np.array([int(r[2]) for r in rows] or [0]),
                                      iron=buffer(self.c.dev, 0, np.array(rows or [(0, 0, 0)], np.float32)))
 
     def _pushed(self, dt: float) -> bool:
@@ -308,10 +308,10 @@ class LiquidSolver:
         from ..coupling.forces import FEELS
 
         field, who, b = self._wind, FEELS["water"], self._blow
-        air, pull = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0, b.rows > 0 and field.has_pull(who)
+        air, pull = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0, field.has_pull(who, b.named)
         if not self.c.n or not (air or pull):
             return False
-        felt, speed = b.points.water(self.c, dt, b.iron, b.rows if pull else 0, air)
+        felt, speed = b.points.water(self.c, dt, b.iron, b.rows, air)
         self.c.max_speed = max(self.c.max_speed, speed)
         return felt
 

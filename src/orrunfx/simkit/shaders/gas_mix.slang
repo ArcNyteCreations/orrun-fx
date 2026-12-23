@@ -23,7 +23,7 @@ static const int SMOKE = 32;  // coupling/forces.py FEELS["smoke"]: the forces t
 // g2 (gas_mix_g2p, when i4 is not 0): the scene's force objects (forces.slang); i4 who this material is among those they act on
 // i0 particles, i1 kind (0 MPM, 1 water), i2 tiles with sums, i3 the source's place (stats: int64 2 + i3, its share of the
 // impulse)
-static const int REC = 4;  // grain density, 1 / grain size, particle mass, spare
+static const int REC = 4;  // grain density, 1 / grain size, particle mass, its row of force weights (forces.slang)
 
 // material of particle i, or -1 when it is gone
 int material(Args* A, int i)
@@ -219,7 +219,7 @@ ENTRY void gas_mix_g2p(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             float grip = 1.0;
             if (A.i[4] != 0)  // and with the scene's force objects (g2 holds them)
             {
-                Air a = force_air((float*)A.g2, x, A.i[4], 0, SMOKE);
+                Air a = force_air((float*)A.g2, x, A.i[4], int(rec[3]), 0, SMOKE);
                 vr += min(a.w, 1.0) * a.u;
                 grip = max(a.w, 1.0);
             }

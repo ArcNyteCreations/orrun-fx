@@ -13,8 +13,8 @@ from ..simkit.readback import fetch
 from ..simkit.vkreplay import Replay
 from .forces import ForceField
 
-ENTRIES = ("fp_air", "fp_wind", "fp_water", "fp_under")
-PUSH = struct.Struct("<7Q4i4f")
+ENTRIES = ("fp_air", "fp_wind", "fp_kick", "fp_water", "fp_under")
+PUSH = struct.Struct("<7Q4i2f2i")
 FEW = 1500  # points below which numpy is quicker than a round trip to the GPU
 
 
@@ -30,26 +30,26 @@ class PointForces:
         self.x = self.out = None
 
     def run(self, kernel: str, n: int, *, x, v=None, flag=None, out=None, iron=None, rows: int = 0, air: int = 1,
-            dt: float = 0.0, drag: float = 0.0) -> None:
+            dt: float = 0.0, drag: float = 0.0, row: int = 0) -> None:
         at = lambda b: int((b if b is not None else self.dummy).device_address)  # noqa: E731
         rec = self.rp.record()
         try:
             rec.dispatch(self.k[kernel], n, PUSH.pack(at(self.field.buffer(self.dev)), at(x), at(v), at(flag), at(out), at(iron),
-                                                      at(self.moved), n, self.who, rows, int(air), dt, drag, 0.0, 0.0))
+                                                      at(self.moved), n, self.who, rows, int(air), dt, drag, int(row), 0))
             rec.end()
             rec.submit()
         finally:
             rec.free()
 
-    def air(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """``ForceField.air`` at points held in numpy."""
+    def air(self, x: np.ndarray, row: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``ForceField.air`` at points of one row, held in numpy."""
         n = len(x)
         if n < FEW:
-            return self.field.air(x, self.who)
+            return self.field.air(x, self.who, row)
         if self.x is None or self.x.size < 12 * n:
             self.x, self.out = buffer(self.dev, 12 * n), buffer(self.dev, 20 * n)
         self.x.copy_from_numpy(np.ascontiguousarray(x, np.float32).view(np.uint8).ravel())
-        self.run("fp_air", n, x=self.x, out=self.out)
+        self.run("fp_air", n, x=self.x, out=self.out, row=row)
         a = fetch(self.dev, self.out).view(np.float32)[: 5 * n].reshape(n, 5)
         return a[:, :3].astype(float), a[:, 3].astype(float), a[:, 4].astype(float)
 

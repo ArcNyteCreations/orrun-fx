@@ -399,6 +399,7 @@ class UnifiedClothSolver(ClothSolver):
         self._sync_field_parts()
         f = self._forces()
         water = self._water_drag(dt)
+        self._force_push(f, dt * n)
         wind = self._force_wind(f)
         if water is not None or wind is not None:
             c = (self._drag() if wind is None else wind).astype(np.float64)
@@ -469,11 +470,23 @@ class UnifiedClothSolver(ClothSolver):
     # -- the scene's force objects (docs/FORCES.md) ------------------------------------------------------------
     def set_forces(self, field) -> None:
         self._wind = field
+        self._wind_rows = self._force_rows(field)
+
+    def _force_push(self, f: np.ndarray, dt: float) -> None:
+        """Add to ``f`` what acts on the cloth's mass: pushes, springs, drag, magnets."""
+        from ..coupling.forces import FEELS, kick
+
+        field, who = getattr(self, "_wind", None), FEELS["cloth"]
+        if field is None or not self.core.m.n or not field.has_pull(who, self._wind_rows):
+            return
+        x, v = self.core.positions().astype(float), self.core.velocities().astype(float)
+        mass = self.model.particle_mass.numpy()
+        f += ((mass / dt)[:, None] * (kick(v, field.act(x, v, who, self._wind_rows), dt) - v)).astype(np.float32)
 
     def _force_wind(self, f: np.ndarray) -> np.ndarray | None:
         """Add the pull of the wind of force objects to ``f``; returns the drag that goes with it (the cloth's own, more
         where a force grips harder), or None when none blows."""
-        from ..coupling.forces import FEELS
+        from ..coupling.forces import FEELS, slip_at
 
         field, who = getattr(self, "_wind", None), FEELS["cloth"]
         if field is None or not field.has_air(who) or self.air_drag <= 0 or not self.core.m.n:
@@ -483,8 +496,19 @@ class UnifiedClothSolver(ClothSolver):
 
             self._blow = SimpleNamespace(points=PointForces(self.core.dev, field, who))
         x = self.core.positions().astype(float)
-        u, w = field.wind(x, who, self._blow.points)
+        rows = self._wind_rows
+        same = bool(len(rows)) and bool((rows == rows[0]).all())
+        u, w = field.wind(x, who, self._blow.points, rows=int(rows[0]) if same else rows)
         w = w * field.dry(x)
+        slip = slip_at(field.recs, x, who, field.weights(rows))
+        if slip.any():  # only the wind square to the sheet
+            tris = np.asarray(self.core.m.tri, np.int64)
+            n = np.zeros_like(x)
+            face = np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]])
+            for k in range(3):
+                np.add.at(n, tris[:, k], face)
+            n /= np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
+            u = u - slip[:, None] * (u - (u * n).sum(1)[:, None] * n)
         f += ((self._drag() * w)[:, None] * u).astype(np.float32)
         return self._drag() * np.maximum(w, 1.0)
 

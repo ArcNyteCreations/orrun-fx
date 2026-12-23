@@ -264,11 +264,12 @@ class MpmSolver:
         self._listener = exchange
 
     def set_forces(self, field) -> None:
-        """Feel the scene's force objects (docs/FORCES.md): wind carries loose grains, magnets pull what counts as iron."""
+        """Feel the scene's force objects (docs/FORCES.md): wind carries loose grains, pushes, springs and the like
+        act on all of it, magnets on what counts as iron."""
         from ..coupling.forces import STEP
         from ..gas.mixture import grain_record
 
-        rows = [(*grain_record(m, 0.5 * self.c.dx)[:2], float(field.magnets(b)), m.density)
+        rows = [(*grain_record(m, 0.5 * self.c.dx)[:2], float(field.row(b)), m.density)
                 for b, m in zip(self.bodies, self.materials, strict=True)]
         self._wind = field
         self._grains = np.array(rows or [(1.0, 1.0, 0.0, 1.0)], np.float64)
@@ -280,7 +281,10 @@ class MpmSolver:
 
         field, who = self._wind, FEELS["sand"]
         air = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0
-        pull = field.top_pull(who) if field.has_pull(who) and self._grains[:, 2].any() else 0.0
+        pull = 0.0
+        if field.has_pull(who, self._grains[:, 2].astype(int)):
+            box = getattr(self, "domain", None)
+            pull = field.top_pull(who) if box is None else field.top_pull(who, box.lo, box.hi)
         top = field.top_speed(who) if air else 0.0
         # the most a grain picks up in the call: Newton's drag at the full speed, and all of it where the force stirs
         gain = dt * 0.33 * AIR_DENSITY * float(np.max(self._grains[:, 1] / self._grains[:, 0])) * top
