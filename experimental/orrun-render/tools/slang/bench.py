@@ -128,7 +128,7 @@ def instanced_scene(n_side=100, w=W, h=H, seed=1):
 def slang_render(scene, api, spp, seed, **kw):
     from orrunrender.slang import SlangRenderer
 
-    return SlangRenderer(scene, api, **kw).render(spp, seed=seed)
+    return SlangRenderer(scene, api, still=True, **kw).render(spp, seed=seed)
 
 
 def hair_scene(kind, res=RES):

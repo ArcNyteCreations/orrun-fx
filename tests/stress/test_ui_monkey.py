@@ -2427,7 +2427,9 @@ def run_monkey(app, w, errors, seed, steps):
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_monkey(app, window, errors, seed):
+def test_monkey(app, window, errors, seed, vulkan):
+    """(Needs a Vulkan device, as every PC the app runs on has: without one each sim the monkey adds is an error. GitHub's
+    Windows machines have none; there ui-stress installs the app's lavapipe and runs 30 seeds a night.)"""
     run_monkey(app, window, errors, seed, STEPS)
 
 
