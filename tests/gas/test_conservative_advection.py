@@ -69,6 +69,13 @@ def _cook(kind: str, params: dict) -> Scene:
     return sc
 
 
+def test_a_new_domain_solves_its_air_in_full_and_the_ready_made_fires_take_the_fast_air():
+    """On the fast air a fan 12 cm in radius on 5 cm voxels moved hair half as far (tests/hair/test_hair_air.py)."""
+    assert [d.air for d in _cook("gas_domain", {}).gas_domains] == ["full"]
+    for fire in ("campfire", "torch", "candle", "wreckage_fire"):
+        assert [d.air for d in _cook("pyro_preset", {"preset": fire}).gas_domains] == ["fast"], fire
+
+
 def test_new_nodes_are_conservative_and_old_files_keep_maccormack():
     for kind, params in (("gas_domain", {"lo": (0, 0, 0), "hi": (0.8, 0.8, 0.8)}),
                          ("pyro_preset", {"preset": "torch", "scale": 0.5})):

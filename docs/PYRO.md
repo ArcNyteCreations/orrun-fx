@@ -104,11 +104,12 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 
 ### Fine fire over coarser air
 
-`GasDomain.air: fast` (Gas Domain v4 default) solves the air and its pressure on voxels twice `voxel_size`, and smoke,
+`GasDomain.air: fast` (what the ready-made fires use; a new Gas Domain starts on `full`) solves the air and its pressure on voxels twice `voxel_size`, and smoke,
 heat, fuel, air and soot on `voxel_size` (the split of Wētā's Kora, Stomakhin et al. 2026). The pressure solve is about four
 fifths of a step, and it has an eighth of the voxels. The swirls the coarse air cannot hold are put back as a
 divergence-free noise as strong as its subgrid energy says (`GasSettings.detail`, `gas_swirl`), carried along by the hot
-gas. In code: `solver.cg` is the grid the channels live on, `solver.grid` the air's; without a split they are one object.
+gas. A fan or jet only a few voxels wide is too small for the coarse air: one 2.4 voxels in radius moved hair half as far
+as it does with `full`, so use `full` where such a push matters. In code: `solver.cg` is the grid the channels live on, `solver.grid` the air's; without a split they are one object.
 
 With the split, one fine tile of still gas stays awake round the fire and the air keeps the full `pad`. The awake tiles are
 chosen again only once the fastest gas could have crossed half that margin, or a source has moved or changed size (`_tiles_hold`).
