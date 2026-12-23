@@ -61,15 +61,15 @@ CASES = {"campfire": 4.0, "torch": 2.0, "wreckage_fire": 6.0, "candle": 0.6}  # 
 OFF = 0.25  # how far height and puffing may be from the measured laws
 
 
-def case(preset: str) -> dict:
-    """``fire_gate.fire``'s arguments for a preset as it ships, on fine fire over coarser air."""
+def case(preset: str, turbulence: float | None = None) -> dict:
+    """``fire_gate.fire``'s arguments for a preset as it ships (or in livelier or calmer air), fine fire over coarser air."""
     from orrunfx.gas.presets import build
 
     dom, (src,) = build(preset, "fire", real=True)
     assert dom.combustion == "oxygen" and dom.air == "fast" and (not dom.turbulence or np.isclose(dom.turbulence_size, 2.0 * src.noise_size))
     return dict(q_kw=src.fire_power, size=tuple(src.size), dx=2.0 * dom.voxel_size, box=(dom.hi[0], dom.hi[2]),
                 shape=int(src.shape == "box"), temperature=src.temperature, vorticity=dom.vorticity, cooling=dom.cooling,
-                smoke=dom.soot, turbulence=dom.turbulence, noise=src.noise, noise_size=src.noise_size, split=True)
+                smoke=dom.soot, turbulence=dom.turbulence if turbulence is None else turbulence, noise=src.noise, noise_size=src.noise_size, split=True)
 
 
 def misses(preset: str, m: dict, want_height: float, want_hz: float) -> list[str]:
@@ -128,10 +128,15 @@ def report(name: str, s, wall: float, what: str) -> None:
 
 
 def main() -> int:
-    old_campfire()
+    # "campfire=1.2,1.6 torch": only these, the first in air stirred by each of these [m/s^2]
+    asked = [(n, float(v)) if v else (n, None) for a in sys.argv[1:] for n, _, vs in [a.partition("=")] for v in vs.split(",")]
+    if not asked:
+        old_campfire()
     bad = 0
-    for name, secs in CASES.items():
-        c = case(name)
+    for name, stir in asked or [(n, None) for n in CASES]:
+        secs, c = CASES[name], case(name, stir)
+        if stir is not None:
+            print(f"FIRE_GATE {name} at turbulence {stir}:", flush=True)
         t = time.perf_counter()
         s = fg.fire(**c)
         m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.3, 0.5, 0.65, 0.8, 0.9, 1.0)])
