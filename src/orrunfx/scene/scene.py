@@ -58,7 +58,7 @@ class Settings:
     # before format 24. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"
     # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
-    # False in files saved before format 27: there the Water's box is the piece of sea simulated, as saved.
+    # False in files saved before format 28: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
@@ -74,7 +74,7 @@ class RenderSettings:
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
     viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14),
-    adaptive sampling, a time limit and clamping (format 16). Never part of the simulation (format 12)."""
+    adaptive sampling, a time limit and clamping (format 16), glare (format 27). Never part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -98,6 +98,12 @@ class RenderSettings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
+    # format 27 (orrunrender.glare): the share of the light a lens spreads round bright things (0 = off), the radius
+    # that holds half of it as a share of the picture's longer side, the points of the star (0 = none) and its turn
+    glare: float = 0.0
+    glare_size: float = 0.03
+    glare_streaks: int = 0
+    glare_angle: float = 0.0
 
 
 @dataclass
@@ -750,6 +756,8 @@ class GasDomain:
     # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
     # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
     advection: str = "conservative"
+    # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
+    glow: dict = field(default_factory=dict)
     # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
     # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
     engine: str = "simkit"
@@ -870,7 +878,7 @@ class LiquidBody:
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
     1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 makes it a
     wind-blown sea (flip/ocean.py): the box's top is still water's level, and full water places itself round the things
-    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 27
+    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 28
     (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
     the box, with ``whitecaps`` (1: as much of it as such a wind covers).
