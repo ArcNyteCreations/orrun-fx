@@ -13,7 +13,8 @@ import logging
 import os
 import threading
 import weakref
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -30,7 +31,7 @@ _HOST = {"f": np.float32, "i": np.int32, "b": np.uint32}
 _ARRAY = {"f": np.float64, "i": np.int64, "b": bool}
 MAX_FAILS = 3  # GPU failures before point code stays in NumPy
 _fails = 0
-STATS = {"kernels": 0, "steps": 0, "uploads": 0, "fetches": 0}
+STATS = {"kernels": 0, "steps": 0, "uploads": 0, "fetches": 0, "moved": 0, "waits": 0}
 
 
 def gpu():
@@ -165,14 +166,22 @@ def _budget() -> int:
     return int(mb) << 20 if mb else min(max(_gpu.memory // 4, 1 << 30), 4 << 30)
 
 
+def _headroom(budget: int) -> int:
+    """How far below the budget the oldest frames start to move, so that the next frames find room."""
+    return min(budget // 4, 512 << 20)
+
+
 def _keep_in_budget(new: Column) -> None:
-    """Frames of a simulation are kept: past ``ORRUNFX_POINTS_MB`` the oldest columns move to memory, some at a time."""
-    global _held
+    """Frames of a simulation are kept: past ``ORRUNFX_POINTS_MB`` the oldest columns move to memory. A thread of its own
+    moves them, ahead of time; only when it can't keep up does a new column wait for it."""
+    global _held, _moving
     _on_gpu[id(new)] = weakref.ref(new)
     _held += new.nbytes
     budget = _budget()
-    if _held <= budget:
+    start = budget - _headroom(budget)
+    if _held <= start:
         return
+    _land()
     live, total = [], 0
     for k, r in list(_on_gpu.items()):
         c = r()
@@ -181,25 +190,70 @@ def _keep_in_budget(new: Column) -> None:
         else:
             live.append((k, c))
             total += c.nbytes
-    out = []
-    if total > budget:
-        for k, c in live:
-            if total <= budget - budget // 32 or c is new:
-                break
-            out.append((k, c))
-            total -= c.nbytes
-    read = [c for _k, c in out if c._array is None and c._host is None and c.n]
-    if read:
-        STATS["fetches"] += len(read)
-        got = _gpu.fetch_all([(c._buf, c.n * c.size, _HOST[c.kind]) for c in read])
-        for c, a in zip(read, got, strict=True):
-            c._host = a
-    for k, c in out:
-        if c._array is None and c._host is None:
-            c._host = np.zeros(0, _HOST[c.kind])
-        c._buf = None
+    batch, size = [], 0
+    for k, c in live:
+        if total <= start - budget // 32 or c is new:
+            break
         del _on_gpu[k]
+        total -= c.nbytes
+        if c._array is not None or c._host is not None or not c.n:  # (in memory already)
+            if c._array is None and c._host is None:
+                c._host = np.zeros(0, _HOST[c.kind])
+            c._buf = None
+            continue
+        batch.append(c)
+        size += c.nbytes
+        if size >= _BATCH:
+            _move(batch, size)
+            batch, size = [], 0
+    if batch:
+        _move(batch, size)
     _held = total
+    while _held + _moving > budget and _moves:
+        STATS["waits"] += 1
+        _land(wait=True)
+
+
+_BATCH = 32 << 20  # bytes that move together
+_moves: deque = deque()  # (future, [(column, its buffer, its kind)], bytes), oldest first
+_moving = 0  # bytes in there
+_mover: ThreadPoolExecutor | None = None
+
+
+def _move(cols: list, size: int) -> None:
+    global _mover, _moving
+    if _mover is None:
+        _mover = ThreadPoolExecutor(1, thread_name_prefix="points-off-card")
+    # (the columns weakly: what nobody needs any more need not be kept; the buffers stay until they are read)
+    rows = [(weakref.ref(c), c._buf) for c in cols]
+    _moves.append((_mover.submit(_gpu.move_out, [(c._buf, c.n * c.size, _HOST[c.kind]) for c in cols]), rows, size))
+    _moving += size
+    STATS["moved"] += len(cols)
+
+
+def _land(wait: bool = False) -> None:
+    """Takes over what has arrived in memory (under ``_LOCK``); ``wait``: at least the oldest batch."""
+    global _held, _moving
+    while _moves and (wait or _moves[0][0].done()):
+        done, rows, size = _moves.popleft()
+        wait = False
+        _moving -= size
+        try:
+            got = done.result()
+        except Exception as e:  # noqa: BLE001 - they stay on the card, and are tried again with later ones
+            log.warning("points could not move off the graphics card: %s", e)
+            for r, _b in rows:
+                c = r()
+                if c is not None and c._buf is not None:
+                    _on_gpu[id(c)] = r
+                    _held += c.nbytes
+            continue
+        for (r, b), a in zip(rows, got, strict=True):
+            c = r()
+            if c is not None and c._buf is b:
+                if c._array is None and c._host is None:
+                    c._host = a
+                c._buf = None
 
 
 class Job:

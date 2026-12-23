@@ -12,7 +12,7 @@ import numpy as np
 
 from ..core import pointprog as PP
 from .prims import Kernels, Scan, buffer
-from .readback import _MemProps, fetch_all
+from .readback import _MemProps, _Reader, fetch_all
 from .vkreplay import _FUNC, _VP, Replay, _Api, _loader
 
 _PTR = {"f": "float", "i": "int", "b": "uint"}
@@ -79,6 +79,7 @@ class PointGpu:
         self.rp = Replay(device)
         self.kernels: dict[str, object] = {}
         self.scan: Scan | None = None
+        self._mover: _Reader | None = None
 
     # -- buffers ----------------------------------------------------------------------------------------------
     def upload(self, a: np.ndarray):
@@ -93,6 +94,14 @@ class PointGpu:
     def fetch_all(self, parts: list) -> list[np.ndarray]:
         """The first ``words`` of each (buffer, words, dtype), with one wait."""
         got = fetch_all(self.device, [(b.chunk, 4 * w, b.offset) if isinstance(b, Slice) else (b, 4 * w, 0) for b, w, _t in parts])
+        return [a.view(t) for a, (_b, _w, t) in zip(got, parts, strict=True)]
+
+    def move_out(self, parts: list) -> list[np.ndarray]:
+        """:meth:`fetch_all` for one thread beside the one that runs programs: it has a command buffer and memory of its own."""
+        if self._mover is None:
+            self._mover = _Reader(self.device)
+        got = self._mover.fetch([(int((b.chunk if isinstance(b, Slice) else b).native_handle.value), 4 * w, b.offset if isinstance(b, Slice) else 0)
+                                 for b, w, _t in parts])
         return [a.view(t) for a, (_b, _w, t) in zip(got, parts, strict=True)]
 
     def _run(self, record) -> None:

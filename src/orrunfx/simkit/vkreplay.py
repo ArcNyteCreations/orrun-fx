@@ -156,7 +156,8 @@ class _Api:
         self.CmdWriteTimestamp = gd(b"vkCmdWriteTimestamp", None, _VP, _U32, _U64, _U32)
         self.CreatePipelineLayout = gd(b"vkCreatePipelineLayout", i, _VP, C.POINTER(_PlCI), _VP, C.POINTER(_U64))
         self.DestroyPipelineLayout = gd(b"vkDestroyPipelineLayout", None, _VP, _U64, _VP)
-        self.QueueSubmit = gd(b"vkQueueSubmit", i, _VP, _U32, C.POINTER(_SubmitI), _U64)
+        # With Python's lock held: a queue takes one submit at a time, and other threads (and SlangPy) submit to it too
+        self.QueueSubmit = C.PYFUNCTYPE(i, _VP, _U32, C.POINTER(_SubmitI), _U64)(lib.vkGetDeviceProcAddr(self.dev, b"vkQueueSubmit"))
         self.CreateFence = gd(b"vkCreateFence", i, _VP, C.POINTER(_FenceCI), _VP, C.POINTER(_U64))
         self.DestroyFence = gd(b"vkDestroyFence", None, _VP, _U64, _VP)
         self.WaitForFences = gd(b"vkWaitForFences", i, _VP, _U32, C.POINTER(_U64), _U32, _U64)
