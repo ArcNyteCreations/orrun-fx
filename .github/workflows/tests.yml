@@ -461,7 +461,7 @@ jobs:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
           restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
-      - name: Hide Vulkan as well as CUDA (PC runner)
+      - name: Hide Vulkan as well as CUDA, fewer workers (PC runner)
         # NVIDIA's Windows driver crashes a process that opens a Vulkan device while CUDA is hidden, as the test steps
         # below hide it (issue 665). With a missing driver file those tests skip, as on GitHub's Windows machines.
         # A step of its own, so that hosted machines never get these variables, not even empty.
@@ -469,6 +469,8 @@ jobs:
         run: |
           echo 'VK_DRIVER_FILES=C:\no-vulkan-driver.json' >> "$GITHUB_ENV"
           echo 'VK_ICD_FILENAMES=C:\no-vulkan-driver.json' >> "$GITHUB_ENV"
+          # its 32 threads would get as many workers, which starve each other and whoever uses the PC
+          echo 'PYTEST_XDIST_AUTO_NUM_WORKERS=8' >> "$GITHUB_ENV"
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         if: env.RUN_TESTS == 'true'
         env:
@@ -477,8 +479,6 @@ jobs:
           # CPU check: on the PC hide the RTX 4090, so xdist workers don't each open a CUDA context
           # beside the GPU runner's job, and the PC runs the same CPU paths as GitHub's Windows machines.
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
-          # the PC has 32 threads, and as many workers starve each other (and whoever uses the PC)
-          PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}
           # quick check on PRs (no slow simulations); main and the nightly run it all
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
         run: python -m pytest -q -n auto --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
