@@ -223,12 +223,12 @@ def force(e: Engine, key: str) -> None:
     else:
         for i, (x, y) in enumerate([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0)]):
             e.create_object("breakable", f"steel{i}", position=[0.12 * x, 0.12 * y, 0.036], half_extents=[0.035] * 3, material="steel",
-                            pieces=2, strength=1000.0)
+                            pieces=2, strength=1000.0, anchored="off")
         for i, (x, y) in enumerate([(-0.42, -0.2), (0.4, -0.26), (-0.14, -0.42), (0.36, 0.3), (-0.34, 0.32)]):
             e.create_object("breakable", f"wood{i}", position=[x, y, 0.046], half_extents=[0.045] * 3, material="oak", pieces=2,
-                            strength=1000.0)
+                            strength=1000.0, anchored="off")
         e.create_force("magnet", "force", position=[0.0, 0.0, 0.32])
-        e.set_param("force", "boost", 25.0)
+        e.set_param("force", "boost", 10.0)
         e.step(30)
         look(e, [0.0, 0.0, 0.2], 1.7, 25.0, 12.0)
         e.apply_light_preset("product")
