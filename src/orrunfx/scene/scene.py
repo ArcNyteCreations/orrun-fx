@@ -58,7 +58,7 @@ class Settings:
     # before format 24. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"
     # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
-    # False in files saved before format 28: there the Water's box is the piece of sea simulated, as saved.
+    # False in files saved before format 29: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
@@ -653,6 +653,13 @@ class Character:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
+    # format 28 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
+    # ``layers`` [{name, mode, weight, mute, channels}] as the store's, channel names without the character's;
+    # ``contacts`` [{joint, start, end, state "hold" | "free"}] what the animator says is planted or not;
+    # ``live`` [{start, end}] spans whose in-betweens are worked out from the keys (feet held, inside the limits)
+    layers: list[dict] = field(default_factory=list)
+    contacts: list[dict] = field(default_factory=list)
+    live: list[dict] = field(default_factory=list)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -676,12 +683,27 @@ class Character:
             if old != float(value) and self.channels:
                 st = AS.rescale_fps({"channels": {f"c/{p}": c for p, c in self.channels.items()}}, old, float(value))
                 object.__setattr__(self, "channels", {p[2:]: c for p, c in st["channels"].items()})
+            if old != float(value):
+                from ..anim import layers as AL
+
+                f = float(value) / old
+                object.__setattr__(self, "layers", AL.rescale(self.layers, f))
+                for n in ("contacts", "live"):
+                    object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
+                                                 for x in getattr(self, n)])  # fmt: skip
             return
+        was = [k.time * self.fps for k in self.keys] if (self.live or self.contacts) and name in ("keys", "channels") else None
         object.__setattr__(self, name, value)
         if name in ("keys", "muscles"):
             self._channels_from_view()
         elif name == "channels":
             self._view_from_channels()
+        if was is not None:  # live in-betweens stay between the keys they were made for
+            from ..anim import layers as AL
+
+            now = sorted(k.time * self.fps for k in self.keys)
+            object.__setattr__(self, "live", AL.follow(self.live, sorted(was), now))
+            object.__setattr__(self, "contacts", AL.follow_contacts(self.contacts, sorted(was), now))
 
     def _channels_from_view(self) -> None:
         from ..anim import character as AC
@@ -878,7 +900,7 @@ class LiquidBody:
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
     1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 makes it a
     wind-blown sea (flip/ocean.py): the box's top is still water's level, and full water places itself round the things
-    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 28
+    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 29
     (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
     the box, with ``whitecaps`` (1: as much of it as such a wind covers).
@@ -1500,6 +1522,11 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         from ..anim.curve import check_channel
 
         d["channels"] = {str(p): check_channel(c) for p, c in dict(d["channels"]).items()}
+    from ..anim import layers as AL
+
+    d["layers"] = AL.check(d.get("layers") or [])
+    d["contacts"] = AL.check_spans(d.get("contacts") or [], contact=True)
+    d["live"] = AL.check_spans(d.get("live") or [])
     if "fps" in d:
         d["fps"] = float(d["fps"])
         if not (0 < d["fps"] < 1e6):

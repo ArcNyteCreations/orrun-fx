@@ -50,7 +50,8 @@ Every `.orrun` file starts with its format:
 | 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
 | 26 | `characters[].tier` may be `"tissue"`: simulated muscle, fat and skin, with its settings in `flesh` ([FLESH.md](FLESH.md)). Older files have no such character: their tiers play as saved |
 | 27 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
-| 28 | `settings.open_water`: the sea's full water places itself round the things in it, nothing solid lies at sea level, and water takes the faster pressure solve ([LIQUID.md](LIQUID.md) "Open water"). `ocean_reach` and `whitecaps` on Water, and `flow`, `flow_rate`, `roughness` and `map_cell` for rivers. Older files get it off: the Water's box is the piece of sea simulated, on the ground at z = 0, as saved |
+| 28 | Characters get `layers` (over their own channels), `contacts` (spans a joint is held or free) and `live` (spans between keys worked out as they play), all in the character's frames; a key can carry a breakdown mark ([ANIMATION.md](ANIMATION.md)). Older files have none and play the same; a scene-level layer aimed at a character stays unused, as before |
+| 29 | `settings.open_water`: the sea's full water places itself round the things in it, nothing solid lies at sea level, and water takes the faster pressure solve ([LIQUID.md](LIQUID.md) "Open water"). `ocean_reach` and `whitecaps` on Water, and `flow`, `flow_rate`, `roughness` and `map_cell` for rivers. Older files get it off: the Water's box is the piece of sea simulated, on the ground at z = 0, as saved |
 
 ## Node versions
 

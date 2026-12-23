@@ -55,6 +55,41 @@ The skeleton every rig shares is `orrunfx.skeleton` (joints with DOFs and limits
 organs attached to joints, correctives); `attach_to_body` binds it to an imported mesh without touching its rest
 points ([plans/rig-foundation.md](plans/rig-foundation.md)).
 
+## Animating a character
+
+Select a character, turn on **Pose** (Animate workspace) and drag any joint: the whole body follows inside its
+anatomical limits, the feet that stand stay put and the weight stays over them. Click a joint to pin it (filled green).
+`Whole body` off goes back to bending one limb.
+
+- **Fill in-betweens:** keying a pose makes the frames to the keys on either side *live*: worked out from the two keys
+  every time they are asked for, so they follow every change. Feet that stand at both keys stay put, feet that move take
+  a step. Bake turns them into ordinary keys.
+- **In-between slider:** puts this frame part of the way between its neighbours and keys it as a *breakdown* (hollow
+  diamond), which keeps its place between them when they are retimed.
+- **Physics ghost:** a purple figure and a path for the centre of mass: in the air the arc gravity gives between
+  take-off and landing, on the ground a path the feet can carry. Orange is off, green is fine, grey can't be judged (no
+  take-off or landing in range). It never changes a key; Accept writes a layer `physics` with a strength. The root turns
+  about the vertical only, so flips keep their spin.
+- **Layers** play over the keys (`add` or `replace`, with a weight and mute) and can be baked into them.
+- **Dope Sheet** (Timeline): objects and characters in one sheet; a character opens into limbs, joints and channels.
+  Search, only selected, breakdowns, the physics bar, planted feet as a line. The wheel scrolls when the drawer is low.
+- **Curves:** the picked joint's channels, with handles to drag (Shift: one side alone).
+
+From code, each is one command and one undo step:
+
+```
+pose_key("hero", 0, pose={}, root=[0, 0, 0, 0])
+pose_drag("hero", "pelvis", [0, 0, -0.16], frame=8, relative=True, live=True)   # a crouch, feet planted
+pose_key("hero", 14, pose={}, root=[0, 0, 0, 0], live=True)
+pose_key("hero", 20, pose={}, root=[0, -0.2, 0.13, 0])                          # a hop
+pose_key("hero", 26, pose={}, root=[0, -0.4, 0, 0])
+pose_key("hero", 40, pose={}, root=[0, -0.4, 0, 0])
+anim_tween("hero", 4, 0.7)                                                      # most of the way down by frame 4
+physics_ghost("hero")["spans"]                                                  # what is off, where and by how much
+physics_accept("hero", weight=0.8)
+anim_score("hero")                                                              # foot slide, balance, flight, limits
+```
+
 ## Expressions
 
 A small, safe subset of Python, evaluated every frame. Only numbers, arithmetic, comparisons, `a if c else b` and these names work, so a scene file can never run code:
@@ -84,6 +119,7 @@ An expression is checked when it is set: a typo, an unknown name, a reference to
 - **Properties:** every number field has a keyframe button. A hollow diamond adds a key on the current frame; a filled one (a key on this frame) removes it; a dot inside means the channel is animated; an *f* means an expression. Animated fields have a coloured left edge (yellow on a key, green when animated, teal for an expression). Editing an animated field keys the current frame. Right-click a field for Insert/Delete keyframe, Add/Edit expression and Clear animation.
 - **Curves editor** (tabbed with the Node Editor and Spreadsheet): the selected node's channels as curves. Drag keys (Shift: value only, Ctrl: frame only), double-click a curve to add a key, right-click a key for its interpolation or Delete, X deletes the selected key. Several channels are each scaled to fit (N, or the header button, toggles this). Expression channels draw dashed.
 - **Timeline:** the selected node's keys show as diamonds on the ruler.
+- **Handles:** a selected key's handles drag in the Curves editor (Shift: one side alone).
 
 ## For agents
 

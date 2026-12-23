@@ -193,7 +193,11 @@ def _list_frame(kind: str, xs: list, ys: list, fps: float) -> float:
             if x.get("fps") != y.get("fps") or not x.get("fps"):
                 return 0
             seen = ("channels", "keys", "muscles")
-            first = min(first, _channels_frame(x["channels"], y["channels"], fps / float(x["fps"])))
+            scale = fps / float(x["fps"])
+            same = _channels_frame(x["channels"], y["channels"], scale)
+            # live in-betweens are worked out from the keys round them: a span the change touches changes from its start
+            spans = [s for s in [*(x.get("live") or []), *(y.get("live") or [])] if s["start"] * scale < same <= s["end"] * scale + 1e-6]
+            first = min(first, same, *(max(0, math.floor(s["start"] * scale + 1e-6)) for s in spans))
             if first <= 0:
                 return 0
         for f in x:
