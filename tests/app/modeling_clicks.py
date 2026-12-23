@@ -124,7 +124,7 @@ class Hand:
         if self.real:
             g = w.mapToGlobal(QPoint(round(at[0]), round(at[1])))
             s = w.devicePixelRatioF()
-            there = lambda: math.dist(self.seen.at, (g.x(), g.y())) <= 2  # noqa: E731
+            there = lambda: math.dist(self.seen.at, (g.x(), g.y())) <= 0.75  # noqa: E731 - a scaled screen rounds it
             if there():
                 return
             origin = w.screen().geometry().topLeft()
@@ -397,8 +397,9 @@ class Run:
         x, y = h.px((0.05, -0.08, TOP))
         took, still = [], 0.0
         for i in range(16):
-            was, t = v.overlay_field, time.perf_counter()
+            was, deep, t = v.overlay_field, cm.cut.depth, time.perf_counter()
             h.move((x, y + 4 + 2 * i))
+            assert cm.cut.depth != deep, "the mouse moved and the cut did not"
             last = time.perf_counter()
             still = max(still, last - t)
             while v.overlay_field is was and last - t < 5:
