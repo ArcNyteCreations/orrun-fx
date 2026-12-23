@@ -27,7 +27,7 @@ OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
             "format22-pyro-preset-v3.orrun": ["candle"],
             "format22-pyro-preset-v4.orrun": ["candle"], "format19-open-smoke-and-sand.orrun": ["air"],
             "format21-water-crate-air.orrun": ["air"], "format23-water-crate-air.orrun": ["air"],
-            "format22-before-weather.orrun": ["smoke"],
+            "format22-before-weather.orrun": ["smoke"], "format27-before-forces.orrun": ["air"],
             # from before the particle nodes could run on the card
             "format25-before-effects-particles.orrun": ["particle_source", "force_vortex", "force_point", "force_drag",
                                                         "particle_step", "particle_kill"]}
