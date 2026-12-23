@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The window's cameras: looking through one, the Cameras panel, the views beside it, moving a camera with the view (docs/CAMERAS.md)."""
 
-import time
-
 import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPointF, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from orrunfx_testing import wait_until  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -26,12 +25,9 @@ def win():
 
 
 def settle(app, w, least=5):
-    end = time.monotonic() + 60
     for _ in range(least):
         app.processEvents()
-    while w.pending and time.monotonic() < end:
-        app.processEvents()
-        time.sleep(0.005)
+    wait_until(lambda: not w.pending, 60, pump=app.processEvents, step=0.005)
     for _ in range(least):
         app.processEvents()
 

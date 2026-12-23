@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An object's display settings in the viewport (app/object_marks.py, docs/BLENDER_OBJECT_PROPS.md)."""
 
-import time
-
 import numpy as np
 import pytest
 
@@ -13,6 +11,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from orrunfx.app import object_marks as MK  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx.core.snapshot import snapshot  # noqa: E402
+from orrunfx_testing import wait_until  # noqa: E402
 
 
 @pytest.fixture
@@ -72,7 +71,10 @@ def test_a_motion_path_follows_the_recorded_frames(engine):
 @pytest.fixture(scope="module")
 def win():
     from orrunfx.app.main_window import MainWindow
+    from orrunfx.app.vk.viewport import vulkan_available
 
+    if not vulkan_available():
+        pytest.skip("no Vulkan device (GPU or lavapipe): no pictures of the view")
     app = QApplication.instance() or QApplication([])
     w = MainWindow()
     assert app is QApplication.instance()
@@ -88,12 +90,10 @@ def win():
 
 
 def go(w):
-    app, end = QApplication.instance(), time.monotonic() + 60
+    app = QApplication.instance()
     for _ in range(5):
         app.processEvents()
-    while w.pending and time.monotonic() < end:
-        app.processEvents()
-        time.sleep(0.005)
+    wait_until(lambda: not w.pending, 60, pump=app.processEvents, step=0.005)
     for _ in range(5):
         app.processEvents()
 
