@@ -14,7 +14,7 @@ def flood(cell, ground, **kw):
     from orrunfx.simkit import device
     from orrunfx.simkit.vkreplay import Replay
 
-    dev = device.make_device()
+    dev = device.sim_device()
     f = Flood(dev, Replay(dev), cell, lambda x, y: np.broadcast_to(ground(x, y), np.shape(x)).astype(float), **kw)
     f.open()
     return f

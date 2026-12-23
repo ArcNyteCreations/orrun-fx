@@ -9,16 +9,6 @@ import pytest
 pytest.importorskip("slangpy")
 
 
-@pytest.fixture(scope="module")
-def vulkan():
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 def test_the_water_takes_exactly_the_impulse_the_cloth_hands_it(vulkan):
     """No gravity, no walls: a cloth point's impulse spread over a call's substeps comes out as the particles'
     momentum change (within 10%: the pressure solve's free surface, held at zero pressure, trades a little

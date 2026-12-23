@@ -76,6 +76,8 @@ OVERDUE_DEFAULT = 90.0  # minutes, for a job with no successful history yet
 # which is the first line of defence. December 2026: docs-only and test-impact PR runs finish in 1-5 min, which
 # dragged the "usual" time down until the watchdog cancelled healthy 24-minute full runs.
 OVERDUE_FLOOR = 60.0
+PART_FLOOR = 85.0  # the suite's Linux parts may run 80 minutes in the merge queue (tests.yml)
+TEST_PART = re.compile(r"^ubuntu-latest / Python \S+ part \d+$")
 USUAL_MIN_SAMPLE = 5.0  # minutes: shorter successes skipped their steps or ran a small selection
 FLAKY_TITLE = "flaky test"  # annotation title written by tests/conftest.py
 FLAKY_ISSUE = "Flaky test: "
@@ -138,17 +140,17 @@ def usual_minutes(history: Iterable[tuple[str, float]]) -> dict[str, float]:
     return {k: sorted(v)[min(len(v) - 1, int(len(v) * 0.9))] for k, v in by.items() if v}
 
 
-def overdue_limit(usual: float | None) -> float:
+def overdue_limit(usual: float | None, name: str = "") -> float:
     if usual is None:
         return OVERDUE_DEFAULT
-    return max(usual * OVERDUE_FACTOR, usual + OVERDUE_MIN_EXTRA, OVERDUE_FLOOR)
+    return max(usual * OVERDUE_FACTOR, usual + OVERDUE_MIN_EXTRA, PART_FLOOR if TEST_PART.match(name) else OVERDUE_FLOOR)
 
 
 def is_overdue(job: dict, usual: float | None, now: _dt.datetime) -> bool:
     if job.get("status") != "in_progress" or not job.get("started_at"):
         return False
     ran = (now - _parse(job["started_at"])).total_seconds() / 60
-    return ran > overdue_limit(usual)
+    return ran > overdue_limit(usual, job.get("name") or "")
 
 
 def failure_cause(job: dict, log_tail: str = "") -> str:
@@ -339,7 +341,8 @@ def health(runs: list[dict], jobs: list[dict], hours: float, now: _dt.datetime, 
     stuck = 0
     for j in js:
         m = minutes(j.get("started_at"), j.get("completed_at"))
-        if j.get("conclusion") == "cancelled" and j.get("runner_name") and m and m > overdue_limit(usual.get(job_key(runs_by[j["run_id"]]["name"], j["name"]))):
+        if j.get("conclusion") == "cancelled" and j.get("runner_name") and m and m > overdue_limit(
+                usual.get(job_key(runs_by[j["run_id"]]["name"], j["name"])), j["name"]):
             stuck += 1
     queue = sorted(q for j in js if (q := minutes(j.get("created_at"), j.get("started_at"))) is not None and q >= 0)
     pr_tests = sorted(m for r in ok if r["name"] == "tests" and r.get("event") == "pull_request"

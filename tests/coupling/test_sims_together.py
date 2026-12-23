@@ -12,16 +12,6 @@ pytest.importorskip("slangpy")
 SCENES = Path(__file__).parent.parent / "data" / "scenes"
 
 
-@pytest.fixture
-def vulkan():
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 def load(together: bool):
     from orrunfx.core.commands import Engine
 
