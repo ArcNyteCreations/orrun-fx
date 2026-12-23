@@ -136,15 +136,15 @@ def fissure(out: Path) -> dict:
     e.new_character("figure", tier="far")
     _stomp(e, "figure")
     ground = e.create_object("breakable", "ground", position=[0, -4.5, -0.3], half_extents=[4.5, 7.0, 0.3], material="concrete",
-                             pieces=1, shards=900, dust_cloud=1.0, breaks=0)["name"]
+                             pieces=1, shards=900, dust_cloud=0.12, breaks=0)["name"]
     path = [[-0.12, -0.35, 0], [0.5, -2.2, 0], [-0.7, -4.6, 0], [0.4, -7.0, 0], [1.4, -9.2, 0]]
     curve = e.curve_new("crack_path", path)["node"]
     e.create_fissure(curve=curve, ground=ground, start=LAND, speed=11.0, width=0.45, branches=6, lift=0.18, burst=0.6)
     # the mark it has to reach
     e.create_object("breakable", "mark", position=[1.4, -9.2, 0.6], half_extents=[0.25, 0.25, 0.6], material="stone", pieces=30,
-                    shards=600, active_from=LAND)
+                    shards=600, dust_cloud=0.3, active_from=LAND)
     e.apply_light_preset("golden_hour", subject="figure")
-    return _clip(e, out, "fissure", 60, {"eye": [4.6, -8.6, 2.6], "target": [0.1, -3.6, 0.35], "fov": 44}, (8, 14, 18, 26, 40, 60))
+    return _clip(e, out, "fissure", 60, {"eye": [7.6, -6.4, 5.2], "target": [0.7, -4.9, 0.2], "fov": 44}, (8, 14, 18, 26, 40, 60))
 
 
 PARTS = {f.__name__: f for f in (wall, fissure, glass, plate, pieces)}
