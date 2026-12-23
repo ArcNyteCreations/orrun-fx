@@ -22,13 +22,13 @@ from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 
 # name -> (what stands there, how it is looked at, light preset, vertical field of view)
 SHOTS = {
-    "ground_eye": ("rocky_highlands", ("walk", 1.6, 5.0), "golden_hour", 45.0),
+    "ground_eye": ("rocky_highlands", ("walk", 1.6, 5.0), "clear_noon", 45.0),
     "ground_low": ("rocky_highlands", ("walk", 0.3, 1.6), "golden_hour", 40.0),
     "desert_low": ("stony_desert", ("walk", 0.3, 1.8), "golden_hour", 40.0),
     "boulder": ("rock:granite_boulder", ("round", 2.6, 28.0, 9.0), "golden_hour", 32.0),
     "arch": ("rock:sandstone_arch", ("round", 2.0, 24.0, 6.0), "clear_noon", 38.0),
     "cliff": ("granite_peaks", ("face", 32.0), "clear_noon", 50.0),
-    "wide": ("red_canyon", ("over", 1500.0), "golden_hour", 42.0),
+    "wide": ("red_canyon", ("at", (-1450.0, -200.0, 330.0), (0.0, 130.0, 150.0)), "golden_hour", 42.0),
 }
 TILE = {"wide": (3072.0, 4.0), "cliff": (512.0, 1.0)}  # tile size and far cell, else 256 m at 2 m
 CLIP = int(os.environ.get("ORRUNFX_CLIP_FRAMES", "48"))
@@ -64,17 +64,15 @@ def heights(t, half: float, cell: float):
 
 def stand(t, how: tuple) -> tuple:
     """(eye, target) of a way to look at terrain ``t``: on foot on easy ground with the high ground ahead (``walk``), before the
-    steepest face (``face``), or from the air (``over``)."""
+    steepest face (``face``), or from a spot given (``at``)."""
     import numpy as np
 
     from orrunfx.terrain.ground import reader
 
     kind, *v = how
     h = lambda x, y: float(reader(t, 0.25)(np.array([x]), np.array([y]))[0])  # noqa: E731
-    if kind == "over":
-        x, y, z, *_ = heights(t, v[0], 25.0)
-        top = float(z.max())
-        return (-0.62 * v[0], -0.72 * v[0], top + 0.22 * v[0]), (0.1 * v[0], 0.15 * v[0], float(np.median(z)))
+    if kind == "at":
+        return v[0], v[1]
     x, y, z, s, gx, gy = heights(t, 90.0, 3.0)
     if kind == "walk":
         near = np.hypot(x, y) + 400.0 * np.clip(s - 0.12, 0, None)  # the easiest ground near the middle
@@ -177,8 +175,9 @@ def settled(app, w, most: float = 1200.0) -> None:
     _wait(app, most, lambda: time.time() - t0 > 1.0 and w.geo_jobs.idle and not w.busy and not w.pending)
 
 
-def rendered(app, w, samples: float = 8.0, most: float = 1500.0) -> None:
-    """The Rendered view, drawn and left still for ``samples`` seconds."""
+def rendered(app, w, samples: float = 20.0, most: float = 1500.0) -> None:
+    """The Rendered view, drawn again and again for ``samples`` seconds so that it follows the light and clears up (a
+    window nobody sees gets no paint events of its own)."""
     w.set_shading("rendered")
     vp, t0 = w.viewport, time.time()
     while vp._rendered is None or vp._rendered.sv is None:
@@ -190,7 +189,11 @@ def rendered(app, w, samples: float = 8.0, most: float = 1500.0) -> None:
             raise RuntimeError("Rendered never drew")
         time.sleep(0.05)
     print(f"Rendered drew after {time.time() - t0:.1f} s", flush=True)
-    _wait(app, samples)
+    t0 = time.time()
+    while time.time() - t0 < samples:
+        app.processEvents()
+        vp.render_to_image()
+        time.sleep(0.02)
 
 
 def close(w) -> int:
@@ -204,19 +207,22 @@ def close(w) -> int:
 
 
 def shot(name: str) -> int:
+    import numpy as np
+
     what, how, light, fov = SHOTS[name]
     app, w = window()
     t0 = time.time()
     eye, target = place(w, what, how, TILE.get(name, (256.0, 2.0)), fine=0.5 if name == "wide" else 0.0125)
     settled(app, w)
     print(f"{name}: built in {time.time() - t0:.1f} s, eye {eye}, target {target}", flush=True)
-    w.send("apply_light_preset", name=light, set_view=True)
+    lo, hi = (np.asarray(v, float) for v in w.engine.field(w.engine.scene.graph["display"]).bounds())
+    toward = (lo + hi) / 2 + 100 * (np.asarray(eye, float) - np.asarray(target, float))
+    w.send("apply_light_preset", name=light, set_view=True, eye=toward.tolist())  # the sun by the way the camera looks
+    settled(app, w)
     aim(w.viewport.camera, eye, target, fov)
     w.viewport.show_grid = False
     if os.environ.get("ORRUNFX_SHOT_WINDOW", "1") != "0":
         rendered(app, w)
-        aim(w.viewport.camera, eye, target, fov)
-        _wait(app, 8.0)
         _emit(w.grab().toImage(), f"{name}_window")
     film(w, name)
     return close(w)
@@ -297,6 +303,8 @@ def main() -> int:
     print("downloads:", store.install_many([c for c in wanted if not store.status(c).installed]), flush=True)
     store.activate()
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    if sys.platform == "win32":  # that platform finds no fonts by itself
+        env.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
     for part in parts.split(",") if parts else (*SHOTS, "catch_up", "clip"):

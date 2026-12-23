@@ -5816,6 +5816,7 @@
    "spacing": 25.0,
    "tilt": 0.0,
    "tilt_direction": 0.0,
+   "vary": 0.0,
    "warp": 8.0,
    "warp_scale": 400.0
   }

@@ -283,12 +283,13 @@ def _terrain_amplify(ctx, inputs, p):
       params={"spacing": _m("Layer height", 0.1, 1000.0, (2.0, 100.0), 0.5, 1),
               "amount": _m("Amount", 0.0, 1.0, (0.0, 1.0), 0.01, 2, ""),
               "sharpness": _m("Sharpness", 1.0, 20.0, (1.0, 10.0), 0.1, 1, "", "Flat benches and steep risers"),
+              "vary": _m("Uneven", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "", "Layers of their own thickness and hardness: hard ones stand as walls, soft ones as slopes"),
               "tilt": _m("Tilt", -1.0, 1.0, (-0.2, 0.2), 0.001, 3, "", "Dip of the layers (rise per metre)"),
               "tilt_direction": _m("Dip direction", -360.0, 360.0, (0.0, 360.0), 1.0, 0, "°"),
               "warp": _m("Warp", 0.0, 1000.0, (0.0, 50.0), 0.5, 1),
               "warp_scale": _m("Warp size", 1.0, 1e5, (50.0, 2000.0), 10.0, 0),
               "min_slope": _m("Min slope", 0.0, 2.0, (0.0, 0.5), 0.01, 2, "", "Slope (rise/run) where benches start")},
-      defaults={"spacing": 25.0, "amount": 0.6, "sharpness": 4.0, "tilt": 0.0, "tilt_direction": 0.0, "warp": 8.0,
+      defaults={"spacing": 25.0, "amount": 0.6, "sharpness": 4.0, "vary": 0.0, "tilt": 0.0, "tilt_direction": 0.0, "warp": 8.0,
                 "warp_scale": 400.0, "min_slope": 0.08},
       summary="Rock layers every {spacing}")  # fmt: skip
 def _terrain_strata(ctx, inputs, p):

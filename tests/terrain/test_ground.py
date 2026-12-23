@@ -168,6 +168,8 @@ def test_rings_meet_without_a_step_and_without_holes(hills):
 
 
 def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
+    from scipy.ndimage import maximum_filter, minimum_filter
+
     x, y = HERE
     box = (x - 48, y - 48, x + 48, y + 48)
     spec = {"path": [([[x, y]], 0.0)], "near": 0.5, "radius": 200.0}
@@ -191,7 +193,11 @@ def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     skin = TC.Cliffs(mesas, mesas.stages[-1]).skin(box)
     p = np.stack([gx, gy, h], 1)
     level = skin.at(p)[:, 5] <= 0
-    assert level.any() and slope[level].max() < 45
+    steep = level & (slope >= 45)  # only at a wall's foot, where a cut would leave a fin of ground standing before it
+    assert level.any() and steep.sum() < 0.1 * (slope >= 45).sum()
+    H = h.reshape(44, 44)
+    low, high = (f(H, 9).ravel() for f in (minimum_filter, maximum_filter))
+    assert ((h - low) / (high - low))[steep].max() < 0.5
     lo, hi = h.min() - 4, h.max() + 6
     calm = level & (slope < 20)
     np.testing.assert_allclose(_top(ref, gx[calm], gy[calm], lo, hi), _top(plain, gx[calm], gy[calm], lo, hi), atol=0.25)

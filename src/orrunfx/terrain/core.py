@@ -491,13 +491,25 @@ def _strata(h, x, y, s, seed):
                                                                      3, salt=41)
     u = z / spacing
     f = np.floor(u)
+    vary = float(s.get("vary", 0.0))
+    deep = 1.0
+    if vary > 0:  # beds of their own thickness, some hard (a wall over a bench), some soft (a plain slope)
+        from ..rocks.noise import unit3
+
+        rnd = lambda i, k: unit3(i.astype(np.int64), np.full(i.shape, 17 + k, np.int64), np.zeros(i.shape, np.int64), int(seed) + 41)  # noqa: E731
+        edge = lambda i: i + 0.8 * vary * (rnd(i, 0) - 0.5)  # noqa: E731
+        f = f - (u < edge(f)) + (u >= edge(f + 1))
+        low, high = edge(f), edge(f + 1)
+        t = np.clip((u - low) / (high - low), 0.0, 1.0)
+        spacing = spacing * (high - low)
+        u, deep = f + t, 1.0 - vary * rnd(f, 1)
     t = u - f
     sharp = float(s.get("sharpness", 4.0))
     # a smooth step per band: flat bench, steep riser
     a = fexp(sharp * flog(t))
     b = fexp(sharp * flog(1.0 - t))
     step = a / (a + b)
-    return (f + step - u) * spacing * float(s.get("amount", 0.6))
+    return (f + step - u) * spacing * float(s.get("amount", 0.6)) * deep
 
 
 def _noise(x, y, s, seed):

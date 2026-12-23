@@ -451,8 +451,8 @@ def corner_weights(values: np.ndarray, coord: np.ndarray, find) -> np.ndarray:
     the middles of 2-cell voxels: each corner is the mean of the voxels round it, neighbours' included.
     ``find(coords) -> rows`` (-1 absent)."""
     n = len(coord)
-    pad = np.zeros((n, 6, 6, 6, 8), np.float32)
-    have = np.zeros((n, 6, 6, 6), np.float32)
+    pad = np.zeros((n, 6, 6, 6, 8), np.uint16)  # 0 where there is no brick
+    have = np.zeros((n, 6, 6, 6), np.uint8)
     rng = {-1: (slice(0, 1), slice(3, 4)), 0: (slice(1, 5), slice(0, 4)), 1: (slice(5, 6), slice(0, 1))}
     for oz in (-1, 0, 1):
         for oy in (-1, 0, 1):
@@ -463,15 +463,15 @@ def corner_weights(values: np.ndarray, coord: np.ndarray, find) -> np.ndarray:
                     continue
                 (dz, sz), (dy, sy), (dx, sx) = rng[oz], rng[oy], rng[ox]
                 pad[on, dz, dy, dx] = values[j[on]][:, sz, sy, sx]
-                have[on, dz, dy, dx] = 1.0
-    acc, cnt = np.zeros((n, 5, 5, 5, 8), np.float32), np.zeros((n, 5, 5, 5), np.float32)
+                have[on, dz, dy, dx] = 1
+    acc, cnt = np.zeros((n, 5, 5, 5, 8), np.uint16), np.zeros((n, 5, 5, 5), np.uint8)
     for dz in (0, 1):
         for dy in (0, 1):
             for dx in (0, 1):
                 s = np.s_[:, dz:dz + 5, dy:dy + 5, dx:dx + 5]
-                acc += pad[s] * have[s][..., None]
+                acc += pad[s]
                 cnt += have[s]
-    return np.rint(acc / np.maximum(cnt, 1)[..., None]).astype(np.uint8).reshape(n, 125, 8)
+    return np.rint(acc / np.maximum(cnt, 1)[..., None].astype(np.float32)).astype(np.uint8).reshape(n, 125, 8)
 
 
 # -- packing for the shader -----------------------------------------------------------------------------------------

@@ -106,7 +106,7 @@ _FLAT = {"uplift": 0.02, "uplift_variation": 0.3, "years": 5.0e5, "steps": 20, "
 _LOW = {"uplift": 0.4, "years": 3.0e6, "steps": 50, "base_relief": 40.0, "uplift_scale": 1800.0, "talus": 36.0}
 _HIGH = {"uplift": 1.0, "m": 0.33, "years": 8.0e6, "steps": 90, "talus": 42.0, "thermal_iterations": 60, "base_relief": 300.0,
          "uplift_scale": 3500.0, "uplift_variation": 1.4, "diffusion": 0.01}
-_RED = {"rock": "sandstone", "scree": "scree", "dirt": "sand"}
+_RED = {"rock": "sandstone", "scree": "sand", "dirt": "sand"}
 
 
 def _shape(shape, center, radius, height, **kw):
@@ -157,14 +157,14 @@ _add("red_canyon", "Red rock canyon", "Tall sandstone walls in steps down to a r
      [_shape("plateau", (0.0, 0.0), 4600.0, 420.0, edge=0.1),
       {"kind": "spline", "spline": "river", "points": "-3300 600; -1500 -300; 0 200; 1400 -500; 3300 300", "width": 150.0, "soft": 60.0,
        "depth": 25.0, "grade": 0.002, "strength": 0.5}],
-     [{"kind": "strata", "spacing": 55.0, "amount": 0.75, "sharpness": 7.0, "warp": 8.0}, _cliffs("sandstone", 7.0, 40.0),
+     [{"kind": "strata", "spacing": 70.0, "amount": 0.85, "sharpness": 6.0, "vary": 0.9, "warp": 8.0}, _cliffs("sandstone", 7.0, 40.0),
       _p("fbm", 0.8, 24.0), _mat(_RED, grass=0.05), _rocks(9.0, 0.35, 0.4, 2.5, "scree")])
 _add("monument_buttes", "Monument buttes", "Lone sandstone buttes and spires over red sand.", (192, 30.0),
      {**_FLAT, "talus": 72.0},
      [_shape("mesa", c, r, h, mode="pin", strength=0.8, edge=e) for c, r, h, e in (
          ((-1000.0, 500.0), 330.0, 260.0, 0.35), ((900.0, 300.0), 260.0, 280.0, 0.4), ((-100.0, -1000.0), 420.0, 240.0, 0.3),
          ((1500.0, -900.0), 130.0, 230.0, 0.6), ((-1600.0, -700.0), 160.0, 210.0, 0.6))],
-     [{"kind": "strata", "spacing": 38.0, "amount": 0.6, "sharpness": 6.0}, _cliffs("sandstone", 7.0, 42.0), _p("dunes", 1.6, 55.0, stretch=(1.0, 2.0)),
+     [{"kind": "strata", "spacing": 45.0, "amount": 0.7, "sharpness": 6.0, "vary": 0.8}, _cliffs("sandstone", 7.0, 42.0), _p("dunes", 1.6, 55.0, stretch=(1.0, 2.0)),
       _mat(_RED, grass=0.04, dry=True), _rocks(10.0, 0.25, 0.3, 1.8)])
 _add("salt_flat", "Salt flat", "A dead-level pan of cracked crust with hills on the horizon.", (192, 30.0),
      {**_FLAT, "base_relief": 1.0},

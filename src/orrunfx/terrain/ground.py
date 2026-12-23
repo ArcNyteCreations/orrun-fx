@@ -16,7 +16,6 @@ What makes the rings one surface:
 from __future__ import annotations
 
 import hashlib
-import functools
 import math
 import os
 import threading
@@ -34,7 +33,7 @@ from .core import MATERIALS, Terrain
 from .fmath import bicubic, bilinear, smoothstep
 from .noise import fbm, gradient
 from .shapes import polyline_query
-from .view import with_rocks
+from .view import SolidView
 
 VERSION = 1  # of the built ground: bump when the same settings give other bricks
 BRICK = 8
@@ -692,7 +691,7 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
         if len(M):
             root.instance(st, M)
     root.lipschitz = max(r.lipschitz for r in root.refs)
-    root.view_store = functools.cache(lambda: with_rocks(whole, list(rocks), placed))
+    root.view_store = SolidView(whole, list(rocks), placed)
     root.terrain_tile = HeightTile.encode(H, i0, j0, cell)
     whole.terrain_tile = root.terrain_tile
     return root

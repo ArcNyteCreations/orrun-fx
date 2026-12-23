@@ -26,6 +26,7 @@ from .fmath import bilinear, smoothstep
 
 DEFAULTS = {"rock": "sandstone", "block": 3.0, "depth": 0.6, "slope": 42.0, "fallen": 0.4, "ledges": 1.0, "crack": 1.0,
             "rough": 1.0, "strength": 1.0}
+SLIVER = 0.3  # a block whose middle stands this far before its face (of its own half width) falls out whole
 SOFT = 9.0  # degrees either side of the slope they start at
 
 
@@ -68,10 +69,9 @@ class Skin:
         tris = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
         lo = float(cl.s["slope"])
         self.wall = smoothstep(lo - SOFT, lo + SOFT, np.degrees(np.arccos(np.clip(nz, -1, 1)))).ravel()
-        # a wall's foot stays under the ground before it
-        w = max(int(round(0.8 * cl.small / c)), 1)
-        rise = h - minimum_filter(h, 2 * w + 1) - 0.8 * w * c
-        self.m = self.wall * np.clip(rise / (0.8 * cl.small), 0, 1).ravel()
+        # how far a spot stands over the ground before it, once near by and once farther out: what slopes gently has none
+        rise = [h - minimum_filter(h, 2 * w + 1) - 0.8 * w * c for w in (max(int(round(f * cl.small / c)), 1) for f in (0.8, 2.0))]
+        self.m = self.wall * np.clip(rise[0] / (0.8 * cl.small), 0, 1).ravel()  # a wall's foot stays under that ground
         steep = tris[(self.wall[tris] > 0.5).any(1)]
         self.any = len(steep) > 0
         self.wide: dict[int, tuple] = {}  # :meth:`spans`' filters by width
@@ -82,6 +82,9 @@ class Skin:
         dist, f, bary = MeshQuery(self.p, steep, engine_=kind).query(self.p)
         top = (self.p[steep[f], 2] * bary).sum(1)
         self.m = np.maximum(self.m, np.clip(1 - np.abs(dist) / (1.5 * cl.core), 0, 1) * np.clip((self.p[:, 2] - top) / cl.small + 1.0, 0, 1))
+        # no hollow is cut lower than the ground before the wall: it would stand there as a fin
+        rise = np.maximum(np.maximum(*rise), 0).ravel()
+        self.m = np.minimum(self.m, rise / (1.3 * cl.core * self.n[:, 2]))
         self.tris, self.mesh = tris, MeshQuery(self.p, tris, engine_=kind)
         self._grid(box)
 
@@ -211,6 +214,7 @@ class Cliffs:
         self.deep = float(self.s["depth"]) * self.small * 2.2  # how far in the cracks reach
         self.out = 0.45 * self.deep  # the faces stand this far before the terrain's own surface, so it keeps its place
         self.core = 1.7 * self.deep - self.out  # solid rock from here in
+        self.lap = 0.08 * self.small  # how far whole rock runs past a closed crack
         self.read = b / 8  # metres between the terrain samples a block's middle is read from
 
     def fade(self, c: float) -> float:
@@ -231,17 +235,17 @@ class Cliffs:
         return (i + shift + irr * (N.unit3(i, row, np.full_like(i, a), self.seed) - 0.5)) * g
 
     def _cells(self, a: int, x, row):
-        """([(cell, its lower edge, its upper edge)]: the one x is in and its neighbour on the nearer side, how far that is,
-        and how far the edge on its other side)."""
+        """([(cell, its lower edge, its upper edge)]: the one x is in and its neighbours, the nearer first, how far the edge
+        to the nearer is, and how far the other)."""
         shift = N.unit3(row, np.full_like(row, 77 + a), np.zeros_like(row), self.seed) if a < 2 else 0.0
         i = np.floor(x / self.g[a] - shift).astype(np.int64)
         lo, hi = self._edge(a, i, row), self._edge(a, i + 1, row)
         i = i - (x < lo) + (x >= hi)
         lo, hi = self._edge(a, i, row), self._edge(a, i + 1, row)
-        j = i + np.where(x - lo < hi - x, -1, 1)
-        return ((i, lo, hi), (j, self._edge(a, j, row), self._edge(a, j + 1, row))), np.maximum(np.minimum(x - lo, hi - x), 0), np.maximum(x - lo, hi - x)
+        s = np.where(x - lo < hi - x, -1, 1)
+        return tuple((j, self._edge(a, j, row), self._edge(a, j + 1, row)) for j in (i, i + s, i - s)), np.maximum(np.minimum(x - lo, hi - x), 0), np.maximum(x - lo, hi - x)
 
-    def _faces(self, ix, iy, iz, mid, skin):
+    def _faces(self, ix, iy, iz, mid, half, skin):
         """Per block: its face's normal (in the lattice's axes), how far its middle is behind it, and its crack's width."""
         w = mid @ self.R.T
         u1, u2, u3, u4 = (N.unit3(ix, iy, iz * 16 + a, self.seed) for a in range(4))
@@ -262,7 +266,10 @@ class Cliffs:
         bed = N.unit3(iz, np.full_like(iz, 5), np.zeros_like(iz), self.seed + 3)
         back = self.deep * (0.4 * m2 + 0.14 * bed * bed + 0.1 * u2 + gone * (0.25 + 0.4 * u4))
         width = 0.35 + 1.4 * np.clip(2 * torn - 0.6, 0, 1)
-        return n, dm + back - self.out, self.type.crack * float(self.s["crack"]) * 1.1 * self.small * u4**3 * width
+        off = dm + back - self.out
+        # what a face leaves of a block as a thin wedge has fallen too
+        off = np.where(off > SLIVER * (np.abs(n) * half).sum(1), off + 9 * self.small, off)
+        return n, off, self.type.crack * float(self.s["crack"]) * 1.1 * self.small * u4**3 * width
 
     def _block(self, q, d0, ix, iy, iz, edges, skin, k: float) -> np.ndarray:
         """Distance to one block a point: its cell, cut off by its own face."""
@@ -271,7 +278,7 @@ class Cliffs:
         lo = np.stack([e[0][at] for e in edges], 1)
         hi = np.stack([e[1][at] for e in edges], 1)
         mid, half = (lo + hi) / 2, (hi - lo) / 2
-        n, off, crack = self._faces(ix[at], iy[at], iz[at], mid, skin)
+        n, off, crack = self._faces(ix[at], iy[at], iz[at], mid, half, skin)
         box, face = None, off[inv]
         for a in range(3):
             e = q[:, a] - mid[inv, a]
@@ -280,8 +287,8 @@ class Cliffs:
             box = w if box is None else np.maximum(box, w)
         # cracks close a little way behind the face: there the blocks grow into one another and the rock is whole
         gap = crack[inv]
-        gap = gap - (gap + 0.3 * self.small) * np.clip(-face / (0.6 * self.small) - 0.25, 0, 1)
-        return smax(box + gap, np.maximum(face, d0 - 1.5 * self.out), k), face
+        gap = gap - (gap + self.lap) * np.clip(-face / (0.6 * self.small) - 0.25, 0, 1)
+        return smax(box + gap, np.maximum(face, d0 - 1.5 * self.out), k)
 
     def carve(self, p: np.ndarray, ground: np.ndarray, m: np.ndarray, skin: Skin, c: float, use_native: bool | None = None) -> np.ndarray:
         """The distance at world points ``p`` once the cliffs are cut: ``ground`` the fine ground's own, ``m`` (0..1) how
@@ -306,7 +313,7 @@ class Cliffs:
         kind = [*self.g, *self.mass, *self.R[:2, 0], *self.R[:2, 1], min(0.35 + 0.8 * T.irregular, 0.9), small, self.deep,
                 self.out, self.core, (0.05 + 0.25 * T.round) * small, T.crack * float(s["crack"]) * 1.1 * small,
                 float(s["fallen"]), (0.1 + 1.4 * T.bed_cut) * float(s["ledges"]) * small * 0.9,
-                T.rough * 1.4 * float(s["rough"]) * small, float(c)]
+                T.rough * 1.4 * float(s["rough"]) * small, float(c), self.lap]
         waves = N.octaves(self.seed + 101, 1.2 * small, max(2.5 * c, 0.02 * small), T.hurst, T.facet)
         return ([float(v) for v in kind], [N.salt(self.seed + a) for a in (0, 9, 3, 70)],
                 [(*w[:3], N.salt(w[3]), w[4], N.salt(w[5])) for w in waves])
@@ -322,32 +329,31 @@ class Cliffs:
         k = (0.05 + 0.25 * T.round) * self.small
         best = np.full(len(p), np.inf)
         every = np.arange(len(p))
-        # a neighbour's block is at least as far as the crack to it: only points nearer to that crack than to what they
-        # have found so far need to look (the answer is the same as looking at all eight)
+        # a neighbour's block is at least as far as the crack to it, less the ``lap``: only points nearer to that crack than
+        # to what they have found so far need to look (the answer is the same as looking at all 27)
+        lap = self.lap
         cz, gz, far = self._cells(2, q[:, 2], np.zeros(len(p), np.int64))
-        for fz in (0, 1):
-            on = every if fz == 0 else np.nonzero(gz < best)[0]
+        ez = far.copy()
+        for fz in range(3):
+            on = every if fz == 0 else np.nonzero((gz, ez)[fz - 1] - lap < best)[0]
             iz, z0, z1 = (v[on] for v in cz[fz])
-            cy, gy, e = self._cells(1, q[on, 1], iz)
-            far[on] = np.minimum(far[on], e)
-            for fy in (0, 1):
-                w = np.arange(len(on)) if fy == 0 else np.nonzero(gy < best[on])[0]
+            cy, gy, ey = self._cells(1, q[on, 1], iz)
+            far[on] = np.minimum(far[on], ey)
+            for fy in range(3):
+                w = np.arange(len(on)) if fy == 0 else np.nonzero((gy, ey)[fy - 1] - lap < best[on])[0]
                 oy = on[w]
                 iy, y0, y1 = (v[w] for v in cy[fy])
                 jz = iz[w]
-                cx, gx, e = self._cells(0, q[oy, 0], jz * 8191 + iy)
-                far[oy] = np.minimum(far[oy], e)
-                for fx in (0, 1):
-                    u = np.arange(len(oy)) if fx == 0 else np.nonzero(gx < best[oy])[0]
+                cx, gx, ex = self._cells(0, q[oy, 0], jz * 8191 + iy)
+                far[oy] = np.minimum(far[oy], ex)
+                for fx in range(3):
+                    u = np.arange(len(oy)) if fx == 0 else np.nonzero((gx, ex)[fx - 1] - lap < best[oy])[0]
                     if not len(u):
                         continue
                     at = oy[u]
                     ix, x0, x1 = (v[u] for v in cx[fx])
                     edges = ((x0, x1), (y0[u], y1[u]), (z0[w][u], z1[w][u]))
-                    d, f = self._block(q[at], d0[at], ix, iy[u], jz[u], edges, skin, k)
-                    if fx == fy == fz == 0:
-                        own = f
-                    best[at] = np.minimum(best[at], d)
+                    best[at] = np.minimum(best[at], self._block(q[at], d0[at], ix, iy[u], jz[u], edges, skin, k))
         # nobody looked past the farther cracks: rock may start right there
         best = np.minimum(best, np.maximum(far, 0.35 * self.small))
         d = np.minimum(best, d0 + self.core)
@@ -358,7 +364,7 @@ class Cliffs:
             f = bz / th - i
             soft = N.unit3(i, np.full_like(i, 11), np.zeros_like(i), self.seed)
             e = np.clip(np.minimum(f, 1 - f) / 0.25, 0, 1)
-            e = e * np.clip(1.25 + own / (1.2 * self.small), 0, 1)  # worn from outside: not deep in the rock
+            e = e * np.clip(1.25 + d / (1.2 * self.small), 0, 1)  # worn from outside: not deep in the rock
             d = d + (0.1 + 1.4 * T.bed_cut) * float(s["ledges"]) * self.small * 0.9 * soft**3 * e * e * (3 - 2 * e)
         amp = T.rough * 1.4 * float(s["rough"]) * self.small
         if amp > 0:

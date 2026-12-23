@@ -41,7 +41,7 @@ samples it, and every expensive step is cached by content, so changing a late st
 | Terrain Mask | Where something applies: by altitude, slope, flow, curvature, noise, painted strokes or an image; steers uplift, erodibility or a stage's strength |
 | Terrain Detail Erode | Close-up erosion on a fine grid (default 3.75 m), seamless across tiles |
 | Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
-| Terrain Strata | Rock layers and terraces on steep ground |
+| Terrain Strata | Rock layers and terraces on steep ground; *Uneven* gives each its own thickness and hardness |
 | Terrain Noise | 21 patterns (fractals, ridges, dunes, ripples, craters, cracks, terraces, slickrock...) from 9 base noises, mixed in 10 ways |
 | Terrain Image | A height picture, placed, turned, repeated, blurred and mixed in |
 | Terrain Cliffs | Turns steep ground into real cliffs: blocks between cracks, ledges, overhangs, fallen blocks, by rock type |
@@ -121,7 +121,7 @@ blend to one height at their border.
 **Follow Camera** reads the shot camera's whole move ahead and builds the fine ground along it once, so nothing changes while
 the shot plays. *Build in stretches of* splits a very long move: only that part of the way is held at a time, and bricks two
 stretches share are identical, and *Overlap* keeps the place where the ground changes that many metres from the camera. In free flight there is no way to read ahead: with *Also where you fly* the ground catches up
-after the view stops (it is a rebuild, so seconds and not instant).
+after the view stops. It is a rebuild and not instant: about 50 s at 2 cm on an RTX 4080 machine.
 
 **Cliffs** work on the terrain's own distance: where it is steep the rock is cut by its cracks into blocks, and blocks near the
 face stay, sink back or are gone. They are part of the ground and meet it without a join.

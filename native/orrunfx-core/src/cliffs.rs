@@ -18,6 +18,9 @@ use crate::noise::{hash, smooth, waves_at, Wave};
 
 type P3 = [f64; 3];
 
+/// A block whose middle stands this far before its face (of its own half width) falls out whole.
+const SLIVER: f64 = 0.3;
+
 /// The numbers one kind of cliff is made of, in the order `Cliffs._numbers` gives them.
 struct Kind {
     g: P3,
@@ -34,12 +37,13 @@ struct Kind {
     ledge: f64,
     amp: f64,
     cell: f64,
+    lap: f64,       // how far whole rock runs past a closed crack
     adds: [u32; 4], // lattice, masses, beds, torn patches
 }
 
 impl Kind {
     fn new(v: &[f64], adds: &[u32]) -> Option<Kind> {
-        if v.len() != 21 || adds.len() != 4 || v.iter().any(|x| !x.is_finite()) {
+        if v.len() != 22 || adds.len() != 4 || v.iter().any(|x| !x.is_finite()) {
             return None;
         }
         let mass = [v[3] as i64, v[4] as i64, v[5] as i64];
@@ -61,6 +65,7 @@ impl Kind {
             ledge: v[18],
             amp: v[19],
             cell: v[20],
+            lap: v[21],
             adds: [adds[0], adds[1], adds[2], adds[3]],
         })
     }
@@ -104,9 +109,9 @@ struct Cell {
     hi: f64,
 }
 
-/// The cell x is in and its neighbour on the nearer side, how far that is, and how far the edge on its other side.
+/// The cell x is in and its neighbours, the nearer first, how far the edge to the nearer is, and how far the other.
 #[inline]
-fn cells(c: &Kind, a: usize, x: f64, row: i64) -> ([Cell; 2], f64, f64) {
+fn cells(c: &Kind, a: usize, x: f64, row: i64) -> ([Cell; 3], f64, f64) {
     let shift = if a < 2 {
         unit(row, 77 + a as i64, 0, c.adds[0])
     } else {
@@ -118,16 +123,13 @@ fn cells(c: &Kind, a: usize, x: f64, row: i64) -> ([Cell; 2], f64, f64) {
     let (lo, hi) = (edge(i), edge(i + 1));
     i += (x >= hi) as i64 - (x < lo) as i64;
     let (lo, hi) = (edge(i), edge(i + 1));
-    let j = if x - lo < hi - x { i - 1 } else { i + 1 };
+    let s = if x - lo < hi - x { -1 } else { 1 };
     (
-        [
-            Cell { i, lo, hi },
-            Cell {
-                i: j,
-                lo: edge(j),
-                hi: edge(j + 1),
-            },
-        ],
+        [i, i + s, i - s].map(|i| Cell {
+            i,
+            lo: edge(i),
+            hi: edge(i + 1),
+        }),
         (x - lo).min(hi - x).max(0.0),
         (x - lo).max(hi - x),
     )
@@ -220,18 +222,23 @@ fn block(c: &Kind, s: &Skin, ix: Cell, iy: Cell, iz: Cell) -> Block {
     let lost = if gone { 0.25 + 0.4 * u[3] } else { 0.0 };
     let back = c.deep * (0.4 * m2 + 0.14 * bed * bed + 0.1 * u[1] + lost);
     let width = 0.35 + 1.4 * (2.0 * torn - 0.6).clamp(0.0, 1.0);
+    let mut off = dm + back - c.out;
+    let reach: f64 = (0..3).map(|k| n[k].abs() * half[k]).sum();
+    if off > SLIVER * reach {
+        off += 9.0 * c.small; // a thin wedge has fallen too
+    }
     Block {
         mid,
         half,
         n,
-        off: dm + back - c.out,
+        off,
         crack: c.crack * u[3] * u[3] * u[3] * width,
     }
 }
 
-/// Distance to one block, and to the plane of its face.
+/// Distance to one block.
 #[inline]
-fn to_block(c: &Kind, b: &Block, q: P3, d0: f64) -> (f64, f64) {
+fn to_block(c: &Kind, b: &Block, q: P3, d0: f64) -> f64 {
     let (mut face, mut edge) = (b.off, f64::NEG_INFINITY);
     for a in 0..3 {
         let e = q[a] - b.mid[a];
@@ -239,8 +246,8 @@ fn to_block(c: &Kind, b: &Block, q: P3, d0: f64) -> (f64, f64) {
         edge = edge.max(e.abs() - b.half[a]);
     }
     let shut = (-face / (0.6 * c.small) - 0.25).clamp(0.0, 1.0);
-    let gap = b.crack - (b.crack + 0.3 * c.small) * shut;
-    (smax(edge + gap, face.max(d0 - 1.5 * c.out), c.k), face)
+    let gap = b.crack - (b.crack + c.lap) * shut;
+    smax(edge + gap, face.max(d0 - 1.5 * c.out), c.k)
 }
 
 struct Grid<'a> {
@@ -302,32 +309,29 @@ fn cut(
         return ground;
     }
     let q = c.turn([p[0] + v[0], p[1] + v[1], p[2] + v[2]]);
-    let (mut best, mut own) = (f64::INFINITY, 0.0);
-    let (cz, gz, mut far) = cells(c, 2, q[2], 0);
+    let mut best = f64::INFINITY;
+    let (cz, gz, ez) = cells(c, 2, q[2], 0);
+    let mut far = ez;
     for (fz, &iz) in cz.iter().enumerate() {
-        if fz == 1 && gz >= best {
+        if fz > 0 && [0.0, gz, ez][fz] - c.lap >= best {
             break;
         }
-        let (cy, gy, e) = cells(c, 1, q[1], iz.i);
-        far = far.min(e);
+        let (cy, gy, ey) = cells(c, 1, q[1], iz.i);
+        far = far.min(ey);
         for (fy, &iy) in cy.iter().enumerate() {
-            if fy == 1 && gy >= best {
+            if fy > 0 && [0.0, gy, ey][fy] - c.lap >= best {
                 break;
             }
-            let (cx, gx, e) = cells(c, 0, q[0], iz.i.wrapping_mul(8191).wrapping_add(iy.i));
-            far = far.min(e);
+            let (cx, gx, ex) = cells(c, 0, q[0], iz.i.wrapping_mul(8191).wrapping_add(iy.i));
+            far = far.min(ex);
             for (fx, &ix) in cx.iter().enumerate() {
-                if fx == 1 && gx >= best {
+                if fx > 0 && [0.0, gx, ex][fx] - c.lap >= best {
                     break;
                 }
                 let b = have
                     .entry([ix.i, iy.i, iz.i])
                     .or_insert_with(|| block(c, s, ix, iy, iz));
-                let (d, f) = to_block(c, b, q, d0);
-                if fx + fy + fz == 0 {
-                    own = f;
-                }
-                best = best.min(d);
+                best = best.min(to_block(c, b, q, d0));
             }
         }
     }
@@ -337,8 +341,8 @@ fn cut(
         let i = bz.floor();
         let f = bz - i;
         let soft = unit(i as i64, 11, 0, c.adds[0]);
-        let e = (f.min(1.0 - f) / 0.25).clamp(0.0, 1.0)
-            * (1.25 + own / (1.2 * c.small)).clamp(0.0, 1.0);
+        let e =
+            (f.min(1.0 - f) / 0.25).clamp(0.0, 1.0) * (1.25 + d / (1.2 * c.small)).clamp(0.0, 1.0);
         d += c.ledge * soft * soft * soft * e * e * (3.0 - 2.0 * e);
     }
     if c.amp > 0.0 && d.abs() < 1.5 * c.amp + 4.5 * c.cell {
@@ -375,7 +379,7 @@ pub fn cliff_cut<'py>(
             return bad("p must be (n, 3), ground and m (n)");
         }
         let Some(c) = Kind::new(&kind, &adds) else {
-            return bad("kind and adds are 21 and 4 finite numbers");
+            return bad("kind and adds are 22 and 4 finite numbers");
         };
         let mesh = mesh.mesh.clone();
         if normals.as_array().dim() != (mesh.v.len(), 3) {

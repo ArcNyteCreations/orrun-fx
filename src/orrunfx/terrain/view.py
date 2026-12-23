@@ -14,6 +14,18 @@ INDEX = 1 << 24  # brick places the view's index may span (app/field_store.py MA
 LEVELS = 8  # app/field_store.py MAX_LEVELS
 
 
+class SolidView:
+    """Calling it gives the store the Solid view traces, worked out the first time."""
+
+    def __init__(self, whole, rocks: list, placed: list):
+        self.parts, self.store = (whole, rocks, placed), None
+
+    def __call__(self):
+        if self.store is None:
+            self.store = with_rocks(*self.parts)
+        return self.store
+
+
 def with_rocks(whole, rocks: list, placed: list):
     """``whole`` (the far tile) and each of ``rocks`` at its (n, 3, 4) matrices ``placed``."""
     from ..unified.bricks import BAND, BRICK, KEEP, BrickStore, Level, morton

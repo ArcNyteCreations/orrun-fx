@@ -38,14 +38,19 @@ SMOOTH_H = 0.5  # FR3 smooth normals: cube stencil half-width in cells (field.sl
 SMOOTH_H_EDGE = 0.15  # the cube's half size where a corner lands in a sharp-edge cell
 
 
+def _spread(v: np.ndarray) -> np.ndarray:
+    """The low 21 bits of uint64 numbers, two empty bits after each."""
+    v = (v | (v << np.uint64(32))) & np.uint64(0x1F00000000FFFF)
+    v = (v | (v << np.uint64(16))) & np.uint64(0x1F0000FF0000FF)
+    v = (v | (v << np.uint64(8))) & np.uint64(0x100F00F00F00F00F)
+    v = (v | (v << np.uint64(4))) & np.uint64(0x10C30C30C30C30C3)
+    return (v | (v << np.uint64(2))) & np.uint64(0x1249249249249249)
+
+
 def morton(coord: np.ndarray) -> np.ndarray:
     """Morton (z-order) keys, uint64, of int brick coords (n x 3), each coord offset by 2^20 first."""
-    c = (np.asarray(coord, np.int64) + _OFF).astype(np.uint64)
-    key = np.zeros(len(c), np.uint64)
-    for bit in range(21):
-        for axis in range(3):
-            key |= ((c[:, axis] >> np.uint64(bit)) & np.uint64(1)) << np.uint64(3 * bit + axis)
-    return key
+    c = (np.asarray(coord, np.int64) + _OFF).astype(np.uint64) & np.uint64(0x1FFFFF)
+    return _spread(c[:, 0]) | (_spread(c[:, 1]) << np.uint64(1)) | (_spread(c[:, 2]) << np.uint64(2))
 
 
 def oct_decode(q: np.ndarray) -> np.ndarray:
