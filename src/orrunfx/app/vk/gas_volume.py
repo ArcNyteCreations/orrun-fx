@@ -18,7 +18,7 @@ import numpy as np
 
 from .raster import SHADERS
 
-FIRE_EXPOSURE = 40.0  # orrunrender.volume's, for soot that glows by Planck's law (test_gas_looks holds them equal)
+FIRE_EXPOSURE = 100.0  # orrunrender.volume's, for soot that glows by Planck's law (test_gas_looks holds them equal)
 ANISOTROPY = 0.3  # orrunrender.volume.pyro_volume's
 DENSITY_SCALE = 6.0
 FLAME_SCALE = 6.0

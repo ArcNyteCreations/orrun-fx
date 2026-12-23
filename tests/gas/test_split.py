@@ -84,3 +84,27 @@ def test_swirls_add_no_divergence_and_the_energy_they_should():
     assert np.abs(div).max() * 0.05 < 1e-4 * rms * 10
     assert rms == pytest.approx(want, rel=0.15)
     assert FINE_NU < 0.5
+
+
+def test_tiles_are_chosen_again_before_the_gas_can_leave_them():
+    """The awake tiles are kept for a few steps, and a hot rising blob still loses nothing at their edge: it ends where it
+    does when they are chosen every step."""
+    ends = []
+    for every in (False, True):
+        s = _solver()
+        if every:
+            s._tiles_hold = lambda: False
+        chosen = []
+        pick = s.wanted_tiles
+        s.wanted_tiles = lambda pick=pick, chosen=chosen: (chosen.append(1), pick())[1]
+        s.sources = [Source(transform=(0, 0, 0.3, 0, 0, 0, 1), size=(0.2,) * 3,
+                            values={"density": 1.0, "temperature": 600.0})]
+        for _ in range(12):
+            s.step(1 / 48)
+        z = s.cg.active_tiles()[:, 2]
+        ends.append((s.total("density") + s.lost["density"], int(z.max()), len(chosen)))
+        s.close()
+    (held, top, few), (fresh, top2, many) = ends
+    assert few < many
+    assert held == pytest.approx(fresh, rel=0.02)
+    assert abs(top - top2) <= 1

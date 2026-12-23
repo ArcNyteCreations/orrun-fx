@@ -128,7 +128,7 @@ WHITE_LOOKS = ("cloud", "haze")  # media that absorb nothing ("haze": falling ra
 CLOUD_BOUNCES = 1024  # nothing is absorbed: a path scatters until it leaves (some 20 times on average, a few 500)
 
 
-FIRE_EXPOSURE = 40.0  # radiance of opaque 1800 K soot in the pyro look: the one exposure every fire shares
+FIRE_EXPOSURE = 100.0  # radiance of opaque 1800 K soot in the pyro look: the one exposure every fire shares
 
 
 def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot",

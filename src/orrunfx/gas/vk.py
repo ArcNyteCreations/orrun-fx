@@ -12,6 +12,7 @@ so the iteration count and answer match a solve that checked after every iterati
 
 from __future__ import annotations
 
+import functools
 import logging
 
 import math
@@ -76,10 +77,16 @@ def source_volume(src, origin, dx: float, shape=None, closed: int = 63) -> float
     voxel counts between the closed sides ``closed``; None = unbounded) of its coverage clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang
     gas_emit_scalar), so the heat poured in is exactly the asked-for kW whatever the voxel size, also when the
     source pokes out of the domain (the part outside pours nothing)."""
-    c = np.asarray(src.transform[:3], np.float64)
-    q = np.asarray(src.transform[3:7], np.float64)
-    h = np.asarray(src.size, np.float64)
-    r = float(h[0]) if src.shape == 0 else float(np.linalg.norm(h))
+    return _covered(int(src.shape), tuple(map(float, src.transform)), tuple(map(float, src.size)),
+                    tuple(map(float, origin)), float(dx), None if shape is None else tuple(map(int, shape)), int(closed))
+
+
+@functools.lru_cache(maxsize=256)  # a source that stands still is asked about every step
+def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float, shape, closed: int) -> float:
+    c = np.array(transform[:3])
+    q = np.array(transform[3:7])
+    h = np.array(size)
+    r = float(h[0]) if kind == 0 else float(np.linalg.norm(h))
     org = np.asarray(origin, np.float64)
     lo = np.floor((c - r - dx - org) / dx).astype(int)
     hi = np.ceil((c + r + dx - org) / dx).astype(int)
@@ -96,7 +103,7 @@ def source_volume(src, origin, dx: float, shape=None, closed: int = 63) -> float
     u, w = -q[:3], q[3]  # rotate into the source's frame (qrot with the conjugate)
     t = 2.0 * np.cross(u, p)
     p = p + w * t + np.cross(u, t)
-    if src.shape == 0:
+    if kind == 0:
         d = np.linalg.norm(p, axis=-1) - h[0]
     else:
         e = np.abs(p) - h
@@ -753,6 +760,10 @@ class VkGasSolver:
                 g.add_field(name)
             self.cg.add_field("mass")  # the gas's density over ambient air's, less 1 (0 where nothing is)
         self._dt_last = 0.0
+        self._moved = 0.0  # voxels the gas may have travelled since its tiles were last chosen, and in the last step
+        self._courant = 0.0
+        self._fed = np.zeros(0)  # where the active sources were then
+        self._child = SimpleNamespace(key=None, held=())  # what the child table was made from (_coarse_copies)
         self._push = 1.0  # how much harder than ambient air the lightest gas is pushed (light_gas)
         for c in channels or [Channel("density"), Channel("temperature", threshold=0.5)]:
             self.add_channel(c)
@@ -872,15 +883,36 @@ class VkGasSolver:
             for lo, hi in getattr(f, "boxes", lambda pad: [])(2.0 * g.dx):
                 parts.append(g.tiles_in_box(lo, hi))
         busy = np.concatenate(parts).astype(np.int64) if parts else np.zeros((0, 3), np.int64)
-        if len(busy) and self.s.pad > 0:
-            return grow_tiles(g, busy, self.s.pad)
+        pad = self._pads[0]
+        if len(busy) and pad > 0:
+            return grow_tiles(g, busy, pad)
         return busy.astype(np.int32)
+
+    @property
+    def _pads(self) -> tuple[int, int]:
+        """Tiles kept awake round the gas on its own grid, and round those on the air's. With a split it is the air
+        that needs the margin (the edge of the awake air pulls on a plume): one fine tile of still gas is enough."""
+        return (min(self.s.pad, 1), max(self.s.pad, 1)) if self.cg is not self.grid else (self.s.pad, 0)
+
+    def _tiles_hold(self) -> bool:
+        """Whether the awake tiles still serve: with a split, nothing has moved half their margin since they were
+        chosen (``_moved``: voxels the fastest gas travelled, kept by flux_substeps) and the sources stay put."""
+        if self.cg is self.grid or not self.cg.n_active:
+            return False
+        now = np.array([x for src in self.sources if src.active for x in (*src.transform, *src.size, src.shape)], np.float64)
+        same = np.array_equal(now, self._fed)
+        self._fed = now
+        acts = any(hasattr(f, "boxes") for f in self.forces) or any(hasattr(r, "watch") for r in self.reactions)
+        return same and not acts and self._moved + self._courant <= 0.5 * TILE * self._pads[0]
 
     def update_tiles(self) -> dict:
         """Wake the tiles the next step needs and put the rest to sleep. What sleeps is under every channel's
         threshold; its sum is added to ``lost`` (per channel, in value x m^3) so culling stays measurable. Past
         the ``max_tiles`` budget the gas stops spreading (``budget_hit``, one warning), it never crashes."""
         g = self.cg
+        if self._tiles_hold():
+            return {"added": 0, "removed": 0, "active": g.n_active}
+        self._moved = 0.0
         wanted, hit = limit_tiles(g, self.wanted_tiles(), self.s.max_tiles)
         if hit and not self.budget_hit:
             log.warning("gas: %d active tiles is the budget (max_tiles); the gas stops spreading", self.s.max_tiles)
@@ -894,7 +926,7 @@ class VkGasSolver:
         out = g.set_tiles(wanted)
         if g is not self.grid:  # the air reaches a tile further than the gas in it
             under = unique_tiles(np.asarray(wanted, np.int64).reshape(-1, 3) >> 1)
-            self.grid.set_tiles(grow_tiles(self.grid, under, 1) if len(under) else np.zeros((0, 3), np.int32))
+            self.grid.set_tiles(grow_tiles(self.grid, under, self._pads[1]) if len(under) else np.zeros((0, 3), np.int32))
         return out
 
     def max_speed(self) -> float:
@@ -917,6 +949,8 @@ class VkGasSolver:
         c = float(self._tile_table([(2, [g["u"], g["v"], g["w"]])], g, pl).max()) * dt / g.dx
         if not math.isfinite(c):
             return MAX_SUBSTEPS
+        self._courant = c
+        self._moved += c
         return min(MAX_SUBSTEPS, max(1, math.ceil(c / max(self.s.courant, 1e-3))))
 
     # -- step -------------------------------------------------------------------
@@ -1047,12 +1081,16 @@ class VkGasSolver:
     def _coarse_copies(self, pl: Plan) -> None:
         """Channels and expansion averaged onto the air's voxels."""
         g, f = self.grid, self.cg
-        child = np.full((g.capacity, 8), -1, np.int32)
-        ct = g.active_tiles().astype(np.int64)
-        child[g._active] = f.slots_of((2 * ct[:, None, :] + CHILDREN[None]).reshape(-1, 3)).reshape(-1, 8)
-        cp = self.r.plan()
-        cb = g._put("fine_child", child, cp)
-        cp.later()
+        key = (id(g._active), id(f._active), g.capacity, f.capacity)  # (set_tiles makes new arrays when tiles change)
+        if key != self._child.key or "fine_child" not in g._dev.d:
+            child = np.full((g.capacity, 8), -1, np.int32)
+            ct = g.active_tiles().astype(np.int64)
+            child[g._active] = f.slots_of((2 * ct[:, None, :] + CHILDREN[None]).reshape(-1, 3)).reshape(-1, 8)
+            cp = self.r.plan()
+            g._put("fine_child", child, cp)
+            cp.later()
+            self._child = SimpleNamespace(key=key, held=(g._active, f._active))  # held: so that an id is not reused
+        cb = g._dev.d["fine_child"][0]
         for name in ("expansion", *self.channels):
             amb = max(self.s.ambient, 1.0) if name == "temperature" else 0.0
             pl.add("gas_restrict", g.threads, g.addr, p=(f[name], g[name], cb), s=(amb,), g2=f.addr)
