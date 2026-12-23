@@ -8,9 +8,11 @@
 // bit. Only tiles a particle reaches have sums: `pmap` gives a tile slot's place among them (-1 none).
 #include "gas.slang"
 import scatter;
+import forces;
 
 static const int ACC = 13;  // int64 per voxel: volume, volume * velocity (3), then per lower face m, m v, K
 static const float PACKED = 0.5;
+static const int SMOKE = 32;  // coupling/forces.py FEELS["smoke"]: the forces this gas carries
 
 // Args, the same for every kernel here:
 // p0 x, p1 v, p2 tag (MPM: material | GONE; water: LIQUID, SPRAY, DEAD), p3 records (REC per material), p4 pmap,
@@ -18,9 +20,10 @@ static const float PACKED = 0.5;
 // p15 stats: int64 impulse given, uint fastest particle (float_key), uint packed voxels. gas_mix_mark: p5 the marks
 // s0 side of a particle's cube, s1 its volume, s2 dt, s3 share of the impulse the particles get, s4 air density,
 // s5 air viscosity, s6 scale of volumes, s7 scale of drag sums
+// g2 (gas_mix_g2p, when i4 is not 0): the scene's force objects (forces.slang); i4 who this material is among those they act on
 // i0 particles, i1 kind (0 MPM, 1 water), i2 tiles with sums, i3 the source's place (stats: int64 2 + i3, its share of the
-// impulse)
-static const int REC = 4;  // grain density, 1 / grain size, particle mass, spare
+// impulse), i5 records after water's own: which particles are whose (first, end, row of force weights)
+static const int REC = 4;  // grain density, 1 / grain size, particle mass, its row of force weights (forces.slang)
 
 // material of particle i, or -1 when it is gone
 int material(Args* A, int i)
@@ -213,7 +216,18 @@ ENTRY void gas_mix_g2p(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         {
             float* rec = A.p[3] + REC * mat;
             float3 vr = wind(g) - v;
-            float k = air_drag(length(vr), rec[0], rec[1], A.s[4], A.s[5]) * A.s[2] * A.s[3] * missing;
+            float grip = 1.0;
+            if (A.i[4] != 0)  // and with the scene's force objects (g2 holds them)
+            {
+                int row = int(rec[3]);
+                if (A.i[1] == 1)
+                    for (int r = 1; r <= A.i[5]; r++)
+                        if (float(i) >= rec[REC * r] && float(i) < rec[REC * r + 1]) row = int(rec[REC * r + 2]);
+                Air a = force_air((float*)A.g2, x, A.i[4], row, 0, SMOKE);
+                vr += min(a.w, 1.0) * a.u;
+                grip = max(a.w, 1.0);
+            }
+            float k = air_drag(length(vr), rec[0], rec[1], A.s[4], A.s[5]) * A.s[2] * A.s[3] * missing * grip;
             v += vr * (k / (1.0 + k));
         }
         atomic_add_fixed((Atomic<int64_t>*)A.p[15] + 2 + A.i[3], length(v - before) * A.p[3][REC * mat + 2], 4294967296.0);

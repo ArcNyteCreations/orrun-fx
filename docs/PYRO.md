@@ -305,6 +305,7 @@ counterpart there. What Blender has and we do not yet:
 | Several gas domains in a scene | One |
 
 A body pushed by the gas feels it at the gas's own speed when `time_scale` is not 1.
+Force objects blow at their speed in the gas's own time too, as the domain's wind does.
 
 ## Presets, nodes and agent commands
 
