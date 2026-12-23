@@ -40,7 +40,9 @@ leaves free. Sheets without hung hardware keep OGC's ball, so their results do n
 
 ## Out of scope
 
-Cloth as field models (on hold), hardware moved by keys, drags, springs and releases, cloth resting on hair.
+Cloth as field models (on hold), modeled (mesh) hardware hung on cloth, one cloth point held twice (both stay on VBD
+under `auto`), hardware against field parts (VBD has none either), the gyroscopic term (an uneven piece tumbling
+freely; swinging pieces do not need it), hardware moved by keys, drags, springs and releases, cloth resting on hair.
 
 ## Acceptance
 
@@ -55,4 +57,22 @@ Cloth as field models (on hold), hardware moved by keys, drags, springs and rele
 - H6 The cloth gate (tunic, two leather straps, brass and plastic buckle, `orrunfx.cloth.gate`) passes all ten checks on
   the unified solver.
 - H7 Two sheets 20 um apart and moving at 2 m/s both set off in the first substep and never cross.
-- H8 The existing piece gates (`tests/solid/test_pieces.py`) still pass.
+- H8 A hung buckle also stops on a body mesh and on other hardware, and is weightless while a garment is sewn.
+- H9 The existing piece gates (`tests/solid/test_pieces.py`) still pass.
+
+## Status (2026-12-23)
+
+Built. Measured on lavapipe:
+
+- H1: pull at the bottom 2.4 to 2.7 times the weight (brass), 2.7 to 3 (plastic); before, 22 and 148.
+- H6: all ten checks pass on the unified solver over 5 s. Mean strap pull in the last second: brass 1.54 N (weight
+  1.33 N), plastic 0.25 N (weight 0.19 N); largest strap stretch 0.23 %; no cloth inside the torso.
+- A tunic with no hung hardware is bit-identical to main after 8 frames.
+- The rest are tests in `tests/solid/test_hung_pieces.py`.
+
+An independent check and a code review found that hung pieces ignored body meshes and other hardware, fell while a
+garment was being sewn, and could be held twice. Those are fixed (H8). Known limits: two free pieces that hit each
+other each see the other where it was predicted to be, so that hit does not conserve momentum exactly; a contact list
+over 16 entries falls back to OGC's ball; not yet timed on a real GPU.
+
+VBD stays: `docs/CLOTH.md` lists what still needs it.

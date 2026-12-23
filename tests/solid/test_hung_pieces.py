@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from orrunfx.scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, Panel, Scene, Settings, Strap
+from orrunfx.scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Panel, Scene, Seam, Settings, Strap
 
 G = 9.81
 pytestmark = pytest.mark.usefixtures("vulkan")
@@ -120,9 +120,10 @@ def test_strap_and_buckle_keep_their_momentum(run):
     assert away > 0.1  # and it did not just coast: the strap was swung round by the buckle
 
 
-def test_layers_pressed_to_a_hair_still_move_on_together(run):
-    """A strap and a sheet 20 um apart, thrown sideways through each other's plane at 2 m/s: both set
-    off at once and never cross. Held back to a share of the gap in every direction, as OGC's ball does, both froze
+@pytest.mark.parametrize("sheet_speed", [-2.0, 2.0])
+def test_layers_pressed_to_a_hair_still_move_and_never_cross(run, sheet_speed):
+    """A strap and a sheet 20 um apart, both thrown down at 2 m/s, or at each other: they never cross, and going the
+    same way both set off at once. Held back to a share of the gap in every direction, as OGC's ball does, both froze
     in mid-air while the body the strap was riveted to moved off (the cloth gate's torso turning back at 1.3 s)."""
     from orrunfx.solid.checks import crossings
 
@@ -138,24 +139,36 @@ def test_layers_pressed_to_a_hair_still_move_on_together(run):
     strap = np.arange(c.objects["strap"]["start"], c.objects["strap"]["start"] + c.objects["strap"]["count"])
     x[sheet, 2] = x[strap, 2].mean() - 20e-6
     v = np.tile(np.array([0.0, 0.0, -2.0], np.float32), (len(x), 1))
+    v[sheet, 2] = sheet_speed
     c.core.write_state(x, v)
-    c.rigid.bodies[0].v[:] = v[0]
+    c.rigid.bodies[0].v[:] = (0.0, 0.0, -2.0)
     c.core.set_drag(np.zeros(c.core.m.n, np.float32))
     h = 1 / 24 / c.substeps
     c.step(h)
     moved = (c.core.positions() - x)[:, 2]
-    assert moved[sheet].mean() < -0.5 * 2.0 * h and moved[strap].mean() < -0.5 * 2.0 * h
+    if sheet_speed < 0:  # the same way: both set off
+        assert moved[sheet].mean() < -0.5 * 2.0 * h and moved[strap].mean() < -0.5 * 2.0 * h
     for _ in range(c.substeps - 1):
         c.step(h)
         assert crossings(c.core.positions(), c.core.m.tri) == 0
 
 
-def test_a_hung_buckle_swings_into_a_body_and_stops_on_it(run):
+@pytest.mark.parametrize("kind", ["moving box", "body mesh", "fixed hardware"])
+def test_a_hung_buckle_swings_into_a_body_and_stops_on_it(run, kind):
     from orrunfx.solid.model import quat_matrix
 
     s = scene("brass")
-    s.animated_boxes.append(AnimatedBox("post", (0.02, 0.1, 0.3), [Keyframe(0.0, (0.0, 0.0, 0.68))]))
-    s.coupling.append({"source": "anim", "target": "cloth", "mode": "one_way"})
+    half, at = (0.02, 0.1, 0.3), (0.0, 0.0, 0.68)
+    if kind == "moving box":
+        s.animated_boxes.append(AnimatedBox("post", half, [Keyframe(0.0, at)]))
+        s.coupling.append({"source": "anim", "target": "cloth", "mode": "one_way"})
+    elif kind == "fixed hardware":
+        s.hardware.append(Hardware("post", at, half, material="steel", fixed=True))
+    else:
+        corners = tuple((x, y, z) for x in (-0.02, 0.02) for y in (-0.1, 0.1) for z in (-0.3, 0.3))
+        faces = ((0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4),
+                 (1, 5, 7), (1, 7, 3))  # fmt: skip
+        s.mesh_colliders.append(MeshCollider("post", position=at, points=corners, triangles=faces))
     sim, c = run(s)
     for _ in range(12):
         sim.step(1)
@@ -164,6 +177,26 @@ def test_a_hung_buckle_swings_into_a_body_and_stops_on_it(run):
         inside = np.minimum(0.02 - np.abs(corners[:, 0]), 0.98 - corners[:, 2])
         assert inside.max() < 1e-3  # no corner more than 1 mm into the post
     assert body(c)[0][0] > 0.0  # it never came out of the far side
+
+
+def test_a_hung_buckle_is_weightless_while_a_garment_is_sewn(run):
+    s = scene("brass", (0, 0, -1.0))
+    outline = [(0.0, 0.0), (0.08, 0.0), (0.08, 0.08), (0.0, 0.08)]
+    s.garments.append(Garment("patch", [Panel("a", outline, position=(0.5, 0, 0.5)), Panel("b", outline, position=(0.59, 0, 0.5))],
+                              [Seam("a", 1, "b", 3)], resolution=0.03, sew_time=0.125))  # fmt: skip
+    sim, c = run(s)
+    z = c.rigid.bodies[0].x[2]
+    sim.step(3)
+    assert abs(c.rigid.bodies[0].x[2] - z) < 1e-4 and np.linalg.norm(c.rigid.bodies[0].v) < 1e-2
+    assert c.strap_tension("strap") < 0.1 * c.rigid.bodies[0].mass * G
+
+
+def test_points_held_twice_are_refused(run):
+    """The free buckle would carry points off that the world holds, or that another piece holds."""
+    s = scene("brass")
+    s.attachments.append(Attachment("strap", "end", "world"))
+    with pytest.raises(ValueError, match="one holder a point"):
+        run(s)
 
 
 def test_same_run_twice_and_from_a_checkpoint(run):

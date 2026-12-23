@@ -50,7 +50,7 @@ Every `.orrun` file starts with its format:
 | 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
 | 26 | `characters[].tier` may be `"tissue"`: simulated muscle, fat and skin, with its settings in `flesh` ([FLESH.md](FLESH.md)). Older files have no such character: their tiers play as saved |
 | 27 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
-| 28 | `settings.cloth_unified_hung`: the unified cloth solver also takes groups where a free piece of hardware hangs on the cloth ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
+| 28 | `settings.cloth_unified_hung`: the unified cloth solver also takes groups where a free piece of hardware hangs on the cloth ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved. A file that names the unified solver itself (`cloth_backend` or `pin`) gets the corrected motion: there the buckles bounced (a bug fix, no switch) |
 
 ## Node versions
 

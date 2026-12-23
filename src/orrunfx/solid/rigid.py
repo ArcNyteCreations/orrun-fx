@@ -271,6 +271,7 @@ class RideSet:
         self.body, self.vertex = np.array(body, np.int32), np.array(vertex, np.int32)
         self.local = np.array(local, np.float32).reshape(-1, 3)
         self.starts = np.concatenate([[0], np.cumsum(self.counts)[:-1]]) if self.counts else np.zeros(0)
+        self.meet_mesh = True  # the surface samples collide with the body mesh (solid.slang RB_MESH)
         self.reset()
 
     def reset(self) -> None:
@@ -307,6 +308,7 @@ class RideSet:
             row[36:45] = (Ry @ b.inertia @ Ry.T / (h * h)).ravel()
             row[45:51], row[51:72] = self.push[r], self.push_k[r]
             row[72], row[73] = self.starts[r], self.counts[r]
+            row[126] = float(self.meet_mesh)
         return rows
 
     def end(self, h: float, rows: np.ndarray, loads: dict[int, tuple], radius: float) -> None:

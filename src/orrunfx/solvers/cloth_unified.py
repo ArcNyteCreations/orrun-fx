@@ -76,11 +76,17 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
 
 def auto_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     """Why "auto" keeps this scene's cloth off the unified solver though the solver can run it (None = it may take
-    it): a file from before format 28 keeps VBD where a free piece hangs on cloth, as saved."""
+    it): a file from before format 28 keeps VBD where a free piece hangs on cloth, as saved; so does a group with a
+    modeled piece (a mesh ring), whose own surface its cloth points would push against."""
     refusal = scene_refusal(scene, solver)
-    if refusal is not None or getattr(scene.settings, "cloth_unified_hung", True):
+    if refusal is not None:
         return refusal
     hung = {h.name for h in scene.hardware if h.solver == solver and not h.fixed}
+    if getattr(scene.settings, "cloth_unified_hung", True):
+        modeled = [h.name for h in scene.hardware if h.solver == solver and h.shape == "mesh"]
+        if modeled and any(a.target in hung for a in scene.attachments):
+            return f"free hardware hanging on cloth with a modeled piece ({modeled[0]!r}) in its group (comes later)"
+        return None
     for a in scene.attachments:
         if a.target in hung:
             return f"free hardware {a.target!r} hanging on {a.object} (a file from before format 28 keeps VBD)"
@@ -215,14 +221,31 @@ class UnifiedClothSolver(ClothSolver):
             self._held.append((m.add_pin(i), i, b, np.asarray(local, float)))
 
         if ridden:
+            self._refuse_shared(ridden, self._held)
             index = sorted({k for k, _, _ in ridden})
             for k in index:
                 bodies[k].ridden = True
             self.rides = RideSet(bodies, index, ridden)
+            self.rides.meet_mesh = not self._piece_meshes  # modeled pieces are in that mesh too, their own included
         for k, b in enumerate(self._shape_body):  # which piece each collider belongs to (solid.slang SHAPE)
             p = self._piece_index.get(int(b))
             if p is not None:
                 m.shapes[k, 19] = 2 + self.rides.index.index(p) if bodies[p].ridden else 1
+
+    def _refuse_shared(self, ridden: list, held: list) -> None:
+        """A cloth point a free piece holds is a point of that piece, so nothing else can hold it as well."""
+        mass = self.model.particle_mass.numpy()
+        pinned = {int(i) for _, i, _, _ in held}
+        owner: dict[int, int] = {}
+        for k, i, _ in ridden:
+            other = None
+            if owner.setdefault(i, k) != k:
+                other = f"hardware {self.hardware[owner[i]].name!r}"
+            elif i in pinned or mass[i] <= 0.0:
+                other = "something fixed or moving"
+            if other:
+                raise ValueError(f"cloth held by free hardware {self.hardware[k].name!r} and {other} at the same points "
+                                 "(the unified cloth solver takes one holder a point)")
 
     def _piece_statics(self, shapes: np.ndarray) -> np.ndarray:
         """The colliders the pieces bump into, where they are now: static ones and moving ones (a turning torso),
@@ -598,7 +621,7 @@ class UnifiedClothSolver(ClothSolver):
             rs.predict(h)
             rows = np.zeros((0, 1), np.float32)
             if self.rides is not None:
-                rows = self.rides.begin(h, rs.gravity)
+                rows = self.rides.begin(h, rs.gravity * self.core.gravity_on)  # none while a garment is sewn
                 self.core.b["rb"].copy_from_numpy(rows.ravel())
             for b in rs.bodies:  # the cloth sees the pieces where they are predicted to be, moving as they move
                 bq[b.index, :3], bq[b.index, 3:] = b.xp, b.qp

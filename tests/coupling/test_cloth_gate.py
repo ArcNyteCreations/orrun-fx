@@ -17,6 +17,11 @@ def gate_run():
     return engine, stats, track
 
 
+def test_the_unified_solver_ran_it(gate_run, vulkan):
+    plan = gate_run[0].sim.solvers["cloth"].plan
+    assert [g.backend for g in plan.groups] == ["unified"] * len(plan.groups), plan.notes
+
+
 def test_check_count(gate_run):
     assert len(check(*gate_run)) == CHECKS
 

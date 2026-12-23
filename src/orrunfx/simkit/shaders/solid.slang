@@ -2128,6 +2128,7 @@ static const int RB_AP = 92;
 static const int RB_D = 98;
 static const int RB_MI = 104;  // inverse of its 6x6 block (upper, 21)
 static const int RB_DOT = 125; // its share of the running sum
+static const int RB_MESH = 126; // 1 = its surface meets the collider mesh (off when that holds a piece's own surface)
 
 float4 ld4(float* p) { return float4(p[0], p[1], p[2], p[3]); }
 float3 ld3(float* p) { return float3(p[0], p[1], p[2]); }
@@ -2154,26 +2155,52 @@ float3 rb_iw(float* b, float3 w)
 // what a piece's motion d (6, at `at`) does to a point r from its centre
 float3 rb_move(float* b, int at, float3 r) { return ld3(b + at) + cross(ld3(b + at + 3), r); }
 
-// a surface sample against every collider that is not a rigid piece (point contact, the vertices' law)
-void sample_contact(Solid* s, float3 x, float3 dx, inout float3 f, inout float3x3 H)
+// nearest point of the body mesh to a surface sample: distance (inside: minus), outward normal, the body's velocity
+bool sample_mesh(Solid* s, float3 x, out float d, out float3 n, out float3 vel)
 {
+    d = 0.0; n = float3(0.0, 0.0, 1.0); vel = float3(0.0);
+    MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, s.radius + s.query);
+    if (!hit.hit) return false;
+    int a = s.cmesh.indices[3 * hit.face], b = s.cmesh.indices[3 * hit.face + 1], c = s.cmesh.indices[3 * hit.face + 2];
+    float w = 1.0 - hit.u - hit.v;
+    float3 dd = x - (hit.u * cpt(s.cmesh, a) + hit.v * cpt(s.cmesh, b) + w * cpt(s.cmesh, c));
+    float l = length(dd);
+    if (l > 1e-12) n = dd / l;
+    d = l;
+    if (hit.sign < 0.0) { n = -n; d = -l; }
+    vel = hit.u * ld(s.cmesh_vel, a) + hit.v * ld(s.cmesh_vel, b) + w * ld(s.cmesh_vel, c);
+    return d < s.radius;
+}
+
+// a surface sample of ridden piece `bi` against every collider but its own shapes, other pieces where they are
+// predicted to be (point contact, the vertices' law)
+void sample_contact(Solid* s, int bi, float3 x, float3 dx, inout float3 f, inout float3x3 H)
+{
+    float dm;
+    float3 nm, vm;
+    if (s.n_cmesh > 0 && s.rb[RB * bi + RB_MESH] > 0.5 && sample_mesh(s, x, dm, nm, vm))
+        contact_term(s, dm, nm, 1.0, dx - vm * pc.h, s.radius, s.cmesh_mu, f, H);
     for (int k = 0; k < s.n_shape; k++)
     {
         float* sh = s.shape + SHAPE * k;
-        if (sh[19] > 0.5) continue;
+        if (int(sh[19]) == 2 + bi) continue;
         float3 n;
         float d = shape_sdf(sh, x, n);
         if (d < s.radius)
             contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
     }
 }
-float sample_energy(Solid* s, float3 x, float3 dx)
+float sample_energy(Solid* s, int bi, float3 x, float3 dx)
 {
     float e = 0.0;
+    float dm;
+    float3 nm, vm;
+    if (s.n_cmesh > 0 && s.rb[RB * bi + RB_MESH] > 0.5 && sample_mesh(s, x, dm, nm, vm))
+        e += pair_energy(s, dm, nm, dx - vm * pc.h, s.radius, s.cmesh_mu);
     for (int k = 0; k < s.n_shape; k++)
     {
         float* sh = s.shape + SHAPE * k;
-        if (sh[19] > 0.5) continue;
+        if (int(sh[19]) == 2 + bi) continue;
         float3 n;
         float d = shape_sdf(sh, x, n);
         if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu);
@@ -2211,7 +2238,7 @@ void nt_ride_points(uint3 tid: SV_DispatchThreadID)
     float3 x = ld3(b + RB_C) + r;
     float3 f = float3(0.0);
     float3x3 H = eye3(0.0);
-    sample_contact(s, x, x - (ld3(b + RB_CS) + qrot(ld4(b + RB_CS + 3), ld3(q + 2))), f, H);
+    sample_contact(s, int(q[0]), x, x - (ld3(b + RB_CS) + qrot(ld4(b + RB_CS + 3), ld3(q + 2))), f, H);
     st3p(q + 5, f);
     for (int a = 0; a < 3; a++)
         for (int c = 0; c < 3; c++) q[8 + 3 * a + c] = H[a][c];
@@ -2469,7 +2496,7 @@ void nt_ride_energy(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         if (q[1] >= 0.0) continue;
         float3 l = ld3(q + 2);
         float3 xs = ld3(b + RB_CS) + qrot(qs, l), x1 = c + qrot(qc, l), x0 = c0 + qrot(q0, l);
-        e += sample_energy(s, x1, x1 - xs) - sample_energy(s, x0, x0 - xs);
+        e += sample_energy(s, bi, x1, x1 - xs) - sample_energy(s, bi, x0, x0 - xs);
     }
     g_ride[gi] = e;
     GroupMemoryBarrierWithGroupSync();
