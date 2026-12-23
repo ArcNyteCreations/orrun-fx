@@ -36,7 +36,7 @@ def _pair(key, scene, spp=16, **kw):
     from orrunrender.slang import SlangRenderer
 
     w = warp_img(key, _warp(scene, spp, kw))
-    with SlangRenderer(scene, "vulkan", still=True, **kw) as r:  # the full program gives the same bits (test_slang_realtime.py)
+    with SlangRenderer(scene, "vulkan", still=True, **kw) as r:  # the full program gives the same bits (test_full_program.py)
         s = r.render(spp, seed=3)
     return w, s
 

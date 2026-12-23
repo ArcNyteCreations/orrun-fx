@@ -225,15 +225,18 @@ D1_MEASURED = {"back_of_hand": 1.36, "skin_closeup": 1.71, "fingertip": 1.82}
 DRIFT = 0.15  # seed and photo-copy (thumbnail vs original) spread allowed above D1_MEASURED
 
 
-def gate(photos: dict[str, np.ndarray], seed: int = 7) -> dict[str, dict]:
-    """The shipped relief against each photo's crop envelope (``photos``: ``fr7_grown.PHOTOS`` names -> uint8
-    arrays): per kind, the best scale, its loss, each statistic's z (0 at the envelope's centre, +-1 at its edge)
-    and pass when every |z| <= ``Z_MAX`` (the target), no_worse when it is within ``DRIFT`` of ``D1_MEASURED``."""
+def targets_of(photos: dict[str, np.ndarray]) -> dict[str, dict]:
+    """The ``photo_targets`` of every kind whose photo is given (``photos``: ``fr7_grown.PHOTOS`` names -> uint8 arrays)."""
+    return {k: photo_targets(photos[name], KINDS[k], ROI[name]) for k, name in PHOTO_OF.items() if name in photos}
+
+
+def gate(targets: dict[str, dict], seed: int = 7) -> dict[str, dict]:
+    """The shipped relief against each photo's crop envelope (``targets_of``): per kind, the best scale, its loss, each
+    statistic's z (0 at the envelope's centre, +-1 at its edge) and pass when every |z| <= ``Z_MAX`` (the target), no_worse when it is within ``DRIFT`` of ``D1_MEASURED``."""
     out = {}
     for kind_name, photo_name in PHOTO_OF.items():
         kind = KINDS[kind_name]
-        tg = photo_targets(photos[photo_name], kind, ROI[photo_name])
-        lo, key, z = loss(kind, tg, seed=seed)
+        lo, key, z = loss(kind, targets[kind_name], seed=seed)
         out[kind_name] = {"photo": photo_name, "scale": key, "max_z": round(lo, 3),
                           "z": {k: round(float(v), 2) for k, v in z.items()}, "pass": bool(lo <= Z_MAX),
                           "no_worse": bool(lo <= D1_MEASURED[kind_name] + DRIFT)}

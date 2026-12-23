@@ -482,19 +482,3 @@ def test_a_new_scene_waits_for_the_painter_to_pause_and_keeps_the_worker(monkeyp
     assert vp.take_film() is None
     vp.release()
     assert film.closed  # a stopped worker is not handed on
-
-
-def test_a_still_draws_the_same_picture_with_the_unused_code_left_out(view_dev):
-    """render_picture's program (still=True) leaves out what the scene has none of: same bits as the full one, which the
-    view's tests share. (Two scenes; all were compared on 2026-12-22.)"""
-    from test_slang import _still_scenes
-
-    import orrunrender.slang as SR
-
-    for name in ("glossy", "hair"):
-        scene, _uses = _still_scenes()[name]
-        full = SR.SlangRenderer(scene, device=view_dev)
-        with SR.SlangRenderer(scene, "vulkan", still=True) as still:  # a device of its own, where no view made the full one
-            assert len(still.still_switches()) and still.kernel is not full.kernel
-            assert np.array_equal(still.render(4, seed=3), full.render(4, seed=3)), name
-        assert SR.SlangRenderer(scene, device=view_dev, still=True).kernel is full.kernel  # made already: nothing more

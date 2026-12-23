@@ -34,38 +34,50 @@ def _warp_oracle_sampling(monkeypatch):
 
 @pytest.fixture(scope="session")
 def view_dev():
-    """The process's shared device, as the live view uses it. Its full path tracer (pt.slang with every feature) takes
-    lavapipe about six minutes and 6 GB to compile, so the view's tests compile it once, here. A test that only wants a
-    picture passes still=True: the same bits from a program that leaves out what the scene has none of."""
+    """The process's shared device, as the live view uses it: what one test compiled, the next one has."""
     from orrunrender.slang import shared_device
 
     return shared_device("vulkan")[1]
 
 
-def _views(item) -> bool:
-    return item is not None and (item.module.__name__ in _VIEW or "view_dev" in item.fixturenames)
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_runtest_teardown(item, nextitem):
-    """After the last of the view's tests, free their device: it holds about 4 GB. (On a pytest-xdist worker, which gets
-    them all in a row.)"""
-    if hasattr(item.config, "workerinput") and _views(item) and not _views(nextitem) and "orrunrender.slang.renderer" in sys.modules:
-        sys.modules["orrunrender.slang.renderer"].drop_device("vulkan")
-
-
-# With pytest-xdist (--dist loadgroup), what stays on one worker: the live view's tests (view_dev; test_ntc compiles
-# its neural twin, and two such compiles at once run a 16 GB machine out of memory), and modules whose module-wide
-# fixture is slow to make
+# The live view's tests. pytest-xdist (--dist loadgroup) keeps those on view_dev, and modules whose module-wide fixture
+# is slow to make, on one worker
 _VIEW = {"test_ntc", "test_retile", "test_slang_realtime", "test_slang_rt_lights"}
-_ONE_WORKER = {"test_relief_fit", "test_field_shell"}
+_ONE_WORKER = {"test_ntc", "test_field_shell"}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _view_programs_of_the_scene(request):
+    """The live view's tests draw with the path tracer that has only what their scene uses, plus the view's own part. The
+    app's view compiles all of it, since its scene changes: over five minutes and 6 GB on lavapipe, against one minute and
+    2 GB. test_full_program.py checks that both draw the same bits."""
+    if request.module.__name__ not in _VIEW:
+        yield
+        return
+    pytest.importorskip("slangpy")
+    from orrunrender.slang import SlangRenderer
+
+    with pytest.MonkeyPatch.context() as mp:
+        trim_view(mp, SlangRenderer)
+        yield
+
+
+def trim_view(mp, cls) -> None:
+    switches, init = cls.still_switches, cls.__init__
+
+    def __init__(self, *a, **k):
+        init(self, *a, **{**k, "still": True})
+
+    mp.setattr(cls, "still_switches", lambda self: {**switches(self), "PT_LIVE": True})
+    mp.setattr(cls, "__init__", __init__)
 
 
 def pytest_collection_modifyitems(config, items):
     if not config.pluginmanager.hasplugin("xdist"):
         return
     for it in items:
-        if _views(it):
+        name = it.module.__name__
+        if name in _ONE_WORKER:
+            it.add_marker(pytest.mark.xdist_group(name))
+        elif name in _VIEW:
             it.add_marker(pytest.mark.xdist_group("view"))
-        elif it.module.__name__ in _ONE_WORKER:
-            it.add_marker(pytest.mark.xdist_group(it.module.__name__))
