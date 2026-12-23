@@ -153,6 +153,10 @@ class Layers:
 
 def _raster(cam: Camera, p: np.ndarray, width: int, height: int) -> np.ndarray:
     """World points (..., 3) to raster pixels (x right, y up from the bottom edge), as Cycles."""
+    if cam.extra() is not None:
+        from .lens import project
+
+        return project(cam, np.asarray(p).reshape(-1, 3))[0].reshape(*np.shape(p)[:-1], 2)
     pos, right, up, fwd = cam.basis()
     tan_half = math.tan(math.radians(cam.fov_deg) / 2)
     aspect = height / width

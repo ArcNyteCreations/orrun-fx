@@ -418,6 +418,9 @@ def serve(fin=None, fout=None) -> int:
             if r is not None and ((r.width, r.height) != (int(cam.width), int(cam.height)) or n_src != scene_n):
                 r.close()
                 r = None
+            if r is not None and not r.move_camera(copy.copy(cam)):
+                r.close()
+                r = None
             if r is None:
                 scene_n = n_src
                 try:
@@ -426,8 +429,6 @@ def serve(fin=None, fout=None) -> int:
                     _send(fout, ("status", f"no film preview: {e}"))
                     done_gen = gen
                     continue
-            r.scene.camera = copy.copy(cam)
-            r.reset()
             den_ok = denoise and oidn.available()
             _send(fout, ("status", "rendering" if den_ok or not denoise else "raw", gen))
             t0, n_done = time.perf_counter(), 0
