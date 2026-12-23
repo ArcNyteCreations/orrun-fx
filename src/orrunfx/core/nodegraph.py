@@ -60,7 +60,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
                 "field_retopo": ("radial", "radial_axis"),
-                "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -2174,6 +2174,8 @@ from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stac
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import follow_nodes  # noqa: E402,F401  (registers Follow Camera)
+from . import rock_nodes  # noqa: E402,F401  (registers the rock nodes: docs/ROCKS.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
 from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)

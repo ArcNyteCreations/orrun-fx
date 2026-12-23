@@ -13,6 +13,7 @@
 import res;
 import sampler;
 import field;
+import ground;
 import principled;
 import lights;
 import scene;
@@ -1403,6 +1404,7 @@ void film_body(uint3 tid)
                     alive = false;
                     continue;
                 }
+                if (FIELD_GROUND && st == ST_PATH) s_gd_foot = gd_foot(bounce, h.t, 2.0 * tan_half / float(width));  // whatever was hit
 #if FEAT_HAIR
                 if (st == ST_PATH && h.kind == 4)
                 {
@@ -1518,7 +1520,8 @@ void film_body(uint3 tid)
                     {
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
-                        if (fs.ok == 1 && R.g_inst[h.prim].r.x > 0) albedo = field_refl4(fs, lam);
+                        if (FIELD_GROUND && fs.gd == 1) albedo = rgb_refl4(fs.gc, lam);
+                        else if (fs.ok == 1 && R.g_inst[h.prim].r.x > 0) albedo = field_refl4(fs, lam);
                     }
 #else
                     albedo = R.g_mat_albedo[m].xyz;

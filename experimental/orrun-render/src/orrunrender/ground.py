@@ -1,0 +1,532 @@
+"""Ground and rock surfaces: photo-scanned layers (rock, scree, soil, grass, sand, snow, moss ...) that a brick store
+mixes by weights kept in its bricks. ``slang/ground.slang`` shades them; this module is its numpy twin, which the
+builders use to put the same textures' height into the bricks as real geometry (docs/plans/rocks-and-ground.md).
+
+One place on the surface, given its position in the object's own metres:
+
+- **Weights:** ``Ground.weights`` holds 5 x 5 x 5 samples a level-0 brick (its corners included, so neighbours agree
+  on their shared face): six layer weights, a tint (0.5 = none) and ``up``, how much the texture is laid on from above.
+- **Projection:** from above by ``up``, the rest from the two sides by the normal's x and y.
+- **No repeats:** each projection is cut in a triangle lattice; every lattice corner shows the texture from its own
+  random offset, and the three corners' pictures blend (hex tiling, Mikkelsen 2022, *Practical Real-Time
+  Hex-Tiling*, JCGT 11(3); written from the paper's method, without its histogram step).
+- **Height blend:** where layers meet the higher one shows, so sand fills between stones and does not fade over them.
+
+Textures: CC0 scans from Poly Haven (component ``ground-textures``), read from ``ORRUNFX_GROUND_DIR``. Without them
+every material falls back to a plain procedural one with the same mean colour, so nothing depends on the download.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import math
+import os
+import threading
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+LAYERS = 6  # layers a palette holds
+SIDE = 5  # weight samples a brick side, corners included
+HEX = 2.0  # lattice triangles a texture tile
+SHARP = 7.0  # how firmly the nearest lattice corner wins
+DEPTH = 0.15  # height blend: how far below the highest layer another still shows
+CUT = 0.02  # projections and layers under this weight are skipped
+GEO_CELLS = 1.5  # bricks hold the texture's height down to this many cells; finer is the shader's normal
+TINT = 1.6  # stops of brightness over the tint channel's range
+ENV = "ORRUNFX_GROUND_DIR"
+
+
+@dataclass(frozen=True)
+class Material:
+    """One scanned surface: ``stem`` its Poly Haven name, ``metres`` the width it covers, ``height`` the metres its
+    height map spans (fitted to its normal map's slopes), ``gain`` a colour correction, ``rgb`` its mean colour."""
+
+    stem: str
+    metres: float
+    height: float
+    rgb: tuple
+    gain: tuple = (1.0, 1.0, 1.0)
+    grain: float = 6.0  # the procedural stand-in's features a tile
+
+
+MATERIALS = {
+    "grey rock": Material("rock_boulder_dry", 1.8, 0.041, (0.66, 0.61, 0.55)),
+    "granite": Material("rock_08", 1.5, 0.028, (0.56, 0.49, 0.40), (1.0, 1.03, 1.12)),
+    "scree": Material("rocks_ground_09", 3.0, 0.038, (0.49, 0.46, 0.42), grain=24.0),
+    "dirt": Material("brown_mud_rocks_01", 1.3, 0.072, (0.32, 0.28, 0.21), grain=16.0),
+    "grass": Material("forrest_ground_01", 2.0, 0.036, (0.57, 0.53, 0.37), grain=40.0),
+    "sand": Material("gravelly_sand", 2.48, 0.088, (0.57, 0.43, 0.30), grain=40.0),
+    "snow": Material("snow_02", 2.0, 0.060, (0.65, 0.65, 0.66), (1.95, 1.97, 2.0), grain=4.0),
+    "sandstone": Material("cliff_side", 1.83, 0.099, (0.49, 0.32, 0.19)),
+    "basalt": Material("seaside_rock", 2.0, 0.087, (0.27, 0.25, 0.22), grain=24.0),
+    "limestone": Material("rock_2", 1.5, 0.042, (0.66, 0.56, 0.44)),
+    "slate": Material("rock_face_04", 2.0, 0.099, (0.33, 0.28, 0.22), (0.95, 1.05, 1.25)),
+    "marble": Material("marble_rock_02", 2.0, 0.083, (0.76, 0.71, 0.60), (1.05, 1.08, 1.2)),
+    "tuff": Material("rock_3", 1.5, 0.038, (0.44, 0.38, 0.30)),
+    "moss": Material("mossy_rock", 3.0, 0.110, (0.42, 0.42, 0.34), (0.8, 1.0, 0.55), grain=24.0),
+    "lichen": Material("lichen_rock", 2.0, 0.076, (0.27, 0.22, 0.18), (1.7, 1.9, 1.7), grain=24.0),
+}
+MAPS = ("diff", "nor_gl", "arm", "disp")
+
+
+@dataclass(frozen=True)
+class Layer:
+    """One layer of a palette: a material, a colour multiplier, its pattern's size and its height, both x its own; how far
+    its middle height lies over the shape (a share of its height), and the strength of the relief that is only shading."""
+
+    material: str
+    tint: tuple = (1.0, 1.0, 1.0)
+    scale: float = 1.0
+    height: float = 1.0
+    lift: float = 0.0
+    fine: float = 1.0
+
+    def __post_init__(self):
+        if self.material not in MATERIALS:
+            raise ValueError(f"no ground material {self.material!r} (one of {', '.join(MATERIALS)})")
+        object.__setattr__(self, "tint", tuple(float(v) for v in self.tint))
+
+    @property
+    def metres(self) -> float:
+        return MATERIALS[self.material].metres * self.scale
+
+    @property
+    def amp(self) -> float:
+        """Metres its height map spans here."""
+        return MATERIALS[self.material].height * self.scale * self.height
+
+
+@dataclass
+class Ground:
+    """A store's surface: its palette, and the weights of its level-0 bricks (n, 125, 8) uint8, x fastest."""
+
+    layers: tuple
+    weights: np.ndarray = field(repr=False)
+    cell: float = 0.0  # the cell the textures' height was put into the geometry at; 0 = not at all (normals only)
+
+    def __post_init__(self):
+        self.layers = tuple(self.layers)
+        if not 1 <= len(self.layers) <= LAYERS:
+            raise ValueError(f"a ground palette holds 1 to {LAYERS} layers, not {len(self.layers)}")
+        self.weights = np.ascontiguousarray(self.weights, np.uint8).reshape(-1, SIDE**3, 8)
+
+
+def layers_json(layers, cell: float = 0.0) -> str:
+    return json.dumps({"layers": [asdict(x) for x in layers], "cell": float(cell)})
+
+
+def layers_from_json(s: str) -> tuple[tuple, float]:
+    d = json.loads(s)
+    return tuple(Layer(**x) for x in d["layers"]), float(d["cell"])
+
+
+# -- textures ---------------------------------------------------------------------------------------------------
+def folder() -> Path | None:
+    v = os.environ.get(ENV)
+    return Path(v) if v else None
+
+
+def files(material: str) -> dict[str, Path] | None:
+    """The material's four maps on disk, None when any is missing."""
+    d = folder()
+    if d is None:
+        return None
+    out = {k: d / f"{MATERIALS[material].stem}_{k}_2k.jpg" for k in MAPS}
+    return out if all(p.is_file() for p in out.values()) else None
+
+
+def _read(path: Path) -> np.ndarray:
+    """(h, w, 3) uint8 of an 8-bit picture."""
+    try:
+        import slangpy as spy
+
+        a = np.asarray(spy.Bitmap(str(path)))
+        a = a[..., None] if a.ndim == 2 else a
+    except ImportError:
+        from PySide6.QtGui import QImage
+
+        q = QImage(str(path)).convertToFormat(QImage.Format.Format_RGB888)
+        if q.isNull():
+            raise ValueError(f"can't read {path}") from None
+        a = np.frombuffer(q.constBits(), np.uint8).reshape(q.height(), q.bytesPerLine())[:, :q.width() * 3]
+        a = a.reshape(q.height(), q.width(), 3)
+    return np.repeat(a[..., :1], 3, -1) if a.shape[-1] < 3 else a[..., :3]
+
+
+def _half(a: np.ndarray) -> np.ndarray:
+    return 0.25 * (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2])
+
+
+def srgb_decode(c):
+    c = np.asarray(c, np.float32)
+    return np.where(c <= 0.04045, c / 12.92, ((np.maximum(c, 0.04045) + 0.055) / 1.055) ** 2.4)
+
+
+def srgb_encode(c):
+    c = np.clip(np.asarray(c, np.float32), 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 0.0031308) ** (1 / 2.4) - 0.055)
+
+
+_LUT = srgb_decode(np.arange(256) / 255.0)
+
+
+def _tile_noise(res: int, cells: int, seed: int, octaves: int = 5) -> np.ndarray:
+    """Tiling value noise in 0..1."""
+    rng = np.random.default_rng(seed)
+    out, amp, tot = np.zeros((res, res), np.float32), 1.0, 0.0
+    for _ in range(octaves):
+        if cells > res // 2:
+            break
+        g = rng.random((cells, cells), np.float32)
+        x = np.arange(res) / res * cells
+        i = np.floor(x).astype(int)
+        f = x - i
+        f = (f * f * (3 - 2 * f)).astype(np.float32)
+        a, b = g[i % cells], g[(i + 1) % cells]
+        rows = a * (1 - f[:, None]) + b * f[:, None]
+        out += amp * (rows[:, i % cells] * (1 - f) + rows[:, (i + 1) % cells] * f)
+        tot += amp
+        amp *= 0.5
+        cells *= 2
+    return out / max(tot, 1e-6)
+
+
+def _stand_in(material: str, res: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Linear colour, slopes, roughness and height of the procedural stand-in."""
+    m = MATERIALS[material]
+    seed = sum(ord(c) * (k + 1) for k, c in enumerate(material))
+    h = _tile_noise(res, max(int(m.grain), 2), seed)
+    h = (h - h.min()) / max(float(np.ptp(h)), 1e-6)
+    base = srgb_decode(np.array(m.rgb))
+    col = base * (0.7 + 0.6 * h[..., None])
+    k = m.height * res / m.metres / 2
+    sx, sy = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * k, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * k
+    return col.astype(np.float32), np.stack([sx, sy], -1).astype(np.float32), np.full((res, res), 0.85, np.float32), h
+
+
+@dataclass(frozen=True)
+class Maps:
+    """A material's mip chains: ``ca`` uint8 sRGB colour (cavities darkened) + height, ``nr`` uint8 the unit normal's
+    x and y (x along the picture's rows, y down its columns) + roughness, and the mean height (0..1)."""
+
+    ca: tuple
+    nr: tuple
+    mean: float
+    real: bool
+
+
+_LOCK = threading.Lock()
+
+
+def maps(material: str, res: int = 1024) -> Maps:
+    """The material's textures at ``res`` a side (a power of two up to 2048), kept in memory."""
+    f = files(material)
+    with _LOCK:  # two threads must not decode the same pictures
+        return _maps(material, int(res), None if f is None else str(f["diff"].parent))
+
+
+@functools.lru_cache(maxsize=24)
+def _maps(material: str, res: int, where: str | None) -> Maps:
+    m = MATERIALS[material]
+    if where is None:
+        col, slope, rough, h = _stand_in(material, min(res, 512))
+    else:
+        f = {k: _read(Path(where) / f"{m.stem}_{k}_2k.jpg") for k in MAPS}
+        col = _LUT[f["diff"]]
+        arm = f["arm"].astype(np.float32) / 255
+        col = col * (0.4 + 0.6 * arm[..., :1])  # cracks finer than the bricks stay dark
+        rough = arm[..., 1]
+        h = f["disp"][..., 0].astype(np.float32) / 255
+        n = f["nor_gl"].astype(np.float32) / 127.5 - 1
+        nz = np.maximum(n[..., 2], 0.15)
+        slope = np.stack([-n[..., 0] / nz, n[..., 1] / nz], -1)  # the green axis points up the picture, rows go down
+        while len(h) > res:
+            col, rough, h, slope = _half(col), _half(rough), _half(h), _half(slope)
+    col = col * np.asarray(m.gain, np.float32)
+    ca, nr = [], []
+    mean = float(h.mean())
+    while True:
+        nz = 1 / np.sqrt(1 + (slope**2).sum(-1))
+        ca.append(np.rint(np.concatenate([srgb_encode(col), np.clip(h, 0, 1)[..., None]], -1) * 255).astype(np.uint8))
+        nr.append(np.rint(np.clip(np.stack([slope[..., 0] * nz * 0.5 + 0.5, slope[..., 1] * nz * 0.5 + 0.5, rough,
+                                            np.ones_like(rough)], -1), 0, 1) * 255).astype(np.uint8))
+        if len(h) == 1:
+            break
+        col, rough, h, slope = _half(col), _half(rough), _half(h), _half(slope)
+    return Maps(tuple(ca), tuple(nr), mean, where is not None)
+
+
+def pick_res(n_materials: int) -> int:
+    """Texture side for this many materials on the GPU: 2048 for one palette, less when a scene mixes many."""
+    return 2048 if n_materials <= 7 else 1024
+
+
+# -- the shader's numpy twin --------------------------------------------------------------------------------------
+def hash2(i, j, k):
+    """Two numbers in [0, 1) for lattice corner (i, j) of projection ``k`` (ground.slang gd_hash)."""
+    with np.errstate(over="ignore"):
+        h = (np.asarray(i, np.int64).astype(np.uint32) * np.uint32(0x8DA6B343)
+             ^ np.asarray(j, np.int64).astype(np.uint32) * np.uint32(0xD8163841)
+             ^ np.asarray(k, np.int64).astype(np.uint32) * np.uint32(0xCB1AB31F))
+        h ^= h >> np.uint32(16)
+        h *= np.uint32(0x7FEB352D)
+        h ^= h >> np.uint32(15)
+        h *= np.uint32(0x846CA68B)
+        h ^= h >> np.uint32(16)
+    return (h & np.uint32(0xFFFF)) / 65536.0, (h >> np.uint32(16)) / 65536.0
+
+
+def lattice(u, v):
+    """The three lattice corners round (u, v): their (i, j) and sharpened weights, each (3, m)."""
+    u, v = u * HEX, v * HEX
+    x, y = u - v / math.sqrt(3.0), 2 * v / math.sqrt(3.0)
+    i, j = np.floor(x), np.floor(y)
+    fx, fy = x - i, y - j
+    s = (fx + fy > 1.0).astype(np.int64)
+    z = 1 - fx - fy
+    s2 = 2 * s - 1
+    w = np.stack([-z * s2, s - fy * s2, s - fx * s2]) ** SHARP
+    i, j = i.astype(np.int64), j.astype(np.int64)
+    return np.stack([i + s, i + s, i + 1 - s]), np.stack([j + s, j + 1 - s, j + s]), w / w.sum(0)
+
+
+def _bilinear(img: np.ndarray, u, v) -> np.ndarray:
+    n = len(img)
+    x, y = u * n - 0.5, v * n - 0.5
+    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    fx, fy = (x - x0)[:, None], (y - y0)[:, None]
+    a, b, c, d = (img[(y0 + dy) % n, (x0 + dx) % n] for dy in (0, 1) for dx in (0, 1))
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+
+
+def _tri(mips, lod, u, v, decode) -> np.ndarray:
+    lod = min(max(lod, 0.0), len(mips) - 1.0)
+    k = int(lod)
+    out = _bilinear(decode(mips[k]), u, v)
+    return out if lod == k else out * (1 - (lod - k)) + _bilinear(decode(mips[k + 1]), u, v) * (lod - k)
+
+
+@functools.lru_cache(maxsize=64)
+def _height_mip(material: str, res: int, where: str | None, k: int) -> np.ndarray:
+    m = _maps(material, res, where)
+    return (m.ca[min(k, len(m.ca) - 1)][..., 3:].astype(np.float32) / 255)
+
+
+def _heights(material: str, res: int, lod: float, u, v) -> np.ndarray:
+    f = files(material)
+    where = None if f is None else str(f["diff"].parent)
+    with _LOCK:
+        k = int(min(max(lod, 0.0), 11.0))
+        a, b = _height_mip(material, res, where, k), _height_mip(material, res, where, k + 1)
+    t = max(lod, 0.0) - k
+    out = _bilinear(a, u, v)[:, 0]
+    return out if t <= 0 else out * (1 - t) + _bilinear(b, u, v)[:, 0] * t
+
+
+def projections(up, n) -> np.ndarray:
+    """(m, 3) weights of the pictures laid on along x, y and z."""
+    up = np.clip(np.asarray(up, np.float64), 0, 1)
+    side = np.asarray(n, np.float64)[:, :2] ** 4 + 1e-6
+    side /= side.sum(1, keepdims=True)
+    w = np.concatenate([side * (1 - up)[:, None], up[:, None]], 1)
+    w = np.where(w < CUT, 0.0, w)
+    return w / w.sum(1, keepdims=True)
+
+
+def plane(p, axis: int):
+    """In-plane coordinates of a projection: the picture's x and its y (down)."""
+    if axis == 0:
+        return p[:, 1], -p[:, 2]
+    if axis == 1:
+        return p[:, 0], -p[:, 2]
+    return p[:, 0], -p[:, 1]
+
+
+def layer_height(layer: Layer, k: int, p, proj, foot: float, res: int = 2048) -> np.ndarray:
+    """The layer's height map (0..1) at points ``p`` of palette slot ``k``, filtered to ``foot`` metres."""
+    size = len(maps(layer.material, res).ca[0])
+    lod = math.log2(max(foot, 1e-9) * size / layer.metres) if foot > 0 else 0.0
+    out = np.zeros(len(p))
+    for a in range(3):
+        on = np.nonzero(proj[:, a] > 0)[0]
+        if not len(on):
+            continue
+        u, v = plane(p[on], a)
+        u, v = u / layer.metres, v / layer.metres
+        ci, cj, w = lattice(u, v)
+        acc = np.zeros(len(on))
+        for q in range(3):
+            ox, oy = hash2(ci[q], cj[q], 3 * k + a)
+            acc += w[q] * _heights(layer.material, res, lod, u + ox, v + oy)
+        out[on] += acc * proj[on, a]
+    return out
+
+
+def blend(w, h) -> np.ndarray:
+    """Layer shares (m, k) from weights and heights: the higher layer shows."""
+    s = w * (1 + h)
+    b = np.maximum(s - np.maximum(s.max(1, keepdims=True) - DEPTH, 0), 0)
+    b = np.where(w > CUT, b, 0.0)
+    t = b.sum(1, keepdims=True)
+    return np.where(t > 0, b / np.maximum(t, 1e-12), np.eye(w.shape[1])[0])
+
+
+def displacement(layers, w, up, p, n, foot: float, res: int = 2048) -> np.ndarray:
+    """Metres the palette's textures raise the surface at points ``p`` (m, 3), given layer weights ``w`` (m, k), the
+    weight ``up`` of the view from above and the unshaped surface's normals ``n``; filtered to ``foot`` metres."""
+    p = np.asarray(p, np.float64).reshape(-1, 3)
+    w = np.asarray(w, np.float64).reshape(len(p), -1)
+    w = w / np.maximum(w.sum(1, keepdims=True), 1e-9)
+    proj = projections(np.broadcast_to(up, (len(p),)), np.broadcast_to(n, p.shape))
+    h, d = np.zeros_like(w), np.zeros_like(w)
+    for k, layer in enumerate(layers[: w.shape[1]]):
+        on = np.nonzero(w[:, k] > CUT)[0]
+        if len(on):
+            h[on, k] = layer_height(layer, k, p[on], proj[on], foot, res)
+            d[on, k] = layer.amp * (h[on, k] - maps(layer.material, res).mean + layer.lift)
+    return (blend(w, h) * d).sum(1)
+
+
+def shade(layers, w, up, tint, p, n, foot: float, res: int = 2048) -> dict:
+    """What ground.slang's ``gd_eval`` gives: linear ``colour``, ``rough``, ``height`` (metres) and ``grad``, the
+    height's gradient in space (metres a metre) at footprint ``foot``."""
+    p, n = np.asarray(p, np.float64).reshape(-1, 3), np.asarray(n, np.float64).reshape(-1, 3)
+    w = np.asarray(w, np.float64).reshape(len(p), -1)
+    w = w / np.maximum(w.sum(1, keepdims=True), 1e-9)
+    proj = projections(up, n)
+    m, K = w.shape
+    h, c, r, g = np.zeros((m, K)), np.zeros((m, K, 3)), np.zeros((m, K)), np.zeros((m, K, 3))
+    for k, layer in enumerate(layers[:K]):
+        mp = maps(layer.material, res)
+        size = len(mp.ca[0])
+        lod = math.log2(max(foot, 1e-9) * size / layer.metres) if foot > 0 else 0.0
+        for a in range(3):
+            on = np.nonzero((w[:, k] > CUT) & (proj[:, a] > 0))[0]
+            if not len(on):
+                continue
+            u, v = plane(p[on], a)
+            u, v = u / layer.metres, v / layer.metres
+            ci, cj, lw = lattice(u, v)
+            for q in range(3):
+                ox, oy = hash2(ci[q], cj[q], 3 * k + a)
+                ca = _tri(mp.ca, lod, u + ox, v + oy, lambda t: np.concatenate(
+                    [_LUT[t[..., :3]], t[..., 3:].astype(np.float32) / 255], -1))
+                nr = _tri(mp.nr, lod, u + ox, v + oy, lambda t: t.astype(np.float32) / 255)
+                f = lw[q] * proj[on, a]
+                c[on, k] += ca[:, :3] * f[:, None]
+                h[on, k] += ca[:, 3] * f
+                r[on, k] += nr[:, 2] * f
+                g[on, k] += unplane(slopes(nr), a) * f[:, None]
+        c[:, k] *= np.asarray(layer.tint)
+        g[:, k] *= layer.height * layer.fine
+    b = blend(w, h)
+    amp = np.array([x.amp for x in layers[:K]])
+    mean = np.array([maps(x.material, res).mean for x in layers[:K]])
+    lift = 2.0 ** ((np.asarray(tint) - 0.5) * TINT)
+    return {"colour": np.clip((c * b[..., None]).sum(1) * lift[:, None], 0, 1), "rough": (r * b).sum(1),
+            "height": ((h - mean) * amp * b).sum(1), "grad": (g * b[..., None]).sum(1)}
+
+
+def slopes(nr) -> np.ndarray:
+    xy = nr[:, :2] * 2 - 1
+    return xy / np.sqrt(np.maximum(1 - (xy**2).sum(1, keepdims=True), 0.02))
+
+
+def unplane(s, axis: int) -> np.ndarray:
+    """A picture's slopes (along its x and down its y) as a gradient in space."""
+    z = np.zeros(len(s))
+    if axis == 0:
+        return np.stack([z, s[:, 0], -s[:, 1]], 1)
+    if axis == 1:
+        return np.stack([s[:, 0], z, -s[:, 1]], 1)
+    return np.stack([s[:, 0], -s[:, 1], z], 1)
+
+
+# -- weights: from voxel samples to the renderer's corner grid ------------------------------------------------------
+def corner_weights(values: np.ndarray, coord: np.ndarray, find) -> np.ndarray:
+    """(n, 125, 8) uint8 from a store's ``ground`` voxel channel, ``values`` (n, 4, 4, 4, 8) uint8 indexed z, y, x at
+    the middles of 2-cell voxels: each corner is the mean of the voxels round it, neighbours' included.
+    ``find(coords) -> rows`` (-1 absent)."""
+    n = len(coord)
+    pad = np.zeros((n, 6, 6, 6, 8), np.uint16)  # 0 where there is no brick
+    have = np.zeros((n, 6, 6, 6), np.uint8)
+    rng = {-1: (slice(0, 1), slice(3, 4)), 0: (slice(1, 5), slice(0, 4)), 1: (slice(5, 6), slice(0, 1))}
+    for oz in (-1, 0, 1):
+        for oy in (-1, 0, 1):
+            for ox in (-1, 0, 1):
+                j = np.arange(n) if ox == oy == oz == 0 else np.asarray(find(coord + np.array([ox, oy, oz])))
+                on = np.nonzero(j >= 0)[0]
+                if not len(on):
+                    continue
+                (dz, sz), (dy, sy), (dx, sx) = rng[oz], rng[oy], rng[ox]
+                pad[on, dz, dy, dx] = values[j[on]][:, sz, sy, sx]
+                have[on, dz, dy, dx] = 1
+    acc, cnt = np.zeros((n, 5, 5, 5, 8), np.uint16), np.zeros((n, 5, 5, 5), np.uint8)
+    for dz in (0, 1):
+        for dy in (0, 1):
+            for dx in (0, 1):
+                s = np.s_[:, dz:dz + 5, dy:dy + 5, dx:dx + 5]
+                acc += pad[s]
+                cnt += have[s]
+    return np.rint(acc / np.maximum(cnt, 1)[..., None].astype(np.float32)).astype(np.uint8).reshape(n, 125, 8)
+
+
+# -- packing for the shader -----------------------------------------------------------------------------------------
+LAYER_DT = np.dtype([("tex", "<i4"), ("inv_m", "<f4"), ("amp", "<f4"), ("mean", "<f4"), ("tint", "<f4", 3),
+                     ("texel", "<f4"), ("height", "<f4"), ("pad", "<f4", 3)])
+STORE_DT = np.dtype([("pal", "<i4"), ("n", "<i4"), ("first", "<i4"), ("base", "<i4"), ("cell", "<f4"), ("pad", "<f4", 3)])
+
+
+def pack(grounds: list, bases: list) -> dict:
+    """The renderer's arrays for the scene's grounds in order (InstInfo.fx.w - 1) and their first brick rows, plus
+    ``textures``: the materials in the order of the texture arrays' slices, and their side ``res``."""
+    names = list(dict.fromkeys(x.material for g in grounds for x in g.layers))
+    res = pick_res(len(names))
+    tex = [maps(n, res) for n in names]
+    res = max((len(t.ca[0]) for t in tex), default=1)
+    lay = np.zeros(max(len(grounds), 1) * LAYERS, LAYER_DT)
+    st = np.zeros(max(len(grounds), 1), STORE_DT)
+    first = 0
+    for g, (gd, base) in enumerate(zip(grounds, bases)):
+        st[g]["pal"], st[g]["n"], st[g]["first"], st[g]["base"] = g * LAYERS, len(gd.layers), first, base
+        st[g]["cell"] = gd.cell
+        first += len(gd.weights)
+        for k, x in enumerate(gd.layers):
+            r = lay[g * LAYERS + k]
+            r["tex"], r["inv_m"], r["amp"] = names.index(x.material), 1.0 / x.metres, x.amp
+            r["mean"], r["tint"], r["texel"] = tex[r["tex"]].mean, x.tint, x.metres / res
+            r["height"] = x.height * x.fine
+    w = np.concatenate([g.weights for g in grounds]).reshape(-1) if grounds else np.zeros(8, np.uint8)
+    return {"g_gd_layer": lay, "g_gd_store": st, "g_gd_w": np.ascontiguousarray(w).view(np.uint32),
+            "textures": names, "res": res}
+
+
+def texture_mips(names: list, res: int) -> tuple[list, list]:
+    """Per material its mip chains at side ``res`` (stand-ins come smaller: enlarged by repeating texels)."""
+    ca, nr = [], []
+    for n in names:
+        m = maps(n, pick_res(len(names)))
+        a, b = list(m.ca), list(m.nr)
+        while len(a[0]) < res:
+            a.insert(0, a[0].repeat(2, 0).repeat(2, 1))
+            b.insert(0, b[0].repeat(2, 0).repeat(2, 1))
+        ca.append(a)
+        nr.append(b)
+    return ca, nr
+
+
+def weights_at(weights: np.ndarray, b, pc) -> np.ndarray:
+    """(m, 8) weights 0..1 at in-brick cell coordinates ``pc`` (0..8) of bricks ``b`` (ground.slang gd_weights)."""
+    q = np.clip(np.asarray(pc, np.float64) * 0.5, 0, 4)
+    i = np.minimum(q.astype(np.int64), 3)
+    f = q - i
+    out = np.zeros((len(q), 8))
+    for c in range(8):
+        o = np.array([c & 1, (c >> 1) & 1, c >> 2])
+        j = i + o
+        t = np.where(o == 1, f, 1 - f).prod(1)
+        out += t[:, None] * weights[b, (j[:, 2] * SIDE + j[:, 1]) * SIDE + j[:, 0]] / 255.0
+    return out
