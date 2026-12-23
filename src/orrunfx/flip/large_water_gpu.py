@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+from pathlib import Path
 
 SEA = r"""
 import sys
@@ -67,10 +69,10 @@ def main() -> int:
         times()
     if only == "time":
         return 0
-    from orrunfx.app import sims_shot_gpu
-
-    os.environ.setdefault("ORRUNFX_SHOT_ONLY", "ocean,far_sea,river")
-    return sims_shot_gpu.main()
+    # (its own program: it opens the app, which the engine never imports)
+    shots = Path(__file__).resolve().parents[1] / "app" / "sims_shot_gpu.py"
+    env = {"ORRUNFX_SHOT_ONLY": "ocean,far_sea,river", **os.environ}
+    return subprocess.run([sys.executable, str(shots)], env=env, check=False).returncode
 
 
 if __name__ == "__main__":
