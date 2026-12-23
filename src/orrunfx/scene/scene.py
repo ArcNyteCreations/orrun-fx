@@ -903,7 +903,17 @@ class LiquidBody:
     in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 29
     (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
-    the box, with ``whitecaps`` (1: as much of it as such a wind covers).
+    the box, with ``whitecaps`` (1: as much of it as such a wind covers). The waves' shape: ``ocean_height`` scales them,
+    ``ocean_chop`` sharpens their crests (1 as at sea, 0 round), waves under ``ocean_shortest`` [m] are left out (0: only
+    those the cells can't hold), ``ocean_alignment`` keeps them to the wind's direction (1 as at sea, 0 every way alike),
+    ``ocean_against`` is the share kept of those running into the wind, and ``ocean_peak`` how much of the sea is waves of
+    one length (3.3 growing, 1 a sea the wind has long blown over).
+
+    Foam starts where the water moves faster than ``foam_speed`` [m/s]; its bubbles rise at ``foam_rise`` [m/s]; there are
+    at most ``foam_most`` specks, and ``foam_spray`` and ``foam_bubbles`` off leave those kinds out of the picture. Water
+    crosses at most ``step_cells`` cells a step, in at most ``most_steps`` steps a frame (0: as many as that takes). The
+    drawn surface lies ``surface_radius`` particle spacings out, is smoothed by ``surface_smooth`` (0 to 1) and has
+    ``surface_detail`` times the usual four cells to a cell of water.
 
     ``flow`` other than "body" makes it part of a river or flood (flip/flood.py), water that runs over the ground and
     is only simulated in full where it falls, breaks or meets something: a "spring" gives ``flow_rate`` [m3/s] over the
@@ -935,6 +945,22 @@ class LiquidBody:
     ocean_extent: float = 50.0
     ocean_reach: float = 0.0
     whitecaps: float = 1.0
+    ocean_height: float = 1.0
+    ocean_chop: float = 1.0
+    ocean_shortest: float = 0.0
+    ocean_alignment: float = 1.0
+    ocean_against: float = 1.0
+    ocean_peak: float = 3.3
+    foam_speed: float = 0.6
+    foam_rise: float = 0.25
+    foam_most: int = 200_000
+    foam_spray: bool = True
+    foam_bubbles: bool = True
+    step_cells: float = 1.0
+    most_steps: int = 500
+    surface_radius: float = 1.2
+    surface_smooth: float = 0.9
+    surface_detail: float = 1.0
     flow: str = "body"
     flow_rate: float = 1.0
     roughness: float = 0.035

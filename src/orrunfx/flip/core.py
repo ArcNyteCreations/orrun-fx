@@ -85,7 +85,7 @@ class FlipCore:
 
     def __init__(self, dx: float, x, v, density: float = 1000.0, gravity=(0, 0, -9.81), ground=None,
                  kill_z: float | None = None, flip: float = 0.9, tol: float = 1e-4, max_iter: int = 300,
-                 cfl: float = 1.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None,
+                 cfl: float = 1.0, most_rate: float = 0.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None,
                  viscosity: float = 0.0, tension: float = 0.0, contact_angle: float = 90.0, multigrid: bool = False):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
@@ -103,6 +103,7 @@ class FlipCore:
         self.ground = ground
         self.kill_z = -1e30 if kill_z is None else float(kill_z)
         self.flip, self.tol, self.max_iter, self.cfl = float(flip), float(tol), int(max_iter), float(cfl)
+        self.most_rate = float(most_rate)  # substeps a second at most, however fast the water (0: no limit)
         self.kappa, self.spray_phi = float(kappa), float(spray_phi)
         g = math.sqrt(sum(a * a for a in self.gravity)) or 9.81
         self.viscosity, self.tension = float(viscosity), float(tension)
@@ -440,11 +441,13 @@ class FlipCore:
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def substeps_for(self, dt: float) -> int:
-        """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep."""
+        """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep,
+        but no more than ``most_rate`` a second."""
         g = math.sqrt(sum(x * x for x in self.gravity))
         speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0,
                                               self.ocean.speed if self.ocean is not None else 0.0)
-        return max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
+        k = max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
+        return min(k, max(1, math.ceil(dt * self.most_rate - 1e-9))) if self.most_rate > 0 else k
 
     def tension_dt(self) -> float:
         """Longest step the shortest capillary wave on the grid allows (Brackbill et al. 1992)."""

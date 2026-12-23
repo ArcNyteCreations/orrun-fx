@@ -48,7 +48,16 @@ bit and resumes from a checkpoint bit for bit.
 the air, foam at the surface (it rides the water and fades over **Foam lasts** seconds) or bubbles inside (they rise at
 0.25 m/s and do not fade until they reach the top), decided each step by the water round it. Slots are handed out by
 prefix sums, so it repeats bit for bit and resumes from a checkpoint. At most 200,000 at a time. It is drawn as white
-specks (`<name>::foam`); hiding the water hides them.
+specks (`<name>::foam`); hiding the water hides them. **Foam starts at** is the water's speed it takes (lower it for small,
+close shots), **Bubbles rise** their speed, **Most foam** how many specks there can be, and **Show spray** and **Show
+bubbles** leave those kinds out of the picture.
+
+## Steps and the drawn surface
+
+**Cells a step** (1) is how far water may move in one step: less is more exact and slower. **Most steps a frame** (500, 0 no
+limit) keeps a frame from taking for ever when something flies off. **Surface thickness**, **Surface smoothing** and
+**Surface detail** shape the drawn surface only; they never change how the water moves. In files from before scene format 29
+the waves stay round and the steps have no limit.
 
 ## Thick liquids and surface tension
 
@@ -75,14 +84,19 @@ specks (`<name>::foam`); hiding the water hides them.
   that repeat at different lengths. 10 m/s over 50 km: 1.45 m waves, 38 m long. Phases come from the seed.
 - **Where it is simulated.** See "Open water" below: there is no box to set. Waves shorter than 8 cells are left out of
   the simulated water and the sea alike. One water per Liquid Solver, no tank object.
+- **The waves' shape.** **Wave height** scales them all. **Choppiness** sharpens crests and flattens troughs by Stokes'
+  second order, (h |k|h - D . grad h) / 2 with D the water's sideways motion (1 as at sea, 0 round waves; the sea's level
+  and height stay). **Smallest wave** leaves out shorter ones. **Waves follow the wind** and **Waves against the wind**
+  change the measured spread (1 is the measurement), and **Peak sharpness** is JONSWAP's: 1 gives Pierson and Moskowitz's
+  fully grown sea, 7 nearly a swell.
 - **Whitecaps** (`flip/whitecaps.py`): foam where a crest falls faster than a share of gravity. The share is set so that
   the foam covers as much of the sea as this wind does (Monahan and O'Muircheartaigh 1980: 1 % at 10 m/s, 4 % at 15).
   **Whitecaps** scales it.
 - **Files from before scene format 29** keep their tank: the Water's box is the piece of sea simulated, on the ground at
   z = 0. Its sides and floor move as linear wave theory says the sea does there (depth counted from the moving surface,
   Wheeler 1970), and the two cells round it are refilled each substep. The scene setting `open_water` turns the new way on.
-- **Limits.** The drawn sea does not feel what happens in the simulated water (a wake ends at its side), and has no chop
-  (its crests are as round as its troughs).
+- **Limits.** The drawn sea does not feel what happens in the simulated water (a wake ends at its side). Its waves
+  stay a height over each place, so a crest can be sharp but not curl over; full water does that.
 
 ## Open water
 
@@ -128,6 +142,29 @@ Lit shows it glossy blue-green; film renders (F12) trace it as water (IOR 1.333)
 pure water's measured coefficients (Pope and Fry 1997: 0.26, 0.057, 0.009 per metre at 610, 550, 450 nm): clear in a
 glass, blue-green when deep. (The live Rendered view shows it opaque until its film preview takes over.)
 
+## Against Blender
+
+Checked 2026-12-23 against the manual's pages for the Ocean modifier and the liquid domain, flow and effector.
+
+| Blender | Here |
+| --- | --- |
+| Ocean: depth, scale, smallest wave, choppiness, wind velocity, alignment, direction, damping, seed, fetch, sharpness | Sea depth, Wave height, Smallest wave, Choppiness, Ocean wind, Waves follow the wind, Wind direction, Waves against the wind, Seed, Wind's run, Peak sharpness |
+| Ocean: spectrum | One, measured at sea (JONSWAP, TMA in shallow water). Established Ocean is Peak sharpness 1 with a long run. Turbulent Ocean (Phillips): **missing** |
+| Ocean: foam coverage, spray map | Whitecaps; full water makes its own spray and foam |
+| Ocean: repeat, spatial size, resolution | Sea drawn; nothing repeats visibly. Detail follows the eye, **no setting for it** |
+| Ocean: time | Runs with the shot. **Missing:** a sea sped up, slowed or stopped by a key |
+| Ocean: displace your own mesh, bake to images | **Missing** |
+| Liquid: domain, resolution, border collisions | No domain: Cell size, and the grid follows the water |
+| Liquid: CFL number, most and fewest steps | Cells a step, Most steps a frame. **Missing:** fewest steps |
+| Liquid: time scale | **Missing** |
+| Liquid: FLIP ratio, viscosity, surface tension | Splash, Thickness, Surface tension, Contact angle |
+| Liquid: inflow and outflow objects (a tap, a hose) | Springs and drains for rivers only. **Missing:** for full water, with a starting speed, keyed on and off |
+| Liquid: any mesh as the starting water | Box or ball. **Missing:** a mesh or field model |
+| Spray, foam, bubbles: on or off, speed limits, life, buoyancy, amounts | Foam, Foam starts at, Foam lasts, Bubbles rise, Most foam, Show spray, Show bubbles. **Missing:** separate amounts for wave crests and trapped air, bubble drag |
+| Mesh: upres, particle radius, smoothing, concavity | Surface detail, Surface thickness, Surface smoothing |
+| Guides: water steered by a moving object | **Missing** |
+| Force fields on liquids | **Missing** on this solver |
+
 ## Gates
 
 CI on lavapipe (`tests/flip`, simkit-tests workflow, about 8 minutes):
@@ -150,6 +187,7 @@ CI on lavapipe (`tests/flip`, simkit-tests workflow, about 8 minutes):
 | Patch edge (J1) | the drawn sea against the simulated surface over the last cells | 0.05 cells |
 | Whitecaps (W1) | cover at 8, 12 and 20 m/s against Monahan and O'Muircheartaigh | a factor 1.5 |
 | Flood | lake at rest over rough ground; dam breaks on wet and dry beds (Stoker, Ritter); Thacker's bowl; Manning's depth; volume | see `tests/flip/test_flood.py` |
+| A lone drop at a floor's edge | its speed must not grow (it did, 1.7 times a step, and a river's frame never ended) | 0.1 m/s |
 | River (R6) | flow through the full water at a fall against the river's; a crate floats and goes downstream | 15 % |
 | Contact angle | half ball settling at 60 and 120 degrees, no gravity | 20 degrees |
 

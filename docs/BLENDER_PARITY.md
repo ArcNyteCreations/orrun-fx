@@ -194,7 +194,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
-| Ocean | Partial | Add > Ocean: a simulated piece of open sea with the sea drawn round it (`LIQUID.md`). Missing: a sea surface alone, chop. |
+| Ocean | Partial | Add > Ocean: a simulated piece of open sea with the sea drawn round it (`LIQUID.md`). Setting by setting: `LIQUID.md` "Against Blender". |
 | Particle Instance | Partial | Copy to Points. |
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
 | Remesh | Have | Field Quad Remesh (F6). |

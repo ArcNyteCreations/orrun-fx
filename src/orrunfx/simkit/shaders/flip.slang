@@ -2369,7 +2369,14 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         }
         drop = ph0 < s.spray_phi;
     }
-    if (drop) drop = !on_floor(s, x);
+    if (drop && on_floor(s, x))
+    {
+        // thin water on a floor has no pressure to hold it: by a wall or the floor's edge its affine part would feed its
+        // own speed (the still faces make a slope, and the slope a faster particle, up to 1.7 times a substep for a lone
+        // one). Without it the grid never gives back more than it got
+        drop = false;
+        for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
+    }
     if (drop && s.has_ocean != 0 && s.ocean->tiled != 0 && tiles_inside(*s.ocean, x.xy) < s.dx)
     {
         // at the patch's side the cells beyond hold no water, so still water there reads half empty: it is spray only
@@ -2530,14 +2537,14 @@ void fw_move(uint3 t: SV_DispatchThreadID)
         {
             float g = length(gravity(s));
             float3 up = g > 0.0 ? -gravity(s) / g : float3(0.0);
-            float tau = f.rise / max(2.0 * g, 1.0e-6);  // its weight and added mass give it 2 g to start with
+            float tau = max(f.rise / max(2.0 * g, 1.0e-6), 1.0e-6);  // its weight and added mass give it 2 g to start with
             float k = g > 0.0 ? dt / tau : 1.0e6;
             v = (v + k * (u + f.rise * up)) / (1.0 + k);
         }
     }
     x += dt * v;
     push_out(s, x, v);
-    p[0] = x.x; p[1] = x.y; p[2] = x.z; p[3] = v.x; p[4] = v.y; p[5] = v.z; p[6] = life;
+    p[0] = x.x; p[1] = x.y; p[2] = x.z; p[3] = v.x; p[4] = v.y; p[5] = v.z; p[6] = life; p[7] = float(kind);
     if (!(life > 0.0) || x.z < s.kill_z || any(isnan(x))) return;
     f.keep[i] = 1u;
     ((Atomic<uint>*)(f.count + kind)).add(1u);

@@ -95,6 +95,7 @@ def test_each_kind_does_what_it_should():
         f.step(1 / 60)
         if k == 0:
             assert f.kinds == {"spray": 1, "foam": 1, "bubbles": 1}
+    assert (len(f.positions(spray=False)), len(f.positions(bubbles=False))) == (3 - f.kinds["spray"], 3 - f.kinds["bubbles"])
     z = f.positions()[:, 2]
     assert z[0] == pytest.approx(0.08 + 0.5 * RISE, abs=0.03)
     assert z[1] == pytest.approx(0.4, abs=0.04)

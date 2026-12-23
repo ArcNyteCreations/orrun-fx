@@ -298,6 +298,15 @@ def _v28_to_v29(d: dict) -> dict:
         d["settings"] = {}
     if isinstance(d["settings"], dict):
         d["settings"].setdefault("open_water", False)
+    old = {"ocean_chop": 0.0, "most_steps": 0}  # round waves, and as many steps as the water asks for
+    g = d.get("graph")
+    nodes = g.get("nodes") if isinstance(g, dict) else None
+    rows = [n.get("params") for n in (nodes.values() if isinstance(nodes, dict) else nodes or [])
+            if isinstance(n, dict) and n.get("type") == "liquid_body"]
+    for b in (*rows, *(d.get("liquid_bodies") or [])):
+        if isinstance(b, dict):
+            for k, v in old.items():
+                b.setdefault(k, v)
     return d
 
 

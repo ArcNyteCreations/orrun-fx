@@ -69,8 +69,8 @@ class Sea:
     def begin(self, bufs, time: float, deep: float) -> float:
         """The tables at ``time`` into the buffers; the water's top speed."""
         tables = self.ocean.tables(time, deep)
-        bufs["eta"].copy_from_numpy(np.stack([a for a, _ in tables]).view(np.uint8).ravel())
-        vel = np.stack([v for _, v in tables])
+        eta, vel = tables
+        bufs["eta"].copy_from_numpy(eta.view(np.uint8).ravel())
         bufs["vel"].copy_from_numpy(vel.view(np.uint8).ravel())
         self.read = OceanTank.sampler(self.ocean, time, deep, tables=tables)
         return float(sum(np.sqrt((v[0] ** 2).sum(-1)).max() for v in vel))

@@ -26,10 +26,13 @@ KINDS = ("spray", "foam", "bubbles")
 
 class Foam:
     """``amount`` scales how many are made, ``life`` [s] is how long foam and fine spray last (half to one and a half
-    times it, each its own), ``cap`` the most there can be (more are turned away, ``turned_away``)."""
+    times it, each its own), ``cap`` the most there can be (more are turned away, ``turned_away``).
+    ``speed`` [m/s]: slower water makes none. ``rise`` [m/s]: how fast bubbles come up."""
 
-    def __init__(self, core, amount: float = 1.0, life: float = 3.0, cap: int = 200_000):
+    def __init__(self, core, amount: float = 1.0, life: float = 3.0, cap: int = 200_000,
+                 speed: float = SPEED[0], rise: float = RISE):
         self.core, self.amount, self.life, self.cap = core, float(amount), float(life), max(int(cap), 64)
+        self.speed, self.rise = float(speed), float(rise)
         if not (self.amount >= 0 and self.life > 0):
             raise ValueError("foam: amount cannot be negative and its life must be more than 0")
         dev, rp = core.dev, core.rp
@@ -68,7 +71,8 @@ class Foam:
         b = self.bufs
         raw = struct.pack("<7Q2i8f", *[b[k].device_address for k in ("a", "b", "keep", "keep_sum", "born", "born_sum",
                                                                      "count")],
-                          self.cap, self.calls, RATE * self.amount, self.life, *SHEAR, *SPEED, RISE, 0.0)
+                          self.cap, self.calls, RATE * self.amount, self.life, *SHEAR, self.speed, self.speed * SPEED[1] / SPEED[0],
+                          self.rise, 0.0)
         self.core.bufs["foam_info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def step(self, dt: float) -> None:
@@ -104,11 +108,13 @@ class Foam:
         self.calls += 1
 
     def read(self) -> np.ndarray:
-        """(n, 8): place, velocity, seconds left, 0."""
+        """(n, 8): place, velocity, seconds left, what it is now (1 spray, 2 foam, 3 a bubble; 0 new)."""
         return self.bufs["a"].to_numpy().view(np.float32)[: WIDTH * self.n].reshape(-1, WIDTH).copy()
 
-    def positions(self) -> np.ndarray:
-        return self.read()[:, :3]
+    def positions(self, spray: bool = True, bubbles: bool = True) -> np.ndarray:
+        a = self.read()
+        kind = a[:, 7]
+        return a[(spray | (kind != 1)) & (bubbles | (kind != 3)), :3]
 
     def before_checkpoint(self) -> None:
         self.ckpt = self.read()

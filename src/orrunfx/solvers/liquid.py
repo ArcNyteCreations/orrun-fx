@@ -39,14 +39,16 @@ SEA = "::sea"  # and of the open sea drawn round an ocean tank
 CAPS = "::caps"  # the foam on it (flip/whitecaps.py)
 FOAM_COLOUR = (0.86, 0.9, 0.92)
 SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
-SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
-SURFACE_RADIUS = 1.2  # spacings: the wide kernel's smoothing pulls the surface in; this keeps still water's level
+# 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look"). LiquidBody's surface_smooth 0.9 goes with it, and
+# surface_radius 1.2 spacings: the wide kernel's smoothing pulls the surface in, that keeps still water's level
 MAX_SURFACE_LEVELS = 8  # levels of a water's stores (the film reads 9 at most; spray across 10 m made 10)
 SPRAY_RADIUS = 0.4  # spacings: a droplet's radius (0.2 cells: millimetres at a 1 cm cell)
 
 
 # what every body of water in one Liquid Solver shares
-ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life")
+ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life", "foam_speed", "foam_rise",
+             "foam_most", "foam_spray", "foam_bubbles", "step_cells", "most_steps", "surface_radius", "surface_smooth",
+             "surface_detail")
 
 
 def body_of(name: str) -> str:
@@ -149,14 +151,16 @@ def seed_body(b: LiquidBody, spacing: float) -> np.ndarray:
     return x
 
 
-def ocean_of(b: LiquidBody, dx: float):
+def ocean_of(b: LiquidBody, dx: float, as_saved: bool = False):
     """The sea ``b`` is a piece of (flip/ocean.py), or None. Waves too short for cells of ``dx`` are left out."""
     if not b.ocean_wind > 0:
         return None
     from ..flip.ocean import Ocean
 
     return Ocean(wind=float(b.ocean_wind), fetch=1000.0 * float(b.ocean_fetch), direction=float(b.ocean_direction),
-                 depth=float(b.ocean_depth), shortest=8.0 * dx, seed=int(b.seed))
+                 depth=float(b.ocean_depth), shortest=max(8.0 * dx, float(b.ocean_shortest)), seed=int(b.seed),
+                 height=float(b.ocean_height), chop=float(b.ocean_chop), align=float(b.ocean_alignment),
+                 against=float(b.ocean_against), peak=float(b.ocean_peak), as_saved=as_saved)
 
 
 class LiquidSolver:
@@ -190,7 +194,8 @@ class LiquidSolver:
         xs, vs = [], []
         self.ranges: dict[str, tuple[int, int | None]] = {}  # (None: to the end)
         n0 = 0
-        sea = ocean_of(self.bodies[0], dx) if self.bodies else None  # (one body then: check_scene)
+        saved = not getattr(scene.settings, "open_water", False)
+        sea = ocean_of(self.bodies[0], dx, saved) if self.bodies else None  # (one body then: check_scene)
         wet = 0
         river = any(b.flow != "body" for b in self.bodies)
         # patches of full water place themselves
@@ -217,6 +222,7 @@ class LiquidSolver:
         self.core = FlipCore(dx, x, v, density=float(first.density), gravity=scene.settings.gravity, ground=ground,
                              kill_z=kill, flip=float(first.flip), viscosity=float(first.viscosity),
                              tension=float(first.tension), contact_angle=float(first.contact_angle),
+                             cfl=float(first.step_cells), most_rate=float(first.most_steps) * float(scene.settings.fps),
                              origin=(0.0, 0.0, 0.0 if river else float(first.hi[2])) if self.open else None,
                              multigrid=bool(getattr(scene.settings, "open_water", False)))
         self.core.sheet_by_mass = bool(getattr(scene.settings, "sims_together", False))  # (older files keep their results)
@@ -243,7 +249,8 @@ class LiquidSolver:
         if first.foam > 0 and (len(x) or self.open):
             from ..flip.foam import Foam
 
-            self.foam = Foam(self.core, amount=float(first.foam), life=float(first.foam_life))
+            self.foam = Foam(self.core, amount=float(first.foam), life=float(first.foam_life), cap=int(first.foam_most),
+                             speed=float(first.foam_speed), rise=float(first.foam_rise))
         self.static_boxes = np.zeros((0, 24), np.float32)
         if scene.tank is not None:  # walls reach down through the floor: no seam for water to be pushed into
             from ..flip.gates import tank_boxes
@@ -755,8 +762,9 @@ class LiquidSolver:
                 if len(pts):
                     out[key] = self._surface(attr, pts, key, spray=kind == 1)
             if self.foam is not None and self.foam.n:
-                out[name + FOAM] = self._surface("foam_maker", self.foam.positions(), name + FOAM, spray=True,
-                                                 cap=self.foam.cap)
+                pts = self.foam.positions(self.bodies[0].foam_spray, self.bodies[0].foam_bubbles)
+                if len(pts):
+                    out[name + FOAM] = self._surface("foam_maker", pts, name + FOAM, spray=True, cap=self.foam.cap)
         t.surface_stores, t.surface_key = out, self.frame_calls
         return out
 
@@ -828,14 +836,15 @@ class LiquidSolver:
             span = float(np.max(hi - lo))
             room = min(max(0.5 * span, 0.25), 2.0)
             # the store's finest cell, coarser when spray has spread far: its levels stay within what the film reads
-            cell = max(0.25 * self.c.dx, (span + 2.0 * room) / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
+            b = self.bodies[0]
+            cell = max(0.25 * self.c.dx / (1.0 if spray else float(b.surface_detail)), (span + 2.0 * room) / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
             points = _Points(self.c, max(len(pts), cap or self.c.n))
             if spray:
                 mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, aniso=False,
                                      radius=SPRAY_RADIUS)
             else:
                 mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, kernel=SURFACE_KERNEL,
-                                     smooth=SURFACE_SMOOTH, radius=SURFACE_RADIUS)
+                                     smooth=float(b.surface_smooth), radius=float(b.surface_radius))
             setattr(t, attr, mk)
         mk.core.put(pts)
         mk.n = len(pts)
@@ -926,7 +935,10 @@ def check_scene(scene: Scene) -> None:
                                          b.viscosity, b.tension, b.contact_angle,
                                          b.foam, b.foam_life, b.ocean_wind, b.ocean_fetch,
                                          b.ocean_direction, b.ocean_depth, b.ocean_extent, b.ocean_reach,
-                                         b.whitecaps, b.flow_rate, b.roughness, b.map_cell)):
+                                         b.whitecaps, b.flow_rate, b.roughness, b.map_cell, b.ocean_height, b.ocean_chop,
+                                         b.ocean_shortest, b.ocean_alignment, b.ocean_against, b.ocean_peak, b.foam_speed,
+                                         b.foam_rise, b.foam_most, b.step_cells, b.most_steps, b.surface_radius,
+                                         b.surface_smooth, b.surface_detail)):
             raise ValueError(f"water {b.name!r}: box, velocity and values must be finite")
         if not b.cell > 0:
             raise ValueError(f"water {b.name!r}: cell must be more than 0")
@@ -938,6 +950,15 @@ def check_scene(scene: Scene) -> None:
             raise ValueError(f"water {b.name!r}: thickness and surface tension cannot be negative")
         if b.foam < 0 or not b.foam_life > 0:
             raise ValueError(f"water {b.name!r}: foam cannot be negative and has to last more than 0 seconds")
+        if not b.foam_speed > 0 or b.foam_rise < 0 or b.foam_most < 1:
+            raise ValueError(f"water {b.name!r}: foam has to start at a speed over 0, its bubbles cannot sink, and there has "
+                             "to be room for some")
+        if not b.step_cells > 0 or b.most_steps < 0:
+            raise ValueError(f"water {b.name!r}: a step has to cross more than 0 cells, and the most steps cannot be negative")
+        if not (b.surface_radius > 0 and b.surface_detail > 0 and 0.0 <= b.surface_smooth <= 1.0):
+            raise ValueError(f"water {b.name!r}: the surface's thickness and detail must be more than 0, its smoothing 0 to 1")
+        if min(b.ocean_height, b.ocean_chop, b.ocean_shortest, b.ocean_alignment, b.ocean_peak) < 0 or not 0 <= b.ocean_against <= 1:
+            raise ValueError(f"water {b.name!r}: the waves' settings cannot be negative, and the share against the wind is 0 to 1")
         if not 0.0 < b.contact_angle < 180.0:
             raise ValueError(f"water {b.name!r}: contact angle must be between 0 and 180 degrees")
         if b.flow not in FLOWS:
@@ -966,8 +987,8 @@ def check_scene(scene: Scene) -> None:
         cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
         first = next(o for o in scene.liquid_bodies if o.solver == b.solver)
         if any(getattr(b, k) != getattr(first, k) for k in ONE_WATER):
-            raise ValueError(f"water {b.name!r}: density, splash, thickness, surface tension, contact angle and foam "
-                             f"must match {first.name!r} (one liquid solver "
+            raise ValueError(f"water {b.name!r}: density, splash, thickness, surface tension, contact angle, foam, steps "
+                             f"and surface must match {first.name!r} (one liquid solver "
                              "simulates one water; give other water its own Liquid Solver)")
         n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (cell / 2)), 1)))
         total[b.solver] = total.get(b.solver, 0) + n

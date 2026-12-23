@@ -44,6 +44,38 @@ def test_the_sea_has_its_winds_spectrum(wind, fetch, depth):
     assert abs(o.wave_height() / (4 * math.sqrt(total[-1])) - 1) < 0.01
 
 
+def test_the_waves_settings_do_what_they_say():
+    """Chop leaves the sea's level and height alone and leans it to sharp crests by Stokes' second order (skewness 3 times
+    the mean wavenumber over the height's spread); alignment, waves against the wind and the peak move the energy round."""
+    from orrunfx.flip.ocean import Ocean
+
+    kw = dict(wind=10.0, fetch=50_000.0, shortest=4.0, seed=1)
+    round_, sharp = Ocean(**kw), Ocean(**kw, chop=1.0)
+    skew, want = [], []
+    for t in range(0, 200, 10):
+        p = sharp.patches[0]
+        even = p.parts(float(t))[0]
+        a, b = p.height(even, 0.0), p.height(even, 1.0)
+        assert abs(b.mean()) < 2e-3 * a.std() and b.std() == pytest.approx(a.std(), rel=0.02)
+        skew.append((b**3).mean() / b.std() ** 3 - (a**3).mean() / a.std() ** 3)
+        want.append(3 * (np.abs(p.h0) ** 2 * p.k).sum() / 2 / a.std())
+    assert np.mean(skew) == pytest.approx(np.mean(want), rel=0.25)
+    xy = np.random.default_rng(0).uniform(-50, 50, (300, 2))
+    np.testing.assert_allclose(sharp.height_at(xy, 3.0), sharp.smooth(3.0)(xy), atol=0.002 * round_.wave_height())
+
+    def share(o, way):  # of the energy that runs within 90 degrees of ``way``
+        e = [(np.abs(p.h0) ** 2, np.cos(np.arctan2(p.ky, p.kx) - way) > 1e-9) for p in o.patches]
+        return sum(a[on].sum() for a, on in e) / sum(a.sum() for a, _ in e)
+
+    def peaked(o):
+        return max((np.abs(p.h0) ** 2).max() for p in o.patches) / o.wave_height() ** 2
+
+    assert share(Ocean(**kw, align=0.0), 0.0) == pytest.approx(0.5, abs=0.02)
+    assert share(Ocean(**kw, align=8.0), 0.0) > share(round_, 0.0) > 0.8
+    assert share(Ocean(**kw, against=0.0), math.pi) < 1e-3 < share(round_, math.pi)
+    assert peaked(Ocean(**kw, peak=7.0)) > peaked(round_) > peaked(Ocean(**kw, peak=1.0))
+
+
 def test_the_water_under_the_waves_moves_with_them():
     """The velocity at the surface is how fast the surface rises; under it, the flow keeps its volume and dies out."""
     from orrunfx.flip.ocean import OceanTank, Ocean
@@ -162,8 +194,11 @@ def test_a_sea_from_before_keeps_its_box(vulkan):
     e = Engine()
     e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format24-open-sea.orrun"))
     assert e.scene.settings.open_water is False and e.scene.ground_height() == 0.0
+    b = e.scene.liquid_bodies[0]
+    assert (b.ocean_chop, b.most_steps) == (0.0, 0)  # its waves as round as they were, its steps not held back
     e.step(2)
     tank = e.sim.solvers["liquid"].c.ocean
+    assert tank.ocean.as_saved  # (its sums in the old order)
     assert type(tank) is OceanTank and tuple(tank.hi) == (1, 1, 0)
 
 

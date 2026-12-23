@@ -282,3 +282,65 @@ def test_hair_and_sand_meet_only_real_water(vulkan):
     s = Simulation(Scene(liquid_bodies=[sea], mpm_domains=[MpmDomain("dom", lo=(-1, -1, -4), hi=(1, 1, 1), cell=0.1)],
                          mpm_bodies=[MpmBody("sand", lo=(-0.2, -0.2, -2.9), hi=(0.2, 0.2, -2.6))]))
     assert s.solvers["mpm"].core.ground == pytest.approx(-3.0)
+
+
+def test_a_drop_at_the_edge_of_a_ledge_stays_slow(vulkan):
+    """A lone drop on a floor has no pressure to hold it. Beside the floor's edge its affine part fed its own speed (up to
+    1.7 times a substep), and the river it came from took ever more substeps until a frame never ended."""
+    from orrunfx.flip.gates import box_record
+    from orrunfx.flip.ocean import Ocean
+
+    dx = 0.25
+    c, p = _core(Ocean(wind=1.0, fetch=50.0, shortest=2.0, seed=1), dx)
+    # a ledge out of the water whose top is just over the middle of a cell and whose edge lies between cells
+    top = 4.55 * dx
+    c.set_boxes(np.stack([box_record((0, -0.75, top - 1.0), (1.5, 0.75, 1.0))]))
+    need = [p.need((-1.5, -1.5, -1.0), (1.5, 0.0, 1.5), (0, 0, 0))]
+    p.aim(need, 1 / 24)
+    c.run(1 / 24)
+    x, v, f = c.read("x"), c.read("v"), c.read("flag")
+    drops = np.array([[-1.0 + 1.02 * k, -dx * (0.4 + 0.06 * k), top + 0.07 * dx] for k in range(3)], np.float32)
+    k = np.flatnonzero(f == 2)[: len(drops)]
+    x[k], v[k], f[k] = drops, (0.02, 0.0, 0.0), 0
+    turn = c.read("C")
+    turn[k] = 0.1  # 1/s: as water just come from the stream has
+    for name, a in (("x", x), ("v", v), ("flag", f), ("C", turn)):
+        c.write(name, a)
+    fast = []
+    for _ in range(16):
+        p.aim(need, 1 / 24)
+        c.run(1 / 24)
+        fast.append(float(np.linalg.norm(c.read("v")[k], axis=1).max()))
+        if fast[-1] > 5.0:
+            break
+    assert max(fast) < 0.1 and (c.read("flag")[k] == 0).all(), fast
+
+
+def test_no_frame_takes_more_steps_than_asked():
+    from types import SimpleNamespace
+
+    from orrunfx.flip.core import FlipCore
+
+    c = SimpleNamespace(gravity=(0, 0, -9.81), max_speed=1e6, box_speed=0.0, n_tris=0, ocean=None, cfl=1.0, dx=0.1,
+                        most_rate=500 * 24.0, tension_dt=lambda: math.inf)
+    assert FlipCore.substeps_for(c, 1 / 24) == 500
+    c.max_speed = 10.0
+    assert FlipCore.substeps_for(c, 1 / 24) == 5
+    c.most_rate, c.max_speed = 0.0, 1e6
+    assert FlipCore.substeps_for(c, 1 / 24) > 400_000
+
+
+def test_the_settings_reach_the_water(vulkan):
+    """Every setting of the sea, foam, steps and surface gets to what it steers."""
+    s, liq = _sea([RigidBox("crate", position=(0, 0, 0.0), half_extents=(0.4,) * 3, density=500.0)], wind=6.0, fetch=5.0,
+                  foam=1.0, ocean_height=0.5, ocean_chop=1.5, ocean_shortest=4.0, ocean_alignment=2.0, ocean_against=0.25,
+                  ocean_peak=2.0, foam_speed=0.3, foam_rise=0.1, foam_most=5000, step_cells=0.5, most_steps=100,
+                  surface_radius=1.0, surface_smooth=0.5, surface_detail=0.5)
+    o, f = liq.c.ocean.source.ocean, liq.foam
+    assert (o.height, o.chop, o.shortest, o.align, o.against, o.peak) == (0.5, 1.5, 4.0, 2.0, 0.25, 2.0)
+    assert (f.speed, f.rise, f.cap, liq.c.cfl, liq.c.most_rate) == (0.3, 0.1, 5000, 0.5, 2400.0)
+    for _ in range(2):
+        s.step()
+    assert "sea" in liq.surface_stores()
+    m = liq._t.surface_maker
+    assert (m.cell, m.smooth) == (0.5 * liq.c.dx, 0.5) and m.r == pytest.approx(0.5 * liq.c.dx)

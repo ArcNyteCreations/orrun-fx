@@ -27,6 +27,9 @@ The drawn sea follows the simulated surface through the overlap (height and slop
 Water accelerating down harder than a threshold breaks (Snyder and Kennedy 1983); foam stays where it was made and fades.
 The threshold is set so that the covered share follows Monahan and O'Muircheartaigh 1980 (3.84e-6 U^3.41). A pure
 function of time and seed: no state, so scrubbing and replay give the same foam. Drawn as rough white on the surface.
+### 3b. Settings (added 2026-12-23)
+Owner: nothing we make may be worse than Blender, settings included. Compared with Blender's manual; the settings that fit
+what is built are in, the rest is listed as missing in docs/LIQUID.md "Against Blender".
 ### 4. Rivers and floods (`flip/flood.py`, `flood.slang`)
 - Shallow water equations on a height map over the ground, second order (MUSCL, SSP-RK2, HLLC), with Chen and Noelle's
   2017 hydrostatic reconstruction. The research named Kurganov and Petrova 2007; that scheme does not keep a lake with a
@@ -40,7 +43,7 @@ function of time and seed: no state, so scrubbing and replay give the same foam.
 Profile first (MoonHome). A multigrid preconditioner for the conjugate gradients, used by new scenes.
 
 ## Out of scope
-Narrow-band particles; waves going from full water back into the height map; choppy (sideways) waves; a river running
+Narrow-band particles; waves going from full water back into the height map; waves that curl over in the drawn sea; a river running
 into the sea; sediment.
 
 ## Acceptance
