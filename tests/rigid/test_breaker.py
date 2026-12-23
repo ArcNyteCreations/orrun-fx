@@ -118,6 +118,25 @@ def test_a_checkpoint_after_a_cut_resumes_to_the_bit():
     assert np.array_equal(a.shards._read("x"), b.shards._read("x"))
 
 
+def test_a_frame_in_which_pieces_break_can_be_taken_back():
+    """A render steps one frame ahead for its motion blur and back: also from before the first break, with dust in the air."""
+    s = Scene()
+    s.breakables.append(Breakable("wall", position=(0, 0, 0.6), half_extents=(0.5, 0.08, 0.6), material="concrete", pieces=20,
+                                  impact=(0, 0.08, 0.7), shards=50, dust_cloud=1.0, breaks=1, max_pieces=80))
+    s.rigid_boxes.append(RigidBox("ram", position=(0, 0.3, 0.7), half_extents=(0.12,) * 3, density=7800, velocity=(0, -12, 0)))
+    sim = Simulation(s)
+    rigid = sim.solvers["rigid"]
+    state = checkpoint.snapshot(sim)
+    ends = []
+    for _ in range(2):
+        sim.step(1)
+        ends.append(np.array(rigid.body_transforms()))
+        cuts = len(rigid.breaker.cuts)
+        checkpoint.restore(sim, *state)
+        assert cuts and not rigid.breaker.cuts
+    assert np.array_equal(*ends)
+
+
 def test_the_engine_records_draws_and_exports_what_broke(tmp_path):
     pytest.importorskip("orrunrender")
     pytest.importorskip("pxr")

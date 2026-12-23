@@ -9,4 +9,4 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from destruction_shots import main  # noqa: E402
 
 if __name__ == "__main__":
-    sys.exit(main(Path("slang-out"), ["plate", "wall", "fissure"]))
+    sys.exit(main(Path("slang-out"), ["wall", "plate", "fissure"]))

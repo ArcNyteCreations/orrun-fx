@@ -179,18 +179,24 @@ def test_the_drawn_sheet_is_closed_and_as_thick_as_it_is():
     assert vol == pytest.approx(0.4 * 0.2 * 0.01)
 
 
-def test_a_bent_sheet_is_drawn_round_and_still_closed():
+def test_a_bent_sheet_is_drawn_round_and_whole():
     v, f = plate_mesh(0.4, 0.2, 0.05)
     bent = np.stack([0.2 * np.sin(v[:, 0] / 0.2), v[:, 1], 0.2 * np.cos(v[:, 0] / 0.2)], 1)
-    p, t, parents = rounded(bent, f)
-    off = lambda x, t: np.abs(np.hypot(*x[t].mean(1).T[[0, 2]]) - 0.2).max()  # noqa: E731
-    assert len(t) == 16 * len(f) and off(p, t) < 0.6 * off(bent, f)
-    assert len(p) == len(v) + sum(len(q) for q in parents)
-    rim = lambda t: (np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0,  # noqa: E731
-                               return_counts=True)[1] == 1).sum()  # fmt: skip
-    assert rim(t) == 4 * rim(f)
-    flat, _, _ = rounded(v, f)
-    assert np.abs(flat[:, 2]).max() == 0
+    finer, t = rounded(f, len(v))
+    assert np.asarray(finer.sum(1)).ravel() == pytest.approx(1.0) and len(t) == 16 * len(f)
+
+    def fold(p, t):  # the sharpest angle between neighbours
+        n = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+        n /= np.linalg.norm(n, axis=1)[:, None]
+        side = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1) @ [len(p), 1]
+        order = np.argsort(side, kind="stable")
+        k = np.flatnonzero(np.diff(side[order]) == 0)
+        return np.arccos(np.clip((n[order[k] % len(t)] * n[order[k + 1] % len(t)]).sum(1), -1, 1)).max(), len(np.unique(side)) - len(k)
+
+    before, after = fold(bent, f), fold(finer @ bent, t)
+    assert after[0] < 0.45 * before[0] and after[1] == 4 * before[1]  # rounder, and its rim is still its only rim
+    flat = finer @ v
+    assert np.abs(flat[:, 2]).max() == 0 and np.abs(flat).max(0) == pytest.approx(np.abs(v).max(0), rel=0.03)
 
 
 def test_bad_values_are_refused():

@@ -53,13 +53,13 @@ class SlangRigidSleep:
         self.n = solver.core.nb
         self.asleep = _Array(solver, "held", np.int32, ASLEEP)
         self.island = _Array(solver, "island", np.int32)
-        self._last_x = None
+        self._last_x = np.zeros((0, 3))  # (an array from the start: a checkpoint of the first frame has it)
         self._was_asleep = np.zeros(self.n, bool)
         self.frames_asleep = 0
         self.wakes = 0
 
     def reset(self) -> None:
-        self._last_x = None
+        self._last_x = np.zeros((0, 3))  # (an array from the start: a checkpoint of the first frame has it)
         self._was_asleep = np.zeros(self.n, bool)
         self.frames_asleep = self.wakes = 0
 
@@ -76,7 +76,7 @@ class SlangRigidSleep:
         self.frames_asleep += int(asleep.sum())
         self.wakes += int((self._was_asleep & ~asleep).sum())
         still = (np.linalg.norm(v[:, :3], axis=1) < self.linear) & (np.linalg.norm(v[:, 3:], axis=1) < self.angular)
-        if self._last_x is not None:
+        if len(self._last_x):
             still &= np.linalg.norm(x - self._last_x, axis=1) < self.linear * frame_dt
         self._last_x = x
         quiet = np.where(asleep, quiet, np.where(still, quiet + frame_dt, 0.0))

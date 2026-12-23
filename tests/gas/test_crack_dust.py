@@ -36,6 +36,28 @@ def test_the_air_gets_what_the_cracks_give(monkeypatch):
     assert e.sim.solvers["gas"].domain.name == "dust" and gas.volume()["look"] == "dust"
 
 
+def test_ground_that_ruptures_blows_its_dust_up(monkeypatch):
+    """The slabs hardly move: the air driven out of the crack lifts the dust, none of which is lost for it."""
+    monkeypatch.setattr(D, "ACROSS", 16)
+    high = {}
+    for gap in (0.0, D.GAP):
+        monkeypatch.setattr(D, "GAP", gap)
+        e = Engine()
+        ground = e.create_object("breakable", "ground", position=[0, -0.6, -0.15], half_extents=[0.8, 1.2, 0.15], material="concrete",
+                                 pieces=1, dust_cloud=0.3, breaks=0, shards=0)["name"]
+        curve = e.curve_new("line", [[0, 0, 0], [0.1, -0.6, 0], [0, -1.2, 0]])["node"]
+        e.create_fissure(curve=curve, ground=ground, start=1, speed=6.0, width=0.3, branches=0)
+        for _ in range(6):
+            e.step(1)
+        gas = e.sim.solvers["gas"]
+        g = gas.gas.grid
+        dens = g.field_numpy("density").astype(float)
+        assert dens.sum() * g.dx**3 + gas.gas.lost["density"] == pytest.approx(gas.dust.total, rel=0.01)
+        x, d, _ = gas.preview(10**7, 1e-4)
+        high[gap] = float(d[x[:, 2] > 0.15].sum() / d.sum())
+    assert high[D.GAP] > 0.05 and high[D.GAP] > 3 * high[0.0]
+
+
 def test_no_dust_no_gas():
     e = Engine()
     e.create_object("breakable", "pane", position=[0, 0, 0.2], half_extents=[0.2, 0.01, 0.2], material="glass", pieces=6, dust_cloud=1.0)

@@ -136,13 +136,13 @@ def fissure(out: Path) -> dict:
     e.new_character("figure", tier="far")
     _stomp(e, "figure")
     ground = e.create_object("breakable", "ground", position=[0, -4.5, -0.3], half_extents=[4.5, 7.0, 0.3], material="concrete",
-                             pieces=1, shards=900, dust_cloud=0.12, breaks=0)["name"]
-    path = [[-0.12, -0.35, 0], [0.5, -2.2, 0], [-0.7, -4.6, 0], [0.4, -7.0, 0], [1.4, -9.2, 0]]
+                             pieces=1, shards=900, dust_cloud=0.15, breaks=0)["name"]
+    path = [[-0.12, -0.35, 0], [0.5, -2.2, 0], [-0.7, -4.6, 0], [0.4, -7.0, 0], [1.4, -9.2, 0], [1.9, -10.6, 0]]
     curve = e.curve_new("crack_path", path)["node"]
     e.create_fissure(curve=curve, ground=ground, start=LAND, speed=11.0, width=0.45, branches=6, lift=0.18, burst=0.6)
-    # the mark it has to reach
+    # the mark it has to reach: it stands until the crack is there, and is too weak to stand on broken ground
     e.create_object("breakable", "mark", position=[1.4, -9.2, 0.6], half_extents=[0.25, 0.25, 0.6], material="stone", pieces=30,
-                    shards=600, dust_cloud=0.3, active_from=LAND)
+                    shards=600, dust_cloud=0.3, active_from=LAND + 21, anchored="off", strength=0.15)
     e.apply_light_preset("golden_hour", subject="figure")
     return _clip(e, out, "fissure", 60, {"eye": [8.3, -6.9, 5.6], "target": [0.8, -5.3, 0.2], "fov": 46}, (8, 14, 18, 26, 40, 60))
 

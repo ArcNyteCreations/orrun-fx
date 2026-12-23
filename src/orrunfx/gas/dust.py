@@ -3,7 +3,8 @@
 
 A crack holds dust by its area. Half of it leaves as the crack opens, the rest trails off the fresh faces over the next
 half second, so falling pieces draw streaks. It goes into the gas's ``density``, one unit of density standing for
-``KG`` of dust per cubic metre, and gives the air the pieces' speed. A crack still shut keeps its dust until there is
+``KG`` of dust per cubic metre, and gives the air the pieces' speed. Ground
+that ruptures barely moves: there the air driven out of the crack takes the dust up with it. A crack still shut keeps its dust until there is
 air next to it, so what the gas gets is exactly what cracks gave."""
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ PER_AREA = 0.7  # density times volume [m^3] a square metre of concrete's crack 
 AT_ONCE, TRAIL, DONE = 0.5, 0.35, 1.6  # share given as it opens, s the rest fades over, s until all is out
 REACH = 4  # voxels a crack looks for open air in
 AIR = 1.2  # kg/m^3
+BLOW, GAP, JET = 4.0, 0.5, 0.5  # ground that ruptures drives air out of a crack: m/s, m^3 a square metre of crack, m it reaches
 ACROSS = 50  # voxels along the thing that breaks, in a gas domain of the dust's own
 
 
@@ -148,8 +150,15 @@ class CrackDust:
         local = np.where(two[:, None], c.anchor_b[i], c.anchor_a[i]) + off
         r, out = _turn(q[body], local), _turn(q[body], np.where(two[:, None], -nrm, nrm))
         amount = (want[k] - self.given[k]) * c.dust[k] / per
-        return SimpleNamespace(k=i, share=np.repeat((want[k] - self.given[k]) / per, per), amount=np.repeat(amount, per),
-                               x=x[body] + r, out=out, v=v[body, :3] + np.cross(v[body, 3:], r), jitter=rng.random((len(i), 3)))
+        speed = v[body, :3] + np.cross(v[body, 3:], r)
+        # one jet a crack, up and to a side, so that its air moves as one: where, m^3 and m/s
+        way = np.random.default_rng((self.seed, 1)).normal(size=(n, 3)) * [0.35, 0.35, 0.0] + [0.0, 0.0, 1.0]
+        way /= np.linalg.norm(way, axis=1, keepdims=True)
+        on = np.flatnonzero(c.blows[i])
+        jet = (x[body[on]] + r[on] + way[i[on]] * (JET * rng.random((len(on), 1))),
+               (np.repeat((want[k] - self.given[k]) * c.area[k] / per, per)[on] * GAP), BLOW * way[i[on]])
+        return SimpleNamespace(k=i, jet=jet, share=np.repeat((want[k] - self.given[k]) / per, per), amount=np.repeat(amount, per),
+                               x=x[body] + r, out=out, v=speed, jitter=rng.random((len(i), 3)))
 
     def react(self, solver, pl, dt: float) -> None:
         """The reaction: find air for each point, then add its dust and its push."""
@@ -173,6 +182,8 @@ class CrackDust:
             if ok.any():
                 x = p.x[ok] + p.out[ok] * (s[ok, None] * g.dx)
                 self._put(solver, pl, x, p.amount[ok], p.v[ok])
+                if len(p.jet[0]):
+                    self._push(solver, pl, *p.jet)
                 np.add.at(self.given, p.k[ok], p.share[ok])
                 self.total += float(p.amount[ok].sum())
         self.age[opened] += dt
@@ -197,8 +208,13 @@ class CrackDust:
         add = np.bincount(back.ravel(), amount, len(cells)) / c.dx**3
         pl.add("gas_dust_add", len(cells), c.addr, p=(c["density"], r.buffer(0, cells.astype(np.int32)),
                                                        r.buffer(0, add.astype(np.float32))), i=(len(cells),))
+        self._push(solver, pl, x, amount * KG / AIR, v)
+
+    def _push(self, solver, pl, x, air, v) -> None:
+        """Carry the air at ``x`` along as if ``air`` m^3 of it moving at ``v`` came in there."""
+        g, r = solver.grid, solver.r
         vox = np.floor((x - np.array(g.origin)) / g.dx).astype(np.int64)
-        m = amount * KG / (AIR * g.dx**3)  # over the mass of a voxel of air; half to each face
+        m = air / g.dx**3  # over a voxel of air; half to each face
         faces, w, wv = [], [], []
         for a in range(3):
             for side in (0, 1):

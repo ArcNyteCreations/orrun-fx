@@ -254,10 +254,12 @@ can tear take 768 small steps a frame, so they cost more than ones that cannot.
 A crack runs on from its tip more easily than a new one starts, and new ones start well apart, so a plate opens in a few
 long cracks with folded flaps. Metal that can tear does not ring on after a hit: each part's shaking dies out within a few
 frames, while its flight and spin are left alone. Crumbs of under 12 triangles are not drawn. Final renders draw a bent
-sheet finer than it was solved, so it has no flat facets.
+sheet on the smooth surface through its corners (Loop subdivision), so it has no flat facets.
 
 Parts that start slightly inside a neighbour (cracks are rough) ease out at 0.1 m/s at most, so nothing is thrown from a hole
 after the hit.
+
+Slabs of ground barely move as a crack runs, so there the air driven out of the crack lifts the dust (`gas/dust.py`).
 
 **In renders** broken faces have the material's inside (stones in concrete, rings in wood, layers in stone), and shards,
 dust, bars and torn sheets are drawn with motion blur, also for a piece that broke while the shutter was open.

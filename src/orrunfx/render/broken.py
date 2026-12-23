@@ -190,34 +190,42 @@ def solid_sheet(pts, tris, thickness: float) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate([v, v[ends.ravel()]]), np.concatenate([t, t[:, ::-1] + m, walls])
 
 
-def rounded(pts, tris, rounds: int = 2) -> tuple[np.ndarray, np.ndarray, list]:
-    """A bent sheet drawn finer than it was solved: every triangle in four, ``rounds`` times, the new corners on the curve
-    the corners' normals describe (Boubekeur and Alexa, "Phong Tessellation", 2008), so metal bends without facets. A new
-    corner depends on its edge's two ends alone: neighbours still meet. Returns the points, the triangles and, per
-    round, the two corners each new one lies between."""
-    p, t = np.asarray(pts, float), np.asarray(tris, np.int64)
-    n = np.zeros_like(p)
-    fn = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
-    for k in range(3):
-        np.add.at(n, t[:, k], fn)
-    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
-    parents = []
+def rounded(tris, count: int, rounds: int = 2) -> tuple:
+    """A bent sheet drawn finer than it was solved: every triangle in four, ``rounds`` times, on the smooth surface of
+    Loop's subdivision (1987), so metal bends without facets. Rims are curves of their own, so parts keep their outline.
+    Returns the matrix that takes anything the ``count`` corners carry (places, speeds) to the new ones, and the triangles."""
+    from scipy.sparse import coo_matrix, identity
+
+    t, n = np.asarray(tris, np.int64), int(count)
+    out = identity(n, format="csr")
     for _ in range(rounds):
-        side = np.sort(np.concatenate([t, t[:, [1, 2, 0]], t[:, [2, 0, 1]]])[:, :2], 1)
-        _, first, which = np.unique(side @ np.array([len(p), 1]), return_index=True, return_inverse=True)
-        a, c = side[first].T
-        d = p[c] - p[a]
-        # halfway, plus 3/4 of the way to the mean of its places on the planes through both ends
-        up = 0.25 * (np.einsum("ij,ij->i", d, n[c])[:, None] * n[c] - np.einsum("ij,ij->i", d, n[a])[:, None] * n[a])
-        bent = np.einsum("ij,ij->i", n[a], n[c]) > 0.5  # a sharper fold than 60 degrees stays a fold
-        m = len(p) + which.reshape(3, -1).T
-        mid = n[a] + n[c]
-        p = np.concatenate([p, 0.5 * (p[a] + p[c]) + 0.75 * up * bent[:, None]])
-        n = np.concatenate([n, mid / np.maximum(np.linalg.norm(mid, axis=1), 1e-20)[:, None]])
-        t = np.concatenate([np.stack([t[:, 0], m[:, 0], m[:, 2]], 1), np.stack([m[:, 0], t[:, 1], m[:, 1]], 1),
-                            np.stack([m[:, 2], m[:, 1], t[:, 2]], 1), m])
-        parents.append(np.stack([a, c], 1))
-    return p, t, parents
+        side = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
+        _, first, which, shared = np.unique(side @ np.array([n, 1]), return_index=True, return_inverse=True, return_counts=True)
+        which = which.ravel()
+        e, m = side[first], len(first)
+        inner = shared == 2  # (more than two at one edge: held like a rim)
+        # new corners: 3/8 of each end and 1/8 of the corners across, half and half on a rim
+        k = np.arange(m)
+        ends = np.where(inner, 0.375, 0.5)
+        w = [(n + k, e[:, 0], ends), (n + k, e[:, 1], ends)]
+        across = np.concatenate([t[:, 2], t[:, 0], t[:, 1]])
+        on = inner[which]
+        w.append((n + which[on], across[on], np.full(on.sum(), 0.125)))
+        # old corners move to the smooth surface; one where rims cross stays
+        rim, val = np.bincount(e[~inner].ravel(), minlength=n), np.bincount(e.ravel(), minlength=n)
+        share = np.where(rim > 0, 0.0, np.where(val == 3, 0.1875, 0.375 / np.maximum(val, 1)))
+        to_rim = np.where(rim == 2, 0.125, 0.0)
+        by = np.where(inner, 0, 1)
+        for a, c in ((0, 1), (1, 0)):
+            w.append((e[:, a], e[:, c], np.where(by, to_rim[e[:, a]], share[e[:, a]])))
+        w.append((np.arange(n), np.arange(n), np.where(rim > 0, 1.0 - 2.0 * to_rim, 1.0 - share * val)))
+        r, c, x = (np.concatenate(z) for z in zip(*w, strict=True))
+        out = coo_matrix((x, (r, c)), shape=(n + m, n)).tocsr() @ out
+        q = n + which.reshape(3, -1).T
+        t = np.concatenate([np.stack([t[:, 0], q[:, 0], q[:, 2]], 1), np.stack([q[:, 0], t[:, 1], q[:, 1]], 1),
+                            np.stack([q[:, 2], q[:, 1], t[:, 2]], 1), q])
+        n += m
+    return out, t
 
 
 def torn_sheet(b, name: str, pts, tris, velocity, mat: int) -> None:
@@ -225,9 +233,8 @@ def torn_sheet(b, name: str, pts, tris, velocity, mat: int) -> None:
     if not len(tris):
         return
     d = np.asarray(velocity, float) / b.shot.scene.settings.fps
-    pts, tris, parents = rounded(pts, tris)
-    for pair in parents:
-        d = np.concatenate([d, 0.5 * d[pair].sum(1)])
+    finer, tris = rounded(tris, len(d))
+    pts, d = finer @ np.asarray(pts, float), finer @ d
     now, prev, nxt = (solid_sheet(pts + k * d, tris, sheet.thickness) for k in (0, -1, 1))
     if not hasattr(b.sc, "own_motion"):
         b.sc.own_motion = {}

@@ -98,7 +98,7 @@ def _rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
 class SlangRigidSolver:
     # follows from the scene and the pieces that broke again, which the core puts back (rigid/breaker.py): there can be
     # more of it in a checkpoint than in a fresh build
-    ckpt_borrowed = ("glue", "breaker", "_planes", "_fixed", "_com", "_half", "_radii", "_burn")
+    ckpt_borrowed = ("glue", "breaker", "_planes", "_fixed", "_com", "_half", "_radii", "_burn", "_colliders", "_mirrored")
 
     def __init__(self, name: str = "rigid", substeps: int = 48, iterations: int = 8):
         self.name = name
@@ -223,6 +223,9 @@ class SlangRigidSolver:
             for b in br.dead:
                 self._half[b], self._planes[b] = 1.0e-5, speck
         self._radii = np.array([np.linalg.norm(p.hull.verts, axis=1).max() for p in core.bodies] + [1.0e-5] * (n - len(core.bodies)))
+
+    def after_restore(self) -> None:
+        self._mirrored = False  # the boxes handed out are of where the bodies were before
 
     def _broke_up(self) -> None:
         """Pieces broke again, or a checkpoint took that back: what is told of bodies and bonds follows."""
@@ -400,16 +403,18 @@ class SlangRigidSolver:
         if table is None:
             return None
         area = np.maximum(np.asarray(table.area, float), 0.0)
-        dust = np.zeros(len(area))
+        dust, blows = np.zeros(len(area)), np.zeros(len(area), bool)
         by_name = {b.name: b for b in scene.breakables}
         for bb in self.breakables:
             r = slice(bb.bonds.start, bb.bonds.stop)
             dust[r] = PER_AREA * _share(by_name[bb.name]) * area[r]
+            blows[r] = bool(by_name[bb.name].fissure)
         for bb, late in self._late_bonds():
             dust[late] = PER_AREA * _share(by_name[bb.name]) * area[late]
+            blows[late] = bool(by_name[bb.name].fissure)
         return SimpleNamespace(a=np.asarray(table.a), b=np.asarray(table.b), anchor_a=np.asarray(table.anchor_a, float),
                                anchor_b=np.asarray(table.anchor_b, float), normal=np.asarray(table.normal_a, float),
-                               area=area, dust=dust)
+                               area=area, dust=dust, blows=blows)
 
     def _make_shards(self, scene: Scene, table):
         """Shards of the cracks of breakables that ask for them (Breakable.shards)."""
