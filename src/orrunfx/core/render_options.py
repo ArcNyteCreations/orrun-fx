@@ -70,7 +70,7 @@ OPTIONS: dict[str, Option] = {
     "animate_seed": Option("Sampling", yes("New noise every frame", "The seed changes with the frame, so noise doesn't stick to the screen"), False, "Animate Seed"),
     "denoise_quality": Option("Sampling", pick("Denoiser quality", ("high", "balanced", "fast")), "high", "Quality"),
     "denoise_guides": Option("Sampling", pick("Denoiser sees", ("colour and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "colour and normals", "Passes"),
-    "view_samples": Option("Sampling", whole("Viewport samples", 0, 65536, (0, 1024), "0 goes on as long as the view stands still"), 0, "Viewport Max Samples"),
+    "view_samples": Option("Sampling", whole("Viewport samples", 0, 65536, (0, 1024), "How far a still view goes on; 0: 1,024"), 0, "Viewport Max Samples"),
     "view_denoise": Option("Sampling", yes("Denoise the viewport"), True, "Viewport Denoise"),
     # -- light paths
     "bounces_diffuse": limit("Matte bounces", "Diffuse"),

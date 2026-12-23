@@ -9,7 +9,6 @@ import math
 import numpy as np
 
 from ..render.object_settings import gone, owner, props
-from .picking import object_boxes
 
 SHOWN = ("show_name", "show_axes", "show_wire", "show_bounds", "show_in_front", "display_as", "motion_path")
 CUBE = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
@@ -39,6 +38,8 @@ def colour_of(scene, name: str | None) -> tuple | None:
 # -- its shape at a frame -------------------------------------------------------------------------------------------------------
 def surface(scene, snap, name: str) -> tuple[np.ndarray, np.ndarray] | None:
     """(points, triangles) of the object as drawn, or None for one made of particles or gas."""
+    from .picking import object_boxes
+
     for n, c, R, half in object_boxes(scene, snap, ()):
         if n == name and any(b.name == name for b in scene.rigid_boxes):
             return (CUBE * half) @ np.asarray(R).T + c, CUBE_TRIS
@@ -95,6 +96,8 @@ def loose(scene, snap, name: str) -> np.ndarray | None:
 
 def frame_of(scene, snap, name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """(centre, rotation, half size) of its box: turned with it when it is a body, along the world's axes otherwise."""
+    from .picking import object_boxes
+
     for n, c, R, half in object_boxes(scene, snap, ()):
         if n == name:
             return np.asarray(c, float), np.asarray(R, float), np.asarray(half, float)

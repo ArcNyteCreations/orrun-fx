@@ -137,3 +137,21 @@ def test_hidden_objects_are_not_picked_and_frames_stay_cooked(win):
     assert win.viewport.object_corners("wall") is None and win.viewport.object_corners("crate") is not None
     win._graph_edit("set_object_props", name="wall", values={"show_viewport": True})
     go(win)
+
+
+def test_the_still_views_samples_and_denoising_follow_render_settings(win):
+    from orrunfx.app.vk.rendered import preview_of
+
+    assert preview_of(win.viewport) == (0, True)
+    win.send("set_render_settings", view_samples=100, view_denoise=False)
+    go(win)
+    assert preview_of(win.viewport) == (100, False)
+    win.send("undo")
+    go(win)
+
+
+def test_a_view_stops_at_the_samples_asked_for():
+    pytest.importorskip("orrunrender")
+    from orrunrender.slang.film_preview import steps_to
+
+    assert steps_to(100) == [1, 2, 4, 8, 16, 32, 64, 100] and steps_to(1024)[-2:] == [512, 1024] and steps_to(1) == [1] and steps_to(3000)[-3:] == [1024, 2048, 3000]

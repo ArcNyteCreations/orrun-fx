@@ -645,9 +645,10 @@ class RenderedView:
 
             look = FR.render_look(viewport)
             glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
+            preview = preview_of(viewport)
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()),
-                   look, frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport), frozenset([glare] if glare else ()))
+                   look, frozenset([preview]), frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport), frozenset([glare] if glare else ()))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
@@ -658,6 +659,7 @@ class RenderedView:
                     from ...render import orrun as O
 
                     sc, notes = O.build_scene(shot, width, height)
+                    sc.preview = preview
                     sc.glare = glare  # the film preview's pictures get the final's glare
                     return sc, notes
 
@@ -959,6 +961,15 @@ def _paint_in(x):
 def _quick(key) -> bool:
     """Whether a scene key shows a quick picture of the paint (paint/quick.py), which the fine one follows."""
     return any((x := _paint_in(k)) is not None and x.ref.endswith("-quick") for k in key or ())
+
+
+def preview_of(viewport) -> tuple[int, bool]:
+    """(the most samples of a still view, 0 for the usual; denoised) as Render Settings say."""
+    from ...core import render_options as RO
+
+    rs = getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None)
+    g = RO.full(getattr(rs, "options", None))
+    return int(g["view_samples"]), bool(g["view_denoise"])
 
 
 def _settings(viewport) -> frozenset:

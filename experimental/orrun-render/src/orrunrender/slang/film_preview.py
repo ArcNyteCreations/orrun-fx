@@ -50,6 +50,14 @@ def camera_key(camera) -> tuple:
             round(float(camera.fov_deg), 9), int(camera.width), int(camera.height), *_more(camera))
 
 
+def steps_to(most: int) -> list[int]:
+    """The sample counts a picture is shown at, on the way to ``most``."""
+    out = [n for n in STEPS if n < most]
+    while out and out[-1] * 2 < most:
+        out.append(out[-1] * 2)
+    return [*out, most]
+
+
 def _more(camera) -> tuple:
     """The lens of a film camera, as something that compares by value."""
     if not hasattr(camera, "extra"):
@@ -438,13 +446,13 @@ def serve(fin=None, fout=None) -> int:
                     _send(fout, ("status", f"no film preview: {e}"))
                     done_gen = gen
                     continue
-            den_ok = denoise and oidn.available()
-            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw", gen))
+            most, clean = getattr(src, "preview", None) or (0, True)  # the shot's own choice of samples and denoising
+            clean = clean and denoise
+            den_ok = clean and oidn.available()
+            _send(fout, ("status", "rendering" if den_ok or not clean else "raw", gen))
             t0, n_done = time.perf_counter(), 0
             try:
-                for n in STEPS:
-                    if n > max_spp:
-                        break
+                for n in steps_to(most or max_spp):
                     r.render(n - n_done, seed=0, _image=False)
                     n_done = n
                     rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok else r.image("srgb")

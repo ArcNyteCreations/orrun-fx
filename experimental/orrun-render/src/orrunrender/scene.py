@@ -508,6 +508,7 @@ class Scene:
     shutter: float = 0.0
     shutter_position: float = 0.0  # -1: it closes on the frame, 0: the frame is its middle, 1: it opens on the frame
     glare: Glare | None = None  # glare.py: only the film preview reads it (finals take it from their settings)
+    preview: tuple[int, bool] | None = None  # (most samples, denoised) of the film preview; None: its own
     wet: WetMap | None = None  # rain on what the camera sees (film mode)
     hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
     glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)
