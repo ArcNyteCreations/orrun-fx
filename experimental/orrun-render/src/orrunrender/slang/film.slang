@@ -339,8 +339,55 @@ bool mat_emits(int m)
 #endif
 }
 
+// a light sample at a surface or in a volume: the lamps, or glowing gas (material LAMP_GAS; ``tri`` is the volume). Half go to
+// each where there are both; ``g_lamp_k`` makes up for it
+static const int LAMP_GAS = -3;
+static float g_lamp_k = 1.0;
+LampSample film_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float3 n_pick, inout uint rng)
+{
+#if FEAT_VOL
+    if (VOL_LIGHT)
+    {
+        LampInfo la = R.g_lamps[0];
+        float pv = la.n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0 ? 0.5 : 1.0;
+        bool gas = randf(rng) < pv;
+        g_lamp_k = 1.0 / (gas ? pv : 1.0 - pv);
+        if (gas)
+        {
+            float u = randf(rng);
+            float3 r = float3(randf(rng), randf(rng), randf(rng));
+            VolLight vl = vol_light(u, r);
+            LampSample ls = (LampSample)0;
+            ls.o = dot(vl.y - origin, n_side) < 0.0 ? back : origin;
+            float3 w = vl.y - ls.o;
+            float d2 = max(dot(w, w), 1.0e-20);
+            ls.dist = sqrt(d2);
+            ls.wi = w / ls.dist;
+            ls.pdf = vl.p * d2;
+            ls.f = vl.deep;
+            ls.m = LAMP_GAS;
+            ls.tri = vl.vol;
+            return ls;
+        }
+    }
+#endif
+    return sample_lamp(ul, origin, back, n_side, n_pick);
+}
+
 Col lamp_le_c(LampSample ls, float4 lam)
 {
+#if FEAT_VOL
+    if (VOL_LIGHT)
+    {
+        if (ls.m == LAMP_GAS) return col4(vol_light_le(ls.tri, ls.o + ls.wi * ls.dist, lam, FEAT_SPEC)) * (ls.f * g_lamp_k);
+        ls.f *= g_lamp_k;
+#if FEAT_SPEC
+        if (ls.m < 0) return (ls.m == -2 ? env_emit4(lam, ls.wi) : sun_emit4(lam)) * g_lamp_k;
+#else
+        if (ls.m < 0) return lamp_le(ls) * g_lamp_k;
+#endif
+    }
+#endif
 #if FEAT_SPEC
     if (ls.m == -2) return env_emit4(lam, ls.wi);
     if (ls.m < 0) return sun_emit4(lam);
@@ -619,7 +666,7 @@ void film_body(uint3 tid)
     float tan_half = fr.cam_pos.w;
     LampInfo la = R.g_lamps[0];
     int n_lights = la.n_lights;
-    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
+    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0 || (FEAT_VOL != 0 && VOL_LIGHT);
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
     float3 odd = float3(0.0);
@@ -675,6 +722,7 @@ void film_body(uint3 tid)
         Col radiance = Col(0.0);
         float pdf_bsdf = 0.0;
         float3 n_prev = float3(0.0, 0.0, 1.0);
+        int vl_at = -9;  // the bounce whose vertex looked for glowing gas with a light sample (film_lamp)
         int prev_vol = 0;  // the path's last vertex scattered in the volume (VOL_EQUI: its lamp light came by equiangular)
         float4 vcol = float4(0.0);
         float4 vk = float4(0.0);
@@ -1069,6 +1117,7 @@ void film_body(uint3 tid)
                             float3 wi = y - xe;
                             float dist = length(wi);
                             float rho = vol_rho(xe);
+                            if (VOL_TINT) ecol = vol_tint_at(xe, lam, FEAT_SPEC, vol_col4(lam, FEAT_SPEC)) * float(VOL_COUNT);
                             if (ep.pmf > 0.0 && dist > 1.0e-6 && rho > 0.0)
                             {
                                 wi = wi / dist;
@@ -1124,6 +1173,9 @@ void film_body(uint3 tid)
                 vev.beta = float4(0.0);
                 vev.le = float4(0.0);
                 float vt = 0.0;
+#if FEAT_VOL
+                g_vl_pdf = vl_at == bounce - 1 && !sharp(pdf_bsdf) ? pdf_bsdf : 0.0;
+#endif
 #if FEAT_LAMPS
                 if (la.n_lamp_tris > 0 && bounce > 0)  // lamps add their light where a ray crosses one (not camera rays)
                 {
@@ -1184,7 +1236,8 @@ void film_body(uint3 tid)
                     nee_on = 0;
                     if (any_light)
                     {
-                        LampSample ls = sample_lamp(ul, xs, xs, float3(0.0), float3(0.0));
+                        LampSample ls = film_lamp(ul, xs, xs, float3(0.0), float3(0.0), rng);
+                        vl_at = bounce;
 #if VOL_EQUI
                         if (ls.m >= 0) ls.pdf = 0.0;  // lamps: the next segment's equiangular sample
 #endif
@@ -1394,7 +1447,8 @@ void film_body(uint3 tid)
                     nee_on = 0;
                     if (any_light)
                     {
-                        LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), float3(0.0));
+                        LampSample ls = film_lamp(ul, origin, origin, float3(0.0), float3(0.0), rng);
+                        vl_at = bounce;
                         if (ls.pdf > 0.0)
                         {
                             nee_on = 1;
@@ -1663,7 +1717,8 @@ void film_body(uint3 tid)
                             LampSample ls = portal_lamp(ul, origin, x - ng * eps, ng, n_pick, rng, via, via_o, via_d, via_t);
                             float3 lwi = via_d;
 #else
-                            LampSample ls = sample_lamp(ul, origin, x - ng * eps, ng, n_pick);
+                            LampSample ls = film_lamp(ul, origin, x - ng * eps, ng, n_pick, rng);
+                            vl_at = bounce;
                             float3 lwi = ls.wi;
 #endif
                             if (ls.pdf > 0.0)
@@ -2187,7 +2242,8 @@ void film_body(uint3 tid)
                     LampSample ls = portal_lamp(ulk, origin, origin, float3(0.0), n, rng, via, via_o, via_d, via_t);
                     float cos_x = dot(n, via_d);
 #else
-                    LampSample ls = sample_lamp(ulk, origin, origin, float3(0.0), n);
+                    LampSample ls = film_lamp(ulk, origin, origin, float3(0.0), n, rng);
+                    vl_at = bounce;
                     float cos_x = dot(n, ls.wi);
 #endif
                     if (ls.pdf > 0.0 && cos_x > 0.0)

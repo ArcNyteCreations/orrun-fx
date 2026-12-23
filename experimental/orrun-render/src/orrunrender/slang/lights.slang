@@ -495,6 +495,7 @@ float3 lamp_le(LampSample ls)
 int lamp_lg(int m)
 {
     if (m == -2) return R.g_lamps[0].env_lg;
+    if (m == -3) return -1;  // glowing gas
     if (m < 0) return R.g_lamps[0].sun_lg;
     return R.g_mat_info[m].x;
 }

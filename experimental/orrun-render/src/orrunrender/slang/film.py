@@ -75,6 +75,8 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_en_tri": np.zeros((1, 4), np.int32), "g_en_v": f4, "g_en_n": f4, "g_en_p": f4,
         "g_en_s": np.zeros((7, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
+        "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_lc": np.zeros(1, np.float32),
+        "g_vol_li": np.zeros((1, 2), np.int32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_portal": np.zeros((1, 4), np.float32),
         "g_mg_m": np.full((1, 4), -1, np.int32), "g_mg_u": np.zeros(1, np.float32), "g_mg_v": np.zeros(1, np.int32), "g_mg_a": f4,
@@ -690,6 +692,7 @@ class FilmRenderer(SlangRenderer):
         v = np.zeros(max(len(ts), 1), VOL_DT)
         fx = np.zeros((4 * len(v), 4), np.float32)
         cells = rows = 0
+        self.vol_tint = any(t.rgb is not None for t in ts)
         parts: dict[str, list] = {k: [] for k in ("leaf", "maj", "dens", "temp", "flame", "glow")}
         for i, t in enumerate(ts):
             n = len(t.dens)
@@ -698,7 +701,7 @@ class FilmRenderer(SlangRenderer):
                 parts[k].append(getattr(t, k).astype(np.float32))
             for k, on in (("temp", t.has_t), ("flame", t.has_f), ("glow", t.glow is not None)):
                 parts[k].append(getattr(t, k).astype(np.float32) if on else np.zeros(n, np.float32))
-            fx[4 * i:4 * i + 3] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0))
+            fx[4 * i:4 * i + 4] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0), (float(t.rgb is not None), t.deep, 0.0, 0.0))
             cells += len(t.leaf)
             rows += n // 512
             if cells > 1 << 24:
@@ -719,7 +722,31 @@ class FilmRenderer(SlangRenderer):
                 else:
                     a[f"g_vol_{k}"] = np.zeros(1, np.float32)
             a["g_bb_tab"] = np.asarray(ts[0].bb_tab, np.float32).reshape(-1, 4)
+            if self.vol_tint:
+                a["g_vol_rgb"] = np.concatenate([t.rgb if t.rgb is not None else np.zeros((2 * len(t.dens), 4), np.float32) for t in ts])
+            self._volume_lights(ts, a)
         a["g_vol"], a["g_vol_fx"] = v, fx
+
+    def _volume_lights(self, ts: list, a: dict) -> None:
+        """The leaves of glowing gas that light samples pick (volume.slang vol_light)."""
+        power = np.concatenate([t.power for t in ts])
+        total = float(power.sum())
+        self.vol_light = bool(self.gas_light and total > 0.0 and np.isfinite(total))
+        if not self.vol_light:
+            return
+        lit = np.nonzero(power > 0.0)[0]
+        chance = power[lit] / total
+        first = np.cumsum([0, *(len(t.power) for t in ts)])
+        vol = np.searchsorted(first, lit, side="right") - 1
+        a["g_vol_li"] = np.concatenate([[[len(lit), 0]], np.stack([vol, lit - first[vol]], 1)]).astype(np.int32)
+        a["g_vol_lc"] = np.concatenate([[0.0], np.cumsum(chance)]).astype(np.float32)
+        a["g_vol_lc"][-1] = 1.0
+        lp = np.zeros(len(power), np.float32)
+        lp[lit] = chance * (np.array([t.inv_vs for t in ts])[vol] / 8.0) ** 3
+        a["g_vol_lp"] = lp
+
+    # surfaces find glowing gas with light samples (off: by their own rays alone, the slow reference)
+    gas_light = os.environ.get("ORRUNRENDER_GAS_LIGHT", "1") != "0"
 
     def _hole(self, scene, a: dict) -> None:
         from .. import volume as volume_mod
@@ -980,15 +1007,19 @@ class FilmRenderer(SlangRenderer):
         lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
         sph = bool(self.light_spherical)
         vols, glow = int(getattr(self, "vol_count", 1)), bool(getattr(self, "vol_glow", False))
-        if not (hair or shells or sph or vols > 1 or glow) and fields:
+        tint = bool(getattr(self, "vol_tint", False))
+        # (rays bend near a black hole and jump at a portal: there a light sample and a ray don't mean the same way)
+        gas = bool(getattr(self, "vol_light", False)) and not getattr(self, "has_hole", False) and not getattr(self, "has_portals", False)
+        if not (hair or shells or sph or vols > 1 or glow or tint or gas) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
-            f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n")
+            f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
+            f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n")
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

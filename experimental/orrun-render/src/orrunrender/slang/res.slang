@@ -276,8 +276,12 @@ struct SceneRes
     StructuredBuffer<float> g_hair_e;   // hair energy table (2, 32, 32)
     // things that glow (glow.slang): instance 0 the round cones' boxes, 1 the energy surfaces' triangles
     RaytracingAccelerationStructure g_fx_tlas;
-    StructuredBuffer<float4> g_vol_fx;  // per volume 4 rows: glow colour, strength; second colour; first leaf cell; -
+    StructuredBuffer<float4> g_vol_fx;  // per volume 4 rows: glow colour, strength; second colour; first leaf cell; 1 where g_vol_rgb counts, how deep what glows is
     StructuredBuffer<float> g_vol_glow; // what the free glow follows, per voxel (as g_vol_dens)
+    StructuredBuffer<float4> g_vol_rgb; // VOL_TINT: per voxel 2 rows: scattering colour; glow [radiance per metre]
+    StructuredBuffer<float> g_vol_lp;   // VOL_LIGHT: per leaf cell (as g_vol_maj): the chance per volume that a light sample lands there
+    StructuredBuffer<float> g_vol_lc;   // the glowing leaf cells: their chances added up
+    StructuredBuffer<int2> g_vol_li;    // ... and (volume, cell in it); row 0: (how many, 0)
     StructuredBuffer<float4> g_gl_a;    // per cone: end a, radius there
     StructuredBuffer<float4> g_gl_b;    // per cone: end b, radius
     StructuredBuffer<float4> g_gl_va;   // per cone: how far end a moves while the shutter is open

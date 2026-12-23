@@ -216,10 +216,3 @@ EnergyShade energy_shade(EnergyHit h, float3 o, float3 d, float behind)
     return r;
 }
 
-// An RGB reflectance at the path's wavelengths: the uplifted primaries' spectra in its mix (as rgb_emit4, no light)
-float4 rgb_refl4(float3 c, float4 lam)
-{
-    float3 dc = float3(dot(R.g_sp[3].xyz, c), dot(R.g_sp[4].xyz, c), dot(R.g_sp[5].xyz, c));
-    return clamp(refl4(R.g_sp[0].xyz, lam) * dc.x + refl4(R.g_sp[1].xyz, lam) * dc.y + refl4(R.g_sp[2].xyz, lam) * dc.z,
-                 float4(0.0), float4(1.0));
-}
