@@ -53,6 +53,15 @@ def marks(win, i=0):
     return win.engine.own_maps()["maps"][i]["marks"]
 
 
+def a_map(app, win):
+    """The scene's first own map, picked to draw on; made here when no earlier test did (CI spreads tests over workers)."""
+    if not win.engine.own_maps()["maps"]:
+        win.terrain_panel.maps.add("Old roads")
+        done(app, win)
+    win.land_pen.set_target(win.engine.own_maps()["maps"][0]["node"])
+    app.processEvents()
+
+
 def drag(app, w, points):
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QMouseEvent
@@ -106,6 +115,7 @@ def test_a_map_is_added_in_the_settings_and_drawn_on_the_card(app, win):
 
 
 def test_the_same_pen_draws_in_the_shot(app, win):
+    a_map(app, win)
     n = len(marks(win))
     assert win.edit_mode.set_mode("land")
     app.processEvents()
@@ -256,6 +266,7 @@ def test_scattered_things_are_moved_painted_erased_and_pinned_by_hand(app, win):
     pen.clear()
     done(app, win)
     assert now().keys() == set(ids.tolist())
+
 
 def test_two_scatters_of_one_name_each_show_their_own(app, win):
     e = win.engine
