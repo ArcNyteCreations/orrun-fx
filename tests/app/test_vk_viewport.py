@@ -570,3 +570,91 @@ def test_effect_faces_are_drawn_beside_a_displayed_field(vk_app, monkeypatch):
         assert any(m is fx for m in seen) and not any(m is shown for m in seen)
     finally:
         vp.close()
+
+
+@pytest.mark.parametrize("mode", ["lit", "solid"])
+def test_window_sheets_are_smooth_and_hidden_by_what_stands_in_front(vk_app, mode):
+    """A window's faces: lines thinner than a pixel stay whole and even, and an object in front covers them."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    def strip(z, half):
+        pts = np.float32([[-1, 0, z - half], [1, 0, z - half], [1, 0, z + half], [-1, 0, z + half]])
+        return pts, np.uint32([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 255, np.uint8), 1.0
+
+    vp = _view(size=(400, 300))
+    try:
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_shading(mode)
+        vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2 + 0.25, 0.12, 4.0
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        none = _rgb(vp.render_to_image(400, 300))
+        thin = OverlayMesh()
+        thin.sheets = [strip(0.5, 0.004)]  # about 0.7 pixels thick, and slanted by the view
+        vp.overlay_effects = (thin,)
+        got = (_rgb(vp.render_to_image(400, 300)) - none).sum(-1).clip(0)[:, 150:250].sum(0)  # its light, column by column
+        assert got.min() > 0 and got.std() / got.mean() < 0.15, (got.min(), got.std() / got.mean())
+        y = 0.5 * np.sign(vp.camera.eye()[1])  # between the eye and the strip
+        wall = OverlayMesh(points=np.float32([[-2, y, -1], [2, y, -1], [2, y, 2], [-2, y, 2]]), tris=np.uint32([[0, 1, 2], [0, 2, 3]]))
+        vp.overlay_display, vp.overlay_effects = wall, ()
+        covered = _rgb(vp.render_to_image(400, 300))
+        vp.overlay_effects = (thin,)
+        assert np.abs(covered - none).mean() > 3 and np.abs(_rgb(vp.render_to_image(400, 300)) - covered).max() <= 1
+    finally:
+        vp.close()
+
+
+def test_window_sheets_over_rendereds_moving_frames_are_hidden_by_what_the_rays_hit(vk_app, monkeypatch):
+    """Rendered's moving frames have no effects of their own and leave no depth: the camera rays' hits hide the window."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    vp = _view(size=(400, 300))
+    try:
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_shading("solid")
+        vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2, 0.0, 4.0
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        none = _rgb(vp.render_to_image(400, 300))
+        m = OverlayMesh()
+        m.sheets = [(np.float32([[-1, 0, 0], [1, 0, 0], [1, 0, 1], [-1, 0, 1]]), np.uint32([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 255, np.uint8), 1.0)]
+        vp.overlay_effects = (m,)
+        eye, to = np.asarray(vp.camera.eye(), float), np.array([0.0, 0.0, 0.5])
+        hits = np.zeros((300, 400, 4), np.float32)
+        hits[:, :200, :3], hits[:, 200:, :3] = eye + (to - eye) * 0.5, eye + (to - eye) * 1e5  # left: something nearer; right: the sky
+        buf = vp._raster.static_buffer(hits.reshape(-1, 4))
+        real = vp._draw_light_sheets
+        monkeypatch.setattr(vp, "_draw_light_sheets", lambda: real(buf))
+        got = np.abs(_rgb(vp.render_to_image(400, 300)) - none).sum(-1)
+        assert got[:, :200].max() <= 3 and (got[:, 200:] > 60).sum() > 3000
+    finally:
+        vp.close()
+
+
+def test_window_sheets_sit_right_in_every_view_beside(vk_app):
+    """The views beside the main one start lower in the picture: their windows' own finer picture lands where they do."""
+    import copy
+    from types import SimpleNamespace
+
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    vp = _view(size=(600, 400))
+    try:
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_shading("solid")
+        vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2, 0.0, 4.0
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        vp.side_cameras = [copy.deepcopy(vp.camera) for _ in range(2)]
+        assert [p[1] > 0 for p in vp.panes()] == [False, False, True]
+        none = _rgb(vp.render_to_image(600, 400))
+        m = OverlayMesh()
+        m.sheets = [(np.float32([[-0.4, 0, 0.3], [0.4, 0, 0.3], [0.4, 0, 0.7], [-0.4, 0, 0.7]]), np.uint32([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 255, np.uint8), 1.0)]
+        vp.overlay_effects = (m,)
+        got = np.abs(_rgb(vp.render_to_image(600, 400)) - none).sum(-1) > 60
+        for x, y, w, h, *_ in vp.panes():
+            rows, cols = np.nonzero(got[int(y) : int(y + h), int(x) : int(x + w)])
+            assert len(rows) > 100 and abs(rows.mean() - h / 2) < 3 and abs(cols.mean() - w / 2) < 3, (x, y, w, h)
+    finally:
+        vp.close()

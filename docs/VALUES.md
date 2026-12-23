@@ -106,7 +106,10 @@ says otherwise.
 
 Text wires carry words. Join Texts, Fill In Text, Change Text, Look in Text, Text to Number, Number to Text and Has Tag work on
 them. A list of texts is points with a text each: Split Text makes one, Names lists what a geometry holds, and Text at Number
-reads one back. **Text to Shape** makes solid letters, flat ones or curves, with any font file; Inter comes with the app.
+reads one back. **Text to Shape** makes solid letters, flat ones or curves, with any font file; Inter, Rajdhani, Cinzel and EB Garamond come with
+the app (type the name). It can slant letters, make them thicker or thinner and round the edges of solid ones. With *Read marks* on, `[b]`, `[i]`,
+`[u]`, `[sc]`, `[c1]` to `[c9]` and `[k=0.1]` change letters inside the text; a number is kept as the attribute `style`. **Text along Curve** lays
+letters along a curve. Texts in a glowing frame: [WINDOWS.md](WINDOWS.md).
 
 ## Functions, lists and bundles
 

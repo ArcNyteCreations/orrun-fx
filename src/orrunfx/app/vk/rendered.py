@@ -912,6 +912,13 @@ class RenderedView:
         return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
                                                     and self.sv.film_busy())
 
+    def moving_hits(self):
+        """Where each pixel's camera ray landed (xyz, a buffer row by row) while the real-time frame shows, which has no
+        effects; None once the film preview's picture is up."""
+        if self.sv is None or self.info is None or self.info.film_spp:
+            return None
+        return self.sv.rf.rt_bufs["gb_pos"]
+
     def frame_done(self, ms: float) -> None:
         if self.sv is not None:
             self.sv.frame_done(ms)

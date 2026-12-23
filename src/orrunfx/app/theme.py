@@ -604,6 +604,9 @@ QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSp
 QLineEdit, QComboBox {{ background: {t["bg.input"]}; border: 1px solid {t["border"]}; border-radius: {r}px;
     padding: 3px 6px; selection-background-color: {t["accent.fill"]}; }}
 QLineEdit:focus, QComboBox:focus {{ border-color: {t["border.focus"]}; }}
+QPlainTextEdit#lines {{ background: {t["bg.input"]}; border: 1px solid {t["border"]}; border-radius: {r}px; padding: 1px 3px;
+    selection-background-color: {t["accent.fill"]}; }}
+QPlainTextEdit#lines:focus {{ border-color: {t["border.focus"]}; }}
 
 /* buttons (wcol_regular, wcol_toggle, wcol_toolbar_item) */
 QPushButton, QToolButton {{ background: {t["bg.button"]}; border: 1px solid {t["border"]}; border-radius: {r}px;

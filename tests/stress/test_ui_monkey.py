@@ -1266,6 +1266,26 @@ def a_cameras(r, w):
                 {"motion_path": True}, {"held_frames": r.choice([1, 2, 3])}, {"show_viewport": r.random() < 0.7}]))
 
 
+def a_scene_window(r, w):
+    """Add a ready window, or a part to one there is: move one, take one out, write in one of its boxes."""
+    from PySide6.QtWidgets import QPushButton
+
+    from orrunfx.app.widgets import LinesEdit
+    from orrunfx.core.window_presets import WINDOWS
+    from orrunfx.core.windows import LOOKS
+
+    there = [b for b in w.findChildren(QPushButton) if b.objectName().startswith(("windowAdd_", "windowMove_", "windowRemove_")) and b.isEnabled()]
+    boxes = w.findChildren(LinesEdit)
+    if there and r.random() < 0.5:
+        r.choice(there).click()
+    elif boxes and r.random() < 0.5:
+        box = r.choice(boxes)
+        box.setPlainText(r.choice(["", "a | b\n# c", "[b]x[/] :heart:\n---", "{a}", "{", "12 -> 15"]))
+        box.commit()
+    else:
+        w.add_window(r.choice(list(WINDOWS)), r.choice(["", *LOOKS]))
+
+
 def a_ocean(r, w):
     """Add a piece of open sea (it says so and does nothing while the scene has a tank). Skipped as water is."""
     import importlib.util
@@ -2351,7 +2371,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
@@ -2514,6 +2534,36 @@ def test_every_effect_added_scrubbed_and_undone(app, window, errors):
     assert len(w.engine.effect_outputs()) == len(EFFECTS)
     check_consistent(w)
     for _ in EFFECTS:
+        w.undo()
+        settle(app, w)
+    assert not w.engine.effect_outputs()
+    check_consistent(w)
+
+
+def test_every_window_added_filled_in_and_undone(app, window, errors):
+    from PySide6.QtWidgets import QPushButton
+
+    from orrunfx.app.widgets import LinesEdit
+    from orrunfx.core.window_presets import WINDOWS
+    from orrunfx.core.windows import LOOKS
+
+    w = window
+    for i, kind in enumerate(WINDOWS):
+        w.add_window(kind, list(LOOKS)[i % len(LOOKS)])
+        settle(app, w)
+        net = w.selected_node
+        assert net in w.engine.scene.graph["nets"]  # what was added is picked, and its Lens shows
+        w.findChild(QPushButton, "windowAdd_list").click()
+        settle(app, w)
+        box = w.findChildren(LinesEdit)[-1]
+        box.setPlainText("One | 1\nTwo | 2")
+        box.commit()
+        settle(app, w)
+        rows = [n["params"].get("rows") for n in w.engine.scene.graph["nodes"].values() if n["type"] == "window_list"]
+        assert "One | 1\\nTwo | 2" in rows
+    assert len(w.engine.effect_outputs()) == len(WINDOWS)
+    check_consistent(w)
+    for _ in range(3 * len(WINDOWS)):
         w.undo()
         settle(app, w)
     assert not w.engine.effect_outputs()

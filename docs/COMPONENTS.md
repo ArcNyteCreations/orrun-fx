@@ -45,8 +45,8 @@ OpenColorIO (`opencolorio`, BSD-3-Clause, about 10 MB: the renderer's colour vie
 official ACES config built in), PyAV (`av`, BSD-3-Clause, about 35 MB with its FFmpeg, which is built with x264 and x265 and so is
 GPL-2.0-or-later: video, JPEG, WebP, AVIF, DPX and JPEG 2000 files of renders, and video behind a camera), OpenEXR (`OpenEXR`,
 BSD-3-Clause, 1 MB: EXR files in every compression), the shake recordings of Camera Shakify (Ian Hubert and Nathan Vegdahl, CC0-1.0, 41 kB in
-`orrunfx/camera/data`; its code is GPL-3.0 and is not used), fontTools (`fonttools`, MIT: reads fonts for Text to Shape), the Inter typeface (SIL Open Font
-License 1.1, 98 kB in `orrunfx/core/data/fonts`: the default font of Text to Shape), fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
+`orrunfx/camera/data`; its code is GPL-3.0 and is not used), fontTools (`fonttools`, MIT: reads fonts for Text to Shape), the typefaces Inter (the default), Rajdhani, Cinzel and EB Garamond (SIL Open Font
+License 1.1, about 400 kB with their licences in `orrunfx/core/data/fonts`: Text to Shape and the windows in the scene), fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
 The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
