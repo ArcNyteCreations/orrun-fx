@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-KIND_GLUE, KIND_HINGE, KIND_BALL, KIND_SPRING, KIND_SLIDER = 0, 1, 2, 3, 4
+KIND_GLUE, KIND_HINGE, KIND_BALL, KIND_SPRING, KIND_SLIDER, KIND_PISTON = 0, 1, 2, 3, 4, 5
 KINDS = {"glue": KIND_GLUE, "weld": KIND_GLUE, "bolt": KIND_GLUE, "nail": KIND_GLUE, "fixed": KIND_GLUE,
-         "hinge": KIND_HINGE, "ball": KIND_BALL, "spring": KIND_SPRING, "slider": KIND_SLIDER}
+         "hinge": KIND_HINGE, "ball": KIND_BALL, "spring": KIND_SPRING, "slider": KIND_SLIDER, "piston": KIND_PISTON}
 UNBREAKABLE = 1.0e30
 
 
@@ -39,6 +39,11 @@ class Bond:
     # way it has gone, plus ``lever`` times the angle, reaches ``give`` [m]. 0: it breaks at its strength
     give: float = 0.0
     lever: float = 0.0  # m
+    # hinge (about ``axis``, rad) and slider or piston (along it, m), of a seen from b, 0 where they start: how far it goes,
+    # and a motor's (speed [per s], most force [N or N m]); speed 0 is a brake. Slang rigid solver
+    limits: tuple[float, float] | None = None
+    motor: tuple[float, float] | None = None
+    damping: float = 0.0  # N s/m, springs
     softens: bool = False  # its strength falls to nothing on the way (a tearing crack); else it stays (a steel bar)
 
 

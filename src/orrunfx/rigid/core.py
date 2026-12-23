@@ -28,7 +28,7 @@ TREE_BODIES = 512  # from this many on, pairs come from a bounding volume hierar
 BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
-            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters crush hits cue_bond cue_body clock").split()  # fmt: skip
+            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters crush hits cue_bond cue_body clock traits").split()  # fmt: skip
 INFO = struct.Struct(f"<{len(POINTERS) + 3}Q4i4f4f4f2i2f1i1f")
 PUSH = struct.Struct("<Qf3i")
 ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_tree_count", "rb_tree_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
@@ -39,6 +39,7 @@ STATE = ("x", "lo", "q", "v", "force", "vprev", "slept", "quiet", "held", "islan
          "broke_step", "load", "bforce", "peak", "clock", "counters")  # what a checkpoint has to hold
 MAX_EVENTS = 65536
 MAX_HITS = 512  # told in one step (rigid_crush.slang)
+ASLEEP = 1  # held: at rest, until something touches it
 GONE = 4  # held: not there, broken up or room for a part
 WAITS = 8  # held: still until its cue
 
@@ -53,6 +54,10 @@ class Part:
     rotation: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0, 1.0]))
     velocity: tuple = (0.0, 0.0, 0.0)
     friction: float = 0.5
+    spin: tuple = (0.0, 0.0, 0.0)  # rad/s
+    bounce: float = 0.0  # share of the speed it comes back with (the bouncier of two decides)
+    damping: tuple = (0.0, 0.0)  # share of its speed and of its spin it loses in a second
+    asleep: int = -1  # starts asleep, with every body of the same number, until something touches one of them
 
 
 @dataclass
@@ -147,6 +152,7 @@ class RigidCore:
         self.mass = np.ones(nb)
         self.inertia = np.tile(np.eye(3), (nb, 1, 1))
         self.v0 = np.zeros((nb, 6), np.float32)
+        traits = np.tile(np.array([0.0, 1.0, 1.0, 0.0], np.float32), (ng, 1))
         spare = [None] * (nb - len(self.bodies))
         for i, g in enumerate([*self.bodies, *spare, *self.statics]):
             if g is None:
@@ -156,6 +162,7 @@ class RigidCore:
                 x[i], q[i], geom[i, 6] = g.point, _from_z(g.normal), 1
                 continue
             h = g.hull
+            traits[i, :3] = g.bounce, 1.0 - g.damping[0], 1.0 - g.damping[1]
             x[i], q[i] = g.position, g.rotation
             geom[i, :6] = nv, len(h.verts), nf, len(h.planes), ne, len(h.edges)
             lo, hi = h.verts.min(0), h.verts.max(0)
@@ -171,14 +178,14 @@ class RigidCore:
             if i < nb:
                 self.mass[i] = g.density * h.volume
                 self.inertia[i] = g.density * h.inertia
-                self.v0[i, :3] = g.velocity
+                self.v0[i, :3], self.v0[i, 3:] = g.velocity, g.spin
         self.x0, self.q0 = x, q
         self.n_loop = nl
         cat = lambda a, w: np.concatenate(a) if a else np.zeros((1, w))  # noqa: E731
         t = self.inertia
         new = [self._set("mass", self.mass, np.float32),
                self._set("inertia", np.stack([t[:, 0, 0], t[:, 1, 1], t[:, 2, 2], t[:, 0, 1], t[:, 0, 2], t[:, 1, 2]], 1), np.float32),
-               self._set("geom", geom, np.int32), self._set("gsize", gsize, np.float32),
+               self._set("geom", geom, np.int32), self._set("traits", traits, np.float32), self._set("gsize", gsize, np.float32),
                self._set("verts", cat(verts, 3), np.float32), self._set("faces", cat(faces, 4), np.float32),
                self._set("edges", cat(edges, 4), np.int32), self._set("loops", loops or [(0, 0)], np.int32),
                self._set("loop", np.concatenate(loop) if loop else [0], np.int32)]  # fmt: skip
@@ -227,6 +234,13 @@ class RigidCore:
         nb, ng, m = self.nb, self.ng, self.nbond
         self.set_shapes()
         self.held0 = np.where(np.arange(nb) < self.made, 0, GONE).astype(np.int32)
+        self.island0 = np.arange(nb, dtype=np.int32)
+        first: dict[int, int] = {}
+        for i, g in enumerate(self.bodies):
+            if g is not None and g.asleep >= 0:
+                self.held0[i], self.island0[i] = ASLEEP, first.setdefault(g.asleep, i)
+                self.v0[i] = 0.0
+        self.any_asleep = bool(first)
         self._buf("x", self.x0, np.float32)
         self._buf("q", self.q0, np.float32)
         self._buf("v", self.v0, np.float32)
@@ -236,7 +250,7 @@ class RigidCore:
                         ("crush", 2)):
             self._buf(name, np.zeros(max(nb, 1) * w), np.float32)
         self._buf("held", self.held0, np.int32)
-        self._buf("island", np.arange(nb), np.int32)
+        self._buf("island", self.island0, np.int32)
         self._buf("wake", np.zeros(nb), np.int32)
         self._buf("aabb", np.zeros(6 * ng), np.float32)
         self.set_skip(skip)
@@ -486,7 +500,7 @@ class RigidCore:
         if self.breaker is not None:
             self.breaker.follow(np.zeros(0))
         for name, a, t in (("x", self.x0, np.float32), ("q", self.q0, np.float32), ("v", self.v0, np.float32),
-                           ("island", np.arange(nb), np.int32), ("col", -np.ones(2 * nb), np.int32),
+                           ("island", self.island0, np.int32), ("col", -np.ones(2 * nb), np.int32),
                            ("blam", self.lam0, np.float32), ("broke_step", -np.ones(m), np.int32),
                            ("held", self.held0, np.int32), ("broken", self.broken0, np.int32)):  # fmt: skip
             self.write(name, a, t)

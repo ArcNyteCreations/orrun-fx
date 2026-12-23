@@ -16,6 +16,7 @@ import warp as wp
 
 from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_planes
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
+from ..destruction.joints import SEAM_KINDS
 from ..destruction.rebar import GROUP as REBAR
 from ..destruction.rebar import LOOSE, STRETCH
 from ..rigid.bonds import BondTable
@@ -95,6 +96,17 @@ def _rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     return v + q[:, 3:] * t + np.cross(q[:, :3], t)
 
 
+def _motion(o, friction: float) -> dict:
+    """What a Part takes of how a solid of the scene moves and meets others."""
+    return {"friction": friction, "bounce": o.bounce, "spin": tuple(np.radians(np.asarray(o.spin, float))),
+            "damping": (o.move_damping, o.turn_damping)}
+
+
+def _middle(fr) -> np.ndarray:
+    w = np.array([p.volume for p in fr.pieces], float)
+    return (np.array([p.centre for p in fr.pieces], float) * w[:, None]).sum(0) / w.sum()
+
+
 class SlangRigidSolver:
     # follows from the scene and the pieces that broke again, which the core puts back (rigid/breaker.py): there can be
     # more of it in a checkpoint than in a fresh build
@@ -120,7 +132,8 @@ class SlangRigidSolver:
             weld = getattr(o, "weld", "")
             if weld and (weld not in index or getattr(boxes[index[weld]], "weld", "")):
                 raise ValueError(f"rigid box {o.name!r} is welded to {weld!r}, which is not a free rigid box")
-            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, velocity=o.velocity))
+            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, velocity=o.velocity,
+                              asleep=len(parts) if o.asleep else -1, **_motion(o, o.friction)))
             self._com.append(np.zeros(3))
             half.append(list(o.half_extents))
             self._planes.append(box_planes(o.half_extents))
@@ -130,6 +143,7 @@ class SlangRigidSolver:
         bonds += self._add_rebar(scene, len(bonds))
         self._reported = len(bonds)  # welds come after: they never break and no report counts them
         skip += [(b.a, b.b, k) for k, b in enumerate(bonds) if b.b >= 0 and b.kind == KIND_GLUE and not b.group.startswith(REBAR)]
+        skip += self._passing(scene, bonds)
         for i, o in enumerate(boxes):
             if getattr(o, "weld", ""):
                 j = index[o.weld]
@@ -151,8 +165,11 @@ class SlangRigidSolver:
             table = BondTable(bonds, np.array([p.position for p in parts]), np.array([p.rotation for p in parts]),
                               solver_stiffness(bonds, 1.0 / mass, self.max_dt))
         self._gravity = tuple(float(g) for g in scene.settings.gravity)
-        iterations = self.iterations
-        self._easy = table is None and n > 0 and bool(mass.max() <= LIKE_MASSES * mass.min())
+        fine, rounds = scene.settings.rigid_substeps, scene.settings.rigid_iterations
+        if fine > 0:
+            self.max_dt = min(self.max_dt, 1.0 / (scene.settings.fps * fine))
+        iterations = rounds or self.iterations
+        self._easy = table is None and n > 0 and not (fine or rounds) and bool(mass.max() <= LIKE_MASSES * mass.min())
         if self._easy:
             iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
         self.core = RigidCore(parts, ground_statics(scene), table, skip, self._gravity, iterations, room=room,
@@ -291,11 +308,13 @@ class SlangRigidSolver:
         hulls: list = []
         for br in [x for x in scene.breakables if x.solver == self.name]:
             fr, mat, first = D.break_up(br), D.material_of(br), len(parts)
+            f, mid = br.friction if br.friction >= 0 else mat.friction, _middle(fr)
+            spin, how = np.radians(np.asarray(br.spin, float)), _motion(br, f)
             for p in fr.pieces:
                 h = convex_hull(p.hull_vertices)
                 hulls.append((br.name, len(parts), p.hull_vertices + p.centre))
-                parts.append(Part(h, np.asarray(p.centre, float) + h.com, density=mat.density, friction=mat.friction,
-                                  velocity=tuple(br.velocity)))
+                parts.append(Part(h, np.asarray(p.centre, float) + h.com, density=mat.density, asleep=first if br.asleep else -1,
+                                  velocity=tuple(np.add(br.velocity, np.cross(spin, np.asarray(p.centre, float) + h.com - mid))), **how))
                 self._com.append(h.com)
                 half.append(list(0.5 * np.ptp(p.hull_vertices, axis=0)))
                 self._planes.append(hull_planes(p.hull_vertices))
@@ -366,6 +385,26 @@ class SlangRigidSolver:
         bonds, ranges = J.network_bonds(scene.joints, parts, D.floor_height(scene))
         self.joints = {k: range(r.start + first_bond, r.stop + first_bond) for k, r in ranges.items()}
         return bonds
+
+    def _passing(self, scene: Scene, bonds: list) -> list:
+        """Parts that go through each other while the joint between them holds: (body, body, bond)."""
+        out = []
+        for j in scene.joints:
+            if not j.pass_through or j.kind in SEAM_KINDS:  # (what is glued does not meet anyway)
+                continue
+            for k in self.joints.get(j.name, ()):
+                b = bonds[k]
+                if b.b >= 0:
+                    out += [(x, y, k) for x in self._pieces_of(b.a) for y in self._pieces_of(b.b)]
+        return out
+
+    def _pieces_of(self, body: int, most: int = 200):
+        """All of the solid a body is of, or just that one of a solid in very many pieces."""
+        for bb in self.breakables:
+            n = len(bb.fracture.pieces)
+            if bb.first_body <= body < bb.first_body + n and n <= most:
+                return range(bb.first_body, bb.first_body + n)
+        return (body,)
 
     def _make_debris(self, scene: Scene, table):
         """Debris chunks and dust thrown out where a breakable's bonds break (none for joints)."""

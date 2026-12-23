@@ -47,6 +47,10 @@ render.
      crumble and fall in. Shards and dust come out of the same cracks as everywhere else;
    - ground away from the path stays held, so a large ground costs what its crack costs.
 
+8. **Blender's settings** (Arc, 2026-12-23: nothing worse than Blender, small settings included). Bounciness, friction,
+   damping, spin, starting asleep, solver steps, joint limits, motors, pass-through and on/off, in the solver, the
+   scripts and the app. What Blender has and we do not is listed in `docs/DESTRUCTION.md`, "Next to Blender".
+
 ## Out of scope
 Dust and shards pushing pieces back (their mass is under 1 % of the pieces'); tearing of sheets against themselves
 (sheet-to-sheet contact); painting spots with the painter's brushes; guided sims; a USD schema for torn rebar.

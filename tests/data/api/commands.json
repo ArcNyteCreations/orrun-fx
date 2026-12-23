@@ -1,5 +1,5 @@
 {
- "api": "1.10",
+ "api": "1.12",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -98,13 +98,21 @@
    "b": "optional",
    "break_force": "optional",
    "break_torque": "optional",
+   "damping": "optional",
+   "enabled": "optional",
    "fasteners": "optional",
    "force_per_metre": "optional",
    "kind": "optional",
+   "limited": "optional",
+   "lower": "optional",
+   "motor_force": "optional",
+   "motor_speed": "optional",
    "name": "required",
+   "pass_through": "optional",
    "point": "optional",
    "spacing": "optional",
-   "stiffness": "optional"
+   "stiffness": "optional",
+   "upper": "optional"
   },
   "add_light": {
    "**": "optional",
@@ -173,18 +181,53 @@
    "garment": "required",
    "stiffness": "optional"
   },
+  "anim_bake": {
+   "end": "optional",
+   "every": "optional",
+   "name": "required",
+   "start": "optional"
+  },
   "anim_channels": {
    "owner": "optional"
+  },
+  "anim_contacts": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional"
   },
   "anim_delete_key": {
    "frame": "required",
    "path": "required"
+  },
+  "anim_edit_keys": {
+   "blend": "optional",
+   "edits": "required"
   },
   "anim_evaluate": {
    "frame": "required",
    "owner": "optional",
    "paths": "optional",
    "velocity": "optional"
+  },
+  "anim_inbetween": {
+   "end": "optional",
+   "name": "required",
+   "on": "optional",
+   "start": "optional"
+  },
+  "anim_layer": {
+   "channels": "optional",
+   "layer": "required",
+   "mode": "optional",
+   "mute": "optional",
+   "name": "required",
+   "remove": "optional",
+   "weight": "optional"
+  },
+  "anim_score": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional"
   },
   "anim_set_channel": {
    "extrapolation": "optional",
@@ -200,6 +243,13 @@
    "interpolation": "optional",
    "path": "required",
    "value": "required"
+  },
+  "anim_tween": {
+   "amount": "optional",
+   "frame": "required",
+   "joints": "optional",
+   "mode": "optional",
+   "name": "required"
   },
   "api_docs": {
    "names": "required"
@@ -1171,6 +1221,15 @@
    "position": "optional",
    "size": "optional"
   },
+  "create_fissure": {
+   "**": "optional",
+   "curve": "optional",
+   "ground": "optional",
+   "name": "optional",
+   "origin": "optional",
+   "start": "optional",
+   "target": "optional"
+  },
   "create_node": {
    "name": "optional",
    "params": "optional",
@@ -1946,6 +2005,10 @@
   "install_asset": {
    "path": "required"
   },
+  "join_nearest": {
+   "kind": "optional",
+   "name": "required"
+  },
   "library_edit": {
    "about": "optional",
    "favourite": "optional",
@@ -2393,6 +2456,17 @@
    "suggestions": "optional",
    "width": "optional"
   },
+  "physics_accept": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional",
+   "weight": "optional"
+  },
+  "physics_ghost": {
+   "end": "optional",
+   "name": "required",
+   "start": "optional"
+  },
   "pinch": {
    "garment": "required",
    "points": "required",
@@ -2411,6 +2485,31 @@
   "plan_outfit": {
    "description": "required",
    "name": "optional"
+  },
+  "pose_drag": {
+   "balance": "optional",
+   "frame": "optional",
+   "joint": "required",
+   "key": "optional",
+   "live": "optional",
+   "name": "required",
+   "pins": "optional",
+   "relative": "optional",
+   "to": "required"
+  },
+  "pose_key": {
+   "frame": "required",
+   "live": "optional",
+   "name": "required",
+   "pose": "optional",
+   "root": "optional"
+  },
+  "pose_pin": {
+   "end": "required",
+   "joint": "required",
+   "name": "required",
+   "start": "required",
+   "state": "optional"
   },
   "profile_graph": {
    "frame": "optional",
@@ -2852,6 +2951,10 @@
    "panel": "optional",
    "style": "optional",
    "to": "optional"
+  },
+  "set_joint": {
+   "name": "required",
+   "settings": "required"
   },
   "set_keyframe": {
    "component": "optional",

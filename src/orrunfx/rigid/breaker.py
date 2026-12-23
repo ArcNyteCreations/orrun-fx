@@ -189,6 +189,7 @@ class Breaker:
         assert c.first == len(core.bodies)
         for i, (p, h) in enumerate(zip(parts, hulls, strict=True)):
             core.bodies.append(Part(h, np.asarray(p.centre, float) + h.com, density=weight, friction=parent.friction,
+                                    bounce=parent.bounce, damping=parent.damping,
                                     velocity=parent.velocity))
             b = c.first + i
             self.pieces[b], self.owner[b], self.level[b], self.parent[b] = p, k, self.level[c.body] + 1, c.body

@@ -118,6 +118,18 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "sound_material": ParamSpec("Sound material", choices=SOUND_MATERIALS,
                                     help="What it sounds like when it hits, slides or rolls. "
                                          "auto picks the material nearest its density"),
+        "friction": ParamSpec("Friction", "", 0.0, 10.0, 0.0, 1.0, 0.01, 2, help="How well it grips: 0 slides like ice, 1 like rubber. The mean of two that meet counts"),
+        "bounce": ParamSpec("Bounciness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
+                            help="How much of its speed it comes back with: 0 stays down, 1 bounces for ever. Of two that "
+                                 "meet, the bouncier decides"),
+        "spin": ParamSpec("Spin", "°/s", -20000.0, 20000.0, -720.0, 720.0, 5.0, 1, vector=True,
+                          help="How fast it turns at the start, about its middle"),
+        "move_damping": ParamSpec("Damping", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
+                                  help="Share of its speed it loses each second, as in thick air"),
+        "turn_damping": ParamSpec("Spin damping", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
+                                  help="Share of its spin it loses each second"),
+        "asleep": ParamSpec("Starts asleep", choices=("off", "on"),
+                            help="on: it stays where it is, even in the air, until something touches it"),
     },
     "fluid_emitter": {
         "spacing": ParamSpec("Particle spacing", "m", 0.0005, 1.0, 0.002, 0.05, 0.001, 4,
@@ -489,6 +501,18 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                              help="A crack that runs through this ground along a path (JSON: path, a list of points "
                                   "whose last is the target; start frame, speed, width, branches...). Pieces are then "
                                   "cut to suit it"),
+        "friction": ParamSpec("Friction", "", -1.0, 10.0, -1.0, 1.0, 0.01, 2, help="How well it grips: 0 slides like ice, 1 like rubber; below 0 takes the material's own"),
+        "bounce": ParamSpec("Bounciness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
+                            help="How much of its speed it comes back with: 0 stays down, 1 bounces for ever. Of two that "
+                                 "meet, the bouncier decides"),
+        "spin": ParamSpec("Spin", "°/s", -20000.0, 20000.0, -720.0, 720.0, 5.0, 1, vector=True,
+                          help="How fast it turns at the start, about its middle"),
+        "move_damping": ParamSpec("Damping", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
+                                  help="Share of its speed it loses each second, as in thick air"),
+        "turn_damping": ParamSpec("Spin damping", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
+                                  help="Share of its spin it loses each second"),
+        "asleep": ParamSpec("Starts asleep", choices=("off", "on"),
+                            help="on: it stays where it is, even in the air, until something touches it"),
         "glue": ParamSpec("Glue", choices=("on", "off"), help="on: pieces hold together until forces break them; "
                                                               "off: they fall apart at once"),
         "anchored": ParamSpec("Anchored", choices=("on", "off"),
@@ -504,6 +528,12 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "fps": ParamSpec("Frame rate", "fps", 1.0, 1000.0, 12.0, 120.0, 1.0, 2),
         "gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, 2, vector=True,
                              help="Z is up. Earth is (0, 0, -9.81)"),
+        "rigid_substeps": ParamSpec("Solid steps", "", 0, 2000, 0, 200, 1, 0, integer=True,
+                                    help="Least steps a frame for solids and breaking; fast or thin things may get more. "
+                                         "More is more exact and slower. 0 = automatic"),
+        "rigid_iterations": ParamSpec("Solid iterations", "", 0, 500, 0, 50, 1, 0, integer=True,
+                                      help="Rounds in each of those steps: more holds tall stacks and long chains of joints "
+                                           "stiffer, and is slower. 0 = automatic"),
     },
 }
 
@@ -517,6 +547,8 @@ MPM_BODY_V1 = {
                            help="Snow: how much stiffer it gets as it packs; 0: 10"),
 }
 
+
+JOINT_KINDS = ("fixed", "weld", "bolt", "nail", "glue", "hinge", "ball", "slider", "piston", "spring")
 
 # Objects that live in the scene, not in the node graph: their specs label and limit the app's fields only
 # (commands check them with the object's own check, e.g. solvers/metal_shell.check_sheet).
@@ -546,6 +578,33 @@ SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
                                     "resolution)"),
         "sound_material": ParamSpec("Sound material", choices=SOUND_MATERIALS,
                                     help="What its folds sound like; auto follows the material"),
+    },
+    "joint": {
+        "enabled": ParamSpec("On", toggle=True, help="Off: as if the joint were not there"),
+        "kind": ParamSpec("Kind", choices=JOINT_KINDS,
+                          help="fixed holds; weld tears along its seam; bolts and nails pop one by one; hinge turns about its "
+                               "axis; ball turns any way; slider moves along its axis; piston moves and turns; spring pulls back"),
+        "pass_through": ParamSpec("Pass through", toggle=True,
+                                  help="The two parts go through each other while the joint holds (a door in its frame)"),
+        "axis": ParamSpec("Axis", "", -1.0, 1.0, -1.0, 1.0, 0.05, 2, vector=True, help="What it turns about or moves along"),
+        "break_force": ParamSpec("Breaks at", "N", 0.0, 1e12, 0.0, 1e5, 100.0, 0,
+                                 help="Force that breaks it (each bolt or nail); 0 never breaks"),
+        "break_torque": ParamSpec("Bends off at", "N m", 0.0, 1e12, 0.0, 1e4, 10.0, 0,
+                                  help="Turning force that breaks it; 0 never"),
+        "force_per_metre": ParamSpec("Seam strength", "N/m", 0.0, 1e12, 0.0, 1e6, 1000.0, 0,
+                                     help="Force on each metre of weld that tears it; 0 never lets go"),
+        "fasteners": ParamSpec("How many", "", 0, 10000, 0, 24, 1, 0, integer=True, help="Bolts or nails; 0 = by Spacing, else 4"),
+        "spacing": ParamSpec("Spacing", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="Between bolts, nails or bits of weld; 0 = automatic"),
+        "limited": ParamSpec("Limits", toggle=True, help="Stop it at Lowest and Highest"),
+        "lower": ParamSpec("Lowest", "° or m", -1e4, 1e4, -180.0, 180.0, 0.1, 3,
+                           help="Hinge: degrees it may turn back; slider or piston: metres it may go back. 0 is where it starts"),
+        "upper": ParamSpec("Highest", "° or m", -1e4, 1e4, -180.0, 180.0, 0.1, 3, help="The same, the other way"),
+        "motor_speed": ParamSpec("Motor speed", "°/s or m/s", -1e5, 1e5, -360.0, 360.0, 0.1, 2,
+                                 help="What the motor drives it at; 0 is a brake"),
+        "motor_force": ParamSpec("Motor strength", "N m or N", 0.0, 1e12, 0.0, 1e4, 1.0, 1,
+                                 help="The most it pushes with; 0 = no motor"),
+        "stiffness": ParamSpec("Stiffness", "N/m", 0.0, 1e12, 0.0, 1e5, 100.0, 0, help="How hard the spring pulls back per metre"),
+        "damping": ParamSpec("Damping", "N s/m", 0.0, 1e12, 0.0, 1e4, 10.0, 1, help="How soon the spring stops bouncing"),
     },
 }
 

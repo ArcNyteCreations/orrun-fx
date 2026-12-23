@@ -179,7 +179,9 @@
   "params": {
    "active_from": 0,
    "anchored": "on",
+   "asleep": "off",
    "bend": 0.0,
+   "bounce": 0.0,
    "breaks": 0,
    "debris": 1.0,
    "density": 0.0,
@@ -187,6 +189,7 @@
    "dust": 1.0,
    "dust_cloud": 0.0,
    "fissure": "",
+   "friction": -1.0,
    "glue": "on",
    "grain": [
     0.0,
@@ -207,6 +210,7 @@
    "inside": "",
    "material": "concrete",
    "max_pieces": 0,
+   "move_damping": 0.0,
    "pieces": 40,
    "position": [
     0.0,
@@ -223,9 +227,15 @@
    "seed": 0,
    "shards": 0.0,
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "spots": "",
    "strength": 1.0,
    "style": "auto",
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -241,7 +251,9 @@
   "params": {
    "active_from": 0,
    "anchored": "on",
+   "asleep": "off",
    "bend": 0.0,
+   "bounce": 0.0,
    "breaks": 1,
    "debris": 1.0,
    "density": 0.0,
@@ -249,6 +261,7 @@
    "dust": 1.0,
    "dust_cloud": 0.0,
    "fissure": "",
+   "friction": -1.0,
    "glue": "on",
    "grain": [
     0.0,
@@ -269,6 +282,7 @@
    "inside": "",
    "material": "concrete",
    "max_pieces": 0,
+   "move_damping": 0.0,
    "pieces": 40,
    "position": [
     0.0,
@@ -285,9 +299,15 @@
    "seed": 0,
    "shards": 400.0,
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "spots": "",
    "strength": 1.0,
    "style": "auto",
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -3905,18 +3925,28 @@
    "objects"
   ],
   "params": {
+   "asleep": "off",
+   "bounce": 0.0,
    "density": 800.0,
+   "friction": 0.5,
    "half_extents": [
     0.06,
     0.06,
     0.06
    ],
+   "move_damping": 0.0,
    "position": [
     0.0,
     0.0,
     0.5
    ],
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,

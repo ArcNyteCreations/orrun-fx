@@ -905,7 +905,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         valid = {f.name for f in fields(Settings)}
         for k in values:
             _check(V.check_choice, k, valid, "setting")
-        _validate_box("settings", {k: v for k, v in values.items() if k in ("fps", "gravity")})
+        _validate_box("settings", {k: v for k, v in values.items() if k in P.SPECS["settings"]})
         if "seed" in values:
             _check(V.check_int, values["seed"], "seed", 0, V.MAX_SEED)
         if "device" in values:
@@ -1158,7 +1158,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             candidate = {"lo": obj.lo, "hi": obj.hi, param: value}
         if kind == "breakable" and obj.shape != "box":
             try:
-                fresh = breakable_from_dict({**asdict(obj), param: value})
+                on = param in ("glue", "anchored", "asleep") and value in ("on", "off")
+                fresh = breakable_from_dict({**asdict(obj), param: value == "on" if on else value})
                 from ..destruction.build import check
 
                 check(fresh)
@@ -1514,17 +1515,24 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
     def add_joint(self, name: str, a: str, b: str = "world", kind: str = "weld", point: list[float] | None = None,
                   axis: list[float] | None = None, break_force: float = 0.0, break_torque: float = 0.0,
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
-                  stiffness: float = 0.0) -> dict:
+                  stiffness: float = 0.0, enabled: bool = True, pass_through: bool = False,
+                  limited: bool = False, lower: float = 0.0, upper: float = 0.0, motor_speed: float = 0.0,
+                  motor_force: float = 0.0, damping: float = 0.0) -> dict:
         """Join two rigid parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one
         piece of a breakable). kind: weld (a seam along where they touch that tears at force_per_metre N/m), bolt
         or nail (fasteners spread along the contact, each holding break_force N; they pop one by one), glue,
-        fixed, hinge (turns about axis), ball, slider (moves along axis), spring (stiffness N/m). point (world)
-        places it; omitted, it goes where the parts meet. Strength 0 never breaks."""
+        fixed, hinge (turns about axis), ball, slider (moves along axis), piston (moves and turns), spring (stiffness
+        N/m, damping N s/m). point (world) places it; omitted, it goes where the parts meet. Strength 0 never breaks.
+        limited: a hinge turns only from lower to upper degrees, a slider or piston goes that many metres (as a moves seen
+        from b, 0 at the start). motor_force (N, or N m for a hinge) above 0 drives it at motor_speed (m/s or deg/s) no
+        harder than that; speed 0 is a brake. pass_through: a and b go through each other while it holds."""
         if any(j.name == name for j in self.scene.joints):
             raise CommandError(f"joint {name!r} already exists")
         args = {"name": name, "a": a, "b": b, "kind": kind, "point": point, "break_force": break_force,
                 "break_torque": break_torque, "force_per_metre": force_per_metre, "fasteners": fasteners,
-                "spacing": spacing, "stiffness": stiffness}
+                "spacing": spacing, "stiffness": stiffness, "enabled": enabled, "pass_through": pass_through,
+                "limited": limited, "lower": lower, "upper": upper, "motor_speed": motor_speed,
+                "motor_force": motor_force, "damping": damping}
         if axis is not None:
             args["axis"] = axis
         try:
@@ -1538,6 +1546,50 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self.scene.joints.append(j)
         self._invalidate()
         return asdict(j)
+
+    @_guarded(mutates=True)
+    def set_joint(self, name: str, settings: dict) -> dict:
+        """Change a joint's settings, by the names add_joint takes, e.g. {"limited": true, "lower": 0, "upper": 90}. A joint
+        made a spring without a stiffness gets 10,000 N/m."""
+        from ..destruction.joints import check
+
+        old = next((j for j in self.scene.joints if j.name == name), None)
+        if old is None:
+            raise CommandError(f"no joint named {name!r}")
+        valid = {f.name for f in fields(old)} - {"name"}
+        if not isinstance(settings, dict) or not settings or set(settings) - valid:
+            raise CommandError(f"settings are any of {sorted(valid)}")
+        values = {**asdict(old), **settings}
+        if values["kind"] == "spring" and not values["stiffness"] and "stiffness" not in settings:
+            values["stiffness"] = 1.0e4
+        parts = {o.name for o in (*self.scene.rigid_boxes, *self.scene.breakables)}
+        try:
+            new = joint_from_dict(values)
+            check(new)
+            for end in (new.a, new.b):
+                if end != "world" and end.split("/")[0] not in parts:
+                    raise ValueError(f"no rigid box or breakable named {end.split('/')[0]!r}")
+        except (TypeError, ValueError, AttributeError) as e:
+            raise CommandError(str(e)) from None
+        self._checkpoint(f"change joint {name}")
+        self.scene.joints = [new if j is old else j for j in self.scene.joints]
+        self._invalidate()
+        return asdict(new)
+
+    @_guarded(mutates=True)
+    def join_nearest(self, name: str, kind: str = "fixed") -> dict:
+        """Join a rigid box or breakable to the nearest other one, or to the ground if that is nearer, where they meet (or
+        halfway between them). Returns the new joint; change it with set_joint."""
+        from ..destruction.joints import nearest
+
+        try:
+            b, point = nearest(self.scene, name)
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        base = f"{name}-{'ground' if b == 'world' else b}"
+        taken = {j.name for j in self.scene.joints}
+        new = next(n for n in (base, *(f"{base}-{i}" for i in range(2, len(taken) + 3))) if n not in taken)
+        return self.add_joint(new, name, b, kind, point, stiffness=1.0e4 if kind == "spring" else 0.0)
 
     @_guarded(mutates=True)
     def remove_joint(self, name: str) -> list[dict]:
@@ -3741,7 +3793,7 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
-    "create_fissure", "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,

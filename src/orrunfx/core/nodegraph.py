@@ -46,11 +46,12 @@ from .params import ParamSpec
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
+_MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
+ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
-                                                             "active_from", "spots", "fissure"), "sculpt_layer": ("gens",),
+                                                             "active_from", "spots", "fissure", *_MOTION), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
@@ -290,16 +291,29 @@ def _check_box(ctx, lo, hi) -> None:
         raise GraphError(f"node {ctx.node_id!r}: hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
+_STILL = {"bounce": 0.0, "spin": (0.0, 0.0, 0.0), "move_damping": 0.0, "turn_damping": 0.0, "asleep": "off"}
+
+
+def _motion(p: dict, friction: float) -> dict:
+    """How a solid moves and meets others, from a node's parameters (files from before they existed have none)."""
+    got = {k: p.get(k, d) for k, d in {"friction": friction, **_STILL}.items()}
+    return {**got, "spin": tuple(got["spin"]), "asleep": got["asleep"] == "on"}
+
+
+def _motion_params(o) -> dict:
+    return {**{k: getattr(o, k) for k in _MOTION}, "asleep": "on" if o.asleep else "off"}
+
+
 # -- sources ---------------------------------------------------------------------------------
 @node("rigid_box", "Rigid Box", "source", "geometry", outputs=[OBJ_OUT], makes="rigid_box",
       params=P.SPECS["rigid_box"],
       defaults={"position": (0.0, 0.0, 0.5), "half_extents": (0.06, 0.06, 0.06), "density": 800.0,
-                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto"},
+                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto", "friction": 0.5, **_STILL},
       summary="One {half_extents*2} rigid box, {density}")  # fmt: skip
 def _rigid_box(ctx, inputs, p):
     """One rigid box, named after the node."""
     box = RigidBox(ctx.node_id, p["position"], p["half_extents"], p["density"], p["velocity"],
-                   sound_material=p["sound_material"])
+                   sound_material=p["sound_material"], **_motion(p, 0.5))
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -366,7 +380,7 @@ _BREAKABLE_DEFAULTS = {
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
     "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
-    "active_from": 0, "spots": "", "fissure": "",
+    "active_from": 0, "spots": "", "fissure": "", "friction": -1.0, **_STILL,
 }  # fmt: skip
 _BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots",
              "fissure")
@@ -382,7 +396,7 @@ def breakable_from_params(name: str, p: dict) -> Breakable:
         grain=tuple(p["grain"]) if any(p["grain"]) else None, detail=p["detail"], strength=p["strength"],
         debris=p.get("debris", 1.0), dust=p.get("dust", 1.0), glue=p["glue"] == "on", anchored=p["anchored"] == "on",
         sound_material=p["sound_material"], inside=p.get("inside", ""),
-        **{k: p.get(k, _BREAKABLE_DEFAULTS[k]) for k in _BREAKING},
+        **{k: p.get(k, _BREAKABLE_DEFAULTS[k]) for k in _BREAKING}, **_motion(p, -1.0),
     )
 
 
@@ -396,7 +410,7 @@ def breakable_params(b: Breakable) -> dict:
         "grain": b.grain if b.grain is not None else (0.0, 0.0, 0.0), "detail": b.detail, "strength": b.strength,
         "debris": b.debris, "dust": b.dust, "glue": "on" if b.glue else "off",
         "anchored": "on" if b.anchored else "off",
-        "sound_material": b.sound_material, "inside": b.inside, **{k: getattr(b, k) for k in _BREAKING},
+        "sound_material": b.sound_material, "inside": b.inside, **{k: getattr(b, k) for k in _BREAKING}, **_motion_params(b),
     }  # fmt: skip
 
 
@@ -2026,7 +2040,7 @@ def graph_from_scene(scene: Scene) -> dict:
     for b in scene.rigid_boxes:
         g.add_node("rigid_box", b.name, {"position": b.position, "half_extents": b.half_extents,
                                          "density": b.density, "velocity": b.velocity,
-                                         "sound_material": b.sound_material}, [0.0, 0.0])
+                                         "sound_material": b.sound_material, **_motion_params(b)}, [0.0, 0.0])
     graph_breakables = [b for b in scene.breakables if b.shape == "box"]
     for b in graph_breakables:
         g.add_node("breakable", b.name, breakable_params(b), [0.0, 0.0])

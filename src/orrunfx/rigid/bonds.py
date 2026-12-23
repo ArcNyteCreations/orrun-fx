@@ -37,6 +37,11 @@ class BondTable:
         self.area = np.array([b.area for b in bonds], float)
         self.give = np.array([[b.give, 0.0, b.lever, b.softens] for b in bonds], float).reshape(-1, 4)
 
+        # seen from b in the scene, from a in the shader: both ends swap and the signs turn
+        free = (0.0, 0.0)
+        self.run = np.array([[*(-x for x in reversed(b.limits or free)), -(b.motor or free)[0], (b.motor or free)[1], b.damping,
+                              (b.limits is not None) + 2 * (b.motor is not None)] for b in bonds], float).reshape(-1, 6)
+
     def __len__(self) -> int:
         return len(self.bonds)
 
@@ -49,6 +54,7 @@ class BondTable:
         d[:, 19:23] = np.minimum(self.strength, 1.0e30)
         d[:, 23] = self.stiffness
         d[:, 25:29] = self.give
+        d[:, 29:35] = self.run
         d[:, 24] = np.where((self.stiffness > 0) & (self.area > 0), self.stiffness * self.area / 6.0, 0.0)
         w = np.concatenate([1.0 / mass, [0.0]])
         iw = np.concatenate([3.0 / np.trace(inertia, axis1=1, axis2=2), [0.0]])

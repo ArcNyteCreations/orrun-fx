@@ -60,6 +60,9 @@ class Settings:
     # sleep: still parts stop costing time (rigid islands, cloth, hair, sheets) and wake on contact or force
     # (docs/SPARSE_SOLVERS.md). Off in files saved before format 2, so old shots replay as they were.
     sleep: bool = True
+    # rigid bodies: the least steps a frame (more are taken where a shot needs them) and rounds a step; 0: chosen for it
+    rigid_substeps: int = 0
+    rigid_iterations: int = 0
 
 
 @dataclass
@@ -121,6 +124,13 @@ class RigidBox:
     solver: str = "rigid"
     sound_material: str = "auto"  # acoustic material for the sound engine; auto = nearest by density
     weld: str = ""  # name of another rigid box this one is welded to (they move as one solid)
+    # how it moves and meets others (Slang rigid solver; docs/DESTRUCTION.md, "Next to Blender")
+    friction: float = 0.5
+    bounce: float = 0.0  # share of the speed it comes back with; of two, the bouncier decides
+    spin: Vec3 = (0.0, 0.0, 0.0)  # deg/s at the start, about its middle
+    move_damping: float = 0.0  # share of its speed it loses each second
+    turn_damping: float = 0.0  # share of its spin it loses each second
+    asleep: bool = False  # at rest, whatever holds it up, until something touches it
 
 
 @dataclass
@@ -181,6 +191,13 @@ class Breakable:
     active_from: int = 0  # frame from which it moves; held still before
     spots: str = ""  # weak and strong places (JSON): [{"at": [x, y, z], "radius", "strength", "pieces"}], world, metres
     fissure: str = ""  # a crack that runs along a path (JSON, destruction/fissure.py); it then decides the pieces
+    # how it moves and meets others (Slang rigid solver; docs/DESTRUCTION.md, "Next to Blender")
+    friction: float = -1.0  # below 0: the material's own
+    bounce: float = 0.0  # share of the speed it comes back with; of two, the bouncier decides
+    spin: Vec3 = (0.0, 0.0, 0.0)  # deg/s at the start, about its middle
+    move_damping: float = 0.0  # share of its speed it loses each second
+    turn_damping: float = 0.0  # share of its spin it loses each second
+    asleep: bool = False  # at rest, whatever holds it up, until something touches it
 
 
 @dataclass
@@ -1050,8 +1067,12 @@ class Joint:
     through the pieces nearest the joint; "wall/12" names one piece. ``kind``: weld (a seam that tears at
     ``force_per_metre``), bolt, nail (``fasteners`` points that pop one by one at ``break_force`` each), glue
     (bonded faces, ``break_force`` in all), fixed, hinge (turns about ``axis``), ball, slider (moves along
-    ``axis``), spring (``stiffness`` N/m). ``point`` is where it sits (world); unset, where the parts meet.
-    Strength 0 never breaks."""
+    ``axis``), piston (a slider that may also turn), spring (``stiffness`` N/m, ``damping`` N s/m). ``point`` is where it sits (world); unset, where the parts meet.
+    Strength 0 never breaks.
+
+    With ``limited``, a hinge turns only from ``lower`` to ``upper`` degrees and a slider or piston goes that many metres,
+    as ``a`` moves seen from ``b`` (0 where it starts). A motor (``motor_force`` above 0: N, or N m for a hinge) drives it at
+    ``motor_speed`` (m/s or deg/s) no harder than that; at speed 0 it is a brake."""
 
     name: str
     a: str
@@ -1065,6 +1086,14 @@ class Joint:
     fasteners: int = 0  # bolts or nails; 0 = from spacing, else 4
     spacing: float = 0.0  # m between fasteners or weld bonds; 0 = automatic
     stiffness: float = 0.0  # N/m (springs; 0 = rigid for the others)
+    enabled: bool = True  # off: as if it were not there
+    pass_through: bool = False  # the parts it joins go through each other while it holds
+    limited: bool = False
+    lower: float = 0.0  # deg or m
+    upper: float = 0.0
+    motor_speed: float = 0.0  # deg/s or m/s
+    motor_force: float = 0.0  # N m or N; 0: no motor
+    damping: float = 0.0  # N s/m, springs
 
 
 @dataclass

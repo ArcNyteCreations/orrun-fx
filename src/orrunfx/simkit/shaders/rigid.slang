@@ -15,10 +15,11 @@
 import bvh;
 
 static const int MAXP = 40;    // corners of a clipped face
-static const int PT = 16;      // floats per contact point: rA 3, rB 3, C0 3 (n, t1, t2), lam 3, rho, stick, lam_n a step earlier, pad
+static const int PT = 16;      // floats per contact point: rA 3, rB 3, C0 3 (n, t1, t2), lam 3, rho, stick, lam_n a step earlier, bounce
 static const int PAIR = 80;    // floats per pair: a, b, count, touching, n 3, mu, pad 8, 4 points
 static const int LATE = 24;    // colours solved one after another; what is left over is solved together (Jacobi)
 static const float BIG = 1.0e30;
+static const float BOUNCE_FROM = 0.2; // m/s: slower meetings do not bounce, so things come to rest
 
 struct Debris
 {
@@ -120,6 +121,7 @@ struct Rigid
     float* cue_bond; // per bond: s, when its glue goes whatever holds it (rigid_cues.slang)
     float* cue_body; // 7 per body that waits: s, when it is let go, and the velocity it then gets
     float* clock;    // s
+    float* traits;   // 4 per geom: bounciness, share of its speed and of its spin it keeps over a second, 0
     Debris* debris;  // null: none
     Bvh* bvh;        // over the bodies' boxes; null: none is built
     void* shards;    // rigid_shards.slang; null: none
@@ -634,6 +636,7 @@ void rb_collide(uint3 tid: SV_DispatchThreadID)
     float meff = met_mass(s, a, b);
     float near = 0.15 * min(s.gsize[8 * a + 7], s.gsize[8 * b + 7]);
     near = near * near;
+    float hop = max(s.traits[4 * a], s.traits[4 * b]);
     int used = 0;
     bool touch = false;
     for (int c = 0; c < m.n; ++c)
@@ -682,10 +685,14 @@ void rb_collide(uint3 tid: SV_DispatchThreadID)
         d[12] = rho;
         d[13] = asfloat(0);
         d[14] = was_n;
+        d[15] = 0.0;
         // touching, or about to within this step
         float3 u = va + cross(at3(s.v + 6 * a + 3), qrot(qa, ra));
         if (b < s.nb) u -= vb + cross(at3(s.v + 6 * b + 3), qrot(qb, rb));
-        if (d[6] + min(dot(u, n), 0.0) * pc.h < 1.0e-4) touch = true;
+        float un = dot(u, n);
+        if (d[6] + min(un, 0.0) * pc.h < 1.0e-4) touch = true;
+        // it bounces: how far apart the points are to be after this step, so that they part at that share of the speed
+        if (hop > 0.0 && un < -BOUNCE_FROM && d[6] + un * pc.h < 0.0) d[15] = d[6] - hop * un * pc.h;
     }
     p[3] = asfloat(touch ? 1 : 0);
 }
@@ -954,6 +961,9 @@ float deep(Rigid* s, float depth)
     return s.part > 0.0 ? min(slow, d + s.part * pc.h) : slow;
 }
 
+// where a contact is held off to, along its normal
+float off(Rigid* s, float* d) { return d[15] != 0.0 ? d[15] : deep(s, d[6]); }
+
 // contact force on a at the current poses, u its point from b's; K its stiffness
 float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out float3 l, out bool stick)
 {
@@ -961,7 +971,7 @@ float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out
     basis(n, t1, t2);
     float rho = d[12], rt = rho * s.slip_rho;
     // depth already there at the start of the step goes out slowly (alpha), so nothing pops
-    float cn = dot(u, n) - deep(s, d[6]);
+    float cn = dot(u, n) - off(s, d);
     float2 ct = float2(dot(u, t1) - s.alpha * d[7], dot(u, t2) - s.alpha * d[8]);
     l.x = max(d[9] - rho * cn, 0.0);
     float2 lt = float2(d[10], d[11]) - rt * ct;
@@ -986,8 +996,35 @@ float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out
 
 // bond data (36 floats): anchor a 3, anchor b 3, rest rotation 4, axis a 3, axis b 3, normal a 3, tension,
 // compression, shear, torque, stiffness (0 = rigid), angular stiffness (0 = rigid), give (0 = snaps), how much of it is
-// used, lever, softens, pad
+// used, lever, softens; along or about its axis: lowest, highest [m, rad], speed [m/s, rad/s], most force [N, N m];
+// damping [N s/m], which of them it has (1 stops, 2 a motor), pad. Places and speeds are of b seen from a
 struct BondF { float3 F, T, ra, rb; float3x3 K, Ka; };
+// what a joint's stops and motor put on a, towards b: ``now`` where b is along (or about) the axis, ``went`` since the
+// step's start, ``lam`` the last force; k its stiffness. One force does for all three: a stop only ever adds to the motor's
+float along(float* d, float lam, float rho, float now, float went, float h2, float close, out float k)
+{
+    k = 0.0;
+    int has = int(d[34]);
+    float f = 0.0;
+    if ((has & 2) != 0)
+    {
+        float raw = lam + rho * (went - d[31] * pc.h), most = d[32] * h2;
+        f = clamp(raw, -most, most);
+        k = rho * min(1.0, most / max(abs(raw), 1.0e-30));
+    }
+    if ((has & 1) != 0)
+    {
+        float over = lam + rho * (now - d[30]), under = lam + rho * (now - d[29]);
+        if (over > f) { f = over; k = rho; }
+        if (under < f) { f = under; k = rho; }
+        // near a stop but clear of it: half the stiffness, or it falls back through in the next iteration (contact_force)
+        if (f == 0.0 && (now > d[30] - close || now < d[29] + close)) k = 0.5 * rho;
+    }
+    return f;
+}
+float wrap(float a) { return a - 6.2831853 * round(a / 6.2831853); }
+float turned_by(float4 q, float3 ax) { return wrap(2.0 * atan2(dot(q.xyz, ax), q.w)); }
+
 BondF bond_force(Rigid* s, int c, float h2)
 {
     float* d = s.bdata + 36 * c;
@@ -1000,31 +1037,62 @@ BondF bond_force(Rigid* s, int c, float h2)
     float3 u = between(s, a, b, o.ra, o.rb);
     float3 ax = qrot(qa, at3(d + 10));
     float3x3 P = eye(1.0);
-    if (kind == 4) { u -= dot(u, ax) * ax; P = P - outer(ax, ax); }
-    float rho = l[6], soft = d[23] > 0.0 ? 1.0 / (1.0 + rho / (d[23] * h2)) : 1.0;
-    float3 F = (at3(l) - rho * u) * soft;
+    bool slides = kind == 4 || kind == 5;
+    float rho = l[6], stiff = d[23] * h2, push = 0.0, kp = 0.0;
+    float3 was = at3(l), u0 = float3(0);
+    if (d[33] > 0.0 || (slides && d[34] != 0.0))  // where it was at the step's start
+    {
+        float4 a0 = a >= 0 ? ld4(s.q0, a) : float4(0, 0, 0, 1), b0 = b >= 0 ? ld4(s.q0, b) : float4(0, 0, 0, 1);
+        float3 xa = a >= 0 ? ld3(s.x, a) + ld3(s.lo, a) : float3(0), xb = b >= 0 ? ld3(s.x, b) + ld3(s.lo, b) : float3(0);
+        u0 = (xa - xb) + (qrot(a0, at3(d)) - qrot(b0, at3(d + 3)));
+    }
+    if (slides)
+    {
+        if (d[34] != 0.0) push = along(d, dot(was, ax), rho, -dot(u, ax), dot(u0 - u, ax), h2, s.near, kp);
+        was -= dot(was, ax) * ax;
+        u -= dot(u, ax) * ax;
+        P = P - outer(ax, ax);
+    }
+    else if (d[33] > 0.0 && stiff > 0.0)  // a damper is a spring over one step, from where the step began
+    {
+        float damp = d[33] * pc.h;
+        u -= u0 * (damp / (stiff + damp));
+        stiff += damp;
+    }
+    float soft = stiff > 0.0 ? 1.0 / (1.0 + rho / stiff) : 1.0;
+    float3 F = (was - rho * u) * soft;
     float3 n = qrot(qa, at3(d + 16));
     float fn = clamp(dot(F, n), -d[20] * h2, d[19] * h2);
     float3 fs = F - dot(F, n) * n;
     float m = length(fs), cap = d[21] * h2;
     if (m > cap) fs *= cap / m;
-    o.F = n * fn + fs;
-    o.K = P * (rho * soft);
+    o.F = n * fn + fs + ax * push;
+    o.K = P * (rho * soft) + outer(ax, ax) * kp;
     o.T = float3(0);
     o.Ka = eye(0.0);
-    if (kind == 0 || kind == 1 || kind == 4)
+    if (kind != 2 && kind != 3)
     {
         float3 th;
         float3x3 Pa = eye(1.0);
-        if (kind == 1) { th = cross(ax, qrot(qb, at3(d + 13))); Pa = Pa - outer(ax, ax); }
+        bool turns = kind == 1 || kind == 5;
+        if (turns) { th = cross(ax, qrot(qb, at3(d + 13))); Pa = Pa - outer(ax, ax); }
         else th = qlog(qmul(qb, qinv(qmul(qa, at4(d + 6)))));
         float ra = l[7], sa = d[24] > 0.0 ? 1.0 / (1.0 + ra / (d[24] * h2)) : 1.0;
         float3 T = (at3(l + 3) + ra * th) * sa;
-        if (kind == 1) T -= dot(T, ax) * ax;
+        if (turns) T -= dot(T, ax) * ax;
         float tm = length(T), tc = d[22] * h2;
         if (tm > tc) T *= tc / tm;
         o.T = T;
         o.Ka = Pa * (ra * sa);
+        if (kind == 1 && d[34] != 0.0)
+        {
+            float4 a0 = a >= 0 ? ld4(s.q0, a) : float4(0, 0, 0, 1), b0 = b >= 0 ? ld4(s.q0, b) : float4(0, 0, 0, 1);
+            float now = turned_by(qmul(qb, qinv(qmul(qa, at4(d + 6)))), ax);
+            float then = turned_by(qmul(b0, qinv(qmul(a0, at4(d + 6)))), qrot(a0, at3(d + 10)));
+            float kt, t = along(d, dot(at3(l + 3), ax), ra, now, wrap(now - then), h2, 0.02, kt);
+            o.T += ax * t;
+            o.Ka += outer(ax, ax) * kt;
+        }
     }
     return o;
 }
@@ -1123,7 +1191,7 @@ void dual_pair(Rigid* s, uint k)
         bool st;
         float3 u = between(s, a, b, qrot(qa, at3(d)), qrot(qb, at3(d + 3)));
         contact_force(s, p, d, u, K, l, st);
-        float cn = dot(u, at3(p + 4)) - deep(s, d[6]);
+        float cn = dot(u, at3(p + 4)) - off(s, d);
         put3(d + 9, l);
         d[13] = asfloat(st && l.x > 0.0 ? 1 : 0);
         if (l.x > 0.0 && abs(cn) > 2.0e-6) d[12] = min(d[12] * s.ramp, top);
@@ -1288,6 +1356,9 @@ void rb_end(uint3 tid: SV_DispatchThreadID)
     float3 w = qlog(qmul(ld4(s.q, i), qinv(ld4(s.q0, i)))) / pc.h;
     float l = length(w);
     if (l > s.max_spin) w *= s.max_spin / l;
+    float* keeps = s.traits + 4 * i;
+    if (keeps[1] < 1.0) v *= pow(max(keeps[1], 1.0e-12), pc.h);
+    if (keeps[2] < 1.0) w *= pow(max(keeps[2], 1.0e-12), pc.h);
     put3(s.v + 6 * i, v);
     put3(s.v + 6 * i + 3, w);
 }

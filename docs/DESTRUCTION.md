@@ -125,13 +125,20 @@ report their loads and break the same way.
 | hinge | one bond at `point` that turns about `axis` | the pin shears at `break_force` or bends off at `break_torque` |
 | ball | one bond, free to turn | at `break_force` |
 | slider | one bond, free along `axis` | at `break_force` |
-| spring | one bond of `stiffness` N/m | at `break_force` |
+| piston | a slider that may also turn about `axis` | at `break_force` |
+| spring | one bond of `stiffness` N/m, slowed by `damping` N s/m | at `break_force` |
 
 Without a `point`, a joint goes where the parts touch (within 1 % of the part's size). A breakable joins
 through its pieces nearest each bond, so a panel bolted along its top edge tears off with its top pieces.
 Fasteners and weld bonds have steel-like stiffness, softened per joint like glue, so load shares between bolts
 follow their positions: a load hung off one end of a bolted plate pulls the end bolt out first, and the row
 unzips (tested). A strength of 0 never breaks.
+
+A hinge, slider or piston takes **limits** (`limited`, `lower`, `upper`: degrees or metres from where it starts) and a
+**motor** (`motor_speed`, and `motor_force`, the most it pushes with; speed 0 is a brake). `enabled` turns a joint off, and
+`pass_through` lets the two parts go through each other while it holds. What a stop or motor pushes with counts towards
+breaking the joint. In the app, Simulate > Join to Nearest Solid makes a joint, and each joint of the selected solid has a
+section in its Lens. `set_joint` and `join_nearest` do the same from a script. They need the Slang solver.
 
 **Sim-ready USD import** (`destruction/usd_import.py`, command `import_sim_ready`): Mesh prims with
 `PhysicsCollisionAPI` become breakables (whole, or pre-fractured by `orrun:pieces`), with the structural
@@ -286,6 +293,31 @@ dust, bars and torn sheets are drawn with motion blur, also for a piece that bro
 - **Caches:** `export_cache` writes each piece as an animated mesh with its broken faces in a GeomSubset named
   `interior`.
 
+### Next to Blender
+
+Checked against Blender's manual (Rigid Body World, Rigid Body, Rigid Body Constraints, Cell Fracture), 2026-12-23.
+
+| In Blender | Here |
+| --- | --- |
+| Mass, friction, bounciness | `density` (mass follows the shape), `friction`, `bounce`: the bouncier of two decides, meetings under 0.2 m/s do not bounce |
+| Damping, start deactivated | `move_damping`, `turn_damping` (share lost each second, as in Blender), `asleep`: until something touches it |
+| Dynamic, animated | `active_from` lets a solid go on a frame; animated boxes |
+| Substeps, solver iterations | `rigid_substeps` (at least), `rigid_iterations`; 0 picks them |
+| Constraints: fixed, point, hinge, slider, piston, spring, motor | joints of those kinds, plus weld, bolt, nail and glue |
+| Breakable at a threshold, disable collisions, enabled | strengths in N and N m, `pass_through`, `enabled` |
+| Cell Fracture: source limit, noise, scale, recursion, margin, interior material | `pieces`, `seed` and `detail`, `style` and `grain`, `breaks` (where it is hit, during the shot), not needed, the material's own inside |
+
+Known gaps:
+
+- No exact sphere, capsule, cylinder or cone, and no deforming shape: a mesh solid collides as the convex hulls of its pieces.
+- A Rigid Box has no rotation: use a Breakable with one piece.
+- No generic joint (its own limits and springs on each of six axes); hinges have no spring of their own, only a motor or brake.
+- No collision groups, and no speed for the solid simulation alone.
+- `active_from` holds a solid still until its frame; it cannot take over from keyframes with their speed.
+- Cracks cannot be seeded from painted strokes, particles or child points: `spots` and `impact` place the finer pieces.
+- Joints from USD come without their limits.
+- These settings do nothing in scenes from before format 24, which keep the Newton solver.
+
 ## Phases
 
 One pull request per finished phase.
@@ -293,7 +325,7 @@ One pull request per finished phase.
 | Phase | What | Status |
 | --- | --- | --- |
 | D1 | Material fracture (styles, rough broken faces, proxies), breakable glue in the rigid solver, nodes, commands, caches, viewport | **Built** |
-| D2 | Constraint networks: hinges, ball and cone-twist joints, springs (soft glue), welds along seams and bolts that pop one by one; sim-ready USD import (UsdPhysics joints with `physics:breakForce` / `breakTorque`, `orrun:` materials) | **Built** (cone-twist limits and hinge angle limits later) |
+| D2 | Constraint networks: hinges, ball and cone-twist joints, springs (soft glue), welds along seams and bolts that pop one by one; sim-ready USD import (UsdPhysics joints with `physics:breakForce` / `breakTorque`, `orrun:` materials) | **Built** (cone-twist limits later) |
 | D3 | Impact debris and dust: secondary chunks and dust points emitted where bonds break, feeding pyro later; breaking pieces drive the sound engine; pieces as colliders for fluid and cloth with their real shapes | **Built** except real-shape colliders for fluid and cloth (moved to D5, with the coupler work) and debris ticks in the sound |
 | D4 | Plastic metal crumple for hull damage: an elastoplastic thin-shell solver (stretch and bend yield, rest shape that remembers dents, tearing along welds) for sheet steel and aluminium plating, driving the sound engine's crumple synthesis (`audio/modal/crumple.py`, `shell.py`) | **Built** (tearing through the plate itself, sheet-to-sheet contact and USD shell import later) |
 | D5 | Destruction gate: a hull section breaks apart on impact while a strapped-in pilot is thrown about; cloth collides with debris through the coupler (ROADMAP phase 2 gate) | **Built**: real-shape colliders for fluid, cloth and metal; glue solved inside the rigid solver's iterations; gate passes on CPU (the strapped-in figure waits for the character solver to take rigid hits) |
@@ -319,6 +351,5 @@ One pull request per finished phase.
 - Metal sheets rip only with `tear` above 0. Torn flaps meet solids at their corners, and sheets do not hit each other or
   themselves yet; a torn sheet's USD has no velocities. Sheet parts
   in a sim-ready USD are still skipped on import. The metal solver runs on the host's step loop (no frame graph).
-- Hinges and sliders have no angle or end-stop limits yet, and joints are added by command or USD import; a
-  joint tool in the viewport (pick two parts) comes with the UI pass.
+- Joints are made to the nearest solid; picking the two parts in the viewport comes later.
 - A weld across a whole face is laid along the face's longest direction (a seam), not round its edge.
