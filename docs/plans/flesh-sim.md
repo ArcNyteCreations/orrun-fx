@@ -180,15 +180,22 @@ It showed two things the free bodies (13,718 points) could not:
 
   | Pose | Edges over 3x before | After |
   | --- | --- | --- |
-  | Lying on one side | 1,623 | 51 |
+  | Lying on one side (old pose) | 1,623 | 51 |
   | Lying on the back | 636 | 11 |
   | Arms forward | 176 | 0 |
+  | Arms to the side | 139 | 12 |
+  | Arms hanging down | 14 | 0 |
+  | Elbows bent | 8 | 8 |
+  | Squat | 0 | 0 |
 
-  What is left: about 0.5 mm of growth on the chest, and 9 edges in the crease at one collarbone (11 mm).
+  What is left: about 0.5 mm of growth on the chest, and a few edges in creases (up to 12.6 mm; the new lying pose has 61).
 - **Lying on one side missed a mark (0.81 % of the skin crossed) because the pose cannot be held by that body.** Fixed turns that suit the
   free bodies put its shins 0.2 mm apart, bone to bone, and its forearm's bone 19 mm under the floor
   (`experimental/flesh-body/pose_room.py`). The pose now goes by how the body was made: the arm to 8 degrees past hanging, the thigh inward by
   at most 10 degrees and until the ankles are 21 cm apart. The free bodies' pose stays the same within 0.6 degrees. The marks did not change.
+
+With both changes all seven poses pass every mark on it: at most 0.35 % of the skin crossed (lying on one side) and 4.6 % for a
+muscle (squat, lying on one side).
 
 ## Cloth on the flesh (step 6)
 
