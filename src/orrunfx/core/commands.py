@@ -45,6 +45,7 @@ from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS, RetopoComman
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
+from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS, AnimTools
 from ..rig.anim_commands import ANIM_COMMANDS, ANIM_READS, SKEL_COMMANDS, AnimCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
@@ -504,7 +505,7 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
@@ -1187,7 +1188,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             elif isinstance(obj, Character) and param == "blend":
                 if value not in POSE_BLENDS:
                     raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
-            elif isinstance(obj, Character) and param in ("muscles", "activation"):
+            elif isinstance(obj, Character) and param in ("muscles", "activation", "layers", "contacts", "live"):
                 try:
                     value = getattr(character_from_dict({"name": name, "package": obj.package, param: value}), param)
                 except (TypeError, KeyError, ValueError, AttributeError) as e:
@@ -3694,6 +3695,8 @@ for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; sea
     setattr(Engine, _name, _guarded(mutates=_name not in SCRIPT_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
+for _name in TOOL_COMMANDS:  # drag to pose, live in-betweens, layers, the physics ghost, motion scores
+    setattr(Engine, _name, _guarded(mutates=_name not in TOOL_READS)(getattr(Engine, _name)))
 for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/channel edit is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
@@ -3713,7 +3716,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,

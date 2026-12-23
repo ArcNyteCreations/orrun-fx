@@ -7,7 +7,6 @@ tested now and the same tests run unchanged against the real engine later.
 """
 
 import os
-from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +20,7 @@ from orrunfx.app import workspaces as WS  # noqa: E402
 from orrunfx.app.create_panel import STEPS, CreatePanel, NewCharacterDialog  # noqa: E402
 from orrunfx.app.main_window import CREATE_COMMANDS, MainWindow  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.scene.scene import Character  # noqa: E402
 
 BODY = ("height", "shoulder_width", "chest", "waist", "hips", "belly", "arm_length", "upper_arm", "leg_length",
         "thigh", "neck", "hand_size")  # fmt: skip
@@ -73,7 +73,7 @@ class FakeCreateEngine(Engine):
                       out_dir=""):
         self.calls.append(("new_character", {"name": name, "tier": tier, "preset": preset, "seed": seed,
                                              "output": output}))  # fmt: skip
-        self._chars().append(SimpleNamespace(name=name, package="", output=output, tier=tier))
+        self._chars().append(Character(name=name, package="", output=output, tier=tier))
         self.values[name] = {}
         self.tiers[name] = tier
         return {"name": name}
@@ -100,7 +100,7 @@ class FakeCreateEngine(Engine):
         out = []
         for i in range(count):
             n = f"{prefix}{i + 1:02d}"
-            self._chars().append(SimpleNamespace(name=n, package="", output="mesh", tier=tier))
+            self._chars().append(Character(name=n, package="", output="mesh", tier=tier))
             self.values[n] = {"height": (ranges or {}).get("height", [0, 0])[0]}
             self.tiers[n] = tier
             out.append({"name": n, "seed": seed + i, "tier": tier, "sliders": self.values[n],
