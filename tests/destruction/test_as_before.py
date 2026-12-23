@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scenes from before the film layer (docs/plans/destruction-film.md O1, T3): the same pieces, bonds and dents.
 
-``tests/data/destruction_before.json`` was written by this file's ``measure`` run on the code before it."""
+``tests/data/destruction_before.json`` was written by this file's ``measure`` run on the code before it
+(glass: on a processor without AVX-512, whose maths library picks the other signs for a pane's axes)."""
 
 import json
 from pathlib import Path

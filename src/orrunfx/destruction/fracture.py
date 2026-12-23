@@ -170,10 +170,30 @@ def _sample_inside(v, f, n, rng, weight=None, oversample=8) -> np.ndarray:
 
 
 def _plate_frame(v: np.ndarray):
-    """Centre and axes of a slab-like solid: two in-plane axes and the thin axis (PCA of its points)."""
+    """Centre and axes of a slab-like solid: two in-plane axes and the thin axis (PCA of its points).
+
+    The library's choice of signs, and of axes where two sides are equally long, differs from processor to processor, and
+    the same pane then broke differently: each axis points along its largest part, equal ones follow x, y, z."""
     c = v.mean(axis=0)
-    _, _, vt = np.linalg.svd(v - c, full_matrices=False)
-    return c, vt[0], vt[1], vt[2]
+    _, size, vt = np.linalg.svd(v - c, full_matrices=False)
+    size = np.append(size, np.zeros(3 - len(size)))
+    axes: list[np.ndarray] = []
+    first = 0
+    while first < len(vt):
+        last = first + 1
+        while last < len(vt) and size[first] - size[last] <= 1e-6 * size[0]:
+            last += 1
+        same, found = vt[first:last], []
+        for world in np.eye(3) if len(same) > 1 else same:
+            p = same.T @ (same @ world)
+            for q in found:
+                p = p - (p @ q) * q
+            if len(found) < len(same) and np.linalg.norm(p) > 0.5:
+                found.append(p / np.linalg.norm(p))
+        axes += found if len(found) == len(same) else list(same)
+        first = last
+    axes = [a * (1.0 if a[np.argmax(np.abs(a) > np.abs(a).max() - 1e-9)] > 0 else -1.0) for a in axes]
+    return c, axes[0], axes[1], axes[2]
 
 
 def _orthonormal(d) -> np.ndarray:

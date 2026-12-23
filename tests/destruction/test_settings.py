@@ -117,3 +117,14 @@ def test_steps_and_rounds_can_be_asked_for():
     assert few < 100 <= int(s.core.read("counters", np.int32)[1]) and s.core.iterations == 20
     with pytest.raises(CommandError):
         e.set_settings(rigid_substeps=-1)
+
+
+def test_a_pane_has_the_same_axes_on_every_processor():
+    """The maths library may return any sign, and any pair of axes for a square pane: the pane may not break differently."""
+    from orrunfx.destruction.fracture import _plate_frame, box_mesh
+
+    for half, want in (((0.5, 0.08, 0.4), "xzy"), ((0.5, 0.01, 0.5), "xzy"), ((0.01, 0.5, 0.8), "zyx"), ((0.5, 0.5, 0.5), "xyz")):
+        v, _ = box_mesh(half)
+        for points in (v, v[::-1], v[[3, 0, 6, 5, 1, 7, 2, 4]]):
+            axes = np.array(_plate_frame(points)[1:])
+            assert np.allclose(axes, np.eye(3)[["xyz".index(c) for c in want]])
