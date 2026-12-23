@@ -108,7 +108,7 @@ def write_setting(s: Species, path: str, v) -> Species:
     if isinstance(was, bool):
         v = bool(v)
     elif isinstance(was, int) and not isinstance(v, str):
-        v = int(round(v))
+        v = int(round(float(v)))  # ty: ignore[invalid-argument-type]
     if part == "rules":
         new = {**s.rules, name: v}
         R.rules_from(new)
@@ -698,9 +698,9 @@ class _OnLine:
         self.P = P
 
     def at(self, x, y):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
-        i = cKDTree(self.P[:, :2]).query(np.stack([x, y], 1))[1]
+        i = KDTree(self.P[:, :2]).query(np.stack([x, y], 1))[1]
         return np.stack([x, y, self.P[i, 2]], 1), np.tile([0.0, 0.0, 1.0], (len(x), 1)), {}
 
 

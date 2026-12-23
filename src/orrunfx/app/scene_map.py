@@ -228,7 +228,8 @@ class MapCanvas(QWidget):
     def mouseReleaseEvent(self, e):
         if self._drawing:
             self._drawing = False
-            self.tool.release(e.position())
+            if self.tool is not None:
+                self.tool.release(e.position())
             return
         if self._press is None:
             return
@@ -678,6 +679,8 @@ class MapCard(QWidget):
         """The drawing row shows once there is something to draw on; picking something turns the card to Plan."""
         from .land_draw import targets
 
+        if self.land_bar is None:
+            return
         pen = self.land_bar.pen
         self.land_bar.setVisible(bool(targets(pen.graph_of())))
         if pen.on() and getattr(self, "mode", "plan") == "side":

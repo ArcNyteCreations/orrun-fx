@@ -126,7 +126,7 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
     T = np.concatenate([t + b for (_, t, _), b in zip(parts, base, strict=True)])
     herb = p.species.form not in ("tree", "palm", "vine")
     if herb:  # green stems
-        green = np.tile(np.float32([0.07, 0.12, 0.03]), (len(P), 1))
+        green = np.tile(np.array([0.07, 0.12, 0.03], np.float32), (len(P), 1))
         z = np.zeros((len(P), 3), np.float32)
         return Piece("wood", P, T, {"at": z, "part": np.ones(len(P), np.float32), "reflect": green, "through": green * 0.1, "round": round_normals(P, T)}, flower_look(p.species, "stem"), (0.07, 0.12, 0.03))
     return Piece("wood", P, T, {"wood": wood, "round": round_normals(P, T)}, bark_look(p.species), tuple(0.5 * a + 0.5 * b for a, b in zip(W.young, W.old, strict=True)))

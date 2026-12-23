@@ -120,7 +120,7 @@ class PlantPanel(PropPanel):
 
     def __init__(self, node: str, params: dict, send, open_: set, find: list, shape=None):
         super().__init__("Plant")
-        self.node, self.open_, self.find = node, open_, find
+        self.node, self.open_, self.typed = node, open_, find
         self.send = lambda path, v: send("plant_set", node=node, settings={path: v})
         self.base = preset(params.get("species", "oak"))
         try:
@@ -188,9 +188,10 @@ class PlantPanel(PropPanel):
             self.open_.discard(part)
 
     def _find(self, text: str) -> None:
-        self.find[0] = text
+        self.typed[0] = text
         while self.found_lay.count():
-            w = self.found_lay.takeAt(0).widget()
+            it = self.found_lay.takeAt(0)
+            w = it.widget() if it is not None else None
             if w is not None:
                 w.setParent(None)
                 w.deleteLater()

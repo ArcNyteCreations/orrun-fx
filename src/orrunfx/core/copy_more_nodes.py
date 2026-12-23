@@ -234,10 +234,10 @@ def weld(g: Geometry, within: float) -> Geometry:
     """Points closer than ``within`` become one, at their middle."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     n = g.count("point")
-    e = cKDTree(g.P).query_pairs(within, output_type="ndarray")
+    e = KDTree(g.P).query_pairs(within, output_type="ndarray")
     if not len(e):
         return g
     _k, group = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)

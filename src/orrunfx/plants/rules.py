@@ -7,6 +7,7 @@ Lists have one number a level: trunk, limbs, branches, twigs. A deeper level use
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+from typing import Any
 
 import numpy as np
 
@@ -68,7 +69,7 @@ class Rules:
 
 def rules_from(d: dict) -> Rules:
     known = {f.name: f for f in fields(Rules)}
-    out = {}
+    out: dict[str, Any] = {}
     for k, v in d.items():
         if k not in known:
             raise PlantError(f"the branching rules have no setting {k!r}")
@@ -178,7 +179,7 @@ def by_rules(r: Rules, seed: int = 0) -> Skeleton:
             on = ids
             f = lv(r.splits, n)
             if f > 0 and j < J - 1 and (n or z >= r.split_height):
-                want = f * np.clip(1.0 + r.split_bias * (2 * z - 1.0), 0.0, None) * (np.clip(L / max(float(L.max()), 1e-9), 0, 1) if r.splits_by_length else 1.0)
+                want = f * np.clip(1.0 + r.split_bias * (2 * z - 1.0), 0.0, None) * (np.clip(L / max(float(np.max(L)), 1e-9), 0, 1) if r.splits_by_length else 1.0)
                 cnt = np.floor(want + err + 0.5).astype(np.int64)
                 err = err + want - cnt
                 cnt = np.maximum(cnt, 0)

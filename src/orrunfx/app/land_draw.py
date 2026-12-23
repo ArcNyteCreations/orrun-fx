@@ -145,10 +145,11 @@ class Pen(QObject):
         f = lambda k, d: d if isinstance(m.get(k, d), dict) else float(m.get(k, d))  # noqa: E731 - animated numbers stay
         if m["kind"] == "spot":
             return f("size", 10.0), f("strength", 1.0), f("soft", 0.5)
-        p = m["points"][self.picked[1]]
+        p = m["points"][self.picked[1] if self.picked else 0]
         own = [v if not isinstance(v, dict) else d for v, d in zip(p[2:], (0.0, 0.0, 0.0), strict=False)]
         rest = [f("width", 8.0), f("strength", 1.0), f("soft", 0.5)]
-        return tuple(float(v) for v in own + rest[len(own) :])
+        a, b, c = (own + rest[len(own) :])[:3]
+        return float(a), float(b), float(c)
 
     def _picked_mark(self) -> dict | None:
         if self.picked is None:
@@ -168,7 +169,7 @@ class Pen(QObject):
                 self._edit_thing("change", scale=k)
             return
         m = self._picked_mark()
-        if m is None:
+        if m is None or self.picked is None:
             self.size, self.strength, self.soft = float(size), float(strength), float(soft)
             self.changed.emit()
             return
@@ -178,7 +179,8 @@ class Pen(QObject):
         elif m["kind"] == "spot":
             m |= {"size": float(size), "strength": float(strength), "soft": float(soft)}
         else:
-            m["points"][self.picked[1]] = [*m["points"][self.picked[1]][:2], float(size), float(strength), float(soft)]
+            j = self.picked[1]
+            m["points"][j] = [*m["points"][j][:2], float(size), float(strength), float(soft)]
         self._put(self.picked[0], m)
 
     def _put(self, i: int, m: dict) -> None:
@@ -210,6 +212,8 @@ class Pen(QObject):
 
     def _edit_thing(self, action: str, **args) -> None:
         t = self.thing
+        if t is None:
+            return
         self.send("scatter_edit", node=self.target, action=action, ids=[t["id"]], **({"layer": t["layer"]} if t["layer"] else {}), **args)
         self.changed.emit()
 
@@ -257,7 +261,7 @@ class Pen(QObject):
             to = [round(x - self.thing["held"][0], 3), round(y - self.thing["held"][1], 3)]
             self.thing["went"] = self.thing.get("went") or to != [round(v, 3) for v in self.thing["at"]]
             self.thing["at"] = to
-        elif self.tool == "move" and self.moving is not None and self.moving.get("held"):
+        elif self.tool == "move" and self.picked is not None and self.moving is not None and self.moving.get("held"):
             i, j = self.picked
             m = self.moving["to"]
             if m["kind"] == "spot":
@@ -331,7 +335,7 @@ class Pen(QObject):
             self.thing = None
         elif self.line:
             self.line = self.line[:-1] or None
-        elif (m := self._picked_mark()) is not None:
+        elif (m := self._picked_mark()) is not None and self.picked is not None:
             i, j = self.picked
             self.picked = None
             if m["kind"] == "line" and len(m["points"]) > 2:
@@ -377,7 +381,7 @@ def things_shown(meshes, node: dict, names: tuple[str, ...]) -> tuple | None:
 def surface_under(graph: dict | None, node: str | None) -> tuple[str, str] | None:
     """(node, output) of the mesh a scatter stands on; None when it stands on a terrain, along curves or inside something."""
     n = (graph or {}).get("nodes", {}).get(node)
-    if n is None or n["type"] not in SCATTERS or n["params"].get("on", "surface") != "surface":
+    if graph is None or n is None or n["type"] not in SCATTERS or n["params"].get("on", "surface") != "surface":
         return None
     into = {ln["in"]: (ln["from"], ln["out"]) for ln in graph.get("links", []) if ln["to"] == node and ln["in"] in ("terrain", "surface")}
     return None if "terrain" in into else into.get("surface")
@@ -698,7 +702,7 @@ class LandBar(QWidget):
             self.target_box.setCurrentIndex(max(0, self.target_box.findData(self.pen.target)))
         on, can = self.pen.on(), self.pen.tools()
         for k, b in self.tool_buttons.items():
-            word, tip = THINGS.get(k, (None, None)) if self.pen.kind() == "things" else next((w, t) for key, w, t in TOOLS if key == k)
+            word, tip = THINGS.get(k, ("", "")) if self.pen.kind() == "things" else next((w, t) for key, w, t in TOOLS if key == k)
             if word:
                 b.setText(word)
                 b.setToolTip(tip)
@@ -769,7 +773,8 @@ class YourMaps(QWidget):
             return
         self._have = have
         while self.rows.count():
-            w = self.rows.takeAt(0).widget()
+            it = self.rows.takeAt(0)
+            w = it.widget() if it is not None else None
             if w is not None:
                 w.setParent(None)
                 w.deleteLater()

@@ -5,11 +5,15 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import astuple, dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .plant import Plant, State, plant
 from .species import Species
+
+if TYPE_CHECKING:
+    from ..core.geometry import Geometry
 
 
 @dataclass(frozen=True)
@@ -33,7 +37,7 @@ LEVELS = {
 }
 
 
-def _geo(q) -> object:
+def _geo(q) -> Geometry:
     """A piece of a plant (mesh.py) as Geometry with its look."""
     from ..core.geometry import Geometry
     from ..core.look_nodes import put
@@ -45,7 +49,7 @@ def _geo(q) -> object:
     return put(g, q.look)
 
 
-def _apart(p: Plant, name: str, o) -> object:
+def _apart(p: Plant, name: str, o) -> Geometry:
     """Every leaf as a light copy of one finely made leaf, with colours of its own."""
     from ..core import instances as I
     from ..core.geometry import Geometry

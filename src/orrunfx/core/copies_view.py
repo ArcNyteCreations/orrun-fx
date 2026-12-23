@@ -86,7 +86,7 @@ def simpler(g: Geometry, tris: int) -> Geometry:
     if kept is not None and kept[0] == tris:
         return kept[1]
     out = _simpler(g, max(tris, 2))
-    g.simple = (tris, out)
+    g.__dict__["simple"] = (tris, out)
     return out
 
 

@@ -7,7 +7,9 @@ what that rule is about: a denser forest keeps the trees it had."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
+from typing import Any
 
 import numpy as np
 
@@ -61,7 +63,8 @@ class Layer:
         known = {f.name for f in fields(cls)}
         if bad := set(d) - known:
             raise ScatterError(f"a scatter layer has no {', '.join(sorted(bad))} (it has {', '.join(sorted(known))})")
-        return cls(**{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
+        own: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in d.items()}
+        return cls(**own)
 
 
 @dataclass
@@ -101,9 +104,9 @@ def _step(t):
 
 
 def _tree(p: Placed, flat: bool = True):
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    return cKDTree(p.P[:, :2] if flat else p.P)
+    return KDTree(p.P[:, :2] if flat else p.P)
 
 
 def _known(s: Spots, what: str, maps, layer: str, before) -> np.ndarray:
@@ -187,7 +190,7 @@ def _pick(L: Layer, s: Spots, suit: np.ndarray | None = None) -> np.ndarray:
 
 def _apart(P, need, rank) -> np.ndarray:
     """Which places stay when each needs its own distance ``need`` (half of it from either side): the first in ``rank``."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     n = len(P)
     keep = np.zeros(n, bool)
@@ -195,7 +198,7 @@ def _apart(P, need, rank) -> np.ndarray:
     for _ in range(ROUNDS):
         if not len(left):
             break
-        t = cKDTree(P[left])
+        t = KDTree(P[left])
         pairs = t.query_pairs(float(need[left].max()) * 1.0, output_type="ndarray")
         i, j = left[pairs[:, 0]], left[pairs[:, 1]]
         d = np.linalg.norm(P[i] - P[j], axis=1)
@@ -363,7 +366,7 @@ def _hand(L: Layer) -> None:
                 numbers([m[k]], 1, k)
 
 
-def scatter(ground, layer, before: list[Placed] = (), maps=None) -> Placed:
+def scatter(ground, layer, before: Sequence[Placed] = (), maps=None) -> Placed:
     """Put ``layer`` on ``ground``. ``before``: the layers already down. ``maps(name, x, y)``: maps the user made (None: no such map)."""
     L = Layer.of(layer)
     if not (np.isfinite(L.density) and L.density >= 0):

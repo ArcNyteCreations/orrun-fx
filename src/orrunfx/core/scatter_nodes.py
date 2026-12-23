@@ -7,7 +7,9 @@ of where things go."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -37,7 +39,7 @@ class OwnMap:
 
     text: str  # the map as JSON
     frame: float = 1.0
-    land: object = None  # a Land
+    land: Any = None  # a Land
 
     @property
     def data(self) -> dict:
@@ -102,7 +104,7 @@ def from_json(s: str, what: str, empty):
     return got
 
 
-def maps_of(wired) -> object:
+def maps_of(wired) -> Callable:
     """``f(name, x, y)`` over the maps wired in."""
     have = {m.name: m for m in wired or [] if m is not None}
     return lambda name, x, y: have[name].at(x, y) if name in have else None

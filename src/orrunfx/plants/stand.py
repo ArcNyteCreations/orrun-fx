@@ -7,6 +7,7 @@ share a shape (a few seeds, ages and states of each species), turned and scaled 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -75,7 +76,7 @@ def _here(p, now: Now) -> C.Here:
     return C.here(now.climate, p.P[:, 0], p.P[:, 1], k.get("height"), p.N, k.get("wetness"), now.maps, k.get("to_water"))
 
 
-def lay(ground, m: Mix, now: Now, before=()) -> Placed:
+def lay(ground, m: Mix, now: Now, before: Sequence[Placed] = ()) -> Placed:
     """Where the plants of a layer stand: only where the climate lets them, mixed by how well each does there."""
     seen: dict = {}
 
@@ -237,7 +238,7 @@ def patch(s: Species, seed: int, state: State, level: str, size: float, tufts: f
 
 def stand(ground, mixes: list[Mix], now: Now, before=()) -> tuple[list, list[Placed]]:
     """A whole community, layer by layer: the geometry of each, and where everything stands."""
-    down = list(before)
+    down: list[Placed] = list(before)
     out = []
     for m in mixes:
         p = lay(ground, m, now, down)

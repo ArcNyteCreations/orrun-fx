@@ -90,7 +90,7 @@ def _off(path: np.ndarray, at) -> float:
 
 def _sown(path: np.ndarray, size: float, density: float, old: list, seed: int) -> np.ndarray:
     """Places along a stroke, about ``density`` a square metre and not on top of each other or of ``old`` ones; one at least."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     from ..usermaps import nearest
 
@@ -103,11 +103,11 @@ def _sown(path: np.ndarray, size: float, density: float, old: list, seed: int) -
     q = rng.uniform(lo, hi, (n * 3, 2))  # three tries for each: the ones that stand free stay
     q = q[nearest(path, q[:, 0], q[:, 1], 1e9)[0] <= size]
     apart = 0.6 / np.sqrt(max(density, 1e-9))
-    tree = cKDTree(np.asarray(old, float)[:, :2]) if old else None
+    tree = KDTree(np.asarray(old, float)[:, :2]) if old else None
     if tree is not None and len(q):
         q = q[tree.query(q)[0] >= apart]
     if len(q) > 1:
-        free, keep, near = np.ones(len(q), bool), [], cKDTree(q)
+        free, keep, near = np.ones(len(q), bool), [], KDTree(q)
         for i in range(len(q)):
             if free[i]:
                 keep.append(i)
@@ -125,6 +125,8 @@ class PlantCommands:
         scene: Any
 
         def _edit(self, label: str, change, verify=None) -> Any: ...
+
+        def geometry(self, node: str) -> Any: ...
 
     def plants_list(self, settings: str = "") -> dict:
         """Which plants, communities and climates there are. ``settings``: also every setting of a plant whose name holds this
@@ -270,7 +272,7 @@ class PlantCommands:
             plant = None
             if part.species:
                 plant = add("plant", part.species, {"species": part.species, "seed": seed + row, **({"age": part.age} if part.age else {})}, 0, row)
-            if part.kind == "browsed":
+            if part.kind == "browsed" and plant is not None:
                 cut = add("plant_trim", part.species + "_browsed", dict(part.params), 1, row)
                 _wire(g, plant, "plant", cut, "plant")
                 thing = add("grow_plant", part.species + "_grown", {"trunk": False}, 2, row)
@@ -582,7 +584,7 @@ class PlantCommands:
         P = np.zeros((0, 2))
         if action in ("paint", "erase", "put", "move"):
             try:
-                P = np.asarray(points, float).reshape(len(points), -1)[:, :2]
+                P = np.asarray(points, float).reshape(len(points or []), -1)[:, :2]
             except (TypeError, ValueError):
                 P = np.zeros((0, 2))
             if not len(P) or P.shape[1] != 2 or not np.isfinite(P).all():

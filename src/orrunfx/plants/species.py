@@ -6,6 +6,7 @@ Lengths are metres and angles degrees unless a name says otherwise."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields, replace
+from typing import Any
 
 import numpy as np
 
@@ -337,7 +338,7 @@ def blended(a: Species, b: Species, t: float) -> Species:
             return int(round(v)) if isinstance(x, int) and isinstance(y, int) else float(v)
         return n
 
-    out = {}
+    out: dict[str, Any] = {}
     for k, cls in PARTS.items():
         p, q, n = getattr(a, k), getattr(b, k), getattr(near, k)
         out[k] = cls(**{f.name: mix(getattr(p, f.name), getattr(q, f.name), getattr(n, f.name)) for f in fields(cls)})

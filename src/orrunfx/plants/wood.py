@@ -8,7 +8,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from ..core import values as V
 from . import bark
@@ -48,7 +48,7 @@ class WoodField:
         r = self.ra[who] + (self.rb - self.ra)[who] * f
         self.most = float(r.max())
         # nearest surface, not nearest axis: thicker pieces come first through a fourth coordinate
-        self.tree, self.who = cKDTree(np.column_stack([c, np.sqrt(np.maximum(self.most**2 - r**2, 0.0))])), who
+        self.tree, self.who = KDTree(np.column_stack([c, np.sqrt(np.maximum(self.most**2 - r**2, 0.0))])), who
         self.h, self.depth, self.colour = bark.height(s), bark.depth(s), None
         self.lo = np.minimum(self.a - self.ra[:, None], self.b - self.rb[:, None]).min(0) - 0.02
         self.hi = np.maximum(self.a + self.ra[:, None], self.b + self.rb[:, None]).max(0) + 0.02

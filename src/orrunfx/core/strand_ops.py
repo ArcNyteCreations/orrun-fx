@@ -5,7 +5,7 @@ positions of the same points. A curve starts at its root, which stays where it i
 from __future__ import annotations
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 EPS = 1e-12
 KINKS = ("wave", "curl", "zigzag", "braid", "spiral", "bend")
@@ -143,7 +143,7 @@ def guides(L: Lines, distance: float, seed: int = 0, may=None, group=None) -> np
         lead = mine[may[mine]]
         if not len(lead):
             continue
-        tree, free, chosen = cKDTree(L.root[lead]), np.ones(len(lead), bool), []
+        tree, free, chosen = KDTree(L.root[lead]), np.ones(len(lead), bool), []
         if distance > 0:
             for i in range(len(lead)):
                 if free[i]:
@@ -152,7 +152,7 @@ def guides(L: Lines, distance: float, seed: int = 0, may=None, group=None) -> np
         else:
             chosen = list(range(len(lead)))
         lead = lead[chosen]
-        out[mine] = lead[cKDTree(L.root[lead]).query(L.root[mine])[1]]
+        out[mine] = lead[KDTree(L.root[lead]).query(L.root[mine])[1]]
         out[lead] = lead
     return out
 
@@ -169,7 +169,7 @@ def blend(L, factor, radius: float, neighbours: int, keep=True):
     k = min(int(neighbours) + 1, L.count)
     if k < 2 or radius <= 0:
         return L.P
-    d, j = cKDTree(L.root).query(L.root, k=k, distance_upper_bound=radius)
+    d, j = KDTree(L.root).query(L.root, k=k, distance_upper_bound=radius)
     off = L.P - L.root[L.curve]
     total, weight = np.zeros_like(off), np.zeros(len(off))
     for c in range(k):
@@ -514,7 +514,7 @@ def brush(L: Lines, kind: str, path, radius: float, strength: float = 1.0, up=No
         if not len(near_by):
             return P, stay, None
         if len(near_by) > 2:
-            gap = float(np.median(cKDTree(L.root[near_by]).query(L.root[near_by], k=2)[0][:, 1]))
+            gap = float(np.median(KDTree(L.root[near_by]).query(L.root[near_by], k=2)[0][:, 1]))
         else:
             gap = radius * 0.5
         want = int(np.clip(abs(strength) * (2 * radius * long + np.pi * radius**2) / max(gap, 1e-5) ** 2 * 0.25, 1, 20_000))

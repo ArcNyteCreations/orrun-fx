@@ -5,6 +5,7 @@ picture or the distance along the curve can say where each one acts."""
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -166,7 +167,7 @@ def strand_node(name: str, label: str, options: dict | None = None, geos=(), soc
 # -- together -------------------------------------------------------------------------------------------------------
 @strand_node("curves_tufts", "Find Tufts", {"name": text("Name", "tuft", "The curve attribute it writes: the number of each curve's leader"), **TUFTS, "group": text("Keep apart", "", "A curve attribute: curves only follow a leader with the same number"), **SEED},
              factor=False, summary="Tufts {guide_distance} apart")  # fmt: skip
-def _tufts(L, f, p, ctx, G, g, S):
+def _tufts(L, f, p: dict[str, Any], ctx, G, g, S):
     """Says which curve leads each curve and writes it down, so that clumps, braids and curls that come after use the same tufts."""
     p = {**p, "guide_index": ""}
     may, group = per_curve(g, p["guide_mask"], ctx, "Leaders"), per_curve(g, p["group"], ctx, "Keep apart")
@@ -471,6 +472,7 @@ def _join(a: Geometry, b: Geometry) -> Geometry:
 
 
 def strokes_of(said: str, ctx) -> list[dict]:
+    out: list[dict[str, Any]]
     try:
         data = json.loads(said or "[]")
         out = [{"brush": str(s["brush"]), "radius": float(s["radius"]), "strength": float(s.get("strength", 1.0)), "points": np.asarray(s["points"], float).reshape(-1, 3)} for s in data]

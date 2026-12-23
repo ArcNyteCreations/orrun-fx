@@ -110,7 +110,7 @@ def nearest(line: np.ndarray, x, y, reach: float = np.inf) -> tuple[np.ndarray, 
     """How far each place is from the line, which piece of it is nearest, and how far along that piece (0..1).
 
     Places further than ``reach`` come back as infinitely far."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     q = np.stack([np.asarray(x, float).ravel(), np.asarray(y, float).ravel()], 1)
     p = line[:, :2]
@@ -118,7 +118,7 @@ def nearest(line: np.ndarray, x, y, reach: float = np.inf) -> tuple[np.ndarray, 
         d = np.linalg.norm(q - p[0], axis=1)
         return np.where(d <= reach, d, np.inf), np.zeros(len(q), int), np.zeros(len(q))
     gap = np.linalg.norm(np.diff(p, axis=0), axis=1).max()
-    _d, i = cKDTree(p).query(q, distance_upper_bound=reach + gap)
+    _d, i = KDTree(p).query(q, distance_upper_bound=reach + gap)
     best, piece, along = np.full(len(q), np.inf), np.zeros(len(q), int), np.zeros(len(q))
     for back in (0, 1):  # the piece before the nearest sample and the one after
         ok = np.flatnonzero((i < len(p)) & (i - back >= 0) & (i - back < len(p) - 1))

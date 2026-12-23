@@ -101,9 +101,8 @@ def with_limbs(sk: Skeleton | None, s: Species, age: float, seed: int, limbs, cu
     """``sk`` with the drawn lines grown onto it; without ``sk`` the first line is the trunk. ``cuts(P, after)`` says which places
     the cuts made after a line leave."""
     for i, line in enumerate(limbs):
-        trunk = sk is None
         P = np.asarray(line.points, float)
-        if trunk:
+        if sk is None:
             on, base = -1, max(s.trunk(age) / 200.0, s.wood.tip * 1.5)
         else:
             on = int(np.argmin(np.linalg.norm(sk.P - P[0], axis=1)))
@@ -112,12 +111,14 @@ def with_limbs(sk: Skeleton | None, s: Species, age: float, seed: int, limbs, cu
             P = P + gap * np.clip(1.0 - c / (0.25 * c[-1]), 0.0, 1.0)[:, None]
             tall, thick = max(float(sk.P[:, 2].max()), 0.1), max(float(sk.R[sk.parent >= 0].max(initial=s.wood.tip)), s.wood.tip)
             base = float(np.clip(1.1 * thick * c[-1] / tall, s.wood.tip * 1.5, max(0.85 * sk.R[on], s.wood.tip * 1.5)))
-        new = one(s, Limb(tuple(map(tuple, P)), line.shoots, line.after), seed + 31 * i, 0 if trunk else int(sk.order[on]) + 1, base)
+        new = one(s, Limb(tuple(map(tuple, P)), line.shoots, line.after), seed + 31 * i, 0 if sk is None else int(sk.order[on]) + 1, base)
         if cuts is not None:
             new = new.only(cuts(new.P, line.after) | (new.parent < 0))
-        if trunk:
+        if sk is None:
             sk = new
         elif len(new) > 1:
             rest = Skeleton(**{f.name: getattr(new, f.name)[1:] for f in fields(new)})  # (its first joint is the one it grows from)
             sk = joined(sk, rest, np.where(rest.parent > 0, rest.parent - 1 + len(sk), on))
+    if sk is None:
+        raise PlantError("no branch is drawn, and there is no other wood")
     return sk

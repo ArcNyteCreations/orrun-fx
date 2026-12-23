@@ -276,7 +276,7 @@ def _air(w: Wind, P: np.ndarray, t: float, force) -> tuple[np.ndarray, np.ndarra
 def react(g: Geometry, by: np.ndarray, reach: float, most: float = 40.0, how: str = "away", soft: float = 0.6) -> tuple[Geometry, np.ndarray]:
     """Copies that lean ``away`` from the nearest of the points ``by``, or ``towards`` it, up to ``most`` degrees; and how near each
     is, 0..1, which looks can read as ``near``."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     from ..scatter.trails import press
     from ..usermaps import _ease
@@ -287,7 +287,7 @@ def react(g: Geometry, by: np.ndarray, reach: float, most: float = 40.0, how: st
     if g.has_attrib("point", ONE) and np.asarray(g.read("point", ONE)).any():
         out = _by_plant(g, lambda part, one: _lean(part, by, reach, most, how, soft) if one else react(part.copy(), by, reach, most, how, soft)[0])
         return out, np.asarray(out.read("point", "near"), float)
-    d, i = cKDTree(by).query(P)
+    d, i = KDTree(by).query(P)
     near = np.asarray(_ease(d, reach, soft), float)
     way = (P - by[i])[:, :2] * (1.0 if how == "away" else -1.0)
     n = np.linalg.norm(way, axis=1, keepdims=True)

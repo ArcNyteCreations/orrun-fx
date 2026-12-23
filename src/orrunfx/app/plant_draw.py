@@ -93,7 +93,7 @@ class PlantMode(DrawMode):
 
     def grown(self) -> str | None:
         g = self.engine.scene.graph
-        c = plant_chain(g, self.node) if self.node in g.get("nodes", {}) else []
+        c = plant_chain(g, self.node) if self.node is not None and self.node in g.get("nodes", {}) else []
         return next((ln["to"] for ln in g["links"] if c and ln["from"] == c[-1] and g["nodes"][ln["to"]]["type"] == "grow_plant"), None)
 
     # -- its wood ------------------------------------------------------------------------------------------------------

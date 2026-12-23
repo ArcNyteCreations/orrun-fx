@@ -27,7 +27,7 @@ class Spots:
     N: np.ndarray
     id: np.ndarray  # stays the same for a place whatever else is changed
     know: dict[str, np.ndarray] = field(default_factory=dict)
-    key: np.ndarray | None = None  # 32 random bits of each place
+    key: np.ndarray = field(default_factory=lambda: np.zeros(0, np.uint64))  # 32 random bits of each place
     along: np.ndarray | None = None  # the way a curve runs there
 
     def __len__(self):
@@ -138,8 +138,12 @@ def nested(lo, hi, density: float, seed: int, even: bool = True) -> tuple[np.nda
                 h = chance(J, n, 1000 + k)
                 on = unit(rehash(h, 9)) * most < mean  # (thinned, so that more density only adds)
                 out.append((spot(J[on], h[on], c), name(J[on], n, k), rehash(h[on], 5)))
-        return tuple(np.concatenate(v) for v in zip(*out, strict=True)) if out else none
-    at = who = key = big = pa = pn = None
+        if not out:
+            return none
+        P, ids, bit = (np.concatenate(v) for v in zip(*out, strict=True))
+        return P, ids, bit
+    at, who, key = none
+    big, pa, pn = key, who, ()  # (of the cells one size up)
     for n in range(last + 1):
         c, a, size, I = cells(n)
         h = chance(I, n, 31)
@@ -327,10 +331,10 @@ class Skin:
         _z, t, w = top(self.P, self.T, x, y, on_face=True)
         off = np.flatnonzero(t < 0)
         if len(off):
-            from scipy.spatial import cKDTree
+            from scipy.spatial import KDTree
 
             used, first = np.unique(self.T, return_index=True)
-            near = first[cKDTree(self.P[used, :2]).query(np.stack([x[off], y[off]], 1))[1]]
+            near = first[KDTree(self.P[used, :2]).query(np.stack([x[off], y[off]], 1))[1]]
             t[off], w[off] = near // 3, np.eye(3)[near % 3]
         A = self.P[self.T]
         P = np.einsum("nk,nkd->nd", w, A[t])
@@ -369,7 +373,7 @@ class Along:
             t = (at - s[j]) / np.maximum(s[j + 1] - s[j], 1e-12)
             Ps.append(c[j] + e[j] * t[:, None])
             Ds.append(e[j] / np.maximum(np.linalg.norm(e[j], axis=1), 1e-12)[:, None])
-            ids.append(np.int64(i) << 40 | ((n & 0xFFFF) << 24 if even else 0) | k)
+            ids.append((i << 40 | ((n & 0xFFFF) << 24 if even else 0)) | k)
             part.append(at / max(s[-1], 1e-12))
             hs.append(rehash(h, 3))
         P, D = (np.concatenate(v) if v else np.zeros((0, 3)) for v in (Ps, Ds))

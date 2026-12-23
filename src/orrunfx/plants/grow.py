@@ -9,9 +9,10 @@ Branches that earn too little for their size die. Written from the papers."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from .skeleton import UP, Skeleton, across, carried, groups, inward, outward, turned, unit
 from .species import PlantError, Species
@@ -24,13 +25,13 @@ class Around:
     """What stands round a plant while it grows."""
 
     light: tuple = (0.0, 0.0, 1.0)  # where most light comes from
-    shade: object = None  # f(P) -> 0..1, how much of the light is gone there (neighbours, rocks)
-    blocked: object = None  # f(P) -> bool, where it can't grow
-    ground: object = None  # f(x, y) -> height, for hanging branches; None: flat at 0
-    prune: object = None  # f(P) -> bool, what is kept (a shape the tree is cut to)
+    shade: Any = None  # f(P) -> 0..1, how much of the light is gone there (neighbours, rocks)
+    blocked: Any = None  # f(P) -> bool, where it can't grow
+    ground: Any = None  # f(x, y) -> height, for hanging branches; None: flat at 0
+    prune: Any = None  # f(P) -> bool, what is kept (a shape the tree is cut to)
     limbs: tuple = ()  # branches drawn by hand (drawn.py)
     instead: bool = False  # they are all the wood there is; the first is the trunk
-    left: object = None  # f(P, after) -> bool, what cuts made after a drawn branch leave of it
+    left: Any = None  # f(P, after) -> bool, what cuts made after a drawn branch leave of it
     eaten: float = 0.0  # animals took every twig lower than this, m; limbs too thick to bite stay
 
 
@@ -140,7 +141,7 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
         BP = P[B["on"]]
         if len(at):
             look = step * 5.2
-            dist, near = cKDTree(BP).query(M[at], k=min(6, nb), distance_upper_bound=look)
+            dist, near = KDTree(BP).query(M[at], k=min(6, nb), distance_upper_bound=look)
             dist, near = dist.reshape(len(at), -1), near.reshape(len(at), -1)
             hit = near < nb
             to = np.where(hit[..., None], M[at][:, None] - BP[np.minimum(near, nb - 1)], 0.0)
@@ -205,7 +206,7 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
             pos = pos + d * step * np.where(o == 0, 1.0, rng.uniform(0.75, 1.2, len(d)))[:, None]
             ids = len(P) + np.arange(len(d))
             P, par = np.concatenate([P, pos]), np.concatenate([par, on])
-            main, order = np.concatenate([main, ~fresh]), np.concatenate([order, o])
+            main, order = np.concatenate([main, np.logical_not(fresh)]), np.concatenate([order, o])
             born, side = np.concatenate([born, np.full(len(d), t)]), np.concatenate([side, sd])
             num = np.concatenate([num, count])
             if len(P) > MOST_POINTS:
@@ -240,7 +241,7 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
              "end": np.concatenate([keep["end"], *(np.full(len(x[0]), len(x) > 3) for x in new_b)]),
              "wait": np.concatenate([keep["wait"], np.zeros(sum(len(x[0]) for x in new_b), np.int64)])}  # fmt: skip
         if len(at):  # new wood uses up the space round it
-            gone, _ = cKDTree(P[-max(1, int(k.sum())):]).query(M[at], distance_upper_bound=step * 2.1)
+            gone, _ = KDTree(P[-max(1, int(k.sum())):]).query(M[at], distance_upper_bound=step * 2.1)
             free[at[np.isfinite(gone)]] = False
 
         # shed what earns too little, and what the crown has grown away from
@@ -268,7 +269,7 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
     if around.blocked is None and around.prune is None and around.shade is None:
         # crooked species end short of the size their trunk stands for: brought to it, as long as that's a small change
         a = np.arange(8) * np.pi / 4
-        wide = float(np.mean([(P[:, 0] * np.cos(k) + P[:, 1] * np.sin(k)).max() for k in a]))
-        up, out = np.clip(H / max(float(P[:, 2].max()), 1e-6), 0.8, 2.0), np.clip(R / max(wide, 1e-6), 0.8, 2.0)
+        wide = float(np.mean([np.max(P[:, 0] * np.cos(k) + P[:, 1] * np.sin(k)) for k in a]))
+        up, out = np.clip(H / max(float(np.max(P[:, 2])), 1e-6), 0.8, 2.0), np.clip(R / max(wide, 1e-6), 0.8, 2.0)
         P = P * [out, out, up]
     return Skeleton.of(P, par, main, order, born, side)

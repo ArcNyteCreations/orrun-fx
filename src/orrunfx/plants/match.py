@@ -103,7 +103,7 @@ def _look_one(p, L, fit: Fit, px: float, organs: bool = True) -> tuple[float, np
 def _look_at(ps, L, fit: Fit, px: float, organs: bool = True) -> tuple[float, np.ndarray]:
     each = [_look_one(p, L, fit, px, organs) for p in ps]
     area = sum(a for a, _ in each)
-    return area / len(each), sum(a * c for a, c in each) / max(area, 1e-12)
+    return area / len(each), np.sum([a * c for a, c in each], 0) / max(area, 1e-12)
 
 
 def _solve(cover, want: float, lo: float, hi: float) -> float:
@@ -154,7 +154,7 @@ def name_of(s: Species) -> str:
 
 @lru_cache(maxsize=1)
 def _kept() -> dict:
-    at = files(__package__) / "data" / "levels.json"
+    at = files("orrunfx.plants") / "data" / "levels.json"
     return json.loads(at.read_text(encoding="utf-8")) if at.is_file() else {}
 
 
