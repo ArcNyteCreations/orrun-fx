@@ -19,7 +19,7 @@ import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import numpy as np
 
@@ -187,6 +187,36 @@ class Typed:
     writes: dict
     params: dict
     locals: dict
+
+
+@dataclass(frozen=True)
+class Native:
+    """A function that values can call (core/values.py) with a hand-written twin on each side. ``ints`` are choices fixed
+    when the code is written: ``host(ints, *arrays)`` and ``gpu(ints, *texts)``, the call as text."""
+
+    host: Callable
+    gpu: Callable
+
+
+@dataclass(frozen=True)
+class Defined:
+    """A function in point code: ``text`` sets the local ``out_`` from its arguments (name: size)."""
+
+    args: tuple
+    size: int
+    text: str
+
+    def typed(self) -> Typed:
+        return _defined(self)
+
+
+NATIVE: dict[str, Native] = {}
+DEFINED: dict[str, Defined] = {}
+
+
+@lru_cache(maxsize=64)
+def _defined(d: Defined) -> Typed:
+    return lower(parse(d.text), {}, dict(d.args))
 
 
 def replaced(t: Typed) -> set[str]:
@@ -512,7 +542,8 @@ def run_numpy(t: Typed, n: int, attrs: dict, params: dict, glob: dict, mask=None
     return out
 
 
-def _run(t: Typed, sl: slice, A: dict, params: dict, glob: dict, mask) -> dict:
+def _run(t: Typed, sl: slice, A: dict, params: dict, glob: dict, mask, want: str | None = None):
+    """The attributes ``t`` writes, or its local ``want``."""
     n = sl.stop - sl.start
     env = {("A", k): v for k, v in A.items()}
 
@@ -534,6 +565,17 @@ def _run(t: Typed, sl: slice, A: dict, params: dict, glob: dict, mask) -> dict:
         if op == "powi":
             a = ex(v[2])
             return a * a if v[3] == 2 else a * a * a if v[3] == 3 else (a * a) * (a * a)
+        if op == "table":
+            u, x = np.asarray(params[v[2]], F), np.clip(ex(v[3]), F(0), F(1)) * F(len(params[v[2]]) - 1)
+            i = np.minimum(x.astype(np.int32), len(u) - 2)
+            return u[i] + (u[i + 1] - u[i]) * (x - i.astype(F))
+        if op == "native":
+            r = NATIVE[v[2]].host(v[3], *(ex(x) for x in v[4:]))
+            return r.astype(F) if r.dtype != F else r
+        if op == "call":
+            d = DEFINED[v[2]]
+            given = {k: _wide(ex(x), n, size) for (k, size), x in zip(d.args, v[3:], strict=True)}
+            return _run(d.typed(), slice(0, n), {}, given, glob, None, "out_")
         a = [ex(x) for x in v[2:]]
         if op == "neg":
             return -a[0]
@@ -574,6 +616,8 @@ def _run(t: Typed, sl: slice, A: dict, params: dict, glob: dict, mask) -> dict:
             env[kind, name] = new
 
     block(t.body, mask)
+    if want is not None:
+        return env["L", want]
     return {k: env["A", k] for k in t.writes}
 
 
@@ -585,7 +629,7 @@ def _wide(a, n, size):
 
 # -- Slang --------------------------------------------------------------------------------------------------
 _TYPE = {1: "float", 2: "float2", 3: "float3", 4: "float4"}
-_SL = {"pow": "pp_pow", "/": "pp_div", "mod": "pp_mod", "asin": "pp_asin", "acos": "pp_acos", "exp": "pp_exp", "log": "pp_log",
+_SL = {"atan2": "pp_atan2", "pow": "pp_pow", "/": "pp_div", "mod": "pp_mod", "asin": "pp_asin", "acos": "pp_acos", "exp": "pp_exp", "log": "pp_log",
        "sqrt": "pp_sqrt", "round": "pp_round", "fract": "pp_fract", "mix": "pp_mix", "smoothstep": "pp_smooth", "fit": "pp_fit",
        "length": "pp_len", "distance": "pp_dist", "normalize": "pp_unit", "rand": "pp_rand", "rand3": "pp_rand3",
        "rotate": "pp_rotate", "temperature": "pp_heat", "noise": "pp_noise", "noise3": "pp_noise3", "fbm": "pp_fbm",
@@ -604,8 +648,9 @@ float3 pp_heat(float T)
 }}"""
 
 
-def slang(t: Typed, pre: str) -> str:
-    """``t`` as statements of a kernel: attributes are ``A_<name>``, parameters ``<pre><name>``, globals ``G_<name>``."""
+def slang(t: Typed, pre: str, tables: Callable | None = None) -> str:
+    """``t`` as statements of a kernel: attributes are ``A_<name>``, parameters ``<pre><name>``, globals ``G_<name>``.
+    ``tables(name, count, t)`` writes a look into a parameter that is a list of numbers."""
 
     def ex(v) -> str:
         op, size = v[0], v[1]
@@ -624,6 +669,12 @@ def slang(t: Typed, pre: str) -> str:
             return f"{T}({', '.join(ex(x) for x in v[2:])})"
         if op == "powi":
             return f"pp_pow{v[3]}({ex(v[2])})"
+        if op == "table":
+            return tables(v[2], t.params[v[2]], ex(v[3]))
+        if op == "native":
+            return NATIVE[v[2]].gpu(v[3], *(ex(x) for x in v[4:]))
+        if op == "call":
+            return f"df_{v[2]}({', '.join(ex(x) for x in v[3:])})"
         a = [ex(x) for x in v[2:]]
         if op == "neg":
             return f"(-({a[0]}))"
@@ -660,3 +711,13 @@ def slang(t: Typed, pre: str) -> str:
 
     head = [f"        {_TYPE[s]} L_{k} = {_TYPE[s]}(0.0f);" for k, s in t.locals.items()]
     return "\n".join([*head, *block(t.body, "        ")])
+
+
+def defined_slang(code: str) -> str:
+    """The functions of :data:`DEFINED` that ``code`` calls, to stand before it."""
+    out = []
+    for name, d in DEFINED.items():
+        if f"df_{name}(" in code:
+            args = ", ".join(f"{_TYPE[s]} U_{k}" for k, s in d.args)
+            out.append(f"{_TYPE[d.size]} df_{name}({args})\n{{\n{slang(d.typed(), 'U_')}\n    return L_out_;\n}}")
+    return "\n".join(out)

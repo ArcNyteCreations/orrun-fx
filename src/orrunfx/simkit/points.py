@@ -205,8 +205,13 @@ def _source(steps: list, cols_in: dict, cols_out: dict) -> tuple[str, list[float
         lines.append(f"    if (A_{mask} != 0.0f)" if mask else "    // a step")
         lines.append("    {")
         lines += [f"        float G_{g} = {uniform(glob[g])};" for g in ("time", "frame", "dt")]
-        lines += [f"        {PP._TYPE[s]} U{q}_{p} = {uniform(np.broadcast_to(params[p], (s,)))};" for p, s in t.params.items()]
-        lines.append(PP.slang(t, f"U{q}_"))
+        lines += [f"        {PP._TYPE[s]} U{q}_{p} = {uniform(np.broadcast_to(params[p], (s,)))};" for p, s in t.params.items() if s <= 4]
+
+        def table(p, s, at, params=params):
+            uniform(params[p])
+            return f"tx_table(a.u + {len(u) - s + 1}, {s}, {at})"
+
+        lines.append(PP.slang(t, f"U{q}_", table))
         lines += [f"        A_{k} = floor(A_{k} + 0.5f);" for k in t.writes if k in ints]
         lines.append("    }")
     for m, (name, (_b, s, k)) in zip(names[len(cols_in):], cols_out.items(), strict=True):
@@ -217,4 +222,10 @@ def _source(steps: list, cols_in: dict, cols_out: dict) -> tuple[str, list[float
     lines.append("}")
     if any("pp_heat(" in x for x in lines):
         lines.insert(2, PP.heat_slang())
+    code = "\n".join(lines)
+    defined = PP.defined_slang(code)
+    if defined:
+        lines.insert(2, defined)
+    if "tx_" in code or "tx_" in defined:
+        lines.insert(2, "import texlib;")
     return "\n".join(lines) + "\n", u
