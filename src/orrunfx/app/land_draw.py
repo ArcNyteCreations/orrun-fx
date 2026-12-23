@@ -18,10 +18,10 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout,
                                QWidget)
 
+from ..render.node_look import NODE_TOKENS
 from ..core.plant_commands import SCATTERS, last_of, map_picture, marks_of
 from .draw_modes import DrawMode, _Box, _fit, _place_right
 from .sculpt_mode import col
-from .theme import TOKENS
 
 TOOLS = (("move", "Move", "Move points and spots; pick one to change its own width and strength"), ("brush", "Brush", "Paint by hand"),
          ("line", "Line", "Click point after point; double-click or Enter ends the line"), ("spot", "Spot", "Press in the middle and drag out its size"))  # fmt: skip
@@ -527,7 +527,7 @@ class MapLook:
 
 def tint(v: np.ndarray) -> QImage:
     """A map's values as a see-through picture, north up."""
-    c = QColor(TOKENS.get("wire.own_map", "#c58cff"))
+    c = QColor(NODE_TOKENS["wire.own_map"])
     a = np.clip(v / max(1.0, float(v.max())), 0.0, 1.0)[::-1]
     out = np.zeros((*a.shape, 4), np.uint8)
     strong = (a * 0.78 * 255).astype(np.uint8)
@@ -542,7 +542,7 @@ def paint_marks(p: QPainter, pen: Pen, to_screen, hover=None) -> int:
     """The target's lines, points and what is being drawn. ``to_screen(xy) -> (n, 2) pixels, visible``. Returns how many points."""
     from ..usermaps import curve
 
-    line_c, mark_c, pick_c = QColor(TOKENS.get("wire.own_map", "#c58cff")), col("text.hi", 0.95), col("edit.select", 1.0)
+    line_c, mark_c, pick_c = QColor(NODE_TOKENS["wire.own_map"]), col("text.hi", 0.95), col("edit.select", 1.0)
     key = col("edit.keyline", 0.75)
     n = 0
     M = pen.marks()
@@ -612,9 +612,9 @@ class LandBar(QWidget):
         self.setObjectName("landBar")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(3)
+        lay.setSpacing(4)
         top = QHBoxLayout()
-        top.setSpacing(3)
+        top.setSpacing(4)
         self.target_box = QComboBox()
         self.target_box.setObjectName("landTarget")
         self.target_box.setToolTip("What to draw on: a map of your own, a terrain's painted mask or its spline")
@@ -645,7 +645,7 @@ class LandBar(QWidget):
         row.addStretch(1)
         lay.addLayout(row)
         nums = QHBoxLayout()
-        nums.setSpacing(3)
+        nums.setSpacing(4)
         self.boxes: dict[str, QDoubleSpinBox] = {}
         for key, word, tip, hi, step, dec in (("size", "Size", "Radius of the brush and of spots, width of a line, metres", 1e5, 1.0, 1),
                                               ("strength", "Strength", "What it adds where it is strongest", 1000.0, 0.05, 2), ("soft", "Soft", "0 a hard edge, 1 fades from the middle", 1.0, 0.05, 2)):  # fmt: skip
@@ -666,7 +666,7 @@ class LandBar(QWidget):
             self.boxes[key] = s
         lay.addLayout(nums)
         ends = QHBoxLayout()
-        ends.setSpacing(3)
+        ends.setSpacing(4)
         self.buttons: dict[str, QPushButton] = {}
         for key, word, tip, fn in (("end", "End line", "Keep the line  (Enter, or double-click)", pen.end_line), ("delete", "Delete", "Take away the picked point, or a new line's last  (X)", pen.delete),
                                    ("pin", "Pin", "The picked thing stays where it is, whatever the settings do later  (P)", pen.pin), ("clear", "Clear all", "Take away everything drawn here, or every edit made by hand", pen.clear)):  # fmt: skip
@@ -751,7 +751,7 @@ class YourMaps(QWidget):
         self.none.setWordWrap(True)
         lay.addWidget(self.none)
         self.rows = QVBoxLayout()
-        self.rows.setSpacing(3)
+        self.rows.setSpacing(4)
         lay.addLayout(self.rows)
         self._have = None
         pen.changed.connect(self.sync)
@@ -782,7 +782,7 @@ class YourMaps(QWidget):
             w = QWidget()
             row = QHBoxLayout(w)
             row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(3)
+            row.setSpacing(4)
             e = QLineEdit(str(name))
             e.setObjectName("mapName")
             e.setToolTip("The map's name: rules and looks find it by this")
@@ -972,7 +972,7 @@ class LandMode(DrawMode):
             q, ok = to_screen(np.stack([x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * j / (n - 1)], 1))
             ok &= (q[:, 0] > 0) & (q[:, 0] < w) & (q[:, 1] > 0) & (q[:, 1] < h)
             level = np.clip(np.ceil(v[j, i] / max(1.0, float(v.max())) * 5), 1, 5).astype(int)
-            c = QColor(TOKENS.get("wire.own_map", "#c58cff"))
+            c = QColor(NODE_TOKENS["wire.own_map"])
             for lv in range(1, 6):
                 c.setAlphaF(0.16 * lv)
                 p.setPen(QPen(c, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))

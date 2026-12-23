@@ -11,13 +11,14 @@ import json
 import threading
 
 import numpy as np
-from PySide6.QtCore import QPointF, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QPointF, QSignalBlocker, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QToolButton
 
 from ..core.plant_commands import plant_chain
 from .draw_modes import DrawMode, _Box, _fit, _place_right
 from .sculpt_mode import col
+from .ui_results import UiResults
 
 PLANT_NOTE = "Plant · B branch · T trim · [ ] size of the trimmer · Esc drop the stroke · Tab: Object"
 SWAYS = ("plant_wind", "plant_react")  # they bend a plant and leave its foot where it is
@@ -50,11 +51,9 @@ class PlantMode(DrawMode):
     NOTE = PLANT_NOTE
     KEYS = frozenset({Qt.Key.Key_B, Qt.Key.Key_T, Qt.Key.Key_Escape, Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight})
 
-    grew = Signal()  # the wood is ready (sent by the thread that grew it)
-
     def __init__(self, win):
         super().__init__(win)
-        self.grew.connect(self._fresh)
+        self.results = UiResults(self, name="plant-wood")  # the wood is ready
         self.node: str | None = None  # the Plant node being shaped
         self.tool, self.size, self.shoots = "branch", 0.4, 1.0
         self.wood: np.ndarray | None = None  # its joints, in the scene
@@ -127,10 +126,7 @@ class PlantMode(DrawMode):
             self._got = (key, None, np.vstack([np.zeros(3), np.eye(3)]), str(e))
         finally:
             self._busy = False
-        try:
-            self.grew.emit()
-        except RuntimeError:  # the window closed meanwhile
-            pass
+        self.results.post(self._fresh)
 
     def _fresh(self) -> None:
         if self.active and self.overlay is not None:

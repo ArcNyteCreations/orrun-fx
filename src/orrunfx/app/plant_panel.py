@@ -152,7 +152,7 @@ class PlantPanel(PropPanel):
         self.found = QWidget()
         self.found_lay = QVBoxLayout(self.found)
         self.found_lay.setContentsMargins(0, 0, 0, 0)
-        self.found_lay.setSpacing(3)
+        self.found_lay.setSpacing(4)
         self.body_layout.addWidget(self.found)
         self.parts: dict[str, PropPanel] = {}
         self.rows: dict[str, Row] = {}

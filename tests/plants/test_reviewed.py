@@ -252,6 +252,7 @@ def test_leaving_out_more_than_there_are_leaves_none(last, left):
 # -- copies that move, in finals ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("turned", [False, True])
 def test_copies_moved_by_keys_blur(turned):
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Scene
 
     from orrunfx.render.orrun import add_motion

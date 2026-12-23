@@ -192,6 +192,7 @@ def test_the_speed_written_down_is_the_way_to_the_next_moment():
 
 
 def test_a_blurred_final_takes_the_wind_and_a_sharp_one_does_not():
+    pytest.importorskip("orrunrender")
     from orrunfx.render import orrun as O
 
     e = Engine()
