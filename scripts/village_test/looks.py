@@ -226,7 +226,7 @@ def slate():
     q = own()
     tex, fine = _pic("slate", vec(q.x / 0.6, q.y / 0.6)), around("grain", q, 0.3)
     c = rgb(t) * f("pow", C3(V.to(rgb(fine), 1)) / GREY, 1.3) * (0.75 + 0.5 * noise(q * 22.0, 4.0))
-    c, m = grown(c, t.w, 0.6, p, 0.8)
+    c, m = grown(c, 0.22 + 0.22 * t.w, 0.6, p, 0.8)
     return surface("slate", c, V.mix(V.const(0.52), V.const(0.9), m), bumped(fine.w * 0.5 + tex.w * 0.2 + noise(q * 60.0, 3.0) * 0.4 + m * 0.5, V.const(0.8), V.const(0.0022), n), 0.5)
 
 
