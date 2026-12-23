@@ -98,6 +98,61 @@ def test_displacement_is_geometry_and_brick_heights_are_base_plus_texture(hills)
     assert np.quantile(np.abs(got - want), 0.95) < 0.5 * c
 
 
+def test_displaced_stones_change_the_outline_the_shadows_and_what_rests_on_them(hills):
+    """Seen and lit at a grazing angle: only real geometry does this, a bump effect leaves all three as they were."""
+    c, n = 1 / 64, 64
+    kw = {"near": c, "radius": 1.0, "relief": 0.0, "patches": 0.0}
+    deep = _built(hills, **kw).refs[0]
+    flat = _built(hills, depth=0.0, **kw).refs[0]
+    x, y = (v.ravel() for v in np.meshgrid(-0.2 + np.arange(n) * c, -0.3 + np.arange(n) * c))
+    h = TG.reader(hills, c)(x, y)
+    a, b = (_top(s, x, y, h.min() - 0.4, h.max() + 0.4).reshape(n, n) for s in (deep, flat))
+    plane = np.linalg.lstsq(np.c_[x, y, np.ones(n * n)], b.ravel(), rcond=None)[0]
+    a, b = (v - (np.c_[x, y, np.ones(n * n)] @ plane).reshape(n, n) for v in (a, b))  # along the slope of the ground
+    sky = [np.degrees(np.arctan2((v - 0.05).max(0), 1.0)) for v in (a, b)]  # eye 5 cm up, one angle a column
+    assert (sky[0] - sky[1]).std() > 0.2
+    sun = np.tan(np.radians(8.0)) * c * np.arange(n)[:, None]
+    dark = [(np.maximum.accumulate(v + sun, 0) > v + sun + 1e-3).mean() for v in (a, b)]  # the sun comes along y, 8 degrees up
+    assert dark[0] > dark[1] + 0.1
+    r = 0.08  # a ball let down onto the ground
+    k = int(r / c)
+    i, j = np.mgrid[-k:k + 1, -k:k + 1]
+    in_ = (i * i + j * j) * c * c < r * r
+    lift = np.sqrt(r * r - (i * i + j * j)[in_] * c * c) - r
+    rests = [[], []]
+    for v, out in zip((a, b), rests, strict=True):
+        for ci in range(k, n - k, 6):
+            for cj in range(k, n - k, 6):
+                under = v[ci + i[in_], cj + j[in_]]
+                out.append(under[np.argmax(under + lift)] - np.median(under))  # how proud the spot that carries it stands
+    assert np.mean(np.array(rests[0]) > 0) > 0.95  # on the raised stones, not on the ground between them
+    assert np.mean(rests[0]) > 3 * abs(np.mean(rests[1]))
+
+
+def test_no_ray_slips_between_the_rings(hills):
+    st = _built(hills, near=0.125, radius=3.0)
+    r = np.random.default_rng(5)
+    n = 600
+    R = 3.0 * 2.0 ** r.integers(0, 3, n) + r.uniform(-1, 1, n)
+    a, b, tilt = r.uniform(0, 2 * np.pi, n), r.uniform(0, 2 * np.pi, n), np.radians(r.uniform(15, 80, n))
+    x, y = 0.3 + R * np.cos(a), 0.2 + R * np.sin(a)
+    d = np.stack([np.cos(tilt) * np.cos(b), np.cos(tilt) * np.sin(b), -np.sin(tilt)], 1)
+    end = np.stack([x, y, TG.reader(hills, 0.125)(x, y) - 1.0], 1)  # a metre under the ground, at a ring's border
+    p, go = end - d * (3.0 / np.sin(tilt))[:, None], np.ones(n, bool)
+    left = 3.0 / np.sin(tilt)
+    for _ in range(400):
+        s = st.distance(p[go])
+        step = np.maximum(s / st.lipschitz, 0.02)
+        k = np.nonzero(go)[0]
+        p[k] += d[k] * step[:, None]
+        left[k] -= step
+        assert (left[k] > 0).all()  # got through
+        go[k[s < 0.01]] = False
+        if not go.any():
+            break
+    assert not go.any()
+
+
 def test_rings_meet_without_a_step_and_without_holes(hills):
     st = _built(hills, near=0.125, radius=3.0)
     rings = st.refs
@@ -180,6 +235,17 @@ def test_stretches_of_a_long_way_hold_the_same_bricks(hills):
     ia, ib = [ka[k] for k in both], [kb[k] for k in both]
     assert np.array_equal(a.levels[0].sdf[ia], b.levels[0].sdf[ib])
     assert np.array_equal(a.levels[0].voxels[FG.CHANNEL][ia], b.levels[0].voxels[FG.CHANNEL][ib])
+
+
+def test_a_stretch_reaches_far_enough_that_its_end_is_not_seen():
+    """However short the stretches, the way is built at least ``ahead`` metres before and behind the camera."""
+    f = np.arange(0.0, 201.0)
+    way = np.zeros((201, 8))
+    way[:, 0], way[:, 1], way[:, 4], way[:, 7] = f, 0.5 * f, 1.0, 50.0
+    for frame in (0.0, 57.0, 60.0, 119.9, 200.0):
+        got = TF.stretch([way], frame, 20, 30.0)[0]
+        assert got[0, 1] <= max(0.5 * frame - 30.0, 0.0) and got[-1, 1] >= min(0.5 * frame + 30.0, 100.0)
+    assert len(TF.stretch([way], 100.0, 20, 0.0)[0]) < len(got) + 40
 
 
 def test_the_ground_is_finest_under_every_frame_of_the_camera(hills):

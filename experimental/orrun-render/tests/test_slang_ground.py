@@ -67,6 +67,8 @@ def test_the_shader_and_the_builder_read_the_same_ground(vulkan):
         ref = GD.shade(bs.ground.layers, w[on, :6], w[on, 7], w[on, 6], p[on], n[on], f, res)
         assert np.percentile(np.abs(got[on, :3] - ref["colour"]), 99) < 2 / 255
         assert np.percentile(np.abs(got[on, 3] - ref["rough"]), 99) < 2 / 255
+        amp = max(layer.amp for layer in bs.ground.layers)
+        assert np.percentile(np.abs(got[on, 7] - ref["height"]), 99) < 2 / 255 * amp
         assert np.percentile(np.abs(got[on, 4:7] - ref["grad"]), 99) < 0.03
         h = GD.displacement(bs.ground.layers, w[on, :6], w[on, 7], p[on], n[on], f, res)
         assert np.abs(h - ref["height"]).max() < 2 / 255 * 0.1
@@ -99,3 +101,16 @@ def test_the_film_shows_the_same_ground_as_the_view(vulkan):
     with FilmRenderer(sc, "vulkan") as r:
         f = r.render(64)
     assert np.abs(a.mean((0, 1)) / f.mean((0, 1)) - 1).max() < 0.05
+
+
+def test_the_moving_view_shows_the_same_ground(vulkan):
+    from orrunrender.slang.realtime import RealtimeFrame
+    from orrunrender.slang.renderer import SlangRenderer
+
+    sc = _scene(32)
+    with SlangRenderer(sc, "vulkan") as r:
+        a = r.render(64)
+    rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
+    for _ in range(24):
+        rf.frame()
+    assert np.abs(rf.linear().mean((0, 1)) / a.mean((0, 1)) - 1).max() < 0.05

@@ -109,7 +109,7 @@ toward them. The DEM data is not shipped or fetched at run time.
 **Surface materials.** Each brick store carries a `ground` channel: how much of each of six layers lies at a voxel, a tint and
 a wetness. The renderer reads it and draws photo-scanned surfaces (CC0, Poly Haven; the *Ground textures* component) with
 hex tiling, which hides the repeat, on three axes so cliffs are not smeared. Layers blend by height: sand fills the gaps
-between stones instead of fading over them. Without the component the layers show in plain colours.
+between stones instead of fading over them. Without the component the layers show simple made-up surfaces in the same colours.
 
 **Real depth.** The builder adds the same textures' height to the ground before it goes into bricks. Near the camera the
 stones therefore have outlines, cast shadows and touch what stands on them. The renderer adds a bump only for what is finer
@@ -120,7 +120,7 @@ blend to one height at their border.
 
 **Follow Camera** reads the shot camera's whole move ahead and builds the fine ground along it once, so nothing changes while
 the shot plays. *Build in stretches of* splits a very long move: only that part of the way is held at a time, and bricks two
-stretches share are identical. In free flight there is no way to read ahead: with *Also where you fly* the ground catches up
+stretches share are identical, and *Overlap* keeps the place where the ground changes that many metres from the camera. In free flight there is no way to read ahead: with *Also where you fly* the ground catches up
 after the view stops (it is a rebuild, so seconds and not instant).
 
 **Cliffs** work on the terrain's own distance: where it is steep the rock is cut by its cracks into blocks, and blocks near the

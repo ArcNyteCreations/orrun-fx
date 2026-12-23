@@ -37,7 +37,8 @@ create_node("rock", "r", params={"form": "arch", "kind": "sandstone", "size": [6
 ## How it works
 
 A boulder is a fragment: a block cut by flat faces until it has the faces, corners and proportions measured on real broken rock
-(Domokos et al. 2020: 6.63 faces and 8.93 corners on average; sides about 2 : 1.41 : 1). Outcrops, stacks and cliffs are cut by
+(Domokos et al. 2020: 6.63 faces and 8.93 corners on average; sides about 2 : 1.41 : 1) at *Corner cuts* 0.65. The node starts at 1.8, a boulder that has lain about and
+lost more of its corners (about 7.6 faces and 11 corners). Outcrops, stacks and cliffs are cut by
 their rock type's sets of cracks into blocks, and blocks near the surface stay, shrink or fall out. Layers have their own
 hardness, and soft ones weather back further. Edges wear before faces.
 
@@ -51,8 +52,8 @@ Code: `src/orrunfx/rocks/` (shapes, types, presets, groups), `src/orrunfx/core/r
 
 - Copies of one variant are alike; raise *Different rocks* for more.
 - A preset built very fine takes longer: *Detail* 2 takes about four times the memory.
-- The colours need the *Ground textures* component (155 MB, free, CC0). Without it rocks have plain colours and no
-  texture depth.
+- The colours need the *Ground textures* component (155 MB, free, CC0). Without it rocks get simple made-up
+  surfaces in the same colours, with less convincing detail.
 
 ## Licences
 

@@ -105,3 +105,10 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
 - **Added after the first pictures:** scattered rocks sink to where they are broad, boulders are turned to lie on their underside,
   and *Bare patches* lets soil and stones through grass and sand.
 - **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
+- **What the fresh check found** (acceptance 15): no broken feature. Tests were missing for the outline, shadows and contact of displaced
+  stones, for rays between rings, for the shader's height and for the moving view; they are there now. Line 5 holds for 99 % of the points:
+  the rest lie where the shader's texture filter rounds. Line 1 is about bare fragments (*Corner cuts* 0.65); the node starts
+  at 1.8, a more worn boulder. Line 2 measures the broken-surface function, before layers and wear. Piles are loose stones, so the
+  crumb rule doesn't count for them.
+- **Long moves:** the whole way is built at once until *Brick limit* says no; then *Build in stretches of* is set by hand. *Overlap*
+  (60 m) keeps the place where the ground changes that far from the camera.

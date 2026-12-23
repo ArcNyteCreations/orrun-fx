@@ -21,6 +21,7 @@ struct GroundAt
     float3 c;      // linear colour
     float rough;
     float3 g;      // gradient of the height the bricks do not hold (local, metres a metre)
+    float h;       // the whole height, metres (for tests: shading needs only its gradient)
 };
 
 float2 gd_hash(int2 c, int k)
@@ -84,6 +85,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
     float lr[6];
     float lh[6];
     float ls[6];
+    float lm[6];
     float top = 0.0;
     [loop]
     for (int k = 0; k < 6; k++)
@@ -93,6 +95,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
         lr[k] = 0.0;
         lh[k] = 0.0;
         ls[k] = 0.0;
+        lm[k] = 0.0;
         float wk = k < gs.n ? w[k] / max(tot, 1.0e-9) : 0.0;
         if (wk <= GD_CUT) continue;
         GroundLayer la = R.g_gd_layer[gs.pal + k];
@@ -135,6 +138,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
             }
         }
         lc[k] *= la.tint;
+        lm[k] = (lh[k] - la.mean) * la.amp;
         ls[k] = wk * (1.0 + lh[k]);
         top = max(top, ls[k]);
     }
@@ -142,6 +146,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
     r.c = float3(0.0);
     r.rough = 0.0;
     r.g = float3(0.0);
+    r.h = 0.0;
     float cut = max(top - GD_DEPTH, 0.0);
     float sum = 0.0;
     for (int k = 0; k < 6; k++)
@@ -152,12 +157,14 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
         r.c += lc[k] * s;
         r.rough += lr[k] * s;
         r.g += lg[k] * s;
+        r.h += lm[k] * s;
     }
     if (sum > 0.0)
     {
         r.c /= sum;
         r.rough /= sum;
         r.g /= sum;
+        r.h /= sum;
     }
     r.c = clamp(r.c * exp2((w[6] - 0.5) * GD_TINT), 0.0, 1.0);
     return r;

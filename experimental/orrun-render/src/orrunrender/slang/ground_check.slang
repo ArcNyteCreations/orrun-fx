@@ -6,7 +6,7 @@ import ground;
 
 uniform StructuredBuffer<float4> q_p;  // in-brick cell coordinates (0..8), global brick row
 uniform StructuredBuffer<float4> q_n;  // local normal, footprint
-uniform RWStructuredBuffer<float4> q_out;  // colour, roughness; gradient, -
+uniform RWStructuredBuffer<float4> q_out;  // colour, roughness; gradient, height
 uniform uint q_count;
 
 [shader("compute")]
@@ -20,5 +20,5 @@ void ground_check(uint3 tid: SV_DispatchThreadID)
     float3 pl = R.g_blo[b].xyz + a.xyz * R.g_store[R.g_inst[0].store].cell;
     GroundAt g = gd_eval(R.g_inst[0].fx.w - 1, b, a.xyz, pl, n.xyz, n.w);
     q_out[2 * tid.x] = float4(g.c, g.rough);
-    q_out[2 * tid.x + 1] = float4(g.g, 0.0);
+    q_out[2 * tid.x + 1] = float4(g.g, g.h);
 }

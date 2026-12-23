@@ -20,10 +20,10 @@ listed, no code was copied.
 | Method: displacement only | *Bump strength* 0 | Have |
 | Method: displacement and bump | the default: bump holds only what is finer than a cell | Better: nothing counts twice |
 | Vector Displacement node (overhangs from a texture) | terrain overhangs come from *Terrain Cliffs* | Not yet: vector displacement maps |
-| Displace modifier: Texture, Strength, Midlevel, Direction (normal) | *Field Texture Displace* for any field; *Terrain Image* for height pictures (with *Midlevel*, *Turn*, *Repeat*, *Blur*, ten ways to mix) | Have |
+| Displace modifier: Texture, Strength, Midlevel, Direction (normal) | *Field Texture Displace* for any field; *Terrain Image* for height pictures (with *Midlevel*, *Turn*, *Repeat*, *Blur*, ten ways to mix) | Have, except Midlevel on *Field Texture Displace* |
 | Displace modifier: Direction X, Y, Z, RGB to XYZ | terrain moves along Z, fields along their surface | Not yet: other directions |
 | Displace modifier: Vertex group | *mask* input: altitude, slope, flow, curvature, noise, paint strokes or a picture | Better |
-| Dicing rate, render and viewport | *Fine cell* and *Cell* in metres | Other way |
+| Dicing rate, render and viewport | *Fine cell* and *Far detail* in metres | Other way |
 | Offscreen scale | rings: the cell doubles with distance from the camera's path, so what lies behind keeps its shadows | Other way |
 | Max subdivisions | *Brick limit* | Have |
 | Dicing camera | *Follow Camera*: the detail is built once along the camera's whole path | Better: nothing crawls in a moving shot |
@@ -33,7 +33,7 @@ listed, no code was copied.
 
 | Blender | Ours | |
 |---|---|---|
-| Subdivisions, mesh size | *Macro cells*, *Cell*, *Tile size* | Have |
+| Subdivisions, mesh size | *Macro cells*, *Far detail*, *Tile size* | Have |
 | Random seed, noise offset X/Y, size X/Y, noise size | *Seed*, *Move*, *Stretch*, *Size*, and *Turn* | Have |
 | Offset Z, size Z (another slice of 3D noise) | *Seed* | Other way |
 | Noise types: multi fractal, ridged, hybrid, hetero terrain, fBm, turbulence | *Pattern* multifractal, ridged_multi, hybrid, hetero, fbm, turbulence | Have |
@@ -76,7 +76,7 @@ listed, no code was copied.
 |---|---|---|
 | Presets | 54, against 6 | Better |
 | Number of rocks | *Number of rocks*, *Spread*, *Different rocks*, and Terrain Scatter | Better |
-| Scale X, Y, Z as ranges, with skew of the spread | *Size* (x, y, z), *Size variation*, *Variation by axis* | Have |
+| Scale X, Y, Z as ranges, with skew of the spread | *Size* (x, y, z), *Size variation*, *Variation by axis* | Have, except the skew of the spread |
 | Scale displace textures, scaling factor | *Texture size* | Have |
 | Deformation, roughness | *Deform*, *Roughness* | Have |
 | Detail level, display detail | *Detail cell* in metres; the Solid view picks its own | Other way |
@@ -87,4 +87,4 @@ listed, no code was copied.
 ## Gaps, together
 
 Vector displacement maps; displacing along an axis other than the surface's own; whole planets; rivers that lay
-down sediment.
+down sediment; a scour map as an output; Midlevel on *Field Texture Displace*; skewing the spread of random rock sizes.

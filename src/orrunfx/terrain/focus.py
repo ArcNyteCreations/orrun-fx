@@ -128,9 +128,10 @@ def _thin(R: np.ndarray, far: float = 0.05) -> np.ndarray:
     return R[keep]
 
 
-def stretch(runs: list[np.ndarray], frame: float, length: int) -> list[np.ndarray]:
-    """The part of the way round ``frame``: the stretch of ``length`` frames it is in plus a quarter on both sides, so
-    the ground ahead is there before the camera is, and the same for every frame of the stretch."""
+def stretch(runs: list[np.ndarray], frame: float, length: int, ahead: float = 0.0) -> list[np.ndarray]:
+    """The part of the way round ``frame``: the stretch of ``length`` frames it is in plus a quarter, and at least
+    ``ahead`` metres of the way, on both sides. The ground ahead is there before the camera is, it is the same for every
+    frame of the stretch, and where it ends is ``ahead`` metres from the camera or more when the stretch changes."""
     if length <= 0 or not runs:
         return runs
     first = min(r[0, 0] for r in runs)
@@ -138,12 +139,23 @@ def stretch(runs: list[np.ndarray], frame: float, length: int) -> list[np.ndarra
     a, b = first + (k - 0.25) * length, first + (k + 1.25) * length
     out = []
     for r in runs:
-        lo, hi = max(a, r[0, 0]), min(b, r[-1, 0])
+        lo, hi = max(_walk(r, first + k * length, -ahead, a), r[0, 0]), min(_walk(r, first + (k + 1) * length, ahead, b), r[-1, 0])
         if lo > hi:
             continue
         f = np.unique(np.concatenate([[lo, hi], r[(r[:, 0] > lo) & (r[:, 0] < hi), 0]]))
         out.append(np.stack([np.interp(f, r[:, 0], r[:, c]) if c else f for c in range(COLS)], 1))
     return out or [runs[-1][-1:]] if frame > first else out or [runs[0][:1]]
+
+
+def _walk(r: np.ndarray, frame: float, metres: float, least: float) -> float:
+    """The frame ``metres`` along the run from ``frame`` (back when negative), or ``least`` when that is farther off."""
+    if not metres or not r[0, 0] <= frame <= r[-1, 0]:
+        return least
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(np.nan_to_num(r[:, 1:4]), axis=0), axis=1))])
+    want = float(np.interp(frame, r[:, 0], s)) + metres
+    if metres < 0:
+        return min(least, float(r[max(int(np.searchsorted(s, want, side="right")) - 1, 0), 0]))
+    return max(least, float(r[min(int(np.searchsorted(s, want)), len(r) - 1), 0]))
 
 
 def _offset(dist: float, fov: float, radius: float) -> float:

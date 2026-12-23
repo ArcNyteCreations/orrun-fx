@@ -105,7 +105,7 @@ def test_every_preset_is_one_sound_solid(name):
     lab, count = ndimage.label(on)
     size = np.sort(np.bincount(lab.ravel())[1:])[::-1]
     if spec.form != "pile":
-        assert size[1:].sum() <= 0.02 * size[0], (count, size[:5])
+        assert size[1:].sum() <= 0.01 * size[0], (count, size[:5])
     assert open_sides(st) == 0  # no hole where the surface leaves a brick
     assert st.lipschitz >= st.measured_slope()  # a ray that trusts the stated slope never steps through
     assert st.ground.layers

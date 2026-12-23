@@ -28,8 +28,10 @@ KIND = "follow_camera"
               "spot": ParamSpec("View spot", text=True, max_len=1000, help="Where the view last stopped; filled in by the app"),
               "stretch": ParamSpec("Build in stretches of", "frames", 0, 100000, 0, 500, 1, 0, integer=True,
                                    help="0: the whole shot at once, nothing changes while it plays. For very long moves: only "
-                                        "this many frames of the way (and a quarter more on both sides) are held at a time")},
-      defaults={"follow": "camera", "path": "", "look_at": True, "live": False, "spot": "", "stretch": 0},
+                                        "this many frames of the way (and some more on both sides) are held at a time"),
+              "ahead": ParamSpec("Overlap", "m", 0.0, 1e4, 5.0, 200.0, 1.0, 0, help="With stretches: at least this much of "
+                                 "the way before and behind is built too, so the ground changes only this far from the camera")},
+      defaults={"follow": "camera", "path": "", "look_at": True, "live": False, "spot": "", "stretch": 0, "ahead": 60.0},
       timed=lambda p: int(p.get("stretch") or 0) > 0,
       summary="Fine ground along the camera's way")  # fmt: skip
 def _follow_camera(ctx, inputs, p):
@@ -39,7 +41,7 @@ def _follow_camera(ctx, inputs, p):
         runs = F.parse(p["path"])
         n = int(p["stretch"])
         if n > 0 and runs:
-            runs = F.stretch(runs, float(ctx.frame), n)
+            runs = F.stretch(runs, float(ctx.frame), n, float(p["ahead"]))
         if p["live"]:
             runs = [*runs, *F.parse(p["spot"])]
     except F.FocusError as e:
