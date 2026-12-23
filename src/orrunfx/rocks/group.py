@@ -32,7 +32,8 @@ def placed(spec: RockSpec, count: int, spread: float, vary: float, seed: int, va
     return [(int(rng.integers(variants)), float(size[i]), float(rng.uniform(0, 360)), *xy[i]) for i in range(count)]
 
 
-def assemble(stores: list, spec: RockSpec, rows, cell: float, name: str):
+def assemble(stores: list, spec: RockSpec, rows, cell: float, name: str, tall: list[float]):
+    """``tall``: the height of each of the ``stores``, whose middles lie at their origins."""
     from ..unified.bricks import BrickStore
 
     root = BrickStore(np.zeros(3), float(cell), [], lipschitz=1.0, dense_top=False, name=name)
@@ -44,7 +45,7 @@ def assemble(stores: list, spec: RockSpec, rows, cell: float, name: str):
             a = math.radians(turn)
             m = np.eye(3, 4)
             m[:, :3] = s * np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
-            m[:, 3] = (x, y, 0.5 * spec.size[2] * (s - 1))  # they stand on the level of the first one's foot
+            m[:, 3] = (x, y, 0.5 * (s * tall[v] - spec.size[2]))  # they stand on the level of the first one's foot
             M.append(m)
         if M:
             root.instance(st, np.stack(M))

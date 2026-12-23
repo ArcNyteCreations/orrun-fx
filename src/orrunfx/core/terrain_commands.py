@@ -132,6 +132,8 @@ class TerrainCommands:
                 pos = g.nodes[nid].get("pos", [0.0, 0.0])
                 g.add_node("terrain_to_field", BUILD_NODE, params, pos=[pos[0] + 220.0, pos[1]])
             else:
+                if (fine or follow_camera) and "focus" not in {s.name for s in g.type_of(BUILD_NODE).inputs}:
+                    g.upgrade_node(BUILD_NODE)  # made before there was fine ground
                 old = dict(params, channels=bool(channels))
                 for k, v in old.items():
                     if k in g.type_of(BUILD_NODE).params:
@@ -139,17 +141,19 @@ class TerrainCommands:
             for ln in [ln for ln in g.links if ln["to"] == BUILD_NODE and ln["in"] == "terrain"]:
                 g.disconnect(ln["from"], ln["out"], BUILD_NODE, "terrain")
             g.connect(nid, "terrain", BUILD_NODE, "terrain")
-            has_focus = any(s.name == "focus" for s in g.type_of(BUILD_NODE).inputs)
             for ln in [ln for ln in g.links if ln["to"] == BUILD_NODE and ln["in"] == "focus"]:
-                if not follow_camera and g.nodes[ln["from"]]["type"] == "follow_camera":
+                if not follow_camera and ln["from"] == FOLLOW_NODE:  # one the user wired in stays
                     g.disconnect(ln["from"], ln["out"], BUILD_NODE, "focus")
-            if follow_camera and has_focus:
-                pos = g.nodes[BUILD_NODE].get("pos", [0.0, 0.0])
-                if FOLLOW_NODE not in g.nodes:
-                    g.add_node("follow_camera", FOLLOW_NODE, {}, pos=[pos[0] - 220.0, pos[1] + 140.0])
-                g.set_param(FOLLOW_NODE, "live", bool(follow_view))
-                if not any(ln["to"] == BUILD_NODE and ln["in"] == "focus" for ln in g.links):
+            if follow_camera:
+                feeds = next((ln["from"] for ln in g.links if ln["to"] == BUILD_NODE and ln["in"] == "focus"), None)
+                if feeds is None:
+                    pos = g.nodes[BUILD_NODE].get("pos", [0.0, 0.0])
+                    if FOLLOW_NODE not in g.nodes:
+                        g.add_node("follow_camera", FOLLOW_NODE, {}, pos=[pos[0] - 220.0, pos[1] + 140.0])
                     g.connect(FOLLOW_NODE, "focus", BUILD_NODE, "focus")
+                    feeds = FOLLOW_NODE
+                if g.nodes[feeds]["type"] == "follow_camera":
+                    g.set_param(feeds, "live", bool(follow_view))
             g.set_flag(BUILD_NODE, "display", True)
 
         self._edit(f"build terrain {size:g} m at {cell:g} m", change)

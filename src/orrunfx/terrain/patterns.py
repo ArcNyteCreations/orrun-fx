@@ -8,6 +8,8 @@ position, like every fine layer.
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
 from .fmath import fcos, fsin, hash2, rehash, smoothstep, unit
@@ -87,6 +89,29 @@ def base(name: str, x, y, seed: int, salt: int) -> np.ndarray:
     raise ValueError(f"no base noise {name!r} (one of {', '.join(BASES)})")
 
 
+def _shaped(kind: str, v, hard: bool, off: float) -> np.ndarray:
+    """One octave as its kind of sum uses it."""
+    if hard and kind not in ("turbulence", "billow", "ridged", "ridged_multi"):
+        v = np.abs(v) * 2 - 1
+    if kind == "turbulence":
+        return np.abs(v) * 2 - 1
+    if kind == "billow":
+        return np.sqrt(np.abs(v)) * 2 - 1
+    if kind == "ridged":
+        return (1 - np.abs(v)) ** 2 * 2 - 1
+    if kind == "ridged_multi":
+        return np.clip(off - np.abs(v), 0, None) ** 2
+    return v
+
+
+@functools.lru_cache(maxsize=256)
+def _mean(kind: str, basis: str, hard: bool, off: float) -> float:
+    """What an octave comes to on average, over 128 x 128 places of one fixed noise."""
+    t = np.arange(128) * 0.37 + 0.11
+    X, Y = np.meshgrid(t, t)
+    return float(np.sum(_shaped(kind, base(basis, X, Y, 1, 1), hard, off))) / X.size
+
+
 def _fractal(kind: str, x, y, s: dict, seed: int, step: float) -> np.ndarray:
     """About in [-1, 1]."""
     n = max(1, int(s["octaves"]))
@@ -98,21 +123,12 @@ def _fractal(kind: str, x, y, s: dict, seed: int, step: float) -> np.ndarray:
     weight, norm = np.ones_like(total), 0.0
     f = 1.0
     for o in range(n):
-        if o and step > 0 and float(s["scale"]) / f < 2 * step:
-            break  # a wave these samples can't hold
         a = f ** -H
-        v = base(s["basis"], x * f + o * 17.31, y * f - o * 9.73, seed, 1301 + o)
-        if hard and kind not in ("turbulence", "billow", "ridged", "ridged_multi"):
-            v = np.abs(v) * 2 - 1
-        if kind == "fbm":
-            total, norm = total + a * v, norm + a
-        elif kind == "turbulence":
-            total, norm = total + a * (np.abs(v) * 2 - 1), norm + a
-        elif kind == "billow":
-            total, norm = total + a * (np.sqrt(np.abs(v)) * 2 - 1), norm + a
-        elif kind == "ridged":
-            total, norm = total + a * ((1 - np.abs(v)) ** 2 * 2 - 1), norm + a
-        elif kind == "multifractal":
+        if o and step > 0 and float(s["scale"]) / f < 2 * step:
+            v = _mean(kind, s["basis"], hard, off)  # a wave these samples can't hold: what it comes to on average
+        else:
+            v = _shaped(kind, base(s["basis"], x * f + o * 17.31, y * f - o * 9.73, seed, 1301 + o), hard, off)
+        if kind == "multifractal":
             total = total * (1 + a * 0.7 * v)
         elif kind == "hetero":  # rough where high, smooth in the valleys
             total = (off + v) if o == 0 else total + (v + off) * a * np.clip(total, 0, 2) * 0.5
@@ -121,9 +137,11 @@ def _fractal(kind: str, x, y, s: dict, seed: int, step: float) -> np.ndarray:
             total = total + weight * w
             weight = np.clip(weight * w * gain * 0.5, 0, 1)
         elif kind == "ridged_multi":
-            w = np.clip(off - np.abs(v), 0, None) ** 2 * weight
+            w = v * weight
             weight = np.clip(w * gain, 0, 1)
             total, norm = total + a * w, norm + a
+        else:
+            total, norm = total + a * v, norm + a
         f *= lac
     if kind in ("multifractal",):
         return np.clip(total - 1.0, -1, 2)
@@ -265,7 +283,7 @@ def mix(h, n, how: str, size: float) -> np.ndarray:
     return {"add": lambda: h + n, "subtract": lambda: h - n, "max": lambda: np.maximum(h, n), "min": lambda: np.minimum(h, n),
             "multiply": lambda: h * (1 + n / max(abs(size), 1e-6)), "difference": lambda: np.abs(h - n), "replace": lambda: n, "absolute": lambda: np.abs(h) + n,
             "screen": lambda: h + n - h * n / max(abs(size), 1e-6),  # adds less where the ground is high already
-            "modulo": lambda: h + n - size * np.floor((h + n) / max(abs(size), 1e-6)) if size else h + n}[how]()
+            "modulo": lambda: h + n - abs(size) * np.floor((h + n) / max(abs(size), 1e-6)) if size else h + n}[how]()
 
 
 def apply(h, x, y, s: dict, seed: int, strength, extent, step: float = 0.0) -> np.ndarray:

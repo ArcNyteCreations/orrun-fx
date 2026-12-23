@@ -1290,7 +1290,8 @@ def view_bricks(f: FieldModel, cells: int, edges: bool):
         if st is not None and getattr(st, "terrain_tile", None) is not None:
             # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size (one with fine
             # ground round the camera: its whole tile at the far cell)
-            return getattr(st, "view_store", None) or st
+            view = getattr(st, "view_store", None)  # made when the Solid view asks: a final render never does
+            return st if view is None else view()
         lo, hi = f.bounds()
         ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
         if not np.isfinite(ext) or ext <= 0:

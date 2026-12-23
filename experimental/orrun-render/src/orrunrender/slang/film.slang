@@ -1322,6 +1322,7 @@ void film_body(uint3 tid)
                     alive = false;
                     continue;
                 }
+                if (FIELD_GROUND && st == ST_PATH) s_gd_foot = gd_foot(bounce, h.t, 2.0 * tan_half / float(width));  // whatever was hit
 #if FEAT_HAIR
                 if (st == ST_PATH && h.kind == 4)
                 {
@@ -1434,7 +1435,6 @@ void film_body(uint3 tid)
                     albedo = refl4(R.g_mat_refl[m].xyz, lam);
                     if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
                     {
-                        if (FIELD_GROUND) s_gd_foot = gd_foot(bounce, h.t, 2.0 * tan_half / float(width));
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         if (FIELD_GROUND && fs.gd == 1) albedo = rgb_refl4(fs.gc, lam);
@@ -1444,7 +1444,6 @@ void film_body(uint3 tid)
                     albedo = R.g_mat_albedo[m].xyz;
                     if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles
                     {
-                        if (FIELD_GROUND) s_gd_foot = gd_foot(bounce, h.t, 2.0 * tan_half / float(width));
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         albedo = shade_colour(fs, albedo);

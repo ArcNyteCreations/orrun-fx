@@ -3313,7 +3313,11 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             for k, way in todo.items():
                 g.set_param(k, param, way)
 
-        self._edit("follow camera", change)
+        kept, self.keep_broken_edits = self.keep_broken_edits, True  # ground that can't be built must not refuse the camera's move
+        try:
+            self._edit("follow camera", change)
+        finally:
+            self.keep_broken_edits = kept
         self._undo.pop()
         self._redo[:] = redo
 

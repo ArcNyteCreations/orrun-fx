@@ -59,6 +59,13 @@ def scanned() -> bool:
     return bool(d) and any(Path(d).glob("*_disp_2k.jpg"))
 
 
+def textures() -> str:
+    """Which textures give the ground its height now: part of what a built model is known by, since the bricks hold it."""
+    import os
+
+    return os.environ.get("ORRUNFX_GROUND_DIR", "") if scanned() else ""
+
+
 def channel():
     from ..unified.bricks import VoxelChannel
 

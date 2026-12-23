@@ -139,6 +139,16 @@ def test_a_group_varies_each_side_only_when_asked():
     assert np.ptp(np.log2(v[:, 0])) > 1.2 and np.ptp(np.log2(v[:, 2])) < 0.6
 
 
+def test_every_rock_of_a_group_stands_level():
+    s = RockSpec(seed=3)
+    tall = [RG.variant(s, k, (1.0, 1.0, 1.0)) for k in range(3)]
+    parts = [build(v, RockLook(), 0.12) for v in tall]
+    rows = [(k, float(4 * k), 0.0, 0.0, 0.6 + 0.3 * k) for k in range(3)]
+    st = RG.assemble(parts, s, rows, 0.12, "g", [v.size[2] for v in tall])
+    foot = [M[2, 3] - 0.5 * np.linalg.norm(M[:, 2]) * tall[r].size[2] for M, r in zip(st.inst_xf, st.inst_ref, strict=True)]
+    np.testing.assert_allclose(foot, -0.5 * s.size[2], atol=1e-5)
+
+
 def test_rock_nodes_cook_and_say_what_is_wrong():
     from orrunfx.core import nodegraph as G
 

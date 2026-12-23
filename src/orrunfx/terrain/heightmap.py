@@ -42,12 +42,20 @@ def _exr(path: str) -> np.ndarray:
     try:
         import slangpy as spy
 
-        a = np.asarray(spy.Bitmap(path), np.float64)
-        return a if a.ndim == 2 else a[..., 0]
+        b = spy.Bitmap(path)
+        a = np.asarray(b, np.float64)
+        return a if a.ndim == 2 else a[..., _which(b.channel_names)]
     except ImportError:
         from .export import read_exr
 
-        return np.asarray(next(iter(read_exr(path).values())), np.float64)
+        layers = read_exr(path)
+        return np.asarray(layers[list(layers)[_which(list(layers))]], np.float64)
+
+
+def _which(names: list[str]) -> int:
+    """The channel that holds the height: by its name (a tile exported from here has many), a grey one, red, or the first."""
+    low = [n.lower().rsplit(".", 1)[-1] for n in names]
+    return next((low.index(k) for k in ("height", "elevation", "y", "z", "r") if k in low), 0)
 
 
 def apply(h, x, y, s: dict, strength) -> np.ndarray:

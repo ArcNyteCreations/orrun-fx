@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from ..fields import ground as FG
 from ..fields.ground import MATERIALS as FG_MATERIALS
 from ..rocks.types import TYPES as ROCK_TYPES
 from ..terrain import patterns as PT
@@ -21,7 +22,7 @@ from ..terrain import presets as TP
 from ..terrain.core import MATERIALS, Terrain
 from ..terrain.shapes import MASK_SOURCES, MASK_USES, SHAPE_MODES, SHAPES, SPLINE_KINDS, TerrainError, parse_points
 from .follow_nodes import FOCUS_IN
-from .nodegraph import GraphError, Socket, node
+from .nodegraph import KEY_EXTRA, GraphError, Socket, node, node_type
 from .params import ParamSpec
 
 TERRAIN_IN = Socket("terrain", "terrain")
@@ -310,7 +311,7 @@ def _terrain_noise(ctx, inputs, p):
 def _noise_v2(p: dict) -> dict:
     """The old node is one of the new one's patterns; its own look comes from another sum, so a scene keeps version 1
     until its owner upgrades the node."""
-    return {k: p[k] for k in ("type", "amplitude", "scale", "octaves") if k in p}
+    return {**node_type("terrain_noise", 2).defaults, **{k: p[k] for k in ("type", "amplitude", "scale", "octaves") if k in p}}
 
 
 @node("terrain_noise", "Terrain Noise", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
@@ -496,7 +497,7 @@ _V2 = {
 def _v2_from_1(p: dict) -> dict:
     """The old node's tile as it was: no fine ground, no relief, the textures only as shading."""
     q = {k: p[k] for k in ("center", "size", "cell") if k in p}
-    return {**q, "hero": False, "depth": 0.0, "relief": 0.0, "patches": 0.0, "tint": 0.0}
+    return {**node_type("terrain_to_field", 2).defaults, **q, "hero": False, "depth": 0.0, "relief": 0.0, "patches": 0.0, "tint": 0.0}
 
 
 @node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
@@ -511,7 +512,6 @@ def _terrain_to_field_2(ctx, inputs, p):
     camera, and rocks into Rocks to place them where Terrain Scatter says. Polygons only on export."""
     from splatchar.model.recipe import EXTERNALS
 
-    from ..fields import ground as FG
     from ..fields.model import FieldModel
     from ..terrain import focus as TF
     from ..terrain import ground as TG
@@ -527,7 +527,7 @@ def _terrain_to_field_2(ctx, inputs, p):
     box = (cx - half, cy - half, cx + half, cy + half)
     focus = inputs.get("focus")
     rocks = [f for f in (inputs.get("rocks") or []) if f is not None]
-    key = hashlib.sha1(json.dumps([TG.VERSION, t.key(), box, {k: p[k] for k in _V2 if k != "center"}, focus,
+    key = hashlib.sha1(json.dumps([TG.VERSION, t.key(), box, {k: p[k] for k in _V2 if k != "center"}, focus, FG.textures(),
                                    [f.key() for f in rocks]], default=list).encode()).hexdigest()[:20]
     shape = EXTERNALS.get("import-terrain-" + key)
     if shape is None:
@@ -590,3 +590,6 @@ def terrain_of(value) -> Terrain | None:
     """The terrain a node output holds, if any."""
     return value if isinstance(value, Terrain) else None
 
+
+
+KEY_EXTRA["terrain_to_field"] = lambda run, node_id: FG.textures()  # installing the scanned surfaces cooks it again

@@ -160,6 +160,13 @@ def test_scattered_rocks_stand_in_the_ground(hills):
     h = TG.reader(t, 0.25)
     assert (foot[:, 2] < h(foot[:, 0], foot[:, 1])).all()
     assert (ctr[:, 2] > h(ctr[:, 0], ctr[:, 1])).all()
+    solid = st.view_store()  # the Solid view traces one plain store: the rocks are in its bricks
+    assert not solid.refs and solid.cell < 1.0 and len(solid.levels) <= 8
+    big = M[:, 0, 0] ** 2 + M[:, 1, 0] ** 2 + M[:, 2, 0] ** 2 > 0.5
+    assert (solid.sample_sdf(ctr[big]) < 0).all()
+    from orrunfx.app.field_store import pack
+
+    assert pack(solid)["levels"] == len(solid.levels)
 
 
 def test_stretches_of_a_long_way_hold_the_same_bricks(hills):
@@ -194,6 +201,102 @@ def test_follow_camera_keeps_up_with_the_camera_and_undo():
     assert TF.parse(path())[0][0, 1:3] == pytest.approx([8, 6])
     e.undo()
     assert path() == first
+
+
+def test_the_camera_moves_even_when_its_ground_cannot_be_built(monkeypatch):
+    """Ground that fails to build where the camera goes leaves the camera free, and says which node is in trouble."""
+    e = Engine()
+    e.create_node("terrain_macro", "m", {"size": 32, "steps": 2})
+    b = e.terrain_build(size=16.0, cell=2.0, fine=1.0, follow_camera=True, node="m")["node"]
+    cam = lambda x: {"eye": [x, 0.0, 20.0], "target": [5.0, 0.0, 0.0]}  # noqa: E731
+    e.set_render_settings(camera=cam(0.0))
+    e.create_node("field_to_mesh", "mesh", {"resolution": 16})
+    e.connect(b, "field", "mesh", "field")
+    e.create_node("copy_to_points", "stones")
+    e.connect("mesh", "geometry", "stones", "geometry")
+    e.create_node("rigid_solver", "solver")
+    if not any(n["type"] == "output" for n in e.scene.graph["nodes"].values()):
+        e.create_node("output", "output")
+    e.connect("solver", "state", "output", "solvers")
+    e.connect("stones", "objects", "solver", "objects")  # now the scene itself is made from the ground
+
+    def broken(*a, **k):
+        raise ValueError("too fine")
+
+    monkeypatch.setattr(TG, "build", broken)
+    out = e.set_render_settings(camera=cam(9.0))
+    assert e.get_render_settings()["camera"]["eye"][0] == 9.0
+    assert out["broken"]["node"] == b
+    assert not e.keep_broken_edits
+
+
+def test_building_again_keeps_a_follow_camera_of_your_own():
+    e = Engine()
+    e.create_node("terrain_macro", "m", {"size": 32, "steps": 2})
+    e.create_node("follow_camera", "mine")
+    b = e.terrain_build(size=64.0, cell=2.0, node="m")["node"]
+    e.connect("mine", "focus", b, "focus")
+    feeds = lambda: [ln["from"] for ln in e.scene.graph["links"] if ln["to"] == b and ln["in"] == "focus"]  # noqa: E731
+    e.terrain_build(size=64.0, cell=2.0, node="m")
+    assert feeds() == ["mine"]
+    e.terrain_build(size=64.0, cell=2.0, follow_view=True, node="m")
+    assert feeds() == ["mine"] and e.scene.graph["nodes"]["mine"]["params"]["live"] is True
+    assert sum(n["type"] == "follow_camera" for n in e.scene.graph["nodes"].values()) == 1
+
+
+def test_fine_ground_on_an_older_terrain_node_brings_it_up_to_date():
+    e = Engine()
+    e.load_scene(str(SCENES / "format28-terrain-v1.orrun"))
+    g = e.scene.graph
+    g["nodes"]["terrain_build"] = g["nodes"].pop("field")
+    for ln in g["links"]:
+        ln.update({k: "terrain_build" for k in ("from", "to") if ln[k] == "field"})
+    src = next(ln["from"] for ln in g["links"] if ln["to"] == "terrain_build")
+    e.terrain_build(size=32.0, cell=1.0, fine=0.25, node=src)
+    n = e.scene.graph["nodes"]["terrain_build"]
+    assert n["version"] == 2 and n["params"]["near"] == 0.25
+
+
+def test_every_node_with_a_newer_version_can_be_upgraded():
+    for name, versions in G.NODE_VERSIONS.items():
+        for v, t in versions.items():
+            if t.upgrade is not None and v - 1 in versions:
+                assert set(t.upgrade(dict(versions[v - 1].defaults))) == set(t.params), f"{name} {v}"
+
+
+def test_a_zoom_alone_keeps_its_keys():
+    """A lens change with the camera still is part of the way, so the ground gets finer for it."""
+    t = np.arange(21.0)
+    R = np.zeros((21, 8))
+    R[:, 0], R[:, 3], R[:, 4], R[:, 7] = t, 2.0, 5.0, np.where(t < 10, 50, 50 - 4 * (t - 10))
+    assert len(TF._thin(R, 0.05)) > 2
+
+
+def test_installing_the_scanned_surfaces_builds_the_ground_again(monkeypatch, tmp_path):
+    e = Engine()
+    e.create_node("rock", "r", {"cell": 0.3})
+    g = G.Graph(e.scene.graph)
+    monkeypatch.delenv("ORRUNFX_GROUND_DIR", raising=False)
+    plain = G.KEY_EXTRA["rock"](g, "r")
+    (tmp_path / "x_disp_2k.jpg").write_bytes(b"")
+    monkeypatch.setenv("ORRUNFX_GROUND_DIR", str(tmp_path))
+    assert G.KEY_EXTRA["rock"](g, "r") != plain != G.KEY_EXTRA["terrain_to_field"](g, "r")
+
+
+@pytest.mark.parametrize("kind", ["fbm", "hybrid", "ridged_multi", "hetero", "multifractal", "billow"])
+def test_a_pattern_keeps_its_height_when_sampled_coarsely(kind):
+    """Octaves finer than the samples count as their average, so far ground stands as high as near ground."""
+    x, y = (v.ravel() for v in np.meshgrid(np.linspace(0, 400, 90), np.linspace(0, 400, 90)))
+    s = {"kind": kind, "scale": 60.0, "octaves": 7}
+    fine, coarse = (PT.pattern(x, y, s, 3, step) for step in (0.05, 6.0))
+    assert abs(fine.mean() - coarse.mean()) < 0.12 * max(np.ptp(fine), 1e-9)
+
+
+def test_an_exr_is_read_by_the_name_of_its_channel():
+    from orrunfx.terrain.heightmap import _which
+
+    assert _which(["A", "flow", "height"]) == 2 and _which(["B", "G", "R"]) == 2 and _which(["tile.Y"]) == 0
+    assert _which(["depth"]) == 0
 
 
 def test_the_ground_can_follow_the_view_without_undo_steps():

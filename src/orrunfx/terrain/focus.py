@@ -119,6 +119,8 @@ def _thin(R: np.ndarray, far: float = 0.05) -> np.ndarray:
             continue
         t = ((R[a + 1:b, 0] - R[a, 0]) / (R[b, 0] - R[a, 0]))[:, None]
         e = np.abs(R[a + 1:b, 1:7] - (R[a, 1:7] * (1 - t) + R[b, 1:7] * t)).max(1)
+        zoom = np.abs(R[a + 1:b, 7] - (R[a, 7] * (1 - t[:, 0]) + R[b, 7] * t[:, 0])) * 0.05  # a degree of lens counts as 5 cm
+        e = np.maximum(e, zoom)
         i = int(e.argmax())
         if e[i] > far:
             keep[a + 1 + i] = True

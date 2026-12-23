@@ -7,13 +7,14 @@ import hashlib
 import json
 from dataclasses import asdict
 
+from ..fields import ground as FG
 from ..rocks import group as RG
 from ..rocks import presets as RP
 from ..rocks.bricks import RockLook
 from ..rocks.shape import FORMS, RockSpec, with_
 from ..rocks.types import TYPES
 from .field_nodes import FIELD_OUT
-from .nodegraph import GraphError, node
+from .nodegraph import KEY_EXTRA, GraphError, node
 from .params import ParamSpec
 
 VERSION = 1  # of the shapes: bump when the same settings give another rock
@@ -60,7 +61,7 @@ def make(ctx, spec: RockSpec, look: RockLook, cell: float, p: dict) -> dict:
     rows = RG.placed(spec, n, float(p["spread"]), float(p["size_vary"]), spec.seed, min(int(p["variants"]), n)) if n > 1 else None
 
     def one(s: RockSpec):
-        key = "rock-" + hashlib.sha1(json.dumps([VERSION, asdict(s), asdict(look), float(cell)]).encode()).hexdigest()[:20]
+        key = "rock-" + hashlib.sha1(json.dumps([VERSION, asdict(s), asdict(look), float(cell), FG.textures()]).encode()).hexdigest()[:20]
         shape = EXTERNALS.get("import-" + key)
         return shape if shape is not None else StoreShape(build(s, look, float(cell), name=ctx.node_id), key).register()
 
@@ -68,11 +69,12 @@ def make(ctx, spec: RockSpec, look: RockLook, cell: float, p: dict) -> dict:
         if rows is None:
             shape = one(spec)
         else:
-            parts = [one(RG.variant(spec, k, p["axis_vary"])) for k in range(min(int(p["variants"]), n))]
+            kinds = [RG.variant(spec, k, p["axis_vary"]) for k in range(min(int(p["variants"]), n))]
+            parts = [one(s) for s in kinds]
             key = "rocks-" + hashlib.sha1(json.dumps([[s.ref for s in parts], rows]).encode()).hexdigest()[:20]
             shape = EXTERNALS.get("import-" + key)
             if shape is None:
-                shape = StoreShape(RG.assemble([s.store for s in parts], spec, rows, cell, ctx.node_id), key)
+                shape = StoreShape(RG.assemble([s.store for s in parts], spec, rows, cell, ctx.node_id, [s.size[2] for s in kinds]), key)
                 shape.parts = parts  # holds the variants, so another size or spread reuses them
                 shape = shape.register()
         return {"field": FieldModel({ctx.node_id: {"kind": "external", "ref": shape.ref}}, ctx.node_id)}
@@ -141,3 +143,7 @@ def _rock_preset(ctx, inputs, p):
     spec = with_(spec, size=tuple(k * a for a in spec.size), joints=k * spec.joints)
     look = replace(look, moss=min(look.moss + float(p["moss"]), 1.0), snow=min(look.snow + float(p["snow"]), 1.0))
     return make(ctx, spec, look, k * cell / float(p["detail"]), p)
+
+
+for _t in ("rock", "rock_preset"):
+    KEY_EXTRA[_t] = lambda run, node_id: FG.textures()  # installing the scanned surfaces cooks these again

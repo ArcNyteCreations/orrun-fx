@@ -16,6 +16,7 @@ What makes the rings one surface:
 from __future__ import annotations
 
 import hashlib
+import functools
 import math
 import os
 import threading
@@ -33,6 +34,7 @@ from .core import MATERIALS, Terrain
 from .fmath import bicubic, bilinear, smoothstep
 from .noise import fbm, gradient
 from .shapes import polyline_query
+from .view import with_rocks
 
 VERSION = 1  # of the built ground: bump when the same settings give other bricks
 BRICK = 8
@@ -623,9 +625,12 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
         c = np.array(sh.cells)[k]
         keep = big[which] * size >= 2 * c
         if sp.relief > 0:
-            W = L["materials"]
-            W = sh._patches(W, pos[:, 0], pos[:, 1], float(sh.cells[0])) if sp.patches > 0 else W
-            z = z + sp.relief * (W * RELIEF).sum(-1) * sh._relief(pos[:, 0], pos[:, 1], float(sh.cells[0]))
+            z = z.copy()
+            for ring in np.unique(k):  # the ground's own bumps there: a coarse ring leaves the small ones out
+                on, cl = k == ring, float(sh.cells[ring])
+                x_, y_, W = pos[on, 0], pos[on, 1], L["materials"][on]
+                W = sh._patches(W, x_, y_, cl) if sp.patches > 0 else W
+                z[on] += sp.relief * (W * RELIEF).sum(-1) * sh._relief(x_, y_, cl)
         w, x, y, q = pts["orient"].T
         R = np.stack([1 - 2 * (y * y + q * q), 2 * (x * y - w * q), 2 * (x * q + w * y),
                       2 * (x * y + w * q), 1 - 2 * (x * x + q * q), 2 * (y * q - w * x),
@@ -648,7 +653,7 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
 
 def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain", rocks=()):
     """The ground over ``box`` (x0, y0, x1, y1) as an assembly store, with ``rocks`` (stores) where the terrain's scatter
-    stages put them. Its ``view_store`` is the whole tile at the
+    stages put them. Its ``view_store()`` is the whole tile at the
     far cell, for the Solid view; ``terrain_tile`` its heights, for the map card."""
     from ..unified.bricks import BrickStore
 
@@ -682,12 +687,12 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
     root = BrickStore(np.array([box[0], box[1], z0], np.float64), cell, [], lipschitz=1.0, dense_top=False, name=name)
     for r in refs:
         root.instance(r, np.eye(3, 4)[None])
-    if len(rocks):
-        for st, M in zip(rocks, place_rocks(sh, box, list(rocks)), strict=True):
-            if len(M):
-                root.instance(st, M)
+    placed = place_rocks(sh, box, list(rocks)) if len(rocks) else []
+    for st, M in zip(rocks, placed, strict=True):
+        if len(M):
+            root.instance(st, M)
     root.lipschitz = max(r.lipschitz for r in root.refs)
-    root.view_store = whole
+    root.view_store = functools.cache(lambda: with_rocks(whole, list(rocks), placed))
     root.terrain_tile = HeightTile.encode(H, i0, j0, cell)
     whole.terrain_tile = root.terrain_tile
     return root
