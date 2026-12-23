@@ -2,7 +2,6 @@
 shaded, against the texture statistics of the three Commons reference photos. No render, no GPU."""
 
 import json
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -13,27 +12,10 @@ pytest.importorskip("scipy")
 
 from orrunrender.bench import relief_fit as F  # noqa: E402
 
-TARGETS = Path(__file__).parent / "data" / "relief_photo_targets.json"  # measured from the photos: main() below
-
-
-def _measure(kinds) -> dict:
-    from orrunrender.bench import fr7, fr7_grown
-
-    names = {F.PHOTO_OF[k] for k in kinds}
-    got = fr7_grown.load_photos(fr7._fetch, fr7.cache_dir() / "photos", log=print, names=names)
-    missing = names - set(got)
-    assert not missing, f"Commons photos did not download: {sorted(missing)} (network; the CI doctor re-runs it)"
-    return F.targets_of(got)
-
-
-def _targets() -> dict:
-    """The photos' envelopes: the saved ones, since Wikimedia limits downloads from shared addresses such as CI's. A kind
-    that is not saved yet is measured from its photo and shown in the test's warnings, to be added to the file."""
-    saved = json.loads(TARGETS.read_text(encoding="utf-8"))
-    new = _measure(set(F.PHOTO_OF) - set(saved))
-    if new:
-        warnings.warn(f"add to {TARGETS.name}: {json.dumps(new)}", stacklevel=1)
-    return {**saved, **new}
+# The photos' envelopes, measured by main() below from Commons' 3840 px copies, the ones relief_fit.D1_MEASURED was scored
+# on (the full-size files score up to 0.3 higher, with the same relief). Saved, since Wikimedia limits downloads from
+# shared addresses such as CI's
+TARGETS = Path(__file__).parent / "data" / "relief_photo_targets.json"
 
 
 def test_patch_is_the_recipes_relief():
@@ -65,7 +47,7 @@ def test_shipped_relief_against_the_commons_photo_envelopes():
     """The target is every photo inside Z_MAX; D1 reached it on the back of the hand only (relief_fit.D1_MEASURED,
     the misses are on the fit board for D3). This holds the relief to no worse than that, and the back of the hand
     inside the target."""
-    rows = F.gate(_targets())
+    rows = F.gate(json.loads(TARGETS.read_text(encoding="utf-8")))
     print({k: (v["scale"], v["max_z"], v["pass"], v["z"]) for k, v in rows.items()})
     worse = {k: v for k, v in rows.items() if not v["no_worse"]}
     assert not worse, worse
@@ -74,7 +56,17 @@ def test_shipped_relief_against_the_commons_photo_envelopes():
 
 def main() -> None:
     """Measure the photos again (after a change to relief_fit's statistics, crops or photos)."""
-    TARGETS.write_text(json.dumps(_measure(F.PHOTO_OF), indent=1) + "\n", encoding="utf-8")
+    from PIL import Image
+
+    from orrunrender.bench import fr7, fr7_grown
+
+    got = {}
+    for name in F.PHOTO_OF.values():
+        folder, file = fr7_grown.PHOTOS[name][0].split("/commons/")[1].rsplit("/", 1)
+        url = f"https://thumb.wikimedia.org/wikipedia/commons/thumb/{folder}/{file}/3840px-{file}"
+        path = fr7_grown._fetch_patiently(fr7._fetch, url, fr7.cache_dir() / "photos-3840" / file)
+        got[name] = np.asarray(Image.open(path).convert("RGB"), np.uint8)
+    TARGETS.write_text(json.dumps(F.targets_of(got), indent=1) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

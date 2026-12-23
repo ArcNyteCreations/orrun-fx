@@ -226,8 +226,8 @@ DRIFT = 0.15  # seed and photo-copy (thumbnail vs original) spread allowed above
 
 
 def targets_of(photos: dict[str, np.ndarray]) -> dict[str, dict]:
-    """The ``photo_targets`` of every kind whose photo is given (``photos``: ``fr7_grown.PHOTOS`` names -> uint8 arrays)."""
-    return {k: photo_targets(photos[name], KINDS[k], ROI[name]) for k, name in PHOTO_OF.items() if name in photos}
+    """Every kind's ``photo_targets`` from its photo (``photos``: ``fr7_grown.PHOTOS`` names -> uint8 arrays)."""
+    return {k: photo_targets(photos[name], KINDS[k], ROI[name]) for k, name in PHOTO_OF.items()}
 
 
 def gate(targets: dict[str, dict], seed: int = 7) -> dict[str, dict]:

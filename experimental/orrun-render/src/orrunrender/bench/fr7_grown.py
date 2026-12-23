@@ -811,15 +811,13 @@ def _fetch_patiently(fetch, url: str, dst: Path, log=print, waits=(30, 90, 240),
     raise AssertionError("unreachable")
 
 
-def load_photos(fetch, cache: Path, log=print, names=None) -> dict[str, np.ndarray]:
-    """The reference photos (or only ``names``) as uint8 arrays (``fetch(url, path)`` downloads once into ``cache``); a
-    photo that won't download is left out (its shot then fails)."""
+def load_photos(fetch, cache: Path, log=print) -> dict[str, np.ndarray]:
+    """The reference photos as uint8 arrays (``fetch(url, path)`` downloads once into ``cache``); a photo that won't
+    download is left out (its shot then fails)."""
     from PIL import Image
 
     got = {}
     for name, (url, _credit) in PHOTOS.items():
-        if names is not None and name not in names:
-            continue
         try:
             p = _fetch_patiently(fetch, url, cache / Path(url).name, log)
             got[name] = np.asarray(Image.open(p).convert("RGB"), np.uint8)
