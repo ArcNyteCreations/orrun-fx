@@ -16,7 +16,7 @@ class Recipe:
 
     nodes: list = field(default_factory=list)  # (key, type, params, {channel: expression})
     links: list = field(default_factory=list)  # (from, output, to, input)
-    sliders: list = field(default_factory=list)  # (key.param, label)
+    sliders: list = field(default_factory=list)  # (key.param, label), and a heading if it has one
 
     def add(self, key: str, type_: str, params: dict | None = None, after: str | None = None, out: str = "geometry",
             into: str = "geometry", **expr) -> str:

@@ -68,7 +68,7 @@ jobs:
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Open Image Denoise (the oidn component; the film preview's denoiser, as in the installed app)
         timeout-minutes: 10
-        run: for i in 1 2 3; do "$VPY" -m orrunfx.components.cli install oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+        run: for i in 1 2 3; do "$VPY" -m orrunfx.components.cli install --missing oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done
       - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 95

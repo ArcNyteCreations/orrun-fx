@@ -111,6 +111,7 @@ class Sheet:
     level: np.ndarray | None
     rest: np.ndarray | None
     normals: np.ndarray | None
+    tint: np.ndarray | None = None  # light, not a surface's colour: linear
 
 
 @dataclass
@@ -198,7 +199,8 @@ def parts(g: Geometry | None) -> Parts:
                 d, np.asarray(g.P[idx], np.float64), inv.reshape(-1, 3),
                 _attr(g, "energy", idx, 1, 1.0) if g.has_attrib("point", "energy") else None,
                 _attr(g, "rest", idx, 3, 0.0) if g.has_attrib("point", "rest") else None,
-                _attr(g, "N", idx, 3, 0.0) if g.has_attrib("point", "N") else None))
+                _attr(g, "N", idx, 3, 0.0) if g.has_attrib("point", "N") else None,
+                np.maximum(_attr(g, "Cd", idx, 3, 1.0), 0.0) if d.get("tinted") and g.has_attrib("point", "Cd") else None))
         elif kind == "black_hole":
             out.holes += [(d, np.asarray(g.P[g.prim_points(int(i))])) for i in which]
         elif kind == "portal":

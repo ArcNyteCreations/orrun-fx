@@ -42,35 +42,43 @@ class EffectCommands:
             _check(V.check_number, v, "position", -1e5, 1e5)
         _check(V.check_number, size, "size", 1e-3, 1e4)
         r = recipe(kind, pos, size)
-        base = name or kind
-        made: dict[str, str] = {}
-        data = self.scene.graph
-        taken = set(data["nodes"]) | set(N.nets(data)) | set(self.scene.object_names())
-        n, sid = 2, base
-        while sid in taken:
-            sid, n = f"{base}_{n}", n + 1
+        got = add_recipe(self, r, name or kind, EFFECTS[kind].label)
+        return {**got, "kind": kind}
 
-        def change(g: G.Graph) -> None:
-            xs = [v["pos"] for k, v in g.nodes.items() if N.KEY not in v]
-            at = [0.0, max((p[1] for p in xs), default=-110.0) + 110.0]
-            rec = N.editable(g)
-            rec[sid] = {"label": EFFECTS[kind].label, "pos": at, "params": []}
-            for key, type_, params, _expr in r.nodes:
-                made[key] = g.add_node(type_, g.unique_id(f"{sid}_{key}"), params)
-                g.edit_node(made[key])[N.KEY] = sid
-            for a, out, b, inp in r.links:
-                g.connect(made[a], out, made[b], inp)
-            for key, _t, _p, expr in r.nodes:
-                for channel, text in expr.items():
-                    g.set_expression(made[key], channel, text.format_map(made))
-            _lay_out(g, list(made.values()))
-            for target, label in r.sliders:
-                key, _, p = target.partition(".")
-                rec[sid]["params"].append(N.promotion(rec[sid], f"{made[key]}.{p}", None, label, None, label))
 
-        self._edit(f"add {EFFECTS[kind].label.lower()}", change)
-        return {"net": sid, "kind": kind, "nodes": made,
-                "params": {i["name"]: i["target"] for i in N.nets(self.scene.graph)[sid]["params"]}}
+def add_recipe(engine: Any, r: Any, base: str, label: str) -> dict:
+    """Add a recipe (effect_presets.py) as a subnet named after ``base``, in one undo step."""
+    from .commands import CommandError
+
+    if "." in base:
+        raise CommandError(f"the name {base!r} has a dot in it, which parts a node from its setting; leave it out")
+    made: dict[str, str] = {}
+    data = engine.scene.graph
+    taken = set(data["nodes"]) | set(N.nets(data)) | set(engine.scene.object_names())
+    n, sid = 2, base
+    while sid in taken:
+        sid, n = f"{base}_{n}", n + 1
+
+    def change(g: G.Graph) -> None:
+        xs = [v["pos"] for k, v in g.nodes.items() if N.KEY not in v]
+        at = [0.0, max((p[1] for p in xs), default=-110.0) + 110.0]
+        rec = N.editable(g)
+        rec[sid] = {"label": label, "pos": at, "params": []}
+        for key, type_, params, _expr in r.nodes:
+            made[key] = g.add_node(type_, g.unique_id(f"{sid}_{key}"), params)
+            g.edit_node(made[key])[N.KEY] = sid
+        for a, out, b, inp in r.links:
+            g.connect(made[a], out, made[b], inp)
+        for key, _t, _p, expr in r.nodes:
+            for channel, text in expr.items():
+                g.set_expression(made[key], channel, text.format_map(made))
+        _lay_out(g, list(made.values()))
+        for target, title, *group in r.sliders:
+            key, _, p = target.partition(".")
+            rec[sid]["params"].append(N.promotion(rec[sid], f"{made[key]}.{p}", None, title, group[0] if group else None, title))
+
+    engine._edit(f"add {label.lower()}", change)
+    return {"net": sid, "nodes": made, "params": {i["name"]: i["target"] for i in N.nets(engine.scene.graph)[sid]["params"]}}
 
 
 def _lay_out(g: G.Graph, ids: list[str]) -> None:

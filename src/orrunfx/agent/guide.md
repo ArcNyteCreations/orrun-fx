@@ -427,6 +427,18 @@ create_tap(preset="drain", name="plughole", position=[0, 0, 0.03])
 water_from_model(node="jug", use="inflow", litres=2)   # any field model: use="body" fills it, "outflow" drains through it
 ```
 
+### Game windows in the scene: status, level up, quests, warnings
+
+`create_window` adds a glowing window as a subnet of ordinary nodes: kinds and looks from `list_windows`. Texts, rows, bars and timing are settings on the nodes its reply names; `move_in_window` and `take_from_window` rearrange it. `docs/WINDOWS.md` has the marks for texts (`[b]`, `[gold]`, `:heart:`, `{a}`) and rows (`Name | value`, `# heading`, `> note`, `---`, `12 -> 15`).
+
+```python
+w = create_window(kind="level_up", look="system", position=[0, 0, 1.4])
+set_node_param(name=w["nodes"]["gains"], param="rows", value="Strength | 12 -> 14\\nAgility | 17 -> 20")
+set_node_param(name=w["window"], param="start", value=10)       # opens at frame 10 and writes itself
+bar = add_to_window(window=w["net"], part="bar", params={"label": "Health", "value": 80})
+set_keyframe(node=bar["node"], param="value", frame=30, value=80)
+```
+
 ### Forces: wind, vortex, magnet
 
 `create_force` puts a wind, a fan, a whirlwind, a whirlpool or a magnet in the scene. Every simulation near it feels it with no wiring: rigid bodies, cloth, hair, sand and snow, water, smoke. A force points along its own Z (`rotation` in degrees; `[0, 90, 0]` is +X, `[0, 0, 0]` up).

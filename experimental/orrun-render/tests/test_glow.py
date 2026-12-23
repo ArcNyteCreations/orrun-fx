@@ -203,3 +203,41 @@ def test_a_lens_pulls_the_picture_towards_its_middle_without_a_seam():
     x, light = spot(s - way, z, 0.05)  # (weak enough that the light shows once, not as a ring)
     assert light > 0 and x == pytest.approx(s, abs=0.03)
     assert spot(1.1, z, 0.2)[0] == pytest.approx(spot(1.1, z, 0.0)[0], abs=1e-3)  # past the outline: untouched
+
+
+def test_colours_per_vertex_are_the_same_as_sheets_of_each_colour():
+    """One sheet with a tint against two sheets with colours of their own, and a wall lit by them."""
+    red, blue = (1.0, 0.1, 0.02), (0.05, 0.2, 0.9)
+
+    def scene(tinted: bool):
+        sc = _scene(40, position=(0.0, -4.0, 1.0), target=(0.0, 0.0, 0.9))
+        halves = [quad((x, 0.0, 0.4), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)) for x in (-1.0, 0.0)]
+        kw = dict(brightness=2.0, amount=0.0, rim=0.0, opacity=0.5)
+        if tinted:
+            (v0, t0), (v1, t1) = halves
+            sc.add_energy(np.concatenate([v0, v1]), np.concatenate([t0, np.asarray(t1) + len(v0)]), colour=(1.0, 1.0, 1.0),
+                          colour2=(1.0, 1.0, 1.0), tint=np.repeat([red, blue], [len(v0), len(v1)], 0), **kw)
+        else:
+            for (v, t), c in zip(halves, (red, blue), strict=True):
+                sc.add_energy(v, t, colour=c, colour2=c, **kw)
+        return sc
+
+    a, b = (glow.proxies([], scene(k).energy) for k in (True, False))
+    assert sum(p[2] for p in a) == pytest.approx(sum(p[2] for p in b), rel=1e-5)
+    one, two = (_film(scene(k), spp=16) for k in (True, False))
+    assert np.abs(one - two).mean() < 0.01 and np.abs(one[14:22, 12:18] - two[14:22, 12:18]).max() < 0.02
+    floor = one[-8:]
+    assert floor[:, :16, 0].mean() > floor[:, -16:, 0].mean() and floor[:, -16:, 2].mean() > floor[:, :16, 2].mean()  # each half lights its side
+
+
+def test_a_tint_is_checked_and_packs_exactly_enough():
+    v, t = quad((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    with pytest.raises(ValueError):
+        EnergySurface(v, t, tint=np.zeros((3, 3)))
+    c = np.array([[0.0, 0.001, 4.0], [1.0, 2.0, 3.0], [0.5, 0.25, 0.125], [4.0, 4.0, 4.0]])
+    e = EnergySurface(v, t, tint=c)
+    q = e.packed_tint().astype(np.float64)
+    g = np.floor(q[:, 1] / 4096.0)
+    back = (np.stack([q[:, 0], g, q[:, 1] - 4096.0 * g], 1) / 4095.0) ** 2 * e.brightest()
+    assert np.abs(back - c).max() < 0.002
+    assert EnergySurface(v, t).rows(0, 0)[6, 1] == 0.0 and not EnergySurface(v, t).packed_tint().any()

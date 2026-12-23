@@ -8,14 +8,7 @@ import pytest
 pytest.importorskip("slangpy")
 
 
-@pytest.fixture(scope="module", autouse=True)
-def vulkan():
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
+pytestmark = pytest.mark.usefixtures("vulkan")
 
 
 def _dam(height, seconds, dx=0.04, **kw):

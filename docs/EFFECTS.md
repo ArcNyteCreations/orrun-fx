@@ -1,7 +1,9 @@
 # Energy effects
 
 Shields, portals, beams, lightning, magic, shock waves and black holes, built from nodes and drawn by our own renderer:
-in the still Rendered view and in final renders. Lit and Solid views show their points, curves and outlines.
+in the still Rendered view and in final renders. Lit and Solid views show their points, curves and outlines, and windows as flat faces;
+so does the Rendered view while it moves, for windows.
+Glowing game windows (status, level up, warnings) have a page of their own: [WINDOWS.md](WINDOWS.md).
 
 ## Ready effects
 
@@ -40,6 +42,8 @@ goes on into an output is drawn once.
 - **Energy Surface.** Turns any faces into a sheet of light: pattern, rim, a bright line where it touches things,
   distortion of what is behind it. *Distortion* shimmers like hot air; *Lens* bends light smoothly towards the middle of a
   tube or ball. For a bent-light frame wire a portal's **Edge** into Curve Tube, then Energy Surface with Brightness 0 and a Lens.
+  *Colours from points* multiplies its colours by the
+  points' `Cd`, so one sheet can have many; the ready [windows](WINDOWS.md) use it.
   **Shell** makes the shape to wire in for anything else: a skin round an object (a field goes through Field to Mesh first), a
   ball round each particle, a tube round each curve. Points wired into **Hits** send out rings.
 - **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire (all gas domains share the first one's),
