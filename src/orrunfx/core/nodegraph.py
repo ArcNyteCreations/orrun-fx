@@ -2073,6 +2073,7 @@ from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put 
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
 from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
+from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
