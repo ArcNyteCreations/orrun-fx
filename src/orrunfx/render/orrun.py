@@ -919,7 +919,7 @@ class Settings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
-    # format 26: glare on the finished picture (orrunrender.glare)
+    # format 27: glare on the finished picture (orrunrender.glare)
     glare: float = 0.0
     glare_size: float = 0.03
     glare_streaks: int = 0

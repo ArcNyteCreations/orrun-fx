@@ -4787,6 +4787,60 @@ def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 
     """
 
 
+# --- flesh -----------------------------------------------------------------------------------------------
+
+def flesh_info(name: str) -> dict[str, Any]:
+    """
+    How far a character's flesh is set up: on or off, why it can't be (``refusal``), whether its anatomy is fitted and
+    its tissue built, the settings and sliders (0..1), and the last test poses' findings.
+
+    [group: flesh; reads only]
+    """
+
+def flesh_setup(name: str, quality: str = 'draft') -> dict[str, Any]:
+    """
+    Give a character simulated muscle, fat and skin: fits real bones and muscles inside its body, fills it with tissue
+    and switches it on. Nothing to place by hand. ``quality``: draft (quick looks) or final. The first time takes a few
+    minutes; it is kept beside the character's package. One undo step.
+
+    [group: flesh; changes the scene (undoable)]
+    """
+
+def flesh_set(name: str, sliders: dict | None = None, settings: dict | None = None) -> dict[str, Any]:
+    """
+    Change how a character's flesh feels: ``sliders`` 0..1 (flex, firmness, softness, skin, smooth) and/or solver
+    ``settings`` by name (see flesh_info). One undo step.
+
+    [group: flesh; changes the scene (undoable)]
+    """
+
+def flesh_part(name: str, part: str, values: dict | None = None, both: bool = True) -> dict[str, Any]:
+    """
+    Settings of one muscle or breast, on top of the whole body's. ``values``: size, firmness and strength of a muscle;
+    size, firmness, support and bounce of a breast (1 is as measured, support 0 is bare), and
+    all but size of "Male genitals", where the mesh has them; None puts it back to usual.
+    ``both``: the same part on the other side too. One undo step. Returns the part's settings, their limits and usual.
+
+    [group: flesh; changes the scene (undoable)]
+    """
+
+def flesh_test(name: str, moves: list | None = None, frames: int = 12) -> dict[str, Any]:
+    """
+    Play the test poses on a character's flesh (side, front, down, elbow, squat, or some of them) and measure them.
+    Each says what it ``misses`` and how to fix it. Changes nothing in the scene.
+
+    [group: flesh; reads only]
+    """
+
+def flesh_remove(name: str) -> dict[str, Any]:
+    """
+    Switch a character's simulated flesh off: it goes back to the skin it had before (it keeps its body, rig and keys;
+    the fitted anatomy stays on disk). One undo step.
+
+    [group: flesh; changes the scene (undoable)]
+    """
+
+
 # --- library ---------------------------------------------------------------------------------------------
 
 def library_search(words: str = '', kind: str = '', tags: list | None = None, mine: bool = False, favourites: bool = False, recent: bool = False, online: bool = False, limit: int = 60) -> dict:

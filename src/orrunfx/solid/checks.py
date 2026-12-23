@@ -7,8 +7,9 @@ from __future__ import annotations
 import numpy as np
 
 
-def crossings(x: np.ndarray, tris: np.ndarray) -> int:
-    """Edges that pass through a triangle they do not share a corner with (static test on one state)."""
+def crossings(x: np.ndarray, tris: np.ndarray, which: bool = False):
+    """Edges that pass through a triangle they do not share a corner with (static test on one state).
+    ``which``: the crossed triangles instead of the count."""
     from scipy.spatial import KDTree
 
     x = np.asarray(x, np.float64)
@@ -18,22 +19,23 @@ def crossings(x: np.ndarray, tris: np.ndarray) -> int:
     size = np.linalg.norm(x[tris[:, 0]] - x[tris[:, 1]], axis=1).max() * 1.5
     tree = KDTree(cen)
     mid = 0.5 * (x[e[:, 0]] + x[e[:, 1]])
-    hits = 0
-    for i, near in enumerate(tree.query_ball_point(mid, size)):
+    hits, crossed = 0, []
+    for at in range(0, len(e), 1024):
+        near = tree.query_ball_point(mid[at : at + 1024], size)
+        i = at + np.repeat(np.arange(len(near)), [len(k) for k in near])
+        t = np.concatenate([np.asarray(k, np.int64) for k in near]) if len(near) else i
+        t = t.astype(np.int64)
+        keep = ((tris[t] != e[i, :1]) & (tris[t] != e[i, 1:])).all(1)
+        i, t = i[keep], t[keep]
         a, b = x[e[i, 0]], x[e[i, 1]]
-        for t in near:
-            tri = tris[t]
-            if e[i, 0] in tri or e[i, 1] in tri:
-                continue
-            p0, p1, p2 = x[tri]
-            n = np.cross(p1 - p0, p2 - p0)
-            da, db = np.dot(a - p0, n), np.dot(b - p0, n)
-            if da * db >= 0:
-                continue
-            q = a + (b - a) * (da / (da - db))
-            c0 = np.dot(np.cross(p1 - p0, q - p0), n)
-            c1 = np.dot(np.cross(p2 - p1, q - p1), n)
-            c2 = np.dot(np.cross(p0 - p2, q - p2), n)
-            if (c0 >= 0 and c1 >= 0 and c2 >= 0) or (c0 <= 0 and c1 <= 0 and c2 <= 0):
-                hits += 1
-    return hits
+        p0, p1, p2 = x[tris[t, 0]], x[tris[t, 1]], x[tris[t, 2]]
+        n = np.cross(p1 - p0, p2 - p0)
+        da, db = ((a - p0) * n).sum(1), ((b - p0) * n).sum(1)
+        w = da * db < 0
+        a, b, p0, p1, p2, n, da, db = (k[w] for k in (a, b, p0, p1, p2, n, da, db))
+        q = a + (b - a) * (da / (da - db))[:, None]
+        c = np.stack([(np.cross(v - u, q - u) * n).sum(1) for u, v in ((p0, p1), (p1, p2), (p2, p0))], 1)
+        hit = (c >= 0).all(1) | (c <= 0).all(1)
+        hits += int(hit.sum())
+        crossed.append(t[w][hit])
+    return np.unique(np.concatenate(crossed)) if which else hits

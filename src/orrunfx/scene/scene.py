@@ -68,7 +68,7 @@ class RenderSettings:
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
     viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14),
-    adaptive sampling, a time limit and clamping (format 16), glare (format 26). Never part of the simulation (format 12)."""
+    adaptive sampling, a time limit and clamping (format 16), glare (format 27). Never part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -92,7 +92,7 @@ class RenderSettings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
-    # format 26 (orrunrender.glare): the share of the light a lens spreads round bright things (0 = off), the radius
+    # format 27 (orrunrender.glare): the share of the light a lens spreads round bright things (0 = off), the radius
     # that holds half of it as a share of the picture's longer side, the points of the star (0 = none) and its turn
     glare: float = 0.0
     glare_size: float = 0.03

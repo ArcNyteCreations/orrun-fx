@@ -24,7 +24,9 @@
   "main_window:act_render_animation": "starts a GPU render worker process for every cooked frame; tests/app/test_final_render.py covers it",
   "main_window:act_render_settings": "opens a modal dialog; tests/app/test_final_render.py covers it",
   "paint_panel:export_btn": "bakes and writes files into the person's home folder (tests/paint/test_paint_export_ai.py covers paint_export)",
-  "paint_panel:ai_btn": "opens a modal prompt or the AI setup dialog; with a backend it contacts it (tests/paint/test_paint_export_ai.py covers paint_ai_texture against fake servers)"
+  "paint_panel:ai_btn": "opens a modal prompt or the AI setup dialog; with a backend it contacts it (tests/paint/test_paint_export_ai.py covers paint_ai_texture against fake servers)",
+  "flesh_panel:setup_btn": "fitting and filling a body takes minutes (tests/flesh covers flesh_setup and the panel)",
+  "flesh_panel:test_btn": "simulates every test pose, minutes each on a processor (tests/flesh covers flesh_test)"
  },
  "baseline": [
   "character_panel:empty_btn",

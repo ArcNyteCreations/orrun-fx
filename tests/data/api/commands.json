@@ -1791,6 +1791,32 @@
    "net": "required",
    "save": "optional"
   },
+  "flesh_info": {
+   "name": "required"
+  },
+  "flesh_part": {
+   "both": "optional",
+   "name": "required",
+   "part": "required",
+   "values": "optional"
+  },
+  "flesh_remove": {
+   "name": "required"
+  },
+  "flesh_set": {
+   "name": "required",
+   "settings": "optional",
+   "sliders": "optional"
+  },
+  "flesh_setup": {
+   "name": "required",
+   "quality": "optional"
+  },
+  "flesh_test": {
+   "frames": "optional",
+   "moves": "optional",
+   "name": "required"
+  },
   "flip_seam": {
    "garment": "required",
    "index": "required"

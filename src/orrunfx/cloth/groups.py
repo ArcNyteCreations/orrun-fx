@@ -218,6 +218,15 @@ def _two_way_reason(scene, g: Group) -> str:
     return ""
 
 
+def _flesh_reason(scene) -> str:
+    """Why cloth belongs on the unified solver, or '': the scene has a character with simulated flesh under it, and only
+    that solver presses into flesh (solvers/cloth_unified.py press_on)."""
+    if not any(r["source"] == "character" and r["target"] == "cloth" for r in scene.coupling):
+        return ""
+    name = next((c.name for c in getattr(scene, "characters", []) if c.tier == "tissue"), "")
+    return f"it presses on the simulated flesh of {name}" if name else ""
+
+
 def _nedo_ok(scene, g: Group, preview: bool) -> bool:
     if not preview or scene.settings.repeatable:
         return False
@@ -289,7 +298,10 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
         else:
             why = _two_way_reason(scene, g)
             uni = avail.get("unified", False) and _unified_ok(scene, g)
-            if why:
+            flesh = uni and _flesh_reason(scene)
+            if flesh:
+                g.backend, g.reason = "unified", flesh
+            elif why:
                 g.backend, g.reason = ("unified" if uni else "vbd"), f"{why}: needs two-way contact"
             elif _nedo_ok(scene, g, preview):
                 g.backend, g.reason = "nedo", "soft garments in a live preview"
