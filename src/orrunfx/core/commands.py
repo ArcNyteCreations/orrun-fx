@@ -100,6 +100,7 @@ from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
+from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
@@ -501,7 +502,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
@@ -2601,6 +2602,14 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             return Geometry()
         return bundle_to_geometry(value)
 
+    def effect_outputs(self) -> list[str]:
+        """The Effect Output nodes that have something wired in: what they carry is drawn in the viewport and in
+        renders whatever node is displayed (docs/EFFECTS.md)."""
+        g = self.scene.graph
+        wired = {e["to"] for e in g.get("links", ())}
+        return [k for k, n in g["nodes"].items()
+                if n["type"] == "effect_output" and k in wired and not n.get("flags", {}).get("bypass")]
+
     def field(self, node: str, frame: float = 0.0, graph: dict | None = None):
         """The FieldModel a field node outputs (its ``field`` wire), or None for any other node or an error. For
         the UI's live field view; safe from another thread, like ``geometry``."""
@@ -3356,7 +3365,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:
-            if not self.scene.object_names():
+            if not self.scene.object_names() and not self.effect_outputs():  # (effects alone play too)
                 raise CommandError("scene is empty")
             try:
                 self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
@@ -3592,6 +3601,8 @@ for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node network
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
 for _name in TERRAIN_COMMANDS:  # the terrain generator: building a tile is one undo step, the rest only read
     setattr(Engine, _name, _guarded(mutates=_name not in TERRAIN_READS)(getattr(Engine, _name)))
+for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in EFFECT_READS)(getattr(Engine, _name)))
 for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
@@ -3646,7 +3657,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
