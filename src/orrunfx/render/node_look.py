@@ -408,7 +408,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 
 # -- sockets -----------------------------------------------------------------------------------------------
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
-                "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon", "terrain_focus": "ring",
+                "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon", "terrain_focus": "pin",
                 "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack"}
 
 
@@ -427,6 +427,9 @@ def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
         r *= 1.15
         path.addPolygon(QPolygonF([QPointF(c.x(), c.y() - r), QPointF(c.x() + r, c.y() + r * 0.8),
                                    QPointF(c.x() - r, c.y() + r * 0.8)]))
+        path.closeSubpath()
+    elif shape == "pin":  # points at a place on the ground
+        path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in ((-0.6 * r, -r), (0.6 * r, -r), (r, -0.3 * r), (0.0, 1.1 * r), (-r, -0.3 * r))]))
         path.closeSubpath()
     elif shape == "pentagon":
         r *= 1.08
