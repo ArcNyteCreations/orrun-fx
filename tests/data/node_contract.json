@@ -2070,6 +2070,43 @@
    ]
   }
  },
+ "hair_sim@4": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "curl": 0.0,
+   "curl_direction": 0.0,
+   "damping": 1.0,
+   "drag": 2.0,
+   "friction": 0.3,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "iterations": 4,
+   "raise": 0.0,
+   "sleep": true,
+   "start": 0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "hair_solver@1": {
   "inputs": [
    "objects",
@@ -2108,8 +2145,11 @@
   ],
   "params": {
    "cell": 0.02,
+   "contact_angle": 90.0,
    "density": 1000.0,
    "flip": 0.9,
+   "foam": 0.0,
+   "foam_life": 3.0,
    "ground": true,
    "hi": [
     0.2,
@@ -2122,13 +2162,20 @@
     -0.2,
     0.0
    ],
+   "ocean_depth": 0.0,
+   "ocean_direction": 0.0,
+   "ocean_extent": 50.0,
+   "ocean_fetch": 50.0,
+   "ocean_wind": 0.0,
    "seed": 0,
    "shape": "box",
+   "tension": 0.0,
    "velocity": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "viscosity": 0.0
   }
  },
  "liquid_solver@1": {
@@ -3341,6 +3388,29 @@
   ],
   "params": {}
  },
+ "sim_scene@1": {
+  "inputs": [
+   "solvers"
+  ],
+  "outputs": [
+   "state"
+  ],
+  "params": {
+   "cloth_air": true,
+   "cloth_sand": true,
+   "cloth_water": true,
+   "hair_air": true,
+   "hair_cloth": true,
+   "hair_water": true,
+   "handovers": 0,
+   "sand_air": true,
+   "sand_water": true,
+   "solids_air": true,
+   "solids_sand": true,
+   "solids_water": true,
+   "water_air": true
+  }
+ },
  "skin_adjust@1": {
   "inputs": [
    "field"
@@ -3935,5 +4005,85 @@
     0.0
    ]
   }
+ },
+ "weather@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "altitude": 0.0,
+   "cell": 100.0,
+   "cfl": 1.0,
+   "clouds": true,
+   "cover": "none",
+   "cover_amount": 1.0,
+   "cover_gap": 1.0,
+   "cover_height": 1.0,
+   "cover_thickness": 1.0,
+   "darkness": 0.0,
+   "detail": 0.6,
+   "droplet_size": 10.0,
+   "eye_adjusts": true,
+   "fall": "none",
+   "fall_rate": 5.0,
+   "ground": true,
+   "ground_cell": 0.1,
+   "ground_center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "ground_heat": 150.0,
+   "ground_moisture": 300.0,
+   "ground_size": 20.0,
+   "head_start": 30.0,
+   "hi": [
+    3200.0,
+    3200.0,
+    4800.0
+   ],
+   "hollows": 0.01,
+   "humidity": 1.0,
+   "land": false,
+   "lift": 0.0,
+   "lightning": 0.0,
+   "lightning_power": 1.0,
+   "lo": [
+    -3200.0,
+    -3200.0,
+    0.0
+   ],
+   "max_steps": 40,
+   "max_tiles": 60000,
+   "patch_size": 1500.0,
+   "patchiness": 0.8,
+   "seed": 0,
+   "sky": "fair",
+   "start_snow": 0.0,
+   "start_wet": 0.0,
+   "streaks": 1.5,
+   "surface": "",
+   "time_scale": 1.0,
+   "trigger_count": 1,
+   "trigger_height": 1500.0,
+   "trigger_radius": 2000.0,
+   "trigger_warm": 0.0,
+   "warmer": 0.0,
+   "wind": 4.0,
+   "wind_direction": 0.0,
+   "wind_shear": 2.0
+  }
+ },
+ "weather_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
  }
 }

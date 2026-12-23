@@ -67,7 +67,8 @@ def parse_frames(text: str, available: list[int]) -> list[int]:
 # (scattering colour, absorption colour) of each gas look: the same table as orrunrender.volume.GAS_LOOKS (this
 # script runs inside Blender with bpy alone; tests/render/test_gas_looks.py keeps the two equal)
 LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
-         "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
+         "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30)),
+         "cloud": ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0))}
 
 
 def pyro_material(ambient: float, density: float, flame: float, look: str = "soot") -> bpy.types.Material:

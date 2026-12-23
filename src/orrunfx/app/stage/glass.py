@@ -11,7 +11,9 @@ No grain, glow, haze or metal.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from contextlib import contextmanager
+
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -21,10 +23,11 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QPolygon,
     QRadialGradient,
     QRegion,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QMenu, QRadioButton, QWidget
 
 from ..theme import TOKENS
 from ..view_image import pushes_frames
@@ -348,8 +351,6 @@ class Backdrop(QObject):
             self._timer.start()
 
     def eventFilter(self, obj, e):  # software viewport: any repaint may change the shot
-        from PySide6.QtCore import QEvent
-
         if e.type() == QEvent.Type.Paint and not getattr(self, "_grabbing", False):
             self._dirty = True
         return False
@@ -668,7 +669,30 @@ def paint_glass(
     return path
 
 
-class MenuChamfer(QObject):
+# Every event of every widget passes the two filters below, so they compare the type before anything else.
+_PAINT, _SHOW, _RESIZE = QEvent.Type.Paint, QEvent.Type.Show, QEvent.Type.Resize
+
+
+class AppFilter(QObject):
+    """An event filter on the whole application that only cares about widgets being shown, resized or painted."""
+
+
+@contextmanager
+def filters_paused(app: QCoreApplication):
+    """Take every ``AppFilter`` off ``app`` for the block. A new stylesheet sends about 25 events to each widget and
+    none of them is one these filters act on: with them on, a theme switch took twice as long,
+    and longer again for each window (issue 634)."""
+    found = [f for w in QApplication.topLevelWidgets() for f in w.findChildren(AppFilter)]
+    for f in found:
+        app.removeEventFilter(f)
+    try:
+        yield
+    finally:
+        for f in found:
+            app.installEventFilter(f)
+
+
+class MenuChamfer(AppFilter):
     """Stage: every pop-up menu takes the panels' cut corners and glass rim, so menus, drawers
     and bars read as one material (judges, round 11: square flat menus looked like another app)."""
 
@@ -681,18 +705,13 @@ class MenuChamfer(QObject):
         self._painting = False
 
     def eventFilter(self, obj, e):
-        from PySide6.QtCore import QEvent
-        from PySide6.QtGui import QPolygon, QRegion
-        from PySide6.QtWidgets import QMenu
-
-        if not self.on or not isinstance(obj, QMenu):
+        kind = e.type()
+        if kind not in (_PAINT, _SHOW, _RESIZE) or not self.on or not isinstance(obj, QMenu):
             return False
-        from PySide6.QtWidgets import QApplication
-
         app = QApplication.instance()
         gamma = bool(app is not None and app.property("orrunfx_gamma"))
         c = int(self.CUT_ONE if gamma else self.CUT)
-        if e.type() in (QEvent.Type.Show, QEvent.Type.Resize):
+        if kind != _PAINT:
             w, h = obj.width(), obj.height()
             if w > 3 * c and h > 3 * c:
                 pts = ([QPoint(c, 0), QPoint(w, 0), QPoint(w, h), QPoint(0, h), QPoint(0, c)] if gamma else
@@ -700,7 +719,7 @@ class MenuChamfer(QObject):
                 obj.setMask(QRegion(QPolygon(pts)))
         elif gamma:
             return False  # the Gamma style paints the menu's bed and rim itself: one top-left cut (owner)
-        elif e.type() == QEvent.Type.Paint and not self._painting:
+        elif not self._painting:
             self._painting = True  # let the menu paint itself first, then lay the edge over it
             try:
                 obj.event(e)
@@ -715,7 +734,7 @@ class MenuChamfer(QObject):
         return False
 
 
-class LatchMarks(QObject):
+class LatchMarks(AppFilter):
     """Stage: a button that the stylesheet paints (the timeline's Auto-cook, the Lens tabs, the start screen)
     latches and shows focus the same way as a StageButton, so "on" and "here" read one way everywhere (owner,
     2026-12-14). Checked: the stylesheet gives the latched grey, this adds the amber square in the top-left corner,
@@ -728,10 +747,7 @@ class LatchMarks(QObject):
         self._painting = False
 
     def eventFilter(self, obj, e):
-        from PySide6.QtCore import QEvent
-        from PySide6.QtWidgets import QAbstractButton, QCheckBox, QRadioButton
-
-        if (not self.on or e.type() != QEvent.Type.Paint or self._painting or not isinstance(obj, QAbstractButton)
+        if (e.type() != _PAINT or not self.on or self._painting or not isinstance(obj, QAbstractButton)
                 or hasattr(obj, "kind")  # kind: a StageButton
                 or obj.objectName() == "panelHeader"):  # a section's open/shut arrow is not a latch
             return False

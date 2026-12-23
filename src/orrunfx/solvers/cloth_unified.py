@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from ..solid.core import SolidCore
 
 SUBSTEPS = 24
+SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving simulated skin (press_on)
 
 
 def _gas_sampler():
@@ -111,6 +112,10 @@ class UnifiedClothSolver(ClothSolver):
         self._piece_meshes: dict = {}
         self._piece_index: dict = {}
         self._shape_imp_left = None
+        self._skins: Any = None  # the character solver whose simulated flesh this cloth presses on (press_on)
+
+    def takes_live(self, c) -> bool:
+        return c.tier == "tissue"
 
     def build(self, scene: Scene, device: str) -> None:
         why = scene_refusal(scene, self.name)
@@ -227,6 +232,13 @@ class UnifiedClothSolver(ClothSolver):
             self._imp_acc = np.zeros_like(got)
         self._imp_acc += got
 
+    def _meets_live(self, character, two_way: bool) -> bool:
+        # no flesh to press on a crowd or far character, but its skin still moves only with its keys
+        from splatchar.flesh.solver import FleshSettings
+
+        sim = FleshSettings.preset(character.tier, **character.flesh).mode == "sim"
+        return sim and (two_way or len(character.keys) > 1)
+
     # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
     def _push_mesh(self, rebuild: bool, surf=None) -> None:
         pts0, tri0 = self._static_mesh
@@ -262,6 +274,27 @@ class UnifiedClothSolver(ClothSolver):
             self._bodies[surf.name] = (start, cnt, tris, x, v)
         self._push_mesh(rebuild=new)
 
+    def press_on(self, characters) -> None:
+        """Cloth on simulated flesh (solvers/character.py ``flesh_ahead``, ``press_flesh``): every frame the cloth meets the
+        skin on its way to where the flesh solver has it at the frame's end, and what the cloth pressed on it goes into the
+        flesh's next frame."""
+        self._skins, self._skin_frame, self._skin_way = characters, -1, {}
+
+    def _skin_move(self, dt: float) -> None:
+        """The skins under the cloth, ``dt`` on from now."""
+        from ..coupling.body import BodySurface
+
+        fps = float(self.scene.settings.fps)
+        frame = int(np.floor(self.time * fps + 1e-3))
+        if frame != self._skin_frame:
+            if frame > self._skin_frame >= 0:
+                for name in self._skin_way:
+                    self._skins.press_flesh(self.body_contact(name))
+            self._skin_frame, self._skin_way = frame, self._skins.flesh_ahead(frame / fps)
+        w = min(1.0, (self.time + 0.5 * dt) * fps - frame)
+        for name, (a, b, tris) in self._skin_way.items():
+            self.set_body_surface(BodySurface(name, a + w * (b - a), (b - a) * fps, tris))
+
     def body_contact(self, name: str):
         """What the cloth pressed on body ``name`` since the last call (coupling.body.BodyContact)."""
         from ..coupling.body import contact_from_impulses
@@ -296,6 +329,7 @@ class UnifiedClothSolver(ClothSolver):
 
     def reset(self) -> None:
         super().reset()
+        self._skin_frame, self._skin_way = -1, {}
         # nothing a run handed over or held survives it: drag impulses for the water and air, the water's last
         # flow, the impulses and times owed to the bodies
         self._air_j = None
@@ -342,9 +376,12 @@ class UnifiedClothSolver(ClothSolver):
 
     def step_many(self, dt: float, n: int) -> None:
         """``n`` substeps of ``dt`` in one submit (at most 64 at a time)."""
-        while n > 64:
-            self.step_many(dt, 64)
-            n -= 64
+        most = 64 if self._skins is None else SKIN_SUBSTEPS
+        while n > most:
+            self.step_many(dt, most)
+            n -= most
+        if self._skins is not None:
+            self._skin_move(dt * n)
         if self._sewing != self.sewing:
             self._sewing = self.sewing
             self.core.friction_scale = 0.0 if self._sewing else 1.0

@@ -870,7 +870,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
-                   "window", "jobs", "render", "light"])
+                   "window", "jobs", "render", "light", "flesh"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -912,6 +912,29 @@ def a_benches(r, w):
                 else:
                     p.fog_vis.setValue(r.uniform(0.5, 100.0))
             elif p.remove_btn.isEnabled():
+                p.remove_btn.click()
+    elif op == "flesh":  # the Flesh verb's card: layers, sliders, Draft/Final, and Switch off (set-up takes minutes)
+        w._stage_verb("Flesh")
+        p = w.flesh_panel
+        if p.isVisible():
+            k = r.random()
+            if k < 0.4:
+                r.choice(list(p.layers.values())).click()
+            elif k < 0.8:
+                p.sliders[r.choice(list(p.sliders))].setValue(r.randint(0, 100))
+                if r.random() < 0.2:
+                    p.floor_box.click()
+            elif k < 0.85:
+                r.choice([p.draft_btn, p.final_btn]).click()
+            elif k < 0.95:  # one muscle or breast: pick it, move one of its sliders, or put it back
+                p.pick(r.choice([None, "Left breast", "Left gluteus maximus"]))
+                shown = [s for row in p.part_rows.values() for s in row[1:2] if s.isVisible()]
+                if shown:
+                    r.choice(shown).setValue(r.randint(0, 100))
+                p.both.click()
+                if p.usual_btn.isEnabled() and r.random() < 0.3:
+                    p.usual_btn.click()
+            else:
                 p.remove_btn.click()
     elif op == "group":
         st.group_buttons[r.choice(list(st.group_buttons))].click()
@@ -1167,6 +1190,20 @@ def a_water(r, w):
     if importlib.util.find_spec("slangpy") is None:
         return
     w.add_water()
+
+
+def a_weather(r, w):
+    """Give the scene rain, snow or wet ground (the presets without simulated clouds, which need a real GPU to keep up)."""
+    w.add_weather(r.choice(["rain", "downpour", "snowfall", "blizzard", "after_rain"]))
+
+
+def a_ocean(r, w):
+    """Add a piece of open sea (it says so and does nothing while the scene has a tank). Skipped as water is."""
+    import importlib.util
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_ocean()
 
 
 def a_flags(r, w):
@@ -1846,7 +1883,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2192,7 +2229,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_weather, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))

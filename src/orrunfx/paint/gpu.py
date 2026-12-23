@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import struct
+import time
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +27,7 @@ class PaintGpu:
 
         self.dev = device.sim_device()
         self.rp = Replay(self.dev)
+        self._backs: list = []  # what nobody reads through at the moment
         self._made = 0  # bytes of buffers made since ``settle``
         mod = self.dev.load_module(str(SHADER))
         self.k = {e: self.rp.kernel(mod, e) for e in ENTRIES}
@@ -44,6 +46,7 @@ class PaintGpu:
         last time. SlangPy keeps them until some later GPU step and then frees them all with Python's lock held: gigabytes
         of a whole cook stayed until a brush stroke, which then paid for them."""
         if self._made > most:
+            self._sleep_until(self.dev.submit_command_buffer(self.dev.create_command_encoder().finish()))
             self.dev.wait()
             self._made = 0
 
@@ -93,10 +96,25 @@ class PaintGpu:
             self._null_buf = self.buffer(nbytes=16)
         return self._null_buf
 
-    @staticmethod
-    def read(buf, dtype, shape) -> np.ndarray:
-        n = int(np.prod(shape))
-        return buf.to_numpy().view(dtype)[:n].reshape(shape).copy()
+    def _sleep_until(self, sid: int) -> None:
+        """Wait for a submit with Python's lock free. SlangPy's own waits hold it, also for what others have on the GPU: a
+        frame of the Rendered view took 0.2 s with a cook beside it, and the window stood still for that long."""
+        while not self.dev.is_submit_finished(sid):
+            time.sleep(0.0003)
+
+    def read(self, buf, dtype, shape) -> np.ndarray:
+        from ..simkit.vkreplay import ReadBack
+
+        size = int(np.prod(shape)) * np.dtype(dtype).itemsize
+        if not size:
+            return np.empty(shape, dtype)
+        try:
+            back = self._backs.pop()
+        except IndexError:
+            back = ReadBack(self.dev)
+        out = back.read(buf, size)
+        self._backs.append(back)  # (not after an error: its copy may still be on the way)
+        return out.view(dtype).reshape(shape)
 
 
 def gpu() -> PaintGpu:

@@ -23,7 +23,7 @@ DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: buil
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
 # option only: every group together is the full API, and the full API is the default.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "set_tank",
+    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "sim_report", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
               "set_object_props", "get_object_props",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
@@ -91,7 +91,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
              "skel_export"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
-    "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
+    "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
+            "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "history": ("undo", "redo", "get_history"),
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
@@ -100,6 +101,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+    # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
+    "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
     "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
               "match_check", "match_transfer"),

@@ -146,15 +146,15 @@ def _mode(mode: str, a, b):
 
 
 def hue(v: np.ndarray, degrees: float, saturation: float, brightness: float) -> np.ndarray:
-    """Colours turned about the grey axis, their distance from it and their size scaled (bright colours don't clip)."""
-    g = luma(v)[:, None]
-    d = v - g
-    a = np.radians(degrees)
+    """Colours turned about the grey axis, their distance from it and their size scaled (bright colours don't clip).
+    All of it is one 3x3 matrix, so it is one step: in the app every numpy call may wait for the window's thread."""
+    a, one = np.radians(degrees), np.eye(3)
+    grey = np.outer(LUMA, np.ones(3))  # a row colour @ grey: its brightness three times
     k = 1.0 / np.sqrt(3.0)
-    axis = np.array([k, k, k])
-    turned = d * np.cos(a) + np.cross(axis, d) * np.sin(a) + (d @ axis)[:, None] * axis * (1.0 - np.cos(a))
-    turned -= luma(turned)[:, None]  # turning keeps the brightness
-    return np.maximum((g + turned * saturation) * brightness, 0.0)
+    across = k * np.array([[0.0, 1.0, -1.0], [-1.0, 0.0, 1.0], [1.0, -1.0, 0.0]])  # np.cross(axis, colour)
+    turn = one * np.cos(a) + across * np.sin(a) + np.full((3, 3), k * k) * (1.0 - np.cos(a))
+    turn = (one - grey) @ turn @ (one - grey)  # turning keeps the brightness
+    return np.maximum(np.asarray(v, np.float64) @ ((grey + turn * saturation) * brightness), 0.0)
 
 
 def cells(samples, t: dict) -> np.ndarray:

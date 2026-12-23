@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Simulated flesh (orrunfx.flesh): settings of one part, breasts found from the skin, and tissue made on the atlas itself."""
+
+import numpy as np
+import pytest
+
+from orrunfx.flesh import parts
+from orrunfx.flesh.atlas import atlas
+from orrunfx.flesh.breast import MUSCLE, Chest
+from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
+from orrunfx.flesh.geom import volume
+from orrunfx.flesh.groin import Groin
+from orrunfx.flesh.model import TissueModel, TissueSettings
+
+
+@pytest.fixture(scope="module")
+def body():
+    from splatchar.bodyrig.template import template
+
+    return atlas(), template()
+
+
+def domed(a, forward=0.05):
+    """The atlas skin with a rounded swelling on each side of the chest that falls back below."""
+    q = a.skin.copy()
+    for s in (1, -1):
+        d = np.hypot((q[:, 0] - s * 0.085) / 0.075, (q[:, 2] - 1.27) / np.where(q[:, 2] > 1.27, 0.10, 0.062))
+        q[:, 1] -= forward * np.clip(1 - d**2, 0, 1) ** 0.8 * (q[:, 1] < -0.05)
+    return q
+
+
+def test_part_settings_are_checked():
+    ok = TissueSettings.of({"parts": {"Left breast": {"size": 1.2, "bounce": 1.0}}})
+    assert ok.parts == {"Left breast": {"size": 1.2}}  # what equals the usual is not kept
+    for bad in ({"Left ear": {"size": 1}}, {"Left breast": {"strength": 1}}, {"Left breast": {"size": 9}}, {"Left breast": {"size": True}}):
+        with pytest.raises(ValueError):
+            TissueSettings.of({"parts": bad})
+
+
+def test_every_part_has_its_other_side():
+    assert parts.other_side(GROIN) == GROIN and "size" not in parts.limits(GROIN)
+    for n in [*parts.OWN, *NAMES]:
+        assert parts.other_side(n) != n and parts.other_side(parts.other_side(n)) == n
+        parts.limits(parts.other_side(n))
+
+
+def test_breasts_come_from_the_shape_of_the_skin(body):
+    a, t = body
+    c = Chest(a.shapes, domed(a), t.faces)
+    assert [b.side for b in c.breasts] == ["left", "right"]
+    for b, s in zip(c.breasts, (1, -1), strict=True):
+        assert abs(b.apex[0] - s * 0.085) < 0.03 and abs(b.apex[2] - 1.27) < 0.03
+    flat = c.flatten()
+    assert flat and all("pectoralis major" in k for k in flat)
+    for k, p in flat.items():
+        near = np.max([b.near(np.asarray(a.shapes[k][0])) for b in c.breasts], 0) > 0.99
+        assert c.height(p[near]).max(initial=0) < MUSCLE + 0.001  # 1 % of the old thickness may be left
+        assert 0 < volume(p, a.shapes[k][1]) <= volume(*a.shapes[k]) * 1.001
+
+
+def test_a_flat_chest_has_none(body):
+    a, t = body
+    q = a.skin.copy()
+    front = (np.abs(q[:, 0]) < 0.16) & (q[:, 2] > 1.05) & (q[:, 2] < 1.45) & (q[:, 1] < -0.1)
+    q[front, 1] = -0.2  # a board
+    c = Chest(a.shapes, q, t.faces)
+    assert not c.breasts and c.flatten() == {}
+
+
+@pytest.fixture(scope="module")
+def chest(body):
+    """The atlas' chest front as tissue, with breasts: (tissue arrays, shapes, joints, bind)."""
+    from orrunfx.flesh import tissue
+
+    a, t = body
+    W = t.dense_weights()
+    ji = np.argsort(-W, 1)[:, :8]
+    jw = np.take_along_axis(W, ji, 1)
+    skin = domed(a)
+    c = Chest(a.shapes, skin, t.faces)
+    shapes = {k: (c.flatten().get(k, v), f) for k, (v, f) in a.shapes.items()}
+    d = tissue.build(shapes, skin, t.faces, list(t.names), a.bind, ji, jw, 0.016, "body")
+    d |= c.tissue(d)
+    d |= Groin(shapes, skin, t.faces).tissue(d)
+    return d, shapes, list(t.names), a.bind
+
+
+def model(chest, **settings):
+    d, shapes, names, bind = chest
+    return TissueModel(d, shapes, names, bind, np.zeros((len(d["rim"]), len(names))), TissueSettings.of({"cell": 0.016, **settings}))
+
+
+@pytest.mark.slow
+def test_size_changes_a_breast_and_stays_in_bounds(chest):
+    usual, big, small = (model(chest, parts={n: {"size": s} for n in NAMES}) for s in (1.0, 1.3, 0.7))
+    for i in range(2):
+        assert 1e-4 < small.bust.volume[i] < usual.bust.volume[i] < big.bust.volume[i] <= max(LARGEST, usual.bust.volume[i])
+    np.testing.assert_array_equal(usual.x, usual.born)
+    assert (big.m.tet_p[:, 9] > 0).all()
+    away = np.hypot(np.abs(usual.x[:, 0]) - 0.085, usual.x[:, 2] - 1.27) > 0.13
+    np.testing.assert_array_equal(big.x[away], usual.x[away])
+    assert np.abs(big.x - usual.x)[usual.hold > 0].max() == 0  # nothing on a bone moves
+
+
+@pytest.mark.slow
+def test_a_bigger_muscle_wants_room_across_its_fibres(chest):
+    name = next(n for n in chest[0]["names"] if "gluteus maximus" in n)
+    a, b = model(chest), model(chest, parts={name: {"size": 1.2, "strength": 0.0, "firmness": 2.0}})
+    w = a.muscle == a.names.index(name)
+    np.testing.assert_allclose(b.m.tet_p[w, 9] / a.m.tet_p[w, 9], 1.44, rtol=1e-3)  # two ways across, none along
+    np.testing.assert_array_equal(b.m.tet_p[~w], a.m.tet_p[~w])
+    assert (b.m.tet_p[w, 10] >= a.m.tet_p[w, 10]).all() and not b.m.tet_f[w, 3].any() and a.m.tet_f[w, 3].any()
+    assert b.grown and not a.grown
+
+
+@pytest.mark.slow
+def test_support_holds_harder_and_no_breast_means_no_ligaments(chest):
+    bare, held = model(chest), model(chest, parts={n: {"support": 1.0} for n in NAMES})
+    assert (held.bust.k > bare.bust.k).all() and (held.bust.travel < bare.bust.travel).all()
+    d = {k: v for k, v in chest[0].items() if k not in ("breast", "breast_at", "breast_deep")}
+    assert model((d, *chest[1:])).bust is None
+
+
+@pytest.mark.slow
+def test_gravity_is_only_what_changed_since_the_body_was_made(chest):
+    m = model(chest)
+    m.pose(np.asarray(chest[3], float))
+    assert np.abs(m.lean(np.eye(3))).max() < 1e-9 * m.m.mass.max() + 1e-12  # standing as it was made
+    back = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])  # the whole body lies on its back
+    f, w = m.lean(back), m.m.mass > 0
+    want = back.T @ [0, 0, -9.81] - [0, 0, -9.81]
+    np.testing.assert_allclose(f[w] / m.m.mass[w][:, None], np.tile(want, (w.sum(), 1)), atol=1e-2)
+    assert not f[~w].any()
+    np.testing.assert_allclose(m.lean(np.eye(3), (0, 0, 0))[w][:, 2] / m.m.mass[w], 9.81, atol=1e-2)  # no gravity: it lifts
+
+
+def test_the_way_to_a_far_pose_goes_round_the_joints():
+    from orrunfx.flesh.solver import bend
+
+    arm = np.tile(np.eye(4), (3, 1, 1))  # shoulder, elbow, wrist: hanging down
+    arm[1, 2, 3], arm[2, 2, 3] = -0.3, -0.6
+    T = np.diag([-1.0, 1.0, -1.0, 1.0])  # half a turn: straight up
+    way = bend(arm, T @ arm, 0.5, [-1, 0, 1])
+    np.testing.assert_allclose(np.linalg.norm(way[:, :3, 3], axis=1), [0, 0.3, 0.6], atol=1e-9)
+    np.testing.assert_allclose(bend(arm, T @ arm, 1.0, [-1, 0, 1]), T @ arm, atol=1e-9)
+
+
+def test_genitals_only_where_the_mesh_has_them(body):
+    a, t = body
+    e = np.concatenate([t.faces[:, [0, 1]], t.faces[:, [1, 2]]])
+    assert not Groin(a.shapes, a.skin, t.faces).near(a.skin, e).any()
+    q = a.skin.copy()
+    d = np.hypot(q[:, 0] / 0.035, (q[:, 2] - 0.82) / 0.045)
+    q[:, 1] -= 0.08 * np.clip(1 - d**2, 0, 1) ** 0.5 * (q[:, 1] < -0.05)  # a plain rounded swelling stands in for them
+    g = Groin(a.shapes, q, t.faces)
+    w = g.near(q, e)
+    assert g.sure == 1 and w[q[:, 1].argmin() if q[:, 1].min() < -0.25 else (d < 0.4) & (q[:, 1] < -0.15)].min() > 0.5
+    assert not w[np.abs(q[:, 0]) > 0.06].any() and not w[q[:, 2] > 0.9].any()

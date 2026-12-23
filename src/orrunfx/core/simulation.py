@@ -3,15 +3,20 @@
 
 from __future__ import annotations
 
+import logging
 import os
+from typing import Any
 
 import numpy as np
 import warp as wp
 
+from ..coupling import sim_scene
 from ..coupling.coupler import Coupler, CouplingRule
 from . import determinism
 from ..coupling.scheduler import Scheduler
 from ..scene.scene import AnimatedBox, Scene
+
+log = logging.getLogger(__name__)
 
 
 def default_device(requested: str | None = None) -> str:
@@ -95,6 +100,27 @@ def _cloth_solver(backend: str, substeps: int):
     return ClothSolver(substeps=substeps, backend=backend)
 
 
+def _rigid_solver(scene, substeps: int):
+    """The rigid solver the scene asks for. Without a Vulkan device for the sims, Newton takes the bodies."""
+    engine = getattr(scene.settings, "rigid_engine", "newton")
+    if engine not in ("slang", "newton"):
+        raise ValueError(f"settings.rigid_engine must be 'slang' or 'newton', not {engine!r}")
+    if engine == "slang":
+        from ..simkit.device import sim_device
+
+        try:
+            sim_device()
+        except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
+            log.warning("no Vulkan device for the rigid solver (%s); Newton takes the bodies", exc)
+        else:
+            from ..solvers.rigid_slang import SlangRigidSolver
+
+            return SlangRigidSolver(substeps=substeps)
+    from ..solvers.rigid_newton import NewtonRigidSolver
+
+    return NewtonRigidSolver(substeps=substeps)
+
+
 class Simulation:
     def _build_auto_nedo(self, s, scene: Scene, substeps: int):
         """Build the NeDO cloth "auto" picked; if the scene turns out to need something NeDO lacks (a moving body
@@ -135,7 +161,6 @@ class Simulation:
     ):
         """``preview``: a live view while working (the app), where "auto" may pick the fast NeDO cloth backend;
         False for film frames, caches and tests (see ``resolve_cloth_backend``)."""
-        from ..solvers.rigid_newton import NewtonRigidSolver
         from ..solvers.sph_fluid import SPHFluidSolver
 
         self.scene = scene
@@ -154,7 +179,7 @@ class Simulation:
                 # boxes under ~2 cm need the fluid's full step and handover rate, or lagged contact
                 # forces can spin them up (found by the extreme-settings test)
                 rs = max(rs, substeps)
-            solvers["rigid"] = NewtonRigidSolver(substeps=rs)
+            solvers["rigid"] = _rigid_solver(scene, rs)
         if scene.fluids:
             solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:
@@ -216,6 +241,13 @@ class Simulation:
             # called once per coupling handover; it takes the substeps its CFL limit needs (solvers/liquid.py)
             liquid.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
             solvers["liquid"] = liquid
+        if getattr(scene, "weathers", None):
+            from ..solvers.weather import WeatherSolver
+
+            weather = WeatherSolver()
+            # called once per coupling handover; it does the whole frame's weather on the last one
+            weather.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
+            solvers["weather"] = weather
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
         for name, s in list(solvers.items()):
             if name == "cloth" and auto_nedo:
@@ -225,14 +257,24 @@ class Simulation:
             else:
                 s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
+        if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
+            cloth = solvers["cloth"]
+            for part in getattr(cloth, "parts", {"": cloth}).values():
+                if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
+                    part.press_on(solvers["character"])
+        if any(c.tier == "tissue" for c in scene.characters):
+            flesh: Any = solvers["character"]
+            flesh.touch([solvers[k] for k in ("rigid", "anim") if k in solvers])
+        gas_named = any(r.target == "gas" and r.mode.value != "mixture" for r in rules)  # the scene's own say
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise
             for src, mode in (("rigid", "lagged"), ("anim", "one_way")):
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
         if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
-                r.source == "rigid" and r.target == "gas" for r in rules):
+                r.source == "rigid" and r.target == "gas" for r in rules) and (gas_named or not getattr(solvers["gas"], "together", False)):
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
+            # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
@@ -248,11 +290,21 @@ class Simulation:
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
         self.solvers = solvers
+        if "gas" in solvers:
+            from ..solvers.gas import default_rules as gas_rules
+
+            rules += [CouplingRule.from_dict(r) for r in gas_rules(solvers, rules, gas_named)]
+        if "hair" in solvers:
+            from ..solvers.hair import default_rules as hair_rules
+
+            rules += [CouplingRule.from_dict(r) for r in hair_rules(solvers, rules)]
+        rules = sim_scene.allowed(scene, rules)
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
         # host after every atomic launch, which a graph cannot hold, so those step directly.
         graphs = not (self.device.startswith("cuda") and scene.settings.repeatable)
-        self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs)
+        self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs,
+                                   handovers=sim_scene.handovers(scene))
         from .activity import Activity
 
         # repeatable runs (film frames) never depend on where someone looked: views are ignored there

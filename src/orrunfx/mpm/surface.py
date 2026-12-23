@@ -19,8 +19,11 @@ from types import SimpleNamespace
 import numpy as np
 
 from ..simkit.prims import HashGrid, Kernels, Scan, buffer
+from ..simkit.readback import fetch
 from .core import CHUNK
 
+SUBMIT = 1 << 20  # most threads that search neighbours in one submit: Windows resets a GPU after 2 s on one
+SEARCH = ("surf_eval", "surf_rest", "surf_aniso", "bb_cull", "bb_corners")  # the kernels that do
 KERNEL_RADIUS = 2.0  # spacings
 PARTICLE_RADIUS = 0.6  # spacings: the surface sits this far out from the outer particles' centres
 LIPSCHITZ = 1.5
@@ -70,6 +73,8 @@ class ParticleSurface:
         self.far = FAR * self.spacing
         dims = np.clip(np.ceil((hi - lo) / self.R).astype(int) + 2, 1, 128)
         self.grid = HashGrid(core.rp, *[int(d) for d in dims], max(self.n, 1))
+        dims = np.clip(np.ceil((hi - lo) / self.far).astype(int) + 2, 3, 128)  # (3: a query's cells are all different)
+        self.wide = HashGrid(core.rp, *[int(d) for d in dims], max(self.n, 1))
         self.aniso = bool(aniso)
         self.reach = self.R * (STRETCH ** (2.0 / 3.0) if self.aniso else 1.0)
         self.xbar = buffer(core.dev, 12 * max(self.n, 1))
@@ -102,14 +107,9 @@ class ParticleSurface:
         assert pts is not None and out is not None  # sized by _ensure
         pts.copy_from_numpy(p.view(np.uint8).ravel())
         self._surf_args(m, pts, out)
-        rec = self.core.rp.record()
-        for off in range(0, m, CHUNK):
-            rec.dispatch(self.k["surf_eval"], min(CHUNK, m - off), struct.pack("<3Q2i", *[self.args.device_address] * 3, off, 0))
-        rec.end()
-        rec.submit()
-        rec.free()
+        self._go([("surf_eval", m, self.args.device_address)])
         self.evaluated += m
-        return out.to_numpy().view(np.float32)[:m].astype(np.float64)
+        return fetch(self.core.dev, out, 4 * m).view(np.float32).astype(np.float64)
 
     def rest_offsets(self, p: np.ndarray) -> np.ndarray:
         """Per point (m, 3) the offset to where its material was at rest (surf_rest; build_grid first)."""
@@ -124,22 +124,17 @@ class ParticleSurface:
         assert pts is not None
         pts.copy_from_numpy(p.view(np.uint8).ravel())
         self._surf_args(m, pts, self._out, self._rest)
-        rec = self.core.rp.record()
-        for off in range(0, m, CHUNK):
-            rec.dispatch(self.k["surf_rest"], min(CHUNK, m - off), struct.pack("<3Q2i", *[self.args.device_address] * 3, off, 0))
-        rec.end()
-        rec.submit()
-        rec.free()
+        self._go([("surf_rest", m, self.args.device_address)])
         self._surf_args()
-        return self._rest.to_numpy().view(np.float32)[:3 * m].reshape(m, 3).copy()
+        return fetch(self.core.dev, self._rest, 12 * m).view(np.float32).reshape(m, 3).copy()
 
     def _surf_args(self, m: int = 0, pts=None, out=None, rest=None) -> None:
         x0 = self.core.bufs["x0"].device_address + 12 * self.first
-        raw = struct.pack("<4Q i 5f Q i f 3Q", self.xbar.device_address if self.aniso else self.x_addr,
+        raw = struct.pack("<4Q i 5f Q i f 4Q", self.xbar.device_address if self.aniso else self.x_addr,
                           self.grid.info.device_address, (self.core.bufs["x"] if pts is None else pts).device_address,
                           (self._count if out is None else out).device_address, m, self.R, self.r, self.rho0,
                           self.deep, self.far, self.G.device_address, int(self.aniso), self.reach, self.x_addr, x0,
-                          (self._count if rest is None else rest).device_address)
+                          (self._count if rest is None else rest).device_address, self.wide.info.device_address)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def build_grid(self) -> None:
@@ -152,10 +147,13 @@ class ParticleSurface:
             raw = struct.pack("<4Q i 3f 2i", self.x_addr, self.grid.info.device_address, self.xbar.device_address,
                               self.G.device_address, self.n, self.R, self.smooth, STRETCH, NEIGHBOURS, 0)
             self.aargs.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
-            for off in range(0, n, CHUNK):
-                rec.dispatch(self.k["surf_aniso"], min(CHUNK, n - off),
-                             struct.pack("<3Q2i", *[self.aargs.device_address] * 3, off, 0))
+            rec.end()
+            rec.submit()
+            rec.free()
+            self._go([("surf_aniso", n, self.args.device_address)])
+            rec = self.core.rp.record()
             self.grid.record_build(rec, self.xbar, n, self.R)
+        self.wide.record_build(rec, self.xbar if self.aniso else SimpleNamespace(device_address=self.x_addr), n, self.far)
         rec.end()
         rec.submit()
         rec.free()
@@ -201,19 +199,29 @@ class ParticleSurface:
         b.copy_from_numpy(np.frombuffer(raw.ljust(BUILD_BYTES, b"\0"), np.uint8).copy())
         return b.device_address
 
-    def _run(self, steps) -> int:
-        """Record ``steps`` [(kernel, threads, args address) or ("scan", n)], run them, return count[0]."""
+    def _go(self, steps) -> None:
+        """Run ``steps`` [(kernel, threads, args address) or ("scan", n)], those that search neighbours a part per submit."""
         rec = self.core.rp.record()
         for st in steps:
             if st[0] == "scan":
                 self._scan.record(rec, self._flags, self._offs, st[1])
                 continue
             k, threads, addr = st
-            for off in range(0, max(threads, 1), CHUNK):
-                rec.dispatch(self.k[k], min(CHUNK, threads - off), struct.pack("<3Q2i", self.args.device_address, addr, self.aargs.device_address, off, 0))
+            part = SUBMIT if k in SEARCH else CHUNK
+            for off in range(0, max(threads, 1), part):
+                rec.dispatch(self.k[k], min(part, threads - off), struct.pack("<3Q2i", self.args.device_address, addr, self.aargs.device_address, off, 0))
+                if threads > part and k in SEARCH:
+                    rec.end()
+                    rec.submit()
+                    rec.free()
+                    rec = self.core.rp.record()
         rec.end()
         rec.submit()
         rec.free()
+
+    def _run(self, steps) -> int:
+        """``_go``, then count[0]."""
+        self._go(steps)
         return int(self._count.to_numpy().view(np.uint32)[0])
 
     def store(self, name: str = "", x: np.ndarray | None = None, rest: bool = False):
@@ -253,14 +261,15 @@ class ParticleSurface:
                 a = self._bargs_for(1, self._cb, self._ca, m, cl, keep_d=KEEP * cl)
                 k = self._run([("bb_corners", 128 * m, a), ("bb_keep", m, a), ("scan", m), ("bb_gather", 128 * m, a),
                                ("bb_last", 1, a)])
-            coord = self._ca.to_numpy().view(np.int32)[:3 * k].reshape(k, 3).copy()
-            sdf = self._sdf_out.to_numpy()[:512 * k].reshape(k, 512).copy()
+            # only what this level kept: the buffers have room for the largest level of any frame so far
+            coord = fetch(self.core.dev, self._ca, 12 * k).view(np.int32).reshape(k, 3).copy()
+            sdf = fetch(self.core.dev, self._sdf_out, 512 * k).reshape(k, 512).copy()
             order = np.argsort(morton(coord), kind="stable")
             built.append(Level(coord[order], sdf[order]))
             n = 8 * k if lv else 0
             if n:
                 if n > self._cap:  # grow, keeping the kept coords the children come from
-                    keep = self._ca.to_numpy()[:12 * k].copy()
+                    keep = fetch(self.core.dev, self._ca, 12 * k).copy()
                     self._ensure_build(n)
                     self._ca.copy_from_numpy(keep)
                 a = self._bargs_for(2, self._ca, self._cb, k, cl)

@@ -37,15 +37,25 @@ TARGET_DISK = 3584
 
 def surface_samples(model, store: B.BrickStore, spacing: float):
     """An even grid of surface points (world), their facings and normals, from the field's mesh."""
+    return samples_on(surface_mesh(model, store), store, spacing)
+
+
+def surface_mesh(model, store: B.BrickStore) -> tuple:
+    """The field's mesh at the store's cell (points, triangles): what ``samples_on`` lays its points on."""
     from ..fields.mesh import mesh_field, split_quads
-    from .colour import Part
-    from .colour_quality import raster
 
     lo, hi = model.bounds()
     res = int(round(float((np.asarray(hi) - np.asarray(lo)).max()) / store.cell))
     V, Q, _cell, N = mesh_field(model.distance, model.gradient, lo, hi, res, lipschitz=model.lipschitz(),
                                 normals=True)
-    T = split_quads(Q, V, normals=N)
+    return V, split_quads(Q, V, normals=N)
+
+
+def samples_on(mesh: tuple, store: B.BrickStore, spacing: float):
+    from .colour import Part
+    from .colour_quality import raster
+
+    V, T = mesh
     part = Part(V, T, np.zeros((len(V), 2)), np.zeros((4, 4, 3), np.uint8))
     P, D, _c = raster([part], spacing, store.origin)
     p = P.astype(np.float64) + store.origin

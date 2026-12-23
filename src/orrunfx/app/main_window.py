@@ -85,6 +85,7 @@ from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
+from ..weather.presets import WEATHER_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -112,6 +113,7 @@ from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from ..library.commands import LIBRARY_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
@@ -258,6 +260,16 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
+    "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
+                               "lightning", "lightning_power")),
+                ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
+                ("Ground", ("ground", "surface", "ground_center", "ground_size", "ground_cell", "hollows", "start_wet",
+                            "start_snow")),
+                ("Clouds", ("clouds", "sky", "warmer", "humidity", "head_start", "time_scale", "droplet_size", "detail", "darkness")),
+                ("Air", ("lo", "hi", "cell", "wind_shear", "altitude", "land", "ground_heat", "ground_moisture",
+                         "patch_size", "patchiness", "lift")),
+                ("Storm", ("trigger_warm", "trigger_radius", "trigger_height", "trigger_count")),
+                ("Detail", ("seed", "max_tiles", "cfl", "max_steps"))),
     "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
@@ -271,6 +283,7 @@ EDIT_FIELDS = {
     "gas_domain": ("voxel_size", "buoyancy", "vorticity"),
     "gas_source": ("center", "temperature", "fuel"),
     "metal_sheet": ("position", "thickness"),
+    "weather": ("fall_rate", "wind", "humidity"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -422,7 +435,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -565,6 +578,10 @@ class MainWindow(QMainWindow):
         self._live_timer.timeout.connect(self._flush_live)
 
         self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
+        self._paint_idle = QTimer(self)
+        self._paint_idle.setSingleShot(True)
+        self._paint_idle.setInterval(1000)
+        self._paint_idle.timeout.connect(self._ready_quick_paint)
         # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
         # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
         self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False, parent=self)
@@ -781,6 +798,9 @@ class MainWindow(QMainWindow):
         self.act_add_water = A("Water", self.add_water, None, "mod_fluidsim",
                                tip="Water (FLIP): a column in the tank that breaks and splashes, or a pool on the "
                                    "ground; no domain box needed")
+        self.act_add_ocean = A("Ocean", self.add_ocean, None, "mod_fluidsim",
+                               tip="A piece of open sea with a fresh wind's waves, simulated as water that things can "
+                                   "float and splash in, and the sea drawn round it")
         self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
                                tip="A block of the older particle fluid (SPH) in the tank")
         self.add_node_menu = QMenu("Node")
@@ -804,14 +824,24 @@ class MainWindow(QMainWindow):
                          ("jelly", "A soft elastic body that springs back")):
             a = self.add_mpm_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_mpm(k))
             a.setToolTip(tip)
+        self.add_weather_menu = QMenu("Weather")
+        self.add_weather_menu.setIcon(icon("matfluid"))
+        for key, pre in WEATHER_PRESETS.items():
+            a = self.add_weather_menu.addAction(pre.label, lambda k=key: self.add_weather(k))
+            a.setToolTip(pre.help)
+            if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
+                a.setEnabled(False)
+                a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+            self.act_add_ocean.setEnabled(False)
+            self.act_add_ocean.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
+        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -1274,6 +1304,13 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
+        from .flesh_panel import FleshPanel
+
+        self.flesh_panel = FleshPanel(self)
+        self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
+        self.flesh_dock.hide()
         # the Library: everything reusable with its picture (docs/LIBRARY.md)
         from .library_panel import LibraryPanel
 
@@ -2380,6 +2417,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(False)
         self._fill_props()
         self._refresh_handles()
+        self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
         """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
@@ -2487,6 +2525,23 @@ class MainWindow(QMainWindow):
         self.send("create_pyro", preset=preset, name=name, scale=scale, detail=detail)
         if self.engine.scene.rigid_boxes and not any(r["target"] == "gas" for r in self.engine.scene.coupling):
             self.send("set_coupling", source="rigid", target="gas", mode="lagged")
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_weather(self, preset: str) -> None:
+        """Give the scene weather: on the field model shown in the viewport (a terrain, a set), else on flat ground."""
+        scene = self.engine.scene
+        if scene.weathers:
+            self.notice("The scene already has weather; change it in its properties")
+            return
+        surface = scene.graph.get("display") or ""
+        if surface and self.engine.field(surface) is None:
+            surface = ""
+        name = self._new_name("weather")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_weather", preset=preset, name=name, surface=surface)
         self._select_after = name
         self._scene_changed(target)
 
@@ -2700,9 +2755,28 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell)
+        from ..solvers.liquid import ONE_WATER
+
+        # it joins the first water's solver, so it is the same water
+        same = {k: getattr(sc.liquid_bodies[0], k) for k in ONE_WATER} if n else {"foam": 1.0}
+        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, **same)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_ocean(self) -> None:
+        """An 8 m piece of open sea, 2 m deep, still water at z = 0, under a fresh wind: the FLIP liquid with the sea's
+        waves at its sides, and the sea drawn round it. Not in a scene with a tank, whose walls would cut it."""
+        if self.engine.scene.tank is not None:
+            self.notice("The sea needs a scene without a tank: delete the tank first", 8000)
+            return
+        name = self._new_name("ocean")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_object", kind="liquid_body", name=name, lo=[-4.0, -4.0, -2.0], hi=[4.0, 4.0, 0.0], cell=0.2,
+                  foam=1.0, foam_life=8.0, density=1025.0, ground=False, ocean_wind=8.0, ocean_fetch=3.0)
         self._select_after = name
         self._scene_changed(target)
 
@@ -2939,6 +3013,7 @@ class MainWindow(QMainWindow):
         self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
         self.dope.resized = self._dope_resized
         self.slider.valueChanged.connect(lambda _v: self.dope.update())
+        self.slider.valueChanged.connect(lambda _v: self.flesh_panel.moved())
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
         self._dope_seen = None
         bl.addWidget(self.dope)
@@ -3156,6 +3231,8 @@ class MainWindow(QMainWindow):
 
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
+        if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
+            self.flesh_panel.progress(name, message)
         if name != "bake" or getattr(self, "_baking", None) is None:
             return
         self._baking["done"] = done
@@ -3169,6 +3246,12 @@ class MainWindow(QMainWindow):
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
             w.setVisible(True)
         self._stage_sync()
+
+    def _flesh_done(self, name: str) -> None:
+        """The Flesh panel follows its commands, and the scene while it is open."""
+        p = getattr(self, "flesh_panel", None)
+        if p is not None and (p.busy or p.isVisible()):
+            p.on_done(name)
 
     def _bake_finished(self, result) -> None:
         self._baking = None
@@ -4427,6 +4510,8 @@ class MainWindow(QMainWindow):
             Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
             *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
+            *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
+              for k, p in WEATHER_PRESETS.items()],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
@@ -4439,7 +4524,7 @@ class MainWindow(QMainWindow):
                     hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
                          "C switches round and chamfer while either tool is on")
               for m in self.BEVEL_MODES],
-            Entry("Draw cut: change the last cutter", "Tool", self.reopen_cutter, "L",
+            Entry("Draw cut: pull a cutter back up", "Tool", self.reopen_cutter, "L",
                   hint="The picked cutter, or the last one put in, live again: move, keys, click to confirm"),
             *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
                 ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
@@ -4750,7 +4835,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro"):
+        if name in ("create_object", "create_pyro", "create_weather"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -4772,7 +4857,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -4788,17 +4873,20 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
+        if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
+                                              "set_param", "run_script"):
+            self._flesh_done(name)
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
-        elif name in MATCH_COMMANDS and name not in MATCH_READS:
+        elif (name in MATCH_COMMANDS and name not in MATCH_READS) or (name in FLESH_COMMANDS and name not in FLESH_READS):
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
             q = getattr(self, "_history_queued", None)
@@ -4971,6 +5059,8 @@ class MainWindow(QMainWindow):
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        if message.split(":", 1)[0] in FLESH_COMMANDS:
+            self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -5194,6 +5284,8 @@ class MainWindow(QMainWindow):
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if getattr(scene, "liquid_bodies", None):
             group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
+        if getattr(scene, "weathers", None):
+            group("Weather", [w.name for w in scene.weathers], "anim", "matfluid", "clouds, rain, snow and wet ground")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")
@@ -5539,6 +5631,7 @@ class MainWindow(QMainWindow):
             self._refresh_anim()
         self.show_props("object")
         self._refresh_handles()
+        self.flesh_panel.selected()
         for i in range(self.outliner.topLevelItemCount()):
             g = self.outliner.topLevelItem(i)
             for k in range(g.childCount()):
@@ -5806,6 +5899,8 @@ class MainWindow(QMainWindow):
             self._fill_bake_lens(node_id, node["params"])
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
+        if t.name == "sim_scene":
+            self._fill_sim_scene_lens()
         if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
             from . import shapes_panel
 
@@ -5863,6 +5958,25 @@ class MainWindow(QMainWindow):
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
         self.params_layout.addWidget(shot)
+
+    def _fill_sim_scene_lens(self) -> None:
+        """A Sim Scene node: which sims of this shot act on each other now."""
+        from ..core.nodegraph import NODE_TYPES
+        from ..coupling.sim_scene import pairs_in
+
+        names = NODE_TYPES["sim_scene"].params
+        panel = PropPanel("In this shot")
+        pairs = pairs_in(self.engine.scene)
+        for k, on in pairs.items():
+            lab = QLabel(f"{names[k].label}  ·  {'push each other' if on else 'off: pass through'}")
+            lab.setObjectName("simPair" if on else "faint")
+            lab.setWordWrap(True)
+            panel.body_layout.addWidget(lab)
+        if not pairs:
+            none = QLabel("No two sims here can meet yet")
+            none.setObjectName("faint")
+            panel.body_layout.addWidget(none)
+        self.params_layout.addWidget(panel)
 
     def _select_wired(self, name: str) -> None:
         if name in self.engine.scene.object_names():
@@ -6080,9 +6194,23 @@ class MainWindow(QMainWindow):
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
 
+        jobs = self.geo_jobs
+
+        def wanted(node):
+            """Whether a node's result in this job is still what the scene asks for."""
+            now = engine.scene.graph
+            return now is g or engine.node_key(node, frame, now) == engine.node_key(node, frame, g)
+
         def work():
+            from ..paint import quick
+
+            # a fine paint cook lets a newer change's quick picture through
+            with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
+                return looked_up()
+
+        def looked_up():
             try:
-                status = engine.node_status(frame)
+                status = engine.node_status(frame, g)
             except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
                 return f"node status: {e}"
 
@@ -6091,7 +6219,7 @@ class MainWindow(QMainWindow):
                 if st.get("error") or st.get("upstream_error"):
                     return None
                 try:
-                    return O.build(engine.geometry(node, frame=frame), node)
+                    return O.build(engine.geometry(node, frame=frame, graph=g), node)
                 except CommandError:
                     return None
 
@@ -6100,7 +6228,7 @@ class MainWindow(QMainWindow):
                 st = status["nodes"].get(node, {})
                 if st.get("error") or st.get("upstream_error"):
                     return None, None, None
-                live, err, is_field = self._live_field_of(engine, node, frame, None, view)
+                live, err, is_field = self._live_field_of(engine, node, frame, g, view)
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
@@ -6115,7 +6243,44 @@ class MainWindow(QMainWindow):
                         template_fields.append(lf)
             return status, display, live, err, templates, template_fields
 
-        self.geo_jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._show_quick_paint(g, frame, field_view)
+        jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._paint_idle.start()
+
+    def _ready_quick_paint(self) -> None:
+        """With nothing else to do: be ready for the next change to all of a painted object."""
+        engine, g, frame = self.engine, self.engine.scene.graph, float(self.slider.value())
+        if not self.geo_jobs.idle:
+            self._paint_idle.start()
+        elif g.get("display") in g["nodes"] and engine.paints(g["display"], g):
+            self.geo_jobs.submit("paint-ready", lambda: engine.quick_field(g["display"], frame, g, ready=True), lambda _r: None)
+
+    def _show_quick_paint(self, g: dict, frame: float, field_view: dict) -> None:
+        """A change to all of a finely painted object (a fill, a filter) shows at once at fewer texels, while the fine
+        paint cooks (paint/quick.py)."""
+        engine, node = self.engine, g.get("display")
+        if node not in g["nodes"] or not engine.paints(node, g) or self.viewport.overlay_field is None or any(field_view.get(node, ())):
+            return
+
+        def work():
+            from .field_store import shown_live
+
+            f = engine.quick_field(node, frame, g)
+            live = shown_live(f, node) if f is not None else None
+            if live is not None:
+                live.finer = lambda: shown_live(engine.field(node, frame, g), node)
+            return live
+
+        def apply(live):
+            self.viewport.rest_view(0.0)
+            if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
+                self.viewport.overlay_field = live
+            self.viewport.update()
+
+        self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
+        self.geo_jobs.submit("paint-quick", work, apply)
 
     def _apply_flags(self, result) -> None:
         if isinstance(result, str):
@@ -7594,6 +7759,7 @@ class MainWindow(QMainWindow):
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Flesh": getattr(self, "flesh_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:

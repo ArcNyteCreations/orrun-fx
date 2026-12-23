@@ -625,7 +625,13 @@ def test_a_stroke_paints_its_own_tiles_as_the_whole_stack_would(vk, monkeypatch,
 
     ran = []
     init = TileSamples.__init__
-    monkeypatch.setattr(TileSamples, "__init__", lambda self, w, t: (ran.append((len(t), len(w.tile_starts()))), init(self, w, t))[1])
+
+    def counted(self, w, t):
+        if not isinstance(t, slice):  # (a slice is one batch of a whole cook)
+            ran.append((len(t), len(w.tile_starts())))
+        init(self, w, t)
+
+    monkeypatch.setattr(TileSamples, "__init__", counted)
     PN._DONE.clear()
     stack = base
     PN.paint_field(f, PN.parse(stack), 96, detail, stack)

@@ -794,6 +794,67 @@ class BrickStore:
         for lv in range(1, len(self.levels)):
             self._tiles_from_finer(ch, lv)
 
+    def encode_texels(self, ch: TileChannel, img: np.ndarray) -> np.ndarray:
+        """The blocks (t, blocks a tile, bytes) of tiles' stored texels (t, r*r, 3): what ``put_blocks`` takes."""
+        k = ch.r // 4
+        blk = np.asarray(img, np.float32).reshape(-1, k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(-1, 16, 3)
+        return BC.CODECS[ch.codec][2](blk).reshape(-1, k * k, BC.CODECS[ch.codec][0])
+
+    def put_blocks(self, ch: TileChannel, blocks: np.ndarray, batch: int = 2048) -> None:
+        """A tile channel from the encoded blocks of every level-0 tile, in tile order: the same bytes on every level
+        as ``put_texels`` of all the texels gives, with only a few runs of ``batch`` tiles decoded at a time."""
+        self.put_all_blocks([(ch, blocks)], batch)
+
+    def put_all_blocks(self, put: list, batch: int = 2048, step=lambda: None) -> None:
+        """``put_blocks`` of several (channel, blocks), their coarser levels worked out side by side. ``step`` is called
+        now and then; what it raises stops the work, and the store is then of no use."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        if not put:
+            return
+        for ch, blocks in put:
+            self.tile_channels[ch.name] = ch
+            self.levels[0].tiles[ch.name] = np.asarray(blocks, np.uint8).reshape(-1, BC.CODECS[ch.codec][0])
+            self.levels[0]._decoded.pop(ch.name, None)
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            for lv in range(1, len(self.levels)):
+                P, F = self.levels[lv], self.levels[lv - 1]
+                bits = (F.facing.astype(np.int64)[:, None] >> np.arange(DIRS)) & 1
+                bi, f = np.nonzero(bits)
+                pb = P.find(F.coord[bi].astype(np.int64) >> 1)
+                for ch, _ in put:  # (moves tiles already there: before any is written)
+                    self._lay_out(lv, ch, pb[pb >= 0], f[pb >= 0])
+                up = np.where(pb >= 0, P.tile_index(np.maximum(pb, 0), f), -1)
+                order = np.argsort(up, kind="stable")  # children by parent, in tile order
+                order = order[up[order] >= 0]
+                ends = np.searchsorted(up[order], np.arange(0, P.ntiles + batch, batch))
+                cc = F.coord[bi].astype(np.int64)
+
+                def halve(job, F=F, P=P, f=f, up=up, order=order, cc=cc) -> tuple:
+                    ch, a, b = job
+                    kids = np.sort(order[a:b])
+                    img, key = self._halved(ch, cc[kids], f[kids], self._decode_tiles(F, ch, kids), up[kids])
+                    return ch.name, key, self.encode_texels(ch, img.reshape(len(key), ch.r * ch.r, 3))
+
+                done = {}
+                for ch, _ in put:
+                    k, nbytes = ch.r // 4, BC.CODECS[ch.codec][0]
+                    done[ch.name] = out = np.empty((P.ntiles, k * k, nbytes), np.uint8)
+                    out[:] = self.encode_texels(ch, np.broadcast_to(np.asarray(ch.default, np.float32)[:3], (1, ch.r * ch.r, 3)))
+                jobs = [(ch, a, b) for ch, _ in put for a, b in zip(ends[:-1], ends[1:], strict=True) if b > a]
+                todo = [pool.submit(halve, j) for j in jobs]
+                try:
+                    for t in todo:
+                        name, key, blocks = t.result()
+                        done[name][key] = blocks
+                        step()
+                except BaseException:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                for name, out in done.items():
+                    P.tiles[name] = out.reshape(-1, out.shape[-1])
+                    P._decoded.pop(name, None)
+
     def patch_texels(self, name: str, ti: np.ndarray, img: np.ndarray) -> None:
         """New texels (stored values, (t, r*r, c)) for the level-0 tiles numbered ``ti`` of a channel the store already
         has, on every level: the same bytes ``put_texels`` of the whole channel gives, but only these tiles and the
@@ -865,6 +926,12 @@ class BrickStore:
         ok = bi >= 0
         bi, f, img = bi[ok], f[ok], img[ok]
         blocks = None if blocks is None else np.asarray(blocks)[ok]
+        self._lay_out(lv, ch, bi, f)
+        self._write_tiles(L, ch, bi, f, img, blocks)
+
+    def _lay_out(self, lv: int, ch: TileChannel, bi: np.ndarray, f: np.ndarray) -> None:
+        """Make room at a level for tiles of ``ch`` on bricks ``bi`` and facings ``f``."""
+        L = self.levels[lv]
         mask = L.facing.astype(np.int64).copy()
         np.bitwise_or.at(mask, bi, 1 << f)
         if (mask != L.facing).any() and any(k != ch.name for k in L.tiles):  # new facings: re-lay the channels already there
@@ -876,7 +943,6 @@ class BrickStore:
         else:
             L.facing = mask.astype(np.uint8)
             L.tile_first = self._firsts(L.facing)
-        self._write_tiles(L, ch, bi, f, img, blocks)
 
     @staticmethod
     def _firsts(mask: np.ndarray) -> np.ndarray:
@@ -940,20 +1006,20 @@ class BrickStore:
         va = np.array([v for _, v in _AX])[a]
         cu = (cc[np.arange(len(cc)), ua] & 1)
         cv = (cc[np.arange(len(cc)), va] & 1)
+        cw = (cc[np.arange(len(cc)), a] & 1)
         small = img[..., :3].reshape(-1, h, 2, h, 2, 3).mean((2, 4))  # (t, h, h, 3)
         uk, inv = np.unique(key, return_inverse=True)
         acc = np.zeros((len(uk), r, r, 3), np.float64)
         cnt = np.zeros((len(uk), r, r), np.float64)
         rows = np.arange(h)
-        for qu in (0, 1):
-            for qv in (0, 1):
-                s = np.nonzero((cu == qu) & (cv == qv))[0]
-                if not len(s):
-                    continue
-                yy = (qv * h + rows)[:, None]
-                xx = (qu * h + rows)[None, :]
-                np.add.at(acc, (inv[s][:, None, None], yy[None], xx[None]), small[s])
-                np.add.at(cnt, (inv[s][:, None, None], yy[None], xx[None]), 1.0)
+        # a parent's quarter has at most two children, one behind the other: a place comes once in each turn
+        for qu, qv, qw in np.ndindex(2, 2, 2):
+            s = np.nonzero((cu == qu) & (cv == qv) & (cw == qw))[0]
+            if not len(s):
+                continue
+            at = (inv[s][:, None, None], (qv * h + rows)[None, :, None], (qu * h + rows)[None, None, :])
+            acc[at] += small[s]
+            cnt[at] += 1.0
         out = acc / np.maximum(cnt, 1)[..., None]
         return _dilate(out.astype(np.float32), cnt > 0), uk
 

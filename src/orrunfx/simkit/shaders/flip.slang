@@ -23,14 +23,20 @@
 //   [fl_sum, fl_cg_init], then up to N x [fl_cg_q, fl_sum, fl_cg_a, fl_cg_x, fl_sum, fl_cg_b, fl_cg_d]:
 //               Jacobi-preconditioned conjugate gradients; once converged the args go to 0 groups
 //   fl_project  pressure gradient off the faces, the liquid's pressure on rigid bodies (buoyancy, impacts)
+// With sand, snow, mud or jelly in the water (docs/plans/sims-together.md), the MPM core's particles are a second
+// phase on the same faces: fls_mark, fls_p2g (its volume, mass, momentum), fls_faces (drag, and the mixture's flux
+// and mobility for the pressure solve), fls_g2p (what the water did to each particle).
+// Thick liquids (viscosity > 0) solve pressure, then viscosity (fl_vis_*: the full stress, implicit, so honey needs no
+// smaller steps than water), then pressure again. With surface tension, fl_ten_* find the surface's curvature first and
+// the pressure at the free surface is sigma times it.
 //   fl_g2p      PIC/FLIP blend + APIC affine back, RK2 move, push out of colliders, spray, kill height
 import scatter;
+import blockhash;
 import bvh;
 import bricks;
 import grid;
 
 static const uint NONE = 0xFFFFFFFFu;
-static const int64_t EMPTY = int64_t(-1);
 static const int BOX = 24;
 static const int PART = 24;
 static const int ACC = 10;     // int64 per cell: (mass, momentum) of faces x, y, z, the cell's mass, then
@@ -40,7 +46,67 @@ static const uint LIQUID = 0u, SPRAY = 1u, DEAD = 2u;
 // counts[]
 static const int C_ACTIVE = 0, C_OVERFLOW = 1, C_PREV = 2, C_ITERS = 3, C_SPEED = 4, C_PMAX = 5, C_RMAX = 6,
                  C_LIQ = 7, C_GRID = 8, C_RESET = 12, C_CG = 16, C_CGT = 20, C_ONE = 24, C_UNCONV = 28,
-                 C_SPRAY = 29, C_DEAD = 30;
+                 C_SPRAY = 29, C_DEAD = 30, C_VITERS = 31;
+
+static const int SACC = 14;    // int64 per cell: (volume, mass, momentum, volume / grain size) of faces x, y, z, then the
+                               // cell's volume of porous and of solid material (all as shares of a cell)
+static const int SFL = 19;     // floats per cell: 0..2 the solid's face velocity, 3..5 its value before the water acted,
+                               // 6..8 the mixture's flux velocity, 9..11 face mobility, 12 pore share of the cell,
+                               // 13..15 what a unit of pressure gradient does to the water, 16..18 to the solid
+static const int VIS = 25;     // floats per cell: 0..2 residual, 3..5 direction, 6..8 A direction, 9..11 diagonal, 24 fill,
+                               // 12..17 stress (xx, yy, zz at the centre; xy, xz, yz at the lower edges), 18..23 how
+                               // much liquid carries each
+static const int TEN = 6;      // floats per cell: 0, 1 the smoothed phase, 2..4 outward normal, 5 curvature
+static const int SMAT = 4;     // floats per material: solid share of a particle's volume, 1 / grain size, porous, -
+
+struct SedSim
+{
+    float* x;            // 3 per MPM particle (the MPM core's own buffer)
+    float* v;            // 3
+    uint* mat;           // slot, top bit: left the grid
+    float* mats;         // 16 per material (3: particle mass, 4: particle volume)
+    float* smats;        // SMAT per material
+    float* dv;           // 3: velocity the water has given it in this call (starts as dv0)
+    float* dv0;          // 3
+    int64_t* acc;        // SACC per cell
+    float* f;            // SFL per cell
+    int n, sub;          // sub^3 points stand for a particle wider than 0.8 cells
+    float spacing, visc;
+};
+
+struct FoamSim
+{
+    float* a;        // FOAM per particle: x 3, v 3, life left [s], -
+    float* b;        // the packed copy (swapped with a by the host each call)
+    uint* keep;      // per slot, then its prefix sum
+    uint* keep_sum;
+    uint* born;      // per water particle, then its prefix sum
+    uint* born_sum;
+    uint* count;     // live now, spray, foam, bubbles, turned away (no room), made
+    int cap, call;
+    float rate, life, slow, fast, still, quick;  // rate: per second and water particle; the shear's and speed's ranges
+    float rise, pad;
+};
+// Open water round a tank (flip/ocean.py OceanTank): past the tank's sides and floor the water moves as the ocean does
+struct OceanSim
+{
+    float* eta;      // per patch, n x n: height over still water
+    float* vel;      // per patch, levels x n x n x 3: velocity at depth deep (level / (levels - 1))^2 under the surface
+    uint* spare;     // per particle: free to be used again, then its prefix sum
+    uint* spare_sum;
+    uint* want;      // per place in the layer round the tank: water belongs there, then its prefix sum
+    uint* want_sum;
+    uint* place;     // the wanted places, close together
+    int* cells;      // 3 per cell of that layer (8 places each)
+    uint* count;     // substep number, places left empty (no spare particle), particles in the tank
+    int n, patches, levels, places;
+    float s0, s1, s2;                  // the patches' sizes [m]
+    float lx, ly, lz, hx, hy;          // the tank: its sides and floor
+    float still, deep, depth;          // still water's height, how deep the table goes, the sea's depth (0: deep water)
+    float ease_width, ease_rate;       // near the sides the tank's water is eased towards the ocean's
+    float inflow;                      // m/s through every side (and the floor, when floor_open): keeps the tank's volume
+    int floor_open;
+};
 
 struct FlipSim
 {
@@ -48,7 +114,7 @@ struct FlipSim
     float* v;            // 3
     float* C;            // 9: rows = the affine of face components x, y, z
     uint* flag;          // LIQUID, SPRAY or DEAD
-    int64_t* keys;       // hash table: block key or EMPTY
+    uint64_t* keys;      // hash table: block key or EMPTY_KEY
     uint* vals;          // hash table: the block's slot (NONE: past the pool)
     int* bcoord;         // 3 per slot: block coordinate
     uint* bhash;         // per slot: its hash table entry
@@ -77,14 +143,30 @@ struct FlipSim
     float* tri_thick;
     float* sheet_x;      // 3 per cloth point in the water (solvers/liquid.py set_surface)
     float* sheet_j;      // 3 per cloth point: the impulse its drag gave the water since the water's last call
+    SedSim* sed;         // the MPM material in the water (n_sed particles)
     float* sheet_out;    // 4 per cloth point: sum over substeps of (water velocity there, 1) where it is wet
+    float* vis;          // VIS per cell, with viscosity
+    float* ten;          // TEN per cell, with surface tension
     int n, cap, hmask, n_box, n_parts, has_mesh, has_ground, max_probe;
-    int n_sheet, pad0, pad1, pad2;
+    int n_sheet, n_sed;
+    FoamSim* foam;       // foam, bubbles and fine spray (fw_*), when there are any
     float ox, oy, oz, dx, inv_dx, gx, gy, gz;
     float mscale, iscale, ground_z, rho_dx3, flip, kill_z, tol, drag;
     float density, kappa, spray_phi, mesh_thick, relax;
     float sheet_scale;   // 1 / the call's substeps: each takes that share of the cloth's impulse
+    float nu;            // m^2/s: kinematic viscosity
+    float sigma;         // m^3/s^2: surface tension / density
+    float cos_wall, sin_wall;  // of the angle the surface meets a wall at, measured through the liquid
+    OceanSim* ocean;     // open water round the tank, when has_ocean
+    int has_ocean;
+    float still_drag;    // 1/m: a droplet's drag in still air (``drag`` is 0 where a gas solver gives it)
+    int sheet_by_mass;   // cloth meets the water at a point as one mass (see fl_p2g_sheet); 0: scenes before format 22
 };
+
+extension FlipSim
+{
+    float sed_scale() { return 1073741824.0; }  // 2^30 per cell of water
+}
 
 struct Push
 {
@@ -108,72 +190,31 @@ float3 quat_inv_rot(float4 q, float3 v) { return quat_rot(float4(-q.xyz, q.w), v
 
 // --- the block hash table ----------------------------------------------------------------------------------------
 
-static const int KEY_OFF = 1 << 20;
-
-int64_t block_key(int3 b)
-{
-    uint64_t x = uint64_t(b.x + KEY_OFF) & 0x1FFFFFull, y = uint64_t(b.y + KEY_OFF) & 0x1FFFFFull,
-             z = uint64_t(b.z + KEY_OFF) & 0x1FFFFFull;
-    return int64_t(x | (y << 21) | (z << 42));
-}
-
-uint hash_of(int64_t key, int mask)
-{
-    uint64_t k = uint64_t(key);
-    k ^= k >> 33;
-    k *= 0xff51afd7ed558ccdull;
-    k ^= k >> 33;
-    k *= 0xc4ceb9fe1a85ec53ull;
-    k ^= k >> 33;
-    return uint(k) & uint(mask);
-}
-
 // the slot of block b, or NONE
 uint find_block(FlipSim s, int3 b)
 {
-    int64_t key = block_key(b);
-    uint h = hash_of(key, s.hmask);
-    for (int i = 0; i < s.max_probe; i++)
-    {
-        int64_t k = s.keys[h];
-        if (k == key) return s.vals[h];
-        if (k == EMPTY) return NONE;
-        h = (h + 1u) & uint(s.hmask);
-    }
-    return NONE;
+    int e = find_key(s.keys, s.hmask, s.max_probe, b);
+    return e < 0 ? NONE : s.vals[e];
 }
 
 void claim(FlipSim s, int3 b)
 {
-    int64_t key = block_key(b);
-    uint h = hash_of(key, s.hmask);
-    for (int i = 0; i < s.max_probe; i++)
+    bool fresh;
+    int e = insert_key(s.keys, s.hmask, s.max_probe, b, fresh);
+    if (e < 0) s.counts[C_OVERFLOW] = 1u;  // table full
+    if (!fresh) return;
+    uint slot = ((Atomic<uint>*)(s.counts + C_ACTIVE)).add(1u);
+    if (int(slot) >= s.cap)
     {
-        int64_t k = s.keys[h];
-        if (k == key) return;
-        if (k == EMPTY)
-        {
-            Atomic<int64_t>* a = (Atomic<int64_t>*)(s.keys + h);
-            int64_t old = a.compareExchange(EMPTY, key);
-            if (old == EMPTY)
-            {
-                uint slot = ((Atomic<uint>*)(s.counts + C_ACTIVE)).add(1u);
-                if (int(slot) >= s.cap)
-                {
-                    s.counts[C_OVERFLOW] = 1u;  // vals keeps NONE: the host grows the pool and redoes the call
-                    return;
-                }
-                s.bcoord[3 * slot] = b.x; s.bcoord[3 * slot + 1] = b.y; s.bcoord[3 * slot + 2] = b.z;
-                s.bhash[slot] = h;
-                for (int c = 0; c < 64 * ACC; c++) s.acc[int(slot) * 64 * ACC + c] = 0;
-                s.vals[h] = slot;
-                return;
-            }
-            if (old == key) return;
-        }
-        h = (h + 1u) & uint(s.hmask);
+        s.counts[C_OVERFLOW] = 1u;  // vals keeps NONE: the host grows the pool and redoes the call
+        return;
     }
-    s.counts[C_OVERFLOW] = 1u;  // table full
+    s.bcoord[3 * slot] = b.x; s.bcoord[3 * slot + 1] = b.y; s.bcoord[3 * slot + 2] = b.z;
+    s.bhash[slot] = uint(e);
+    for (int c = 0; c < 64 * ACC; c++) s.acc[int(slot) * 64 * ACC + c] = 0;
+    if (s.n_sed > 0)
+        for (int c = 0; c < 64 * SACC; c++) s.sed->acc[int(slot) * 64 * SACC + c] = 0;
+    s.vals[e] = slot;
 }
 
 // the cell index (slot * 64 + local) of a cell coordinate, or -1
@@ -362,6 +403,107 @@ SolidHit solid_at(FlipSim s, float3 p, float pad, bool meshes)
     return r;
 }
 
+// --- open water round the tank (flip/ocean.py) -----------------------------------------------------------------------
+
+struct OceanAt
+{
+    int4 at[3];    // each patch's four table cells
+    float2 f[3];
+};
+
+OceanAt ocean_at(OceanSim o, float2 p)
+{
+    OceanAt r = {};
+    float size[3] = { o.s0, o.s1, o.s2 };
+    for (int c = 0; c < o.patches; c++)
+    {
+        float2 q = p / size[c];
+        q = (q - floor(q)) * float(o.n);
+        int2 i = int2(floor(q));
+        r.f[c] = q - float2(i);
+        i = int2(i.x % o.n, i.y % o.n);
+        int2 j = int2((i.x + 1) % o.n, (i.y + 1) % o.n);
+        r.at[c] = int4(i.x * o.n + i.y, i.x * o.n + j.y, j.x * o.n + i.y, j.x * o.n + j.y);
+    }
+    return r;
+}
+
+float4 ocean_w(float2 f) { return float4((1.0 - f.x) * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * (1.0 - f.y), f.x * f.y); }
+
+// height of the ocean's surface (a z, still water's included)
+float ocean_top(OceanSim o, OceanAt q)
+{
+    float h = o.still;
+    for (int c = 0; c < o.patches; c++)
+    {
+        float4 w = ocean_w(q.f[c]);
+        for (int e = 0; e < 4; e++) h += w[e] * o.eta[c * o.n * o.n + q.at[c][e]];
+    }
+    return h;
+}
+
+// the ocean's velocity at p (over the surface: the surface's)
+float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
+{
+    float d = max(top - p.z, 0.0);
+    if (o.depth > 0.0) d *= o.depth / max(o.depth + top - o.still, 0.1 * o.depth);
+    float l = sqrt(min(d / o.deep, 1.0)) * float(o.levels - 1);
+    int l0 = min(int(l), o.levels - 2);
+    // linear in depth between the two levels, which lie at deep (l / (levels - 1))^2
+    float d0 = float(l0 * l0), d1 = float((l0 + 1) * (l0 + 1));
+    float fl = clamp((l * l - d0) / (d1 - d0), 0.0, 1.0);
+    float3 v = float3(0.0);
+    for (int c = 0; c < o.patches; c++)
+    {
+        float4 w = ocean_w(q.f[c]);
+        for (int k = 0; k < 2; k++)
+        {
+            float wk = k == 0 ? 1.0 - fl : fl;
+            int base = (c * o.levels + l0 + k) * o.n * o.n;
+            for (int e = 0; e < 4; e++) v += wk * w[e] * ld3(o.vel, base + q.at[c][e]);
+        }
+    }
+    return v;
+}
+
+bool outside_tank(OceanSim o, float3 p, float pad)
+{
+    return p.x < o.lx + pad || p.x > o.hx - pad || p.y < o.ly + pad || p.y > o.hy - pad || p.z < o.lz + pad;
+}
+
+// the steady flow in through the tank's sides, on top of the waves'
+float3 ocean_inflow(OceanSim o, float3 p)
+{
+    float3 v = float3(0.0);
+    if (p.z < o.lz) { v.z = o.floor_open != 0 ? o.inflow : 0.0; return v; }
+    v.x = p.x < o.lx ? o.inflow : (p.x > o.hx ? -o.inflow : 0.0);
+    v.y = p.y < o.ly ? o.inflow : (p.y > o.hy ? -o.inflow : 0.0);
+    return v;
+}
+
+// what a face or centre at p meets: the ocean's own water past the tank's sides and floor (it moves as the ocean does;
+// over its surface there is air, so what splashes out is gone), else the first collider
+SolidHit wall_at(FlipSim s, float3 p, float pad)
+{
+    if (s.has_ocean != 0)
+    {
+        OceanSim o = *s.ocean;
+        if (outside_tank(o, p, pad))
+        {
+            OceanAt q = ocean_at(o, p.xy);
+            float top = ocean_top(o, q);
+            if (p.z < top + 0.5 * s.dx)
+            {
+                SolidHit r;
+                r.hit = true; r.depth = 0.0; r.n = float3(0, 0, 1); r.box = -1;
+                r.vel = ocean_vel(o, q, p, top) + ocean_inflow(o, p);
+                return r;
+            }
+        }
+    }
+    return solid_at(s, p, pad, true);
+}
+
 // --- the substep ---------------------------------------------------------------------------------------------------
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -377,7 +519,7 @@ void fl_reset(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     if (i < int(s.counts[C_PREV]))
     {
         uint h = s.bhash[i];
-        s.keys[h] = EMPTY;
+        s.keys[h] = EMPTY_KEY;
         s.vals[h] = NONE;
     }
 }
@@ -487,9 +629,15 @@ void fl_p2g(uint3 t: SV_DispatchThreadID)
     }
 }
 
+// the water on face a of cell ci, in cells full
+float face_mass(FlipSim s, int ci, int a) { return float(double(s.acc[ACC * ci + 2 * a]) / double(s.mscale)) / s.rho_dx3; }
+
 // Cloth in the water (a porous sheet, solvers/liquid.py): each cloth point's drag impulse on the water, a share
 // per substep, onto the faces around it with the particles' own weights. Added after the particles' momentum
 // (fl_faces), so it is a force, as gravity is, and conserves what the cloth lost.
+// With sheet_by_mass the faces take shares by the water they carry as well, and the cloth reads the water's velocity
+// with the same shares: all of a point's water speeds up alike. By the weights alone a face at the surface with a
+// splash of water on it took as much as a full one and left at hundreds of m/s, which the cloth then followed.
 [shader("compute")][numthreads(64, 1, 1)]
 void fl_p2g_sheet(uint3 t: SV_DispatchThreadID)
 {
@@ -508,12 +656,26 @@ void fl_p2g_sheet(uint3 t: SV_DispatchThreadID)
         float3 fx = ga - float3(base);
         float3 w0, w1, w2;
         weights(fx, w0, w1, w2);
+        float share = 1.0;
+        if (s.sheet_by_mass != 0)
+        {
+            float m = 0.0;
+            for (int c = 0; c < 27; c++)
+            {
+                int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+                int ci = st.cell(s, base + o);
+                if (ci >= 0) m += wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2) * face_mass(s, ci, a);
+            }
+            if (m <= 0.0) continue;
+            share = 1.0 / m;
+        }
         for (int c = 0; c < 27; c++)
         {
             int3 o = int3(c % 3, (c / 3) % 3, c / 9);
             int ci = st.cell(s, base + o);
             if (ci < 0) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            if (s.sheet_by_mass != 0) w *= share * face_mass(s, ci, a);
             atomic_add_fixed((Atomic<int64_t>*)(s.acc + ACC * ci + 7 + a), w * J[a], s.mscale);
         }
     }
@@ -529,7 +691,7 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float dt = pc.dt;
     int3 cc = cell_coord_of(s, ci);
     uint ff = 0u;
-    SolidHit own = solid_at(s, origin(s) + (float3(cc) + 0.5) * s.dx, 0.0, true);
+    SolidHit own = wall_at(s, origin(s) + (float3(cc) + 0.5) * s.dx, 0.0);
     for (int a = 0; a < 3; a++)
     {
         int64_t m = s.acc[ACC * ci + 2 * a];
@@ -544,13 +706,13 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         // solid if the face, or the centre of either cell it parts, is in a collider (walls between faces)
         float3 fp = origin(s) + (float3(cc) + 0.5) * s.dx;
         fp[a] -= 0.5 * s.dx;
-        SolidHit h = solid_at(s, fp, 1.0e-4 * s.dx, true);
+        SolidHit h = wall_at(s, fp, 1.0e-4 * s.dx);
         if (!h.hit && own.hit) h = own;
         if (!h.hit)
         {
             float3 lp = fp;
             lp[a] -= 0.5 * s.dx;
-            h = solid_at(s, lp, 0.0, true);
+            h = wall_at(s, lp, 0.0);
         }
         if (h.hit)
         {
@@ -568,6 +730,11 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 
 // face a of cell ci's lower side is solid / its velocity; the upper face is the lower face of the neighbour
 bool face_solid(FlipSim s, int ci, int a) { return ci >= 0 && (s.fflag[ci] & (1u << a)) != 0u; }
+
+// what the pressure solve sees of face a of cell ci: the volume flux through it and how easily pressure moves it (1
+// for water alone)
+float face_flux(FlipSim s, int ci, int a) { return s.n_sed > 0 ? s.sed->f[SFL * ci + 6 + a] : s.u[3 * ci + a]; }
+float mobility(FlipSim s, int ci, int a) { return s.n_sed > 0 && ci >= 0 ? s.sed->f[SFL * ci + 9 + a] : 1.0; }
 
 // the shared tail of every per-cell CG kernel: a deterministic sum over the block's 64 cells into partial[slot]
 groupshared float g_red[64];
@@ -605,6 +772,14 @@ float ghost(float pl, float pa)
     return 1.0 / clamp(th, 0.05, 1.0);
 }
 
+// surface tension's pressure (P dt / rho) where the surface crosses between liquid cell cl and air cell ca
+float surface_pressure(FlipSim s, int cl, int ca, float pl, float pa, float dt)
+{
+    float k = s.ten[TEN * cl + 5];
+    if (ca >= 0) k = lerp(k, s.ten[TEN * ca + 5], clamp((pl - 0.5) / max(pl - pa, 1.0e-6), 0.0, 1.0));
+    return s.sigma * k * dt;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void fl_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
@@ -629,27 +804,37 @@ void fl_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float diag = 0.0, b = 0.0;
     if (ph >= 0.5)
     {
-        float div = 0.0;
+        float div = 0.0, surf = 0.0;
         for (int d = 0; d < 6; d++)
         {
             int a = d >> 1;
             bool up = (d & 1) != 0;
             int nb = cell_nbr(s, ci, d);
             int owner = up ? nb : ci;  // the cell whose lower face this is
-            float uf = owner >= 0 ? s.u[3 * owner + a] : 0.0;
+            float uf = owner >= 0 ? face_flux(s, owner, a) : 0.0;
             div += up ? uf : -uf;
             if (owner >= 0 && face_solid(s, owner, a)) continue;
             float pn = phi_of(s, nb);
-            if (pn >= 0.5) { diag += 1.0; cf |= 1u << (1 + d); }
-            else diag += ghost(ph, pn);
+            float mob = mobility(s, owner, a);
+            if (pn >= 0.5) { diag += mob; cf |= 1u << (1 + d); }
+            else
+            {
+                float gw = mob * ghost(ph, pn);
+                diag += gw;
+                if (s.sigma > 0.0) surf += gw * surface_pressure(s, ci, nb, ph, pn, dt);
+            }
         }
         div *= s.inv_dx;
         if (diag > 0.0)
         {
             cf |= 1u;
             // packed cells spread back over a relaxation time (keeps the volume; never a kick in one substep)
-            float src = s.kappa * min(max(ph - 1.0, 0.0), 0.5) / max(dt, s.relax);
-            b = s.dx * s.dx * (src - div);
+            // (with a solid in the cell only the water there is pushed out, or a jelly would swell by its own seeding)
+            float over = max(ph - 1.0, 0.0);
+            if (s.n_sed > 0)
+                over = min(over * s.sed->f[SFL * ci + 12], float(double(s.acc[ACC * ci + 6]) / double(s.mscale)) / s.rho_dx3);
+            float src = s.kappa * min(over, 0.5) / max(dt, s.relax);
+            b = s.dx * s.dx * (src - div) + surf;
             ((Atomic<uint>*)(s.counts + C_LIQ)).add(1u);
         }
     }
@@ -714,7 +899,11 @@ void fl_cg_q(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float* g = s.cg + 6 * ci;
         float q = g[5] * g[3];
         for (int d = 0; d < 6; d++)
-            if ((cf & (1u << (1 + d))) != 0u) q -= s.cg[6 * cell_nbr(s, ci, d) + 3];
+            if ((cf & (1u << (1 + d))) != 0u)
+            {
+                int nb = cell_nbr(s, ci, d);
+                q -= mobility(s, (d & 1) != 0 ? nb : ci, d >> 1) * s.cg[6 * nb + 3];
+            }
         g[4] = q;
         dq = g[3] * q;
     }
@@ -841,10 +1030,370 @@ void fl_project(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float ph = s.phi[ci], pl = phi_of(s, lo);
         float grad;
         if (lh && ll) grad = s.cg[6 * ci] - s.cg[6 * lo];
-        else if (lh) grad = s.cg[6 * ci] * ghost(ph, pl);           // air below: ghost pressure
-        else grad = -s.cg[6 * lo] * ghost(pl, ph);                   // air above
-        s.u[3 * ci + a] -= grad * s.inv_dx;
+        else if (lh) grad = (s.cg[6 * ci] - (s.sigma > 0.0 ? surface_pressure(s, ci, lo, ph, pl, pc.dt) : 0.0)) * ghost(ph, pl);  // air below: ghost pressure
+        else grad = ((s.sigma > 0.0 ? surface_pressure(s, lo, ci, pl, ph, pc.dt) : 0.0) - s.cg[6 * lo]) * ghost(pl, ph);  // air above
+        if (s.n_sed > 0)  // the same gradient on water and solid, with the drag between them (fls_faces)
+        {
+            float* f = s.sed->f + SFL * ci;
+            s.u[3 * ci + a] -= grad * s.inv_dx * f[13 + a];
+            f[a] -= grad * s.inv_dx * f[16 + a];
+        }
+        else s.u[3 * ci + a] -= grad * s.inv_dx;
         s.fflag[ci] |= 1u << (3 + a);
+    }
+}
+
+// --- viscosity -------------------------------------------------------------------------------------------------------
+// Backward Euler on the faces, in variational form (Batty and Bridson 2008): minimise
+//   sum V_f (u - u*)^2 / 2 + dt nu sum V (e : e),  e the strain rate, V the liquid's share of each volume.
+// Nothing pushes on the free surface (no stress there comes out by itself), and faces in a collider keep its velocity
+// (no slip). An edge along a wall has its velocity half a cell away, not a whole one: twice the stiffness.
+
+float fill(FlipSim s, int ci) { return ci >= 0 ? s.vis[VIS * ci + 24] : 0.0; }
+bool centre_solid(FlipSim s, int ci) { return ci >= 0 && (s.fflag[ci] & (1u << 6)) != 0u; }
+int nbr2(FlipSim s, int ci, int d, int e) { int n = cell_nbr(s, ci, d); return n < 0 ? -1 : cell_nbr(s, n, e); }
+static const int EA[3] = { 0, 0, 1 };  // the edge's two axes: xy, xz, yz
+static const int EB[3] = { 1, 2, 2 };
+int edge_of(int a, int b) { return a + b - 1; }
+
+// the next solve's sizes and totals (the one before left them at 0)
+[shader("compute")][numthreads(1, 1, 1)]
+void fl_rearm(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    uint c = s.counts[C_PREV];
+    set_args(s, C_CG, c);
+    set_args(s, C_CGT, (c + 63u) / 64u);
+    set_args(s, C_ONE, 1u);
+    s.sums[0] = 0;
+    s.counts[C_PMAX] = 0u; s.counts[C_RMAX] = 0u; s.counts[C_LIQ] = 0u;
+}
+
+// How full each cell is. Particles beside a wall spread a sixth of their volume into it: that share is counted back
+// where it came from, or the liquid would grip the wall too little and slip.
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_fill(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float v = s.phi[ci];
+    if (!centre_solid(s, ci))
+        for (int d = 0; d < 6; d++)
+        {
+            int k = cell_nbr(s, ci, d);
+            if (centre_solid(s, k)) v += phi_of(s, k);
+        }
+    s.vis[VIS * ci + 24] = clamp(v, 0.0, 1.0);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_w(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* g = s.vis + VIS * ci;
+    for (int a = 0; a < 3; a++) g[18 + a] = centre_solid(s, ci) ? 0.0 : 2.0 * fill(s, ci);
+    for (int e = 0; e < 3; e++)
+    {
+        int c[4] = { ci, cell_nbr(s, ci, 2 * EA[e]), cell_nbr(s, ci, 2 * EB[e]), nbr2(s, ci, 2 * EA[e], 2 * EB[e]) };
+        float sum = 0.0;
+        int wet = 0;
+        for (int k = 0; k < 4; k++)
+            if (!centre_solid(s, c[k])) { sum += fill(s, c[k]); wet++; }
+        g[21 + e] = wet > 0 ? sum / float(wet) * (wet < 4 ? 2.0 : 1.0) : 0.0;
+    }
+}
+
+float vread(FlipSim s, int ci, int a) { return ci < 0 ? 0.0 : (pc.off == 0 ? s.u[3 * ci + a] : s.vis[VIS * ci + 3 + a]); }
+
+// stress of the velocity (off 0) or of the search direction (off 1), as velocity change: dt nu / dx^2 V (difference)
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_s(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* g = s.vis + VIS * ci;
+    float k = pc.dt * s.nu * s.inv_dx * s.inv_dx;
+    int lo[3] = { cell_nbr(s, ci, 0), cell_nbr(s, ci, 2), cell_nbr(s, ci, 4) };
+    for (int a = 0; a < 3; a++)
+        g[12 + a] = g[18 + a] > 0.0 ? k * g[18 + a] * (vread(s, cell_nbr(s, ci, 2 * a + 1), a) - vread(s, ci, a)) : 0.0;
+    for (int e = 0; e < 3; e++)
+    {
+        int a = EA[e], b = EB[e];
+        g[15 + e] = g[21 + e] > 0.0 ? k * g[21 + e] * (vread(s, ci, a) - vread(s, lo[b], a) + vread(s, ci, b) - vread(s, lo[a], b)) : 0.0;
+    }
+}
+
+float vstress(FlipSim s, int ci, int k) { return ci < 0 ? 0.0 : s.vis[VIS * ci + k]; }
+
+// the stress's pull on face a of cell ci (the operator less its mass term)
+float vis_pull(FlipSim s, int ci, int a)
+{
+    float f = vstress(s, cell_nbr(s, ci, 2 * a), 12 + a) - vstress(s, ci, 12 + a);
+    for (int b = 0; b < 3; b++)
+        if (b != a) f += vstress(s, ci, 15 + edge_of(a, b)) - vstress(s, cell_nbr(s, ci, 2 * b + 1), 15 + edge_of(a, b));
+    return f;
+}
+
+// a face's velocity error, weighed by how much liquid the face carries: nearly empty faces settle last and move nothing
+float vis_error(FlipSim s, float r) { return abs(r) / (1.0 + 8.0 * pc.dt * s.nu * s.inv_dx * s.inv_dx); }
+
+float face_fill(FlipSim s, int ci, int a) { return 0.5 * (fill(s, ci) + fill(s, cell_nbr(s, ci, 2 * a))); }
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_init(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* g = s.vis + VIS * ci;
+    float k = pc.dt * s.nu * s.inv_dx * s.inv_dx;
+    float rz = 0.0, rmax = 0.0;
+    for (int a = 0; a < 3; a++)
+    {
+        float diag = 0.0;
+        if (!face_solid(s, ci, a))
+        {
+            diag = vstress(s, cell_nbr(s, ci, 2 * a), 18 + a) + g[18 + a];
+            for (int b = 0; b < 3; b++)
+                if (b != a) diag += g[18 + 3 + edge_of(a, b)] + vstress(s, cell_nbr(s, ci, 2 * b + 1), 21 + edge_of(a, b));
+            diag = diag * k + face_fill(s, ci, a);
+        }
+        if (diag < 1.0e-6) diag = 0.0;
+        float r = diag > 0.0 ? -vis_pull(s, ci, a) : 0.0;
+        float z = diag > 0.0 ? r / diag : 0.0;
+        g[a] = r; g[3 + a] = z; g[6 + a] = 0.0; g[9 + a] = diag;
+        rz += r * z;
+        rmax = max(rmax, vis_error(s, r));
+    }
+    block_reduce(s, bi, int(lt.x), rz, rmax, true);
+}
+
+bool vis_done(FlipSim s) { return !(key_float(s.counts[C_RMAX]) > 0.1 * s.tol * s.dx / pc.dt); }
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fl_vis_start(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    s.scal[0] = total(s, 0);
+    bool done = vis_done(s);
+    s.counts[C_PMAX] = 0u; s.counts[C_RMAX] = 0u;
+    s.sums[0] = 0;
+    if (done) stop_cg(s);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_q(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* g = s.vis + VIS * ci;
+    float dq = 0.0;
+    for (int a = 0; a < 3; a++)
+    {
+        if (!(g[9 + a] > 0.0)) continue;
+        g[6 + a] = face_fill(s, ci, a) * g[3 + a] + vis_pull(s, ci, a);
+        dq += g[3 + a] * g[6 + a];
+    }
+    block_reduce(s, bi, int(lt.x), dq, 0.0, false);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_x(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* g = s.vis + VIS * ci;
+    float al = s.scal[1], rz = 0.0, rmax = 0.0;
+    for (int a = 0; a < 3; a++)
+    {
+        if (!(g[9 + a] > 0.0)) continue;
+        s.u[3 * ci + a] += al * g[3 + a];
+        g[a] -= al * g[6 + a];
+        float z = g[a] / g[9 + a];
+        rz += g[a] * z;
+        rmax = max(rmax, vis_error(s, g[a]));
+    }
+    block_reduce(s, bi, int(lt.x), rz, rmax, true);
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fl_vis_b(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    float rz = total(s, 0);
+    s.scal[2] = s.scal[0] > 1.0e-30 ? rz / s.scal[0] : 0.0;
+    s.scal[0] = rz;
+    s.counts[C_VITERS] += 1u;
+    bool done = vis_done(s);
+    s.counts[C_PMAX] = 0u; s.counts[C_RMAX] = 0u;
+    s.sums[0] = 0;
+    if (done) stop_cg(s);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_d(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* g = s.vis + VIS * ci;
+    for (int a = 0; a < 3; a++)
+        if (g[9 + a] > 0.0) g[3 + a] = g[a] / g[9 + a] + s.scal[2] * g[3 + a];
+}
+
+// faces the stress reached have a velocity now, with or without particles
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_end(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    for (int a = 0; a < 3; a++)
+        if (s.vis[VIS * ci + 9 + a] > 0.0 && (s.fflag[ci] & (1u << (3 + a))) == 0u)
+        {
+            s.fflag[ci] |= 1u << (3 + a);
+            s.uold[3 * ci + a] = s.u[3 * ci + a];
+        }
+}
+
+// Faces just inside a wall mirror the liquid beside it about the wall's own speed, so what the particles read half a
+// cell away reaches that speed at the wall and not half a cell inside it.
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_vis_wall(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    for (int a = 0; a < 3; a++)
+    {
+        if ((s.fflag[ci] & (1u << (7 + a))) == 0u) continue;
+        float u = 0.0, uo = 0.0, n = 0.0;
+        for (int d = 0; d < 6; d++)
+        {
+            if ((d >> 1) == a) continue;
+            int k = cell_nbr(s, ci, d);
+            if (k < 0 || face_solid(s, k, a) || (s.fflag[k] & (1u << (3 + a))) == 0u) continue;
+            u += s.u[3 * k + a];
+            uo += s.uold[3 * k + a];
+            n += 1.0;
+        }
+        if (n > 0.0)
+        {
+            float wall = s.uold[3 * ci + a];
+            s.u[3 * ci + a] = 2.0 * wall - u / n;
+            s.uold[3 * ci + a] = 2.0 * wall - uo / n;
+        }
+    }
+}
+
+// --- surface tension ---------------------------------------------------------------------------------------------------
+// The curvature of the phase field, smoothed (Brackbill, Kothe and Zemach 1992 for the force's origin and the wall
+// rule; here it sets the pressure at the ghost-fluid surface instead of a force spread over cells).
+
+// one pass of the (1, 2, 1) / 4 filter in 3-D. Colliders have no phase: their cells take their neighbours' mean, so the
+// field runs on into the wall. off 0: phi to slot 0; 1: slot 0 to 1; 2: slot 1 to 0
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_ten_blur(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    int3 cc = cell_coord_of(s, ci);
+    Stencil st = Stencil(s, cc - 1);
+    float sum = 0.0, ws = 0.0;
+    for (int k = 0; k < 27; k++)
+    {
+        int3 o = int3(k % 3, (k / 3) % 3, k / 9) - 1;
+        int n = st.cell(s, cc + o);
+        if (pc.off == 0 && centre_solid(s, n)) continue;
+        float w = float((2 - abs(o.x)) * (2 - abs(o.y)) * (2 - abs(o.z)));
+        float v = n < 0 ? 0.0 : (pc.off == 0 ? clamp(s.phi[n], 0.0, 1.0) : s.ten[TEN * n + (pc.off == 1 ? 0 : 1)]);
+        sum += w * v;
+        ws += w;
+    }
+    s.ten[TEN * ci + (pc.off == 1 ? 1 : 0)] = ws > 0.0 ? sum / ws : 0.0;
+}
+
+float ten_at(FlipSim s, int ci, int k) { return ci < 0 ? 0.0 : s.ten[TEN * ci + k]; }
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_ten_n(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float3 n;
+    for (int a = 0; a < 3; a++) n[a] = ten_at(s, cell_nbr(s, ci, 2 * a), 0) - ten_at(s, cell_nbr(s, ci, 2 * a + 1), 0);
+    float l = length(n);
+    n = l > 1.0e-4 ? n / l : float3(0.0);
+    if (l > 1.0e-4)
+    {
+        // at a wall the surface stands at the contact angle: the liquid's outward normal is cos(angle) along the
+        // solid's outward one (a flat film has 0 degrees), and the rest along the wall
+        SolidHit h = solid_at(s, origin(s) + (float3(cell_coord_of(s, ci)) + 0.5) * s.dx, 0.0, true);
+        if (h.hit && h.depth < 1.5 * s.dx)
+        {
+            float3 t = n - dot(n, h.n) * h.n;
+            float tl = length(t);
+            if (tl > 1.0e-3) n = s.cos_wall * h.n + s.sin_wall * t / tl;
+        }
+    }
+    st3(s.ten + TEN * ci + 2, 0, n);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_ten_k(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float k = 0.0;
+    for (int a = 0; a < 3; a++) k += ten_at(s, cell_nbr(s, ci, 2 * a + 1), 2 + a) - ten_at(s, cell_nbr(s, ci, 2 * a), 2 + a);
+    k *= 0.5 * s.inv_dx;
+    s.ten[TEN * ci + 5] = clamp(k, -2.0 * s.inv_dx, 2.0 * s.inv_dx);
+}
+
+// The outer half cell of the liquid lies on faces no pressure acts on (air on both sides). They take the change of the
+// faces beside them that it did act on; left at their old speed, a small drop would carry a skin that does not feel
+// the surface tension and swing too slowly.
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_ten_skin(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    for (int a = 0; a < 3; a++)
+    {
+        if (is_liquid(s, ci) || is_liquid(s, cell_nbr(s, ci, 2 * a)) || face_solid(s, ci, a)) continue;
+        if ((s.fflag[ci] & (1u << (3 + a))) == 0u) continue;
+        float sum = 0.0, n = 0.0;
+        for (int d = 0; d < 6; d++)
+        {
+            int k = cell_nbr(s, ci, d);
+            if (k < 0 || face_solid(s, k, a) || !(is_liquid(s, k) || is_liquid(s, cell_nbr(s, k, 2 * a)))) continue;
+            sum += s.u[3 * k + a] - s.uold[3 * k + a];
+            n += 1.0;
+        }
+        if (n > 0.0) s.u[3 * ci + a] = s.uold[3 * ci + a] + sum / n;
     }
 }
 
@@ -912,6 +1461,200 @@ void fl_box_force(uint3 t: SV_DispatchThreadID)
     atomic_add_fixed(q + 5, ang.z, s.iscale);
 }
 
+// --- sand, snow, mud and jelly in the water --------------------------------------------------------------------------
+// Mixture theory (Gao et al. 2018, "Animating fluid sediment mixture in particle-laden flows"; Tampubolon et al. 2017):
+// two velocities on the same faces, one pressure. A porous solid (grains) shares its cells with water; jelly and mud
+// have no pores, so their volume counts as filled.
+
+static const uint SED_GONE = 0x80000000u;
+
+float smat(FlipSim s, uint m, int k) { return s.sed->smats[SMAT * int(m) + k]; }
+
+float3 sub_point(FlipSim s, float3 x, int k)
+{
+    int n = s.sed->sub;
+    return x + (float3(k % n, (k / n) % n, k / (n * n)) - 0.5 * float(n - 1)) * (s.sed->spacing / float(n));
+}
+
+// material without pores holds pressure itself: its cells must exist. Grains only matter where water already is.
+[shader("compute")][numthreads(64, 1, 1)]
+void fls_mark(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n_sed) return;
+    uint m = s.sed->mat[i];
+    if ((m & SED_GONE) != 0u || smat(s, m, 2) > 0.5) return;
+    float3 x = ld3(s.sed->x, i);
+    int3 c = floor_cell(s, x);
+    int3 b0 = (c - 2) >> 2, b1 = (c + 3) >> 2;
+    for (int z = b0.z; z <= b1.z; z++)
+        for (int y = b0.y; y <= b1.y; y++)
+            for (int w = b0.x; w <= b1.x; w++)
+                claim(s, int3(w, y, z));
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fls_p2g(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n_sed) return;
+    uint m = s.sed->mat[i];
+    if ((m & SED_GONE) != 0u) return;
+    int nsub = s.sed->sub * s.sed->sub * s.sed->sub;
+    float inv3 = s.inv_dx * s.inv_dx * s.inv_dx;
+    float vol = s.sed->mats[16 * int(m) + 4] * smat(s, m, 0) * inv3 / float(nsub);
+    float mass = s.sed->mats[16 * int(m) + 3] * inv3 / s.density / float(nsub);  // in cells of water
+    float invd = smat(s, m, 1);
+    int cellk = smat(s, m, 2) > 0.5 ? 12 : 13;
+    float3 v = ld3(s.sed->v, i) + ld3(s.sed->dv, i);
+    float3 xp = ld3(s.sed->x, i);
+    float sc = s.sed_scale();
+    for (int k = 0; k < nsub; k++)
+    {
+        float3 g = (sub_point(s, xp, k) - origin(s)) * s.inv_dx;
+        Stencil st = Stencil(s, int3(floor(g)) - 2);
+        for (int a = 0; a < 4; a++)  // faces x, y, z, then the cells
+        {
+            float3 ga = g - 0.5;
+            if (a < 3) ga[a] += 0.5;
+            int3 base = int3(floor(ga - 0.5));
+            float3 fx = ga - float3(base);
+            float3 w0, w1, w2;
+            weights(fx, w0, w1, w2);
+            for (int c = 0; c < 27; c++)
+            {
+                int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+                int ci = st.cell(s, base + o);
+                if (ci < 0) continue;
+                float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+                Atomic<int64_t>* p = (Atomic<int64_t>*)(s.sed->acc + SACC * ci);
+                if (a == 3) { atomic_add_fixed(p + cellk, w * vol, sc); continue; }
+                atomic_add_fixed(p + 4 * a, w * vol, sc);
+                atomic_add_fixed(p + 4 * a + 1, w * mass, sc);
+                atomic_add_fixed(p + 4 * a + 2, w * mass * v[a], sc);
+                atomic_add_fixed(p + 4 * a + 3, w * vol * invd * s.dx, sc);
+            }
+        }
+    }
+}
+
+// Drag between water and a solid of volume share ph, both per volume [kg/(m^3 s)]: Ergun where packed, Wen and Yu with
+// Schiller and Naumann's drag coefficient where dilute (Gidaspow 1994, model A: the pressure acts on both phases)
+float drag_rate(float ph, float slip, float invd, float rho, float mu)
+{
+    float e = max(1.0 - ph, 0.2);
+    if (ph > 0.2) return 150.0 * ph * ph * mu * invd * invd / e + 1.75 * ph * rho * slip * invd;
+    float re = max(e * rho * slip / (mu * invd), 1.0e-6);
+    // Cd |u| written without dividing by a small speed
+    float cdu = re < 1000.0 ? 24.0 * mu * invd / (e * rho) * (1.0 + 0.15 * pow(re, 0.687)) : 0.44 * slip;
+    return 0.75 * cdu * e * ph * rho * invd * pow(e, -2.65);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fls_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float dt = pc.dt;
+    int64_t* sa = s.sed->acc + SACC * ci;
+    float* f = s.sed->f + SFL * ci;
+    double sc = double(s.sed_scale());
+    // the slip speed the drag law sees: over the cell's three lower faces
+    float uw[3], us[3], ph[3], ms[3], mw[3];
+    float slip2 = 0.0;
+    for (int a = 0; a < 3; a++)
+    {
+        ph[a] = float(double(sa[4 * a]) / sc);
+        ms[a] = float(double(sa[4 * a + 1]) / sc);
+        mw[a] = float(double(s.acc[ACC * ci + 2 * a]) / double(s.mscale)) / s.rho_dx3;
+        us[a] = sa[4 * a + 1] > 0 ? float(double(sa[4 * a + 2]) / double(sa[4 * a + 1])) : 0.0;
+        uw[a] = s.u[3 * ci + a];
+        if (ms[a] > 1.0e-6 && mw[a] > 1.0e-6) slip2 += (us[a] - uw[a]) * (us[a] - uw[a]);
+    }
+    float slip = sqrt(slip2);
+    uint ff = s.fflag[ci];
+    for (int a = 0; a < 3; a++)
+    {
+        f[3 + a] = us[a];
+        float share = min(ph[a], 1.0);
+        bool solid = (ff & (1u << a)) != 0u;
+        // a unit of pressure gradient accelerates the water by 1 and the solid by its volume over its mass; the drag
+        // is solved together with it (else the pressure would part again what the drag had joined, and a bed at rest
+        // would not feel its own buoyancy)
+        float gw = 1.0, gs = ms[a] > 1.0e-6 ? ph[a] / ms[a] : 1.0;
+        if (!solid && ms[a] > 1.0e-6 && mw[a] > 1.0e-6)
+        {
+            float invd = float(double(sa[4 * a + 3]) / double(sa[4 * a])) * s.inv_dx;
+            float b = drag_rate(share, slip, invd, s.density, max(s.sed->visc, s.nu * s.density)) / s.density;  // per cell mass of water
+            float damp = 1.0 / (1.0 + dt * b * (1.0 / mw[a] + 1.0 / ms[a]));
+            float rel = (us[a] - uw[a]) * damp;
+            float tot = mw[a] + ms[a];
+            float uc = (mw[a] * uw[a] + ms[a] * us[a]) / tot;
+            uw[a] = uc - ms[a] / tot * rel;
+            us[a] = uc + mw[a] / tot * rel;
+            s.u[3 * ci + a] = uw[a];
+            float gc = (mw[a] * gw + ms[a] * gs) / tot, gr = (gs - gw) * damp;
+            gw = gc - ms[a] / tot * gr;
+            gs = gc + mw[a] / tot * gr;
+        }
+        else if (!solid && ms[a] > 1.0e-6) { uw[a] = us[a]; gw = gs; s.u[3 * ci + a] = uw[a]; }  // no water: as the solid
+        if (solid) { us[a] = uw[a]; f[3 + a] = us[a]; }  // (a wall's velocity; the solid's particles do not read it)
+        f[a] = us[a];
+        f[6 + a] = (1.0 - share) * uw[a] + share * us[a];
+        f[9 + a] = (1.0 - share) * gw + share * gs;
+        f[13 + a] = gw;
+        f[16 + a] = gs;
+    }
+    float porous = float(double(sa[12]) / sc), full = float(double(sa[13]) / sc);
+    float pore = max(1.0 - porous, 0.2);
+    f[12] = pore;
+    s.phi[ci] = (s.phi[ci] + full) / pore;  // how full the pores are: the phase field between grains
+}
+
+// what the water did to each particle in this substep, with the weights it was scattered with
+[shader("compute")][numthreads(64, 1, 1)]
+void fls_g2p(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n_sed || (s.sed->mat[i] & SED_GONE) != 0u) return;
+    int nsub = s.sed->sub * s.sed->sub * s.sed->sub;
+    float3 xp = ld3(s.sed->x, i);
+    float3 sum = float3(0.0), wall = float3(0.0);
+    for (int k = 0; k < nsub; k++)
+    {
+        float3 g = (sub_point(s, xp, k) - origin(s)) * s.inv_dx;
+        Stencil st = Stencil(s, int3(floor(g)) - 2);
+        for (int a = 0; a < 3; a++)
+        {
+            float3 ga = g - 0.5;
+            ga[a] += 0.5;
+            int3 base = int3(floor(ga - 0.5));
+            float3 fx = ga - float3(base);
+            float3 w0, w1, w2;
+            weights(fx, w0, w1, w2);
+            for (int c = 0; c < 27; c++)
+            {
+                int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+                int ci = st.cell(s, base + o);
+                if (ci < 0) continue;
+                float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+                if ((s.fflag[ci] & (1u << a)) != 0u) { wall[a] += w; continue; }
+                sum[a] += w * (s.sed->f[SFL * ci + a] - s.sed->f[SFL * ci + 3 + a]);
+            }
+        }
+    }
+    sum /= float(nsub);
+    wall /= float(nsub);
+    // faces on a wall carry no pressure gradient: beside one, the others stand for them
+    for (int a = 0; a < 3; a++) sum[a] /= max(1.0 - wall[a], 0.25);
+    st3(s.sed->dv, i, ld3(s.sed->dv, i) + sum);
+}
+
 // --- grid to particles ---------------------------------------------------------------------------------------------
 
 struct Sample
@@ -943,9 +1686,9 @@ Sample sample_faces(FlipSim s, float3 x, bool affine)
             int3 o = int3(c % 3, (c / 3) % 3, c / 9);
             int ci = st.cell(s, base + o);
             // faces with a velocity, but none deep in a collider (between two cells inside it): those would drag
-            // the water along a wall (no-slip); the wall's own faces (fluid on one side) keep it out
+            // the water along a wall (no-slip, which only a viscous liquid shows at this scale); the wall's own faces (fluid on one side) keep it out
             uint ff = ci >= 0 ? s.fflag[ci] : 0u;
-            if ((ff & ((1u << a) | (1u << (3 + a)))) == 0u || (ff & (1u << (7 + a))) != 0u) continue;
+            if ((ff & ((1u << a) | (1u << (3 + a)))) == 0u || ((ff & (1u << (7 + a))) != 0u && !(s.nu > 0.0))) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
             float un = s.u[3 * ci + a];
             float3 d = float3(o) - fx;
@@ -974,8 +1717,9 @@ Sample sample_faces(FlipSim s, float3 x, bool affine)
 }
 
 // phase at x (trilinear over cell centres; unclaimed cells are air)
-// The water's own velocity at x: like sample_faces, over faces that carry water and are not a collider's.
-float3 water_velocity_at(FlipSim s, float3 x)
+// The water's own velocity at x: like sample_faces, over faces that carry water and are not a collider's. full: how much of
+// a cell of water is there (with sheet_by_mass).
+float3 water_velocity_at(FlipSim s, float3 x, out float full)
 {
     float3 v = float3(0.0), ws = float3(0.0);
     float3 g = (x - origin(s)) * s.inv_dx;
@@ -995,11 +1739,13 @@ float3 water_velocity_at(FlipSim s, float3 x)
             uint ff = ci >= 0 ? s.fflag[ci] : 0u;
             if ((ff & (1u << (3 + a))) == 0u || (ff & (1u << a)) != 0u) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            if (s.sheet_by_mass != 0) w *= face_mass(s, ci, a);
             v[a] += w * s.u[3 * ci + a];
             ws[a] += w;
         }
     }
     for (int a = 0; a < 3; a++) v[a] = ws[a] > 1.0e-6 ? v[a] / ws[a] : 0.0;
+    full = min(1.0, (ws.x + ws.y + ws.z) / 3.0);
     return v;
 }
 
@@ -1014,12 +1760,14 @@ void fl_sheet_water(uint3 t: SV_DispatchThreadID)
     float3 x = ld3(s.sheet_x, i);
     int ci = cell_index(s, int3(floor((x - origin(s)) * s.inv_dx)));
     if (!is_liquid(s, ci)) return;
-    float3 u = water_velocity_at(s, x);
+    float full;
+    float3 u = water_velocity_at(s, x, full);
+    if (s.sheet_by_mass == 0) full = 1.0;
     float* o = s.sheet_out + 4 * i;
-    o[0] += u.x;
-    o[1] += u.y;
-    o[2] += u.z;
-    o[3] += 1.0;
+    o[0] += u.x * full;
+    o[1] += u.y * full;
+    o[2] += u.z * full;
+    o[3] += full;
 }
 
 float phase_at(FlipSim s, float3 x)
@@ -1107,12 +1855,24 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         float ph0 = phase_at(s, x);
         Sample a = sample_faces(s, x, true);
         float3 vf = v + a.dv;
-        float3 vn = s.flip * vf + (1.0 - s.flip) * a.v;
+        float share = s.nu > 0.0 ? s.flip / (1.0 + 12.0 * s.nu * dt * s.inv_dx * s.inv_dx) : s.flip;  // thick: no jitter
+        float3 vn = share * vf + (1.0 - share) * a.v;
         float3x3 C = a.B;  // already the velocity gradient
         // RK2 through the new grid velocity
         Sample m = sample_faces(s, x + 0.5 * dt * a.v, false);
         x += dt * m.v;
         v = vn;
+        if (s.has_ocean != 0)
+        {
+            OceanSim o = *s.ocean;
+            float in_ = min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
+            float w = 1.0 - in_ / o.ease_width;
+            if (w > 0.0)
+            {
+                OceanAt q = ocean_at(o, x.xy);
+                v += (1.0 - exp(-dt * o.ease_rate * min(w, 1.0) * min(w, 1.0))) * (ocean_vel(o, q, x, ocean_top(o, q)) - v);
+            }
+        }
         push_out(s, x, v);
         for (int r = 0; r < 3; r++)
         {
@@ -1141,9 +1901,10 @@ void fl_save(uint3 t: SV_DispatchThreadID)
     int i = int(t.x) + pc.off;
     if (i < 6 * s.n_box) s.box_imp[i] = 0;
     if (i < 4 * s.n_sheet) s.sheet_out[i] = 0.0;
+    if (i < 3 * s.n_sed) s.sed->dv[i] = s.sed->dv0[i];
     if (i == 0)
     {
-        s.counts[C_OVERFLOW] = 0u; s.counts[C_SPEED] = 0u; s.counts[C_ITERS] = 0u; s.counts[C_UNCONV] = 0u;
+        s.counts[C_OVERFLOW] = 0u; s.counts[C_SPEED] = 0u; s.counts[C_ITERS] = 0u; s.counts[C_UNCONV] = 0u; s.counts[C_VITERS] = 0u;
         s.counts[C_SPRAY] = 0u; s.counts[C_DEAD] = 0u;
     }
     if (i >= s.n) return;
@@ -1171,11 +1932,232 @@ void fl_clear_table(uint3 t: SV_DispatchThreadID)
 {
     FlipSim s = *pc.s;
     int i = int(t.x) + pc.off;
-    if (i <= s.hmask) { s.keys[i] = EMPTY; s.vals[i] = NONE; }
+    if (i <= s.hmask) { s.keys[i] = EMPTY_KEY; s.vals[i] = NONE; }
     if (i == 0)
     {
         s.counts[C_PREV] = 0u;
         set_args(s, C_RESET, 1u);
         set_args(s, C_ONE, 1u);
     }
+}
+
+
+// --- foam, bubbles and fine spray (flip/foam.py) -----------------------------------------------------------------------
+// A layer carried by the water and never pushing back (after Ihmsen et al. 2012, "Unified spray, foam and air bubbles for
+// particle-based fluids"). Once per call, on the grid the call's last substep left:
+//   fw_emit   how many each water particle makes: air goes in where the flow shears hard next to the surface and where a
+//             droplet lands, the more the faster the water moves
+//   fw_move   each one moves by what is round it now (spray in air, foam at the surface, bubble inside), ages, or goes
+//   fw_pack   the ones left close ranks (prefix sums, so slots do not depend on the order threads ran in)
+//   fw_new    the new ones after them, up to the room there is
+static const int FOAM = 8;
+
+uint hash3(uint a, uint b, uint c)
+{
+    uint h = a * 0x9E3779B1u ^ (b * 0x85EBCA77u + 0x165667B1u) ^ (c * 0xC2B2AE3Du + 0x27D4EB2Fu);
+    h ^= h >> 15; h *= 0x85EBCA77u; h ^= h >> 13; h *= 0xC2B2AE3Du; h ^= h >> 16;
+    return h;
+}
+float rnd(uint a, uint b, uint c) { return float(hash3(a, b, c) >> 8) * (1.0 / 16777216.0); }
+float ramp(float v, float lo, float hi) { return clamp((v - lo) / max(hi - lo, 1.0e-6), 0.0, 1.0); }
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fw_emit(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    FoamSim f = *s.foam;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    f.born[i] = 0u;
+    if (s.flag[i] != LIQUID) return;
+    float3 x = ld3(s.x, i), v = ld3(s.v, i);
+    if (s.has_ocean != 0 && outside_tank(*s.ocean, x, 2.0 * s.dx)) return;  // fresh from the sea round the tank
+    float quick = ramp(length(v), f.still, f.quick);
+    if (!(quick > 0.0)) return;
+    bool landed = asuint(s.saved[SAVED * i + 15]) == SPRAY;
+    float air = landed ? 1.0 : 0.0;
+    if (!landed)
+    {
+        // how fast the flow changes across a cell: the symmetric part of its gradient (a turning body traps nothing)
+        float e2 = 0.0;
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+            {
+                float d = 0.5 * (s.C[9 * i + 3 * r + c] + s.C[9 * i + 3 * c + r]);
+                e2 += d * d;
+            }
+        air = ramp(sqrt(e2) * s.dx, f.slow, f.fast);
+        if (!(air > 0.0)) return;
+        bool top = false;  // air within a cell and a half
+        for (int d = 0; d < 6 && !top; d++)
+        {
+            float3 q = x;
+            q[d >> 1] += ((d & 1) != 0 ? 1.5 : -1.5) * s.dx;
+            top = phase_at(s, q) < 0.5;
+        }
+        if (!top) return;
+    }
+    // a landing droplet brings its air at once, the rest is a rate
+    float want = quick * air * f.rate * (landed ? 0.1 : pc.dt);
+    f.born[i] = min(uint(floor(want + rnd(uint(i), uint(f.call), 0u))), 64u);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fw_move(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    FoamSim f = *s.foam;
+    int i = int(t.x) + pc.off;
+    if (i >= f.cap) return;
+    f.keep[i] = 0u;
+    if (uint(i) >= f.count[0]) return;
+    float* p = f.a + FOAM * i;
+    float3 x = float3(p[0], p[1], p[2]), v = float3(p[3], p[4], p[5]);
+    float life = p[6], dt = pc.dt;
+    float ph = phase_at(s, x);
+    int kind = ph < 0.15 ? 1 : (ph > 0.85 ? 3 : 2);
+    if (kind == 1)  // a fine droplet: falls through the air, which holds it back
+    {
+        float sp = length(v);
+        v = (v + dt * gravity(s)) / (1.0 + dt * s.still_drag * sp);
+        life -= dt;
+    }
+    else
+    {
+        float full;
+        float3 u = water_velocity_at(s, x, full);
+        if (kind == 2) { v = u; life -= dt; }  // foam rides the surface and fades
+        else  // a bubble is light: it takes on the water's speed at once, plus a steady rise against gravity
+        {
+            float g = length(gravity(s));
+            float3 up = g > 0.0 ? -gravity(s) / g : float3(0.0);
+            float tau = f.rise / max(2.0 * g, 1.0e-6);  // its weight and added mass give it 2 g to start with
+            float k = g > 0.0 ? dt / tau : 1.0e6;
+            v = (v + k * (u + f.rise * up)) / (1.0 + k);
+        }
+    }
+    x += dt * v;
+    push_out(s, x, v);
+    p[0] = x.x; p[1] = x.y; p[2] = x.z; p[3] = v.x; p[4] = v.y; p[5] = v.z; p[6] = life;
+    if (!(life > 0.0) || x.z < s.kill_z || any(isnan(x))) return;
+    f.keep[i] = 1u;
+    ((Atomic<uint>*)(f.count + kind)).add(1u);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fw_pack(uint3 t: SV_DispatchThreadID)
+{
+    FoamSim f = *pc.s.foam;
+    int i = int(t.x) + pc.off;
+    if (i >= f.cap || f.keep[i] == 0u) return;
+    int j = int(f.keep_sum[i]);
+    for (int k = 0; k < FOAM; k++) f.b[FOAM * j + k] = f.a[FOAM * i + k];
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fw_new(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    FoamSim f = *s.foam;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || f.born[i] == 0u) return;
+    uint live = f.keep_sum[f.cap - 1] + f.keep[f.cap - 1];
+    float3 x = ld3(s.x, i), v = ld3(s.v, i);
+    for (uint k = 0u; k < f.born[i]; k++)
+    {
+        uint j = live + f.born_sum[i] + k;
+        if (j >= uint(f.cap)) return;
+        uint c = uint(f.call) * 64u + k;
+        float3 r = float3(rnd(uint(i), c, 1u), rnd(uint(i), c, 2u), rnd(uint(i), c, 3u)) - 0.5;
+        float3 q = x + r * s.dx + rnd(uint(i), c, 4u) * pc.dt * v;
+        float* p = f.b + FOAM * int(j);
+        p[0] = q.x; p[1] = q.y; p[2] = q.z; p[3] = v.x; p[4] = v.y; p[5] = v.z;
+        p[6] = f.life * (0.5 + rnd(uint(i), c, 5u));
+        p[7] = 0.0;
+    }
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fw_count(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    FoamSim f = *s.foam;
+    if (pc.off == 0) { f.count[1] = 0u; f.count[2] = 0u; f.count[3] = 0u; return; }
+    uint live = f.keep_sum[f.cap - 1] + f.keep[f.cap - 1];
+    uint made = s.n > 0 ? f.born_sum[s.n - 1] + f.born[s.n - 1] : 0u;
+    f.count[0] = min(live + made, uint(f.cap));
+    f.count[4] = live + made - f.count[0];
+    f.count[5] = made;
+}
+
+// --- water in and out of an ocean tank (flip/ocean.py), at the start of each substep ----------------------------------
+// What has left the tank is spare; the layer round the tank is filled again up to the ocean's surface with spare
+// particles that move as the ocean does, and those near the sides flow in by themselves.
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fo_tick(uint3 t: SV_DispatchThreadID)
+{
+    OceanSim o = *pc.s.ocean;
+    o.count[0] = o.count[0] + 1u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_spare(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    if (s.flag[i] != DEAD && outside_tank(*s.ocean, ld3(s.x, i), 0.0)) s.flag[i] = DEAD;
+    s.ocean->spare[i] = s.flag[i] == DEAD ? 1u : 0u;
+}
+
+float3 place_at(FlipSim s, OceanSim o, int j)
+{
+    int c = j >> 3;
+    float3 corner = float3(float(o.cells[3 * c]), float(o.cells[3 * c + 1]), float(o.cells[3 * c + 2]));
+    float3 half_ = float3(float(j & 1), float((j >> 1) & 1), float((j >> 2) & 1));
+    float3 r = float3(rnd(uint(j), o.count[0], 11u), rnd(uint(j), o.count[0], 12u), rnd(uint(j), o.count[0], 13u));
+    return origin(s) + (corner + 0.5 * (half_ + r)) * s.dx;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_want(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    OceanSim o = *s.ocean;
+    int j = int(t.x) + pc.off;
+    if (j >= o.places) return;
+    float3 p = place_at(s, o, j);
+    o.want[j] = p.z < ocean_top(o, ocean_at(o, p.xy)) ? 1u : 0u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_place(uint3 t: SV_DispatchThreadID)
+{
+    OceanSim o = *pc.s.ocean;
+    int j = int(t.x) + pc.off;
+    if (j < o.places && o.want[j] != 0u) o.place[o.want_sum[j]] = uint(j);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_fill(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    OceanSim o = *s.ocean;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    uint total = o.want_sum[o.places - 1] + o.want[o.places - 1];
+    if (i == 0)
+    {
+        uint have = o.spare_sum[s.n - 1] + o.spare[s.n - 1];
+        o.count[2] = uint(s.n) - have;
+        if (total > have) o.count[1] = o.count[1] + total - have;
+    }
+    if (o.spare[i] == 0u || o.spare_sum[i] >= total) return;
+    float3 p = place_at(s, o, int(o.place[o.spare_sum[i]]));
+    OceanAt q = ocean_at(o, p.xy);
+    st3(s.x, i, p);
+    st3(s.v, i, ocean_vel(o, q, p, ocean_top(o, q)) + ocean_inflow(o, p));
+    for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
+    s.flag[i] = LIQUID;
 }

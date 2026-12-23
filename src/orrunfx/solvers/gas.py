@@ -46,6 +46,7 @@ class GasDomainSolver:
     def __init__(self, name: str = "gas"):
         self.name = name
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
+        self.splits = 1  # times the scheduler repeats them in a frame, when it says so (set_splits)
         self.max_dt = None
         self.gas: Any = None  # GasSolver (Warp) or vk.VkGasSolver (simkit): the same API
         self._colliders: dict[str, BoxColliders] = {}
@@ -140,7 +141,29 @@ class GasDomainSolver:
 
             self.cloth_push = PointImpulses()
             self.gas.forces.append(self.cloth_push)
+        self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
+        # format 24+: smoke and air meet water and MPM material, both ways (the simkit engine only)
+        self.together = bool(getattr(scene.settings, "sims_together", False))
+        self.mixes = self.vk and self.together
         self.reset()
+
+    def set_mixture(self, source: str, src) -> None:
+        """Couple with a solver whose particles share the gas's cells (Coupler, mode "mixture")."""
+        from ..gas.mixture import Mixture
+
+        if not self.vk:
+            return  # the Warp engine (no Vulkan device) has no such kernels, nor do the sims that would share it
+        if self.mixture is None:
+            self.mixture = Mixture()
+            self.gas.forces.append(self.mixture.force)
+            self.gas.colliders.append(self.mixture.walls)
+        add = self.mixture.add_water if src.takes_mixture == "water" else self.mixture.add_material
+        add(source, src)
+
+    def mixture_exchange(self, source: str) -> dict:
+        """The last step's exchange with the source's loose material [N s], and the gas voxels all of them fill."""
+        m = self.mixture
+        return {} if m is None else {"impulse": m.shares().get(source, 0.0), "walls": m.packed}
 
     def set_air_impulses(self, source: str, points, impulses) -> None:
         """Cloth ``source`` pushed the air: impulses [N s] at points, put in at the next gas step (lagged)."""
@@ -166,6 +189,8 @@ class GasDomainSolver:
         self.gas.reset()
         if getattr(self, "cloth_push", None) is not None:
             self.cloth_push._take()
+        if getattr(self, "mixture", None) is not None:
+            self.mixture.reset()
         if self.burner is not None:
             self.burner.reset()
         self._calls = 0
@@ -189,7 +214,14 @@ class GasDomainSolver:
     def calls_per_frame(self) -> int:
         """How often the scheduler calls ``step`` in a frame when ``max_dt`` is not set."""
         frame_dt = 1.0 / self.fps
-        return self.substeps * max(1, math.ceil(frame_dt * MIN_SYNC_FPS - 1e-9))
+        return self.substeps * max(1, math.ceil(frame_dt * MIN_SYNC_FPS - 1e-9), self.splits)
+
+    def set_splits(self, n: int) -> None:
+        """How often the scheduler repeats a frame's handovers (a Sim Scene node can ask for more of them)."""
+        if n != self.splits:
+            self.splits = int(n)
+            if self.gas is not None and self._calls == 0:
+                self._plan_frame()
 
     def _plan_frame(self) -> None:
         """Steps for the coming frame from the fastest gas now (CFL). Planned at the end of the previous
@@ -225,6 +257,8 @@ class GasDomainSolver:
         elif due and not self._skip:
             self._ride()
             self.gas.step(self._acc)
+            if self.mixture is not None:
+                self.mixture.finish()
             self._acc = 0.0
             self._steps_this_frame += 1
             self.proxy_steps += int(self.proxy)
@@ -292,6 +326,8 @@ class GasDomainSolver:
         for _ in range(n):
             self._ride()
             self.gas.step(t / n)
+            if self.mixture is not None:
+                self.mixture.finish()
         self.catch_up_steps += n
         self.missed = max(0.0, self.missed - t)
         self._plan_frame()
@@ -450,6 +486,8 @@ class GasDomainSolver:
             "smoke": self.gas.total("density"),
             **({"fuel": self.gas.total("fuel"), "flame": self.gas.total("flame"),
                 "max_temperature": self.max_value("temperature")} if self.burns else {}),
+            **({"material": {"impulse": self.mixture.impulse, "walls": self.mixture.packed}}
+               if self.mixture is not None else {}),
             **({"burning": self.burner.stats()} if self.burner is not None else {}),
         }
 
@@ -522,6 +560,23 @@ class GasDomainSolver:
         for gr in grids:
             gr.metadata["orrunfx_ambient"] = float(self.domain.ambient)
         return write_vdb(path, grids)
+
+
+def default_rules(solvers: dict, rules: list, named: bool = False) -> list[dict]:
+    """Coupling the scene gets for its gas unless it names its own (files of format 24 and newer): bodies stir the
+    smoke and feel it, cloth blows in it and pushes it. ``rules``: those there already, ``named``: the scene itself
+    says what goes into its gas."""
+    if not getattr(solvers.get("gas"), "together", False):
+        return []
+    have = {(r.source, r.target) for r in rules}
+    out = []
+    if not named:
+        for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way")):
+            if src in solvers and (src, "gas") not in have:
+                out.append({"source": src, "target": "gas", "mode": mode})
+    if ("gas", "cloth") not in have and hasattr(solvers.get("cloth"), "set_velocity_field"):
+        out.append({"source": "gas", "target": "cloth", "mode": "field"})
+    return out
 
 
 def _copy_blocks(dst, src, name: str) -> None:

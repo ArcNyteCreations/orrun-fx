@@ -9,7 +9,7 @@ import numpy as np
 
 from ..scene.scene import Breakable
 from . import fracture as F
-from .glue import Bond, KIND_GLUE
+from .bonds import Bond, KIND_GLUE
 from .materials import StructuralMaterial, structural
 
 SHAPES = ("box", "mesh")

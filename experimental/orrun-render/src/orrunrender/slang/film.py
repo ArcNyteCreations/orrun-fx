@@ -18,7 +18,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
+from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
@@ -69,6 +69,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol": np.zeros(1, VOL_DT), "g_vol_leaf": np.full(1, -1, np.int32), "g_vol_maj": np.zeros(1, np.float32),
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
+        "g_wet_info": np.zeros((3, 4), np.float32), "g_wet": np.zeros((1, 2), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -298,6 +299,7 @@ class FilmRenderer(SlangRenderer):
         self._fields_fr6(scene, a, stores, us)
         self._motion(scene, arrays, a)
         self._volume(scene, a, us)
+        self._wet(scene, a)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -531,6 +533,10 @@ class FilmRenderer(SlangRenderer):
                     pad[:, :min(vals.shape[1], 3)] = vals[:, :3]
                     f3.append(pad)
                     n3 += len(vals)
+                    if self.room and ch.r > QUICK_R and name not in G.RECIPE_CH and name not in ("skin_epi", "skin_derm"):
+                        self._room_at.setdefault(si, {})[name] = n3
+                        f3.append(np.zeros((lv.ntiles * QUICK_R**2, 3)))
+                        n3 += len(f3[-1])
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))
             self._tile_at[si].update({c: (rs[k], t0s[k]) for k, c in enumerate(G.FCHANNELS) if rs[k]})  # retile()
@@ -550,6 +556,7 @@ class FilmRenderer(SlangRenderer):
             fr = np.array([st_r[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             ft = np.array([st_t0[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             a["g_f_r"], a["g_f_t0"] = fr.ravel(), ft.ravel()
+            self._fr6 = fr.copy(), ft.copy()
             a["g_inst_sg"] = np.array([st_sg[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             for f in scene.fields:
                 if f.bricks.channels.keys() & set(G.RECIPE_CH):
@@ -649,6 +656,7 @@ class FilmRenderer(SlangRenderer):
 
         vols = getattr(scene, "volumes", [])
         self.has_vol = bool(vols)
+        self.vol_white = any(getattr(v, "look", "") in volume_mod.WHITE_LOOKS for v in vols)  # (absorbs nothing)
         if not vols:
             return
         t = volume_mod.upload(vols[0], us)
@@ -670,6 +678,16 @@ class FilmRenderer(SlangRenderer):
             a["g_vol_flame"] = t.flame.astype(np.float32)
             a["g_bb_tab"] = np.asarray(t.bb_tab, np.float32).reshape(-1, 4)
         a["g_vol"] = v
+
+    def _wet(self, scene, a: dict) -> None:
+        w = getattr(scene, "wet", None)
+        self.has_wet = w is not None and (float(np.max(w.wet)) > 0.0 or w.outside > 0.0)
+        if self.has_wet:
+            h = np.asarray(w.height, np.float32)
+            a["g_wet"] = np.stack([h, np.asarray(w.wet, np.float32)], -1).reshape(-1, 2)
+            a["g_wet_info"] = np.array([[*w.lo_xy, 1.0 / w.cell, w.outside], [h.shape[1], h.shape[0], w.cell, 0.0],
+                                         [w.time, w.rain, 0.0, 0.0]],
+                                       np.float32)
 
     # -- acceleration structures ------------------------------------------------------------------------------------
     def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:  # film: level 0 only (no FR5 LOD)
@@ -744,7 +762,7 @@ class FilmRenderer(SlangRenderer):
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
-                "FEAT_HAIR": int(self.n_pieces > 0),
+                "FEAT_HAIR": int(self.n_pieces > 0), "FEAT_WET": int(getattr(self, "has_wet", False)),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 
@@ -782,6 +800,9 @@ class FilmRenderer(SlangRenderer):
         if (int(self.rr_start), bool(self.rr_sqrt)) != (3, False):
             src += f"#define FILM_RR_START {int(self.rr_start)}\n#define FILM_RR_SQRT {int(bool(self.rr_sqrt))}\n"
             name += f"_rr{int(self.rr_start)}{int(bool(self.rr_sqrt))}"
+        if getattr(self, "vol_white", False):
+            src += "#define FILM_VOL_RR 0\n"
+            name += "_vw"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:

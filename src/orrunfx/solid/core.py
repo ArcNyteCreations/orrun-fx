@@ -17,10 +17,11 @@ import numpy as np
 
 from ..simkit import device as simdev
 from ..simkit.prims import Kernels, Mesh, buffer
+from ..simkit.readback import fetch
 from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
-ENTRIES = ("sd_begin", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
+ENTRIES = ("sd_begin", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
            "nt_trial", "nt_energy", "nt_tri")
 
@@ -29,6 +30,7 @@ FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
+    ("tet_f", "p"), ("act", "p"), ("rest", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
     ("colour", "p"), ("shape", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
@@ -37,11 +39,11 @@ FIELDS = (
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
-    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"),
+    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
-    ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("cmesh_mu", "f"),
+    ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("rest_min", "f"), ("cmesh_mu", "f"),
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
@@ -96,6 +98,9 @@ class SolidCore:
         self.cmesh_mu = model.mu
         self.gravity_on = 1.0
         self.friction_scale = 1.0
+        self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
+        self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
+        self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self._recs: dict = {}
         self._dirty = True
         self.ckpt = np.zeros(0, np.uint8)  # the GPU buffers at the last checkpoint (before_checkpoint)
@@ -114,6 +119,7 @@ class SolidCore:
         x = m.x.astype(np.float32)
         for k in ("x", "xs", "y", "xd", "xc1", "xc2", "kin_a", "kin_b"):
             self._buf(k, x, np.float32)
+        self._buf("rest", x if m.contact_rest is None else m.contact_rest, np.float32)
         self._buf("v", m.v, np.float32)
         self._buf("vprev", m.v, np.float32)
         self._fresh = True  # first step: vprev one gravity step behind, so the first guess falls with gravity
@@ -123,9 +129,14 @@ class SolidCore:
         self._buf("vadj_ptr", self.vadj_ptr, np.int32)
         self._buf("vadj", vadj, np.int32)
         self._buf("vadj_kind", vkind, np.int32)
-        for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "spring", "spring_p"):
+        if len(m.tet_f) != len(m.tet):  # tets filled in by hand: plain tissue
+            m.tet_f = np.zeros((len(m.tet), 8), np.float32)
+        for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "tet_f", "spring", "spring_p"):
             arr = getattr(m, k)
             self._buf(k, arr, np.int32 if arr.dtype.kind in "iu" else np.float32)
+        groups = int(m.tet_f[:, 6].max()) + 1 if len(m.tet_f) else 1
+        self._buf("act", np.zeros(groups), np.float32)
+        self.n_muscle = groups
         sd = np.zeros((len(m.spring), 2), np.float32)
         sd[:, 1] = m.spring_p[:, 1] if len(m.spring) else 0.0
         self._buf("spring_d", sd, np.float32)
@@ -209,14 +220,14 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "carry": int(self.carry), "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
                 "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
                 "cheb_rho": self.cheb_rho, "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
                 "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
-                "cmesh_mu": self.cmesh_mu,
+                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu,
             }[name])
         raw = struct.pack(_FMT, *vals)
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -278,6 +289,10 @@ class SolidCore:
         self.b["kin_a"].copy_from_numpy(np.ascontiguousarray(start, np.float32).ravel())
         self.b["kin_b"].copy_from_numpy(np.ascontiguousarray(end, np.float32).ravel())
 
+    def set_activation(self, a: np.ndarray) -> None:
+        """How hard each muscle pulls, 0..1 per muscle number (``SolidModel.set_fibres``), from the next call on."""
+        self.b["act"].copy_from_numpy(np.array(np.broadcast_to(a, (self.n_muscle,)), np.float32))
+
     def set_spring_rest(self, rest: np.ndarray) -> None:
         """New rest lengths for the springs (seams closing while sewing)."""
         self.m.spring_p[:, 0] = np.asarray(rest, np.float32).reshape(-1)
@@ -318,7 +333,7 @@ class SolidCore:
         warm starts all carry from substep to substep, so a resumed run is bit for bit the one that never stopped.
         One array and a flat index (name, size, ...), since buffers made on the first step (the contact grid) are
         not in a freshly built core, which a checkpoint path per buffer would need."""
-        raws = [(name, np.asarray(buf.to_numpy(), np.uint8).ravel()) for name, buf in self.b.items()]
+        raws = [(name, np.asarray(fetch(self.dev, buf), np.uint8).ravel()) for name, buf in self.b.items()]
         self.ckpt = np.concatenate([r for _, r in raws]) if raws else np.zeros(0, np.uint8)
         self.ckpt_index = [x for name, r in raws for x in (name, int(r.nbytes))]
 
@@ -348,7 +363,7 @@ class SolidCore:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
 
     def _recording(self, substeps: int, h: float):
-        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, bool(self.cmesh is not None and not self._cmesh_built),
+        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
         if rec is not None:
@@ -371,15 +386,14 @@ class SolidCore:
                 if self._smesh_built or s > 0:
                     self.smesh.record_refit(rec)
                 else:
-                    self.smesh.record_build(rec, self.b["xs"], self.b["smesh_tri"], nt)
-            big = max(n, nt, ne, 1)
-            rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
-            rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
-            if self.smesh is not None and ne:
-                rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
-            rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
+                    self.smesh.record_build(rec, self.b["xd" if self.carry else "xs"], self.b["smesh_tri"], nt)
+            self._record_detect(rec, h, s, n, nt, ne)
             if self.mode == "newton":
                 for it in range(self.newton_steps):
+                    if it and self.redetect and self.carry and self.smesh is not None:
+                        rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n))
+                        self.smesh.record_refit(rec)
+                        self._record_detect(rec, h, s, n, nt, ne)
                     self._record_newton(rec, h, s, n)
                     if nsp + npin:
                         rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
@@ -396,6 +410,14 @@ class SolidCore:
         rec.end()
         self._recs[key] = rec
         return rec, key
+
+    def _record_detect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
+        big = max(n, nt, ne, 1)
+        rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
+        rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
+        if self.smesh is not None and ne:
+            rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
+        rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
 
     def _record_newton(self, rec, h: float, s: int, n: int) -> None:
         """One Gauss-Newton step: gradient + block preconditioner, ``cg_iterations`` of PCG, truncated update."""
@@ -436,7 +458,7 @@ class SolidCore:
             self._dirty = False
         rec, key = self._recording(substeps, h)
         rec.submit()
-        first = key[7] or key[8]
+        first = key[-2] or key[-1]
         if first:  # BVHs built: later calls refit
             if self.cmesh is not None:
                 self._cmesh_built = True
@@ -452,7 +474,7 @@ class SolidCore:
     # -- results ----------------------------------------------------------------------------------------------------
     def read(self, name: str) -> np.ndarray:
         n = self.m.n
-        return self.b[name].to_numpy().view(np.float32)[: 3 * n].reshape(n, 3).copy()
+        return fetch(self.dev, self.b[name]).view(np.float32)[: 3 * n].reshape(n, 3).copy()
 
     def positions(self) -> np.ndarray:
         return self.read("x")
@@ -470,7 +492,7 @@ class SolidCore:
             self._fresh = True
 
     def _take(self, name: str, count: int, scale: float) -> np.ndarray:
-        raw = self.b[name].to_numpy().view(np.int64)[:count].copy()
+        raw = fetch(self.dev, self.b[name]).view(np.int64)[:count].copy()
         self.b[name].copy_from_numpy(np.zeros(max(count, 2), np.int64))
         return raw.astype(np.float64) / scale
 
@@ -484,7 +506,7 @@ class SolidCore:
         """Per vertex: the impulse it gave two-way shapes since the last call (n, 3) and which shape (n,; -1 none,
         the last one it touched); resets."""
         n = self.m.n
-        raw = self.b["react_v"].to_numpy().view(np.float32)[: 4 * n].reshape(n, 4).copy()
+        raw = fetch(self.dev, self.b["react_v"]).view(np.float32)[: 4 * n].reshape(n, 4).copy()
         self.b["react_v"].copy_from_numpy(np.zeros(4 * max(n, 1), np.float32))
         return raw[:, :3].astype(np.float64), raw[:, 3].astype(np.int64) - 1
 
@@ -502,5 +524,4 @@ class SolidCore:
 
     def close(self) -> None:
         self._drop_recordings()
-        Kernels.drop(self.rp)
         self.rp.close()

@@ -213,6 +213,14 @@ class Freezes:
         self.file.truncate()
 
 
+WHOLE = {
+    "fill": 'paint_fill_region("housing", point=[0.05, 0.0, 0.196], by="flat", color=[0.80, 0.55, 0.22])',
+    "smart material": 'paint_smart_material("housing", "dirt_cavities")',
+    "library material": 'paint_library_add("housing", "polyhaven", "rusty_metal_02", resolution="2k", scale=0.35)',
+    "filter": 'paint_add_filter("housing", "hue", {"hue": 150.0, "saturation": 1.1})',
+    "a value of it": 'paint_set_layer("housing", 0, {"opacity": 0.8})',
+}
+
 KEEP: list = []  # the windows, so that Python never takes one down (part() leaves the process at once)
 
 
@@ -223,6 +231,8 @@ def scripted() -> dict:
 
     import numpy as np
     import paint_bench as B
+
+    from orrunfx.app.vk.rendered import _quick
 
     w = B.MainWindow(layout="stage")
     KEEP.append(w)
@@ -248,15 +258,34 @@ def scripted() -> dict:
                 raise RuntimeError(f"Rendered still not drawing after {t} s: {vp._rendered and vp._rendered.status}")
             time.sleep(0.05)
 
-    def run(code):
+    def fine():
+        """Nothing is cooking, and Rendered draws the last cook's fine paint."""
+        rd = vp._rendered
+        return w.geo_jobs.idle and not w.busy and not w.pending and (rd is None or B.VIEW != "rendered" or (
+            rd._prep is None and rd._ready is None and not _quick(rd.key)))
+
+    def rested(t=2.5):
+        """Hands off until all is drawn, and a moment more (the app gets ready for the next change)."""
+        end = time.perf_counter() + t
+        while time.perf_counter() < end or not fine():
+            B.app.processEvents()
+            time.sleep(0.001)
+            if time.perf_counter() > end + 300:
+                raise RuntimeError("the fine paint never came")
+
+    begun_at = [0.0]
+
+    def run(code, whole=False, leave=False):
+        """``whole``: a change of all the paint, whose fine paint comes after the first picture; ``leave``: not waited for."""
         was = weakref.ref(vp._rendered.sv) if B.VIEW == "rendered" else None
         taken = vp._rendered.retiled if was is not None else 0
-        t0 = time.perf_counter()
+        t0 = begun_at[0] = time.perf_counter()
         answer: Future = Future()
         w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
         stop = 0.0  # the longest the window's thread was busy at a stretch: here events, below the picture
         shown = None  # when the live view's own frame first had the paint, on the GPU to the end
-        while not answer.done() or w.busy or w.pending or w.geo_jobs._busy or (was is not None and shown is None):
+        while not answer.done() or (was is not None and shown is None) or (
+                not leave and (w.busy or w.pending or w.geo_jobs._busy or (whole and not fine()))):
             if was is not None and shown is None and answer.done():
                 rd = vp._rendered
                 if rd.retiled > taken or (rd.sv is not None and rd.sv is not was()):
@@ -283,6 +312,8 @@ def scripted() -> dict:
             shown = time.perf_counter()
         seconds.append([round(shown - t0, 3), round(t1 - t0, 3)])
         stops.append([round(stop, 3), seconds[-1][1]])  # (the picture waits for its scene; a live view draws on)
+        if leave:
+            return seconds[-1][0]
         if was is not None and vp._rendered.retiled > taken:
             retiled.append(len(seconds))
         elif was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
@@ -293,6 +324,29 @@ def scripted() -> dict:
             sv = vp._rendered.sv
             parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
+    marks: list = []  # what a change went through until it showed: (perf_counter, step)
+
+    def marked(obj, name, step):
+        f = getattr(obj, name)
+
+        def g(*a, **k):
+            marks.append((time.perf_counter(), step + ">"))
+            try:
+                return f(*a, **k)
+            finally:
+                marks.append((time.perf_counter(), step + "."))
+
+        setattr(obj, name, g)
+
+    def steps(n=14) -> str:
+        """The first steps of the last ``run``, ms after it began."""
+        return " ".join(f"{s}{(t - begun_at[0]) * 1e3:.0f}" for t, s in marks if t >= begun_at[0])[: n * 16]
+
+    from orrunfx.paint import quick as Q
+
+    marked(w, "_refresh_flags", "refresh")
+    marked(Q, "_picture", "cook")
+    marked(Q, "coarse", "coarse")
     sampler = Sampler() if PROFILE else None
     freezes: Freezes | None = None  # on for the strokes only
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
@@ -303,6 +357,9 @@ def scripted() -> dict:
     t0 = time.perf_counter()
     rendered()
     start_s = round(time.perf_counter() - t0, 1)
+    if vp._rendered is not None:
+        for name, step in (("_make", "scene"), ("_prepared", "ready"), ("_adopt", "adopt")):
+            marked(vp._rendered, name, step)
     run('paint_smart_material("housing", "chipped_paint")')
     pauses: list = []  # Python's own collections over 50 ms: [after how many scripts, generation, seconds]
     began = [0.0]
@@ -315,12 +372,8 @@ def scripted() -> dict:
 
     gc.callbacks.append(collected)
     rounds = {}  # per detail: 10 strokes from the script's start to the Rendered picture that shows them
-    for detail in (8, 32, *(("32 without the film preview",) if PROFILE else ())):
-        if isinstance(detail, str):  # is a freeze the preview's worker, a second process on the same GPU?
-            vp.set_film_preview(False)
-            rendered()
-        else:
-            run(f'paint_detail("housing", {detail})')
+    for detail in (8, 32):
+        run(f'paint_detail("housing", {detail})')
         first = len(seconds)
         if sampler is not None:
             sampler.on = True
@@ -328,7 +381,7 @@ def scripted() -> dict:
         for i in range(10):
             x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
             run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
-                f"color=[0.93, {0.4 if isinstance(detail, str) else 0.68}, {0.05 + 0.08 * i}], hardness=0.9)")
+                f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
         if sampler is not None:
             print(f"PAINT_PROFILE detail {detail}", flush=True)
             sampler.report()
@@ -340,8 +393,27 @@ def scripted() -> dict:
         mine = [x[0] for x in seconds[first:]]
         rounds[detail] = {"stroke_s": round(float(np.median(mine)), 3), "worst_s": round(max(mine), 3),
                           "window_stop_s": max(a for a, _b in stops[first:])}
+    whole = {}  # changes of the whole object, at the finest detail: [shown, longest stop, fine], seconds
+    for name, code in WHOLE.items():
+        rested()
+        if sampler is not None:
+            sampler.on = True
+        run(code, whole=True)
+        whole[name] = [seconds[-1][0], stops[-1][0], seconds[-1][1]]
+        print(f"PAINT_WHOLE {name}: shown, longest stop, fine {whole[name]} s", flush=True)
+        print(f"PAINT_STEPS {name}: {steps()}", flush=True)
+        if sampler is not None:
+            sampler.report()
+    if B.VIEW == "rendered":  # a second change, then a stroke, while the first one's fine paint cooks
+        rested()
+        begun = [run(x, whole=True, leave=True) for x in (
+            'paint_set_layer("housing", 0, {"opacity": 0.4})', 'paint_set_layer("housing", 0, {"opacity": 0.9})',
+            'paint_stroke("housing", [[-0.03, -0.074, 0.12], [0.03, -0.074, 0.12]], 0.004, color=[0.9, 0.1, 0.1])')]
+        whole["one after another"] = [max(begun), max(x[0] for x in stops[-3:]), None]
+        print(f"PAINT_WHOLE one after another: {begun}, stops {stops[-3:]}", flush=True)
+        rested()
     B.shot(w, "10-housing-by-script.png")
-    drawn = len(rebuilt) + len(retiled) == len(seconds)
+    drawn = len(rebuilt) + len(retiled) == len(seconds) - 3 * (B.VIEW == "rendered")
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
     if MORE:  # the later tools (docs/plans/painter-2.md), one script a picture
         y = -0.074
@@ -360,7 +432,7 @@ paint_add_filter("housing", "hue", {"hue": 150.0, "saturation": 1.1})''')
         run('''paint_library_add("housing", "polyhaven", "rusty_metal_02", resolution="2k", scale=0.35)''')
         B.shot(w, "14-housing-library-rust.png")
     return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "retiled": len(retiled),
-            "rounds": rounds, "stops": stops, "gc_pauses": pauses,
+            "rounds": rounds, "whole": whole, "stops": stops, "gc_pauses": pauses,
             "parts": parts[-3:], "drawn": drawn, "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 
@@ -385,7 +457,10 @@ def part(name: str) -> int:
             slow = [k for k, v in rep["rounds"].items() if v["stroke_s"] > 0.5 or v["worst_s"] > 1.0 or v["window_stop_s"] > 0.1]
             if slow and not PROFILE:  # gates L1 and L3, on a PC GPU
                 print(f"PAINT_GATE too slow at detail {slow}: {rep['rounds']}", flush=True)
-            code = 0 if rep["strokes"] >= 20 and drew and (PROFILE or not slow) else 1
+            late = {k: v for k, v in rep["whole"].items() if v[0] > 1.0 or v[1] > 0.1}
+            if late and not PROFILE:  # gates Q1, Q2 and Q4 (docs/plans/painter-instant.md)
+                print(f"PAINT_GATE whole-object changes too slow: {late}", flush=True)
+            code = 0 if rep["strokes"] >= 20 and drew and (PROFILE or not (slow or late)) else 1
         else:
             rep = showcase()
             print("PAINT_HOUSING " + json.dumps(rep), flush=True)

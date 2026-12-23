@@ -185,7 +185,8 @@ class Link:
         T.THEME["name"], T.THEME["appearance"] = preset, appearance
         if T.set_tokens(t) or not self._starting:
             T.refresh_app_theme()
-            self.w.setStyleSheet(T.stylesheet())
+            if self.w.styleSheet() != T.stylesheet():  # setting the same one again restyles every widget again
+                self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
             if hasattr(self.w.viewport, "update_compare_labels"):

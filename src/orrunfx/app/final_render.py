@@ -79,17 +79,25 @@ def display_colour(viewport) -> tuple:
         return (0.62, 0.60, 0.58)
 
 
-def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) -> O.Shot:
+def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True) -> O.Shot:
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
-    its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids)."""
+    its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids). ``fine``: paint shown
+    as a quick picture is cooked in full first (not for the view's own frames)."""
     snap = getattr(viewport, "snapshot", None)
-    shot = O.Shot(scene=viewport.scene, snap=snap, look=render_look(viewport),
+    from ..weather.cover import adapted
+
+    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
                   frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
     ground = getattr(viewport, "ground_height", None)
     shot.ground = float(ground()) if callable(ground) else 0.0
     live = getattr(viewport, "overlay_field", None)
+    finer = getattr(live, "finer", None) if fine else None
+    if finer is not None:
+        live = finer()
+        if live is None:
+            raise ValueError("the paint could not be worked out in full detail; its node says why")
     if live is not None:
         parts = textured_parts(live)
         shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
@@ -113,6 +121,13 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
             shot.gas_vdb = str(baked[shot.frame])
     if shot.gas_vdb is None:
         shot.gas_volume = getattr(snap, "gas_volume", None)  # the live sim's smoke and fire, as the viewport draws it
+    shot.cloud_volume = getattr(snap, "cloud_volume", None)
+    items = [w for w in getattr(viewport.scene, "weathers", ()) if not w.clouds]
+    if snap is not None and shot.cloud_volume is not None and items:  # ready-made clouds: this very moment's, at full detail
+        from ..weather.cover import plain
+
+        q = snap.weather
+        shot.cloud_volume = plain(items[0], q["time"] * items[0].time_scale, q["wind"], q["rain"], q["snow"], True, {})
     return shot
 
 
@@ -194,7 +209,11 @@ class FinalRender(QObject):
             for f in frames or [None]:
                 if f is not None:
                     win._show(win.frames[f])
-                shot = shot_from_view(win.viewport, win.engine, cam)
+                try:
+                    shot = shot_from_view(win.viewport, win.engine, cam)
+                except ValueError as e:
+                    win.notice(f"Not rendered: {e}", 8000)
+                    return False
                 scene, n = O.build_motion_scene(shot, settings.width, settings.height,
                                                 settings.shutter if settings.motion_blur else 0.0,
                                                 *neighbour_snaps(win.frames, shot.frame, settings.motion_blur))

@@ -126,7 +126,8 @@ def test_a_look_only_asset_is_never_placed_or_passed_on(tmp_path):
 
 
 # -- placing ----------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("ref", ["light:portrait", "effect:campfire", "terrain:hills", "start:dam_break"])
+@pytest.mark.parametrize("ref", ["light:portrait", "effect:campfire", "terrain:hills", "start:dam_break",
+                                 "weather:rain", "cover:broken"])
 def test_every_built_in_kind_places_in_one_step(ref):
     e = Engine()
     crate(e)

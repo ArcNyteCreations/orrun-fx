@@ -77,19 +77,21 @@ class Heat:
     """Per point fibre temperature and char of one ``FibreSolver``."""
 
     def __init__(self, solver, density: np.ndarray):
-        d = solver.device
         n = solver.S * solver.n
-        self.T = wp.zeros(n, dtype=float, device=d)
-        self.char = wp.zeros(n, dtype=float, device=d)
-        self._rho_c = wp.array(np.broadcast_to(np.asarray(density, np.float64)[:, None] * KERATIN_C,
-                                               (solver.S, solver.n)).ravel().astype(np.float32), dtype=float, device=d)
+        self.T = solver._zeros(n, 1)
+        self.char = solver._zeros(n, 1)
+        self._rho_c = solver._arr(np.broadcast_to(np.asarray(density, np.float64)[:, None] * KERATIN_C,
+                                                  (solver.S, solver.n)).ravel(), 1)
         self._applied = np.zeros((solver.S, solver.n))  # char the rest shape was last shrivelled to
         self._base = np.array(solver._rest_P, np.float64)  # the unburnt rest shape
 
     def step(self, field, solver, dt: float) -> None:
-        wp.launch(_heat, solver.x.shape[0], [field.view, field.temperature, solver.x, solver.v, solver._wind_pt,
-                                             solver.radius, self._rho_c, float(dt), self.T, self.char],
-                  device=solver.device)
+        self.launch(field, solver.x, solver.v, solver._wind_pt, solver.radius, self._rho_c, dt, self.T, self.char)
+
+    @staticmethod
+    def launch(field, x, v, wind, radius, rho_c, dt: float, T, char) -> None:
+        wp.launch(_heat, x.shape[0], [field.view, field.temperature, x, v, wind, radius, rho_c, float(dt), T, char],
+                  device=x.device)
 
     def chars(self, S: int, n: int) -> np.ndarray:
         return self.char.numpy().reshape(S, n).astype(np.float64)

@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Real-app look shots of the liquids and couplings of docs/plans/sims-together.md on a hardware GPU (slang-render's
+cmd input, target=moonhome; app side, as it opens the main window): honey poured on a slab, a dam break with foam, a
+crate in open sea, sand poured into water. Each is cooked in the app and shot in Lit and as the final render, printed
+as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>", liquid_shot_gpu.py). ``ORRUNFX_SHOT_ONLY``: names,
+comma separated; ``ORRUNFX_SHOT_COARSE``: cell sizes times this (local tries on lavapipe)."""
+
+from __future__ import annotations
+
+import math
+import os
+import subprocess
+import sys
+import time
+
+from orrunfx.app.liquid_shot_gpu import _emit, _film
+from orrunfx.app.mpm_shot_gpu import ROOT, _apt, _wait
+
+
+def scenes(k: float) -> dict:
+    """name -> (tank or None, objects, camera (target, distance, pitch, yaw), frames shot)"""
+    return {
+        "honey": (None, [
+            ("rigid_box", "slab", dict(position=[0, 0, 0.03], half_extents=[0.12, 0.12, 0.03], density=2500.0)),
+            ("liquid_body", "honey", dict(lo=[-0.012, -0.012, 0.12], hi=[0.012, 0.012, 0.42], cell=0.004 * k,
+                                          viscosity=8.0, density=1400.0, velocity=[0, 0, -0.5]))],
+            ((0, 0, 0.1), 0.7, 25.0), (12, 30)),
+        "foam": (((0, 0, 0), (1.6, 0.6, 0.9)), [
+            ("liquid_body", "water", dict(lo=[0, 0, 0], hi=[0.5, 0.6, 0.6], cell=0.0125 * k, foam=1.0, foam_life=4.0))],
+            ((0.8, 0.3, 0.2), 2.6, 28.0), (16, 40)),
+        "ocean": (None, [
+            ("liquid_body", "sea", dict(lo=[-6, -6, -2.5], hi=[6, 6, 0], cell=0.125 * k, foam=1.0, foam_life=8.0,
+                                        density=1025.0, ground=False, ocean_wind=11.0, ocean_fetch=8.0,
+                                        ocean_extent=60.0)),
+            ("rigid_box", "crate", dict(position=[0, 0, 1.6], half_extents=[0.7, 0.7, 0.7], density=450.0))],
+            ((0, 0, 0), 17.0, 14.0), (24, 60)),
+        "sand": (((0, 0, 0), (0.9, 0.5, 0.7)), [
+            ("liquid_body", "water", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.25], cell=0.0125 * k)),
+            ("mpm_domain", "box", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.9], cell=0.0125 * k)),
+            ("mpm_body", "sand", dict(material="sand", lo=[0.33, 0.15, 0.4], hi=[0.57, 0.35, 0.68]))],
+            ((0.45, 0.25, 0.18), 1.7, 20.0), (10, 30)),
+    }
+
+
+def shot(name: str) -> int:
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    tank, objects, (target, distance, pitch), frames = scenes(float(os.environ.get("ORRUNFX_SHOT_COARSE", "1")))[name]
+    if os.environ.get("ORRUNFX_SHOT_FRAMES"):
+        frames = tuple(int(f) for f in os.environ["ORRUNFX_SHOT_FRAMES"].split(","))
+    import numpy as np
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow(end_frame=max(frames))
+    w.resize(1400, 900)
+    w.show()
+    failures: list = []
+    w.worker.failed.connect(failures.append)
+    _wait(app, 5.0)
+    w.send("new_scene")
+    _wait(app, 2.0)
+    if tank is not None:
+        w.send("set_tank", lo=list(tank[0]), hi=list(tank[1]))
+    for kind, obj, params in objects:
+        w.send("create_object", kind=kind, name=obj, **params)
+    if tank is not None:
+        w.send("set_tank", lo=list(tank[0]), hi=list(tank[1]))
+    _wait(app, 4.0)
+    t0 = time.time()
+    w.cook_to(max(frames))
+    for _ in range(15):  # a line a minute: a stuck cook shows in the log, and the cap ends it
+        _wait(app, 60.0, lambda: w.cooking is None and w.last_cooked >= max(frames))
+        print(f"{name}: cooked {w.last_cooked} / {max(frames)} in {time.time() - t0:.0f} s", failures[:2], flush=True)
+        if w.last_cooked >= max(frames) or failures:
+            break
+        if w.cooking is None:  # the cook stopped short: go on from there
+            w.cook_to(max(frames))
+    cam = w.viewport.camera
+    for f in (f for f in frames if f <= w.last_cooked):
+        w.slider.setValue(f)
+        _wait(app, 8.0)
+        snap = w.viewport.snapshot
+        print(name, f, getattr(snap, "stats", {}).get("liquid") if snap is not None else None, flush=True)
+        cam.target, cam.distance, cam.pitch = np.array(target, float), distance, math.radians(pitch)
+        w.set_shading("lit")
+        _wait(app, 5.0)
+        _emit(w.viewport.grab(), f"{name}_{f:03d}_lit")
+        if not os.environ.get("ORRUNFX_SHOT_NO_FILM"):
+            try:
+                _film(w, f"{name}_{f:03d}_film")
+            except Exception as e:  # noqa: BLE001 - the Lit shot is still worth having
+                print(f"film {name} {f}: {type(e).__name__}: {e}", flush=True)
+    w.close()
+    return 1 if failures else 0
+
+
+def main() -> int:
+    if len(sys.argv) > 1:
+        return shot(sys.argv[1])
+    if not os.environ.get("ORRUNFX_SHOT_LOCAL"):
+        if os.name != "nt":
+            _apt()
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT)], check=True)
+    only = os.environ.get("ORRUNFX_SHOT_ONLY", "").split(",") if os.environ.get("ORRUNFX_SHOT_ONLY") else scenes(1.0)
+    codes = [subprocess.run([sys.executable, __file__, n], env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+                            check=False).returncode for n in only]
+    return max(codes)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
