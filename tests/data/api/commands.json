@@ -1,5 +1,5 @@
 {
- "api": "1.12",
+ "api": "1.13",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1348,6 +1348,9 @@
    "version": "optional"
   },
   "describe_composition": {},
+  "describe_file": {
+   "path": "required"
+  },
   "describe_geometry": {
    "frame": "optional",
    "node": "required"
@@ -1457,6 +1460,12 @@
    "end": "optional",
    "node": "required",
    "path": "required",
+   "start": "optional"
+  },
+  "export_scene": {
+   "end": "optional",
+   "path": "required",
+   "skeletons": "optional",
    "start": "optional"
   },
   "export_usd_layers": {
@@ -1981,6 +1990,14 @@
    "position": "optional",
    "prim": "optional",
    "start": "optional"
+  },
+  "import_scene": {
+   "camera": "optional",
+   "kind": "optional",
+   "name": "optional",
+   "offset": "optional",
+   "path": "required",
+   "scale": "optional"
   },
   "import_sim_ready": {
    "material": "optional",

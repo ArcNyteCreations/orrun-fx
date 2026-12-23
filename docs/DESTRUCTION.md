@@ -252,6 +252,7 @@ needs to make the same parts.
 `create_fissure(target=..., start=...)`. The crack starts on a frame you set (animate the stomp, and give the frame the
 foot lands on) and runs along a curve you can edit to its last point. The front frees glue and pieces as it passes and
 gives each one push; from then on it is only physics. Ground further from the path than `reach` stays held.
+To have something fall in, make the crack wider than it: a solid wider than the crack rests on both edges.
 
 **Tearing metal** (`destruction/tear.py`, after Pfaff et al. 2014, written from the paper). Where a sheet is stretched
 near what the metal bears and still pulled, its triangles are split; past it the sheet opens along the edge nearest to

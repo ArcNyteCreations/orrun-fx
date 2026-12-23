@@ -56,7 +56,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velo
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
                                 "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent"),
-                "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
+                "gas_domain": ("pad", "max_tiles", "flame_brightness"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
                 "field_retopo": ("radial", "radial_axis"),
@@ -788,6 +788,20 @@ def _pyro_preset_v3(ctx, inputs, p):
     turbulence so smoke mixes into the air as it rises."""
     return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
                         max_temperature=FLAME_RISE, look="smoke")
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS, version=4, upgrade=dict)
+def _pyro_preset_v4(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
+    Gas Source nodes. Small flames (candle, torch, any fire scaled down) glow as brightly as large ones; in
+    version 3 they were too thin to see in a render."""
+    from ..gas.presets import flame_brightness
+
+    out = _pyro_preset_v3(ctx, inputs, p)["objects"]
+    b = flame_brightness(p["preset"], p["scale"])
+    return {"objects": replace(out, gas_domains=tuple(replace(d, flame_brightness=b) for d in out.gas_domains))}
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------
@@ -2149,6 +2163,7 @@ from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field 
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
+from . import file_nodes  # noqa: E402,F401  (registers File Geometry: moving meshes and caches from other tools)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)

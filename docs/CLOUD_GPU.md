@@ -112,7 +112,8 @@ started by hand): never stop, change or re-register it, and never stop runner pr
 `tests.yml` runs its Windows test jobs on GitHub's `windows-latest` first (the Pro plan allows 40 hosted jobs
 at once). `obelisk-2` is a last resort (`runpod.py pick-ci`, Tora 2026-12-13): it takes a Windows test job only when
 hosted jobs have already waited over 2 minutes for a slot and the PC runner is idle with nothing queued. GPU jobs
-still use the local 4090 first. On the PC, Python comes from uv (no MSI installer, no admin).
+still use the local 4090 first. On the PC, Python comes from uv (no MSI installer, no admin). Off since 2026-12-23
+(issue 665, tests that open a Vulkan device crash there); the repository variable `CI_PC_TESTS=on` turns it on.
 
 **Security (public repo).** A job on these runners runs as Tora's Windows account. Fork pull
 requests never route to them (`gpu-tests` checks the PR's head repo), but a fork PR can edit the

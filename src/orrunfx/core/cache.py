@@ -49,6 +49,11 @@ class CacheRecorder:
     def frames(self):
         return self._frames if self._writer is None else _DiskFrames(self.path)
 
+    def frame_numbers(self) -> list[int]:
+        """The numbers of the recorded frames, without loading them from the file."""
+        fr = self.frames
+        return fr.numbers() if isinstance(fr, _DiskFrames) else [int(f["frame"]) for f in fr]
+
     @frames.setter
     def frames(self, value) -> None:
         if self._writer is not None:
@@ -774,6 +779,10 @@ class _DiskFrames:
 
         self._r = open_reader(path)
         self._ids = [f for f in self._r.frames() if f != STATIC_FRAME]
+
+    def numbers(self) -> list[int]:
+        """The frame numbers, without loading a frame."""
+        return [int(f) for f in self._ids]
 
     def __len__(self) -> int:
         return len(self._ids)

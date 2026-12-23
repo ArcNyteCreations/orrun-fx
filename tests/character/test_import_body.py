@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("splatchar")
 pytest.importorskip("scipy")
 
+from orrunfx_testing import fbx
 from orrunfx import skeleton as S
 from orrunfx.character import import_body as I
 from orrunfx.skeleton import body as B
@@ -297,6 +298,22 @@ def test_every_visible_mesh_of_a_file_is_read(tmp_path):
     assert len(p) == 30 + len(v) and len(g) == 2 + len(f) and np.allclose(p[30:], v, atol=1e-6)
     with pytest.raises(ValueError):
         I.read_body(tmp_path / "none.usda")
+
+
+@pytest.mark.parametrize("ext", [fbx(), "abc"])
+def test_a_body_in_fbx_or_alembic_keeps_its_points(tmp_path, ext):
+    """They go through USD: the same points in the same order, with the body's own unit and axes sorted out."""
+    from orrunfx import interchange as X
+    from orrunfx.interchange import model as M
+    from orrunfx.interchange.props import body_usd
+
+    v, f = makehuman("woman")
+    d = M.Doc()
+    d.add(M.Node("body", -1, np.eye(4), M.Mesh(v, np.full(len(f), 3), f.ravel())))
+    X.write(d, tmp_path / f"b.{ext}")
+    p, g = I.read_body(body_usd(tmp_path / f"b.{ext}", tmp_path))
+    q, _done = I.upright(p, g)
+    assert np.array_equal(g, f) and np.abs(q - v).max() < 1e-5
 
 
 def test_gltf_is_y_up_whether_said_or_not(tmp_path):

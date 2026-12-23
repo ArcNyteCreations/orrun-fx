@@ -407,6 +407,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "look": ParamSpec("Look", choices=("smoke", "soot"),
                           help="smoke: pale wood smoke or steam that light passes through (albedo 0.9); "
                                "soot: dark smoke from oil or wreckage fires (albedo 0.5)"),
+        "flame_brightness": ParamSpec("Flame brightness", "×", 0.0, 10_000.0, 0.0, 400.0, 0.5, 2,
+                                      help="How brightly the fire glows; it moves the same. Thin flames, "
+                                           "such as a candle's, need more to show beside other lights"),
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),

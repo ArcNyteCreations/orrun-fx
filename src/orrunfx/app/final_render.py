@@ -27,6 +27,8 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
 
+from ..core.render_camera import camera_at
+from ..core.render_commands import shot_camera
 from ..render import orrun as O
 
 
@@ -135,15 +137,23 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
     return shot
 
 
-def shot_at(viewport, engine, camera=None) -> O.Shot:
+def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     """:func:`shot_from_view` with the displayed geometry and the effects cooked for the shot's own frame, not as the view
-    last drew them (they reach it a moment later): what a final render takes."""
+    last drew them (they reach it a moment later): what a final render takes. ``frame``: another frame than the view's, for
+    a scene without a simulation."""
     shot = shot_from_view(viewport, engine, camera)
-    disp = engine.scene.graph.get("display")
+    disp = (engine.scene.graph or {}).get("display")
+    seen = shot.frame
+    if frame is not None:
+        shot.frame = int(frame)
     live = getattr(viewport, "overlay_field", None)
     was = {getattr(m, "label", "") for m in (getattr(viewport, "overlay_display", None), *getattr(viewport, "overlay_effects", ()))
            if m is not None}
-    if not was and not engine.effect_outputs():
+    if live is not None and disp and shot.frame != seen:
+        g = engine.scene.graph
+        if engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):  # a field that moves
+            shot.fields = O.field_items(engine, disp, shot.frame) or []
+    if not was and not engine.effect_outputs() and (live is not None or not disp):
         return shot
     shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]
     shot.strands = [s for s in shot.strands if s.name not in was]
@@ -184,12 +194,6 @@ def _display_mesh(shot: O.Shot, m) -> None:
             shot.strands.append(st)
 
 
-def settings_camera(rs) -> O.ShotCamera | None:
-    from ..core.render_commands import shot_camera
-
-    return shot_camera(rs.camera)
-
-
 # -- the worker -----------------------------------------------------------------------------------------------------
 def worker_command(jobs: list[str]) -> list[str]:
     """The render worker: the app's own entry (components active; works frozen)."""
@@ -228,30 +232,39 @@ class FinalRender(QObject):
             return False
         rs = win.engine.scene.render
         settings = O.Settings.of(rs.__dict__)
-        cam = settings_camera(rs)
+        scene = win.engine.scene
+
+        def cam(f: float) -> O.ShotCamera | None:
+            return shot_camera(camera_at(scene, f))
+
         keep = win.slider.value() if frames else None
         self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
         self.jobs, self.results = [], []
         notes: set[str] = set()
         try:
             for f in frames or [None]:
-                if f is not None:
+                if f is not None and f in win.frames:  # a scene without a simulation has no cooked frames
                     win._show(win.frames[f])
                 try:
-                    shot = shot_at(win.viewport, win.engine, cam)
+                    now = f if f is not None else float(win.slider.value())
+                    shot = shot_at(win.viewport, win.engine, cam(now), f)
+                    if shot.camera is not None and scene.render.camera is not None:
+                        shot.cameras = {shot.frame - 1: cam(now - 1), shot.frame + 1: cam(now + 1)}
                 except ValueError as e:
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
-                scene, n = O.build_motion_scene(shot, settings.width, settings.height,
-                                                settings.shutter if settings.motion_blur else 0.0,
-                                                *neighbour_snaps(win.frames, shot.frame, settings.motion_blur))
+                # without a simulation nothing recorded moves, and the frame's own snapshot stands on both sides
+                near = (neighbour_snaps(win.frames, shot.frame, settings.motion_blur) if scene.object_names()
+                        else (shot.snap, shot.snap))
+                built, n = O.build_motion_scene(shot, settings.width, settings.height,
+                                                settings.shutter if settings.motion_blur else 0.0, *near)
                 notes.update(n)
-                if not O.has_content(scene):
+                if not O.has_content(built):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
                     return False
                 exr, png = self.outputs(shot.frame, many=bool(frames) and len(frames) > 1)
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
-                O.write_job(path, scene, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
+                O.write_job(path, built, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
         finally:
             if keep is not None:

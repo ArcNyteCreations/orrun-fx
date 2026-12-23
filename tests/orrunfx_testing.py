@@ -150,3 +150,12 @@ def look_still(name: str, image) -> "os.PathLike | None":
         path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw))
                          + chunk(b"IEND", b""))
     return path
+
+
+def fbx():
+    """The "fbx" of a parametrized test that reads one: skipped without the compiled core, which holds the reader."""
+    import pytest
+
+    from orrunfx.core import native
+
+    return pytest.param("fbx", marks=pytest.mark.skipif(not native.has("fbx_scene"), reason="needs the compiled core"))
