@@ -93,7 +93,7 @@ exact to the smoothed surface, box-modelled as in Blender.
   tangent-space normal map, emission, coat weight and a 16-bit height map, as one glTF 2.0 (KHR_materials_*), a
   USD file (UsdPreviewSurface plus the OpenPBR shader) and an OpenPBR MaterialX file side by side
   (`unified/texture_export.py`). A field without tiles exports its shape and the material's constants.
-- **Import Textured Prop** (File menu, palette or agent `field_import`) brings a glTF or GLB in as a **Field Import**
+- **Import Textured Prop** (File menu, palette or agent `field_import`) brings a glTF, GLB, USD, FBX or Alembic prop in as a **Field Import**
   node: its shape is the exact distance to its triangles, its base colour, roughness + metal, occlusion and normal
   maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
   or blend shows the display colour for now). The first import of a file bakes it, later ones open the cache.

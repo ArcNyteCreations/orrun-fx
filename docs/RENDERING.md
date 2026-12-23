@@ -47,6 +47,11 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
   --render`; SlangPy holds Python's lock while it waits on the GPU), so the window stays live.
 - **Agents (MCP).** `get_render_settings`, `set_render_settings` and `render_final(frames="1-48")` do the same
   without the window (`src/orrunfx/core/render_commands.py`).
+- **Without the app.** `orrunfx-shot render shot.orrun --frames 1-240 --chunk 3/8` renders a saved scene from the command
+  line, for scripts and render farms ([INTERCHANGE.md](INTERCHANGE.md)).
+- **Moving camera.** The render camera can be keyed on every frame (`core/render_camera.py`): importing a scene file that
+  holds a moving camera does it. Every final render follows it, motion blur included; setting a camera by hand removes
+  the keys. The simulation never runs again for it.
 - **Rendered view.** While the view moves it shows the real-time core (fields under the sun); when it is still,
   the film preview draws the whole shot, the same scene Render Image renders.
 

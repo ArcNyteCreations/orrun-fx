@@ -88,6 +88,7 @@ from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..weather.presets import WEATHER_PRESETS
+from ..coupling.force_presets import FORCE_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -116,6 +117,7 @@ from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
+from ..interchange import READS as SCENE_READS
 from ..library.commands import LIBRARY_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
@@ -175,6 +177,7 @@ WORKSPACE_DOCKS = {w.name: w.docks for w in WS.enabled()}
 # character creation commands of the shared character core (docs/WORKSPACES.md "Creating characters")
 PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points")
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
+SCENE_FILES = " ".join(f"*{e}" for e in SCENE_READS)  # what the import dialogs show
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
                 "create_character_batch", "reroll_character", "promote_character", "publish_character",
@@ -257,11 +260,19 @@ PANELS = {
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
                    ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
-                             "expansion")),
+                             "expansion", "flame_brightness")),
                    ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps", "pad", "max_tiles"))),
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
+    "force": (("Force", ("type", "on", "position", "rotation", "attach_to", "radius")),
+              ("Air (wind, vortex, turbulence)", ("speed", "shape", "reach", "spread", "grip", "stir", "slip")),
+              ("Vortex", ("height", "inflow", "lift")),
+              ("Magnet", ("strength", "boost", "repel", "pulls")),
+              ("Push, spring, drag, bend", ("push", "acts_from", "stiffness", "rest", "damping", "drag", "bend")),
+              ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
+              ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
+              ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
     "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
                                "lightning", "lightning_power")),
                 ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
@@ -286,6 +297,7 @@ EDIT_FIELDS = {
     "gas_source": ("center", "temperature", "fuel"),
     "metal_sheet": ("position", "thickness"),
     "weather": ("fall_rate", "wind", "humidity"),
+    "force": ("position", "speed", "radius"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -437,7 +449,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -780,8 +792,11 @@ class MainWindow(QMainWindow):
         A("Delete", self.delete_selected, QKeySequence.Delete)
         self.act_import_character = A("Import Character…", self.import_character, "Ctrl+I", "import",
                                       tip="Import a character package: both its outputs come from the same body")
+        self.act_import_scene = A("Import Scene File…", lambda: self.import_scene_file(), None, "import",
+                                  tip="A USD, Alembic, glTF or FBX file from another tool: what moves plays along the "
+                                      "timeline, a still prop becomes a field, and its camera becomes the render camera")
         self.act_import_prop = A("Import Textured Prop…", lambda: self.import_prop(), None, "import",
-                                 tip="A glTF or GLB prop in as a field with its textures as surface tiles (Rendered "
+                                 tip="A glTF, USD, FBX or Alembic prop in as a field with its textures as surface tiles (Rendered "
                                      "shows them)")
         self.act_import_scan = A("Import Scanned Skin…", lambda: self.import_scan_skin(), None, "import",
                                  tip="A scan (OBJ or glTF) in as a field whose colour map is fitted to melanin, "
@@ -790,7 +805,7 @@ class MainWindow(QMainWindow):
                                   tip="Place the same named points on two bodies, check how well they match, and "
                                       "move a shape from one onto the other's own mesh")
         self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
-                                 tip="A finished body mesh (OBJ, glTF or USD) in as a posable character: its shape "
+                                 tip="A finished body mesh (OBJ, glTF, USD, FBX or Alembic) in as a posable character: its shape "
                                      "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
                                      "come along")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
@@ -844,6 +859,11 @@ class MainWindow(QMainWindow):
             if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
                 a.setEnabled(False)
                 a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.add_force_menu = QMenu("Force")
+        self.add_force_menu.setIcon(icon("force_force"))
+        for key, pre in FORCE_PRESETS.items():
+            a = self.add_force_menu.addAction(pre.label, lambda k=key: self.add_force(k))
+            a.setToolTip(pre.help)
         self.add_effect_menu = QMenu("Energy Effects")
         self.add_effect_menu.setIcon(icon("force_force"))
         for key, fx in EFFECTS.items():
@@ -858,8 +878,8 @@ class MainWindow(QMainWindow):
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_effect_menu, None, self.add_node_menu, None,
-                                     self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, None, self.add_node_menu, None,
+                                     self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
@@ -1027,7 +1047,7 @@ class MainWindow(QMainWindow):
         self.export_menu = EX.build_menu(self, self)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
-                                       self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
+                                       self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
                                        self.act_match_points, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
@@ -2559,6 +2579,17 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.stop()
         self.send("create_weather", preset=preset, name=name, surface=surface)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_force(self, preset: str) -> None:
+        """Add a force object (docs/FORCES.md) in the middle of the scene, where its
+        handles move it."""
+        name = self._new_name(preset)
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_force", preset=preset, name=name)
         self._select_after = name
         self._scene_changed(target)
 
@@ -4328,7 +4359,7 @@ class MainWindow(QMainWindow):
         """Import a finished body mesh as a posable character (asks for the file when path is None)."""
         if path is None:
             path, _ = QFileDialog.getOpenFileName(self, "Import Body", "",
-                                                  "Body meshes (*.obj *.gltf *.glb *.usd *.usda *.usdc)")
+                                                  "Body meshes (*.obj " + SCENE_FILES + ")")
         if path:
             from pathlib import Path as _P
 
@@ -4535,6 +4566,8 @@ class MainWindow(QMainWindow):
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
               for k, p in WEATHER_PRESETS.items()],
+            *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
+              for k, p in FORCE_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
@@ -4572,8 +4605,10 @@ class MainWindow(QMainWindow):
                 ("proportional", "Proportional Editing", "O", "Poly cage: moves drag the points around them too"))],
             Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
                   hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
+            Entry("Import Scene File…", "File", lambda: self.import_scene_file(),
+                  hint="A USD, Alembic, glTF or FBX file from another tool, moving as it does there, with its camera"),
             Entry("Import Textured Prop…", "File", lambda: self.import_prop(),
-                  hint="A glTF or GLB prop in as a field with its textures; Rendered shows them"),
+                  hint="A glTF, USD, FBX or Alembic prop in as a field with its textures; Rendered shows them"),
             Entry("Import Scanned Skin…", "File", lambda: self.import_scan_skin(),
                   hint="A scan in as a field whose skin is melanin, blood, hair and roughness maps"),
             Entry("Match Points…", "File", lambda: self.show_match_points(),
@@ -4859,7 +4894,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -4881,7 +4916,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -4906,7 +4941,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "create_force", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -4954,6 +4989,20 @@ class MainWindow(QMainWindow):
         if name == "field_collider" and isinstance(result, dict) and result.get("name"):
             self._scene_changed(self.slider.value())
             self.notice(f"{result['node']} is now a collider ({result['name']}) for liquid, smoke and cloth", 8000)
+        if name == "import_scene" and isinstance(result, dict):
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            if result["node"] and origin == "UI":  # a camera alone changes no frame
+                self._scene_changed(self.slider.value())
+            elif result["node"]:
+                self._clear_cache()
+            what = {"geometry": "moving geometry", "field": "a field", "camera": "the render camera"}[result["kind"]]
+            cam = f" · camera {result['camera']} is the render camera" if result["camera"] and result["node"] else ""
+            past = (f" · ends at frame {result['end']:g}, past the shot's end"
+                    if result["end"] > self.end_frame and result["end"] > result["start"] else "")
+            self.notice("  ·  ".join([f"Imported {result['node'] or result['camera']} as {what}{cam}{past}",
+                                      *result["notes"][:3]]), 10000)
         if name == "field_import" and isinstance(result, dict) and result.get("node"):
             self.notice(f"Imported {result['node']}: {result['bricks']:,} bricks, {result['tiles']:,} surface tiles "
                         "(Rendered shows its textures)", 8000)
@@ -5310,6 +5359,8 @@ class MainWindow(QMainWindow):
             group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
         if getattr(scene, "weathers", None):
             group("Weather", [w.name for w in scene.weathers], "anim", "matfluid", "clouds, rain, snow and wet ground")
+        if getattr(scene, "forces", None):
+            group("Forces", [f.name for f in scene.forces], "gas", "force_force", "felt by every simulation near it")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")
@@ -5422,6 +5473,8 @@ class MainWindow(QMainWindow):
         """Final render of every cooked frame in the play range (Ctrl+F12)."""
         s = self.slider
         frames = [f for f in sorted(self.frames) if s.range_in <= f <= s.range_out]
+        if not self.engine.scene.object_names():  # nothing to simulate: the nodes and the camera move on their own
+            frames = list(range(int(s.range_in), int(s.range_out) + 1))
         if not frames:
             self.notice("Cook the play range first: Render Animation renders cooked frames", 5000)
             return False
@@ -6734,11 +6787,20 @@ class MainWindow(QMainWindow):
 
             self.send("field_cage_import", path=path, name=_P(path).stem.replace(" ", "_") or "cage")
 
+    def import_scene_file(self, path: str | None = None) -> None:
+        """Import Scene File: what another tool animated or built, as File Geometry or a field, with its camera."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Scene File", "", "Scene files (" + SCENE_FILES + ")")
+        if path:
+            self.notice(f"Importing {Path(path).name}", 6000)
+            self.send("import_scene", path=path)
+
     def import_prop(self, path: str | None = None) -> None:
-        """Import Textured Prop: a glTF or GLB (base colour, metal + roughness, occlusion and normal maps) in as a
+        """Import Textured Prop: a glTF, USD, FBX or Alembic file (base colour, metal + roughness, occlusion and normal maps) in as a
         Field Import node; the first import of a file bakes its surface tiles (minutes for a big prop)."""
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Import Textured Prop", "", "glTF (*.gltf *.glb)")
+            path, _ = QFileDialog.getOpenFileName(self, "Import Textured Prop", "",
+                                                  "Props (" + SCENE_FILES + ")")
         if path:
             from pathlib import Path as _P
 

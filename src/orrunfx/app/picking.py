@@ -57,6 +57,35 @@ def object_boxes(scene, snapshot=None, hidden=()) -> list[tuple[str, np.ndarray,
         else:
             lo, hi = np.array(f.lo, float), np.array(f.hi, float)
         out.append((f.name, (lo + hi) / 2, np.eye(3), (hi - lo) / 2))
+    if getattr(scene, "forces", None):  # wind, vortex, magnet: a small box where the drawing starts
+        from .force_view import places
+
+        frame = float(getattr(snapshot, "frame", 0) or 0)
+        out += [(n, x, R, np.full(3, HANDLE)) for n, _p, x, R in places(scene, frame, rides(scene, snapshot, out)) if n not in hidden]
+    return out
+
+
+HANDLE = 0.1  # m, half the box a force object is picked by
+
+
+def rides(scene, snapshot, boxes) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """name -> (position, rotation) of the rigid and animated boxes force objects ride on, at the shown frame."""
+    want = {f.attach_to for f in scene.forces if f.attach_to}
+    out = {n: (c, R) for n, c, R, _half in boxes if n in want}
+    moving = [b for b in scene.animated_boxes if b.name in want]
+    if moving:
+        from ..solvers.animated import sample
+
+        t = float(getattr(snapshot, "frame", 0) or 0) / float(scene.settings.fps)
+        for b in moving:
+            x, q = sample(b, t)
+            out[b.name] = (np.asarray(x, float), quat_to_matrix(q))
+    for b in scene.rigid_boxes:  # one that is hidden is still ridden on
+        if b.name in want - set(out):
+            i = scene.rigid_boxes.index(b)
+            bodies = getattr(snapshot, "bodies", None)
+            here = bodies is not None and i < len(bodies)
+            out[b.name] = (np.asarray(bodies[i][:3], float), quat_to_matrix(bodies[i][3:])) if here else (np.asarray(b.position, float), np.eye(3))
     return out
 
 

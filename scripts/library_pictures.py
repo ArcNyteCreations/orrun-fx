@@ -131,9 +131,7 @@ def gas_box(e: Engine):
 def effect(e: Engine, key: str) -> None:
     import numpy as np
 
-    # half the detail is more than a small picture shows. A flame glows by its thickness: a candle's, a centimetre
-    # across, is too faint to see in a final render, so its picture is of one twelve times the size
-    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5, scale=12.0 if key == "candle" else 1.0)
+    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5)  # half the detail is more than a small picture shows
     e.step(FRAMES.get(key, 48))
     box = gas_box(e)
     if box is None:
@@ -185,6 +183,114 @@ def cover(e: Engine, key: str) -> None:
     e.step(1)
 
 
+def crates(e: Engine, key: str) -> None:
+    """Small crates that show what a push, drag, spring or bend does to them."""
+    def crate(i: int, x: float, y: float, z: float, v: tuple = (0.0, 0.0, 0.0)) -> None:
+        e.create_object("breakable", f"crate{i}", position=[x, y, z], half_extents=[0.04] * 3, material="oak", pieces=2,
+                        strength=1000.0, anchored="off", velocity=list(v))
+
+    if key == "push":  # a floor of them, thrown out from the middle
+        for i in range(25):
+            crate(i, 0.13 * (i % 5 - 2), 0.13 * (i // 5 - 2), 0.041)
+        e.create_force("push", "force", position=[0.0, 0.0, -0.05])
+        e.set_param("force", "push", 35.0)
+        e.step(6)
+    elif key == "drag":  # a falling layer: the middle hangs back
+        for i in range(25):
+            crate(i, 0.2 * (i % 5 - 2), 0.2 * (i // 5 - 2), 0.95)
+        e.create_force("drag", "force", position=[0.0, 0.0, 0.75])
+        for k, v in {"damping": 25.0, "far": 0.42}.items():
+            e.set_param("force", k, v)
+        e.step(9)
+    elif key == "spring":  # gathered to a ball in the air
+        for i in range(25):
+            crate(i, 0.2 * (i % 5 - 2), 0.2 * (i // 5 - 2), 0.041)
+        e.create_force("spring", "force", position=[0.0, 0.0, 0.55])
+        for k, v in {"stiffness": 150.0, "damping": 8.0, "rest": 0.28}.items():
+            e.set_param("force", k, v)
+        e.step(40)
+    else:  # flying straight on, each would leave the wheel it runs round
+        for i in range(12):
+            a = math.pi * i / 6.0
+            x, z = 0.42 * math.cos(a), 0.42 * math.sin(a)
+            crate(i, x, 0.0, 0.62 + z, (-4.0 * z, 0.0, 4.0 * x))
+        e.create_force("bend", "force", position=[0.0, 0.0, 0.62], rotation=[90.0, 0.0, 0.0])
+        for k, v in {"bend": 4.0, "far": 0.0}.items():
+            e.set_param("force", k, v)
+        e.create_force("push", "float", rotation=[0.0, 0.0, 0.0])
+        for k, v in {"push": 9.81, "acts_from": "direction", "falloff": 0.0, "far": 0.0}.items():
+            e.set_param("float", k, v)
+        e.step(12)
+
+
+def force(e: Engine, key: str) -> None:
+    """Each force on what shows it best: a flag, a jet of smoke, a twister of smoke and crates, a tank, iron and wood."""
+    if key == "wind":
+        panel = {"name": "p", "outline": [[0, 0], [0.9, 0], [0.9, 0.6], [0, 0.6]], "position": [0, 0, 1.0], "rotation": [90, 0, 0],
+                 "material": "silk"}
+        e.create_object("garment", "flag", panels=[panel], resolution=0.025)
+        e.attach("flag", "p:3")
+        e.create_object("rigid_box", "pole", position=[-0.03, 0, 0.8], half_extents=[0.02, 0.02, 0.8], density=2700.0)
+        e.create_force("wind", "force")
+        for k, v in {"speed": 4.5, "gusts": 0.6, "gust_size": 0.5, "solids": False}.items():  # the pole stays up
+            e.set_param("force", k, v)
+        e.step(40)
+        look(e, [0.4, 0.0, 1.15], 3.2, 35.0, 4.0)
+        e.apply_light_preset("golden_hour")
+    elif key in ("fan", "whirlwind"):
+        fan = key == "fan"
+        e.create_object("gas_domain", "air", lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 2.0], voxel_size=0.025, vorticity=0.4)
+        e.create_object("gas_source", "smoke", center=[-0.8, 0.0, 0.6] if fan else [0.0, 0.0, 0.12], temperature=0.0,
+                        size=[0.1, 0.1, 0.1] if fan else [0.5, 0.5, 0.06], density=5.0 if fan else 2.5, noise=0.5, shape="sphere" if fan else "box")
+        e.create_force(key, "force", position=[-1.1, 0.0, 0.6] if fan else [0.0, 0.0, 0.0])
+        if not fan:
+            e.set_param("force", "height", 2.2)
+            e.set_param("force", "radius", 0.22)
+            e.set_param("force", "speed", 6.0)
+            e.set_param("force", "inflow", 2.5)
+            e.set_param("force", "lift", 3.0)
+            for i in range(7):  # light crates in it
+                a = 2.4 * i
+                e.create_object("rigid_box", f"crate{i}", position=[0.4 * math.cos(a), 0.4 * math.sin(a), 0.05 + 0.02 * i],
+                                half_extents=[0.04] * 3, density=6.0)
+        e.step(36)
+        look(e, [0.2, 0.0, 0.65] if fan else [0.0, 0.0, 0.9], 4.2, 20.0, 6.0)
+        e.apply_light_preset("overcast")
+    elif key == "whirlpool":
+        e.set_tank([0.0, 0.0, 0.0], [0.8, 0.8, 0.6])
+        e.create_object("liquid_body", "water", lo=[0.0, 0.0, 0.0], hi=[0.8, 0.8, 0.35], cell=0.0125)
+        e.create_force("whirlpool", "force", position=[0.4, 0.4, 0.0])
+        e.set_param("force", "speed", 2.2)
+        e.step(48)
+        look(e, [0.4, 0.4, 0.25], 2.0, 28.0, 38.0)
+        e.apply_light_preset("product")
+    elif key == "turbulence":
+        e.create_object("gas_domain", "air", lo=[-0.8, -0.8, 0.0], hi=[0.8, 0.8, 1.8], voxel_size=0.025, vorticity=0.2)
+        e.create_object("gas_source", "smoke", center=[0.0, 0.0, 0.12], size=[0.12] * 3, density=5.0, temperature=300.0, noise=0.3)
+        e.create_force("turbulence", "force", position=[0.0, 0.0, 0.9])
+        for k, v in {"speed": 1.5, "gust_size": 0.45, "far": 1.2}.items():
+            e.set_param("force", k, v)
+        e.step(40)
+        look(e, [0.0, 0.0, 0.85], 3.8, 20.0, 6.0)
+        e.apply_light_preset("overcast")
+    elif key in ("push", "drag", "spring", "bend"):
+        crates(e, key)
+        look(e, [0.0, 0.0, 0.55 if key == "bend" else 0.3], 3.9 if key == "push" else 2.6, 22.0 if key == "bend" else 28.0, 35.0 if key == "push" else 12.0)
+        e.apply_light_preset("clear_noon" if key == "push" else "product")
+    else:
+        for i, (x, y) in enumerate([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0)]):
+            e.create_object("breakable", f"steel{i}", position=[0.12 * x, 0.12 * y, 0.036], half_extents=[0.035] * 3, material="steel",
+                            pieces=2, strength=1000.0, anchored="off")
+        for i, (x, y) in enumerate([(-0.42, -0.2), (0.4, -0.26), (-0.14, -0.42), (0.36, 0.3), (-0.34, 0.32)]):
+            e.create_object("breakable", f"wood{i}", position=[x, y, 0.046], half_extents=[0.045] * 3, material="oak", pieces=2,
+                            strength=1000.0, anchored="off")
+        e.create_force("magnet", "force", position=[0.0, 0.0, 0.32])
+        e.set_param("force", "boost", 10.0)
+        e.step(30)
+        look(e, [0.0, 0.0, 0.2], 1.7, 25.0, 12.0)
+        e.apply_light_preset("product")
+
+
 def terrain(e: Engine, key: str) -> None:
     import numpy as np
 
@@ -203,7 +309,7 @@ def start(e: Engine, key: str) -> None:
 
 
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
-        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
+        "hdri": hdri, "cover": cover, "weather": weather, "force": force}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

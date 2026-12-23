@@ -187,6 +187,9 @@ def _own(d: dict) -> dict:
 class Geometry:
     """Points, vertices, primitives and detail, each with attributes; plus point/vertex/prim groups."""
 
+    refs: tuple = ()  # the geometries its points are copies of (core/instances.py)
+    real = None  # those copies as real geometry, once someone asked
+
     def __init__(self):
         self.attribs: dict[str, dict[str, np.ndarray]] = {c: {} for c in CLASSES}
         self.attribs["point"]["P"] = np.zeros((0, 3))
@@ -275,7 +278,12 @@ class Geometry:
         g.prim_start = _ro(self.prim_start)
         g.prim_closed = _ro(self.prim_closed)
         g.groups = {c: _CowDict(_own(d)) for c, d in self.groups.items()}
+        if self.refs:
+            g.refs = self.refs
         return g
+
+    def __getstate__(self) -> dict:
+        return {k: v for k, v in self.__dict__.items() if k != "real"}
 
     # -- attributes -------------------------------------------------------------------------------
     def has_attrib(self, cls: str, name: str) -> bool:
@@ -487,6 +495,8 @@ class Geometry:
         g.prim_closed = self.prim_closed[keep_prim]
         for c, keep in (("point", keep_pt), ("vertex", keep_v), ("prim", keep_prim)):
             g.groups[c] = {k: rows.compress(m, keep, offs[c]) for k, m in self.groups[c].items()}
+        if self.refs:
+            g.refs = self.refs
         return g
 
     @staticmethod
@@ -525,6 +535,10 @@ class Geometry:
             for k in names:
                 out.groups[c][k] = native.concat(
                     [g._read_group(c, k) if k in g.groups[c] else np.zeros(g.count(c), dtype=bool) for g in geos])
+        if any(g.refs for g in geos):
+            from .instances import joined
+
+            joined(geos, out)
         return out
 
     # -- reading out ------------------------------------------------------------------------------------

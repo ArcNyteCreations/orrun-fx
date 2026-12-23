@@ -28,10 +28,9 @@ permissions:
 
 jobs:
   where:
-    # Windows tests run on GitHub's windows-latest first. The spare runner on Tora's PC (label pc-ci) is a last
-    # resort: only when hosted jobs are already stuck waiting for a slot and the PC is idle with nothing queued,
-    # so they never wait on a busy or switched-off PC either. Fork PRs get
-    # no secrets, so they always stay on GitHub's runners.
+    # Windows tests run on GitHub's windows-latest. Only with the repository variable CI_PC_TESTS=on may the spare
+    # runner on Tora's PC (label pc-ci) take them, as a last resort: when hosted jobs are already stuck waiting for a
+    # slot and the PC's runner is idle with nothing queued. Fork PRs get no secrets, so they always stay on GitHub's.
     # It also skips every test job for a pull request that only touches docs or notes (*.md, docs/,
     # LICENSE). A skipped job counts as passed for branch protection, so such PRs merge in a minute.
     name: plan (docs-only? Windows runner)
@@ -141,9 +140,9 @@ jobs:
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid|flesh)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)|^src/orrunfx/(anim/|character/motion\.py$)' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields|flesh)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/|^src/orrunfx/(anim/|character/motion\.py$)' zozo
-          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling)/|blender|^src/orrunfx/(anim/|character/motion\.py$)' blender
+          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling|interchange)/|blender|^src/orrunfx/(anim/|character/motion\.py$)' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
-          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
+          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified|interchange)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Test impact map from main
@@ -210,7 +209,10 @@ jobs:
         # Fork PRs never get the PC runner (the PC's job guard refuses them too; see packaging/runners).
         # Merge queue runs stay on GitHub's runners: the PC's guard refuses merge_group, and the queue's
         # check is the one that lands code on main, so it runs on the clean hosted image.
-        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # Off unless the repository variable CI_PC_TESTS is "on": "idle" here only means the runner has no job. With the
+        # PC busy with graphics work, 27 tests of PR 649 ran into their 10 minute limit there (2026-12-23), and the
+        # four parts wait for each other on its one runner.
+        if: vars.CI_PC_TESTS == 'on' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}  # empty on fork PRs, which then stay on GitHub's runners
           GH_ACTIONS_TOKEN: ${{ github.token }}
@@ -459,6 +461,16 @@ jobs:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
           restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
+      - name: Hide Vulkan as well as CUDA, fewer workers (PC runner)
+        # NVIDIA's Windows driver crashes a process that opens a Vulkan device while CUDA is hidden, as the test steps
+        # below hide it (issue 665). With a missing driver file those tests skip, as on GitHub's Windows machines.
+        # A step of its own, so that hosted machines never get these variables, not even empty.
+        if: env.RUN_TESTS == 'true' && runner.environment == 'self-hosted'
+        run: |
+          echo 'VK_DRIVER_FILES=C:\no-vulkan-driver.json' >> "$GITHUB_ENV"
+          echo 'VK_ICD_FILENAMES=C:\no-vulkan-driver.json' >> "$GITHUB_ENV"
+          # its 32 threads would get as many workers, which starve each other and whoever uses the PC
+          echo 'PYTEST_XDIST_AUTO_NUM_WORKERS=8' >> "$GITHUB_ENV"
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         if: env.RUN_TESTS == 'true'
         env:
@@ -576,7 +588,7 @@ jobs:
       ORRUNFX_REQUIRE_NATIVE: "1"
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       QT_QPA_PLATFORM: offscreen
-      CORE_TESTS: tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py
+      CORE_TESTS: tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange
     defaults:
       run:
         shell: bash
@@ -745,7 +757,9 @@ jobs:
       - name: Install
         run: python -m pip install "bpy==5.3.*" numpy scipy usd-core pytest pytest-rerunfailures pytest-timeout && python -m pip install --no-deps -e .
       - name: Render tests
-        run: python -m pytest -q --reruns 1 --timeout=600 tests/render tests/core/test_cache.py
+        run: python -m pytest -q --reruns 1 --timeout=600 tests/render tests/core/test_cache.py tests/interchange/test_blender.py
+        env:
+          ORRUNFX_BLENDER_PYTHON: python  # the second reader of the files we write (docs/INTERCHANGE.md)
 
   audio:
     # Set acoustics with the real engines: Steam Audio (pinned, fetched and cached) and Blender's bpy module

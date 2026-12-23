@@ -36,6 +36,7 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Particles and forces | Wind, Fan, Point Force, Vortex, Drag; Particle Source, Particle Attract, Particle Collide, Particle Kill, Particles Follow Gas (see [Building blocks](#simulation-building-blocks-node-networks-n5)) |
 | Gas | Gas Volume, Gas Emit, Gas Advect, Gas Buoyancy, Gas Vorticity, Gas Diffuse, Gas Project, Gas Dissipate |
 | Solvers | Rigid Solver, Fluid Solver |
+| Values and materials | Formulas on `value` wires, material looks, light copies, volumes, curves, text, functions, lists, bundles and file readers ([VALUES.md](VALUES.md)) |
 | Output | Output (one per graph) |
 
 One `objects` wire can carry any mix of rigid bodies, fluids and tanks. A solver takes its own kind from what arrives, uses tanks as colliders and warns about the rest.

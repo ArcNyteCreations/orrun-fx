@@ -89,5 +89,5 @@ geometry with gas always use the old code.
 
 ## Limits
 
-One black hole a scene, without spin. Up to 6 volumes, counting smoke, node gas and fog. Glowing gas lights the scene only by chance hits,
-so a small bright one is noisy. The same goes for glow painted on a model. Blender export does not carry energy surfaces, portals or black holes.
+One black hole a scene, without spin. Up to 6 volumes, counting smoke, node gas and fog. Glow painted on a model
+lights the scene only by chance hits, so a small bright spot is noisy. Blender export does not carry energy surfaces, portals or black holes.

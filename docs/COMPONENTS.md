@@ -42,7 +42,8 @@ LLVM-exception; about 84 MB: Slang on Vulkan for the renderer, the sims' GPU kit
 `orrunfx.unified.meshquery`), OpenUSD (`usd-core`, Tomorrow Open Source Technology
 License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 OpenColorIO (`opencolorio`, BSD-3-Clause, about 10 MB: the renderer's colour views, ACES 2.0 and AgX, with the
-official ACES config built in), fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
+official ACES config built in), fontTools (`fonttools`, MIT: reads fonts for Text to Shape), the Inter typeface (SIL Open Font
+License 1.1, 98 kB in `orrunfx/core/data/fonts`: the default font of Text to Shape), fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
 The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
@@ -53,7 +54,7 @@ proves the fallback in the built app: the self-test's `simkit`, `render` (a pict
 `app/vk/render_check.py`) and `window` (the Vulkan viewport is picked) checks must run on the bundled lavapipe.
 
 Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
-(`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into
+(`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause; ufbx, MIT or Unlicense, which reads FBX files). They are built into
 the small `orrunfx-core` wheel and frozen into `orrunfx.exe`; nothing is downloaded at run time. Building it
 needs a Rust toolchain (rustup) and maturin; without it the app uses the numpy twins
 ([NATIVE_CORE.md](NATIVE_CORE.md)).

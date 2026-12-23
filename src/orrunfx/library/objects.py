@@ -19,10 +19,11 @@ import numpy as np
 
 from ..core import network_edit as NE
 from ..core import nodegraph as G
+from ..coupling.forces import rename_weights
 from .store import LibraryError
 
 # A placed node's own position settings (others are moved by a Transform node after them, or can't be moved).
-MOVES = {"rigid_box": ("position",), "breakable": ("position", "impact"), "pyro_preset": ("position",), "gas_source": ("center",),
+MOVES = {"rigid_box": ("position",), "breakable": ("position", "impact"), "pyro_preset": ("position",), "gas_source": ("center",), "force": ("position",),
          **{k: ("lo", "hi") for k in ("fluid_block", "tank", "gas_domain", "mpm_domain", "mpm_body", "liquid_body")}}
 MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
 SPLIT = "."  # a preset's parts are named after it: campfire.fire
@@ -278,8 +279,8 @@ def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[
             if kind == "objects" and not uses:
                 n = g.nodes[k]
                 moves = MOVES.get(n["type"], ())
-                if n["type"] == "gas_source" and n["params"].get("attach_to"):
-                    continue  # its centre is measured from the body it rides on, which moves
+                if n["type"] in ("gas_source", "force") and n["params"].get("attach_to"):
+                    continue  # its place is measured from the body it rides on, which moves
                 if n["type"] == "hair_object":
                     continue  # its fibres and body are moved before it
                 if not moves or any(c.split(".")[0] in moves for c in n.get("expr", {})):
@@ -372,6 +373,10 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
                 for p, v in list(g.nodes[k]["params"].items()):
                     if p in ("attach_to", "weld") and isinstance(v, str) and v:
                         g.set_param(k, p, _new_name(v, names))
+                    elif p == "weights" and v and g.nodes[k]["type"] == "force":
+                        g.set_param(k, p, rename_weights(v, lambda x: _new_name(x, names)))
+                    elif p == "pulls" and v:
+                        g.set_param(k, p, ", ".join(_new_name(x.strip(), names) for x in v.split(",") if x.strip()))
             if not still:
                 moved.update(_move_nodes(g, list(got.values()), by, names.get(data.get("show") or "", "")))
             for k, out, kind, into in data.get("solvers") or ():

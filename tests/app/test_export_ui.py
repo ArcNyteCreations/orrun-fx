@@ -146,3 +146,54 @@ def test_a_typed_name_gets_the_file_type():
     assert EX.with_suffix("/a/shot.usda", usdc) == "/a/shot.usdc"  # the binary filter swaps a USD suffix
     assert EX.with_suffix("/a/shot.usd", usdc) == "/a/shot.usd"
     assert EX.with_suffix("/a/shot.usdc", "USD scene (*.usda)") == "/a/shot.usda"
+
+
+def test_a_shot_goes_out_and_a_scene_file_comes_in(app, tmp_path):
+    from orrunfx.interchange import read
+
+    e = Engine()
+    w = MainWindow(engine=e, end_frame=6)
+    assert EX.why_not(w, "scene") == "the scene is empty"
+    w.import_scene_file(str(_slide(tmp_path / "slide.glb")))
+    wait(app, lambda: not w.busy)
+    node = e.scene.graph["display"]
+    assert e.scene.graph["nodes"][node]["type"] == "file_geometry" and e.scene.render.camera
+    assert "moving geometry" in w.notice_label.text() and "camera cam" in w.notice_label.text(), w.notice_label.text()
+    assert "Import Scene File…" in [a.text() for a in w.file_menu.actions()]
+    assert EX.why_not(w, "scene") == ""
+    w.slider.range_in, w.slider.range_out = 1, 3
+    lo, hi = EX.play_range(w)
+    for name in ("out.abc", "out.glb"):
+        assert EX.export(w, "scene", str(tmp_path / name))
+        wait(app, lambda: not w.busy)
+        assert w.notice_label.text().startswith("Exported "), w.notice_label.text()
+        d = read(tmp_path / name)
+        assert d.frames[0] == lo and d.frames[-1] == hi and d.moves()
+    w.undo()
+    wait(app, lambda: not w.busy)
+    assert not (e.scene.graph or {}).get("nodes", {}).get(node) and not e.scene.render.camera
+    w.close()
+
+
+def test_a_simulated_shot_is_baked_before_it_goes_out(app):
+    e = Engine()
+    e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    w = MainWindow(engine=e, end_frame=4)
+    assert EX.why_not(w, "scene") == "bake first"
+    e.start_recording()
+    e.step(3)
+    assert EX.why_not(w, "scene") == "" and EX.play_range(w) == (0, 3)
+    w.close()
+
+
+def _slide(path):
+    import numpy as np
+
+    from orrunfx.interchange import write
+    from orrunfx.interchange.model import Camera, Doc, Mesh, Node
+
+    move, back = np.repeat(np.eye(4)[None], 4, 0), np.eye(4)
+    move[:, 0, 3], back[2, 3] = np.arange(4) * 0.1, 3.0
+    tri = Mesh(np.eye(3), np.array([3]), np.arange(3))
+    write(Doc([Node("slider", -1, move, tri), Node("cam", -1, back, Camera(35.0))], frames=np.arange(4.0)), path)
+    return path

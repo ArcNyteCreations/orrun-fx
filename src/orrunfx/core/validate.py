@@ -17,7 +17,7 @@ from typing import Any
 
 from . import params as P
 
-SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather")
+SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
 CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # splatchar FleshSettings.preset levels; tissue = orrunfx.flesh
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
@@ -237,6 +237,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..weather.scene import check_scene as check_weather
 
         check_weather(scene, seen)
+    if getattr(scene, "forces", None):
+        from ..coupling.forces import check_scene as check_forces
+
+        check_forces(scene, seen)
     for kind, objs in (("garment", scene.garments), ("strap", scene.straps), ("hardware", scene.hardware),
                        ("animated_box", scene.animated_boxes),
                        ("mesh_collider", getattr(scene, "mesh_colliders", [])),
@@ -364,7 +368,8 @@ def _check_gas(scene, seen: set) -> None:
         for name in ("burn_rate", "flame_lifetime", "heat", "max_temperature"):
             if getattr(d, name) <= 0:
                 raise ValueError(f"gas domain {d.name!r}: {name.replace('_', ' ')} must be above 0")
-        for name in ("dissipation", "cooling", "vorticity", "soot", "expansion", "turbulence", "ignition"):
+        for name in ("dissipation", "cooling", "vorticity", "soot", "expansion", "turbulence", "ignition",
+                     "flame_brightness"):
             if getattr(d, name) < 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} cannot be negative")
         check_choice(d.solver, SOLVERS, "solver")

@@ -279,7 +279,8 @@ def test_a_drawn_box_is_pulled_up_into_a_block(hand):
     hand.click(at + QPoint(0, -120))
     hand.wait(lambda: len(hand.nodes()) == 3 and not w.busy)
     assert abs(hand.shown().distance(np.array([[0.0, 0.0, TOP + high]]))[0]) < 1e-6
-    assert w.field_tool_settings["mode"] == "cut"  # the next one is a cut again
+    assert w.field_tool_settings["mode"] == "cut"  # the next one is a cut again, as deep as cuts were
+    assert w.field_tool_settings["cut_depth"] == pytest.approx(0.01)
 
 
 def test_l_takes_the_cut_under_the_mouse_and_steps_back(hand):

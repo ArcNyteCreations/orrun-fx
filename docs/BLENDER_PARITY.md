@@ -188,7 +188,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Mask | Partial | Blast node with groups. |
 | Mesh Cache | Unverified | Cache and USD import exist (`CACHE_FORMATS.md`). |
 | Mesh Deform | Missing | |
-| Mesh Sequence Cache (Alembic, USD) | Partial | USD layers and references (`COMPOSITION.md`). Alembic read Unverified. |
+| Mesh Sequence Cache (Alembic, USD) | Built | File Geometry node: USD, Alembic, glTF and FBX files that move along the timeline (`INTERCHANGE.md`). USD layers and references: `COMPOSITION.md`. |
 | Mesh to Volume | Different | A field already is a volume. |
 | Mirror | Have | Field Mirror, sculpt mirror. |
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
@@ -288,9 +288,9 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Material library by physical name | Have | `LIBRARY` (cotton, leather, steel, concrete, glass, skin). Better than Blender here. |
 | Per-part material on a model | Have | Field Material node. |
 | Material slots on an object | Different | Per-part materials. |
-| Shader node graph (custom shaders) | Missing | Home: Graph full view, Materials tray. Largest material gap. |
-| Shader nodes: input, texture, colour, vector, converter, shader mixes | Missing | By category, the whole group. |
-| Procedural textures (noise, Voronoi, Musgrave, gradient, wave, checker, brick, magic) | Partial | Surface Pattern and sculpt stamps (noise, pores, scales, ridges). No shader texture nodes. |
+| Shader node graph (custom shaders) | Have | Material Output and the look nodes in the Graph ([VALUES.md](VALUES.md)). |
+| Shader nodes: input, texture, colour, vector, converter, shader mixes | Have | One node or setting for each; the list is `tests/data/blender_nodes.txt`. |
+| Procedural textures (noise, Voronoi, Musgrave, gradient, wave, checker, brick, magic) | Have | Blender's numbers, in materials, on geometry and in volumes ([VALUES.md](VALUES.md)). |
 | Image textures and UV mapping | Partial | Paint layers, `paint_project_image`. No UV editing. |
 | Displacement, bump, normal map | Partial | Surface Pattern. Unverified for render. |
 | Volume shaders | Partial | Gas volumes are rendered with their own shader. |
@@ -423,9 +423,9 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Pose library, mirror pose | Partial | Poses saved and applied. |
 | Motion tracking (movie clip editor) | Undecided | |
 | Geometry nodes editor | Have | Graph. Missing node groups listed below. |
-| Shader editor | Missing | See 3.5. |
+| Shader editor | Have | The same Graph: material nodes on `value` and `shader` wires ([VALUES.md](VALUES.md)). |
 | Compositor | Not planned | Scope rule (12 Dec 2026): compositing stays in Blender; Orrun FX hands it clean renders. |
-| Texture nodes | Missing | |
+| Texture nodes | Have | Texture nodes on `value` wires. |
 | Node features: groups, frames, reroutes, sockets, wrangler | Have | Subnets, assets, network boxes, sticky notes, wire dots (`NODE_GRAPH.md`). |
 | Outliner (hierarchy, collections, filters, drag to parent) | Partial | Find page of the Lens, search. No hierarchy. |
 | Properties editor | Have | The Lens (Stage). |
@@ -457,7 +457,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Point and instance nodes | Have | Scatter, Copy to Points, Array. |
 | Volume nodes | Partial | NanoVDB nodes (`FEATURE_PARITY.md`). Mesh-to-volume Different. |
 | Material nodes | Partial | Field Material. |
-| Texture nodes | Missing | |
+| Texture nodes | Have | Texture nodes on `value` wires. |
 | Utilities (math, vector, rotation, compare, switch, random) | Partial | Expressions language (`clamp`, `lerp`, `fit`, `smoothstep`). No math nodes. |
 | Zones (simulation, repeat, for each) | Have | `docs/NODE_GRAPH.md` zones. |
 | Bundles, closures | Missing | "Add" in `FEATURE_PARITY.md`. |

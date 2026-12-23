@@ -75,7 +75,7 @@ def _size(v: Any) -> int:
         n = v.vertex_point.nbytes + v.prim_start.nbytes + v.prim_closed.nbytes
         for d in (*v.attribs.values(), *v.groups.values()):
             n += sum(a.nbytes for a in dict.values(d))
-        return n + 256
+        return n + 256 + sum(_size(r) for r in v.refs)
     if isinstance(v, Bundle):
         return 256 + 256 * sum(len(getattr(v, f)) for f in G._BUNDLE_FIELDS)
     if isinstance(v, dict):
@@ -475,6 +475,8 @@ def _take(g: Geometry, points: np.ndarray, prims: np.ndarray) -> Geometry:
     out.vertex_point = np.searchsorted(points, g.vertex_point[verts]).astype(np.int64)
     out.prim_start = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
     out.prim_closed = g.prim_closed[prims]
+    if g.refs:
+        out.refs = g.refs
     return out
 
 
@@ -534,7 +536,7 @@ def split(geo: Geometry | None, objs: Bundle | None, over: str, attribute: str, 
         b = objs or Bundle()
         out = []
         for f in ("rigid_boxes", "breakables", "fluids", "tanks", "gas_domains", "gas_sources", "hair", "mpm_domains",
-                  "mpm_bodies", "liquid_bodies", "weathers"):
+                  "mpm_bodies", "liquid_bodies", "weathers", "forces"):
             for x in getattr(b, f):
                 makers = tuple(m for m in b.makers if m[0] == getattr(x, "name", None))
                 out.append((Geometry(), replace(Bundle(), **{f: (x,), "makers": makers})))
@@ -775,12 +777,12 @@ def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> 
                          f"bake again or delete the bake") from None
     s = Scene.from_dict({k: d.get(k, []) for k in ("rigid_boxes", "breakables", "fluids", "gas_domains",
                                                    "gas_sources", "hair", "mpm_domains", "mpm_bodies",
-                                                   "liquid_bodies", "weathers")})
+                                                   "liquid_bodies", "weathers", "forces")})
     tanks = tuple(Tank(**{k: tuple(v) if isinstance(v, list) else v for k, v in t.items()}) for t in d.get("tanks", []))
     _ = (GasDomain, GasSource, HairObject, RigidBox)
     b = Bundle(tuple(s.rigid_boxes), tuple(s.fluids), tanks, tuple(tuple(m) for m in d.get("makers", [])),
                tuple(s.breakables), tuple(s.gas_domains), tuple(s.gas_sources), tuple(s.hair), tuple(s.mpm_domains),
-               tuple(s.mpm_bodies), tuple(s.liquid_bodies), tuple(s.weathers))
+               tuple(s.mpm_bodies), tuple(s.liquid_bodies), tuple(s.weathers), tuple(s.forces))
     return {"geometry": g, "objects": b}
 
 

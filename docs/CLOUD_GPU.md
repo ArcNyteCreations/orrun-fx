@@ -109,10 +109,12 @@ started by hand): never stop, change or re-register it, and never stop runner pr
 - Job guard: `C:\Program Files\orrun-fx-runners\job-guard.ps1` (admin-only folder), set only in
   `C:\actions-runner\.env` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`). No watchdog.
 
-`tests.yml` runs its Windows test jobs on GitHub's `windows-latest` first (the Pro plan allows 40 hosted jobs
-at once). `obelisk-2` is a last resort (`runpod.py pick-ci`, Tora 2026-12-13): it takes a Windows test job only when
-hosted jobs have already waited over 2 minutes for a slot and the PC runner is idle with nothing queued. GPU jobs
-still use the local 4090 first. On the PC, Python comes from uv (no MSI installer, no admin).
+`tests.yml` runs its Windows test jobs on GitHub's `windows-latest`. `obelisk-2` takes none unless the repository
+variable `CI_PC_TESTS` is `on` (default off since 2026-12-23: tests timed out there while the PC was in use). Then it is
+a last resort (`runpod.py pick-ci`, Tora 2026-12-13): it takes a Windows test job only when hosted jobs have already
+waited over 2 minutes for a slot and the PC runner is idle with nothing queued. GPU jobs still use the local 4090 first. On the PC, Python comes from uv (no MSI installer, no admin). These jobs hide the
+4090 from CUDA and from Vulkan: with only CUDA hidden, NVIDIA's driver crashes any process that opens a Vulkan device
+(issue 665).
 
 **Security (public repo).** A job on these runners runs as Tora's Windows account. Fork pull
 requests never route to them (`gpu-tests` checks the PR's head repo), but a fork PR can edit the
