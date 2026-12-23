@@ -89,7 +89,7 @@ def build(name: str, subject: str, centre, extent, aspect: float) -> tuple[list[
     a, e = math.radians(s.round), math.radians(s.up)
     eye = look + away * np.array([math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)])
     eye[2] = max(eye[2], centre[2] - 0.5 * extent[2] + 0.02 * size)
-    fill = {"$subject": subject, "$size": size, "$away": away, "$eyes": min(65.0, 1000.0 * away / 30.0)}
+    fill: dict = {"$subject": subject, "$size": size, "$away": away, "$eyes": min(65.0, 1000.0 * away / 30.0)}
 
     def value(v):
         if not isinstance(v, str) or not v.startswith("$"):

@@ -165,7 +165,7 @@ def hold(snap, scene, at):
 def _bodies(scene, name: str) -> list[int]:
     """The rows of a snapshot's rigid bodies that are this object's (render/orrun.py _boxes and _pieces read them so)."""
     boxes = list(getattr(scene, "rigid_boxes", ()))
-    out = [i for i, x in enumerate(boxes) if x.name == name]
+    out: list[int] = [i for i, x in enumerate(boxes) if x.name == name]
     brk = [x for x in getattr(scene, "breakables", ()) if x.solver == "rigid"]
     if any(x.name == name for x in brk):
         from ..destruction.build import break_up

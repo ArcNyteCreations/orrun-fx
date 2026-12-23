@@ -472,8 +472,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             kind = self._kind_of_mark(name)
             nrm = self._vertex_normals("front:" + name, pts, tris)
             base = self._colour(_rgb(kind[1]), kind[0], name)
-            over = {"blend": self._mesh_state.blend, "normals": False}
-            for st in (State(depth_func="always", **over), State(depth_func="less_equal", **over)):  # its own nearest side wins the second time
+            blend = self._mesh_state.blend
+            for st in (State(depth_func="always", blend=blend, normals=False), State(depth_func="less_equal", blend=blend, normals=False)):  # its own nearest side wins the second time
                 self.raster.mesh(np.ascontiguousarray(pts, np.float32), nrm, np.ascontiguousarray(tris, np.uint32), base=base, veil=self._veil,
                                  state=st, flat=self._veil_flat)
         for pts, tone, alpha, deep in self.object_marks():

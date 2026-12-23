@@ -129,7 +129,7 @@ STEREO = {
     "pole_to": (n("Merged at", "°", 0.0, 90.0, (0.0, 90.0), 1.0, 1), 75.0),
 }  # fmt: skip
 SPECS = {**BODY, **LENS, **FOCUS, **STEREO}
-PLAIN = {k: d for k, (_s, d) in SPECS.items()}
+PLAIN: dict = {k: d for k, (_s, d) in SPECS.items()}
 
 
 def check(lens) -> None:
@@ -222,6 +222,38 @@ def focal_for(lens: dict, aspect: float, fov: float) -> float:
     if wide:
         half *= aspect / float(lens.get("squeeze", 1.0))
     return 0.5 * size / half
+
+
+CINEMA = 10.0  # metres: a 3D picture whose distance is wider than eyes on a screen of this width gets a warning
+OUT_MOST = 0.03  # of the picture's width: what comes out of the screen further than this is hard to look at
+
+
+def strain(lens: dict, aspect: float, fov: float, nearest: float) -> list[str]:
+    """What would hurt to look at in a 3D pair, in words. ``fov``: the vertical angle in degrees; ``nearest``: the distance of the
+    nearest thing in the picture (metres). A point ``z`` away sits ``b / 2t * (1 / meet - 1 / z)`` of the picture's width apart in the
+    two eyes (b the eye spacing, t the half angle's tangent): past the eyes' own spacing on the screen they must turn outwards."""
+    if lens.get("stereo", "off") == "off" or lens.get("spherical"):
+        return []
+    g = {**PLAIN, **lens}
+    b, t = g["eye_distance"] / 1000.0, math.tan(math.radians(0.5 * fov)) * aspect
+    meet = 0.0 if g["stereo"] == "parallel" else 1.0 / g["converge"]
+    k, out = b / (2.0 * t), []
+    behind = k * meet
+    if behind > 0.0 and (widest := 0.065 / behind) < CINEMA:
+        out.append(f"3D: on a screen wider than {widest:.1f} m the far distance turns eyes outwards; bring the eyes closer together or move the depth point away")
+    front = k * (1.0 / max(nearest, 1e-3) - meet)
+    if front > OUT_MOST:
+        out.append(f"3D: the nearest thing comes out of the screen by {100.0 * front:.0f}% of the picture's width, and over {100.0 * OUT_MOST:.0f}% strains eyes; "
+                   "bring the depth point nearer or the eyes closer together")  # fmt: skip
+    return out
+
+
+def nearest(eye, forward, lo, hi) -> float:
+    """How far in front of ``eye`` a box begins (metres)."""
+    eye, forward = np.asarray(eye, float), np.asarray(forward, float)
+    c = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])], float) - eye
+    d = c @ forward / max(float(np.linalg.norm(forward)), 1e-12)
+    return float(max(d.min(), 0.05)) if d.max() > 0.0 else math.inf
 
 
 def picture(path: str, bend: bool = False) -> np.ndarray:

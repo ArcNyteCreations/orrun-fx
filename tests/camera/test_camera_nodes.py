@@ -212,3 +212,23 @@ def test_missing_wires_and_wrong_settings_say_why(e):
         S.path(e.scene, out, 0)
     with pytest.raises(CommandError):
         e.set_node_param(lens, "focal", -3.0)
+
+
+def test_a_3d_pair_says_when_it_strains_eyes():
+    lens = {"stereo": "off_axis", "eye_distance": 65.0, "converge": 5.0}
+    fov = math.degrees(2 * math.atan(0.5))  # the picture is as wide as its distance at 1:1
+    far, = O.strain(lens, 1.0, fov, 5.0)  # the far distance sits 0.065 / 5 of the width apart: 65 mm on a 5 m screen
+    assert "wider than 5.0 m" in far
+    assert O.strain({**lens, "converge": 20.0}, 1.0, fov, 20.0) == []
+    near, = O.strain({**lens, "converge": 20.0}, 1.0, fov, 1.0)
+    assert "comes out of the screen by 6%" in near  # 0.065 * (1 - 1/20)
+    assert O.strain({"stereo": "off"}, 1.0, fov, 0.1) == [] and "of the screen" in O.strain({**lens, "stereo": "parallel"}, 1.0, fov, 1.0)[0]
+
+
+def test_the_guide_lists_every_setting():
+    from pathlib import Path
+
+    from orrunfx.core import render_options, view_options
+
+    text = (Path(__file__).parents[2] / "docs" / "CAMERAS.md").read_text(encoding="utf-8")
+    assert not [k for k in (*render_options.OPTIONS, *view_options.OPTIONS) if f"`{k}`" not in text]

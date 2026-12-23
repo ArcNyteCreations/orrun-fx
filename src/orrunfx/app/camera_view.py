@@ -48,6 +48,20 @@ class CameraView:
         s = getattr(self.win, "slider", None)  # (the panel is built before the timeline)
         return float(s.value()) if s is not None else 0.0
 
+    def strain(self, camera: str) -> list[str]:
+        """What a 3D camera would strain eyes with (camera/optics.py), or nothing."""
+        from ..camera import optics
+
+        box = self.vp.scene_bounds()
+        try:
+            c = camera_at(self.win.engine.scene, self.frame(), camera, self.win.engine.motion) if camera else None
+        except ValueError:
+            return []
+        if c is None or box is None or (c.get("lens") or {}).get("stereo", "off") == "off":
+            return []
+        size = c.get("size") or (16, 9)
+        return optics.strain(c["lens"], size[0] / size[1], float(c["fov"]), optics.nearest(c["eye"], np.subtract(c["target"], c["eye"]), *box))
+
     def cameras(self) -> dict[str, dict]:
         return S.cameras(self.scene)
 
@@ -134,7 +148,7 @@ class CameraView:
                 key = (id(scene.anim), lo, hi)
                 if key == self._path_key[:3]:
                     return self._path_key[3]
-                line = np.array([camera_at(scene, float(f), "", motion)["eye"] for f in frames])
+                line = np.array([c["eye"] for f in frames if (c := camera_at(scene, float(f), "", motion)) is not None])
         except (GraphError, ValueError):
             return None
         out = line if len(line) > 1 and np.ptp(line, 0).max() > 1e-4 else None
@@ -286,7 +300,8 @@ class BackPicture:
             if self._video is not None:
                 self._video[1].close()
             box = av.open(path)
-            self._video = (path, box, box.streams.video[0], [None, -1.0])
+            now: list = [None, -1.0]  # the picture last read and its time
+            self._video = (path, box, box.streams.video[0], now)
         _p, box, stream, now = self._video
         if now[0] is None or not now[1] <= t <= now[1] + 1.0:  # a jump: from the key picture before it
             box.seek(int(max(t, 0.0) / stream.time_base), stream=stream)

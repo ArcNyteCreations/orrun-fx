@@ -102,3 +102,15 @@ def test_a_final_render_holds_them_too(engine, tmp_path, monkeypatch):
     engine.set_render_settings(width=16, height=16, spp=1, output=str(tmp_path / "k_##.png"))
     engine.render_final(frames="4-6")  # it holds frame 3, which is not rendered itself
     assert seen[4][0] == seen[5][0] != seen[6][0] and seen[4][1] != seen[5][1]
+
+
+def test_an_older_file_renders_as_it_did():
+    """Files up to format 32 kept these settings while nothing read them: what a render would now obey is cleared."""
+    from pathlib import Path
+
+    e = Engine()
+    e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format29-object-settings.orrun"))
+    assert e.scene.graph["props"] == {"crate": {"show_name": True, "pass_index": 3}}
+    e.build()
+    _, mats, _ = built(e)
+    assert {"crate", "wall"} <= set(mats) and mats["crate"].seen is None and mats["wall"].seen is None

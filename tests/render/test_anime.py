@@ -108,7 +108,7 @@ def test_a_held_node_steps(engine):
     engine.create_node("hold_frames", "hold", {"step": 3.0})
     engine.connect("ball", "geometry", "move", "geometry")
     engine.connect("move", "geometry", "hold", "geometry")
-    engine.set_expression("move", "translate", "$F", component=0)
+    engine.set_expression("move", "translate", "F", component="x")
     at = lambda n, f: float(np.asarray(engine.geometry(n, frame=f).P)[:, 0].mean())  # noqa: E731
     assert at("move", 5) - at("move", 3) == pytest.approx(2.0, abs=1e-4)
     assert [round(at("hold", f) - at("move", 0)) for f in range(8)] == [0, 0, 0, 3, 3, 3, 6, 6]

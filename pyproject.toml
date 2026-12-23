@@ -102,7 +102,7 @@ ignore = [
 # "missing-attribute". Treat them as untyped.
 # SlangPy is the same (nanobind bindings, no stubs), and Orrun Render (experimental/orrun-render) is not installed
 # in the static-check job: the Vulkan viewport's calls into both are checked by its GPU tests instead.
-replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**"]
+replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**", "OpenEXR"]
 
 [tool.ty.rules]
 # Type checker settings (backlog B41; ratchet in packaging/ci/ty_ratchet.py, baseline ty-baseline.json).

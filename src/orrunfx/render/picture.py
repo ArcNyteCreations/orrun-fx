@@ -267,7 +267,7 @@ def write(path, img: np.ndarray, options: dict | None = None, alpha: np.ndarray 
             s = f.add_stream(codec, rate=1, options=opts)
             s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = w, h, target
             _colours(s.codec_context)
-            _mux(f, s, [_frame(av, img[:h, :w], kind)], target)
+            _mux(f, s, [_frame(av, img[:h, :w], kind)], target or kind)
         return None
     ctx = av.codec.CodecContext.create(codec, "w")
     ctx.width, ctx.height, ctx.pix_fmt, ctx.time_base = img.shape[1], img.shape[0], target or kind, Fraction(1, 25)

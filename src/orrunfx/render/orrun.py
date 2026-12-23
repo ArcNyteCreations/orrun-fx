@@ -982,6 +982,11 @@ def build_scene(shot: Shot, width: int, height: int):
     b.sc.camera = render_camera(cam, width, height, getattr(getattr(shot.scene, "render", None), "options", None))
     if cam.lens and cam.lens.get("stereo", "off") != "off":
         b.sc.stereo = dict(cam.lens)
+        if np.isfinite(b.lo).all():
+            from ..camera import optics
+
+            near = optics.nearest(cam.eye, np.subtract(cam.target, cam.eye), b.lo, b.hi)
+            b.notes += optics.strain(cam.lens, width / max(height, 1), math.degrees(cam.fov), near)
     b.sc.unit_scale = 1.0
     object_settings.apply(b)
     if b.looks:
@@ -1211,10 +1216,10 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         texts.update({"samples": str(out["spp"]), "seconds": f"{time.perf_counter() - t0:.1f}"} if texts else {})
         if texts and g["note"]:
             texts["note"] = g["note"]
-        part = scene.camera.film.region if whole and scene.camera.film is not None and scene.camera.film.region else None
+        part: tuple | None = scene.camera.film.region if whole and scene.camera.film is not None and scene.camera.film.region else None
 
         def placed(a):  # a region, in its place in the whole picture
-            if part is None:
+            if part is None or not whole:
                 return a
             out_ = np.zeros((whole[1], whole[0], *a.shape[2:]), a.dtype)
             out_[part[1]:part[1] + a.shape[0], part[0]:part[0] + a.shape[1]] = a

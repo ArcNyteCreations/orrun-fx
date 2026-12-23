@@ -184,6 +184,8 @@ class CamerasPanel(QWidget):
             self.note.setText("No camera yet: renders use the view. Pick a shot above.")
         else:
             self.note.setText(f"Cuts at frame {', '.join(map(str, cuts[:12]))}{' ...' if len(cuts) > 12 else ''}. Delete a marker to remove its cut." if cuts else "")
+        if strain := self.view.strain(self.camera()):
+            self.note.setText("\n".join(x for x in (self.note.text(), *strain) if x))
         self.note.setVisible(bool(self.note.text()))
         self.form.load(VO.of(scene))
         if self.lock.isChecked() != self.view.vp.lock_camera:

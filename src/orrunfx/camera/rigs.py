@@ -94,7 +94,7 @@ def frame(eye, target, roll) -> np.ndarray:
     right = np.cross(np.array([0.0, 0.0, 1.0]), back)
     size = np.linalg.norm(right, axis=1)
     last = np.array([1.0, 0.0, 0.0])
-    for i in np.flatnonzero(size < 1e-5) if (size < 1e-5).any() else ():
+    for i in np.flatnonzero(size < 1e-5).tolist():
         right[i] = right[i - 1] if i and size[i - 1] >= 1e-5 else last
     right = unit(right)
     up = np.cross(back, right)

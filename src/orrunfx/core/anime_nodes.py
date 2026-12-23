@@ -191,11 +191,11 @@ def _unit_rows(v, instead) -> np.ndarray:
 
 
 def _nearest_normals(g, x: np.ndarray) -> np.ndarray:
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     n = np.asarray(U.normals(g, "point"), float)
     near = min(4, g.count("point"))
-    d, i = cKDTree(np.asarray(g.P, float)).query(x, near)
+    d, i = KDTree(np.asarray(g.P, float)).query(x, near)
     d, i = d.reshape(len(x), near), i.reshape(len(x), near)
     w = 1.0 / np.maximum(d, 1e-9) ** 2
     return (n[i] * w[..., None]).sum(1)

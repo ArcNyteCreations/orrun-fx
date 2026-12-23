@@ -271,7 +271,7 @@ class RenderCommands:
         from .render_camera import camera_of
 
         motion = getattr(self, "motion", None)
-        rows = []
+        rows: list[dict] = []
         failed: dict[str, str] = {}
         stills: list[str] = []
         size = RO.picture_size(rs)

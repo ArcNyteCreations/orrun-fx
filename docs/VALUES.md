@@ -119,7 +119,7 @@ reads one back. **Text to Shape** makes solid letters, flat ones or curves, with
 
 - Numbers worked out on the card may differ by up to 0.0006, because cards round arcsine and sine differently.
 - Sound Level can differ by up to 0.1 where a sound starts suddenly: Blender rounds its window to a time grid.
-- Our render camera is never orthographic, and our bones have no envelope, so those outputs don't exist.
+- Our bones have no envelope, so that output doesn't exist.
 - Lamp Info's lamp number is a setting. A wire can't change it from place to place.
 
 - Numbers are 32-bit, whole numbers too, so a whole number above 16,777,216 loses its last digits.

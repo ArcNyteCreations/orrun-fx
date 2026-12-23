@@ -294,7 +294,7 @@ class FinalRender(QObject):
                 use = camera or camera_of(scene, now)
                 whole = (w, h) if RO.region(rs, w, h) and not g["region_crop"] else None
                 per_frame = replace(settings, seed=settings.seed + shot.frame) if g["animate_seed"] else settings
-                more = {"info": frame_info(scene, shot.frame if number is None else number, look, use, (w, h), getattr(win.engine, "scene_path", None)), "whole": whole}
+                more: dict = {"info": frame_info(scene, shot.frame if number is None else number, look, use, (w, h), getattr(win.engine, "scene_path", None)), "whole": whole}
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
                     more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}

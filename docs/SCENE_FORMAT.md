@@ -52,6 +52,7 @@ Every `.orrun` file starts with its format:
 | 27 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
 | 28 | Characters get `layers` (over their own channels), `contacts` (spans a joint is held or free) and `live` (spans between keys worked out as they play), all in the character's frames; a key can carry a breakdown mark ([ANIMATION.md](ANIMATION.md)). Older files have none and play the same; a scene-level layer aimed at a character stays unused, as before |
 | 29 | Value, text and material nodes and their wires ([VALUES.md](VALUES.md)); `graph.view`: the render camera, kept only while a node of the graph reads it. Older files have none |
+| 33 | Cameras ([CAMERAS.md](CAMERAS.md)): camera nodes and wires, `render.active_camera` (the Camera node in use), `render.options` and `render.viewing` (only what differs from the defaults), a render camera's `lens`. Renders now obey the object settings that decide which rays see an object, holdout, shadow catcher and "in renders"; older files stored those while nothing read them, so they are cleared on opening and the shot renders as it did. 30, 31 and 32 belong to other branches |
 
 ## Node versions
 

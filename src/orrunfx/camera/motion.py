@@ -251,7 +251,7 @@ def steps(scene) -> list[Event]:
             down = CM.contacts_of(c, lim, tr)
             for joint, on in down.items():
                 i = list(lim.sk.joints).index(joint)
-                for k in np.flatnonzero(on[1:] & ~on[:-1]) + 1:
+                for k in (np.flatnonzero(on[1:] & ~on[:-1]) + 1).tolist():
                     fall = max(0.0, float(tr.joints[k - 1, i, 2] - tr.joints[k, i, 2]) * tr.fps)
                     p = tr.joints[k, i] + np.asarray(c.position, float)
                     out.append(Event(float(tr.frames[k]) * fps / tr.fps, (float(p[0]), float(p[1]), float(p[2])),

@@ -47,7 +47,7 @@ class ShotCamera(OrbitCamera):
     def _apart(self) -> None:
         """One eye of a 3D pair (off-axis: the sensor's shift is in :attr:`shift`)."""
         self.shift = (float(self.lens.get("shift_x", 0.0)), float(self.lens.get("shift_y", 0.0)) * self.size[0] / self.size[1])
-        g = {**O.PLAIN, **self.lens}
+        g: dict = {**O.PLAIN, **self.lens}
         if self.side not in ("left", "right") or g["stereo"] == "off":
             return
         sign = -1.0 if self.side == "left" else 1.0
