@@ -31,9 +31,11 @@ a moving cloth mesh as a collider yet is listed under `stats()["cloth"]["handove
 **Unified (format 20).** In files of format 20 and newer (`settings.cloth_unified`) the groups `auto` gave the Fast tier
 go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet
 hardware moved by keys, drags and releases, springy attachments, cloth resting on hair; those groups stay on VBD
-and say why). Rigid hardware rides on it (`solid/rigid.py`): each substep the cloth is solved with its attached
-points held where the pieces are going, then each piece takes one implicit block step against the pins' and the
-contact's stiffness, so a 20 g buckle on stiff webbing stays stable; strap points on a buckle bar also check points
+and say why). Rigid hardware rides on it (`solid/rigid.py`). A free piece the cloth is attached to (a buckle on a
+strap's end, a charm, a weight) is solved together with the cloth: its attached points are points of the piece, so
+the strap feels the piece's true weight and swing, whatever it weighs. "auto" gives such groups to this solver in
+files of format 28 and newer (`settings.cloth_unified_hung`); older files keep VBD for them. A loose piece the strap
+only runs through takes its own implicit step after the cloth's. Strap points on a buckle bar also check points
 along their edges, so a 4 mm bar cannot slip between points a centimetre apart. Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
 after two green nightlies of the side-by-side runner, `experimental/unified-solver/side_by_side.py`). It builds the
 scene exactly as VBD does (the same Newton model, read as plain arrays), so straps, seams, sewing, attachments to the
@@ -45,7 +47,13 @@ change), the cloth hands back the force and pressure it put on each skin point (
 `take_turns(cloth, flesh, frames)` bakes the two together. Water and air push back too (format 20+): in FLIP water
 the cloth is a porous sheet that follows the water's flow through it and hands the water the opposite impulse, and
 in a gas domain the air drag's opposite impulse goes into the air, so a swinging sheet stirs still air. Tests: `tests/solid` (lavapipe, in `simkit-tests.yml`).
-Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md).
+Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md); hung hardware:
+[plans/hung-hardware.md](plans/hung-hardware.md).
+
+**What still needs VBD.** Hardware moved by keys; drags, releases and springy attachments; cloth resting on hair;
+files saved before formats 18, 20 and 28, which keep the solver they were made with; NeDO's sewing and its fallback;
+machines with no Vulkan device, and a unified solver that fails to build. The unified solver also builds its scene
+with VBD's code (`UnifiedClothSolver` extends `cloth_vbd.ClothSolver`).
 
 Pick one for the whole scene with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
 `python -m orrunfx.cloth.gate --backend zozo`.
@@ -538,7 +546,7 @@ ZOZO still makes the final cloth. See [NEURAL_CLOTH.md](NEURAL_CLOTH.md).
    (Newton's cable / rod joints solved with AVBD, or Stable Cosserat Rods via YarnBall), with sheets only for wide
    leather pieces. Until then, give strap-heavy shots more substeps. A side effect: a light buckle on a
    leather strap keeps whipping around after the body stops instead of settling, so the gate only asks the heavy
-   brass buckle to settle below its root. **Fixed by the `zozo` backend**, which holds the real stiffness.
+   brass buckle to settle below its root. **Fixed by the `zozo` and `unified` backends**, which hold the real stiffness.
 2. **Colliders:** boxes, and triangle meshes from USD (InsideOut characters, skinned per frame). Not yet: FBX,
    Alembic and BVH import, SDF colliders, and moving meshes on VBD. Garments are still drafted for the box
    mannequin; sizing them from a character's measurements comes next.
