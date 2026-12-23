@@ -965,12 +965,13 @@ class LiveFlesh:
     def __init__(self, name: str, obj: dict, ready, results=None):
         import threading
 
+        from ..solvers.character import rig_flesh
         from .ui_results import UiResults
 
         self.name = name
         self.package = obj["package"]
         self.position = tuple(obj.get("position", (0.0, 0.0, 0.0)))
-        self.flesh_settings = dict(obj.get("flesh", {}))
+        self.flesh_settings = rig_flesh(obj.get("tier", ""), obj.get("flesh", {}))
         self.mesh: dict | None = None
         self.error: str | None = None
         self.ms = 0.0  # time the last pose took in the flesh process

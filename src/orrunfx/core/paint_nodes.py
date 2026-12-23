@@ -72,6 +72,7 @@ def _paint(ctx, f, p, stack: str) -> dict:
     from splatchar.model.recipe import EXTERNALS
 
     from ..paint import node as PN
+    from ..paint import quick
     from .import_nodes import StoreShape
 
     try:
@@ -85,11 +86,20 @@ def _paint(ctx, f, p, stack: str) -> dict:
         raise GraphError(f"node {ctx.node_id!r}: detail is -1 (auto), 0, 8, 16 or 32")
     key = PN.content_key(f, stack, int(p["resolution"]), detail)
     shape = EXTERNALS.get("import-" + key)
+    if quick.wanted() == "ready" and shape is not None:
+        quick.get_ready(f, layers, int(p["resolution"]), detail, json.loads(stack or "[]"))
     if shape is None:
         from ..paint.stack import StackError
 
+        cook = PN.paint_field
+        if not quick.wanted():
+            quick.at_node(ctx.node_id)
+        if quick.wanted() == "ready":
+            raise quick.NotNeeded
+        if quick.wanted():  # for the view alone: coarser, under a name of its own
+            cook, key = quick.picture, key + "-quick"
         try:
-            st = PN.paint_field(f, layers, int(p["resolution"]), detail, json.loads(stack or "[]"))
+            st = cook(f, layers, int(p["resolution"]), detail, json.loads(stack or "[]"))
         except (StackError, ValueError, TypeError, KeyError, RuntimeError) as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
         root = f.nodes[f.root]

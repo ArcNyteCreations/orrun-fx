@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,29 @@ def _image(path) -> np.ndarray:
             _CACHE.clear()
         _CACHE[key] = read_image(p)
     return _CACHE[key]
+
+
+def read_ahead(layers: list) -> None:
+    """Read the images the fills of ``layers`` lay on, side by side: a material brings a few, and reading them one after
+    another was half of the wait for it."""
+    found = {os.fspath(q["image"]) for ly in layers for spec in ly.channels.values() if isinstance(spec, dict)
+             for q in (spec.get(k) for k in ("triplanar", "planar", "cylindrical"))
+             if isinstance(q, dict) and isinstance(q.get("image"), (str, os.PathLike))}
+    if len(found) < 2:
+        return
+    kept = {k[0] for k in _CACHE}
+    new = [p for p in found if p not in kept]
+    if len(new) < 2:
+        return
+
+    def read(p: str) -> None:
+        try:
+            _image(p)
+        except (OSError, ValueError):
+            pass  # the fill that needs it says so
+
+    with ThreadPoolExecutor(min(4, len(new))) as pool:
+        list(pool.map(read, new))
 
 
 def sample(img: np.ndarray, u: np.ndarray, v: np.ndarray, tile: bool = True) -> tuple[np.ndarray, np.ndarray]:

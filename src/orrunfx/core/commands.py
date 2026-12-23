@@ -102,6 +102,7 @@ from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
+from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
@@ -503,7 +504,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -1201,6 +1202,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 except KeyError as e:
                     raise CommandError(str(e)) from None
             self._checkpoint(f"set {name}.{param}")
+            if isinstance(obj, Character) and param == "tier" and value != obj.tier and "tissue" in (value, obj.tier):
+                obj.flesh = {}  # simulated flesh has settings of its own names: neither solver knows the other's
             setattr(obj, param, value)
             self._invalidate()
             return self.get_object(name)
@@ -2095,16 +2098,21 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         _check(V.check_number, frame, "frame", -1e6, 1e6)
         return self.node_status(frame)
 
-    def node_status(self, frame: float = 0.0) -> dict:
-        """get_node_status without the command wrapper: safe to call from the UI thread."""
-        graph = self.scene.graph
+    def node_status(self, frame: float = 0.0, graph: dict | None = None) -> dict:
+        """get_node_status without the command wrapper: safe to call from the UI thread. ``graph``: a snapshot of the
+        scene's graph, when what follows must be of the same one."""
+        graph = self.scene.graph if graph is None else graph
         g = G.Graph(graph)
         with self._geo_lock:
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
-            st = g.status(self._geo_cache, frame, self.scene.settings.fps, story=True,
-                          times=self._cook_times)
-            self._trim_times()
+            cache = dict(self._geo_cache)
+        try:  # on a copy, as _geo_evaluate: a brush stroke asks for its field while a long fine paint cook runs here
+            st = g.status(cache, frame, self.scene.settings.fps, story=True, times=self._cook_times)
+        finally:  # (also what was done when a newer change stopped the paint)
+            with self._geo_lock:
+                self._geo_cache.update(cache)
+                self._trim_times()
         cooked = set(self._report["cooked"])
         disk = _node_disk()
         out = {}
@@ -2610,6 +2618,46 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         except G.GraphError:
             return None
         return value if isinstance(value, FieldModel) else None
+
+    def node_key(self, node: str, frame: float, graph: dict) -> str:
+        """The content key of a node's result in ``graph`` ("" when it has none): another key, another result."""
+        try:
+            return G._Run(G.Graph(graph), {}, G.Cooked(), frame, self.scene.settings.fps).key(node)
+        except (G.GraphError, ValueError, TypeError, KeyError):
+            return ""
+
+    def paints(self, node: str, graph: dict) -> bool:
+        """Whether ``node`` shows what a Field Paint node made (itself, or one it hangs off)."""
+        links, seen, todo = graph.get("links", []), {node}, [node]
+        while todo:
+            k = todo.pop()
+            if graph["nodes"].get(k, {}).get("type") == "field_paint":
+                return True
+            new = {lk["from"] for lk in links if lk["to"] == k} - seen
+            seen |= new
+            todo += new
+        return False
+
+    def quick_field(self, node: str, frame: float = 0.0, graph: dict | None = None, ready: bool = False):
+        """What ``node`` shows while its fine paint is still cooking: its FieldModel with the paint at fewer texels
+        (paint/quick.py), or None when there is no need for it. For the live view only: nothing of it is kept as a
+        node's result. ``ready``: after the fine paint is there, prepare for the next change instead."""
+        from ..fields.model import FieldModel
+        from ..paint import quick
+
+        graph = self.scene.graph if graph is None else graph
+        g = G.Graph(graph)
+        if node not in graph["nodes"] or not any(s.type == "field" for s in g.type_of(node).outputs):
+            return None
+        with self._geo_lock:
+            cache = dict(self._geo_cache)
+        try:
+            with quick.asking(ready):
+                out = g.values_of(node, cache, frame, self.scene.settings.fps, again="field_paint" if ready else "",
+                                  known="field_paint")
+        except (quick.NotNeeded, G.GraphError, ValueError, TypeError, KeyError):
+            return None
+        return next((v for v in out.values() if isinstance(v, FieldModel)), None)
 
     @_guarded(mutates=False)
     def describe_geometry(self, node: str, frame: float = 0.0) -> dict:
@@ -3573,6 +3621,8 @@ for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change i
     setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
 for _name in MATCH_COMMANDS:  # matched points: each one is an undo step; checking and moving a shape write no scene
     setattr(Engine, _name, _guarded(mutates=_name not in MATCH_READS)(getattr(Engine, _name)))
+for _name in FLESH_COMMANDS:  # simulated muscle, fat and skin: setup and sliders are one undo step; tests only read
+    setattr(Engine, _name, _guarded(mutates=_name not in FLESH_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
 for _name in LIBRARY_COMMANDS:  # the Library: placing is one undo step; saving and searching leave the scene alone
@@ -3605,5 +3655,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

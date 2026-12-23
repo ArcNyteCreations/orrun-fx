@@ -64,6 +64,6 @@ only, so the ghost corrects the path of the weight, not the spin); FBX/USD expor
 - **A8 code mode:** one script poses, pins, in-betweens, ghosts, accepts and scores, as one undo step.
 - **A9 rig speed:** posing a stock rig (controls, no flesh sim) takes < 41.7 ms a frame.
 - **A10 with the flesh:** bodies posed by drag, in-betweens and an accepted ghost layer go through the app's existing
-  muscle layer with no new torn or inverted skin against the same poses keyed by hand. The same check is to run on the
-  new muscle, fat and skin sim once both are merged (owner question 2026-12-22 20:10 UTC).
+  muscle layer with no new torn or inverted skin against the same poses keyed by hand. The same motion
+  goes through the simulated muscle, fat and skin of one arm in the nightly run (owner question 2026-12-22 20:10 UTC).
 - Shots of all four tools from the real app for the owner; a fresh check against this file in the PR.

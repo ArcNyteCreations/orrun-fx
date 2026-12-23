@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Motion made with the animator's tools through the bones and muscles under the skin (docs/plans/animation-tools.md
 A10), on a free imported body that is not ours: poses from a whole-body drag, live in-betweens and an accepted physics
-ghost tear and fold the skin no more than the same turns keyed by hand, and nothing jumps between frames.
+ghost tear and fold the skin no more than the same turns keyed by hand, and nothing jumps between frames. The same motion
+then goes through the simulated muscle, fat and skin (docs/FLESH.md), on one arm.
 
 Set ORRUNFX_FLESH_REPORT to a file to keep the numbers."""
 
@@ -75,28 +76,26 @@ class Skin:
                 "volume": self._volume(p) / self.volume - 1.0, "finite": bool(np.isfinite(p).all())}  # fmt: skip
 
 
-def test_tool_made_motion_goes_through_the_muscles(body):
-    e = Engine()
+def motions_of(e, body, side="r"):
+    """A crouch-and-reach made with the tools: the scene's character after each of three ways to fill its frames."""
     e.new_scene()
     e.create_object("character", "hero", package=body, tier="far")
-    c = e.scene.find("hero")
     lim = rig_limits(body)
-    ids = lim.sk.joints
-    feet = {i for f in M.feet(lim) for i in f.ids}
-    hand = next(j for j in ids if j in ("r_wrist", "hand.R", "r_hand"))
+    assert {i for f in M.feet(lim) for i in f.ids}
+    hand = next(j for j in lim.sk.joints if j in (f"{side}_wrist", f"hand.{side.upper()}", f"{side}_hand"))
     e.pose_key("hero", 0, pose={}, root=[0, 0, 0, 0])
-    r = e.pose_drag("hero", hand, [-0.05, -0.45, -0.25], frame=12, relative=True)
-    assert r["allowed"] and feet
+    assert e.pose_drag("hero", hand, [-0.05, -0.45, -0.25], frame=12, relative=True)["allowed"]
     e.pose_key("hero", 24, pose={}, root=[0, 0, 0, 0])
-    c = e.scene.find("hero")
-    frames = np.arange(0, 25, 2)
-    motions = {"by hand": [pose_at(c, f / FPS) for f in frames]}
+    yield "by hand", e.scene.find("hero")
     e.anim_inbetween("hero")
-    c = e.scene.find("hero")
-    motions["live"] = [pose_at(c, f / FPS) for f in frames]
-    e.physics_accept("hero")
-    c = e.scene.find("hero")
-    motions["with the ghost"] = [pose_at(c, f / FPS) for f in frames]
+    yield "live", e.scene.find("hero")
+    assert e.physics_accept("hero")["accepted"]
+    yield "with the ghost", e.scene.find("hero")
+
+
+def test_tool_made_motion_goes_through_the_muscles(body):
+    frames = np.arange(0, 25, 2)
+    motions = {name: [pose_at(c, f / FPS) for f in frames] for name, c in motions_of(Engine(), body)}
 
     skin, report = Skin(body), {}
     try:
@@ -118,3 +117,42 @@ def test_tool_made_motion_goes_through_the_muscles(body):
         assert got["finite"] and got["volume"] < max(0.02, 1.5 * ref["volume"]), report
         assert got["torn"] <= ref["torn"] + 5 and got["folded"] <= ref["folded"] + 5, report
         assert got["step_mm"] < 1.6 * ref["step_mm"], report  # nothing jumps between frames
+
+
+@pytest.mark.nightly
+@pytest.mark.timeout(1500)
+def test_tool_made_motion_goes_through_the_simulated_flesh(body):
+    """One arm of the simulated muscle, fat and skin, run through the shot as the app runs it."""
+    from orrunfx.flesh.check import judge
+    from orrunfx.solvers.character import CharacterSolver
+
+    e, report = Engine(), {}
+    for name, c in motions_of(e, body, "l"):
+        c.tier, c.flesh = "tissue", {"region": "left elbow"}
+        solver, tier = CharacterSolver(), "far"
+        try:
+            solver.build(e.scene, "cpu")
+            run, worst, skin = solver.runs[0], 0.0, [solver.skin_mesh("hero")[0].copy()]
+            pose0, stretch = run.world.copy(), 0.0
+            for f in range(1, 25):
+                solver.advance_to(f / FPS)
+                skin.append(solver.skin_mesh("hero")[0].copy())
+                r = judge(run.flesh.model, run.flesh.nodes)
+                worst, stretch = max(worst, r["inside_out_pct"]), max(stretch, r["stretch_p99"])
+            assert np.abs(run.world - pose0).max() < 0.05  # the motion ends where it began: the last frame is the first
+            step = max(float(np.linalg.norm(b - a, axis=1).max()) for a, b in zip(skin, skin[1:], strict=False))
+            report[name] = {"inside_out_pct": worst, "stretch_p99": stretch, "step_mm": 1000 * step,
+                            "moved_mm": 1000 * float(np.linalg.norm(skin[12] - skin[0], axis=1).max()),
+                            "finite": bool(np.isfinite(skin).all())}  # fmt: skip
+        finally:
+            solver.close()
+            c.tier, c.flesh = tier, {}
+    if os.environ.get("ORRUNFX_FLESH_REPORT"):
+        Path(os.environ["ORRUNFX_FLESH_REPORT"]).with_suffix(".tissue.json").write_text(json.dumps(report, indent=1))
+    ref = report["by hand"]
+    for name in ("live", "with the ghost"):
+        got = report[name]
+        assert got["finite"] and got["moved_mm"] > 100, report  # the pose of the tools reaches the flesh
+        assert got["inside_out_pct"] <= ref["inside_out_pct"] + 0.5, report
+        assert got["stretch_p99"] <= ref["stretch_p99"] + 0.15, report
+        assert got["step_mm"] < 1.6 * ref["step_mm"], report

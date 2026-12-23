@@ -641,7 +641,7 @@ class Character:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
-    # format 26 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
+    # format 27 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
     # ``layers`` [{name, mode, weight, mute, channels}] as the store's, channel names without the character's;
     # ``contacts`` [{joint, start, end, state "hold" | "free"}] what the animator says is planted or not;
     # ``live`` [{start, end}] spans whose in-betweens are worked out from the keys (feet held, inside the limits)
