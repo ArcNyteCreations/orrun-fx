@@ -5,7 +5,7 @@
 # Apart from the main suite (tests/simkit skips without slangpy there) so it runs only when the kit changes.
 # The unified solid solver (src/orrunfx/solid, tests/solid: leather vs elastica, momentum, determinism) too.
 # MPM Lite (src/orrunfx/mpm, tests/mpm: the numpy twin and the physics gates, ~5 min on lavapipe) runs here too,
-# and the water (src/orrunfx/flip, tests/flip: FLIP's CI gates, ~2 min).
+# and the water (src/orrunfx/flip, tests/flip: FLIP's CI gates, ~9 min).
 name: simkit-tests
 
 on:
@@ -58,6 +58,9 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y -q mesa-vulkan-drivers libvulkan1
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev]" ./experimental/orrun-render
+      - name: Install the character core (field nodes need it; the water's island test has one)
+        if: matrix.part.name == 'water'
+        run: python -m pip install -q -e ./packages/splatchar
       - name: Tests
         run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.part.tests }}
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
