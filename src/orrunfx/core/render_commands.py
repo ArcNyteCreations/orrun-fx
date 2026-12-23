@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING, Any
 
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
 SETTING_LIMITS = {"width": (16, 16384), "height": (16, 16384), "spp": (1, 65536), "max_bounces": (0, 64),
-                  "seed": (0, 2**31 - 1), "min_samples": (0, 65536)}
+                  "seed": (0, 2**31 - 1), "min_samples": (0, 65536), "glare_streaks": (0, 16)}
 # format 16: the float settings' limits (0 = off for each)
 FLOAT_LIMITS = {"noise_threshold": (0.0, 1.0), "time_limit": (0.0, 7 * 24 * 3600.0), "clamp_direct": (0.0, 1.0e6),
-                "clamp_indirect": (0.0, 1.0e6)}
+                "clamp_indirect": (0.0, 1.0e6), "glare": (0.0, 1.0), "glare_size": (0.0, 0.5),
+                "glare_angle": (-360.0, 360.0)}
 # orrunrender.ocio.VIEWS / DISPLAYS (tests/core/test_render_colour.py keeps them equal; no renderer import here)
 RENDER_VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
 RENDER_DISPLAYS = ("sRGB", "Display P3")
@@ -130,7 +131,9 @@ class RenderCommands:
         seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
         (sRGB, Display P3), output (path; # = frame number), camera (None: a framing view / the app's viewport),
         noise_threshold and min_samples (adaptive sampling; 0 = off / automatic), time_limit (seconds; 0 = none) and
-        clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap)."""
+        clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap), glare (the share of the light a lens
+        spreads round bright things; 0 = off, 0.1 clear, 0.3 misty), glare_size (the halo's radius as a share of the
+        picture's longer side), glare_streaks (points of the star, 0 = none) and glare_angle (degrees)."""
         from dataclasses import asdict
 
         return asdict(self.scene.render)
@@ -193,8 +196,8 @@ class RenderCommands:
 
         rows = []
         failed: dict[str, str] = {}
-        sims = bool(self.scene.object_names())  # without a simulation the frames are the node graph's and the camera's
-        if todo and sims:
+        still = not self.scene.object_names()  # effects, other node geometry and the camera alone: any frame straight away
+        if todo and not still:
             sim = self._ensure_sim()
             if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides
                 raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
@@ -212,7 +215,7 @@ class RenderCommands:
                 snaps[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
 
         for i, f in enumerate(todo or [None]):
-            if f is not None and sims:
+            if f is not None and not still:
                 n = f - self.sim.frame
                 if blur > 0.0 and n >= 1:  # the frame before f is where the shutter opens from
                     if n > 1:
@@ -225,7 +228,7 @@ class RenderCommands:
             shot = O.shot_from_engine(self, camera=cam(now), frame=now)
             shot.cameras = {now - 1: cam(now - 1), now + 1: cam(now + 1)}
             nxt = None
-            if blur > 0.0 and f is not None and not sims:
+            if blur > 0.0 and f is not None and still:
                 snaps = {f - 1: shot.snap, f + 1: shot.snap}
                 nxt = shot.snap
             elif blur > 0.0 and f is not None:  # where things go next: one frame on
@@ -246,7 +249,7 @@ class RenderCommands:
             look = shot.look
             res = O.render_scene(scene, settings, exr, png, exposure=float(getattr(look, "exposure", 0.0)))
             res.pop("image", None)
-            if not shot.fields and not shot.meshes and (why := self._not_cooked(now)):
+            if not (shot.fields or shot.meshes or shot.effects or shot.strands) and (why := self._not_cooked(now)):
                 failed[str(shot.frame)] = why
             rows.append({"frame": shot.frame, **res, "notes": notes + res["notes"]})
             progress.report(len(rows), len(todo) or 1, f"frame {shot.frame}: {png}")

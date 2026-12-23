@@ -206,7 +206,7 @@ def _mixed(tmp_path):
 def test_a_file_exported_again_keeps_everything(tmp_path):
     pytest.importorskip("pxr")
     d, e, out = _mixed(tmp_path)
-    assert any("textures" in n for n in out["notes"]) and any("points" in n for n in out["notes"])
+    assert any("textures" in n for n in out["notes"])
     e.export_scene(str(tmp_path / "again.usdc"))
     got = read(tmp_path / "again.usdc")
     kinds = sorted(type(n.data).__name__ for n in got.nodes if n.data is not None and not isinstance(n.data, M.Camera))
@@ -234,6 +234,8 @@ def test_a_file_renders_in_its_own_materials(tmp_path):
     seen = {m.name.rsplit(".", 1)[-1]: sc.materials[m.material] for m in sc.meshes if m.name.startswith(out["node"])}
     assert set(seen) == {"steel", "lamp", "cloth"}
     steel = seen["steel"]
+    fx = O.shot_from_engine(e).effects
+    assert len(fx) == 1 and fx[0][0] == out["node"]  # its loose points and curves are drawn from here
     assert steel.albedo == pytest.approx((0.6, 0.2, 0.1), abs=1e-4)
     assert (steel.bsdf.metallic, steel.bsdf.roughness) == pytest.approx((1.0, 0.25))
     assert seen["cloth"].opacity == pytest.approx(0.5) and steel.opacity == 1.0

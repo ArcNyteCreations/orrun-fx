@@ -75,6 +75,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..core.effect_presets import EFFECTS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
@@ -131,7 +132,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
-                 "create_zone", "bake_node", "clear_node_bake")
+                 "create_zone", "bake_node", "clear_node_bake", "create_effect")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -442,7 +443,8 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "create_zone": "Adding a zone", "library_place": "Adding from the library",
+              "create_zone": "Adding a zone", "create_effect": "Adding an effect",
+              "library_place": "Adding from the library",
               "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
               "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
 
@@ -837,6 +839,11 @@ class MainWindow(QMainWindow):
             if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
                 a.setEnabled(False)
                 a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.add_effect_menu = QMenu("Energy Effects")
+        self.add_effect_menu.setIcon(icon("force_force"))
+        for key, fx in EFFECTS.items():
+            a = self.add_effect_menu.addAction(fx.label, lambda k=key: self.add_effect(k))
+            a.setToolTip(fx.help)
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
@@ -846,7 +853,7 @@ class MainWindow(QMainWindow):
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_effect_menu, None, self.add_node_menu, None,
                                      self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -2549,6 +2556,10 @@ class MainWindow(QMainWindow):
         self.send("create_weather", preset=preset, name=name, surface=surface)
         self._select_after = name
         self._scene_changed(target)
+
+    def add_effect(self, kind: str) -> None:
+        """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
+        self._graph_edit("create_effect", kind=kind)
 
     def add_coupling(self, source: str, target: str) -> None:
         target_frame = self.slider.value()
@@ -4517,6 +4528,7 @@ class MainWindow(QMainWindow):
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
               for k, p in WEATHER_PRESETS.items()],
+            *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
@@ -6208,6 +6220,7 @@ class MainWindow(QMainWindow):
         """Node badges, and the displayed and template nodes in the viewport, for the current frame. The status
         and the meshes cook on the geometry thread (geo_jobs.py, B16): a cook holding the engine's geometry lock
         never freezes a scrub or a flag toggle; the newest request wins."""
+        from ..core.geometry import GeometryError
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
@@ -6245,6 +6258,9 @@ class MainWindow(QMainWindow):
                     return O.build(engine.geometry(node, frame=frame, graph=g), node)
                 except CommandError:
                     return None
+                except GeometryError as e:  # found out only when its points were read back: its badge says so
+                    status["nodes"].setdefault(node, {})["error"] = str(e)
+                    return None
 
             def shown(node, view):
                 """(mesh or None, LiveField or None, error): a field node is traced from its bricks, never meshed."""
@@ -6264,7 +6280,8 @@ class MainWindow(QMainWindow):
                         templates.append(m)
                     if lf is not None:
                         template_fields.append(lf)
-            return status, display, live, err, templates, template_fields
+            effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
+            return status, display, live, err, templates, template_fields, effects
 
         if not jobs.sync:
             self._show_quick_paint(g, frame, field_view)
@@ -6309,7 +6326,7 @@ class MainWindow(QMainWindow):
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields = result
+        status, display, live, err, templates, template_fields, effects = result
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -6318,6 +6335,7 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_display = display
         self.viewport.overlay_field = live
         self.viewport.overlay_templates = templates
+        self.viewport.overlay_effects = effects
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
@@ -7442,6 +7460,7 @@ class MainWindow(QMainWindow):
                 sp.refresh()
         shown = [k for k in (g.get("display"),) if k in g["nodes"]]
         shown += [k for k, n in g["nodes"].items() if n.get("flags", {}).get("template")]
+        shown += self.engine.effect_outputs()
         if any(self._upstream_animated(k) for k in shown):
             self._refresh_flags()
 

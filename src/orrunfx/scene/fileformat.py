@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 26
+FORMAT_VERSION = 27
 
 
 class FormatError(ValueError):
@@ -279,6 +279,12 @@ def _v25_to_v26(d: dict) -> dict:
     return d
 
 
+def _v26_to_v27(d: dict) -> dict:
+    """Format 27: glare in the render settings (``render.glare``, ``glare_size``, ``glare_streaks``, ``glare_angle``)
+    and the energy effects' nodes (docs/EFFECTS.md). Older files have none: glare off. Nothing is written."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -306,6 +312,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     23: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v23_to_v24),
     24: ("weather: clouds, rain, snow, wet ground (none in older files)", _v24_to_v25),
     25: ("simulated muscle, fat and skin (no character of an older file has it)", _v25_to_v26),
+    26: ("glare and energy effects (none in older files)", _v26_to_v27),
 }
 
 

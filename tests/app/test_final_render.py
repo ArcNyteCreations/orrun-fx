@@ -54,7 +54,11 @@ def test_render_menu_and_settings_dialog(app, tmp_path):
     d.min_box.setValue(32)
     d.time_box.setValue(90.0)
     d.clamp_i_box.setValue(10.0)
+    assert d.glare_box.text() == "Off"  # format 27
+    d.glare_box.setValue(0.2)
+    d.streak_box.setValue(6)
     d.apply()
+    assert (w.engine.scene.render.glare, w.engine.scene.render.glare_streaks) == (0.2, 6)
     rs = w.engine.scene.render
     assert (rs.noise_threshold, rs.min_samples, rs.time_limit, rs.clamp_direct, rs.clamp_indirect) == (
         0.01, 32, 90.0, 0.0, 10.0)
@@ -195,3 +199,29 @@ def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkey
     assert r.start([1, 2, 3]) and len(built) == 3
     assert len({s.camera.position[0] for s in built}) == 3
     assert all(a is not None and b is not None for a, b in sides)
+
+
+def test_a_final_takes_every_effect_whatever_is_displayed(app):
+    """The shot the app's finals render (``shot_at``) holds one of each effect, cooked for its own frame."""
+    pytest.importorskip("orrunrender")
+    from orrunfx.app.final_render import shot_at
+    from orrunfx.core.commands import Engine
+    from orrunfx.render import orrun as O
+
+    w = MainWindow(engine=Engine(), end_frame=4)
+    try:
+        w.send("new_scene")
+        for kind in ("black_hole", "force_field", "portal", "beam", "spell"):
+            w.send("create_effect", kind=kind)
+        w.send("create_node", type="sphere_mesh", name="ball")
+        w.send("set_node_flag", node="ball", flag="display", on=True)
+        wait_until(lambda: not w.pending and w.viewport.overlay_effects and w.viewport.overlay_display is not None, 120,
+                   pump=app.processEvents)
+        shot = shot_at(w.viewport, w.engine)
+        sc, notes = O.build_scene(shot, 64, 48)
+        assert sc.hole is not None and sc.stars is not None and sc.energy and sc.portals and sc.glows, notes
+        assert any(m.name.startswith("ball") for m in sc.meshes)
+        assert not any("missing" in n for n in notes), notes
+        assert len({k for k, _g in shot.effects}) == len(shot.effects) == 6  # each once
+    finally:
+        w.close()

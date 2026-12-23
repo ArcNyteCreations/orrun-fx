@@ -37,6 +37,9 @@ def gather(engine: Any, start: int | None = None, end: int | None = None, bones:
     _paint(doc, engine.scene)
     report(1, 3, "reading the displayed node")
     _displayed(doc, engine)
+    fx = [k for k in engine.effect_outputs() if k != (engine.scene.graph or {}).get("display")]
+    if fx:
+        doc.notes.append(f"{', '.join(fx)}: effects stay in Orrun FX; render them here and lay them over")
     report(2, 3, "reading the camera")
     _camera(doc, engine.scene)
     return doc

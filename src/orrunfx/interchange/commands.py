@@ -136,8 +136,6 @@ class FileCommands:
             if any(m.images for m in d.materials):
                 notes.append("its textures stay with it for an export but do not show in renders; "
                              "kind \"field\" brings a still object in with them")
-            if any(isinstance(n.data, (M.Points, M.Curves)) for n in shapes):
-                notes.append("its loose points and curves show in the view but not in renders")
         if cams and (camera or kind == "camera"):
             if out["node"] is None:  # with a node the edit above is already this command's undo step
                 self._checkpoint(f"import the camera of {p.name}")

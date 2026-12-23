@@ -404,6 +404,16 @@ get_scene_stats()
 
 Then `export_gas_vdb(path=".../smoke_0024.vdb")` writes the frame as OpenVDB (density, temperature, fuel, flame, velocity) for Blender or any renderer. For a frame sequence, `bake(end=N)` writes each frame's gas VDB beside the cache, then `export_baked_gas(folder=..., start=1, end=N)` copies them with `pyro.json` (nothing steps in this process; `export_gas_sequence` steps the open scene instead). A source can ride on a moving box (`attach_to`, or `create_pyro(..., attach_to="wreck")`) to trail smoke; `set_coupling(source="gas", target="cloth", mode="field")` lets cloth blow in the gas and the domain's `wind`. Voxel size sets detail and cost: halve it and the work grows about eight times.
 
+### Energy effects: shields, portals, beams, lightning, magic, black holes
+
+`create_effect` adds a ready effect as a subnet of ordinary nodes, drawn in the viewport and in every render. Its reply names the nodes behind the main settings (`params`); change them with `set_node_param`, or open the subnet and rewire it. `docs/EFFECTS.md` covers the nodes for building your own: `black_hole`, `portal`, `energy_surface`, `glow_look`, `gas_glow`, `point_code`, `particle_step`, `curve_shape`, `lightning`, and `effect_output`, which makes a chain show beside whatever node is displayed.
+
+```python
+list_effects()
+fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
+set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
+```
+
 ### Weather: clouds, rain, snow, wet ground
 
 One `weather` object per scene. `create_weather` starts from a preset: `rain`, `downpour`, `snowfall`, `blizzard` and `after_rain` need no simulated air and are cheap; `storm_sky` and `clouds` cover the whole sky with ready-made moving clouds and are cheap too; `fair` and `storm` simulate moist air in which clouds grow by themselves (distances in metres, a sky kilometres wide).

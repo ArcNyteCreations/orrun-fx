@@ -22,7 +22,7 @@ from dataclasses import asdict, is_dataclass
 import numpy as np
 
 from .principled import Principled
-from .scene import EnvMap, Gaussians, Lamp, Material, Scene, Sky, quat_shining
+from .scene import MAX_VOLUMES, EnvMap, Gaussians, Lamp, Material, Scene, Sky, quat_shining
 
 # orrunfx.look.REC709_TO_ACESCG (Bradford D65 -> D60), inverted here to bring ACEScg colours back
 _REC709_TO_ACESCG = np.array([[0.613097, 0.339523, 0.047379],
@@ -241,8 +241,8 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
             pass
         elif not a.get("lo") or not a.get("hi"):
             notes.append("fog: it needs a box (lo, hi); left out")
-        elif scene.volumes:
-            notes.append("fog: the scene already has a volume (smoke); one volume a scene, so the fog is left out")
+        elif len(scene.volumes) >= MAX_VOLUMES:
+            notes.append(f"fog: the scene already has {MAX_VOLUMES} volumes, the most it can; the fog is left out")
         else:
             from .fog import fog_volume
 
