@@ -10,6 +10,8 @@ The rules (owner 2026-12-20, bible section 2):
   re-frames the subject in what is left; nothing is cropped (the shot still runs under the glass).
 - A bottom pin starts right of the verb rail, so the rail is never cut.
 - Nothing pins below 1600 px window width: there the frame floats as the old drawers did.
+- The right sidebar (stage/sidebar.py) is not a pin: it is always there beside the frame, and each verb remembers which
+  of its pages it opens (``page``). The shares below are of the window less the sidebar.
 - A pinned frame holds one or more groups side by side (right pin: stacked; bottom pin: in a row); each group shows
   one of its panels at a time, as tabs.
 - Each verb is a bench: it remembers which panels are open, which are pinned and where, and the sizes.
@@ -23,6 +25,7 @@ from dataclasses import asdict, dataclass, field
 from PySide6.QtCore import QRect
 
 EDGES = ("right", "bottom")
+SIDE = ("Find", "Lens", "Render", "Agent", "Build", "Lighting", "Flesh")  # in the sidebar, never in a frame
 PIN_MIN_W = 1600  # below this window width nothing pins (bible: at 1366 x 768 the graph is the floating drawer)
 SHOT_FLOOR = 0.60  # the shot's least share of the window with a frame pinned
 PIN_DEFAULT = {"right": 0.38, "bottom": 0.36}  # the frame's share of the window width (right) or height (bottom)
@@ -117,6 +120,7 @@ class Bench:
     active: list[str] = field(default_factory=list)
     splits: list[float] = field(default_factory=list)
     floating: list[str] = field(default_factory=list)
+    page: str = "Lens"  # the sidebar's page this verb opens ("" = the sidebar hidden)
     map_card: bool = False  # Terrain: the map as a lit inset card top-right of the shot
     # "Send to a window": the frame's groups live in a window of their own (second monitor) until it closes; the
     # edge they came from, and where the window sat (x, y, w, h), so closing puts them back and reopening finds it
@@ -137,18 +141,23 @@ class Bench:
     def from_json(text: str) -> Bench | None:
         try:
             d = json.loads(text)
-            b = Bench(**{k: d[k] for k in ("edge", "share", "groups", "active", "splits", "floating", "map_card",
+            b = Bench(**{k: d[k] for k in ("edge", "share", "groups", "active", "splits", "floating", "page", "map_card",
                                                    "window", "window_edge", "window_geom")
                          if k in d})
         except (TypeError, ValueError, KeyError):
             return None
         if b.edge not in (None, *EDGES) or not isinstance(b.groups, list):
             return None
-        b.groups = [[str(n) for n in g] for g in b.groups if isinstance(g, list) and g]
+        # panels that live in the sidebar now (benches saved before 2026-12-23 pinned them) leave the frame
+        b.groups = [[str(n) for n in g if str(n) not in SIDE] for g in b.groups if isinstance(g, list)]
+        b.groups = [g for g in b.groups if g]
+        if not b.groups:
+            b.edge = None
         b.active = [a if a in g else g[0] for a, g in zip([*map(str, b.active), *[""] * len(b.groups)], b.groups)]
         b.splits = [float(s) for s in b.splits][: max(0, len(b.groups) - 1)]
-        b.floating = [str(n) for n in b.floating]
-        b.window = [[str(n) for n in g] for g in b.window if isinstance(g, list) and g] \
+        b.floating = [str(n) for n in b.floating if str(n) not in SIDE]
+        b.page = b.page if b.page == "" or b.page in SIDE else "Lens"
+        b.window = [w for w in ([str(n) for n in g if str(n) not in SIDE] for g in b.window if isinstance(g, list)) if w] \
             if isinstance(b.window, list) else []
         if b.window_edge not in (None, *EDGES):
             b.window_edge = None
@@ -159,17 +168,15 @@ class Bench:
         return b
 
 
-# Shipped benches (bible section 2 and the v3 boards). Verbs not listed are pure Stage: nothing pinned.
+# Shipped benches. Verbs not listed are pure Stage: nothing pinned, the object's settings in the sidebar.
 DEFAULT_BENCHES: dict[str, Bench] = {
-    "Simulate": Bench("right", PIN_DEFAULT["right"], [["Graph", "Spreadsheet", "Curves"], ["Lens", "Find", "Render", "Agent"]],
-                      ["Graph", "Lens"], [0.62]),
-    "Terrain": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet"], ["Lens", "Build"]], ["Graph", "Build"],
-                     [0.78], map_card=True),
+    "Simulate": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet", "Curves"]], ["Graph"], []),
+    "Terrain": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet"]], ["Graph"], [], page="Build",
+                     map_card=True),
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
-    "Layout": Bench("right", 0.26, [["Find", "Lens", "Render"]], ["Find"], []),
-    "Render": Bench("right", 0.26, [["Render", "Lens"]], ["Render"], [], ["Timeline"]),
-    "Light": Bench("right", 0.26, [["Lighting", "Lens", "Render"]], ["Lighting"], []),
-    "Flesh": Bench("right", 0.26, [["Flesh", "Lens", "Render"]], ["Flesh"], []),
+    "Render": Bench(floating=["Timeline"], page="Render"),
+    "Light": Bench(page="Lighting"),
+    "Flesh": Bench(page="Flesh"),
 }
 
 

@@ -1,0 +1,322 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The right sidebar: the thick leg of the bottom-right glass L (owner's layout, 2026-12-23).
+
+Blender's right column inside the Stage's own glass: the object list on top, a grip, and the properties below it with
+a column of icon tabs (the active tool, render, scene, object, light...). It is always there, so what you click is
+always described in one place; nothing pops up over the shot. N hides it and brings it back.
+
+A SidePage stands where a floating right-hand drawer stood: same name, same body, same calls, but its place is a tab
+here. The sidebar paints no background: the L behind it is the glass.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QSplitterHandle,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..icons import icon
+from ..theme import TOKENS
+from .components import StageButton, caps_font, ui_font
+from .glass import colour
+
+# page -> (icon, tip): the tab column, top to bottom. "Tool" is the mode's brushes and settings; it shows only while
+# a mode with settings is on (Edit, Sculpt, Paint, Rig, Curve, Retopo).
+TABS = {
+    "Tool": ("tool_settings", "Tool: the active mode's tool and its settings"),
+    "Render": ("render_still", "Render: size, samples, light paths, colour and output"),
+    "Cameras": ("view_perspective", "Cameras: the shot's cameras, lenses, rigs and takes"),
+    "Scene": ("scene_data", "Scene: units, gravity, frame rate, solvers"),
+    "Lighting": ("light_sun", "Lighting: presets, lamps, sky and exposure"),
+    "Lens": ("object_data", "Object: everything about the selected object"),
+    "Flesh": ("outliner_ob_armature", "Flesh: the character's muscle, fat and skin"),
+    "Build": ("export", "Build: the terrain's build and export"),
+    "Agent": ("info", "Agent: what agents did on this scene"),
+}
+SPLIT = 0.30  # the object list's usual share of the sidebar's height
+LIST_MIN, PROPS_MIN = 96, 160  # px each part keeps when the grip is dragged
+
+
+def _n(key: str) -> int:
+    return int(TOKENS[key])
+
+
+def side_width(window: int) -> int:
+    """The sidebar's usual width: a fifth of the window, never too narrow for a label beside a number field."""
+    return min(420, max(300, int(window * 0.2)))
+
+
+class SidePage(QWidget):
+    """One tab's page: a title row, then its panel."""
+
+    side = "side"
+    pinned = False
+    resizable = False
+    fit: Callable[[], int] | None = None
+
+    def __init__(self, name: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.name = name
+        self.setObjectName("sidePage")
+        self.body: QWidget | None = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(_n("space.1"))
+        self.head = QHBoxLayout()
+        self.head.setContentsMargins(_n("space.2"), 0, 0, 0)
+        self.title = QLabel(name)
+        self.title.setObjectName("drawerTitle")
+        self.title.setFont(caps_font(ui_font("size.sm", bold=True)))
+        self.title.setMinimumWidth(0)
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.head.addWidget(self.title, 1)
+        lay.addLayout(self.head)
+        self.body_lay = QVBoxLayout()
+        self.body_lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(self.body_lay, 1)
+        self.caption = self.title  # the old drawer's caption line: the title says it now
+
+    def add_header_button(self, b: QWidget) -> None:
+        self.head.addWidget(b)
+
+    def set_body(self, w: QWidget | None) -> QWidget | None:
+        """Put a panel in the page (None takes it out); returns the panel it held before."""
+        old = self.body
+        if old is not None:
+            self.body_lay.removeWidget(old)
+            old.setParent(None)
+        self.body = w
+        if w is not None:
+            w.setMinimumWidth(0)
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+            self.body_lay.addWidget(w)
+            w.show()
+        return old
+
+    def set_caption(self, text: str) -> None:
+        if text and self.title.text() != text:
+            self.title.setText(text)
+            self.title.setToolTip(text)
+
+    def set_focused(self, on: bool) -> None:
+        """The L is one piece of glass: focus shows on the control itself, not on a frame round the page."""
+
+    def fit_height(self) -> int | None:
+        return None
+
+    @property
+    def is_open(self) -> bool:
+        return self.isVisible()
+
+
+class _Grip(QSplitterHandle):
+    """The bar between the object list and the properties: a rule with a small handle in the middle."""
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        y = self.height() // 2
+        p.fillRect(0, y, self.width(), 1, colour(str(TOKENS["rim.outer.shade"])))
+        p.fillRect(self.width() // 2 - 14, y - 2, 28, 4,
+                   colour(str(TOKENS["text.dim" if self.underMouse() else "text.faint"])))
+        p.end()
+
+    def enterEvent(self, e) -> None:
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseDoubleClickEvent(self, _e) -> None:
+        self.splitter().usual()
+
+
+class _Split(QSplitter):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self.setHandleWidth(12)
+        self.setChildrenCollapsible(False)
+        self.touched = False
+        self.splitterMoved.connect(lambda *_: setattr(self, "touched", True))
+
+    def createHandle(self) -> QSplitterHandle:
+        h = _Grip(self.orientation(), self)
+        h.setToolTip("Drag to give the object list or the properties more room; double-click for the usual split")
+        return h
+
+    def usual(self) -> None:
+        self.touched = False
+        self._share()
+
+    def _share(self) -> None:
+        h = self.height()
+        top = max(LIST_MIN, int(h * SPLIT))
+        self.setSizes([top, max(1, h - top)])
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if not self.touched:
+            self._share()
+
+
+class Sidebar(QWidget):
+    """Objects over Properties. ``on_page(name)``: a tab was clicked."""
+
+    def __init__(self, pages: list[str], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("stageSidebar")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.on_page: Callable[[str], None] | None = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.split = _Split(self)
+        lay.addWidget(self.split)
+        # -- the object list ---------------------------------------------------------------------------------
+        self.objects = QWidget()
+        self.objects.setObjectName("sideObjects")
+        self.objects.setMinimumHeight(LIST_MIN)
+        ol = QVBoxLayout(self.objects)
+        ol.setContentsMargins(0, 0, 0, 0)
+        ol.setSpacing(_n("space.1"))
+        self._find_row = QHBoxLayout()
+        self._find_row.setContentsMargins(0, 0, 0, 0)
+        self._find_row.setSpacing(_n("space.1"))
+        ol.addLayout(self._find_row)
+        self._objects_lay = ol
+        self.split.addWidget(self.objects)
+        # -- the properties: a column of icon tabs beside the page ---------------------------------------------
+        self.props = QWidget()
+        self.props.setObjectName("sideProps")
+        self.props.setMinimumHeight(PROPS_MIN)
+        pl = QHBoxLayout(self.props)
+        pl.setContentsMargins(0, _n("space.1"), 0, 0)
+        pl.setSpacing(_n("space.1"))
+        self.tab_scroll = QScrollArea()
+        self.tab_scroll.setObjectName("sideTabs")
+        self.tab_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.tab_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tab_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tab_scroll.setWidgetResizable(True)
+        self.tab_scroll.setFixedWidth(34)
+        self.tab_scroll.setStyleSheet("QScrollArea#sideTabs, QWidget#sideTabCol { background: transparent; }")
+        col = QWidget()
+        col.setObjectName("sideTabCol")
+        tl = QVBoxLayout(col)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(2)
+        self.tabs: dict[str, StageButton] = {}
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for name, (icon_name, tip) in TABS.items():
+            b = StageButton("", tip, checkable=True, kind="slab")
+            b.setObjectName(f"sideTab_{name}")
+            b.setAccessibleName(tip.split(":")[0])
+            b.setIcon(icon(icon_name, size=18))
+            b.setIconSize(QSize(18, 18))
+            b.setProperty("quiet", True)
+            b.clicked.connect(lambda _=False, n=name: self._pick(n))
+            group.addButton(b)
+            tl.addWidget(b)
+            self.tabs[name] = b
+        tl.addStretch(1)
+        self.tab_scroll.setWidget(col)
+        pl.addWidget(self.tab_scroll)
+        rule = QWidget()
+        rule.setFixedWidth(1)
+        rule.setStyleSheet(f"background: {TOKENS['rim.outer.shade']};")
+        pl.addWidget(rule)
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("sideStack")
+        self.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        pl.addWidget(self.stack, 1)
+        self.split.addWidget(self.props)
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)
+        self.pages: dict[str, SidePage] = {}
+        for name in ["Tool", *pages]:
+            p = SidePage(name)
+            self.pages[name] = p
+            self.stack.addWidget(p)
+        # the Tool page holds whichever mode's box is on; the box keeps its own code and only changes address
+        self.tool_scroll = QScrollArea()
+        self.tool_scroll.setObjectName("sideTool")
+        self.tool_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.tool_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tool_scroll.setStyleSheet("QScrollArea#sideTool, QWidget#sideToolBed { background: transparent; }")
+        self.tool_bed = QWidget()
+        self.tool_bed.setObjectName("sideToolBed")
+        self.tool_scroll.setWidget(self.tool_bed)
+        self.pages["Tool"].set_body(self.tool_scroll)
+        self.tabs["Tool"].setVisible(False)
+        self.page = "Lens"
+        self.show_page("Lens")
+
+    def _pick(self, name: str) -> None:
+        self.show_page(name)
+        if self.on_page is not None:
+            self.on_page(name)
+
+    def set_objects(self, find: QWidget, tree: QWidget) -> None:
+        self._find_row.addWidget(find, 1)
+        self._objects_lay.addWidget(tree, 1)
+        find.show()
+        tree.show()
+
+    def show_page(self, name: str) -> None:
+        """Light a tab and show its page. "Scene" is the Lens page's other half (one panel builds both)."""
+        if name not in self.tabs:
+            return
+        self.page = name
+        self.tabs[name].setChecked(True)
+        self.stack.setCurrentWidget(self.pages["Lens" if name == "Scene" else name])
+
+    # -- the mode's box ------------------------------------------------------------------------------------
+    def tool_width(self) -> int:
+        return max(200, self.tool_scroll.viewport().width())
+
+    def adopt(self, box: QWidget) -> None:
+        """A mode's box lives on the Tool page from now on (hidden until its mode is on)."""
+        box.setParent(self.tool_bed)
+        box.setProperty("docked", True)
+        box.hide()
+
+    def lay_tools(self) -> None:
+        """Stack the visible boxes at the page's width, and show or hide the Tool tab with them."""
+        w, y = self.tool_width(), 0
+        boxes = [c for c in self.tool_bed.children() if isinstance(c, QWidget) and not c.isHidden()]
+        for b in boxes:
+            if b.width() != w:
+                b.setFixedWidth(w)
+            lay = b.layout()
+            h = lay.totalHeightForWidth(w) if lay is not None else b.height()
+            if h > 0 and h != b.height():
+                b.setFixedHeight(h)
+            b.move(0, y)
+            y += b.height() + _n("space.2")
+        self.tool_bed.resize(w, max(1, y))
+        had = not self.tabs["Tool"].isHidden()
+        self.tabs["Tool"].setVisible(bool(boxes))
+        if boxes and not had:  # a mode starts: its tools are what you need next
+            self._before_tool = self.page
+            self.show_page("Tool")
+        elif not boxes and self.page == "Tool":
+            self.show_page(getattr(self, "_before_tool", "Lens"))
+
+
+__all__ = ["SPLIT", "TABS", "SidePage", "Sidebar", "side_width"]

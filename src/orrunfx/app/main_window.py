@@ -8051,15 +8051,29 @@ class MainWindow(QMainWindow):
         if self.stage is None:
             self.stage_menu = QMenu(self)
             self.stage_menu.aboutToShow.connect(self._fill_stage_menu)
-            self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self._open_selection,
-                                     self.open_palette, self.stage_menu)
+            self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self.open_palette,
+                                     self.stage_menu)
             self.stage.on_place = self._stage_placed
-            self.stage.add_btn.setMenu(self.add_menu)
             self.stage.undo_btn.clicked.connect(self.undo)
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
             self.stage.cancel_btn.clicked.connect(self.cancel_cook)
-            self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
+            self.stage.on_scrub = self.slider.setValue  # the bottom arm's ruler
+            self.stage.on_transport = lambda key: {"start": self.jump_start, "prev": self.prev_frame,
+                                                   "next": lambda: self.step(1), "end": self.jump_end}[key]()
+            self.stage.on_range = self._range_typed
+            for word, menu, tip in (("View", self.view_menu, "Views, shading and overlays"),
+                                    ("Select", self.select_menu, "Select objects"),
+                                    ("Add", self.add_menu, "Add an object to the shot  (Shift+A: this menu at the mouse)"),
+                                    ("Object", self.object_menu, "What you can do with the selected object")):
+                self.stage.add_view_menu(word, menu, tip)
+            self.stage.show_btn.clicked.connect(lambda: self._overlay_menu().popup(QCursor.pos()))
+            nav, ball = self.stage.nav_buttons, self.stage.axis_ball
+            nav["zoom"].on_drag = lambda _dx, dy: self.viewport.nav_drag("zoom", 0, dy)
+            nav["pan"].on_drag = lambda dx, dy: self.viewport.nav_drag("pan", dx, dy)
+            nav["frame"].clicked.connect(self.frame_all)
+            ball.on_orbit = lambda dx, dy: self.viewport.nav_drag("orbit", dx, dy)
+            ball.on_axis = self._look_along
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
             self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
@@ -8087,30 +8101,24 @@ class MainWindow(QMainWindow):
                                                            "(Ctrl+Space over the graph)")
             self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
             self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
-            # the Lens card is as tall as what it holds (owner: an empty Lens was far too big)
-            self.stage.drawers["Lens"].fit = self._lens_fit
-            self.stage.on_tools = self._toggle_tools
-            self.stage.on_walk = self._walk_selection
-            self.shelf.used.connect(self._tool_used)
-            # Find: the outliner becomes the Lens card's first page (no card of its own in the corner)
+            self.stage.on_tool = self._leg_tool
+            self.shelf.hide()  # its tools are the icons of the tool column (View > Shelf tears it off as a window)
+            # the sidebar: the object list on top, always; the properties under it, their tabs beside them
             self.outliner_dock.setWidget(QWidget())
-            self._props_row.insertWidget(1, self.find_edit)
-            self._props_row.insertWidget(2, self.outliner, 1)
-            self.outliner.setVisible(self.prop_tab == "find")
-            self.find_edit.setVisible(self.prop_tab == "find")
-            self.prop_tabs["find"].setVisible(True)
+            self.stage.sidebar.set_objects(self.find_edit, self.outliner)
+            self.stage.sidebar.on_page = self._side_page
+            self._prop_tabs_frame.hide()
             self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
             from .stage.editbox import StageSelection
 
-            # selection marks, the edit box and the hover box over the shot (Gamma phase 3)
-            self.sel_layer = StageSelection(self.viewport, self.stage)
-            self.sel_layer.box.on_edit = self._edit
-            self.sel_layer.box.on_action = self._edit_box_action
-            self.sel_layer.extra_blocked = self._floating_parts
+            self.sel_layer = StageSelection(self.viewport, self.stage)  # the marks round what is selected
             painted = self.viewport.on_painted  # Edit mode's overlay hooks the paint too: keep both
 
             def on_painted(prev=painted):
                 self.sel_layer.request_sync()
+                st = self.stage
+                if st is not None:
+                    st.axis_ball.set_basis(*self.viewport.camera.basis())
                 if prev is not None:
                     prev()
 
@@ -8131,6 +8139,9 @@ class MainWindow(QMainWindow):
             from .paint_panel import PaintPanel
 
             self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
+            for box in (self.edit_panel, self.sculpt_panel, self.rig_panel, self.curve_mode.panel, self.retopo_mode.panel,
+                        self.paint_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
+                self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)
@@ -8176,8 +8187,6 @@ class MainWindow(QMainWindow):
         self.palette.set_glass(self.stage.backdrop)  # Ctrl+K: the same frosted glass as every Stage pane
         if self.palette not in self.stage.backdrop.panels:
             self.stage.backdrop.panels.append(self.palette)
-        if hasattr(self, "shelf"):  # the verb's tools, floating over the shot beside the left drawers
-            self.shelf.setVisible(self._shelf_wanted(self.workspace))
         self._stage_panels(self.workspace)
         self._stage_apply()
         self._stage_timer.start()

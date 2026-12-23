@@ -33,6 +33,24 @@ Every function that loses its old button keeps a home: this is a test over the l
 | B6 | One Collides switch that boxes, cloth and liquids obey | Cloth stays on a sphere; a box lands on one |
 | B7 | Add and Ctrl+K offer Cube, Sphere, Cylinder, Cone, Torus, Plane as field shapes, placed on the ground, selected and shown. A Render button with progress and the finished file's place | Search "sphere", Enter: a visible selected sphere. Save As "cake" writes `cake.orrun` |
 
+## Work in progress that needs a home here
+Arc, 2026-12-23: "Take into account work thats in progress". Checked against each open PR's diff that day. These merge
+before this one, so nothing they add may lose its place, and each row gets a test once its PR is on main.
+
+| PR | What it adds to the UI | Home in the new layout |
+|---|---|---|
+| 670 cameras | Cameras panel (cameras, view options), render settings, anime look, several views side by side, Look Through / Lock / Takes | "Cameras" page in the sidebar's tab column, beside Render; the camera round button in the view looks through the camera; the camera's name in the view's text line; Render page takes the new settings; side-by-side views use `stage.shot_rect` |
+| 670 object marks | marks and small per-object settings | Viewport Display on the Object page; overlays menu switches them |
+| 672 fire | live controls of a ready-made fire | Object page, above the settings worked out from them |
+| 648 destruction | Motion, Joints, Breaks Again, Rebar, Tearing sections; Join, Ground Fissure | sections of the Object page; actions stay in Object > Simulate and in search |
+| 688 taps | Add > Taps and Drains; Fill, Pour, Drain from a field; key marks on switches | Add menu and search; Object > Simulate; the switch's key diamond in the sidebar row |
+| 676 rocks | terrain rows, presets, Follow Camera | Build page and Add menu |
+| 679 plants | Land and Plant modes with their boxes, map card drawing row, plant settings | both modes in the mode list; their boxes dock on the sidebar's Tool page like Sculpt's; plant settings on the Object page |
+| 671 windows (on main) | Add > Windows | Add menu and search |
+
+679's fold of the mode buttons is not needed: the modes are one list here. The app's name is read from one place, so the
+rename to Orrastra (after this PR) is one edit. The village builder is not approved and gets no space reserved.
+
 ## Out of scope
 
 New simulation, renderer or character features. The Orrastra rename. Other threads' open work (cameras, fire,
