@@ -1,0 +1,661 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Nodes for plants, the climate they live in, and the signs of life round them (docs/PLANTS.md).
+
+A ``plant`` wire carries a recipe: a species (numbers only), its age and seed, and what was cut from it. Nothing is grown
+until Grow Plant or a scatter of plants asks. A ``climate`` wire carries areas of climate and the time of year."""
+
+from __future__ import annotations
+
+import inspect
+import re
+from dataclasses import dataclass, fields, replace
+
+import numpy as np
+
+from .. import climate as C
+from ..plants import rules as R
+from ..plants import signs as SG
+from ..plants import species as SP
+from ..plants.communities import COMMUNITIES, community
+from ..plants.grow import Around
+from ..plants.plant import State, plant, summer
+from ..plants.presets import preset, presets
+from ..plants.shape import LEVELS, geometry
+from ..plants.skeleton import Skeleton
+from ..plants.species import PARTS, PlantError, Species
+from ..plants.stand import Mix, Now, grown, lay
+from ..scatter import Layer
+from . import instances as I
+from .geometry import Geometry
+from .nodegraph import GraphError, Socket
+from .scatter_nodes import (BEFORE, GROUND, HAND, MAPS, RULES, OwnMap, Below, box_of, box_param, flag, from_json, ground_of, maps_of, num, pick,
+                            placed_of, rules_in, said, text, vec, whole)  # fmt: skip
+from .value_geo_nodes import GEO, geo_node
+
+PLANT = Socket("plant", "plant")
+PLANTS = Socket("plants", "plant", multi=True)
+CLIMATE = Socket("climate", "climate")
+FIELD = Socket("trunk", "field")
+PART_LABEL = {"crown": "Crown", "branching": "Branching", "wood": "Wood and bark", "leaf": "Leaf", "flower": "Flower and fruit", "herb": "Low plant", "needs": "Needs", "rules": "Rules"}
+
+
+# -- every setting of a plant, by name --------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Setting:
+    path: str  # leaf.length, crown.shape.2, rules.length.1
+    default: object
+    help: str = ""
+    choices: tuple = ()
+
+
+CHOICES = {"branching.how": SP.BRANCHING, "branching.order": SP.LEAF_ORDER, "leaf.order": SP.LEAF_ORDER, "leaf.outline": SP.OUTLINES, "leaf.compound": SP.COMPOUND,
+           "wood.bark": SP.BARKS, "flower.kind": SP.FLOWERS, "flower.fruit": SP.FRUITS, "rules.shape": R.SHAPES, "rules.side_shape": R.SHAPES}  # fmt: skip
+
+
+def _notes(cls) -> dict[str, str]:
+    """What the comment beside each field says."""
+    out = {}
+    for line in inspect.getsource(cls).splitlines():
+        m = re.match(r"    (\w+): [^#]+# (.+)", line)
+        if m:
+            out[m[1]] = m[2]
+    return out
+
+
+def _all_settings() -> dict[str, Setting]:
+    out = {}
+    for part, cls in {**PARTS, "rules": R.Rules}.items():
+        notes = _notes(cls)
+        for f in fields(cls):
+            base = cls()
+            v, k = getattr(base, f.name), f"{part}.{f.name}"
+            if isinstance(v, tuple) and len(v) != 3:
+                for i, x in enumerate(v):
+                    out[f"{k}.{i + 1}"] = Setting(f"{k}.{i + 1}", x, notes.get(f.name, ""))
+            else:
+                out[k] = Setting(k, v, notes.get(f.name, ""), tuple(CHOICES.get(k, ())))
+    return out
+
+
+SETTINGS = _all_settings()
+
+
+def read_setting(s: Species, path: str):
+    part, name, *i = path.split(".")
+    v = getattr(R.rules_from(s.rules) if part == "rules" else getattr(s, part), name)
+    return v[int(i[0]) - 1] if i else v
+
+
+def write_setting(s: Species, path: str, v) -> Species:
+    if path not in SETTINGS:
+        raise PlantError(f"a plant has no setting {path!r}")
+    part, name, *i = path.split(".")
+    if i:
+        old = list(read_setting(s, f"{part}.{name}"))
+        old[int(i[0]) - 1] = v
+        v = tuple(old)
+    was = getattr({**PARTS, "rules": R.Rules}[part](), name)
+    if isinstance(was, bool):
+        v = bool(v)
+    elif isinstance(was, int) and not isinstance(v, str):
+        v = int(round(v))
+    if part == "rules":
+        new = {**s.rules, name: v}
+        R.rules_from(new)
+        return replace(s, rules=new)
+    return SP.changed(s, **{part: {name: v}})
+
+
+@dataclass(frozen=True)
+class Recipe:
+    """A plant that hasn't been grown yet."""
+
+    species: Species
+    age: float
+    seed: int = 1
+    vigour: float = 1.0
+    open_: float = 0.2
+    state: State | None = None  # None: full summer
+    cuts: tuple = ()  # ((x, y, z, radius), ...): balls cut out of it
+    below: float = 0.0  # animals have eaten everything lower than this, m
+    above: float = 0.0  # topped at this height; 0: not
+    path: tuple = ()  # what a vine climbs along
+
+    def around(self) -> Around | None:
+        if not self.cuts and self.below <= 0 and self.above <= 0:
+            return None
+        cuts = np.asarray(self.cuts, float).reshape(-1, 4)
+
+        def kept(P):
+            on = np.ones(len(P), bool)
+            for x, y, z, r in cuts:
+                on &= np.linalg.norm(P - [x, y, z], axis=1) > r
+            return on & (P[:, 2] < self.above) if self.above > 0 else on
+
+        return Around(prune=kept if len(cuts) or self.above > 0 else None, eaten=self.below)
+
+    def grow(self, level="near"):
+        L = LEVELS[level] if isinstance(level, str) else level
+        along = np.asarray(self.path, float).reshape(-1, 3) if self.path else None
+        return plant(self.species, self.age, self.seed, self.state, L.detail, L.budget, self.vigour, self.open_, self.around(), along)
+
+
+def need_plant(ctx, G, name="plant") -> Recipe:
+    p = G.get(name)
+    if not isinstance(p, Recipe):
+        raise GraphError(f"node {ctx.node_id!r}: wire a Plant into {name!r}")
+    return p
+
+
+# -- making a plant --------------------------------------------------------------------------------------------------
+@geo_node("plant", "Plant", options={"species": pick("Species", presets(), "oak"), "age": num("Age", 0.0, 0.0, 10_000.0, (0.0, 200.0), "yr", "0: a grown one of its kind", 1.0, 2),
+          "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000), "Another seed, another plant of the same kind"), "vigour": num("Vigour", 1.0, 0.05, 1.5, (0.3, 1.2), help="Size for its age: poor ground gives small trees"),
+          "alone": num("Room round it", 0.2, 0.0, 1.0, (0.0, 1.0), help="0 grew in a dense wood: tall and narrow; 1 alone in the open: wide and low"),
+          "settings": text("Own settings", "", 'Any setting that differs from the species, as JSON: {"leaf.length": 0.2} (the Plant panel writes them)', 200_000)},
+          geos=(), outs=(PLANT,), category="plants", cls="geometry", wanted=False, summary="{species}, {age}")  # fmt: skip
+def _plant(G, S, p, ctx):
+    """A plant to start from. Every number that makes it an oak or a fern can be changed, here or with Change Plant."""
+
+    def make():
+        s = preset(p["species"])
+        for k, v in from_json(p["settings"], "the plant's own settings", {}).items():
+            s = write_setting(s, k, tuple(v) if isinstance(v, list) else v)
+        return Recipe(s, p["age"] or s.age, p["seed"], p["vigour"], p["alone"])
+
+    return said(ctx, make)
+
+
+@geo_node("plant_change", "Change Plant", options={"setting": pick("Setting", SETTINGS, "leaf.length", "Which of its numbers. A last number is the level of branch or the place in a list"),
+          "how": pick("How", ("set to", "times", "plus"), "times"), "value": num("Value", 1.0, -1e6, 1e6, (0.0, 2.0), dec=4), "colour": vec("Colour", (0.1, 0.2, 0.05), help="For settings that are colours", soft=(0.0, 1.0), lo=0.0),
+          "word": text("Word", "", "For settings that are a choice, such as leaf.outline", 60)},
+          geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="{setting} {how} {value}")  # fmt: skip
+def _change(G, S, p, ctx):
+    """Changes one setting of a plant. The value can be animated or come from an expression, and nodes can follow each other."""
+
+    def make():
+        r = need_plant(ctx, G)
+        k = SETTINGS[p["setting"]]
+        old = read_setting(r.species, k.path)
+        if isinstance(old, str):
+            if k.choices and p["word"].strip() not in k.choices:
+                raise PlantError(f"{k.path} is one of {', '.join(k.choices)}")
+            v = p["word"].strip()
+        elif isinstance(old, tuple):
+            v = tuple(np.asarray(p["colour"], float) if p["how"] == "set to" else np.asarray(old) * p["value"] if p["how"] == "times" else np.asarray(old) + p["value"])
+        else:
+            v = {"set to": p["value"], "times": old * p["value"], "plus": old + p["value"]}[p["how"]]
+        return replace(r, species=write_setting(r.species, k.path, v))
+
+    return said(ctx, make)
+
+
+@geo_node("plant_blend", "Blend Plants", options={"mix": num("Mix", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 the first plant, 1 the second"), "name": text("Name", "", "What the new kind is called", 60)},
+          geos=(Socket("a", "plant"), Socket("b", "plant")), outs=(PLANT,), category="plants", cls="geometry", summary="{mix} of the way from one to the other")  # fmt: skip
+def _blend(G, S, p, ctx):
+    """A species between two others: every number is mixed; choices such as the bark's kind come from the nearer one."""
+    a, b = need_plant(ctx, G, "a"), need_plant(ctx, G, "b")
+    return said(ctx, lambda: replace(a, species=blend(a.species, b.species, p["mix"], p["name"].strip()), age=a.age * (b.age / a.age) ** p["mix"]))
+
+
+def blend(a: Species, b: Species, t: float, name: str = "") -> Species:
+    near = a if t < 0.5 else b
+    out = {}
+    for part in PARTS:
+        x, y, n = getattr(a, part), getattr(b, part), getattr(near, part)
+        kw = {}
+        for f in fields(type(x)):
+            u, v = getattr(x, f.name), getattr(y, f.name)
+            if isinstance(u, str) or isinstance(u, bool):
+                kw[f.name] = getattr(n, f.name)
+            elif isinstance(u, tuple):
+                kw[f.name] = tuple(float(i + (j - i) * t) for i, j in zip(u, v, strict=True))
+            else:
+                w = u + (v - u) * t
+                kw[f.name] = int(round(w)) if isinstance(u, int) and isinstance(v, int) else float(w)
+        out[part] = type(x)(**kw)
+    ra, rb = R.rules_from(a.rules), R.rules_from(b.rules)
+    both = a.branching.how == b.branching.how == "rules"
+    rules = dict(near.rules)
+    if both:
+        for f in fields(R.Rules):
+            u, v = getattr(ra, f.name), getattr(rb, f.name)
+            if isinstance(u, (str, bool)):
+                rules[f.name] = u if t < 0.5 else v
+            elif isinstance(u, tuple):
+                rules[f.name] = tuple(float(i + (j - i) * t) for i, j in zip(u, v, strict=True))
+            else:
+                w = u + (v - u) * t
+                rules[f.name] = int(round(w)) if isinstance(u, int) else float(w)
+    s = replace(near, name=name or f"{a.name} and {b.name}", latin="", measured="", source="", age=a.age * (b.age / a.age) ** t, most_age=a.most_age * (b.most_age / a.most_age) ** t, rules=rules, **out)
+    SP.check(s)
+    return s
+
+
+@geo_node("plant_trim", "Trim Plant", options={"cuts": text("Cuts", "", "Balls cut out of it, as JSON [[x, y, z, radius], ...] in the plant's own metres (the Trim brush writes them)", 2_000_000),
+          "below": num("Eaten below", 0.0, 0.0, 100.0, (0.0, 3.0), "m", "A browse line: leaves and twigs lower than this are gone"), "above": num("Topped at", 0.0, 0.0, 1000.0, (0.0, 30.0), "m", "0: not topped")},
+          geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="Trimmed")  # fmt: skip
+def _trim(G, S, p, ctx):
+    """Cuts branches away by hand, at a browse line or at the top. A plant that competes for light fills the gap."""
+
+    def make():
+        r = need_plant(ctx, G)
+        cuts = from_json(p["cuts"], "the cuts", [])
+        if any(len(c) != 4 for c in cuts):
+            raise PlantError("each cut is [x, y, z, radius]")
+        return replace(r, cuts=r.cuts + tuple(tuple(map(float, c)) for c in cuts), below=max(r.below, p["below"]), above=p["above"] or r.above)
+
+    return said(ctx, make)
+
+
+@geo_node("plant_season", "Plant Season", options={"by": pick("From", ("climate", "hand"), "climate", "climate: from the climate and the date wired in; hand: from the numbers below"),
+          "place": vec("Place", (0.0, 0.0, 0.0), "m", "Where it stands, for a climate with areas", (-1000.0, 1000.0)),
+          **{k: num(label, d, 0.0, 1.0, (0.0, 1.0), help=h) for k, label, d, h in (("open", "Leaves open", 1.0, ""), ("left", "Leaves left", 1.0, ""), ("turned", "Turned", 0.0, "Autumn colour"),
+          ("flower", "In flower", 0.0, ""), ("fruit", "In fruit", 0.0, ""), ("dry", "Dried out", 0.0, ""), ("health", "Health", 1.0, ""))}},
+          geos=(PLANT, CLIMATE), outs=(PLANT,), category="plants", cls="geometry", summary="Season from {by}")  # fmt: skip
+def _season(G, S, p, ctx):
+    """What time of year it is for the plant: buds, blossom, leaf, fruit, autumn colour, bare twigs."""
+
+    def make():
+        r = need_plant(ctx, G)
+        if p["by"] == "hand":
+            return replace(r, state=State(**{k: float(p[k]) for k in ("open", "left", "turned", "flower", "fruit", "dry", "health")}))
+        w = weather_in(G)
+        h = C.here(list(w.areas), [p["place"][0]], [p["place"][1]], [p["place"][2]], maps=w.map)
+        fit = float(C.fits(r.species, h)[0])
+        s = {k: float(v[0]) for k, v in C.season(r.species, h, w.when, w.year).items()}
+        return replace(r, state=State(**s, health=min(p["health"], max(0.15, min(1.0, 0.45 + 0.7 * fit)))), vigour=r.vigour * float(C.vigour(fit)))
+
+    return said(ctx, make)
+
+
+@geo_node("grow_plant", "Grow Plant", options={"level": pick("Detail", LEVELS, "near", "close: every leaf finely made; near; middle; far"), "trunk": flag("Trunk as field model", True, "Thick wood comes out of 'trunk' with real bark in its shape; the geometry has the rest"),
+          "cell": num("Trunk detail", 0.008, 0.001, 1.0, (0.003, 0.05), "m", "Size of the trunk's bricks' cells", 0.001, 4), "leaves": whole("Leaves at most", 0, 0, 2_000_000, (0, 100_000), "0: what the detail level has. Fewer leaves are larger ones, with the same area in all"),
+          "sides": whole("Sides of twigs", 0, 0, 64, (0, 16), "0: what the detail level has")},
+          geos=(PLANT,), outs=(GEO, FIELD, Socket("wood", "geometry")), category="plants", cls="geometry", copies=True, summary="{level}")  # fmt: skip
+def _grow(G, S, p, ctx):
+    """Grows the plant: its leaves, flowers and thin wood as geometry with looks, its trunk and limbs as a field model with real
+    bark, and its wood as plain curves for your own nodes."""
+
+    def make():
+        r = need_plant(ctx, G)
+        L = LEVELS[p["level"]]
+        L = replace(L, budget=p["leaves"] or L.budget, sides=p["sides"] or L.sides)
+        P = r.grow(L)
+        field, thinner = None, np.inf
+        if p["trunk"] and P.wood is not None and len(P.wood) and r.species.form in ("tree", "palm"):
+            field, thinner = trunk_field(ctx.node_id, r, P.wood, p["cell"])
+        return geometry(P, L, thinner), field, wood_curves(P.wood)
+
+    return said(ctx, make)
+
+
+def trunk_field(node: str, r: Recipe, sk: Skeleton, cell: float):
+    """The thick wood as a field model, and the radius under which wood is left to the mesh."""
+    import hashlib
+
+    from splatchar.model.recipe import EXTERNALS
+
+    from ..fields.model import FieldModel
+    from ..plants.wood import bake
+    from .import_nodes import StoreShape
+
+    thinnest = 2.2 * cell
+    if float(sk.R.max()) < 1.5 * thinnest:
+        return None, np.inf
+    key = hashlib.sha1(repr((r, cell)).encode() + sk.P.tobytes() + sk.R.tobytes()).hexdigest()[:20]
+    shape = EXTERNALS.get("import-plant-" + key)
+    if shape is None:
+        st, thinnest = bake(r.species, sk, cell, r.seed, thinnest)
+        shape = StoreShape(st, "plant-" + key).register()
+    return FieldModel({node: {"kind": "external", "ref": shape.ref}}, node), thinnest
+
+
+def wood_curves(sk: Skeleton | None) -> Geometry:
+    """Branches as open curves with ``radius``, ``order`` (0 the trunk) and ``born`` (0 sprout .. 1 now)."""
+    if sk is None or len(sk) < 2:
+        return Geometry()
+    kid = np.full(len(sk), -1)
+    j = np.flatnonzero((sk.parent >= 0) & sk.main)
+    kid[sk.parent[j]] = j
+    P, polys, at = [], [], 0
+    for s in np.flatnonzero((sk.parent < 0) | ~sk.main):
+        line = [sk.parent[s]] if sk.parent[s] >= 0 else []
+        i = s
+        while i >= 0:
+            line.append(i)
+            i = kid[i]
+        if len(line) > 1:
+            P.append(line)
+            polys.append(np.arange(at, at + len(line)))
+            at += len(line)
+    if not P:
+        return Geometry()
+    i = np.concatenate(P)
+    g = Geometry.from_polys(sk.P[i], polys, closed=False)
+    for name, v in (("radius", sk.R), ("born", sk.born)):
+        g.set_attrib("point", name, v[i], type="float")
+    g.set_attrib("point", "order", sk.order[i], type="int")
+    return g
+
+
+@geo_node("plant_vine", "Vine on a Path", geos=(PLANT, Socket("path", "geometry")), outs=(PLANT,), category="plants", cls="geometry", summary="Climbs along a curve")
+def _vine(G, S, p, ctx):
+    """Lets a vine climb along a curve: up a trunk, over a wall, along a rope."""
+    r, g = need_plant(ctx, G), G.get("path")
+    if r.species.form != "vine":
+        raise GraphError(f"node {ctx.node_id!r}: {r.species.name} doesn't climb; use ivy, liana or a plant whose form is a vine")
+    from .scatter_nodes import curves_of
+
+    lines = curves_of(I.real(g)) if g is not None else []
+    if not lines:
+        raise GraphError(f"node {ctx.node_id!r}: wire a curve into 'path'")
+    return replace(r, path=tuple(map(float, max(lines, key=len).ravel())))
+
+
+# -- climate ---------------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Weather:
+    """Areas of climate and the time of year."""
+
+    areas: tuple
+    when: float = 0.5
+    year: C.Year = C.EARTH
+    maps: tuple = ()  # OwnMaps the areas use
+
+    def map(self, name, x, y):
+        return maps_of(self.maps)(name, x, y)
+
+
+def weather_in(G) -> Weather:
+    w = G.get("climate")
+    return w if isinstance(w, Weather) else Weather(({"climate": "temperate"},), 0.5)
+
+
+_CLIMATE = {"kind": pick("Climate", C.KINDS, "temperate"), "own": flag("Own numbers", help="Use the numbers below in place of the kind's"), "warm": num("Mean of the year", 10.0, -80.0, 80.0, (-20.0, 35.0), "°C", step=0.5, dec=1),
+            "swing": num("Summer above it", 9.0, 0.0, 80.0, (0.0, 25.0), "°C", step=0.5, dec=1), "wet": num("Moisture", 0.6, 0.0, 1.0, (0.0, 1.0), help="0 desert, 1 swamp"), "wet_swing": num("Wetter in summer", 0.0, -1.0, 1.0, (-0.5, 0.5), help="Below 0: dry summers"),
+            "latitude": num("Latitude", 50.0, -90.0, 90.0, (-90.0, 90.0), "°", "Day length; below 0 the seasons are turned round", 1.0, 1)}  # fmt: skip
+
+
+def _numbers(p) -> dict:
+    out = {"kind": p["kind"]}
+    if p["own"]:
+        out |= {k: p[k] for k in ("warm", "swing", "wet", "wet_swing", "latitude")}
+    return out
+
+
+@geo_node("climate", "Climate", options={**_CLIMATE, "by_height": num("Colder with height", 6.5, 0.0, 100.0, (0.0, 12.0), "°C/km", "0: height makes no difference", 0.5, 1), "ground": num("Given at height", 0.0, -20_000.0, 20_000.0, (0.0, 3000.0), "m", step=10.0, dec=0),
+          "by_sun": num("Warmer on sunny slopes", 0.0, 0.0, 30.0, (0.0, 5.0), "°C", step=0.1, dec=1), "month": whole("Month", 7, 1, 12, (1, 12)), "day": num("Day", 1.0, 1.0, 31.0, (1.0, 31.0), step=1.0, dec=1),
+          "year_days": num("Days in a year", 365.25, 1.0, 1e5, (100.0, 1000.0), help="For other worlds", step=1.0), "tilt": num("Tilt of the world", 23.44, 0.0, 90.0, (0.0, 45.0), "°", "0: no seasons in day length", 0.5)},
+          geos=(), outs=(CLIMATE,), category="plants", cls="terrain", wanted=False, summary="{kind}, day {day} of month {month}")  # fmt: skip
+def _climate(G, S, p, ctx):
+    """What it is like here, as plain data, and the date. Plants, snow and dry grass follow it; nothing is simulated. Animate the
+    month and day to run through a year."""
+    c = _numbers(p) | {"by_height": p["by_height"] / 1000.0, "ground": p["ground"], "by_sun": p["by_sun"]}
+    before = (31, 28.25, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    when = (sum(before[: p["month"] - 1]) + p["day"] - 1) / 365.25 % 1.0
+    return said(ctx, lambda: Weather(({"climate": C.climate(c)},), when, C.Year(p["year_days"], p["tilt"])))
+
+
+@geo_node("climate_area", "Climate Area", options={**_CLIMATE, "shape": pick("Area", ("circle", "outline", "map"), "circle", "map: wherever your own map is strong"), "at": vec("Middle", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)),
+          "size": num("Radius", 100.0, 0.0, 1e6, (1.0, 5000.0), "m", step=1.0, dec=1), "outline": text("Outline", "", '"x y; x y; x y" in metres', 400_000), "soft": num("Soft edge", 50.0, 0.0, 1e6, (0.0, 1000.0), "m", "Over this much one climate becomes the other", 1.0, 1)},
+          geos=(CLIMATE, Socket("map", "own_map")), outs=(CLIMATE,), category="plants", cls="terrain", summary="{kind} in a {shape}")  # fmt: skip
+def _climate_area(G, S, p, ctx):
+    """Another climate in a part of the land. Areas blend into each other at their edges."""
+
+    def make():
+        w = weather_in(G)
+        first = w.areas[0]["climate"]
+        a = {"climate": replace(C.climate(_numbers(p)), by_height=first.by_height, by_sun=first.by_sun, ground=first.ground), "soft": p["soft"]}
+        maps = w.maps
+        if p["shape"] == "circle":
+            a |= {"at": tuple(p["at"][:2]), "size": p["size"]}
+        elif p["shape"] == "outline":
+            from .scatter_nodes import _points
+
+            a["points"] = tuple(tuple(q[:2]) for q in _points(p["outline"]))
+            if len(a["points"]) < 3:
+                raise PlantError("an outline needs three points or more: 'x y; x y; x y'")
+        else:
+            m = G.get("map")
+            if not isinstance(m, OwnMap):
+                raise PlantError("wire your map in to use it as the area")
+            a["map"], maps = m.name, (*maps, m)
+        return replace(w, areas=(*w.areas, a), maps=maps)
+
+    return said(ctx, make)
+
+
+@geo_node("climate_ground", "Climate to Attributes", geos=(GEO, CLIMATE), category="plants", copies=True, summary="snow, dry, warm and wet on every point")
+def _climate_ground(G, S, p, ctx):
+    """Writes the climate of the day on every point: ``snow`` (0..1), ``dry`` (0..1, how brown the grass is), ``warm`` (°C now) and
+    ``wet`` (0..1), so the ground's look can follow the same seasons as the plants."""
+    g, w = G["geometry"].copy(), weather_in(G)
+    if not g.count("point"):
+        return g
+    from .value_use import normals
+
+    P = np.asarray(g.P, float)
+    N = normals(g, "point") if g.count("prim") else None
+    h = said(ctx, lambda: C.here(list(w.areas), P[:, 0], P[:, 1], P[:, 2], N, maps=w.map))
+    for k, v in (("snow", C.snow(h, w.when, w.year)), ("dry", C.dryness(h, w.when, w.year)), ("warm", C.warmth(h.warm, h.swing, h.latitude, w.when, w.year)), ("wet", C.moisture(h, w.when, w.year))):
+        g.set_attrib("point", k, v, type="float")
+    return g
+
+
+# -- many plants ------------------------------------------------------------------------------------------------------
+def now_of(ctx, w: Weather, by_camera: bool, fine: float) -> Now:
+    eye = tuple(ctx.view["eye"]) if by_camera and ctx.view else None
+    return Now(list(w.areas), w.when, w.year, eye, fine, w.map)
+
+
+_MANY = {"by_camera": flag("Simpler far away", True, "Plants far from the render camera are made more simply"), "fine": num("Detail", 1.0, 0.05, 20.0, (0.25, 4.0), help="Above 1, more detail further away"), **box_param()}
+
+
+@geo_node("grow_plants", "Scatter Plants", options={"name": text("Layer name", "trees", "", 60), "shares": text("Shares", "", "How many of each plant, in the order they are wired: 3, 1. Empty: all the same"),
+          "per_ha": num("Plants a hectare", 300.0, 0.0, 1e9, (0.0, 5000.0), help="A grown wood has 200 to 1,200 trees; shrubs, 1,000 to 10,000", step=10.0, dec=1), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
+          "patch": num("In patches of", 0.0, 0.0, 100.0, (0.0, 4.0), "m", "For grass and other low plants: squares this wide are laid side by side; 0: every plant by itself"), "tufts": num("Plants a m² in them", 22.0, 0.0, 10_000.0, (1.0, 200.0), step=1.0, dec=1),
+          "seen_to": num("Small plants to", 0.0, 0.0, 1e6, (0.0, 1000.0), "m", "Fades them out by this distance from the camera; 0: never", 1.0, 0), "smallest": num("Smallest", 0.45, 0.02, 10.0, (0.05, 1.0), help="Share of a grown one's size"), "largest": num("Largest", 1.0, 0.02, 10.0, (0.05, 1.5)),
+          "room": num("Room of its own", 0.5, 0.0, 10.0, (0.0, 1.5), help="1: crowns just touch"), "patches": num("Kinds gather in", 20.0, 0.0, 1e5, (0.0, 200.0), "m", "The same species grows together in patches this large"), "clump": num("Clumps", 0.0, 0.0, 1.0, (0.0, 1.0)), "clump_size": num("Clump size", 15.0, 0.01, 1e5, (1.0, 100.0), "m"),
+          "lean": num("Lean", 2.0, 0.0, 90.0, (0.0, 20.0), "°"), "seeds": whole("Shapes of each", 3, 1, 1000, (1, 12), "How many different plants of the same age and kind"), "ages": whole("Ages of each", 3, 1, 100, (1, 8)), "spread": num("Seasons differ by", 7.0, 0.0, 100.0, (0.0, 20.0), "days"),
+          **_MANY, "by_hand": (HAND, "")},
+          geos=(PLANTS, *GROUND, CLIMATE, RULES, MAPS, BEFORE), category="plants", copies=True, wanted=False, summary="{name}: {per_ha} a hectare")  # fmt: skip
+def _grow_plants(G, S, p, ctx):
+    """Scatters plants where the climate lets them live. Each has its own size, health and time of year; those that look alike
+    share a shape, so a forest stays light. Rules and earlier layers work as in Scatter Things."""
+
+    def make():
+        ps = [r for r in G["plants"] or [] if isinstance(r, Recipe)]
+        if not ps:
+            raise PlantError("wire one plant or more into 'plants'")
+        w = [float(v) for v in p["shares"].replace(",", " ").split()] or [1.0] * len(ps)
+        where, near, own = rules_in(G["rules"])
+        L = Layer(p["name"].strip() or "plants", p["per_ha"] * 1e-4, seed=p["seed"], weights=tuple(w), where=where, near=near, room=p["room"], patches=p["patches"], clump=p["clump"], clump_size=p["clump_size"],
+                  lean=p["lean"], by_hand=from_json(p["by_hand"], "the hand edits", {}))  # fmt: skip
+        m = Mix(L.name, tuple(replace(r.species, age=r.age) for r in ps), L, p["seeds"], p["ages"], (min(p["smallest"], p["largest"]), max(p["smallest"], p["largest"])), 0.0, float(np.mean([r.open_ for r in ps])),
+                p["patch"], p["tufts"], p["seen_to"], p["spread"])  # fmt: skip
+        return _stand(G, ctx, p, [m], own)
+
+    return said(ctx, make)
+
+
+def _stand(G, ctx, p, mixes, own=()):
+    w = weather_in(G)
+    maps = maps_of([*(G["maps"] or []), *own, *w.maps])
+    ground, now = ground_of(G, "surface", box_of(p, G), maps=maps), replace(now_of(ctx, w, p["by_camera"], p["fine"]), maps=maps)
+    down, out = placed_of(G["before"]), []
+    for m in mixes:
+        d = lay(ground, m, now, down)
+        down.append(d)
+        out.append(grown(d, m, now))
+    out = [g for g in out if g.count("point")]
+    return Geometry.merge(out) if len(out) > 1 else out[0] if out else Geometry()
+
+
+@geo_node("plant_community", "Plant Community", options={"kind": pick("Community", COMMUNITIES, "broadleaf forest"), "density": num("Density", 1.0, 0.0, 100.0, (0.0, 2.0), help="1: as it is found in nature"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
+          "layers": text("Layers", "", "Only these of its layers, such as: trees, grass. Empty: all", 400), "grass_to": num("Low plants to", 140.0, 0.0, 1e6, (0.0, 1000.0), "m", "Distance from the camera by which grass has faded out; 0: never", 1.0, 0), **_MANY},
+          geos=(*GROUND, CLIMATE, RULES, MAPS, BEFORE), category="plants", copies=True, wanted=False, summary="{kind}")  # fmt: skip
+def _community(G, S, p, ctx):
+    """A whole plant community at once: trees, young trees, shrubs, the forest floor and grass, laid in that order. For your own
+    mix, use Scatter Plants."""
+
+    def make():
+        want = [x.strip() for x in p["layers"].split(",") if x.strip()]
+        ms = community(p["kind"])
+        if want and (bad := set(want) - {m.name for m in ms}):
+            raise PlantError(f"{p['kind']} has no layer {', '.join(sorted(bad))}; it has {', '.join(m.name for m in ms)}")
+        where, near, own = rules_in(G["rules"])
+        out = []
+        for k, m in enumerate(ms):
+            if want and m.name not in want:
+                continue
+            L = replace(m.layer, density=m.layer.density * p["density"], seed=p["seed"] + 1000 * k, where=(*m.layer.where, *where), near=(*m.layer.near, *near))
+            out.append(replace(m, layer=L, tufts=m.tufts * p["density"], seen_to=p["grass_to"] if m.seen_to else 0.0))
+        return _stand(G, ctx, p, out, own)
+
+    return said(ctx, make)
+
+
+# -- signs of life and age -------------------------------------------------------------------------------------------
+def _joined(pieces) -> Geometry:
+    from ..plants.shape import _geo
+
+    gs = [_geo(q) for q in pieces if len(q.T)]
+    return Geometry.merge(gs) if len(gs) > 1 else gs[0] if gs else Geometry()
+
+
+@geo_node("dead_wood", "Dead Wood", options={"kind": pick("Kind", ("fallen tree", "stump", "standing dead tree", "broken branch"), "fallen tree"), "how": pick("Came down", SG.HOWS, "uprooted", "uprooted with its roots, snapped off in a storm, or cut"),
+          "by": pick("Age from", ("stage", "years"), "stage"), "stage": whole("Stage of rot", 1, 1, 5, (1, 5), "1 just down, 2 twigs gone, 3 bark coming off and moss, 4 soft and sinking, 5 a mossy bank"), "years": num("Years dead", 5.0, 0.0, 10_000.0, (0.0, 100.0), "yr", step=1.0, dec=1),
+          "warm": num("Climate's mean", 10.0, -40.0, 50.0, (-10.0, 30.0), "°C", "Wood rots faster where it is warm"), "break_at": num("Broke at", 0.0, 0.0, 200.0, (0.0, 10.0), "m", "Height of the break or cut; 0: by chance"), "hung": num("Leans", 0.0, 0.0, 80.0, (0.0, 60.0), "°", "It hangs in its neighbours instead of lying flat"),
+          "top": num("Top gone", 0.0, 0.0, 0.95, (0.0, 0.9), help="Of a standing dead tree"), "charred": num("Burnt", 0.0, 0.0, 1.0, (0.0, 1.0)), "branch": num("Branch radius", 0.03, 0.002, 1.0, (0.01, 0.15), "m", dec=3),
+          "grown_over": flag("Things grow on it", True, "Bracket fungus, moss and young trees, as its stage has them")},
+          geos=(PLANT,), outs=(GEO,), category="plants", cls="geometry", copies=True, summary="{kind}, stage {stage}")  # fmt: skip
+def _dead(G, S, p, ctx):
+    """Fallen trees fresh or old, stumps, dead trees still standing and branches on the ground, from any plant with wood. It lies
+    along x from its foot."""
+
+    def make():
+        r = need_plant(ctx, G)
+        s = r.species
+        if s.form != "tree":
+            raise PlantError(f"{s.name} has no wood to fall")
+        stage = p["stage"] if p["by"] == "stage" else SG.stage_of(p["years"], p["warm"], s.trunk(r.age) / 100)
+        grows = {}
+        if p["kind"] == "fallen tree":
+            f = SG.fallen(s, r.age, r.seed, stage, p["how"], p["break_at"], p["hung"], r.vigour)
+            pieces, grows = f.pieces, f.grows
+        elif p["kind"] == "stump":
+            f = SG.stump(s, r.age, r.seed, stage, "cut" if p["how"] == "cut" else "snapped", p["break_at"])
+            pieces, grows = f.pieces, f.grows
+        elif p["kind"] == "standing dead tree":
+            pieces = SG.snag(s, r.age, r.seed, stage, p["top"], p["charred"], r.vigour)
+        else:
+            pieces = SG.limb(s, r.age, r.seed, stage, p["branch"])
+        g = _joined(pieces)
+        return on_it(g, grows, r.seed) if p["grown_over"] and grows else g
+
+    return said(ctx, make)
+
+
+def on_it(g: Geometry, grows: dict, seed: int) -> Geometry:
+    """What grows on dead wood, as copies beside it."""
+    from ..plants.shape import made
+    from ..scatter.rules import _spin
+
+    kinds = {"bracket fungus": ("bracket fungus", 1.0), "moss": ("moss", 1.0), "sapling": ("spruce", 0.0)}
+    out = [g]
+    for name, (P, N) in grows.items():
+        if not len(P):
+            continue
+        s = preset(kinds[name][0])
+        age = 6.0 if name == "sapling" else s.age
+        refs = [made(s, age, 5 * seed + k, summer(s), "middle") for k in range(3)]
+        rng = np.random.default_rng([seed, len(P), 17])
+        n = len(P)
+        up = np.array([0.0, 0.0, 1.0])
+        if name == "bracket fungus":  # shelves stand out level from the side they grow on
+            x = N * [1, 1, 0]
+            x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-6)
+            A = np.stack([x, np.cross(np.tile(up, (n, 1)), x), np.tile(up, (n, 1))], 2)
+        else:
+            z = N * kinds[name][1] + up * (1 - kinds[name][1])
+            z /= np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-6)
+            x = np.cross([0.0, 1.0, 0.0], z)
+            x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-6)
+            A = _spin(z, rng.uniform(0, 6.283, n)) @ np.stack([x, np.cross(z, x), z], 2)
+        out.append(I.make(Geometry.from_points(P), refs, rng.integers(0, 3, n), A * rng.uniform(0.6, 1.3, n)[:, None, None]))
+    return Geometry.merge(out) if len(out) > 1 else g
+
+
+@geo_node("life_sign", "Sign of Life", options={"kind": pick("Kind", ("leaf litter", "burrow", "nest", "footprint"), "leaf litter"), "size": num("Size", 0.0, 0.0, 100.0, (0.0, 2.0), "m", "Width of the litter, radius of the hole or nest, length of the print; 0: usual", dec=3),
+          "cover": num("Cover", 0.8, 0.0, 4.0, (0.0, 1.5), help="Of the litter; above 1 leaves lie on each other"), "animal": pick("Print of", SG.MARKS, "paw"), "deep": num("Depth", 0.02, 0.0, 1.0, (0.0, 0.1), "m", "Of the print", dec=3),
+          "ground": vec("Ground's colour", (0.11, 0.075, 0.045), help="For earth and prints", soft=(0.0, 1.0), lo=0.0, hi=1.0), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+          geos=(PLANT,), outs=(GEO,), category="plants", cls="geometry", wanted=False, summary="{kind}")  # fmt: skip
+def _sign(G, S, p, ctx):
+    """Small things that show a place is lived in: fallen leaves of the plant wired in, a burrow with its earth, a nest, a
+    footprint. Scatter them like anything else."""
+
+    def make():
+        r = G.get("plant")
+        s = r.species if isinstance(r, Recipe) else preset("oak")
+        k, z = p["kind"], p["size"]
+        if k == "leaf litter":
+            return _joined(SG.litter(s, z or 1.0, p["cover"], p["seed"]))
+        if k == "burrow":
+            return _joined(SG.burrow(s, z or 0.12, p["seed"], p["ground"]))
+        if k == "nest":
+            return _joined(SG.nest(s, z or 0.1, p["seed"]))
+        return _joined(SG.track(s, p["animal"], z or 0.09, p["deep"], p["seed"], p["ground"]))
+
+    return said(ctx, make)
+
+
+@geo_node("footprints", "Footprints on a Line", options={"stride": num("Stride", 0.6, 0.02, 20.0, (0.1, 2.0), "m"), "side": num("Feet apart", 0.08, 0.0, 5.0, (0.0, 0.5), "m"), "feet": pick("Feet", ("2", "4"), "4"), "times": whole("Animals", 1, 1, 100, (1, 10)),
+          "wander": num("Off the line", 0.1, 0.0, 10.0, (0.0, 1.0), "m"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+          geos=(Socket("line", "geometry"), Socket("print", "geometry", multi=True), *GROUND), category="plants", copies=True, summary="Steps of {stride}")  # fmt: skip
+def _footprints(G, S, p, ctx):
+    """Puts prints where feet came down along a trail or any curve, left and right in turn."""
+    from ..scatter.rules import _spin
+    from ..scatter.trails import steps
+    from .scatter_nodes import curves_of
+
+    def make():
+        things = [g for g in G["print"] or [] if g is not None and g.count("point")]
+        if not things:
+            raise PlantError("wire a print in (Sign of Life makes them)")
+        line = I.real(G["line"])
+        try:
+            ground = ground_of(G)
+            ground = ground if hasattr(ground, "at") else Below(ground)
+        except ValueError:
+            ground = _OnLine(np.concatenate(curves_of(line)))
+        Ps, As = [], []
+        rng = np.random.default_rng([p["seed"], 3])
+        for c in curves_of(line):
+            for k in range(p["times"]):
+                off = rng.normal(0, p["wander"], 2)
+                P, N, turn = steps(c[:, :2] + off, ground, p["stride"], p["side"], p["seed"] + 7 * k, int(p["feet"]))
+                x = np.cross(np.tile([0.0, 1.0, 0.0], (len(N), 1)), N)
+                x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+                Ps.append(P)
+                As.append(_spin(N, turn) @ np.stack([x, np.cross(N, x), N], 2))
+        P, A = np.concatenate(Ps), np.concatenate(As)
+        return I.make(Geometry.from_points(P), things, np.arange(len(P)) % len(things), A)
+
+    return said(ctx, make)
+
+
+class _OnLine:
+    """Without ground: the height of the line itself."""
+
+    def __init__(self, P):
+        self.P = P
+
+    def at(self, x, y):
+        from scipy.spatial import cKDTree
+
+        i = cKDTree(self.P[:, :2]).query(np.stack([x, y], 1))[1]
+        return np.stack([x, y, self.P[i, 2]], 1), np.tile([0.0, 0.0, 1.0], (len(x), 1)), {}
+
+
+NODES = ("plant", "plant_change", "plant_blend", "plant_trim", "plant_season", "grow_plant", "plant_vine", "climate", "climate_area", "climate_ground", "grow_plants", "plant_community",
+         "dead_wood", "life_sign", "footprints")  # fmt: skip

@@ -28,6 +28,7 @@ class Around:
     blocked: object = None  # f(P) -> bool, where it can't grow
     ground: object = None  # f(x, y) -> height, for hanging branches; None: flat at 0
     prune: object = None  # f(P) -> bool, what is kept (a shape the tree is cut to)
+    eaten: float = 0.0  # animals took every twig lower than this, m; limbs too thick to bite stay
 
 
 def crown_radius(profile, u: np.ndarray) -> np.ndarray:

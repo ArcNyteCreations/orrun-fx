@@ -115,6 +115,5 @@ def made(s: Species, age: float, seed: int, state: State, level: str, vigour: fl
         _MADE[k] = g
         while len(_MADE) > _MOST:
             _MADE.popitem(last=False)
-    else:
-        _MADE.move_to_end(k)
     return g
+

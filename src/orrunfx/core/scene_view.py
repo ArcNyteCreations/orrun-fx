@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 READS = {"scene_camera"}
+MAY_READ = {"scatter_things": ("cull", "fade_to"), "grow_plants": ("by_camera",), "plant_community": ("by_camera",)}  # only with one of these settings on
 FINAL = "scene_final"
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
 
@@ -29,11 +30,16 @@ def for_picture(data: dict) -> dict:
     return {**data, "final": True} if _final.get() else data
 
 
-def key_part(kind: str, category: str, data: dict) -> tuple:
+def sees(kind: str, params: dict | None) -> bool:
+    """Whether a node looks through the camera."""
+    return kind in READS or any((params or {}).get(k) for k in MAY_READ.get(kind, ()))
+
+
+def key_part(kind: str, category: str, data: dict, params: dict | None = None) -> tuple:
     """What a node's content key holds of the view, for the nodes that see it (an asset may hold one)."""
     inside = category == "asset"
     out = ()
-    if data.get("view") is not None and (inside or kind in READS):
+    if data.get("view") is not None and (inside or sees(kind, params)):
         out += (data["view"],)
     if data.get("final") and (inside or kind == FINAL):
         out += ("final",)
@@ -44,7 +50,7 @@ def reads(data: dict | None) -> bool:
     """Whether a node of the graph, or of an asset stored in it, looks through the camera."""
     if not data:
         return False
-    if any(n.get("type") in READS for n in data.get("nodes", {}).values()):
+    if any(sees(n.get("type"), n.get("params")) for n in data.get("nodes", {}).values()):
         return True
     return any(reads(d.get("graph")) for versions in data.get("assets", {}).values() for d in versions.values())
 

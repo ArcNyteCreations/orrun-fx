@@ -161,12 +161,8 @@ def grown(p: Placed, m: Mix, now: Now):
         for i, (a, sd, si, level) in enumerate(kinds):
             q = (k, a, sd, si, level)
             if q not in ref:
-                if m.patch:
-                    g = patch(s, int(sd), states[si], names[level], m.patch, m.tufts, float(years[a]))
-                else:
-                    g = made(s, float(years[a]), int(sd) + 101 * int(a), states[si], names[level], 1.0, m.open_)
                 ref[q] = len(refs)
-                refs.append(g)
+                refs.append((s, int(sd), states[si], names[level], m.patch, m.tufts, float(years[a])) if m.patch else (s, float(years[a]), int(sd) + 101 * int(a), states[si], names[level], 1.0, m.open_))
             r = rows[own == i]
             which[r] = ref[q]
             # the shape stands at its own height; A already holds the share
@@ -175,6 +171,7 @@ def grown(p: Placed, m: Mix, now: Now):
                 A[r] = A[r] * np.stack([np.ones(len(r)), np.ones(len(r)), fix], 1)[:, None, :]
             else:
                 A[r] = A[r] * fix[:, None, None]
+    refs = [patch(*j) if m.patch else made(*j) for j in refs]
     pts = Geometry.from_points(p.P)
     for name, v in (("species", np.array([s.name for s in m.species], object)[p.thing]), ("layer", np.full(n, p.name, object))):
         pts.set_attrib("point", name, v, type="string")

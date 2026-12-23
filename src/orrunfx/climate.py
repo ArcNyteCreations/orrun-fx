@@ -231,7 +231,7 @@ def season(s: Species, h: Here, when: float, year: Year = EARTH, early=0.0) -> d
     never = ~no_winter & (heat[:, -1] < n.bud_heat)
     flower = _ramp(part, fl.at, fl.at + 0.25 * fl.lasts) * (1.0 - _ramp(part, fl.at + 0.75 * fl.lasts, fl.at + fl.lasts))
     fruit = _ramp(part, fl.at + fl.lasts, fl.at + fl.lasts + 0.35) * (1.0 - _ramp(part, 1.0, 1.12))
-    grown, flower, fruit = (np.where(never & ~evergreen, 0.0, a) for a in (grown, flower, fruit))
+    grown, flower, fruit = (np.where(never & (not evergreen), 0.0, a) for a in (grown, flower, fruit))
     dry = dryness(h, when, year)
     if s.form == "grass":  # it doesn't fall, it browns
         dry = np.maximum(dry, 0.75 * _ramp(-warmth(h.warm, h.swing, h.latitude, when, year), -4.0, 6.0))

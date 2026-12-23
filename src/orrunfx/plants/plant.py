@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -69,7 +70,30 @@ def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: f
     else:
         sk = grow(s, age, seed, vigour, open_, around, detail)
         sk.R = radii(sk, s.wood.tip, s.wood.power, max(s.trunk(age) / 200.0 * vigour, s.wood.tip * 1.5) / max(1, b.stems) ** (1.0 / s.wood.power), s.wood.flare, s.wood.flare_height)
-    return bent(sk, b.droop, b.tips_up)
+    sk = bent(sk, b.droop, b.tips_up)
+    if around is not None and (around.prune is not None or around.eaten > 0):  # again, for what hangs into the cut
+        on = (sk.P[:, 2] >= around.eaten) | (sk.R > 0.015) | (sk.order == 0)
+        if around.prune is not None:
+            on &= np.asarray(around.prune(sk.P), bool)
+        sk = sk.only(on | (sk.parent < 0))
+    return sk
+
+
+_WOOD: OrderedDict = OrderedDict()
+
+
+def _kept_wood(s: Species, age: float, seed: int, vigour: float, open_: float) -> Skeleton:
+    """The wood is the same at every distance and in every season, and growing it is most of the work."""
+    k = repr((s, age, int(seed), vigour, open_))
+    sk = _WOOD.get(k)
+    if sk is None:
+        sk = _WOOD[k] = wood_of(s, age, seed, vigour, open_)
+        for a in vars(sk).values():
+            if isinstance(a, np.ndarray):
+                a.flags.writeable = False
+        while len(_WOOD) > 64:
+            _WOOD.popitem(last=False)
+    return sk
 
 
 def plant(s: Species, age: float | None = None, seed: int = 0, state: State | None = None, detail: int = 1, budget: int | None = 60_000, vigour: float = 1.0,
@@ -84,7 +108,7 @@ def plant(s: Species, age: float | None = None, seed: int = 0, state: State | No
     vigour = float(np.clip(vigour, 0.05, 1.5))
     state = summer(s) if state is None else state
     if s.form == "tree":
-        sk = wood_of(s, age, seed, vigour, open_, around)
+        sk = _kept_wood(s, age, seed, vigour, open_) if around is None else wood_of(s, age, seed, vigour, open_, around)
         amount = state.open**0.8 * (0.35 + 0.65 * state.health)
         lv = fo.leaves(s, sk, s.reach(age), seed, max(amount, 1e-3), detail, budget, open_)
     else:

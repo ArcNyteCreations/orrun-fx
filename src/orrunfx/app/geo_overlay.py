@@ -92,12 +92,15 @@ BOX_EDGES = _box_edges()  # 12 edges of the unit cube [-1, 1]^3 as 24 points
 
 def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     """The drawable pieces of a geometry, or None when there is nothing to draw."""
+    from ..core.copies_view import real_tris, stand_in
     from ..core.instances import real
 
-    geo = real(geo)
+    whole = geo  # a forest of copies is never made real here: the view draws a light stand-in, renders take the copies
+    many = isinstance(geo, Geometry) and bool(geo.refs) and real_tris(geo) > MAX_DRAW_TRIS
+    geo = stand_in(geo) if many else real(geo)
     if geo is None or geo.count("point") == 0:
         return None
-    m = OverlayMesh(label=label, geo=geo)
+    m = OverlayMesh(label=label, geo=whole if many else geo)
     objects = geo.has_attrib("point", "scale") and geo.read("point", "scale").shape[1:] == (3,)
     rgb = point_rgb(geo)
     npts = geo.count("point")

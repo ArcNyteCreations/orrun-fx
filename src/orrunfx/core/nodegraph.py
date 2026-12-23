@@ -1806,7 +1806,7 @@ class _Run:
             extra = KEY_EXTRA.get(t.name)
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
                                *(() if extra is None else (extra(self, node_id),)),
-                               *scene_view.key_part(t.name, t.category, self.g.data)], sort_keys=True)
+                               *scene_view.key_part(t.name, t.category, self.g.data, self.g.nodes[node_id].get("params"))], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
@@ -2089,6 +2089,8 @@ from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stac
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import scatter_nodes  # noqa: E402,F401  (registers scatter, your own maps and trails: docs/PLANTS.md)
+from . import plant_nodes  # noqa: E402,F401  (registers plants, climate and signs of life: docs/PLANTS.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
 from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)

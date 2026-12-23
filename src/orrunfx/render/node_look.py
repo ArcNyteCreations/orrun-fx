@@ -54,6 +54,7 @@ NODE_TOKENS = {
     "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
     "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.value": "#b7c4cf", "wire.shader": "#5fe08a",
     "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0",
+    "wire.plant": "#5cc46a", "wire.climate": "#79b8e8", "wire.own_map": "#c58cff", "wire.scatter_rule": "#d8b36a",
     "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
     # data type stays on the socket shapes and colours at each end
@@ -409,7 +410,8 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 # -- sockets -----------------------------------------------------------------------------------------------
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
                 "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
-                "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack"}
+                "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack",
+                "plant": "drop", "climate": "ring", "own_map": "spark", "scatter_rule": "pentagon"}
 
 
 def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
