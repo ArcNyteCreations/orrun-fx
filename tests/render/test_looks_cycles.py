@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+pytest.importorskip("orrunrender")
+
 from orrunfx.core import looks as L
 from orrunfx.core import nodegraph as N
 from orrunfx.core import values as V
