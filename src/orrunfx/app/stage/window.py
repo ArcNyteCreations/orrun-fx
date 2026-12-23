@@ -1278,6 +1278,8 @@ class StageChrome(QObject):
     def _tighten(self, tight: bool) -> None:
         """Very narrow windows: Undo, Redo and Search keep their names as icons (tooltips and focus say them)."""
         self.tight = tight
+        # a row that cannot fit is squashed by Qt, whose rounding puts the last button a pixel past the end: keep 2 spare
+        self._arm_lay.setContentsMargins(0, 0, 2 if tight else 0, 0)
         for b, (word, icon_name) in self._arm_icons.items():
             if tight:
                 b.setText("")
@@ -1309,7 +1311,7 @@ class StageChrome(QObject):
         self._arm_lay.invalidate()
         return max(self._arm_lay.sizeHint().width(), self._arm_lay.minimumSize().width())
 
-    def _squeeze(self, avail: int, slack: int = 0) -> None:
+    def _squeeze(self, avail: int) -> None:
         """Still too wide when tight (wide system fonts, 200% zoom): the scene name gives up width first, then the
         saved word goes, then the name itself (the window title keeps it), so every button on the arm stays
         whole. Last, modes fold away from the end of their row, never the one in use (Ctrl+Tab still has them all)."""
@@ -1327,13 +1329,13 @@ class StageChrome(QObject):
             over = self._arm_need() - avail
         if over > 0:
             self.scene_label.setVisible(False)
-            over = self._arm_need() - avail + slack  # (hints run short with some system fonts)
+            over = self._arm_need() - avail
         for k in reversed(list(self.mode_buttons)):
             if over <= 0:
                 break
             if k not in ("object", self.mode):
                 self.mode_buttons[k].setVisible(False)
-                over = self._arm_need() - avail + slack
+                over = self._arm_need() - avail
 
     # -- placement -----------------------------------------------------------------------------------
     def _fit(self, w: QWidget) -> None:
@@ -1621,7 +1623,7 @@ class StageChrome(QObject):
             if leg_w + PAD + self._wide_need + cut + slack > room:
                 self._tighten(True)
         if self.tight:
-            self._squeeze(room - leg_w - PAD - cut, slack)
+            self._squeeze(room - leg_w - PAD - cut)
         arm_w = min(self._arm_need(), room - leg_w - PAD - cut)
         lw = leg_w + PAD + arm_w + cut
         leg = self._leg_lay.sizeHint()
