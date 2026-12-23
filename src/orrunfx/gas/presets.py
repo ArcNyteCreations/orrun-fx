@@ -187,6 +187,21 @@ def build(preset: str, name: str, position=(0.0, 0.0, 0.0), scale: float = 1.0, 
     return dom, sources
 
 
+def adjust(dom: GasDomain, sources, *, smoke: float = 1.0, strength: float = 1.0, turbulence: float = 1.0,
+           speed: float = 1.0, wind=(0.0, 0.0, 0.0), brightness: float = 1.0, flame_tint=(1.0, 1.0, 1.0),
+           smoke_color=(1.0, 1.0, 1.0)) -> tuple[GasDomain, tuple[GasSource, ...]]:
+    """A built preset with its user's changes (Pyro Preset v5): factors on what the preset has, 1 leaves it alone."""
+    if dom.combustion == "oxygen":  # its smoke is the soot that gets away, and does not act back on the flame
+        thin = {"soot": dom.soot * smoke if dom.soot else 0.05 * max(smoke - 1.0, 0.0)}  # a clean candle can still be made to smoke
+    else:
+        thin = {"smoke_opacity": dom.smoke_opacity * smoke}
+    dom = replace(dom, turbulence=dom.turbulence * turbulence, time_scale=dom.time_scale * speed,
+                  wind=tuple(float(a + b) for a, b in zip(dom.wind, wind, strict=True)),
+                  flame_brightness=dom.flame_brightness * brightness, flame_tint=tuple(flame_tint),
+                  smoke_color=tuple(smoke_color), **thin)
+    return dom, tuple(replace(s, fire_power=s.fire_power * strength, fuel=s.fuel * strength) for s in sources)
+
+
 def describe() -> list[dict]:
     return [{"name": k, "label": p.label, "help": p.help, "size_m": [b - a for a, b in zip(p.domain.lo, p.domain.hi)],
              "voxel_size": p.domain.voxel_size} for k, p in PYRO_PRESETS.items()]

@@ -119,10 +119,10 @@ Seconds a frame to simulate and show in the app at Detail 1, RTX 4080, 2026-12-2
 
 | Fire | Version 5 | Version 4 |
 |---|---|---|
-| Campfire | 0.99 | 0.48 |
-| Torch | 0.73 | 0.58 |
-| Candle | 0.58 | 0.41 |
-| Wreckage fire | 0.51 | 0.97 |
+| Campfire | 0.77 | 0.74 |
+| Torch | 0.61 | 0.53 |
+| Candle | 0.50 | 0.43 |
+| Wreckage fire | 0.50 | 0.97 |
 
 ### Turbulence and plume gates
 
@@ -320,6 +320,9 @@ Force objects blow at their speed in the gas's own time too, as the domain's win
   same, only slower), and keeps the voxel count unless `detail` changes it.
 - Nodes: **Gas Domain** (sides: ground, open, walls), **Gas Source**, **Pyro Preset** (makes a domain named
   after the node plus its sources) and **Gas Solver**. One gas domain per scene for now.
+- A Pyro Preset (version 5) has its own controls: smoke, fire strength, turbulence, speed, wind, flame brightness, flame
+  tint and smoke colour. The first four and the brightness are factors, 1 is the preset as made. A candle is clean at
+  1 and smokes above it. Everything else is on the Gas Domain and Gas Source nodes it can be replaced with.
 - MCP group `gas`: `list_pyro_presets`, `create_pyro`, `export_gas_vdb`. `create_object` also takes
   `gas_domain` and `gas_source`, and `set_coupling` takes mode `field` (cloth in the gas).
 - In the app: the command palette lists "Add <preset> (smoke and fire)"; the outliner has a Smoke and Fire

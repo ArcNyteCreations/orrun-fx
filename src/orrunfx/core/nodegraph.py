@@ -744,20 +744,39 @@ def _pyro_preset_v4(ctx, inputs, p):
     return {"objects": replace(out, gas_domains=tuple(replace(d, flame_brightness=b) for d in out.gas_domains))}
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
-      defaults=_PYRO_DEFAULTS, version=5, upgrade=dict)
+# What a ready-made effect lets its user change without taking it apart (Pyro Preset v5). 1 and white leave the preset as made.
+_PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
+                                   help="How much smoke: 0 none, 2 twice the preset's. A candle smokes above 1"),
+                "strength": ParamSpec("Fire strength", "×", 0.0, 100.0, 0.1, 4.0, 0.05, 2,
+                                      help="How strongly the fire burns: more is taller. Nothing changes where nothing burns"),
+                "turbulence": ParamSpec("Turbulence", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
+                                        help="Flicker and break-up; less makes a calmer, taller flame"),
+                "speed": replace(P.SPECS["gas_domain"]["time_scale"], label="Speed"),
+                "wind": P.SPECS["gas_domain"]["wind"],
+                "brightness": ParamSpec("Flame brightness", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
+                                        help="How brightly the fire glows; it moves the same"),
+                "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
+                "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
+_PYRO_TWEAKS_OFF = {"smoke": 1.0, "strength": 1.0, "turbulence": 1.0, "speed": 1.0, "wind": (0.0, 0.0, 0.0),
+                    "brightness": 1.0, "flame_tint": (1.0, 1.0, 1.0), "smoke_color": (1.0, 1.0, 1.0)}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS},
+      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF}, version=5, upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF})
 def _pyro_preset_v5(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
-    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. Campfire, torch, candle and wreckage fire burn with the oxygen they meet and glow as hot soot
-    does (version 4 burned fuel wherever it was hot)."""
-    from ..gas.presets import REAL_FIRES, build
+    Wire it into a Gas Solver; change its smoke, strength, turbulence, speed, wind, colours and brightness here, or
+    replace it with Gas Domain and Gas Source nodes for the rest. Campfire, torch, candle and wreckage fire burn with
+    the oxygen they meet and glow as hot soot does (version 4 burned fuel wherever it was hot)."""
+    from ..gas.presets import REAL_FIRES, adjust, build
 
     if p["preset"] not in REAL_FIRES:
-        return _pyro_preset_v4(ctx, inputs, p)
-    out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
-                       max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
-    return {"objects": out}
+        out = _pyro_preset_v4(ctx, inputs, p)["objects"]
+    else:
+        out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+                           max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
+    dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
+    return {"objects": replace(out, gas_domains=(dom,), gas_sources=sources)}
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------

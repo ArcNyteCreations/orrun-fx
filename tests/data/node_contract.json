@@ -5168,14 +5168,34 @@
   ],
   "params": {
    "attach_to": "",
+   "brightness": 1.0,
    "detail": 1.0,
+   "flame_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
    "position": [
     0.0,
     0.0,
     0.0
    ],
    "preset": "campfire",
-   "scale": 1.0
+   "scale": 1.0,
+   "smoke": 1.0,
+   "smoke_color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "speed": 1.0,
+   "strength": 1.0,
+   "turbulence": 1.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
   }
  },
  "randomize@1": {

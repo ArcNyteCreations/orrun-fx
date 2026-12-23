@@ -211,3 +211,31 @@ def test_gas_sequence_for_blender(engine, tmp_path):
     assert sorted(p.name for p in (tmp_path / "picked").glob("*.vdb")) == ["gas_0007.vdb", "gas_0009.vdb"]
     with pytest.raises(CommandError, match="frames"):
         engine.export_gas_sequence(folder=str(tmp_path / "bad"), end=12, frames=[20])
+
+
+def test_a_ready_made_fire_can_be_changed_without_taking_it_apart():
+    """Smoke, strength, turbulence, speed, wind, colours and brightness sit on the Pyro Preset node itself; untouched
+    they leave the preset as it was made."""
+    from orrunfx.gas.presets import REAL_FIRES, adjust
+
+    for preset in PYRO_PRESETS:
+        dom, sources = build(preset, "fire", real=preset in REAL_FIRES)
+        assert adjust(dom, sources) == (dom, tuple(sources))
+    c = Engine()
+    c.create_pyro(preset="campfire", name="fire")
+    made, fed = c.scene.gas_domains[0], c.scene.gas_sources[0]
+    for k, v in {"smoke": 3.0, "strength": 2.0, "turbulence": 0.5, "speed": 0.25, "wind": [1.0, 0.0, 0.0], "brightness": 2.0,
+                 "flame_tint": [0.2, 0.4, 1.0], "smoke_color": [0.5, 0.5, 0.5]}.items():
+        c.set_node_param("fire", k, v)
+    d, s = c.scene.gas_domains[0], c.scene.gas_sources[0]
+    assert d.soot == pytest.approx(3 * made.soot) and s.fire_power == pytest.approx(2 * fed.fire_power)
+    assert d.turbulence == made.turbulence / 2 and d.time_scale == 0.25 and tuple(d.wind) == (1.0, 0.0, 0.0)
+    assert d.flame_brightness == 2 * made.flame_brightness and tuple(d.flame_tint) == (0.2, 0.4, 1.0)
+    assert tuple(d.smoke_color) == (0.5, 0.5, 0.5)
+    c.set_node_param("fire", "preset", "candle")
+    assert c.scene.gas_domains[0].soot == pytest.approx(0.1)  # clean at 1
+    c.set_node_param("fire", "smoke", 1.0)
+    assert c.scene.gas_domains[0].soot == 0.0
+    c.set_node_param("fire", "preset", "smoke_column")
+    c.set_node_param("fire", "smoke", 0.5)
+    assert c.scene.gas_domains[0].smoke_opacity == 0.5
