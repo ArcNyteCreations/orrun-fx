@@ -17,8 +17,8 @@ SIZE = (640, 360)
 
 def render_side(pose, side="middle"):
     """Where the renderer puts the points, in shares of the frame."""
+    lens = pytest.importorskip("orrunrender.lens")  # not in the main suite; simkit-tests has it
     from orrunfx.render.orrun import ShotCamera as Shot, render_camera
-    from orrunrender import lens
 
     cam = render_camera(Shot(tuple(pose["eye"]), tuple(pose["target"]), tuple(pose["up"]), math.radians(pose["fov"]), pose.get("lens") or {}), *SIZE)
     if side != "middle":
