@@ -9,6 +9,7 @@ import zlib
 
 import numpy as np
 
+from ..core import nodegraph as _G  # noqa: F401  (first: the node modules load through it)
 from ..core import looks as L
 from ..core import value_use as U
 from ..core import values as V

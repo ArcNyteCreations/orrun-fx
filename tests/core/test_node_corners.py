@@ -2,6 +2,8 @@
 """Corners of the value nodes that a review found: wires that look like settings, scaled distances, odd files, lookups in functions."""
 
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -133,3 +135,9 @@ def test_nothing_to_copy_from_is_no_crash():
     src = points(3).delete("point", np.ones(3, bool))
     g = cook("attribute_transfer", {"geometry": points(3), "source": src}, by="nearest element", names="x")["geometry"]
     assert g.count("point") == 3
+
+
+@pytest.mark.parametrize("module", ["orrunfx.render.look_code", "orrunfx.render.look_scene", "orrunfx.app.final_render, orrunfx.render.look_scene"])
+def test_a_render_worker_can_load_looks_first(module):
+    """A worker process loads the looks before anything else has loaded the node graph."""
+    subprocess.run([sys.executable, "-c", f"import {module}"], check=True, timeout=120)
