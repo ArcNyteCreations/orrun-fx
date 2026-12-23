@@ -325,9 +325,10 @@ def _v31_to_v32(d: dict) -> dict:
     old = {"ocean_chop": 0.0, "most_steps": 0}  # round waves, and as many steps as the water asks for
     g = d.get("graph")
     nodes = g.get("nodes") if isinstance(g, dict) else None
-    rows = [n.get("params") for n in (nodes.values() if isinstance(nodes, dict) else nodes or [])
-            if isinstance(n, dict) and n.get("type") == "liquid_body"]
-    for b in (*rows, *(d.get("liquid_bodies") or [])):
+    nodes = list(nodes.values()) if isinstance(nodes, dict) else nodes if isinstance(nodes, list) else []
+    rows = [n.get("params") for n in nodes if isinstance(n, dict) and n.get("type") == "liquid_body"]
+    bodies = d.get("liquid_bodies")
+    for b in (*rows, *(bodies if isinstance(bodies, list) else [])):
         if isinstance(b, dict):
             for k, v in old.items():
                 b.setdefault(k, v)
