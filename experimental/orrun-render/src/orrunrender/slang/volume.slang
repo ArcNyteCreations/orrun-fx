@@ -95,8 +95,8 @@ float read_flame(Corners c)
 
 float planck_v(float lam_nm, float temp)
 {
-    float lam = lam_nm * 1.0e-9;
-    return 1.19104e-16 / (lam * lam * lam * lam * lam) / (exp(1.438777e-2 / (lam * temp)) - 1.0);
+    float lam = lam_nm * 1.0e-3;  // micrometres: metres to the fifth power leave float's range when a compiler folds them
+    return 1.19104e14 / (lam * lam * lam * lam * lam) / (exp(1.438777e4 / (lam * temp)) - 1.0);
 }
 
 float4 bb_row(float temp)

@@ -845,7 +845,8 @@ ENTRY void gas_burn_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     soot += A.s[8] * min(f / cap, 2.0) * (1.0 - air) * (1.0 - air) * hot * max(1.0 - soot / SOOT_MOST, 0.0) * dt;
     // off where there is air, and where the fuel has just run out: there the flame's own OH eats it, air or not
     float eaten = max(air, SOOT_OH * (1.0 - smoothstep(0.0, 0.3, f)));
-    soot *= exp(-A.s[9] * eaten * smoothstep(1000.0, 1300.0, tk) * dt);
+    // (Nagle and Strickland-Constable's activation energy: a cooler tip keeps glowing where an 1800 K sheet eats it)
+    soot *= exp(-A.s[9] * eaten * min(exp(19800.0 * (1.0 / 1800.0 - 1.0 / tk)), 3.0) * dt);
     float cold = soot * (1.0 - exp(-20.0 * (1.0 - smoothstep(900.0, 1150.0, tk)) * dt));
     soot -= cold;
     A.p[2][n] += A.s[4] * SMOKE_PER_PPM * cold;
