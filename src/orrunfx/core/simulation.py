@@ -297,6 +297,12 @@ class Simulation:
             from ..solvers.liquid import default_rules as liquid_rules
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
+        if not solvers and any(n["type"] == "effect_output" for n in (scene.graph or {}).get("nodes", {}).values()):
+            from ..solvers.animated import AnimatedSolver
+
+            # effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
+            solvers["anim"] = AnimatedSolver()
+            solvers["anim"].build(scene, self.device)
         self.solvers = solvers
         if "gas" in solvers:
             from ..solvers.gas import default_rules as gas_rules

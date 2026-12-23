@@ -855,12 +855,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                state=State(depth_test=False, depth_write=False))
 
     def _draw_overlay_faces(self):
-        if self._draw_field():
-            return
+        traced = self._draw_field()
         self.stream_overlay()
-        m = self.overlay_display
+        for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
+            self._overlay_mesh_faces(m, f"_{i}" if i else "")
+
+    def _overlay_mesh_faces(self, m, tag: str) -> None:
         if m is None or not len(m.tris):
-            self._drop_cached("overlay_faces")
+            if not tag:
+                self._drop_cached("overlay_faces")
             return
         nrm = O.shading_normals(m)
         display = _rgb("geo.display")
@@ -870,9 +873,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         count = int(np.asarray(m.tris).size)
         runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []
         inside = m.inside if m.inside is not None and len(m.inside) == len(m.points) else None
-        keep = ("overlay_faces", (m.points, m.tris, nrm))
+        keep = ("overlay_faces" + tag, (m.points, m.tris, nrm))
         if inside is not None and not self._veil_flat:
-            keep = ("overlay_faces_in", (m.points, m.tris, nrm, inside))
+            keep = ("overlay_faces_in" + tag, (m.points, m.tris, nrm, inside))
         else:
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
@@ -887,12 +890,27 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._thick(pts, (r, g, b, 0.45), 1.0, depth=False)
+            self._thick(t.lines, (r, g, b, 0.45), 1.0, depth=False)
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()
             light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
             for pts, col in O.shade_fibres(seg, rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
+        for e in self.overlay_effects:  # what is wired into an Effect Output
+            self._overlay_lines_of(e, cross)
+            if len(e.crosses) and len(e.cross_rgb) == len(e.crosses):
+                for pts, col in O.colour_groups(e.crosses, e.cross_rgb):
+                    self._thick(O.crosses(pts, cross), (*col, 1.0), 1.5)
+            else:
+                self._thick(O.crosses(e.crosses, cross), (*_rgb("geo.points"), 1.0), 1.5)
+            self._thick(e.edges, (*_rgb("geo.wire"), 0.9), 1.0)
+            self._thick(e.boxes, (*_rgb("geo.points"), 1.0), 1.5)
+            if len(e.fibres):
+                eye = self.camera.eye()
+                light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+                for pts, col in O.shade_fibres(e.fibres, e.fibre_rgb, eye, light):
+                    self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("select")  # what a field tool is drawing: a field is shown with no display mesh
         fp = getattr(self, "field_preview", None)
         for loop in (fp if isinstance(fp, list) else [fp] if fp is not None else []):  # one a copy of a live cutter
@@ -926,6 +944,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         else:
             self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
+        self._overlay_lines_of(m, cross)
+
+    def _overlay_lines_of(self, m, cross: float) -> None:
+        """A mesh's lines that have colours of their own."""
+        if len(m.lines):
+            for pts, col in O.colour_groups(m.lines.reshape(-1, 6), m.line_rgb):
+                self._thick(pts.reshape(-1, 3), (*col, 1.0), 1.5)
 
     def _draw_arrange_points(self):
         if not self.arrange_points:

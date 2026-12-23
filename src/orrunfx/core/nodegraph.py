@@ -2139,4 +2139,7 @@ from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stac
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
+from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

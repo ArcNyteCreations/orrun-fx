@@ -253,3 +253,17 @@ def test_profile_graph_command():
         e.profile_graph("nosuch")
     with pytest.raises(CommandError):
         e.profile_graph(m, workers=0)
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_a_node_after_cached_ones_cooks_once(workers):
+    """A cached input frees its reader: that reader must be queued once, and a node after it must wait for all its inputs."""
+    g, m = _wide()
+    cache = {}
+    for b in range(4):
+        g.evaluate(f"grid{b}", cache=cache)
+    seen = []
+    ev = E.Evaluator(g, cache, workers=workers, on_node=lambda k, s, reused: seen.append(k))
+    out = ev.run([m])[m]["geometry"]
+    assert sorted(seen) == sorted(set(ev.plan))
+    _same_geo(out, _serial(g, m)[0]["geometry"])

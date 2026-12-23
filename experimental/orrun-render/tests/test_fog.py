@@ -49,7 +49,7 @@ def test_fog_volume_fills_its_box_and_records_its_settings():
         F.fog_volume((0, 0, 0), (1, 1, 0), 20.0)
 
 
-def test_apply_look_adds_fog_unless_smoke_is_there():
+def test_apply_look_adds_fog_beside_smoke():
     look = {"world": {"kind": "const", "color": (0.1, 0.1, 0.1)}, "lights": [], "materials": {},
             "atmosphere": {"visibility": 15.0, "lo": list(LO), "hi": list(HI), "anisotropy": 0.4}}
     sc = Scene()
@@ -58,7 +58,7 @@ def test_apply_look_adds_fog_unless_smoke_is_there():
     sc2 = Scene()
     sc2.add_volume(F.fog_volume((0, 0, 0), (1, 1, 1), 5.0, voxels=8))
     _, notes = apply_look(sc2, look)
-    assert len(sc2.volumes) == 1 and any("already has a volume" in n for n in notes)
+    assert len(sc2.volumes) == 2 and not any("fog" in n for n in notes)
     _, notes = apply_look(Scene(), {**look, "atmosphere": {"visibility": 15.0}})
     assert any("needs a box" in n for n in notes)
 

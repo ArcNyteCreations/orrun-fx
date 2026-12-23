@@ -33,12 +33,20 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from . import nodegraph as G
-from .nodecache import NodeCache, fully_keyed, goes_to_disk
+_PARALLEL_TYPES: set[str] = set()
+
+
+def parallel_safe(type_name: str) -> None:
+    """Let nodes of this type cook on the thread pool: their cook must not change its inputs or shared state."""
+    _PARALLEL_TYPES.add(type_name)
+
+
+# after parallel_safe: importing the node library calls it, also when this module is the first one imported
+from . import nodegraph as G  # noqa: E402
+from .nodecache import NodeCache, fully_keyed, goes_to_disk  # noqa: E402
 
 # modules whose node cooks are pure numpy / Rust work on their own copies: safe to run side by side
 PARALLEL_MODULES = {"orrunfx.core.geo_nodes"}
-_PARALLEL_TYPES: set[str] = set()
 _pool: ThreadPoolExecutor | None = None
 _pool_size = 0
 _pool_lock = threading.Lock()
@@ -47,11 +55,6 @@ _local = threading.local()  # .worker: this thread is a pool worker (a nested co
 
 class CookCancelled(G.GraphError):
     """The cook was cancelled between nodes; nothing was added to the cache."""
-
-
-def parallel_safe(type_name: str) -> None:
-    """Let nodes of this type cook on the thread pool: their cook must not change its inputs or shared state."""
-    _PARALLEL_TYPES.add(type_name)
 
 
 def runs_in_parallel(t: G.NodeType) -> bool:
@@ -255,11 +258,13 @@ class Evaluator:
                 timings[k] = 0.0
                 if self.on_node is not None:
                     self.on_node(k, 0.0, True)
+        # nodes that wait for nothing first, then what the cached nodes free: a node must be queued only once, or it
+        # cooks twice and counts twice as finished, and a node after it starts before its other inputs are there
+        for k in [k for k in plan if k not in hit and waiting[k] == 0]:
+            ready(k)
         for k in plan:
             if k in hit:
                 finish(k)
-            elif waiting[k] == 0:
-                ready(k)
 
         while ready_par or ready_ser or running:
             if self.cancel is not None and self.cancel.is_set():
