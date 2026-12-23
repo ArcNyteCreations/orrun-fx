@@ -67,6 +67,7 @@ CP_AIR = 1005.0  # J/(kg K)
 R_AIR = 287.05  # J/(kg K)
 
 
+BED_RIM = 0.4  # share of its half-size over which a patchy box bed dies away (gas.slang bed_taper)
 # fields a step fills before it reads them: no checkpoint needs them
 SCRATCH = frozenset(("u2", "v2", "w2", "rhs", "tmp_a", "tmp_b", "tmp_c", "cx", "cy", "cz", "cmag", "conf_mask", "pcg_r", "pcg_z",
                      "pcg_p", "pcg_ap", "pcg_rows", "mg_t"))
@@ -81,17 +82,19 @@ def air_density(ambient: float) -> float:
     return 101325.0 / (R_AIR * max(float(ambient), 1.0))
 
 
-def source_volume(src, origin, dx: float, shape=None, closed: int = 63) -> float:
+def source_volume(src, origin, dx: float, shape=None, closed: int = 63, patchy: float = 0.0) -> float:
     """The emitter's volume [m^3] as the emission kernel covers it: the sum over the domain's voxels (``shape``,
     voxel counts between the closed sides ``closed``; None = unbounded) of its coverage clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang
     gas_emit_scalar), so the heat poured in is exactly the asked-for kW whatever the voxel size, also when the
-    source pokes out of the domain (the part outside pours nothing)."""
+    source pokes out of the domain (the part outside pours nothing). ``patchy``: a fuel bed's noise, which makes a box
+    die away towards its rim (gas_bed's bed_taper)."""
     return _covered(int(src.shape), tuple(map(float, src.transform)), tuple(map(float, src.size)),
-                    tuple(map(float, origin)), float(dx), None if shape is None else tuple(map(int, shape)), int(closed))
+                    tuple(map(float, origin)), float(dx), None if shape is None else tuple(map(int, shape)), int(closed),
+                    float(patchy) if src.shape == BOX else 0.0)
 
 
 @functools.lru_cache(maxsize=256)  # a source that stands still is asked about every step
-def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float, shape, closed: int) -> float:
+def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float, shape, closed: int, patchy: float) -> float:
     c = np.array(transform[:3])
     q = np.array(transform[3:7])
     h = np.array(size)
@@ -117,7 +120,11 @@ def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float,
     else:
         e = np.abs(p) - h
         d = np.linalg.norm(np.maximum(e, 0.0), axis=-1) + np.minimum(e.max(-1), 0.0)
-    return float(np.clip(0.5 - d / dx, 0.0, 1.0).sum() * dx**3)
+    cv = np.clip(0.5 - d / dx, 0.0, 1.0)
+    if patchy > 0.0:
+        rim = (np.abs(p[..., 0] / h[0]) ** 2.5 + np.abs(p[..., 1] / h[1]) ** 2.5) ** 0.4
+        cv *= 1.0 + min(patchy, 1.0) * (np.clip((1.0 - rim) / BED_RIM, 0.0, 1.0) - 1.0)
+    return float(cv.sum() * dx**3)
 
 
 def plume_diameter(q_kw: float, ambient: float) -> float:
@@ -1271,7 +1278,7 @@ class VkGasSolver:
                        s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed, len(mass)))
             if src.fire_power > 0.0 and "burnt" in self.channels:
                 # a bed or wick gives off hot gas of a fixed mixture (BED_FUEL, the rest cannot burn, no air)
-                v = source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed)
+                v = source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed, src.noise if self.by_mass else 0.0)
                 if v > 0.0 and self.by_mass:  # exactly as much as holds fire_power
                     bed = max(src.values.get("temperature", 0.0), 0.0)
                     held = air_density(self.s.ambient) * CP_AIR * (self.fuel_heat * BED_FUEL + bed)

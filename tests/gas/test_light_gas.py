@@ -103,3 +103,18 @@ def test_a_hot_ball_takes_off_as_its_weight_says():
     r = 300.0 / 1500.0
     assert _take_off(True) == pytest.approx((1 - r) / (r + 0.5), rel=0.15)
     assert _take_off(False) == pytest.approx((1 - r) / 1.5, rel=0.15)  # weighs as much as air: half as fast
+
+
+def test_a_patchy_bed_gives_off_the_power_asked_for():
+    """A patchy box bed dies away towards its rim; what it pours in is still its power."""
+    from orrunfx.gas import fire_gate as fg
+    from orrunfx.gas import vk
+
+    s = fg.fire(65.0, (0.22, 0.22, 0.0125), 0.05, (0.6, 1.0), split=True, radiation=0.0, noise=1.0, noise_size=0.05)
+    for _ in range(12):
+        s.step(1 / 192)
+    g = s.cg
+    mass = 1.0 + g.values("mass").astype(np.float64)
+    held = (mass * (g.values("temperature") + s.fuel_heat * g.values("fuel").astype(np.float64))).sum() * g.dx**3
+    assert held * vk.air_density(s.s.ambient) * vk.CP_AIR / 1000.0 / s.time == pytest.approx(65.0, rel=0.05)
+    s.close()

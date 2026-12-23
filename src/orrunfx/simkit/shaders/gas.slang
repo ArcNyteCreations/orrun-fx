@@ -513,6 +513,17 @@ ENTRY void gas_fill_space(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[2][n] += clamp(over, -1.0, 1.0) * A.s[1];
 }
 
+static const float BED_RIM = 0.4;  // as in gas/vk.py
+
+// A patchy box bed dies away towards a rounded rim, by as much as it is patchy: with its full force up to a straight edge
+// the edge burns brightest and the box shows.
+float bed_taper(Pose t, float3 p, float patchy)
+{
+    float3 q = abs(to_local(t, p) / t.h);
+    float rim = pow(pow(q.x, 2.5) + pow(q.y, 2.5), 0.4);
+    return 1.0 + min(patchy, 1.0) * (clamp((1.0 - rim) / BED_RIM, 0.0, 1.0) - 1.0);
+}
+
 ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // A fuel bed or wick gives off exactly its power as hot gas, whatever air blows through it.
@@ -529,6 +540,7 @@ ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float freq = A.s[13], time = A.s[14];
         float nz = noise(rand_init(A.i[1]), float4(p * freq + float3(0.0, 0.0, -1.3 * time * freq), 0.7 * time));
         cv *= clamp(1.0 + A.s[12] * nz, 0.0, 2.0);
+        if (A.i[0] == 1) cv *= bed_taper(pose_arr(A.s), p, A.s[12]);
     }
     float had = max(1.0 + A.p[0][n], 0.02), more = cv * A.s[10] * A.s[11], now = had + more;
     float t = (had * A.p[1][n] + more * A.s[15]) / now;
