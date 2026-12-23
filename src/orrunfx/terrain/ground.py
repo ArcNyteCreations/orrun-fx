@@ -28,6 +28,7 @@ import numpy as np
 
 from ..fields import ground as FG
 from ..rocks.types import TYPES
+from .banks import Banks, Outline
 from .bricks import HeightTile, region_indices
 from .cliffs import Cliffs
 from .core import MATERIALS, Terrain
@@ -83,6 +84,7 @@ class GroundSpec:
     patches: float = 0.4  # share of the grass and sand broken up by bare soil and stones
     tint: float = 0.35  # large soft patches of lighter and darker ground
     bands: float = 0.6  # lighter and darker beds across bare rock that has beds (BEDDED)
+    banks: float = 1.0  # dirt piled up round the foot of the rocks (banks.py)
     max_bricks: int = 160_000
 
     def lines(self) -> list[tuple[np.ndarray, float]]:
@@ -112,6 +114,7 @@ class Sheet:
         self.cliffs: Any = Cliffs(t, cut[-1]) if cut else None
         self.lines = spec.lines() if spec.path is not None else []
         self.reach = [spec.radius * 2**k for k in range(len(cells) - 1)] + [np.inf]
+        self.banks: Banks | None = None  # the dirt round the rocks, once they are placed
         self.box = None  # the whole region being built (x0, y0, x1, y1), when known: its cliffs are then read once
         self._skin: Any = None  # (the region it covers, its skin); False: none fits
         self._lock, self._content = threading.Lock(), None
@@ -210,6 +213,10 @@ class Sheet:
         if sp.relief > 0:
             amt = np.pad((W * RELIEF).sum(-1), 1, mode="edge")
             h = h + sp.relief * amt * self._relief(X, Y, c)
+        dirt = self.banks.lift(X, Y, c) if self.banks is not None else None
+        if dirt is not None:
+            h = h + dirt[0]
+            W = self._loose(W, dirt[1][1:-1, 1:-1], X[1:-1, 1:-1], Y[1:-1, 1:-1], c)
         gx = (h[1:-1, 2:] - h[1:-1, :-2]) / (2 * c)
         gy = (h[2:, 1:-1] - h[:-2, 1:-1]) / (2 * c)
         nz = 1 / np.sqrt(1 + gx * gx + gy * gy)
@@ -254,6 +261,18 @@ class Sheet:
             if W[..., m].any():
                 W[..., m] *= np.exp(16.0 * amount * (0.7 * self._waves(X, Y, c, 0.55, 907 + 13 * m) + self._waves(X, Y, c, 0.2, 1009 + 13 * m)))
         return W * (total / np.maximum(W.sum(-1, keepdims=True), 1e-12))
+
+    def _loose(self, W, much, X, Y, c: float) -> np.ndarray:
+        """What piles up against a rock: earth with stones in it in place of grass and bare rock; sand and snow as they are."""
+        stones = 0.45 * smoothstep(-0.1, 0.35, self._waves(X, Y, c, 0.4, 947))
+        much = smoothstep(0.15, 0.85, much + 0.9 * (self._waves(X, Y, c, 0.5, 953) + self._waves(X, Y, c, 0.16, 967)) * np.minimum(4 * much, 1))  # a ragged edge
+        W = W.copy()
+        for m, share in ((0, 0.9), (3, 0.9), (4, 0.35)):  # rock, grass, and some stones in the sand
+            moved = W[..., m] * much * (share if m != 4 else share * stones)
+            W[..., m] -= moved
+            W[..., 1] += moved * (stones if m != 4 else 1.0)
+            W[..., 2] += moved * (1 - stones if m != 4 else 0.0)
+        return W
 
     def beds(self, x, y, z, c: float) -> np.ndarray:
         """Lighter and darker beds of bare rock at world points, added to the tint: level, a little wavy, without beds thinner
@@ -520,6 +539,10 @@ class _Tiles:
             a, b = ij.min(0) - 2, ij.max(0) + 4
             d = sh.away(*np.meshgrid(np.arange(a[0], b[0]) * c, np.arange(a[1], b[1]) * c))
             h.update(d.tobytes() if (d > sh.join(k)[0]).any() else b"inside")
+        if sh.banks is not None:
+            c = sh.cells[k] * BRICK * 2**lv
+            a, b = (ij.min(0) - 2) * c, (ij.max(0) + 4) * c
+            h.update(sh.banks.key(a[0], a[1], b[0], b[1]))
         key = h.digest()
         with self.lock:
             if key in self.kept:
@@ -694,8 +717,8 @@ def _foot(st) -> float:
     return float(np.clip(z, lo[2], lo[2] + 0.45 * (hi - lo)[2]))
 
 
-def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
-    """Per rock model the (n, 3, 4) matrices Terrain Scatter gives it: each rock stands on the finished ground, sunk by the
+def place_rocks(sh: Sheet, box, stores: list) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Per rock model the (n, 3, 4) matrices Terrain Scatter gives it, and the ground's (n, 2) slope there: each rock stands on the finished ground, sunk by the
     stage's share of its own height. Rocks too small for the ground's cell where they lie are left out."""
     from .scatter import point_layers, scatter
 
@@ -705,6 +728,7 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
     big = np.max(hi - lo, axis=1)
     broad = np.array([_foot(st) for st in stores])
     out: list[list] = [[] for _ in stores]
+    lean: list[list] = [[] for _ in stores]
     for si, s in enumerate(t.stages):
         if s["kind"] != "scatter":
             continue
@@ -760,10 +784,11 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
             on = keep & (which == a)
             if on.any():
                 out[a].append(M[on])
+                lean[a].append(-pts["normal"][on, :2] / pts["normal"][on, 2:])
     got = [np.concatenate(m) if m else np.zeros((0, 3, 4)) for m in out]
     if sum(len(m) for m in got) > 200_000:
         raise ValueError("over 200,000 rocks on this tile: raise Terrain Scatter's Spacing or lower its Density")
-    return got
+    return got, [np.concatenate(m) if m else np.zeros((0, 2)) for m in lean]
 
 
 def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain", rocks=()):
@@ -784,6 +809,9 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
     z0 = math.floor((float(H.min()) - 0.05 * float(np.ptp(H)) - 20 * cell - 5) / top) * top  # one floor for every ring
     total = 0
     refs = []
+    placed, lean = place_rocks(sh, box, list(rocks)) if len(rocks) else ([], [])
+    if hero and spec.banks > 0 and any(len(m) for m in placed):
+        sh.banks = Banks([Outline(st, _foot(st)) for st in rocks], placed, lean, spec.banks, t.seed)
     with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as pool:
         whole = _store(sh, far, _columns(sh, far, box, hole=False), z0, f"{name}.far", pool)
         if hero:
@@ -804,7 +832,6 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
     root = BrickStore(np.array([box[0], box[1], z0], np.float64), cell, [], lipschitz=1.0, dense_top=False, name=name)
     for r in refs:
         root.instance(r, np.eye(3, 4)[None])
-    placed = place_rocks(sh, box, list(rocks)) if len(rocks) else []
     for st, M in zip(rocks, placed, strict=True):
         if len(M):
             root.instance(st, M)

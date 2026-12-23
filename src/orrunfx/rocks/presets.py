@@ -15,6 +15,9 @@ _P: dict[str, tuple] = {}
 def _add(name, label, group, form, kind, size, cell, look=None, **kw):
     if form in ("boulder", "slab", "pile"):
         kw.setdefault("cuts", 1.8)
+    if group in ("Boulders", "Slabs"):  # seen from close by: chips and hollows of a hand's width, and cells that hold them
+        kw.setdefault("rough", 1.7)
+        look, cell = {"depth": 1.6, **(look or {})}, round(cell / 1.5, 4)
     _P[name] = (label, group, {"form": form, "kind": kind, "size": size, **kw}, look or {}, cell)
 
 

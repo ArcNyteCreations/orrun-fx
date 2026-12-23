@@ -131,7 +131,7 @@ def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, radius: f
         w.send("set_node_param", name="terrain_build", param="radius", value=radius)
     rocks = TP.rocks_of(what)
     if rocks:
-        w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 2.0})
+        w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 1.4})
         w.send("connect", source="stones", output="field", target="terrain_build", input="rocks")
         w.send("set_node_flag", node="terrain_build", flag="display", on=True)
     done(w)

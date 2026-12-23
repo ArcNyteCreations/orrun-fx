@@ -526,3 +526,58 @@ def test_pieces_of_a_cliff_that_hang_in_the_air_are_left_out():
     loose = np.array([[3, 3, 5], [3, 4, 5]])
     on = TG._held(np.concatenate([floor, loose]))
     assert on[:64].all() and not on[64:].any()
+
+
+def test_dirt_lies_against_the_foot_of_every_rock_and_nowhere_else(hills):
+    from orrunfx.rocks import presets as RP
+    from orrunfx.rocks.bricks import build
+
+    spec, look, cell = RP.preset("granite_boulder")
+    rock = build(spec, look, cell * 4)
+    t = hills.with_stage({"kind": "scatter", "spacing": 5.0, "density": 0.8, "material": "", "scale": [0.5, 1.0],
+                          "slope_max": 60.0, "align": 0.5, "assets": 1, "sink": 0.1})
+    how = {"near": 0.0625, "radius": 10.0, "rocks": [rock]}
+    bare, dirt, more = (_built(t, banks=b, **how) for b in (0.0, 1.0, 2.0))
+    i = next(i for i, r in enumerate(dirt.refs) if r is rock)
+    M = dirt.inst_xf[dirt.inst_ref == i]
+    np.testing.assert_array_equal(M, bare.inst_xf[bare.inst_ref == next(i for i, r in enumerate(bare.refs) if r is rock)])
+    M = M[np.hypot(M[:, 0, 3], M[:, 1, 3]) < 7]  # on the finest ground
+    assert len(M) >= 2
+    a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    lo, hi = rock.bounds()
+    foot = np.stack([0.5 * (lo + hi)[0] + 0.55 * (hi - lo)[0] * np.cos(a), 0.5 * (lo + hi)[1] + 0.55 * (hi - lo)[1] * np.sin(a)], 1)
+    for m in M:
+        x, y = (foot @ m[:2, :2].T + m[:2, 3]).T
+        z = m[2, 3]
+        up = [_top(s.refs[0], x, y, z - 6, z + 6) - _top(bare.refs[0], x, y, z - 6, z + 6) for s in (dirt, more)]
+        tall = (hi - lo)[2] * np.linalg.norm(m[:, 0])
+        assert 0.01 * tall < up[0].mean() < 0.3 * tall and up[0].min() > -0.03  # (the stones in the dirt stand out and in)
+        assert np.ptp(up[0]) > 0.02 * tall  # uneven
+        assert up[1].mean() > 1.4 * up[0].mean()
+    g = np.stack(np.meshgrid(np.arange(-6, 6, 0.5), np.arange(-6, 6, 0.5)), -1).reshape(-1, 2)
+    far = np.min(np.linalg.norm(g[:, None] - dirt.inst_xf[dirt.inst_ref == i][None, :, :2, 3], axis=2), axis=1) > 4.0
+    if far.any():
+        x, y = g[far].T
+        h = [_top(s.refs[0], x, y, -200, 200) for s in (bare, dirt)]
+        np.testing.assert_allclose(*h, atol=1e-6)
+
+
+def test_no_dirt_where_the_ground_is_too_coarse_for_it():
+    from orrunfx.terrain.banks import Banks, Outline
+
+    class Ball:
+        def bounds(self):
+            return np.array([-0.5, -0.5, -0.5]), np.array([0.5, 0.5, 0.5])
+
+        def distance(self, p):
+            return np.linalg.norm(p, axis=1) - 0.5
+
+    o = Outline(Ball(), 0.0)
+    assert o.at(np.array([1.0]), np.array([0.0])) == pytest.approx(0.5, abs=0.04)
+    assert o.at(np.array([3.0]), np.array([0.0])) == pytest.approx(2.5, abs=0.06)
+    b = Banks([o], [np.eye(3, 4)[None]], [np.array([[0.4, 0.0]])], 1.0, 1)
+    X, Y = np.meshgrid(np.arange(-64, 64) * 0.02, np.arange(-64, 64) * 0.02)
+    up, soil = b.lift(X, Y, 0.02)
+    assert up.min() >= 0 and soil.max() <= 1 and up[:, X[0] > 0].mean() > 1.2 * up[:, X[0] < 0].mean()  # more on the uphill side
+    assert b.lift(*np.meshgrid(np.arange(-8, 8) * 2.0, np.arange(-8, 8) * 2.0), 2.0) is None
+    assert b.key(50, 50, 60, 60) == b"" and b.key(-1, -1, 1, 1)

@@ -44,6 +44,7 @@ hardness, and soft ones weather back further. Edges wear before faces.
 
 The broken surface is self-affine noise with the roughness exponent measured for that rock (Ponson et al. 2007). Photo-scanned
 textures give the colour, and their height is built into the rock, so its outline is as detailed as its face.
+Boulders and slabs start with rougher faces (*Roughness* 1.7) and deeper textures (*Texture depth* 1.6): they are seen from close by.
 
 Code: `src/orrunfx/rocks/` (shapes, types, presets, groups), `src/orrunfx/core/rock_nodes.py`, `src/orrunfx/fields/ground.py`
 (texture layers), `native/orrunfx-core` (the loops).

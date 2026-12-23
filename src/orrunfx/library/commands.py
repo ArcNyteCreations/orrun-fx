@@ -316,7 +316,7 @@ class LibraryCommands:
             last = f
             kind = TP.rocks_of(key)
             if kind:  # the preset scatters rocks: a few different ones of its own stone
-                k = g.add_node("rock_preset", g.unique_id(f"{key}_rocks"), {"preset": kind, "count": 4, "variants": 4, "detail": 0.35},
+                k = g.add_node("rock_preset", g.unique_id(f"{key}_rocks"), {"preset": kind, "count": 4, "variants": 4, "detail": 1.0},
                                pos=[x, y + 160.0])
                 g.connect(k, "field", f, "rocks")
                 made.append(k)

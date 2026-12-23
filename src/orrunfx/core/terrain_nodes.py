@@ -491,6 +491,7 @@ _V2 = {
     "patches": _m("Bare patches", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Soil and stones showing through grass and sand"),
     "tint": _m("Colour variation", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Large soft patches of lighter and darker ground"),
     "bands": _m("Rock bands", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Lighter and darker beds across bare sandstone, limestone and slate"),
+    "banks": _m("Dirt round rocks", 0.0, 5.0, (0.0, 2.0), 0.05, 2, "x", "How high earth and small stones have piled up against the foot of the rocks (0: they lie on bare ground)"),
     "max_bricks": _i("Brick limit", 1000, 5_000_000, (20_000, 1_000_000), "Stops a build that would take more fine bricks than this (about 1 KB each)"),
     **{k: ParamSpec(label, choices=("auto", *FG_MATERIALS), help="Which scanned surface it gets (auto: what the terrain is made of)") for k, label in _SURFACES.items()},
 }
@@ -499,13 +500,13 @@ _V2 = {
 def _v2_from_1(p: dict) -> dict:
     """The old node's tile as it was: no fine ground, no relief, the textures only as shading."""
     q = {k: p[k] for k in ("center", "size", "cell") if k in p}
-    return {**node_type("terrain_to_field", 2).defaults, **q, "hero": False, "depth": 0.0, "relief": 0.0, "patches": 0.0, "tint": 0.0, "bands": 0.0}
+    return {**node_type("terrain_to_field", 2).defaults, **q, "hero": False, "depth": 0.0, "relief": 0.0, "patches": 0.0, "tint": 0.0, "bands": 0.0, "banks": 0.0}
 
 
 @node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
       outputs=[FIELD_OUT], version=2, upgrade=_v2_from_1, params=_V2,
       defaults={"center": (0.0, 0.0, 0.0), "size": 512.0, "cell": 2.0, "hero": True, "at": (0.0, 0.0, 0.0), "near": 0.02,
-                "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6,
+                "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6, "banks": 1.0,
                 "max_bricks": 400_000, **{k: "auto" for k in _SURFACES}},
       summary="{size} of terrain, {near} fine near the camera")  # fmt: skip
 def _terrain_to_field_2(ctx, inputs, p):
@@ -541,7 +542,7 @@ def _terrain_to_field_2(ctx, inputs, p):
                          else [([[float(p["at"][0]), float(p["at"][1])]], 0.0)])
             spec = TG.GroundSpec(
                 path=lines, near=float(p["near"]), radius=float(p["radius"]), depth=float(p["depth"]), relief=float(p["relief"]),
-                relief_size=float(p["relief_size"]), patches=float(p["patches"]), tint=float(p["tint"]), bands=float(p["bands"]), max_bricks=int(p["max_bricks"]),
+                relief_size=float(p["relief_size"]), patches=float(p["patches"]), tint=float(p["tint"]), bands=float(p["bands"]), banks=float(p["banks"]), max_bricks=int(p["max_bricks"]),
                 layers=FG.layers_of(TG.surfaces(t, [p[k] for k in _SURFACES]), scale=float(p["texture_size"]), height=float(p["depth"]),
                                     midlevel=float(p["midlevel"]), fine=float(p["fine"])))
             stores = []

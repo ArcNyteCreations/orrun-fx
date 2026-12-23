@@ -118,6 +118,10 @@ than a cell, so nothing counts twice. *Texture depth* 0 gives bump alone, *Bump 
 **Rings.** Bricks are finest near the hero point or the camera's way; each ring outward has twice the cell. Neighbouring rings
 blend to one height at their border, and the coarser one's rim tucks under the finer ground, so a low camera sees no gap.
 
+**Dirt round rocks.** Earth and small stones pile up against the foot of every scattered rock, uneven all round and higher on its
+uphill side, so it looks grown in and not set down. *Dirt round rocks* sets how high (0: none). It is part of the fine ground, so
+rocks far from the camera, where the cells are too big for it, have none.
+
 **Bare patches and rock bands.** *Bare patches* lets soil and stones through grass and sand; where two materials meet they run
 into each other in tufts and crumbs. *Rock bands* lays lighter and darker beds through bare sandstone, limestone and slate, which
 is what a canyon's walls show from far away. Other rocks have none.

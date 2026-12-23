@@ -55,6 +55,7 @@ class FieldItem:
     material: str | None = None
     roughness: float | None = None
     look: str = ""  # a look made of nodes (core/looks.py dump)
+    land: bool = False  # terrain: the ground is there already
 
 
 @dataclass
@@ -853,6 +854,8 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
+    if any(f.land for f in b.shot.fields):
+        return  # (terrain: a floor at zero would cut through its hills and cover its valleys)
     from ..solvers.liquid import body_of
 
     if any(body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
@@ -1281,7 +1284,8 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
         return None
     parts = textured_parts(f, ground=True)  # imports and painted fields: their own tiles, as the app's Render Image
     if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
-        return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
+        return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)],
+                          land=any(getattr(st, "terrain_tile", None) is not None for st, _m in parts))]
     return [FieldItem(node, store=view_bricks(f, field_cells, True))]
 
 

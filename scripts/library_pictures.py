@@ -295,9 +295,12 @@ def terrain(e: Engine, key: str) -> None:
     import numpy as np
 
     e.library_place(f"terrain:{key}")
+    tile = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "terrain_to_field")
+    for k, v in (("hero", False), ("size", 2600.0), ("cell", 4.0)):  # the lie of the land, not one field of it
+        e.set_node_param(tile, k, v)
     lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
-    look(e, (0.5 * (lo + hi)).tolist(), 1.35 * float(np.linalg.norm(hi - lo)), 32.0, 30.0)
-    e.apply_light_preset("golden_hour")
+    look(e, (0.5 * (lo + hi)).tolist(), 1.05 * float(np.linalg.norm(hi - lo)), 32.0, 26.0)
+    e.apply_light_preset("clear_noon")
 
 
 def rock(e: Engine, key: str) -> None:

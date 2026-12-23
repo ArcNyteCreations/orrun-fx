@@ -114,6 +114,10 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
 - **The live view and ten thousand stones:** the low desert shot lost the graphics card. The view learned the light on every brick side of
   every stone (about ten million places, 32 times over) in one go, and Windows resets a card that is busy for over 2 s. It now
   takes at most a million places at a time.
+- **Arc's look at the third pictures:** boulders too smooth, and set down instead of grown in. The scattered ones were built with 3 cm
+  cells, which hold no chips; boulders and slabs now have finer cells, rougher faces and deeper textures by default, and Terrain
+  presets place them at full detail. *Dirt round rocks* (terrain/banks.py) raises an uneven lip of earth and stones round each.
+- **Studio floor:** a light preset's grey floor cut through terrain that crosses height zero; a shot with terrain has none now.
 - **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
 - **What the fresh check found** (acceptance 15): no broken feature. Tests were missing for the outline, shadows and contact of displaced
   stones, for rays between rings, for the shader's height and for the moving view; they are there now. Line 5 holds for 99 % of the points:
