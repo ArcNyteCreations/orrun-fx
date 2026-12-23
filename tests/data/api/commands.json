@@ -1,5 +1,5 @@
 {
- "api": "1.12",
+ "api": "1.13",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2005,6 +2005,11 @@
   "install_asset": {
    "path": "required"
   },
+  "land_draw": {
+   "at": "optional",
+   "mark": "optional",
+   "on": "required"
+  },
   "library_edit": {
    "about": "optional",
    "favourite": "optional",
@@ -2199,6 +2204,17 @@
    "max_modes": "optional",
    "name": "required"
   },
+  "own_map_add": {
+   "join": "optional",
+   "name": "required"
+  },
+  "own_map_picture": {
+   "frame": "optional",
+   "map": "required",
+   "path": "required",
+   "size": "optional"
+  },
+  "own_maps": {},
   "paint_add_filter": {
    "channels": "optional",
    "index": "optional",
@@ -2481,6 +2497,23 @@
   "plan_outfit": {
    "description": "required",
    "name": "optional"
+  },
+  "plant_set": {
+   "node": "required",
+   "settings": "required"
+  },
+  "plants_add": {
+   "center": "optional",
+   "climate": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
+  "plants_list": {
+   "settings": "optional"
   },
   "pose_drag": {
    "balance": "optional",

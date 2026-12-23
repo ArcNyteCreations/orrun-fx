@@ -110,6 +110,7 @@ from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
+from .plant_commands import PLANT_COMMANDS, PLANT_READS, PlantCommands
 from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
@@ -507,7 +508,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -3620,6 +3621,8 @@ for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node network
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
 for _name in TERRAIN_COMMANDS:  # the terrain generator: building a tile is one undo step, the rest only read
     setattr(Engine, _name, _guarded(mutates=_name not in TERRAIN_READS)(getattr(Engine, _name)))
+for _name in PLANT_COMMANDS:  # plants, scattered things and the user's own maps
+    setattr(Engine, _name, _guarded(mutates=_name not in PLANT_READS)(getattr(Engine, _name)))
 for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in EFFECT_READS)(getattr(Engine, _name)))
 for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
@@ -3688,5 +3691,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *RENDER_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

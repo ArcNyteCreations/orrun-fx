@@ -77,6 +77,7 @@ from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.effect_presets import EFFECTS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
@@ -656,6 +657,11 @@ class MainWindow(QMainWindow):
 
         self.curve_mode = CurveMode(self)  # Curve mode: Field Splines drawn and edited on the view
         self.curve_mode.attach()
+        from .land_draw import LandMode
+
+        self.land_mode = LandMode(self, self.land_pen, self.land_look)
+        self.land_mode.attach()
+        self.land_pen.changed.connect(lambda: self._place_map_card())
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -1315,7 +1321,12 @@ class MainWindow(QMainWindow):
         # terrain: the Terrain board's Build panel (tile size, near detail, build, export), beside the Lens
         from .terrain_panel import TerrainBuildPanel
 
-        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch)
+        from .land_draw import MapLook, Pen
+
+        # drawing on the land: one pen for the map card and the shot
+        self.land_pen = Pen(lambda: self.engine.scene.graph, lambda c, **a: self._graph_edit(c, **a), self)
+        self.land_look = MapLook(lambda: self.engine.scene.graph, lambda: self.terrain_watch.terrain)
+        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch, pen=self.land_pen)
         self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.build_dock)
         self.build_dock.hide()
@@ -5040,6 +5051,11 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        if name in PLANT_COMMANDS and name not in PLANT_READS:  # plants, own maps and what was drawn on the land
+            self._refresh_scene()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        self.land_pen.settled()
         from ..paint.commands import PAINT_COMMANDS, PAINT_READS
 
         if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
@@ -5108,6 +5124,8 @@ class MainWindow(QMainWindow):
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
+        if message.startswith("land_draw:"):
+            self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
             self.retopo_mode.on_failed(message)
         from ..paint.commands import PAINT_COMMANDS
@@ -5984,11 +6002,15 @@ class MainWindow(QMainWindow):
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
-            keys = [k for k in t.params if not (t.name == "bake" and k == "baked")]  # Bake's state: its own panel
+            keys = [k for k in t.params if (t.name, k) not in (("bake", "baked"), ("plant", "settings"), ("own_map", "marks"))]  # shown their own way
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, keys, t.params)
             self.params_layout.addWidget(panel)
         if t.name == "bake":  # N4: bake the frames to disk, or go back to live
             self._fill_bake_lens(node_id, node["params"])
+        if t.name == "plant":  # every setting of the plant, by part
+            from . import plant_panel
+
+            self.params_layout.addWidget(plant_panel.build(self, node_id))
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -8029,6 +8051,9 @@ class MainWindow(QMainWindow):
             self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)
             from .draw_modes import curve_panel, retopo_panel
 
+            from .land_draw import LandPanel
+
+            self.land_mode.panel = LandPanel(self.viewport, self.land_mode, self.stage)
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             from .paint_panel import PaintPanel
@@ -8310,7 +8335,7 @@ class MainWindow(QMainWindow):
             if card is not None:
                 card.deleteLater()
             card = self.map_card = MapCard(self.map_source, on_expand=lambda: self.toggle_scene_map(True),
-                                           parent=st.host)
+                                           parent=st.host, land=(self.land_pen, self.land_look, lambda: float(self.slider.value())))
             card.frame.backdrop = st.backdrop
             st.backdrop.panels.append(card.frame)
         if card is None:
@@ -8331,6 +8356,9 @@ class MainWindow(QMainWindow):
         shot = st.shot_rect()
         w = int(min(420, max(232, shot.width() * 0.24)))
         h = max(168, int(w * 0.72))
+        if card.land_bar is not None and self.land_pen.on():  # room to draw in
+            w = int(min(520, max(w, shot.width() * 0.3)))
+            h = min(int(w * 0.8) + card.land_bar.sizeHint().height(), max(168, shot.height() - 16))
         r = QRect(st.right_x() - w + 1, st.top_y(), w, h)
         if card.geometry() != r:
             card.setGeometry(r)

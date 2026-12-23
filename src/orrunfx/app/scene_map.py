@@ -86,8 +86,10 @@ class MapCanvas(QWidget):
         self.framed = False  # fitted once to what it shows
         self.layer = "plan"  # the terrain picture Plan shows: plan, height or flow
         self.last_stats: dict = {}
+        self.tool = None  # land_draw.CardPen: draws on the land in Plan while something is picked to draw on
         self._press = None
         self._last = None
+        self._drawing = False
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(120, 90)
@@ -161,6 +163,8 @@ class MapCanvas(QWidget):
         if not self.items:
             p.setPen(QColor(D.TEXT_DIM))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, "Nothing in the scene yet" if not self.compact else "")
+        if self.tool is not None:
+            self.tool.paint(p, w, h)
         if self.peek:
             self._draw_peek(p, w, h, opt)
         p.end()
@@ -194,12 +198,18 @@ class MapCanvas(QWidget):
 
     # -- mouse and keys --------------------------------------------------------------------------------------
     def mousePressEvent(self, e):
+        if self.tool is not None and e.button() == Qt.MouseButton.LeftButton and not e.modifiers() and self.tool.press(e.position()):
+            self._drawing = True
+            e.accept()
+            return
         self._press = self._last = e.position()
         self._button = e.button()
         e.accept()
 
     def mouseMoveEvent(self, e):
         pos = e.position()
+        if self.tool is not None and self._press is None and self.tool.move(pos, self._drawing):
+            return
         if self._press is None:
             name = SM.pick(self.cam, self.shown, pos.x(), pos.y(), self.width(), self.height())
             if name != self.hover:
@@ -216,6 +226,10 @@ class MapCanvas(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self._drawing:
+            self._drawing = False
+            self.tool.release(e.position())
+            return
         if self._press is None:
             return
         moved = (e.position() - self._press).manhattanLength() > CLICK_SLOP
@@ -233,6 +247,10 @@ class MapCanvas(QWidget):
         return name
 
     def mouseDoubleClickEvent(self, e):
+        if self.tool is not None and self.tool.ready():
+            if e.button() == Qt.MouseButton.LeftButton and not self.tool.pen.end_line():
+                self.mousePressEvent(e)
+            return
         name = SM.pick(self.cam, self.shown, e.position().x(), e.position().y(), self.width(), self.height())
         if name:
             self.picked.emit(name)
@@ -600,7 +618,8 @@ class MapCard(QWidget):
     SIDE / HEIGHT / FLOW. PLAN shows the terrain lit by its materials, SIDE its silhouette; HEIGHT and FLOW need a
     terrain and stay off (saying why) until the scene has one. Click selects, double-click flies, the expand button opens the full Map."""
 
-    def __init__(self, source: MapSource, on_expand: Callable[[], None], parent=None):
+    def __init__(self, source: MapSource, on_expand: Callable[[], None], parent=None, land=None):
+        """``land``: (land_draw.Pen, land_draw.MapLook, frame_of) to draw on the land with."""
         super().__init__(parent)
         from .stage.components import GlassFrame
 
@@ -638,6 +657,15 @@ class MapCard(QWidget):
         self.canvas.picked.connect(lambda n: (self.source.select(n), self.canvas.update()))
         self.canvas.flyRequested.connect(self.source.fly_to)
         lay.addWidget(self.canvas, 1)
+        self.land_bar = None
+        if land is not None:
+            from .land_draw import CardPen, LandBar
+
+            self.canvas.tool = CardPen(self.canvas, *land)
+            self.land_bar = LandBar(land[0], compact=True)
+            lay.addWidget(self.land_bar)
+            land[0].changed.connect(self._land_changed)
+            self._land_changed()
         self.mode = "plan"
         self.mode_buttons["plan"].setChecked(True)
         self._terrain_key = None
@@ -645,6 +673,16 @@ class MapCard(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(POLL_MS)
         self.timer.timeout.connect(self.refresh)
+
+    def _land_changed(self) -> None:
+        """The drawing row shows once there is something to draw on; picking something turns the card to Plan."""
+        from .land_draw import targets
+
+        pen = self.land_bar.pen
+        self.land_bar.setVisible(bool(targets(pen.graph_of())))
+        if pen.on() and getattr(self, "mode", "plan") == "side":
+            self.set_mode("plan")
+        self.canvas.update()
 
     def set_mode(self, mode: str) -> None:
         if not self.mode_buttons[mode].isEnabled():
