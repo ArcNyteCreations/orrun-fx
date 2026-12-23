@@ -17,10 +17,10 @@ import numpy as np
 from ..interchange import model as M
 from ..interchange.files import parts, stamp
 from .geometry import Geometry
-from .geo_nodes import GEO_OUT
-from .nodegraph import KEY_EXTRA, GraphError, node
+from .nodegraph import KEY_EXTRA, GraphError, Socket, node
 from .params import ParamSpec
 
+GEO_OUT = Socket("geometry", "geometry")  # not from geo_nodes, which loads this module through nodegraph
 KEEP = 2  # files held in memory
 GREY = (0.8, 0.8, 0.8)  # what a face without a material shows
 _DOCS: OrderedDict[tuple, M.Doc] = OrderedDict()
