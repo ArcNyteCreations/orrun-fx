@@ -62,6 +62,15 @@ class _Reader:
         self.cb, self.fence = cb, fence
         self.size, self.buf, self.mem, self.at = 0, 0, 0, 0
 
+    @staticmethod
+    def of(device) -> _Reader:
+        """The device's reader, made on first use."""
+        with _one:
+            r = _readers.get(id(device))
+            if r is None:
+                r = _readers[id(device)] = _Reader(device)
+            return r
+
     def _grow(self, size: int) -> None:
         a = self.a
         if self.buf:
@@ -126,7 +135,7 @@ def _copy(a: np.ndarray) -> np.ndarray:
 
 
 _readers: dict[int, _Reader] = {}  # by device (each holds its device, so an id is not reused)
-_one = threading.Lock()  # a reader has one staging buffer, one command buffer and one fence
+_one = threading.RLock()  # a reader has one staging buffer, one command buffer and one fence
 
 
 def fetch(device, buf, nbytes: int | None = None, offset: int = 0) -> np.ndarray:
@@ -139,7 +148,4 @@ def fetch_all(device, parts: list) -> list[np.ndarray]:
     """``fetch`` for several (buffer, bytes, offset) at once, with one wait for the GPU. None may be empty."""
     want = [(int(b.native_handle.value), int(n), int(o)) for b, n, o in parts]
     with _one:
-        r = _readers.get(id(device))
-        if r is None:
-            r = _readers[id(device)] = _Reader(device)
-        return r.fetch(want)
+        return _Reader.of(device).fetch(want)

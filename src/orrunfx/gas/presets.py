@@ -118,6 +118,31 @@ PYRO_PRESETS: dict[str, Preset] = {
 }
 
 
+def _real(**kw) -> dict:
+    return {"combustion": "oxygen", "air": "fast", "turbulence": 0.0, "expansion": 1.0, "cooling": 0.2, "vorticity": 0.2,
+            "soot": 0.05, **kw}  # thinned for looks (owner 2026-12-23): dry wood gives off about 0.35
+
+
+# Fires that burn with oxygen (Pyro Preset v5): the domain's changes, and each source's. ``fire_power`` is what such a
+# fire gives off (kW), which sets its height (Heskestad; gas/fire_gate.py checks it).
+REAL_FIRES: dict[str, tuple[dict, dict]] = {
+    # (a patchy bed dies away towards its rim, so it burns on about 0.55 of its box)
+    # a thin, patchy bed under slightly restless air: an even one in still air draws into a single column
+    "campfire": (_real(voxel_size=0.0125, turbulence=1.0, turbulence_size=0.2),
+                 {"size": (0.28, 0.28, 0.0125), "center": (0.0, 0.0, 0.0125), "fire_power": 65.0, "temperature": 900.0,
+                  "noise": 1.0, "noise_size": 0.1}),
+    "torch": (_real(voxel_size=0.005, soot=0.08, turbulence=2.5, turbulence_size=0.06),
+              {"shape": "box", "size": (0.065, 0.065, 0.01), "center": (0.0, 0.0, 0.05), "fire_power": 5.0,
+               "temperature": 900.0, "noise": 1.0, "noise_size": 0.03}),
+    "candle": (_real(voxel_size=0.00125, vorticity=0.0, soot=0.0),
+               {"size": (0.004, 0.004, 0.004), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
+    # the campfire four and a half times the size (Froude: power goes as size^2.5), and sootier
+    "wreckage_fire": (_real(voxel_size=0.05, soot=0.6, turbulence=1.5, turbulence_size=0.9),
+                      {"size": (1.5, 1.0, 0.05), "center": (0.0, 0.0, 0.05), "fire_power": 2000.0, "temperature": 900.0,
+                       "density": 0.0, "noise": 1.0, "noise_size": 0.45}),
+}
+
+
 # A flame's glow adds up through its depth, and the look is tuned on fires about a metre deep. The brightness at real
 # size that brings the thin ones up to the campfire's (measured: docs/PYRO.md "Small flames"); the rest stay at 1.
 FLAME_BRIGHTNESS = {"candle": 300.0, "torch": 30.0}
@@ -131,14 +156,19 @@ def flame_brightness(preset: str, scale: float = 1.0) -> float:
     return max(1.0, FLAME_BRIGHTNESS.get(preset, 1.0) / scale)
 
 
-def build(preset: str, name: str, position=(0.0, 0.0, 0.0), scale: float = 1.0, detail: float = 1.0
-          ) -> tuple[GasDomain, list[GasSource]]:
-    """The domain (named ``name``) and sources (``name.<source>``) of a preset, placed and sized."""
+def build(preset: str, name: str, position=(0.0, 0.0, 0.0), scale: float = 1.0, detail: float = 1.0,
+          real: bool = False) -> tuple[GasDomain, list[GasSource]]:
+    """The domain (named ``name``) and sources (``name.<source>``) of a preset, placed and sized. ``real``: the fires in
+    REAL_FIRES burn with oxygen."""
     if preset not in PYRO_PRESETS:
         raise ValueError(f"unknown pyro preset {preset!r}; choose from {sorted(PYRO_PRESETS)}")
     if not (scale > 0 and detail > 0):
         raise ValueError("scale and detail must be above 0")
     p = PYRO_PRESETS[preset]
+    if real and preset in REAL_FIRES:
+        dom_kw, src_kw = REAL_FIRES[preset]
+        p = replace(p, domain=replace(p.domain, **dom_kw),
+                    sources=tuple(replace(s, fuel=0.0, **src_kw) for s in p.sources))
     off = tuple(float(x) for x in position)
 
     def pt(v):
@@ -151,9 +181,25 @@ def build(preset: str, name: str, position=(0.0, 0.0, 0.0), scale: float = 1.0, 
                   turbulence_size=d.turbulence_size * k, turbulence=d.turbulence * v,
                   wind=tuple(c * v for c in d.wind))
     sources = [replace(s, name=f"{name}.{s.name}", center=pt(s.center), size=tuple(c * scale for c in s.size),
-                       velocity=tuple(c * v for c in s.velocity), noise_size=s.noise_size * scale)
+                       velocity=tuple(c * v for c in s.velocity), noise_size=s.noise_size * scale,
+                       fire_power=s.fire_power * scale ** 2.5)
                for s in p.sources]
     return dom, sources
+
+
+def adjust(dom: GasDomain, sources, *, smoke: float = 1.0, strength: float = 1.0, turbulence: float = 1.0,
+           speed: float = 1.0, wind=(0.0, 0.0, 0.0), brightness: float = 1.0, flame_tint=(1.0, 1.0, 1.0),
+           smoke_color=(1.0, 1.0, 1.0)) -> tuple[GasDomain, tuple[GasSource, ...]]:
+    """A built preset with its user's changes (Pyro Preset v5): factors on what the preset has, 1 leaves it alone."""
+    if dom.combustion == "oxygen":  # its smoke is the soot that gets away, and does not act back on the flame
+        thin = {"soot": dom.soot * smoke if dom.soot else 0.05 * max(smoke - 1.0, 0.0)}  # a clean candle can still be made to smoke
+    else:
+        thin = {"smoke_opacity": dom.smoke_opacity * smoke}
+    dom = replace(dom, turbulence=dom.turbulence * turbulence, time_scale=dom.time_scale * speed,
+                  wind=tuple(float(a + b) for a, b in zip(dom.wind, wind, strict=True)),
+                  flame_brightness=dom.flame_brightness * brightness, flame_tint=tuple(flame_tint),
+                  smoke_color=tuple(smoke_color), **thin)
+    return dom, tuple(replace(s, fire_power=s.fire_power * strength, fuel=s.fuel * strength) for s in sources)
 
 
 def describe() -> list[dict]:

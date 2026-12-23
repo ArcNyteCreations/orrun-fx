@@ -808,7 +808,7 @@ class FilmRenderer(SlangRenderer):
                 raise ValueError("the scene's volumes are too large together")
             v[i]["org"] = (*t.org, t.inv_vs)
             v[i]["lo"] = (*t.lo, 1)
-            v[i]["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1))
+            v[i]["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1) | (t.soot << 2))
             v[i]["col"] = (*t.col, t.g)
             v[i]["kab"] = (*t.kab, t.bb)
             v[i]["col_c"] = (*t.col_c, t.dscale)

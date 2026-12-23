@@ -109,9 +109,10 @@ def create_object(kind: str, name: str, **params) -> dict:
     thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
     top,bottom, weld_strength in N per metre of seam (0 = never lets go), velocity; rigid boxes hit it).
     gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
-    combustion: ignition, burn_rate, heat, soot, flame_lifetime, flame_brightness, expansion, turbulence; see describe_params);
+    combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; look: smoke_color, smoke_opacity,
+    smoke_scatter, flame_brightness, flame_tint; time_scale, gravity_scale; see describe_params);
     gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
-    mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
+    push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
     mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
     density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
