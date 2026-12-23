@@ -10,6 +10,7 @@ import numpy as np
 from . import foliage as fo
 from .leaf import leaf_colour
 from .match import PLAIN, WOODY, Fit
+from .bark import around
 from .looks import ROUND, bark_look, flower_look, leaf_look
 from ..terrain.fmath import hash2, unit
 from .plant import Plant
@@ -114,10 +115,10 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
             keep = keep & (sk.R < thinner) & (sk.R >= least) & drawn
             if not keep.any():
                 continue
-            P, T, who, turn = fo.tubes(sk, k, keep, radius)
+            P, T, who, turn, begins = fo.tubes(sk, k, keep, radius)
             if not len(T):
                 continue
-            parts.append((P, T, np.column_stack([path[who], turn, sk.R[who]])))
+            parts.append((P, T, around(np.where(begins, path[sk.parent[who]], path[who]), turn, sk.R[who])))
     if not parts:
         return None
     base = np.cumsum([0] + [len(a) for a, _, _ in parts[:-1]])

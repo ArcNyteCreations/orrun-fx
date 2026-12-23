@@ -120,8 +120,12 @@ keyframed rushes its gusts past plants while it changes; the node's own keyframe
 
 ## Distance
 
-In a final, the nearest trees of each kind (14 at most, within 2.5 times their height) have every one of their leaves, at its true size;
-*Every leaf up close* turns that on in the view too, or off. Conifers have too many needles for that and get 2 million between them.
+In a final, trees within 2.5 times their height of the camera have leaves of their own, each at its true size. A layer of trees has about a
+million between them: the nearest keep every one (90,000 for a large beech, 400,000 needles for a spruce) and those behind them have a half, a quarter or an eighth as
+many, larger ones. *Every leaf up close* turns that on in the view too, or off. A single tree from Grow Plant has all its leaves in a final (*Every leaf*).
+
+Small plants that fade out (*Small plants to*, *Low plants to*) are only laid where the camera can see them, so grass over many square kilometres costs what the
+nearest few hundred metres do.
 
 Everywhere else there are four levels: close, near, middle, far. Simpler ones have fewer, larger leaves. How much larger, how many twigs, and a slight tint are
 solved so that the plant covers the same part of the picture in the same colour (`python -m orrunfx.plants.match` writes

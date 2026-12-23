@@ -306,7 +306,7 @@ class Raster:
         dd = cur["D"]
         full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
                 "extra": (0, 0, 0, 0), "centre": (0, 0, 0, 0), "first": 0, "indexed": 0, "stripes": 0, "flags": 0,
-                "chunk": 1, "lighting_override": 0, "alpha": 1.0, "pad1": 0.0, "pos": e["f3"], "nrm": e["f3"],
+                "chunk": 1, "lighting_override": 0, "alpha": 1.0, "fine": 0.0, "pos": e["f3"], "nrm": e["f3"],
                 "idx": e["u"], "val": e["f"], "rec": e["raw"], "boxes": e["f4"]}
         full.update(d)
         for k, v in full.items():
@@ -318,7 +318,7 @@ class Raster:
                 dd[k] = int(v)
             elif k in ("indexed", "stripes", "flags"):
                 dd[k] = int(v)
-            elif k in ("alpha", "pad1"):
+            elif k in ("alpha", "fine"):
                 dd[k] = float(v)
             else:
                 dd[k] = v
@@ -348,12 +348,13 @@ class Raster:
     def mesh(self, pos, nrm, idx=None, *, model=None, base=(1, 1, 1), veil: float = 0.0, inside=None,
              first: int = 0, count: int | None = None, state: State = OPAQUE, flat: bool = False,
              keep: tuple | None = None, prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0),
-             heat: tuple | None = None, rgb=None, tint=(0.0, 0.0, 0.0, 0.0)) -> None:
+             heat: tuple | None = None, rgb=None, tint=(0.0, 0.0, 0.0, 0.0), fine: bool = False) -> None:
         """Triangles (``idx`` rows, or every three of ``pos``) lit as Solid (or flat), ``veil`` see-through.
         ``keep`` = (name, owner): the vertex buffers stay while ``owner``'s arrays are the same objects.
         ``first`` / ``count``: a range of the index (or vertex) list. ``heat`` = (min, max): ``inside`` is then a
         value per vertex drawn on Heatmap's ramp over that range (no rings). ``rgb``: a colour per vertex (V, 3)
-        uint8 sRGB instead of ``base``, with ``tint`` (r, g, b, share) laid over it."""
+        uint8 sRGB instead of ``base``, with ``tint`` (r, g, b, share) laid over it. ``fine``: leaves and the like,
+        which Solid gives no cavity and no outline."""
         if rgb is not None and heat is None:
             q = np.asarray(rgb, np.uint32)
             inside = (q[:, 0] | q[:, 1] << 8 | q[:, 2] << 16).astype(np.float32)
@@ -375,7 +376,7 @@ class Raster:
         d = {"model": np.eye(4) if model is None else model, "base": (*base[:3], 1.0 - veil), "first": first,
              "indexed": int(bi is not None),
              "stripes": (2 if heat is not None else 3 if rgb is not None else 1) if bv is not None else 0, "lighting_override": int(flat),
-             "pos": bp, "nrm": bn, "extra": extra}
+             "pos": bp, "nrm": bn, "extra": extra, "fine": float(fine)}
         if rgb is not None:
             d["tint"] = tint
         if bi is not None:

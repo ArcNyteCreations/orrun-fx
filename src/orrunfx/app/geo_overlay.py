@@ -27,6 +27,7 @@ from ..core.geometry import Geometry
 MAX_DRAW_POINTS = 2_000_000
 MAX_CROSSES = 200_000
 MAX_BOXES = 50_000
+MAX_WIRED = 50_000  # polygons of copies that still get wires and outlines; a wood of leaves would be nothing but lines
 MAX_DRAW_TRIS = 2_000_000
 MAX_STREAM_TRIS = 1_000_000  # a streamed mesh's triangles per camera
 
@@ -36,6 +37,7 @@ class OverlayMesh:
     tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.uint32))
     normals: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # per point, when known
     points: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
+    fine: bool = False  # leaves and the like: drawn without wires and outlines
     edges: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # pairs of points
     crosses: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # loose point positions
     cross_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # their Cd (or none)
@@ -125,6 +127,7 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
             m.stream_source, m.stream_kind = geo, "mesh"
             m.stream = meshstream.view(geo)
             return m
+    m.fine = isinstance(whole, Geometry) and bool(whole.refs) and geo.count("prim") > MAX_WIRED
     _draw_first(m, geo, rgb)
     return m
 
@@ -153,7 +156,8 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
         if geo.has_attrib("point", "inside") and np.any(geo.attrib("point", "inside")):
             m.inside = np.ascontiguousarray(np.asarray(geo.attrib("point", "inside"), np.float32)[:len(P)])
         own = _own_lines(m, geo, len(P))
-        m.edges = prim_edges(geo, len(P), None if own is None else ~own)
+        if not m.fine:
+            m.edges = prim_edges(geo, len(P), None if own is None else ~own)
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):
         used[geo.vertex_point] = True

@@ -1360,6 +1360,7 @@ def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarr
 
 
 LIGHT_FROM = 100_000  # triangles in all: below this, copies are simply laid out
+ALONE_FROM = 5_000  # triangles: a thing larger than this that stands in one place only is placed too, not glued to the others
 LAID_LIGHTS = 1_000_000  # things that give light are laid out up to here, because only then does the renderer aim at them
 
 
@@ -1370,10 +1371,10 @@ def _stays_one(shot: Shot, thing, k: int) -> bool:
     from ..core.look_nodes import looks_on
 
     faces = thing.count("prim")
-    if k < 2 or not faces or not thing.prim_closed.all() or effect_prims(thing).any():
+    if not faces or not thing.prim_closed.all() or effect_prims(thing).any():
         return False
     tris = int(np.maximum(np.diff(thing.prim_start) - 2, 0).sum()) * k
-    if tris < LIGHT_FROM or thing.count("point") > len(np.unique(thing.vertex_point)):
+    if tris < (LIGHT_FROM if k > 1 else ALONE_FROM) or thing.count("point") > len(np.unique(thing.vertex_point)):
         return False
     texts = list(looks_on(thing).values())
     if thing.has_attrib("prim", "material"):

@@ -21,8 +21,9 @@ from pathlib import Path
 
 import numpy as np
 
-if sys.platform != "win32":
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # (nothing appears on a PC that someone is using)
+if sys.platform == "win32":  # (without it the offscreen window has no letters)
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "scripts")]
 import library_pictures as LP  # noqa: E402  (also keeps the person's own Library out of this)
@@ -33,13 +34,30 @@ W, H, SPP = (240, 136, 4) if QUICK else (1600, 900, 192)
 OTHER = (("glowvein tree", 0.6), ("ember willow", 0.5), ("coil tree", 0.6), ("bell lantern", 1.0), ("star moss", 1.0), ("glass fern", 1.0))
 
 
+def meter(e, out: Path) -> float:
+    """Expose for what is in front of the camera, as a photographer in a dark wood does; the light presets expose for open ground."""
+    from PySide6.QtGui import QImage
+
+    for _ in range(3):
+        r = e.render_final(output=str(out / "meter.png"), width=160, height=90, spp=16 if not QUICK else 2)
+        img = QImage(str(r["image"])).convertToFormat(QImage.Format.Format_RGB888)
+        a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())[:, : 3 * img.width()] / 255.0
+        seen = float(np.minimum(a**2.2, 0.5).mean())  # (bright gaps of sky don't count for more than half)
+        if 0.08 < seen < 0.2:
+            break
+        e.set_lighting(exposure=e.scene.lighting["exposure"] + float(np.clip(1.2 * np.log2(0.13 / max(seen, 1e-3)), -3.0, 6.0)))
+    return round(e.scene.lighting["exposure"], 2)
+
+
 def final(e, name: str, out: Path, rep: dict, **settings) -> None:
     from PySide6.QtGui import QImage
 
     t = time.perf_counter()
     e.set_render_settings(denoise=True, **settings)
+    stops = meter(e, out)
+    t1 = time.perf_counter()
     r = e.render_final(output=str(out / f"{name}.png"), width=W, height=H, spp=SPP)
-    rep[name] = {"s": round(time.perf_counter() - t, 1), "notes": r.get("notes")}
+    rep[name] = {"s": round(time.perf_counter() - t1, 1), "film_s": r.get("seconds"), "metering_s": round(t1 - t, 1), "exposure": stops, "notes": r.get("notes")}
     _log_shot(name, QImage(str(r["image"])))
 
 
@@ -113,7 +131,7 @@ def finals(out: Path, rep: dict) -> dict:
         LP.seen(e, e.plants_add("one oak")["nodes"]["grown"], 24.0, 4.0, 1.5)
         final(e, name, out, rep)
 
-    return {"oak": oak, "broadleaf": wood("broadleaf forest", 30.0, "partly_cloudy"), "boreal": wood("boreal forest", 60.0, "golden_hour"),
+    return {"oak": oak, "broadleaf": wood("broadleaf forest", 30.0, "partly_cloudy"), "boreal": wood("boreal forest", 60.0, "partly_cloudy"),
             "birch": wood("birch wood", 10.0, "partly_cloudy", 0.6), "savanna": wood("savanna", 40.0, "golden_hour", 0.5, 2.2),
             "meadow": wood("meadow", 20.0, "golden_hour", 1.0, 1.2), "windfall": windfall, "otherworld": other, "gale": gale}
 
@@ -133,10 +151,12 @@ def windows(out: Path, rep: dict) -> dict:
 
     def quiet(w, most: float = 900.0) -> None:
         end = time.perf_counter() + most
+        still = lambda: w.busy or w.pending or w.geo_jobs._busy  # noqa: E731  (edits, cooks and what they make for the view)
         pump(0.5)
-        while w.busy and time.perf_counter() < end:
+        while still() and time.perf_counter() < end:
             pump(0.2)
-        if w.busy:
+        pump(0.5)
+        if still():
             raise RuntimeError(f"still busy after {most:.0f} s")
 
     def do(w, op: str, **a) -> None:
@@ -152,7 +172,8 @@ def windows(out: Path, rep: dict) -> dict:
 
     def grab(w, name: str, shading: str) -> None:
         vp, ms = w.viewport, []
-        vp.set_shading(shading)
+        w.set_shading(shading)
+        quiet(w)
         vulkan = hasattr(vp, "gpu_ms")
         for i in range((8 if QUICK else 240) if vulkan else 1):
             if vulkan:
@@ -170,12 +191,15 @@ def windows(out: Path, rep: dict) -> dict:
     def look_at(w, target, distance: float, pitch: float) -> None:
         c = w.viewport.camera
         c.target, c.distance, c.pitch = np.asarray(target, float), distance, pitch
+        land = w.engine.field(w.engine.scene.graph["display"])
+        while c.pitch < 1.4 and float(land.distance(np.asarray(c.eye(), float)[None])[0]) < 0.12 * distance:  # (not from inside a hill)
+            c.pitch += 0.05
 
     def middle(w, node: str) -> np.ndarray:
         from orrunfx.core import instances
 
         lo, hi = instances.bounds(w.engine.geometry(node))
-        mid = 0.5 * (lo + hi)
+        mid = np.column_stack([0.5 * (lo + hi)[:, :2], lo[:, 2] + 6.0])
         return mid[np.argmin(np.linalg.norm((mid - np.median(mid, 0))[:, :2], axis=1))]
 
     def memory() -> float:
@@ -185,17 +209,18 @@ def windows(out: Path, rep: dict) -> dict:
 
     def forest(w, name: str) -> None:
         ground(w, 256.0, 1.0)
-        do(w, "plants_add", what="mixed forest", size=20.0 if QUICK else 120.0)
-        look_at(w, middle(w, LP.newest(w.engine, "plant_community")), 38.0, 0.25)
+        do(w, "plants_add", what="mixed forest", size=40.0 if QUICK else 160.0)
+        look_at(w, middle(w, LP.newest(w.engine, "plant_community")), 60.0, 0.3)
         do(w, "create_node", type="plant", name="my_oak", params={"species": "oak"})
         w._on_node_select("my_oak")
+        quiet(w)
         pump(1.0)
         grab(w, name, "rendered")
 
     def kilometre(w, name: str) -> None:
         ground(w, 256.0 if QUICK else 1024.0, 2.0)
         t = time.perf_counter()
-        do(w, "plants_add", what="mixed forest")
+        do(w, "plants_add", what="mixed forest", size=200.0 if QUICK else 1000.0)
         took = round(time.perf_counter() - t, 1)
         look_at(w, middle(w, LP.newest(w.engine, "plant_community")), 420.0, 0.35)
         pump(2.0)
@@ -204,6 +229,7 @@ def windows(out: Path, rep: dict) -> dict:
         rep[name] = {"grow_s": took, "memory_gb": memory(), "plants": int(w.engine.geometry(LP.newest(w.engine, "plant_community")).count("point"))}
 
     def drawn(w, name: str) -> None:
+        w._stage_verb("Terrain")
         do(w, "create_node", type="terrain_preset", name="land", params={"preset": "hills"})
         end = time.perf_counter() + 120.0
         while w.terrain_watch.current() is None and time.perf_counter() < end:  # (the map card reads the land by itself)
@@ -218,6 +244,9 @@ def windows(out: Path, rep: dict) -> dict:
         do(w, "terrain_build", size=2048.0, cell=8.0)
         w.edit_mode.set_mode("land")
         look_at(w, [0.0, 0.0, 100.0], 2600.0, 0.6)
+        end = time.perf_counter() + 30.0
+        while getattr(w, "map_card", None) is None and time.perf_counter() < end:  # (the card comes a moment after its bench)
+            pump(0.2)
         w.map_card.refresh(force=True)
         pump(3.0)
         grab(w, name, "solid")

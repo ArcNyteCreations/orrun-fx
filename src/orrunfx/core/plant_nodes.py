@@ -23,7 +23,7 @@ from ..plants.grow import Around
 from ..plants.motion import ONE
 from ..plants.plant import State, plant, summer
 from ..plants.presets import preset, presets
-from ..plants.shape import LEVELS, geometry
+from ..plants.shape import LEVELS, geometry, most_leaves
 from ..plants.skeleton import Skeleton
 from ..plants.species import PARTS, PlantError, Species
 from ..plants.stand import Mix, Now, grown, lay
@@ -308,7 +308,8 @@ def _season(G, S, p, ctx):
 
 @geo_node("grow_plant", "Grow Plant", options={"level": pick("Detail", LEVELS, "near", "close: every leaf finely made; near; middle; far"), "trunk": flag("Trunk as field model", True, "Thick wood comes out of 'trunk' with real bark in its shape; the geometry has the rest"),
           "cell": num("Trunk detail", 0.008, 0.001, 1.0, (0.003, 0.05), "m", "Size of the trunk's bricks' cells", 0.001, 4), "leaves": whole("Leaves at most", 0, 0, 2_000_000, (0, 100_000), "0: what the detail level has. Fewer leaves are larger ones, with the same area in all"),
-          "sides": whole("Sides of twigs", 0, 0, 64, (0, 16), "0: what the detail level has")},
+          "sides": whole("Sides of twigs", 0, 0, 64, (0, 16), "0: what the detail level has"),
+          "full": pick("Every leaf", ("in finals", "always", "never"), "in finals", "All its leaves at their true size, where Detail is close or near and Leaves at most is 0")},
           geos=(PLANT,), outs=(GEO, FIELD, Socket("wood", "geometry")), category="plants", cls="geometry", copies=True, summary="{level}")  # fmt: skip
 def _grow(G, S, p, ctx):
     """Grows the plant: its leaves, flowers and thin wood as geometry with looks, its trunk and limbs as a field model with real
@@ -317,7 +318,8 @@ def _grow(G, S, p, ctx):
     def make():
         r = need_plant(ctx, G)
         L = LEVELS[p["level"]]
-        L = replace(L, budget=p["leaves"] or L.budget, sides=p["sides"] or L.sides)
+        every = p["level"] in ("close", "near") and (p["full"] == "always" or p["full"] == "in finals" and bool(ctx.final))
+        L = replace(L, budget=p["leaves"] or (max(L.budget, most_leaves(r.species)) if every else L.budget), sides=p["sides"] or L.sides)
         P = r.grow(L)
         field, thinner = None, np.inf
         if p["trunk"] and P.wood is not None and len(P.wood) and r.species.form in ("tree", "palm"):

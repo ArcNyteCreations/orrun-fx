@@ -183,8 +183,9 @@ def sheets(o: Organs) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, n
     return P.reshape(-1, 3), T.reshape(-1, 3), np.tile(S.at, (n, 1)), np.tile(S.part, n), own
 
 
-def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None, radius: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The wood as a mesh of tubes: points, triangles, the joint each point belongs to and where round it (0..1). ``keep``: which joints (the wood
+def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None, radius: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The wood as a mesh of tubes: points, triangles, the joint each point belongs to, where round it (0..1) and whether it is where
+    a branch begins, inside its parent. ``keep``: which joints (the wood
     from their parent to them) are drawn. ``radius``: of each joint, when not its own."""
     n = len(sk)
     d = sk.dirs()
@@ -206,7 +207,7 @@ def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None, radius: 
     T = np.concatenate([np.stack([A + k, A + k1, B + k1], -1).reshape(-1, 3), np.stack([A + k, B + k1, B + k], -1).reshape(-1, 3)])
     used, T = np.unique(T, return_inverse=True)
     turn = np.tile(np.arange(sides) / sides, len(who) // sides)
-    return P[used], T.reshape(-1, 3), who[used], turn[used]
+    return P[used], T.reshape(-1, 3), who[used], turn[used], used >= n * sides
 
 
 __all__ = ["Foliage", "Organs", "joined", "leaves", "sheets", "tubes"]

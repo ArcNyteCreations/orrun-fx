@@ -16,7 +16,8 @@ from .. import climate as C
 from ..scatter import Layer, Placed, ScatterError, scatter
 from ..terrain.fmath import hash2, rehash, unit
 from .plant import State
-from .shape import LEVELS, NEEDLES, made
+from .leaf import leaf_sheet
+from .shape import LEVELS, NEEDLES, made, most_leaves
 from .species import Species
 
 LOW = ("grass", "moss", "rosette", "stem", "mushroom")  # small enough to stand in patches
@@ -50,7 +51,7 @@ class Now:
     eye: tuple | None = None  # plants further off are made more simply
     fine: float = 1.0  # above 1: more detail further away
     maps: object = None
-    whole: bool = False  # the nearest trees have every leaf; else large ones stand for many
+    whole: bool = False  # the nearest trees have every leaf, others near the eye as many as show; else large ones stand for many
 
 
 def age_of(s: Species, share, most: float) -> np.ndarray:
@@ -101,14 +102,41 @@ def lay(ground, m: Mix, now: Now, before: Sequence[Placed] = ()) -> Placed:
     return scatter(ground, L, before, now.maps)
 
 
-WHOLE = 2.5  # heights away within which a tree has all its leaves in a final
-WHOLE_MOST = 14  # trees of a kind at most, the nearest
+WHOLE = 2.5  # heights away within which a tree may have more leaves than "near" gives it, in a final
+SHARED = 1_000_000  # leaves (or needles) the trees of a layer have between them there
 
 
 def _level(d, tall, fine) -> np.ndarray:
     """0 close .. 3 far, from how large the plant is in the view."""
     q = d / np.maximum(tall, 0.15) / max(fine, 1e-3)
     return np.digitize(q, [0.0, 2.2, 9.0])
+
+
+def _leaves(p: Placed, m: Mix, now: Now, dist: np.ndarray) -> np.ndarray:
+    """How many leaves each tree near the eye gets, 0 for the usual levels. The nearest have every one, at its true size; further away
+    they are fewer and larger, so that a leaf looks as large in the picture as on the nearest trees that had to give some up."""
+    full, q, cap = np.zeros(len(p)), np.full(len(p), np.inf), np.ones(len(p))
+    for k, s in enumerate(m.species):
+        rows = np.flatnonzero(p.thing == k)
+        if s.form not in ("tree", "palm") or m.patch or not len(rows):
+            continue
+        age = largest(m, s)
+        q[rows] = np.maximum(dist[rows] / np.maximum(p.scale[rows] * s.tall(age), 0.15) / max(now.fine, 1e-3), 0.2)
+        cap[rows] = most_leaves(s)
+        full[rows] = np.minimum(s.leaf.area_index * np.pi * (p.scale[rows] * s.reach(age)) ** 2 / max(leaf_sheet(s.leaf, 1).area(), 1e-9), cap[rows])
+    full[q >= WHOLE] = 0.0
+    if not full.any():
+        return np.zeros(len(p), np.int64)
+    lo, hi = 0.0, float((full * np.minimum(q, WHOLE) ** 2).max())
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if np.minimum(full, mid / q**2).sum() > SHARED else (mid, hi)
+    have = np.minimum(full, hi / q**2)
+    # halves of all there can be, so that trees share shapes
+    step = np.where(have >= 0.99 * full, 0, np.round(np.log2(cap / np.maximum(have, 1.0))))
+    out = (cap / 2.0**step).astype(np.int64)
+    out[(full <= 0) | (out < 1.4 * LEVELS["near"].budget)] = 0
+    return out
 
 
 def grown(p: Placed, m: Mix, now: Now):
@@ -129,6 +157,7 @@ def grown(p: Placed, m: Mix, now: Now):
     names = list(LEVELS)
     stage = np.zeros(n)
     dist = None if now.eye is None else np.linalg.norm(p.P - np.asarray(now.eye, float), axis=1)
+    own_leaves = _leaves(p, m, now, dist) if now.whole and dist is not None else np.zeros(n, np.int64)
     for k, s in enumerate(m.species):
         rows = np.flatnonzero(p.thing == k)
         if not len(rows):
@@ -159,22 +188,18 @@ def grown(p: Placed, m: Mix, now: Now):
         lv = np.full(len(rows), 1 if len(rows) < 60 else 2) if dist is None else _level(dist[rows], tall[rows] if not m.patch else np.maximum(tall[rows], m.patch), now.fine)
         far = lv == 3
         seed[far] = 0
-        if now.whole and dist is not None and s.form in ("tree", "palm") and not m.patch:  # their own leaves can be told apart
-            near = dist[rows] / np.maximum(tall[rows], 0.15) / max(now.fine, 1e-3)
-            by = np.argsort(near, kind="stable")[:WHOLE_MOST]
-            by = by[near[by] < WHOLE]
-            lv[by], seed[by] = -1, 0 if s.leaf.outline in NEEDLES else seed[by] % 2
+        near = np.flatnonzero(own_leaves[rows])  # their leaves can be told apart
+        lv[near], seed[near] = -own_leaves[rows][near], 0 if s.leaf.outline in NEEDLES else seed[near] % 2
         if m.patch:
             lv = np.maximum(lv, 1)
         combo = np.stack([step, seed, st, lv], 1)
         kinds, own = np.unique(combo, axis=0, return_inverse=True)
         own = own.reshape(-1)
-        each = round(1.0 / max(int((kinds[:, 3] < 0).sum()), 1), 4)
         for i, (a, sd, si, level) in enumerate(kinds):
             q = (k, a, sd, si, level)
             if q not in ref:
                 ref[q] = len(refs)
-                refs.append((s, int(sd), states[si], names[level], m.patch, m.tufts, float(years[a])) if m.patch else (s, float(years[a]), int(sd) + 101 * int(a), states[si], names[level] if level >= 0 else each, 1.0, m.open_))
+                refs.append((s, int(sd), states[si], names[level], m.patch, m.tufts, float(years[a])) if m.patch else (s, float(years[a]), int(sd) + 101 * int(a), states[si], names[level] if level >= 0 else int(-level), 1.0, m.open_))
             r = rows[own == i]
             which[r] = ref[q]
             # the shape stands at its own height; A already holds the share

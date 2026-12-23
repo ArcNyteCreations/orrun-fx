@@ -63,6 +63,12 @@ class Skeleton:
                 np.zeros((n, 3)) if side is None else np.asarray(side, float), fill(R, 0.01, float), fill(dead, False, bool))
         if side is None:
             s.side = across(s.dirs())
+        else:  # a root faces as the joint after it does, so the first length of wood isn't wrung
+            kid = np.flatnonzero((parent >= 0) & s.main)
+            kid = kid[parent[parent[kid]] < 0]
+            if len(kid):
+                s.side = s.side.copy()
+                s.side[parent[kid]] = carried(s.side[kid], s.dirs()[parent[kid]])
         return s
 
     def dirs(self) -> np.ndarray:

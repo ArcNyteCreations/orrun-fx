@@ -97,7 +97,7 @@ class WoodField:
         k = np.column_stack([np.round(wood[:, 0] / self.step), np.round(wood[:, 1] * 2 * np.pi * r / self.step), np.round(np.log(r) * 24.0)]).astype(np.int64)
         key = (k[:, 0] + (1 << 20)) << 40 | (k[:, 1] + (1 << 20)) << 16 | (k[:, 2] + (1 << 14))
         _, first, back = np.unique(key, return_index=True, return_inverse=True)
-        spots = wood[first]
+        spots = bark.around(*wood[first].T)
         parts = np.array_split(np.arange(len(spots)), max(1, min(len(spots) // 30_000, 64)))
         run = lambda i: V.evaluate(values, len(i), {"wood": spots[i], "obj_random": np.full(len(i), self.random)})  # noqa: E731
         with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -139,7 +139,7 @@ def bake(s: Species, sk: Skeleton, cell: float, seed: int = 0, thinnest: float |
     st = BrickStore.from_distance(fld.distance, fld.bounds(), cell, name=f"{s.name} wood", edges=None, lipschitz=1.25)
     if colour:
         fat = sk.R >= thinnest
-        P, T, _, _ = tubes(sk, 16, fat if fat[sk.parent >= 0].any() else None)
+        P, T, *_ = tubes(sk, 16, fat if fat[sk.parent >= 0].any() else None)
         r = 8
         p, f = samples_on((P, T), st, BRICK * cell / r / 1.6)
         e = cell * 0.5  # onto the surface itself, along the slope of the distance

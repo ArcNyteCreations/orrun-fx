@@ -234,6 +234,15 @@ def _camera(c: dict, P, radius) -> np.ndarray:
     return out
 
 
+def _reach(L: Layer):
+    """(eye, metres) beyond which the camera leaves nothing, with room for those outside to have kept their neighbours away."""
+    c = L.camera
+    if not c or c.get("fade_to") is None or float(c.get("least", 0.0)) > 0:
+        return None
+    big = max(L.size) * max(L.scale) * float(np.prod([max(r.get("from", 1.0), r.get("to", 1.0), 0.0) for r in L.scale_by]))
+    return tuple(map(float, c.get("eye", (0, 0, 0)))), float(c["fade_to"]) + 8.0 * max(L.apart, 2.0 * L.room * big)
+
+
 def _spin(axis, angle):
     """Turns by ``angle`` (n,) about ``axis`` (n, 3)."""
     c, s = np.cos(angle)[:, None, None], np.sin(angle)[:, None, None]
@@ -379,7 +388,7 @@ def scatter(ground, layer, before: Sequence[Placed] = (), maps=None) -> Placed:
     first = None
     if L.clump or L.by_hand.get("erase"):
         first = lambda x, y: _rubbed(L, x, y) > 0 if not L.clump else (_rubbed(L, x, y) > 0) & ((L.clump < 1) | (_clumps(x, y, L.clump_size, L.seed) > 0))  # noqa: E731
-    s = ground.places(L.density, L.seed, L.even, first)
+    s = ground.places(L.density, L.seed, L.even, first, _reach(L))
     chance = np.ones(len(s))
     if L.clump:
         chance *= 1 - L.clump * (1 - _clumps(s.P[:, 0], s.P[:, 1], L.clump_size, L.seed))

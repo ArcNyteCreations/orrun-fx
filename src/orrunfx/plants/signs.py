@@ -126,11 +126,11 @@ def _worn(sk: Skeleton, r: Rot, rng) -> Skeleton:
     return _rooted(sk, keep)
 
 
-def _rough(x, y, size: float, seed: int) -> np.ndarray:
-    """Lumps about ``size`` across, -1..1, and smaller ones on them."""
+def _rough(x, y, size: float, seed: int, finer: int = 4) -> np.ndarray:
+    """Lumps about ``size`` across, -1..1, and ``finer`` - 1 sizes of smaller ones on them."""
     from ..terrain.noise import fbm
 
-    return np.clip(fbm(np.asarray(x) + 71.3 * seed, np.asarray(y) - 13.7 * seed, int(seed) & 0xFFFF, size, 4) * 1.6, -1, 1)
+    return np.clip(fbm(np.asarray(x) + 71.3 * seed, np.asarray(y) - 13.7 * seed, int(seed) & 0xFFFF, size, finer) * 1.6, -1, 1)
 
 
 def _tone(P, base, rng, by=0.25):
@@ -460,17 +460,19 @@ def litter(s: Species, size: float = 1.0, cover: float = 0.8, seed: int = 0, det
     return [_organ(Plant(q, 1.0, None, state=State(turned=0.0, dry=0.55, health=1.0)), "leaf", o)]
 
 
-def _heap(s, name, r, high, seed, colour, long=1.0, n=60, hole=0.0) -> Piece:
+def _heap(s, name, r, high, seed, colour, long=1.0, rings=60, hole=0.0) -> Piece:
     """A heap of earth, ``long`` times as long as wide along x. ``hole``: radius of a mouth in its -x side that leads into the dark."""
-    g = np.linspace(-1, 1, n)
-    X, Y = (v.ravel() for v in np.meshgrid(g, g))
-    f = np.hypot(X, Y)
-    x, y = X * r * long, Y * r
+    around = 200
+    a = np.arange(around) * 2 * np.pi / around
+    edge = 0.92 + 0.10 * _rough(3 * np.cos(a), 3 * np.sin(a), 2.5, seed + 5)  # its outline is uneven
+    f = np.concatenate([[0.0], np.repeat((np.arange(rings) + 1) / rings, around)])
+    turn = np.concatenate([[0.0], np.tile(a, rings)])
+    wide = np.concatenate([[1.0], np.tile(edge, rings)]) * f
+    x, y = wide * np.cos(turn) * r * long, wide * np.sin(turn) * r
     lumps = _rough(x, y, 0.7 * r, seed)
-    z = high * np.clip(1 - f**2, 0, 1) ** 1.3 * (1 + 0.45 * lumps) + 0.03 * r * _rough(x, y, 0.15 * r, seed + 3)
-    keep = 1 + 0.16 * lumps  # an uneven edge
-    c = np.asarray(colour)[None] * (0.8 + 0.3 * (_rough(x, y, 0.1 * r, seed + 9)[:, None] * 0.5 + 0.5))
-    z -= 0.05 * r * np.clip(f / 0.9, 0, 1) ** 6
+    z = high * np.clip(1 - f**2, 0, 1) ** 1.3 * (1 + 0.45 * lumps) + 0.03 * r * _rough(x, y, 0.18 * r, seed + 3, 2) * np.clip(4 * (1 - f), 0, 1)
+    clods = 0.6 * _rough(x, y, 0.5 * r, seed + 8, 2) + 0.4 * _rough(x, y, 0.13 * r, seed + 9, 1)
+    c = np.asarray(colour)[None] * (0.95 + 0.17 * clods[:, None])
     if hole > 0:  # the heap is cut back to a face, and the mouth goes in and down behind it
         at = -0.30 * r * long
         d = np.hypot((x - at) / 1.5, y) / hole
@@ -479,18 +481,14 @@ def _heap(s, name, r, high, seed, colour, long=1.0, n=60, hole=0.0) -> Piece:
         z = z * (1 - k) - 2.2 * hole * k
         z = np.where(x < at, z * (0.25 + 0.75 * np.clip(1 - (at - x) / (0.5 * r), 0, 1)), z)
         c = c * (1 - 0.95 * k)[:, None]
-    i = np.arange(n * n).reshape(n, n)
-    a, b, e, d = i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()
-    T = np.concatenate([np.stack([a, b, e], 1), np.stack([a, e, d], 1)])
-    T = T[(f[T] < 0.9 * keep[T]).all(1)]
-    used, T = np.unique(T, return_inverse=True)
-    return _painted(s, name, np.stack([x, y, z], 1)[used], T.reshape(-1, 3), c[used])
+    z[f >= 1] = -0.3 * r  # its rim goes into the ground, which is seldom flat
+    return _painted(s, name, np.stack([x, y, z], 1), _disc(rings, around), c)
 
 
 def burrow(s: Species, size: float = 0.12, seed: int = 0, earth=(0.16, 0.10, 0.055)) -> list[Piece]:
     """The mouth of a burrow with the earth thrown out of it, looking to -x. ``size``: radius of the hole (0.08 rabbit, 0.15 fox or badger, 0.4 a den)."""
-    fan = _heap(s, "earth", size * 3.4, size * 0.7, seed + 1, earth, 1.5)
-    return [_heap(s, "burrow", size * 4.5, size * 2.3, seed, earth, 1.1, 90, size), replace(fan, P=fan.P + [-size * 5.2, 0, 0])]
+    fan = _heap(s, "earth", size * 3.4, size * 0.8, seed + 1, earth, 1.5)
+    return [_heap(s, "burrow", size * 4.5, size * 2.3, seed, earth, 1.1, 72, size), replace(fan, P=fan.P + [-size * 5.2, 0, 0])]
 
 
 def nest(s: Species, size: float = 0.09, seed: int = 0) -> list[Piece]:

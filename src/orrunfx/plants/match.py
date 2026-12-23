@@ -87,7 +87,7 @@ def _look_one(p, L, fit: Fit, px: float, organs: bool = True) -> tuple[float, np
     W = p.species.wood
     for q in pieces(p, L.sides, twigs=L.twigs, budget=L.wood, organs=organs, fit=fit):
         if "wood" in q.attrs:
-            r = np.clip((np.asarray(q.attrs["wood"])[:, 2:3] - 0.006) / 0.074, 0, 1)
+            r = np.clip((np.linalg.norm(np.asarray(q.attrs["wood"])[:, 1:], axis=1, keepdims=True) - 0.006) / 0.074, 0, 1)
             c = np.asarray(W.young) * (1 - r) + np.asarray(W.old) * r
         else:
             c = np.asarray(q.attrs["reflect"], float)

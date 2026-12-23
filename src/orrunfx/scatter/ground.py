@@ -68,12 +68,16 @@ class Ground:
         x0, y0, x1, y1 = self.box
         return max(x1 - x0, 0.0) * max(y1 - y0, 0.0)
 
-    def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
+    def places(self, density: float, seed: int, even: bool = True, first=None, reach=None) -> Spots:
         """One place in every cell of the world, so moving the box or tiling the land changes nothing inside it.
         ``even``: spread out; otherwise wholly by chance, with bare spots and crowds. ``first(x, y)``: a quick look that says
-        which places cannot be kept anyway, before the ground is asked about them."""
+        which places cannot be kept anyway, before the ground is asked about them. ``reach``: (eye, metres): nothing further
+        away is wanted, so a small part of a very large land costs no more than that part."""
         x0, y0, x1, y1 = self.box
-        _enough(self.area() * density, "Scatter")
+        if reach is not None:
+            (ex, ey), r = reach[0][:2], reach[1]
+            x0, y0, x1, y1 = max(x0, ex - r), max(y0, ey - r), min(x1, ex + r), min(y1, ey + r)
+        _enough(max(x1 - x0, 0.0) * max(y1 - y0, 0.0) * density, "Scatter")
         Q, ids, h = nested((x0, y0), (x1, y1), density, seed, even)
         x, y = Q[:, 0], Q[:, 1]
         keep = (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
@@ -274,9 +278,14 @@ class Skin:
     def area(self) -> float:
         return float(self.size.sum())
 
-    def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
+    def places(self, density: float, seed: int, even: bool = True, first=None, reach=None) -> Spots:
         """How many a triangle holds only grows with the density, and its first places stay where they are."""
         want = self.size * density
+        if reach is not None:
+            c = self.P[self.T]
+            mid = c.mean(1)
+            wide = np.linalg.norm(c - mid[:, None], axis=2).max(1)
+            want = np.where(np.linalg.norm(mid - np.asarray(reach[0], float), axis=1) <= wide + reach[1], want, 0.0)
         _enough(want.sum(), "Scatter")
         f = np.arange(len(self.T))
         if even:  # neighbours take turns: golden steps along a walk that keeps near triangles together
@@ -356,7 +365,7 @@ class Along:
     def area(self) -> float:
         return float(sum(np.linalg.norm(np.diff(c, axis=0), axis=1).sum() for c in self.curves))
 
-    def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
+    def places(self, density: float, seed: int, even: bool = True, first=None, reach=None) -> Spots:
         Ps, Ds, ids, part, hs = [], [], [], [], []
         _enough(self.area() * density, "Scatter")
         # short curves take turns, so that all of them together have as many places as they should
@@ -395,7 +404,7 @@ class Within:
         a, b, c = (self.P[self.T[:, k]] for k in range(3))
         return float(abs(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0)
 
-    def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
+    def places(self, density: float, seed: int, even: bool = True, first=None, reach=None) -> Spots:
         lo, hi = self.P.min(0), self.P.max(0)
         _enough(np.prod(np.maximum(hi - lo, 1e-9)) * density, "Scatter")
         P, i, h = nested(lo, np.maximum(hi, lo + 1e-9), density, seed, even)

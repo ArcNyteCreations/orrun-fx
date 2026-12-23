@@ -101,7 +101,7 @@ def bark_look(s: Species, name: str = "bark") -> str:
     h = bark.height(s)
     out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"n": rounded(), "base": bark.colour(s, h), "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
     if W.glow_strength > 0:
-        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(0.05, 0.35, h)) * _smooth(0.006, 0.09, attr("wood", 3).z) * awake(W), 3)
+        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(0.05, 0.35, h)) * _smooth(0.006, 0.09, bark.wood_here().r) * awake(W), 3)
     return looks.dump(out, name=f"{s.name} {name}")
 
 

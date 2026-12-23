@@ -402,14 +402,23 @@ def growth(e: Engine, key: str) -> None:
     seen(e, node, 24.0, 14.0, 0.8, 48.0)
 
 
+LARGE = {"fresh_windfall": 30.0, "old_logs": 24.0, "felled_trees": 26.0, "standing_dead_trees": 34.0, "burnt_patch": 34.0}  # m the camera stands away
+
+
 def life(e: Engine, key: str) -> None:
     earth(e, 0.6, 5.0 if key == "burrows" else 0.7)  # (dug into banks)
+    if key in LARGE or key in ("old_stumps", "browsed_bushes", "broken_branches"):
+        e.library_place("growth:meadow")
+        for k, v in {"size": 60.0, "layers": "grass", "density": 0.5}.items():
+            e.set_node_param(newest(e, "plant_community"), k, v)
     e.library_place(f"life:{key}")
     node = newest(e, "scatter_things", "footprints")
     if key != "animal_trail":
         e.set_node_param(node, "size", 40.0)
     if key == "animal_trail":
         seen(e, node, 24.0, 28.0, 0.6, 9.0)
+    elif key in LARGE:
+        seen(e, node, 24.0, 16.0, 2.0, LARGE[key])
     else:
         crowd(e, node, 24.0, 26.0, 9.0)
 

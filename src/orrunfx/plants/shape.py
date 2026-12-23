@@ -110,19 +110,20 @@ _MOST = 400
 NEEDLES = ("needle", "scale")
 
 
-def whole(s: Species, share: float) -> Level:
-    """A plant with each of its leaves, every one a copy of a finely made leaf. Needles are too many for that: they are drawn as
-    triangles, ``share`` of the 4 million that all trees of a kind may have."""
+def most_leaves(s: Species) -> int:
+    """All the leaves a tree is ever drawn with: about as many as a large beech has. Needles are smaller and many more."""
+    return 400_000 if s.leaf.outline in NEEDLES else 90_000
+
+
+def whole(s: Species, leaves: int) -> Level:
+    """A plant with its own leaves, ``leaves`` at most, every one a copy of a finely made leaf. Needles are drawn as triangles."""
     if s.leaf.outline in NEEDLES:
-        return Level(0, int(2_000_000 * share), 4, True, 0, held=True)
-    return Level(1, ALL, 4, True, 0, apart=True)
+        return Level(0, leaves, 4, True, 0, held=True)
+    return Level(1, leaves, 4, True, 0, apart=True)
 
 
-ALL = 90_000  # leaves: about as many as a large beech has
-
-
-def made(s: Species, age: float, seed: int, state: State, level: str | float, vigour: float = 1.0, open_: float = 0.0, thinner: float = np.inf):
-    """A plant's geometry, kept for the next one who wants the same. ``level``: one of LEVELS, or a number for all its leaves (see whole)."""
+def made(s: Species, age: float, seed: int, state: State, level: str | int, vigour: float = 1.0, open_: float = 0.0, thinner: float = np.inf):
+    """A plant's geometry, kept for the next one who wants the same. ``level``: one of LEVELS, or how many leaves of its own it has (see whole)."""
     k = (s, round(age, 6), seed, astuple(state), level, vigour, open_, thinner)
     try:
         hash(k)
@@ -135,7 +136,7 @@ def made(s: Species, age: float, seed: int, state: State, level: str | float, vi
         _MADE[k] = g
         while len(_MADE) > _MOST:
             _MADE.popitem(last=False)
-        for old in [q for q in _MADE if isinstance(q, tuple) and not isinstance(q[4], str)][:-24]:  # (these are large)
+        for old in [q for q in _MADE if isinstance(q, tuple) and not isinstance(q[4], str)][:-96]:  # (these are large)
             del _MADE[old]
     return g
 

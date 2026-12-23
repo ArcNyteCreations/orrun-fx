@@ -857,7 +857,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
             self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo"), state=st, first=3 * first,
-                       count=3 * n, inside=inside, keep=keep)
+                       count=3 * n, inside=inside, keep=keep, fine=m.fine)
 
     def _draw_overlay_lines(self):
         self.stream_overlay()
