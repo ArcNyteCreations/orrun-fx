@@ -663,6 +663,10 @@ class MainWindow(QMainWindow):
         self.land_mode = LandMode(self, self.land_pen, self.land_look)
         self.land_mode.attach()
         self.land_pen.changed.connect(lambda: self._place_map_card())
+        from .plant_draw import PlantMode
+
+        self.plant_mode = PlantMode(self)  # Plant mode: branches drawn on a tree and trimmed off it
+        self.plant_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -5080,6 +5084,8 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        if name == "plant_shape" or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.plant_mode.on_done(name, result)
         if name in PLANT_COMMANDS and name not in PLANT_READS:  # plants, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
@@ -5153,6 +5159,8 @@ class MainWindow(QMainWindow):
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
+        if message.startswith("plant_shape:"):
+            self.plant_mode.on_failed(message)
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -8084,6 +8092,9 @@ class MainWindow(QMainWindow):
             from .land_draw import LandPanel
 
             self.land_mode.panel = LandPanel(self.viewport, self.land_mode, self.stage)
+            from .plant_draw import PlantBox
+
+            self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             from .paint_panel import PaintPanel

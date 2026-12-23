@@ -28,6 +28,9 @@ class Around:
     blocked: object = None  # f(P) -> bool, where it can't grow
     ground: object = None  # f(x, y) -> height, for hanging branches; None: flat at 0
     prune: object = None  # f(P) -> bool, what is kept (a shape the tree is cut to)
+    limbs: tuple = ()  # branches drawn by hand (drawn.py)
+    instead: bool = False  # they are all the wood there is; the first is the trunk
+    left: object = None  # f(P, after) -> bool, what cuts made after a drawn branch leave of it
     eaten: float = 0.0  # animals took every twig lower than this, m; limbs too thick to bite stay
 
 
@@ -87,7 +90,7 @@ def grow(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: floa
     c, b = s.crown, s.branching
     rng = np.random.default_rng([int(seed) & 0x7FFFFFFF, 71])
     age = float(np.clip(age, 0.2, s.most_age))
-    H, R = s.tall(age) * vigour * (1.0 - 0.12 * open_), s.reach(age) * vigour * (1.0 + 0.42 * open_)
+    H, R = s.grown_size(age, vigour, open_)
     clear = c.clear * (1.0 - 0.6 * open_)
     share = min(1.0, H / max(s.tall(s.age), 1e-6))
     ripe = np.clip(age / max(s.age, 1e-6), 0.0, 1.0)

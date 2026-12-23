@@ -8,8 +8,9 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from ..terrain.fmath import hash2, unit
+from . import drawn, herbs, rules
 from . import foliage as fo
-from . import herbs, rules
 from .grow import Around, grow
 from .skeleton import Skeleton, bent, radii
 from .species import PlantError, Species
@@ -34,9 +35,9 @@ class State:
 
 
 def summer(s: Species) -> State:
-    """A healthy plant in full leaf in the middle of its warm season."""
+    """A healthy plant in full leaf in the middle of its warm season; a small one that flowers is in flower."""
     F = s.flower
-    return State(flower=float(F.at <= 0.5 <= F.at + F.lasts), fruit=float(F.fruit_at <= 0.55 or s.form == "palm"))
+    return State(flower=float(F.at <= 0.5 <= F.at + F.lasts or s.form not in ("tree", "palm", "vine")), fruit=float(F.fruit_at <= 0.55 or s.form == "palm"))
 
 
 @dataclass
@@ -54,11 +55,13 @@ class Plant:
 
 
 def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: float = 0.0, around: Around | None = None, detail: float = 1.0) -> Skeleton:
-    """Trunk and branches of a tree or shrub, with thickness, bent under their weight."""
+    """Trunk and branches of a tree or shrub, with thickness, bent under their weight; then what was drawn by hand."""
     b = s.branching
+    if around is not None and around.limbs and around.instead:
+        return drawn.with_limbs(None, s, age, seed, around.limbs, around.left)
     if b.how == "rules":
         r = rules.rules_from(s.rules)
-        h, w = s.tall(age) * vigour, s.reach(age) * vigour * (1.0 + 0.25 * open_)
+        h, w = s.grown_size(age, vigour, open_)
         if open_ > 0:  # in the open the crown comes further down
             r = replace(r, base=r.base * (1.0 - 0.6 * open_))
         sk = rules.sized(r, h, w, seed)
@@ -71,11 +74,16 @@ def wood_of(s: Species, age: float, seed: int = 0, vigour: float = 1.0, open_: f
         sk = grow(s, age, seed, vigour, open_, around, detail)
         sk.R = radii(sk, s.wood.tip, s.wood.power, max(s.trunk(age) / 200.0 * vigour, s.wood.tip * 1.5) / max(1, b.stems) ** (1.0 / s.wood.power), s.wood.flare, s.wood.flare_height)
     sk = bent(sk, b.droop, b.tips_up)
+    if b.how == "rules" and r.hang_to > 0:  # every shoot at its own height, so the hem is ragged
+        low = r.hang_to * h * (0.4 + 1.2 * unit(hash2(np.floor(sk.P[:, 0] / 0.12), np.floor(sk.P[:, 1] / 0.12), int(seed))))
+        sk = sk.only((sk.P[:, 2] >= low) | (sk.order == 0) | (sk.parent < 0))
     if around is not None and (around.prune is not None or around.eaten > 0):  # again, for what hangs into the cut
         on = (sk.P[:, 2] >= around.eaten) | (sk.R > 0.015) | (sk.order == 0)
         if around.prune is not None:
             on &= np.asarray(around.prune(sk.P), bool)
         sk = sk.only(on | (sk.parent < 0))
+    if around is not None and around.limbs:
+        sk = drawn.with_limbs(sk, s, age, seed, around.limbs, around.left)
     return sk
 
 

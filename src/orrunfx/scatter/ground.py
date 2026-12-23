@@ -127,12 +127,12 @@ class Land(Ground):
             around = nd.gaussian_filter(h, wide / 2.0, mode="nearest")
             g = np.hypot(*np.gradient(h, cell))
             area = np.exp(np.asarray(r.extra["log_area"], float))
-            wet = np.log(np.maximum(area / cell, 1.0) / np.maximum(g, 0.01))  # the topographic wetness index
+            wet = np.log(np.maximum(area / cell, 1.0) / np.maximum(g, 0.02))  # the topographic wetness index
             fill = np.asarray(r.extra["water_fill"], float)
             pool = np.isfinite(fill) & (fill > h + 0.05)
             river = area > 2.0e5
             away = nd.distance_transform_edt(~(pool | river)) * cell if (pool | river).any() else np.full(h.shape, 1e6)
-            self._grids = {"hollow": np.maximum(around - h, 0.0), "wetness": np.clip((wet - 4.0) / 8.0, 0.0, 1.0), "to_water": away}
+            self._grids = {"hollow": np.maximum(around - h, 0.0), "wetness": np.clip((wet - 6.5) / 7.0, 0.0, 1.0), "to_water": away}
         return self._grids
 
     def _grid(self, name, x, y):

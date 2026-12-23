@@ -71,7 +71,7 @@ def _radius(m: Mix, s: Species) -> float:
 def _here(p, now: Now) -> C.Here:
     """The climate at some Spots, or where a layer stands."""
     k = p.know
-    return C.here(now.climate, p.P[:, 0], p.P[:, 1], k.get("height"), p.N, k.get("wetness"), now.maps)
+    return C.here(now.climate, p.P[:, 0], p.P[:, 1], k.get("height"), p.N, k.get("wetness"), now.maps, k.get("to_water"))
 
 
 def lay(ground, m: Mix, now: Now, before=()) -> Placed:
@@ -233,3 +233,14 @@ def stand(ground, mixes: list[Mix], now: Now, before=()) -> tuple[list, list[Pla
         down.append(p)
         out.append(grown(p, m, now))
     return out, down
+
+
+def suits(mixes, kind) -> float:
+    """How well these layers do in a climate, 0..1: the best species of the best layer."""
+    h = C.here(kind, [0.0], [0.0])
+    return max((float(C.fits(s, h)[0]) for m in mixes for s in m.species), default=0.0)
+
+
+def home(mixes) -> str:
+    """The climate these layers do best in; temperate when nothing does clearly better."""
+    return max(C.KINDS, key=lambda k: suits(mixes, k) + 0.1 * (k == "temperate"))

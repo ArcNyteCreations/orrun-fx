@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-PLANT_COMMANDS = ("plants_list", "plants_add", "life_add", "scatter_edit", "plant_set", "own_map_add", "own_maps", "land_draw", "own_map_picture")
+PLANT_COMMANDS = ("plants_list", "plants_add", "life_add", "scatter_edit", "plant_set", "plant_shape", "own_map_add", "own_maps", "land_draw", "own_map_picture")
 PLANT_READS = ("plants_list", "own_maps", "own_map_picture")
 DRAWN_ON = ("own_map", "terrain_mask", "terrain_spline")
 
@@ -148,12 +148,14 @@ class PlantCommands:
                    center: list | None = None, seed: int = 1, name: str | None = None) -> dict:
         """Grow plants on the ground, as nodes you can go on editing. ``what``: a community ("broadleaf forest"), a plant ("oak":
         many of them, scattered) or "one oak" for a single plant standing at ``center``. ``on``: the node with the terrain or
-        surface (the scene's terrain when left out). ``climate``: one of plants_list's climates; the scene's Climate node is used
-        when there is one. ``density`` times the usual number. ``size``: width of the square they grow in on a terrain, metres (0:
+        surface (the scene's terrain when left out). ``climate``: one of plants_list's climates; left out, the scene's Climate node,
+        or the one these plants live in when there is none. ``density`` times the usual number. ``size``: width of the square they grow in on a terrain, metres (0:
         all of it). Drawn beside whatever node is displayed. Returns the nodes' names."""
         from ..climate import KINDS
-        from ..plants.communities import COMMUNITIES
+        from ..plants.communities import COMMUNITIES, HOME, community
         from ..plants.presets import preset, presets
+        from ..plants.stand import Mix, home, suits
+        from ..scatter import Layer
 
         what = str(what).strip().lower()
         single = what.startswith("one ")
@@ -167,6 +169,8 @@ class PlantCommands:
         at = [float(v) for v in (center or (0.0, 0.0, 0.0))]
         at += [0.0] * (3 - len(at))
         made: dict = {}
+        mixes = community(kind) if kind in COMMUNITIES else [Mix(kind, (preset(kind),), Layer(weights=(1.0,)))]
+        lives = HOME.get(kind, "temperate") if kind in COMMUNITIES else home(mixes)
 
         def change(g):
             def add(type_, base, params):
@@ -189,7 +193,7 @@ class PlantCommands:
                 x, y = float(pos[0]) + 220.0, float(pos[1]) + 160.0
                 c = next((k for k, n in g.nodes.items() if n["type"] == "climate"), None)
                 if c is None or (climate is not None and g.nodes[c]["params"].get("kind") != climate):
-                    c = made["climate"] = add("climate", "climate", {"kind": climate or "temperate"})
+                    c = made["climate"] = add("climate", "climate", {"kind": climate or lives})
                 box = {"size": float(size), "center": at[:3], "seed": int(seed)} if into == "terrain" else {"seed": int(seed)}
                 if kind in COMMUNITIES:
                     last = made["plants"] = add("plant_community", name or kind, {"kind": kind, "density": float(density), **box})
@@ -207,7 +211,14 @@ class PlantCommands:
                 made["shown"] = show
 
         self._edit(f"grow {what}", change)
-        return {"nodes": made}
+        out: dict = {"nodes": made}
+        nodes = self.scene.graph["nodes"]
+        used = next((nodes[ln["from"]] for ln in self.scene.graph["links"] if ln["to"] == made.get("plants") and ln["in"] == "climate"), None)
+        if used is not None and used["type"] == "climate" and "kind" in used["params"]:
+            now = used["params"]["kind"]
+            if now in KINDS and suits(mixes, now) < 0.05:
+                out["note"] = f"{kind} can't live in the scene's {now} climate, so little or nothing grows; it does well in {lives} (pass climate={lives!r})"
+        return out
 
     def life_add(self, what: str, on: str | None = None, density: float = 1.0, size: float = 0.0, center: list | None = None, seed: int = 1,
                  name: str | None = None) -> dict:
@@ -348,6 +359,66 @@ class PlantCommands:
             raise _refuse(str(e)) from None
         self._edit(f"change {node}", lambda g: g.set_param(node, "settings", json.dumps(now) if now else ""))
         return {"node": node, "settings": now}
+
+    def plant_shape(self, node: str, action: str, points: list | None = None, size: float = 0.3, shoots: float | None = None) -> dict:
+        """Shape one tree or shrub by hand. ``node``: its Plant node, or any node after it up to Grow Plant. ``action``: "branch" grows one
+        along ``points`` ([[x, y, z], ...] in the plant's own metres, its foot at 0; from the wood out); "cut" takes away what is
+        within ``size`` metres of the points; "clear" undoes all shaping by hand. ``shoots``: side shoots of drawn branches, 0 bare .. 1.
+        A cut takes branches drawn before it, not those drawn after."""
+        from ..plants.drawn import limb
+        from ..plants.presets import preset
+        from ..plants.species import PlantError
+
+        if action not in ("branch", "cut", "clear"):
+            raise _refuse("action is branch, cut or clear")
+        chain = plant_chain(self.scene.graph, node)
+        if not chain:
+            raise _refuse(f"{node!r} is not part of one plant; name its Plant or Grow Plant node")
+        kinds = self.scene.graph["nodes"]
+        first = kinds[chain[0]]
+        if first["type"] == "plant" and preset(first["params"].get("species", "oak")).form != "tree":
+            raise _refuse("only trees and shrubs have branches to shape")
+        P = []
+        if action != "clear":
+            P = np.asarray(points if points is not None else [], float)
+            if P.ndim != 2 or P.shape[1] != 3 or not len(P) or not np.isfinite(P).all():
+                raise _refuse("points is [[x, y, z], ...] in metres")
+            if action == "cut" and not 0.0 < float(size) <= 1000.0:
+                raise _refuse("size is above 0 and at most 1000 m")
+            try:
+                limb(P) if action == "branch" else None
+            except PlantError as e:
+                raise _refuse(str(e)) from None
+            P = np.round(P, 4).tolist()
+        kind, key = ("plant_branches", "lines") if action == "branch" else ("plant_trim", "cuts")
+        end, made = chain[-1], {}
+
+        def change(g):
+            if action == "clear":
+                for k in chain:
+                    for t, name in (("plant_branches", "lines"), ("plant_trim", "cuts")):
+                        if g.nodes[k]["type"] == t:
+                            g.set_param(k, name, "")
+                return
+            at = end
+            if g.nodes[end]["type"] != kind:
+                pos = g.nodes[end].get("pos") or [0.0, 0.0]
+                at = made["node"] = _free(g, chain[0] + ("_branches" if action == "branch" else "_trim"))
+                after = [ln for ln in g.data["links"] if ln["from"] == end]
+                g.add_node(kind, at, {}, pos=[float(pos[0]) + 60.0, float(pos[1]) + 120.0])
+                for ln in list(after):
+                    g.disconnect(ln["from"], ln["out"], ln["to"], ln["in"])
+                    _wire(g, at, "plant", ln["to"], ln["in"])
+                _wire(g, end, "plant", at, "plant")
+            old = str(g.nodes[at]["params"].get(key) or "").strip()
+            now = (json.loads(old) if old else []) + ([P] if action == "branch" else [[*q, round(float(size), 4)] for q in P])
+            g.set_param(at, key, json.dumps(now, separators=(",", ":")))
+            if action == "branch" and shoots is not None:
+                g.set_param(at, "shoots", float(np.clip(shoots, 0.0, 1.0)))
+            made["node"] = at
+
+        self._edit(f"{ {'branch': 'draw a branch', 'cut': 'trim', 'clear': 'undo shaping'}[action]} on {chain[0]}", change)
+        return {"node": made.get("node", end), "plant": chain[0]}
 
     # -- the user's own maps ------------------------------------------------------------------------------------------
     def own_map_add(self, name: str, join: str = "add") -> dict:
@@ -576,6 +647,26 @@ class PlantCommands:
         top = max(float(v.max()), 1e-9)
         p = write_png(path, np.repeat((np.clip(v / top, 0, 1) * 255).astype(np.uint8)[::-1, :, None], 3, 2))
         return {"node": nid, "path": str(p), "extent": list(box), "range": [float(v.min()), float(v.max())]}
+
+
+def plant_chain(graph: dict, node: str) -> list[str]:
+    """The nodes of one plant from its Plant node to the last before it is grown; [] when ``node`` isn't on such a chain."""
+    kinds, links = graph.get("nodes", {}), graph.get("links", [])
+    on = ("plant", "plant_blend", "plant_change", "plant_trim", "plant_branches", "plant_season", "plant_vine")
+    k, seen = node, set()
+    if kinds.get(k, {}).get("type") == "grow_plant":
+        k = next((ln["from"] for ln in links if ln["to"] == k and ln["in"] == "plant"), "")
+    while kinds.get(k, {}).get("type") in on[2:] and k not in seen:  # back to its start
+        seen.add(k)
+        k = next((ln["from"] for ln in links if ln["to"] == k and ln["in"] == "plant"), "")
+    if kinds.get(k, {}).get("type") not in on[:2]:
+        return []
+    out = [k]
+    while True:
+        after = [ln["to"] for ln in links if ln["from"] == out[-1] and ln["in"] == "plant" and kinds[ln["to"]]["type"] in on[2:]]
+        if len(after) != 1 or after[0] in out:
+            return out
+        out.append(after[0])
 
 
 class _Nothing:

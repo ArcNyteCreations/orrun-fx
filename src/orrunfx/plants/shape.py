@@ -20,16 +20,16 @@ class Level:
     budget: int  # leaves at most
     sides: int
     twigs: bool
-    least: float  # wood thinner than this radius is left out, m
+    wood: int  # joints of thin wood at most; fewer are thicker ones. 0: all of it
     apart: bool = False  # each leaf a copy of a finely made one
     held: bool = False  # wood, leaves and flowers stay things of their own, each with only the attributes it needs
 
 
 LEVELS = {
-    "close": Level(2, 60_000, 6, True, 0.0, True),
-    "near": Level(1, 7_000, 4, True, 0.0, held=True),
-    "middle": Level(0, 3_000, 3, False, 0.008),
-    "far": Level(0, 400, 3, False, 0.03),
+    "close": Level(2, 60_000, 6, True, 0, True),
+    "near": Level(1, 7_000, 4, True, 0, held=True),
+    "middle": Level(0, 4_000, 3, True, 5_000),
+    "far": Level(0, 1_200, 3, True, 2_000),
 }
 
 
@@ -69,9 +69,11 @@ def _apart(p: Plant, name: str, o) -> object:
 def geometry(p: Plant, level: str | Level = "near", thinner: float = np.inf):
     """The plant as Geometry. ``thinner``: leave out wood thicker than this radius (it is drawn as a field model)."""
     from ..core.geometry import Geometry
+    from .match import fit_for
     from .mesh import pieces
 
     L = LEVELS[level] if isinstance(level, str) else level
+    fit = fit_for(p.species, next((k for k, v in LEVELS.items() if v == L), "close"))
     parts = []
     if L.apart:
         kept = dict(p.leafy.parts)
@@ -80,12 +82,12 @@ def geometry(p: Plant, level: str | Level = "near", thinner: float = np.inf):
             if len(o):
                 parts.append(_apart(p, name, o))
         try:
-            parts += [_geo(q) for q in pieces(p, L.sides, thinner, L.twigs, L.least)]
+            parts += [_geo(q) for q in pieces(p, L.sides, thinner, L.twigs, budget=L.wood, fit=fit)]
         finally:
             p.leafy.parts.clear()
             p.leafy.parts.update(kept)
     else:
-        parts += [_geo(q) for q in pieces(p, L.sides, thinner, L.twigs, L.least)]
+        parts += [_geo(q) for q in pieces(p, L.sides, thinner, L.twigs, budget=L.wood, fit=fit)]
     if not parts:
         return Geometry()
     if len(parts) == 1:

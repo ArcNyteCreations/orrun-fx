@@ -50,7 +50,7 @@ def test_plants_live_where_they_live():
     assert fit("coconut palm", "tropical") > 0.8 and fit("coconut palm", "temperate") == 0
     assert fit("acacia", "savanna") > 0.8
     for p in presets():
-        shore = [C.here(k, [0.0], [0.0], wetness=[w]) for k in C.KINDS for w in (0.0, 0.9)]
+        shore = [C.here(k, [0.0], [0.0], to_water=[w]) for k in C.KINDS for w in (0.0, 900.0)]
         assert max(C.fits(preset(p), h)[0] for h in shore) > 0.5, f"{p} lives in no climate"
 
 
@@ -86,3 +86,10 @@ def test_mistakes():
         C.climate("mild")
     with pytest.raises(ValueError, match="a climate has no heat"):
         C.climate({"heat": 1})
+
+
+def test_hollows_gather_only_the_rain_there_is():
+    """A flat desert stays dry; a river's bank is wet anywhere."""
+    dry, wet = (C.here(k, [0.0, 0.0], [0.0, 0.0], wetness=[0.0, 1.0]).wet for k in ("desert", "temperate"))
+    assert dry[1] < 0.15 and wet[1] > wet[0] + 0.1
+    assert C.here("desert", [0.0, 0.0], [0.0, 0.0], to_water=[0.0, 100.0]).wet == pytest.approx([0.9, C.KINDS["desert"].wet])

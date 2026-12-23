@@ -4754,8 +4754,8 @@ def plants_add(what: str, on: str | None = None, climate: str | None = None, den
     """
     Grow plants on the ground, as nodes you can go on editing. ``what``: a community ("broadleaf forest"), a plant ("oak":
     many of them, scattered) or "one oak" for a single plant standing at ``center``. ``on``: the node with the terrain or
-    surface (the scene's terrain when left out). ``climate``: one of plants_list's climates; the scene's Climate node is used
-    when there is one. ``density`` times the usual number. ``size``: width of the square they grow in on a terrain, metres (0:
+    surface (the scene's terrain when left out). ``climate``: one of plants_list's climates; left out, the scene's Climate node,
+    or the one these plants live in when there is none. ``density`` times the usual number. ``size``: width of the square they grow in on a terrain, metres (0:
     all of it). Drawn beside whatever node is displayed. Returns the nodes' names.
 
     [group: plants; changes the scene (undoable)]
@@ -4787,6 +4787,16 @@ def plant_set(node: str, settings: dict) -> dict:
     """
     Change settings of a Plant node by name, such as {"leaf.length": 0.2, "crown.height": 30, "leaf.outline": "heart"}. A
     value of None goes back to the species' own. plants_list(settings="leaf") names them.
+
+    [group: plants; changes the scene (undoable)]
+    """
+
+def plant_shape(node: str, action: str, points: list | None = None, size: float = 0.3, shoots: float | None = None) -> dict:
+    """
+    Shape one tree or shrub by hand. ``node``: its Plant node, or any node after it up to Grow Plant. ``action``: "branch" grows one
+    along ``points`` ([[x, y, z], ...] in the plant's own metres, its foot at 0; from the wood out); "cut" takes away what is
+    within ``size`` metres of the points; "clear" undoes all shaping by hand. ``shoots``: side shoots of drawn branches, 0 bare .. 1.
+    A cut takes branches drawn before it, not those drawn after.
 
     [group: plants; changes the scene (undoable)]
     """

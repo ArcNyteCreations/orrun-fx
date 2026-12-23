@@ -60,7 +60,7 @@ SIGNS: dict[str, Set] = {
         {"density": 0.9, "scale_low": 0.8, "scale_high": 1.3, "align": 1.0, "patches": 6.0}, ({"what": "slope", "use_low": False, "high": 40.0, "soft": 10.0}, DRY)),
     "burrows": Set("Burrows", "Holes with dug earth in front, on banks where the soil drains", (
         Part("life_sign", {"kind": "burrow", "seed": 1}), Part("life_sign", {"kind": "burrow", "seed": 2, "size": 0.45})),
-        {"density": 0.004, "clump": 0.7, "clump_size": 6.0, "align": 1.0, "apart": 1.0}, ({"what": "slope", "low": 8.0, "high": 40.0, "soft": 5.0}, DRY)),
+        {"density": 0.01, "clump": 0.6, "clump_size": 8.0, "align": 1.0, "apart": 1.0}, ({"what": "slope", "low": 5.0, "high": 40.0, "soft": 5.0}, DRY)),
     "ground nests": Set("Ground nests", "Woven nests hidden in the growth", (Part("life_sign", {"kind": "nest"}),),
         {"density": 0.002, "apart": 4.0, "align": 1.0}, ({"what": "slope", "use_low": False, "high": 15.0, "soft": 5.0}, DRY)),
     "browsed bushes": Set("Browsed bushes", "Bushes and young trees eaten bare as high as deer can reach", (

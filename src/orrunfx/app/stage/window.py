@@ -1055,7 +1055,7 @@ class StageChrome(QObject):
         self.mode = mode
         for k, b in self.mode_buttons.items():
             b.setChecked(k == mode)
-        word = next((w for k, w, _t in MODE_ROW if k == mode), "") if mode != "object" else ""
+        word = next((w for k, w, _t in MODE_ROW if k == mode), (words or "").split(" · ", 1)[0]) if mode != "object" else ""
         if self.mode_label.text() != word:
             self.mode_label.setText(word)
             self.mode_label.setVisible(bool(word))

@@ -3,14 +3,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from . import foliage as fo
 from .leaf import leaf_colour
+from .match import PLAIN, WOODY, Fit
 from .looks import ROUND, bark_look, flower_look, leaf_look
+from ..terrain.fmath import hash2, unit
 from .plant import Plant
+
+THIN = 4.0  # times the radius of a twig's end: wood thinner than this may be left out from far away
 
 
 @dataclass
@@ -52,12 +56,14 @@ def leaf_colours(p: Plant, o: fo.Organs) -> tuple[np.ndarray, np.ndarray]:
     return leaf_colour(chl, car, ant, brown, L.thick, L.tint)
 
 
-def _organ(p: Plant, name: str, o: fo.Organs) -> Piece:
+def _organ(p: Plant, name: str, o: fo.Organs, fit: Fit = PLAIN) -> Piece:
     kind = name.rstrip("0123456789")
+    if fit.wide != 1.0 and (kind == "leaf" or p.species.form not in WOODY):
+        o = replace(o, sheet=replace(o.sheet, P=o.sheet.P * [1.0, fit.wide, 1.0]))
     P, T, at, part, _own = fo.sheets(o)
     k, F = len(o.sheet.P), p.species.flower
     if kind == "leaf":
-        R, Q = leaf_colours(p, o)
+        R, Q = (c * np.asarray(fit.tint) for c in leaf_colours(p, o))
         refl, thr = np.repeat(R, k, 0), np.repeat(Q, k, 0)
         look = leaf_look(p.species)
     else:
@@ -76,6 +82,8 @@ def _organ(p: Plant, name: str, o: fo.Organs) -> Piece:
             refl[m], thr[m] = (np.minimum(1.1 * inner, 0.9) * tone)[m], 0.02
             m = part == 4
             refl[m], thr[m] = (col * tone * (0.75 + 0.35 * at[:, :1] ** 2))[m], 0.02
+        if p.species.form not in WOODY:  # (a tree's far look is its leaves')
+            refl, thr = refl * np.asarray(fit.tint), thr * np.asarray(fit.tint)
         look = flower_look(p.species, kind)
     attrs = {"at": at.astype(np.float32), "part": part.astype(np.float32), "reflect": refl.astype(np.float32), "through": thr.astype(np.float32)}
     if kind in ROUND:
@@ -83,21 +91,30 @@ def _organ(p: Plant, name: str, o: fo.Organs) -> Piece:
     return Piece(name, P, T, attrs, look, tuple(float(x) for x in (refl + 0.5 * thr).mean(0)))
 
 
-def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0) -> Piece | None:
+def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0, budget: int = 0, twig: float = 1.0) -> Piece | None:
     """The wood thinner than ``thinner`` (radius, m) and the leafy twigs, as tubes. Thicker joints have more sides. ``least``:
-    leave out wood thinner than this, for plants seen from far away."""
+    leave out wood thinner than this. ``budget``: how many joints of thin wood are drawn at most, for plants seen from far away; the ones
+    that are stand for the others, so they are thicker, and ``twig`` times that (match.py)."""
     parts = []
     W = p.species.wood
+    both = [sk for sk, use in ((p.wood, True), (p.leafy.twigs, twigs)) if sk is not None and use and len(sk)]
+    many = sum(int(np.sum((sk.parent >= 0) & (sk.R < THIN * W.tip))) for sk in both)
+    share = min(1.0, budget / max(many, 1)) if budget else 1.0
     for sk, use in ((p.wood, True), (p.leafy.twigs, twigs)):
         if sk is None or not use or not len(sk):
             continue
         path = sk.path_length()
+        radius, drawn = None, np.ones(len(sk), bool)
+        if budget:
+            thin = sk.R < THIN * W.tip
+            drawn = ~thin | (unit(hash2(np.arange(len(sk)), len(parts), 5, 63)) < share)
+            radius = np.where(thin, sk.R * twig / share, sk.R)
         thick = sk.R >= max(6.0 * W.tip, 0.012)
         for k, keep in ((max(3, sides // 2), ~thick), (sides * 2, thick)):
-            keep = keep & (sk.R < thinner) & (sk.R >= least)
+            keep = keep & (sk.R < thinner) & (sk.R >= least) & drawn
             if not keep.any():
                 continue
-            P, T, who, turn = fo.tubes(sk, k, keep)
+            P, T, who, turn = fo.tubes(sk, k, keep, radius)
             parts.append((P, T, np.column_stack([path[who], turn, sk.R[who]])))
     if not parts:
         return None
@@ -113,16 +130,17 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
     return Piece("wood", P, T, {"wood": wood, "round": round_normals(P, T)}, bark_look(p.species), tuple(0.5 * a + 0.5 * b for a, b in zip(W.young, W.old, strict=True)))
 
 
-def pieces(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0, organs: bool = True) -> list[Piece]:
-    """The whole plant as meshes, one for each look. ``organs`` off: only the wood."""
+def pieces(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0, organs: bool = True, budget: int = 0, fit: Fit = PLAIN) -> list[Piece]:
+    """The whole plant as meshes, one for each look. ``organs`` off: only the wood. ``fit``: what makes a simple plant look like the
+    full one (match.py)."""
     out = []
-    w = wood_mesh(p, sides, thinner, twigs, least)
+    w = wood_mesh(p, sides, thinner, twigs, least, budget, fit.twig)
     if w is not None:
         out.append(w)
     by: dict[str, list[Piece]] = {}
     for name, o in p.leafy.parts.items():
         if len(o) and organs:
-            q = _organ(p, name, o)
+            q = _organ(p, name, o, fit)
             by.setdefault(q.look, []).append(q)
     for look, qs in by.items():
         base = np.cumsum([0] + [len(q.P) for q in qs[:-1]])

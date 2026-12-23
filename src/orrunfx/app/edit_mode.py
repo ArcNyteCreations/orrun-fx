@@ -26,10 +26,10 @@ from PySide6.QtWidgets import QWidget
 
 from .theme import TOKENS
 
-MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land")
+MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "paint": "Paint", "rig": "Rig", "curve": "Curve",
-              "retopo": "Retopo", "land": "Land"}
-DRAW_MODES = ("curve", "retopo", "paint", "land")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode
+              "retopo": "Retopo", "land": "Land", "plant": "Plant"}
+DRAW_MODES = ("curve", "retopo", "paint", "land", "plant")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode
 NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")

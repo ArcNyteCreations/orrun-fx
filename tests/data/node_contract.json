@@ -5589,6 +5589,20 @@
    "name": ""
   }
  },
+ "plant_branches@1": {
+  "inputs": [
+   "plant",
+   "curves"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "lines": "",
+   "only": false,
+   "shoots": 1.0
+  }
+ },
  "plant_change@1": {
   "inputs": [
    "plant"

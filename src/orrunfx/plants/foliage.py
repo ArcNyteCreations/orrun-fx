@@ -183,14 +183,14 @@ def sheets(o: Organs) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, n
     return P.reshape(-1, 3), T.reshape(-1, 3), np.tile(S.at, (n, 1)), np.tile(S.part, n), own
 
 
-def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def tubes(sk: Skeleton, sides: int = 4, keep: np.ndarray | None = None, radius: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The wood as a mesh of tubes: points, triangles, the joint each point belongs to and where round it (0..1). ``keep``: which joints (the wood
-    from their parent to them) are drawn."""
+    from their parent to them) are drawn. ``radius``: of each joint, when not its own."""
     n = len(sk)
     d = sk.dirs()
     b = np.cross(d, sk.side)
     a = np.arange(sides) * 2 * np.pi / sides
-    ring = sk.P[:, None] + (sk.side[:, None] * np.cos(a)[None, :, None] + b[:, None] * np.sin(a)[None, :, None]) * sk.R[:, None, None]
+    ring = sk.P[:, None] + (sk.side[:, None] * np.cos(a)[None, :, None] + b[:, None] * np.sin(a)[None, :, None]) * (sk.R if radius is None else radius)[:, None, None]
     # a branch starts with a ring of its own size inside its parent
     start = np.flatnonzero((sk.parent >= 0) & ~sk.main)
     p = sk.P[sk.parent[start]]

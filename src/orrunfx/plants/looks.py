@@ -23,6 +23,7 @@ def _facing(back):
 
 def rounded() -> V.Value:
     """The way a smooth surface faces, from ``round`` (mesh.py), so tubes and caps show no flat sides. Where that is 0, the face's own."""
+    from ..core import nodegraph  # noqa: F401  (the nodes are registered in one order only: from here)
     from ..core.look_nodes import _from_object
     from ..core.look_nodes import N as facing
 

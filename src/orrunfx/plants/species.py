@@ -34,6 +34,7 @@ class Crown:
     clear: float = 0.28  # share of the height without branches when grown
     profile: tuple = (0.45, 0.85, 1.0, 0.95, 0.72, 0.15)  # crown radius from its foot to its top, evenly spaced
     uneven: float = 0.15  # lumps in the outline
+    room: float = 1.0  # how much standing alone changes it; 0: its sizes are those of trees that stand alone
 
 
 @dataclass(frozen=True)
@@ -228,6 +229,12 @@ class Species:
         d = self.trunk(age)
         base = min(1.3, 0.5 * c.height)  # (trunks are measured 1.3 m up; a low bush has no such place)
         return float(min(base, 0.35 * age + 0.1) + (c.height - base) * (1.0 - np.exp(-d / c.height_rate)))
+
+    def grown_size(self, age: float, vigour: float = 1.0, open_: float = 0.0) -> tuple[float, float]:
+        """Height and crown radius with this much room: a tree alone puts its growth into its crown (Hasenauer 1997: an
+        open-grown tree is about two thirds as tall for its trunk, and half as wide again)."""
+        k = open_ * self.crown.room
+        return self.tall(age) * vigour * (1.0 - 0.3 * k), self.reach(age) * vigour * (1.0 + 0.45 * k)
 
     def reach(self, age: float) -> float:
         """Crown radius in a wood, m."""

@@ -10,7 +10,7 @@ import json
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from ..core.plant_nodes import PART_LABEL, SETTINGS, read_setting
 from ..plants.presets import preset
@@ -118,7 +118,7 @@ class Row(QWidget):
 class PlantPanel(PropPanel):
     """``open_``: the parts that are open, kept by the window while the section is made again."""
 
-    def __init__(self, node: str, params: dict, send, open_: set, find: list):
+    def __init__(self, node: str, params: dict, send, open_: set, find: list, shape=None):
         super().__init__("Plant")
         self.node, self.open_, self.find = node, open_, find
         self.send = lambda path, v: send("plant_set", node=node, settings={path: v})
@@ -135,6 +135,11 @@ class PlantPanel(PropPanel):
         tip.setObjectName("faint")
         tip.setWordWrap(True)
         self.body_layout.addWidget(tip)
+        if s.form == "tree" and shape is not None:
+            self.shape_btn = QPushButton("Draw and trim branches")
+            self.shape_btn.setToolTip("Plant mode: draw branches onto this tree in the shot, or trim them off")
+            self.shape_btn.clicked.connect(lambda _=False: shape(node))
+            self.body_layout.addWidget(self.shape_btn)
         self.find_edit = QLineEdit(find[0])
         self.find_edit.setPlaceholderText("Find a setting")
         self.find_edit.setClearButtonEnabled(True)
@@ -201,7 +206,12 @@ def build(window, node: str) -> PlantPanel | None:
     n = window.engine.scene.graph["nodes"].get(node)
     if n is None or n["type"] != "plant":
         return None
+
+    def shape(k: str) -> None:
+        window.plant_mode.node = k
+        window.edit_mode.set_mode("plant")
+
     if not hasattr(window, "plant_open"):
         window.plant_open, window.plant_find = {"crown", "leaf"}, [""]
-    window.plant_panel = PlantPanel(node, n["params"], window._graph_edit, window.plant_open, window.plant_find)
+    window.plant_panel = PlantPanel(node, n["params"], window._graph_edit, window.plant_open, window.plant_find, shape)
     return window.plant_panel

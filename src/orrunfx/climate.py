@@ -106,12 +106,17 @@ def _area(a: dict, x, y, maps) -> np.ndarray:
     return t * t * (3.0 - 2.0 * t)
 
 
-def here(areas, x, y, height=None, normal=None, wetness=None, maps=None) -> Here:
+BANK = 12.0  # metres from a river or lake over which its ground dries out
+
+
+def here(areas, x, y, height=None, normal=None, wetness=None, maps=None, to_water=None) -> Here:
     """The climate at the places (x, y).
 
     ``areas``: a climate, or a list of ``{"climate", "at", "size" | "points" | "map", "soft"}`` with later ones laid over
     earlier ones (the first without a shape is the rest of the land). ``height`` and ``normal`` make high and shaded places
-    colder where the climate says so; ``wetness`` (0..1, beside water) makes the ground wetter."""
+    colder where the climate says so; ``wetness`` (0..1, where rain gathers) makes the ground
+    wetter by as much as there is rain to gather, so a desert's hollows stay dry; ``to_water`` (metres to a river or lake) makes
+    its banks wet anywhere."""
     x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
     if not isinstance(areas, (list, tuple)):
         areas = [{"climate": areas}]
@@ -127,7 +132,9 @@ def here(areas, x, y, height=None, normal=None, wetness=None, maps=None) -> Here
         got = row if got is None else got + (row - got) * _area(a, x, y, maps)
     h = Here(*(got if got is not None else np.zeros((5, len(x)))))
     if wetness is not None:
-        h.wet = h.wet + (1.0 - h.wet) * np.clip(wetness, 0.0, 1.0)
+        h.wet = h.wet + (1.0 - h.wet) * h.wet * np.clip(wetness, 0.0, 1.0)
+    if to_water is not None:
+        h.wet = np.maximum(h.wet, 0.9 * np.exp(-((np.maximum(np.asarray(to_water, float), 0.0) / BANK) ** 2)))
     return h
 
 

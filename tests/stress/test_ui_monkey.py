@@ -1788,7 +1788,7 @@ def a_draw_modes(r, w):
 def a_land_draw(r, w):
     """Your own maps and drawing on the land: add a map in the Build panel's settings, rename and join it, pick what to draw on,
     every tool with drags and clicks on the map card and in the shot, its keys, the numbers, End line / Delete / Clear all,
-    undo, and the Lens's Plant section."""
+    undo, the Lens's Plant section, and Plant mode's strokes, keys and box."""
     pen, g = w.land_pen, w.engine.scene.graph
     maps = [k for k, n in g["nodes"].items() if n["type"] in ("own_map", "scatter_things")]
     if maps and "monkey_crates" not in g["nodes"] and r.random() < 0.2:  # something scattered, for the same tools
@@ -1835,6 +1835,28 @@ def a_land_draw(r, w):
     elif step == "plant":
         if "mk_plant" not in g["nodes"]:
             w._graph_edit("create_node", type="plant", name="mk_plant", params={"species": r.choice(["oak", "fern", "spruce"])})
+            return
+        if w.edit_mode.mode == "plant":  # shape it: strokes, keys, the box's buttons
+            m, vp = w.plant_mode, w.viewport
+            do = r.choice(["stroke", "stroke", "key", "clear", "numbers"])
+            if do == "stroke":
+                q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+                q1 = q + QPoint(r.randint(-90, 90), r.randint(-90, 90))
+                QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q)
+                QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+                QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+            elif do == "key":
+                QTest.keyClick(vp, r.choice([Qt.Key_B, Qt.Key_T, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Escape, Qt.Key_Tab]))
+            elif m.panel is not None:
+                m.panel.clear.click() if do == "clear" else r.choice(list(m.panel.boxes.values()))[1].setValue(r.choice([0.0, 0.3, 1.0, 1e9]))
+            return
+        if r.random() < 0.3:
+            if "mk_grown" not in g["nodes"]:
+                w._graph_edit("create_node", type="grow_plant", name="mk_grown", params={"level": "far"})
+                w._graph_edit("connect", source="mk_plant", output="plant", target="mk_grown", input="plant")
+                return
+            w.plant_mode.node = "mk_plant"
+            w.edit_mode.set_mode("plant")
             return
         w.pick_node("mk_plant")
         pp = getattr(w, "plant_panel", None)

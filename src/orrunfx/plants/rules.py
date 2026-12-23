@@ -29,6 +29,8 @@ class Rules:
     branches: tuple = (0, 40, 24, 10)
     spread: float = 1.0  # above 1 branches crowd to the top, below 1 to the foot
     rings: int = 0  # limbs stand in this many rings; 0: spread along the trunk
+    between: float = 0.3  # share of the limbs that grow between the rings, as on real conifers
+    hang_to: float = 0.0  # hanging branches end this share of the height above the ground
     length: tuple = (1.0, 0.35, 0.5, 0.4)
     length_vary: tuple = (0.0, 0.05, 0.08, 0.1)
     crown_taper: float = 0.0  # limbs near the top shorter still
@@ -205,7 +207,8 @@ def by_rules(r: Rules, seed: int = 0) -> Skeleton:
         u = (i + 0.5 + rng.uniform(-0.25, 0.25, len(w))) / np.repeat(per, per)
         u = np.clip(u, 0, 1) ** (1.0 / max(r.spread, 0.05) if n == 0 else 1.0)
         if n == 0 and r.rings > 0:
-            u = (np.floor(np.clip(u, 0, 0.9999) * r.rings) + 0.5 + rng.uniform(-0.12, 0.12, len(w))) / r.rings
+            ring = (np.floor(np.clip(u, 0, 0.9999) * r.rings) + 0.5 + rng.uniform(-0.12, 0.12, len(w))) / r.rings
+            u = np.where(rng.uniform(size=len(w)) < r.between, u, ring)
         y = bare + (1.0 - bare) * u  # share of the stem's length
         seg = np.minimum((y * J).astype(np.int64), J - 1)
         # any fork of the stem that has this joint

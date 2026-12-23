@@ -17,6 +17,7 @@ from ..plants import rules as R
 from ..plants import signs as SG
 from ..plants import species as SP
 from ..plants.communities import COMMUNITIES, community
+from ..plants.drawn import limb
 from ..plants.grow import Around
 from ..plants.plant import State, plant, summer
 from ..plants.presets import preset, presets
@@ -121,19 +122,21 @@ class Recipe:
     below: float = 0.0  # animals have eaten everything lower than this, m
     above: float = 0.0  # topped at this height; 0: not
     path: tuple = ()  # what a vine climbs along
+    limbs: tuple = ()  # branches drawn by hand (drawn.Limb)
+    instead: bool = False  # they are all its wood
 
     def around(self) -> Around | None:
-        if not self.cuts and self.below <= 0 and self.above <= 0:
+        if not self.cuts and self.below <= 0 and self.above <= 0 and not self.limbs:
             return None
         cuts = np.asarray(self.cuts, float).reshape(-1, 4)
 
-        def kept(P):
+        def kept(P, after=0):
             on = np.ones(len(P), bool)
-            for x, y, z, r in cuts:
+            for x, y, z, r in cuts[after:]:
                 on &= np.linalg.norm(P - [x, y, z], axis=1) > r
             return on & (P[:, 2] < self.above) if self.above > 0 else on
 
-        return Around(prune=kept if len(cuts) or self.above > 0 else None, eaten=self.below)
+        return Around(prune=kept if len(cuts) or self.above > 0 else None, eaten=self.below, limbs=self.limbs, instead=self.instead, left=kept)
 
     def grow(self, level="near"):
         L = LEVELS[level] if isinstance(level, str) else level
@@ -244,6 +247,32 @@ def _trim(G, S, p, ctx):
         if any(len(c) != 4 for c in cuts):
             raise PlantError("each cut is [x, y, z, radius]")
         return replace(r, cuts=r.cuts + tuple(tuple(map(float, c)) for c in cuts), below=max(r.below, p["below"]), above=p["above"] or r.above)
+
+    return said(ctx, make)
+
+
+@geo_node("plant_branches", "Draw Branches", options={"lines": text("Lines", "", "Branches as JSON [[[x, y, z], ...], ...] in the plant's own metres, each from the wood out (the Branch brush writes them)", 2_000_000),
+          "shoots": num("Side shoots", 1.0, 0.0, 1.0, (0.0, 1.0), help="0 bare, 1 as many as the species would have"),
+          "only": flag("Only these", False, "On: the plant has no other wood, and the first line is its trunk")},
+          geos=(PLANT, Socket("curves", "geometry")), outs=(PLANT,), category="plants", cls="geometry", wanted=False, summary="Branches by hand")  # fmt: skip
+def _branches(G, S, p, ctx):
+    """Adds branches where you draw them: by hand, or along curves from any node. They start at the nearest wood, get the
+    species' thickness and side shoots, and leaves grow on them. A Trim Plant wired before it doesn't cut them; one after does."""
+
+    def make():
+        r = need_plant(ctx, G)
+        if r.species.form != "tree":
+            raise PlantError(f"{r.species.name} has no branches; draw them on a tree or a shrub")
+        lines = list(from_json(p["lines"], "the lines", []))
+        g = G.get("curves")
+        if g is not None:
+            from .scatter_nodes import curves_of
+
+            lines += [np.asarray(c, float) for c in curves_of(I.real(g))]
+        if len(r.limbs) + len(lines) > 2000:
+            raise PlantError("a plant takes at most 2,000 drawn branches")
+        new = tuple(limb(q, p["shoots"], len(r.cuts)) for q in lines)
+        return replace(r, limbs=r.limbs + new, instead=r.instead or bool(p["only"] and new))
 
     return said(ctx, make)
 
@@ -468,6 +497,8 @@ def _grow_plants(G, S, p, ctx):
         ps = [r for r in G["plants"] or [] if isinstance(r, Recipe)]
         if not ps:
             raise PlantError("wire one plant or more into 'plants'")
+        if any(r.cuts or r.limbs or r.below > 0 or r.above > 0 for r in ps):
+            raise PlantError("trimmed plants and drawn branches are one plant's own: grow it with Grow Plant and wire that into Scatter Things")
         w = [float(v) for v in p["shares"].replace(",", " ").split()] or [1.0] * len(ps)
         where, near, own = rules_in(G["rules"])
         L = Layer(p["name"].strip() or "plants", p["per_ha"] * 1e-4, seed=p["seed"], weights=tuple(w), where=where, near=near, room=p["room"], patches=p["patches"], clump=p["clump"], clump_size=p["clump_size"],
@@ -719,5 +750,5 @@ def _spores(G, S, p, ctx):
     return Geometry.merge([g, out]) if p["keep"] else out
 
 
-NODES = ("plant", "plant_change", "plant_blend", "plant_trim", "plant_season", "grow_plant", "plant_vine", "climate", "climate_area", "climate_ground", "grow_plants", "plant_community",
+NODES = ("plant", "plant_change", "plant_blend", "plant_trim", "plant_branches", "plant_season", "grow_plant", "plant_vine", "climate", "climate_area", "climate_ground", "grow_plants", "plant_community",
          "dead_wood", "life_sign", "footprints", "plant_wind", "plant_react", "plant_spores")  # fmt: skip

@@ -172,3 +172,23 @@ def test_the_library_lists_and_places_plants():
     _hilly(e)
     made = e.library_place("life:old_stumps", target="land")
     assert e.geometry(next(n for n in made["nodes"] if e.scene.graph["nodes"][n]["type"] == "scatter_things")).count("point") > 0
+
+
+@pytest.mark.parametrize("kind", ["savanna", "desert"])
+def test_a_community_brings_the_climate_it_lives_in(land, kind):
+    r = land.plants_add(kind, size=60.0)
+    assert "note" not in r and land.scene.graph["nodes"][r["nodes"]["climate"]]["params"]["kind"] == kind
+    assert land.geometry(r["nodes"]["plants"], frame=0).count("point") > 0
+    out = land.plants_add("mixed forest", size=20.0)  # the scene's climate counts from now on, and the answer says it is wrong
+    assert "can't live" in out["note"] and "temperate" in out["note"]
+
+
+def test_a_wood_past_the_size_limit_reaches_the_renderer_as_copies(land, monkeypatch):
+    from orrunfx.core import geometry
+    from orrunfx.render.orrun import shot_from_engine
+
+    land.plants_add("fern", size=20.0)
+    land.plants_add("birch wood", size=30.0)
+    monkeypatch.setattr(geometry, "MAX_ELEMENTS", 2_000_000, raising=True)
+    shot = shot_from_engine(land)
+    assert not shot.notes and sum(m.copies is not None for m in shot.meshes) > 20

@@ -48,6 +48,8 @@ def _forest(trees, a_ha, young, shrubs, shrubs_ha, floor, meadow=("meadow grass"
     return out
 
 
+HOME = {"boreal forest": "boreal", "savanna": "savanna", "tropical shore": "tropical", "desert": "desert"}  # the rest: temperate
+
 COMMUNITIES = {
     "broadleaf forest": lambda: _forest({"oak": 3, "beech": 3, "maple": 1, "birch": 1}, 330, {"beech": 3, "oak": 1, "maple": 1}, {"hazel": 3, "hawthorn": 1}, 260,
                                         {"fern": 3, "bluebell": 4}),  # fmt: skip
