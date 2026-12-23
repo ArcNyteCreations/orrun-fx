@@ -234,10 +234,12 @@ class Run:
     def shot(self, name: str) -> None:
         from vk_gate import _log_shot
 
-        img = self.w.grab()
+        # the Vulkan view presents to the screen itself, so a grab of the window has none of it
+        draw = getattr(self.v, "render_to_image", None)
+        img = draw(chrome=True) if draw is not None else self.w.grab().toImage()
         img.save(str(self.out / f"{name}.png"))
         if self.h.real:
-            _log_shot(name, img.toImage())
+            _log_shot(name, img)
 
     # -- setting up --------------------------------------------------------------------------------------------------
     def nodes(self) -> dict:
@@ -418,9 +420,8 @@ class Run:
         h.idle()
         f = box.radial
         h.drag((f.width() * 0.3, f.height() / 2), (f.width() * 0.3 + 70, f.height() / 2), widget=f)
-        copies = sm.radial
-        assert copies > 1, "dragging Radial copies changes nothing"
-        dragged, copies = copies, 6  # the drag can reach 64, which only makes the stroke slow
+        h.wait(lambda: sm.radial > 1, "dragging Radial copies to change them", 5)
+        dragged, copies = sm.radial, 6  # the drag can reach 64, which only makes the stroke slow
         sm.set_radial(copies)
         axis = sm.radial_axis
         h.button(box.radial_axis)
