@@ -171,7 +171,7 @@ def output_counts(value: Any) -> dict[str, int]:
     if isinstance(value, Bundle):
         n = sum(len(getattr(value, f)) for f in ("rigid_boxes", "fluids", "tanks", "breakables", "gas_domains",
                                                   "gas_sources", "hair", "mpm_domains", "mpm_bodies",
-                                                  "liquid_bodies", "weathers"))
+                                                  "liquid_bodies", "weathers", "forces"))
         pieces = sum(int(getattr(b, "pieces", 0) or 0) for b in value.breakables)
         out = {"objects": n}
         if pieces:

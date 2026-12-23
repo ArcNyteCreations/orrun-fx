@@ -103,14 +103,14 @@ def record(p: dict, x: np.ndarray, R: np.ndarray) -> np.ndarray:
     r = np.zeros(REC)
     radius = max(float(p["radius"]), 1e-4)
     size = max(float(p["gust_size"]), 1e-3)
-    r[0], r[1] = KIND[p["kind"]], sum(bit for k, bit in FEELS.items() if p[k])
+    r[0], r[1] = KIND[p["type"]], sum(bit for k, bit in FEELS.items() if p[k])
     r[2], r[3] = SHAPE[p["shape"]], p["grip"]
     r[4:7], r[7], r[8:11], r[11] = x, p["reach"], R[:, 2], radius
     r[12], r[13], r[14], r[15] = p["speed"], p["inflow"], p["lift"], p["height"]
     r[16], r[17], r[18] = p["gusts"], 1.0 / size, 7.31 * (int(p["seed"]) % 997)
     r[19] = 2.0 * abs(float(p["speed"])) / size
     r[20], r[21] = p["stir"], math.tan(math.radians(p["spread"]))
-    if p["kind"] == "magnet":
+    if p["type"] == "magnet":
         r[24] = 0.25 * p["strength"] * radius**2  # a pole's charge: far off, a uniformly magnetised bar
         r[25] = 0.5 * max(float(p["height"]), radius)
         r[26] = 0.25 * radius**2  # its face field then peaks at 0.4 of the strength, as a bar's does
@@ -303,7 +303,7 @@ class ForceField:
 
 
 def pulled(forces) -> set[str]:
-    return {n.strip() for f in forces if f.kind == "magnet" and f.on for n in f.pulls.split(",") if n.strip()}
+    return {n.strip() for f in forces if f.type == "magnet" and f.on for n in f.pulls.split(",") if n.strip()}
 
 
 def is_iron(obj) -> bool:

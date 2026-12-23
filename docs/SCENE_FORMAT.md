@@ -50,6 +50,7 @@ Every `.orrun` file starts with its format:
 | 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
 | 26 | `characters[].tier` may be `"tissue"`: simulated muscle, fat and skin, with its settings in `flesh` ([FLESH.md](FLESH.md)). Older files have no such character: their tiers play as saved |
 | 27 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
+| 28 | `forces`: wind, vortex and magnet objects ([FORCES.md](FORCES.md)). Older files have none |
 
 ## Node versions
 

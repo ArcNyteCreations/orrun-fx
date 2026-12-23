@@ -88,6 +88,8 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "rigid_box": (_move("position"), _box_centre("position", "half_extents", half=True)),
     "fluid_block": (_box_corners(),),
     "tank": (_box_corners(),),
+    "force": (_move("position"), _turn("rotation", ("position",)),
+              _length("radius", 0, "Drag to set the radius", origin=("position",))),
     "transform": (_move("translate", "Drag to move every object"),),
     "grid": (_move("center"), _box_centre("center", "size")),
     "box_mesh": (_move("center"), _box_centre("center", "size")),

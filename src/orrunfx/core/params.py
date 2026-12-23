@@ -251,7 +251,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                           help="Jitter of the particles' places"),
     },
     "force": {
-        "kind": ParamSpec("Kind", choices=("wind", "vortex", "magnet"),
+        "type": ParamSpec("Type", choices=("wind", "vortex", "magnet"),
                           help="wind: moving air; vortex: air going round an axis; magnet: pulls iron and steel"),
         "on": ParamSpec("On", toggle=True, help="Off: nothing feels it"),
         "position": ParamSpec("Position", "m", -100_000.0, 100_000.0, -5.0, 5.0, 0.01, vector=True, help="Where it stands"),

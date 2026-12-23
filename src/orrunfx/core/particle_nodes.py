@@ -855,6 +855,45 @@ def _particle_follow_gas(ctx, inputs, p):
     return {"geometry": out}
 
 
+_FEELS_DEFAULTS = {"drag": 2.0, "iron": False, "group": "", "gas": False}
+
+
+@node(
+    "force_objects",
+    "Feel Forces",
+    "particles",
+    "geometry",
+    inputs=[GEO_IN, Socket("forces", "objects", multi=True)],
+    outputs=[GEO_OUT],
+    params={
+        "drag": ParamSpec("Grip", "1/s", 0.0, 1000.0, 0.0, 10.0, 0.05, 2, help="How fast things take the speed of the wind"),
+        "iron": ParamSpec("Iron", toggle=True, help="Magnets pull these particles as if they were iron"),
+        "group": _GROUP,
+        "gas": _GAS,
+    },
+    defaults=_FEELS_DEFAULTS,
+    time_dependent=True,
+    summary="Takes the wind and vortices wired in, {drag} a second[, and magnets{?iron}]",
+)
+def _force_objects(ctx, inputs, p):
+    """Force objects (wind, vortex, magnet) acting on particles, the same ones the simulations feel: wire the Force
+    nodes into ``forces``. One that rides on a box counts where its own position says."""
+    from ..coupling.forces import FEELS, ForceField
+    from .nodegraph import Bundle
+
+    who, dt, k = FEELS["particles"], float(ctx.step), float(p["drag"])
+    field = ForceField([f for f in Bundle.merge(inputs.get("forces") or []).forces if f.on])
+    field.advance(float(ctx.time))
+
+    def accel(P, v, t):
+        u, w, stir = field.air(P, who)
+        # exact over the step, however hard the grip
+        out = ((1.0 - np.exp(-(k * w + stir) * dt)) / max(dt, 1e-9))[:, None] * (u - v)
+        return out + field.pull(P, who) if p["iron"] else out
+
+    return {"geometry": apply_force(_in(inputs, ctx), ctx, p, accel)}
+
+
 def _register_parallel() -> None:
     """Forces and particle operators are NumPy on their own copies: safe on the evaluator's pool (for-each
     passes side by side). The gas nodes launch Warp kernels and stay on the calling thread."""
@@ -866,6 +905,7 @@ def _register_parallel() -> None:
         "force_point",
         "force_vortex",
         "force_drag",
+        "force_objects",
         "particle_source",
         "particle_attract",
         "particle_collide",

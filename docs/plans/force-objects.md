@@ -37,7 +37,7 @@ solver, a pinned one says so).
 | # | Gate | Pass |
 |---|---|---|
 | 1 | numpy and Slang evaluators agree | 1e-4 of the peak |
-| 2 | A scene whose forces are off, or reach nothing | same result as without them, bit for bit |
+| 2 | A scene whose forces are off, or that nothing feels | same result as without them, bit for bit |
 | 3 | Vortex: peak swirl at its radius, equal to its speed; gusts' divergence | 1 %; 1e-3 |
 | 4 | Box in a steady wind against the exact speed of quadratic drag | 3 % |
 | 5 | Magnet's pull against the far-field dipole-pair formula; lifts iron where pull > weight, leaves wood | 2 % |

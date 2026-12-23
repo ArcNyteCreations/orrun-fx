@@ -51,7 +51,7 @@ def scene(*forces, gravity=True, **lists) -> Scene:
 
 def wind(speed=6.0, along="x", **kw) -> ForceObject:
     turn = {"x": (0.0, 90.0, 0.0), "z": (0.0, 0.0, 0.0)}[along]  # a force points along its own z
-    return ForceObject(kw.pop("name", "wind"), kind="wind", rotation=turn, speed=speed, **{"shape": "everywhere", "gusts": 0.0, **kw})
+    return ForceObject(kw.pop("name", "wind"), type="wind", rotation=turn, speed=speed, **{"shape": "everywhere", "gusts": 0.0, **kw})
 
 
 def run(s: Scene, frames: int, **kw) -> Simulation:
@@ -63,8 +63,8 @@ def run(s: Scene, frames: int, **kw) -> Simulation:
 
 def force_mix() -> list[ForceObject]:
     return [wind(5.0, gusts=0.4), wind(8.0, name="fan", shape="beam", radius=0.3, reach=2.0, spread=9.0, gusts=0.2, position=(-0.5, 0.1, 0.2)),
-            ForceObject("twister", kind="vortex", speed=4.0, radius=0.3, reach=1.5, height=1.2, inflow=1.0, lift=2.0, gusts=0.3, stir=3.0),
-            ForceObject("mag", kind="magnet", position=(0.2, 0.2, 0.1), rotation=(30.0, 10.0, 0.0), strength=1.2, radius=0.06, height=0.1, reach=1.0),
+            ForceObject("twister", type="vortex", speed=4.0, radius=0.3, reach=1.5, height=1.2, inflow=1.0, lift=2.0, gusts=0.3, stir=3.0),
+            ForceObject("mag", type="magnet", position=(0.2, 0.2, 0.1), rotation=(30.0, 10.0, 0.0), strength=1.2, radius=0.06, height=0.1, reach=1.0),
             wind(3.0, name="ball", shape="ball", radius=0.6)]
 
 
@@ -93,7 +93,7 @@ def test_the_gpu_and_numpy_agree(vulkan):
 
 
 def test_the_vortex_peaks_at_its_radius():
-    field = F.ForceField([ForceObject("v", kind="vortex", speed=7.0, radius=0.4, reach=0.0, height=0.0, inflow=0.0, lift=0.0, gusts=0.0)])
+    field = F.ForceField([ForceObject("v", type="vortex", speed=7.0, radius=0.4, reach=0.0, height=0.0, inflow=0.0, lift=0.0, gusts=0.0)])
     s = np.linspace(0.01, 2.0, 4000)
     u = field.air(np.stack([s, 0 * s, 0 * s], 1), 1)[0]
     assert abs(u[:, 1].max() / 7.0 - 1.0) < 0.01 and abs(s[u[:, 1].argmax()] / 0.4 - 1.0) < 0.01
@@ -111,7 +111,7 @@ def test_gusts_have_no_sources():
 def test_a_magnet_pulls_as_its_poles_say():
     """Far off, a bar magnet is two point poles: a = (M / rho) d|B|/dx on its axis, with M = 3 B / mu0 (unsaturated)."""
     Br, r, L = 1.2, 0.02, 0.05
-    field = F.ForceField([ForceObject("m", kind="magnet", strength=Br, radius=r, height=L, reach=0.0, boost=1.0)])
+    field = F.ForceField([ForceObject("m", type="magnet", strength=Br, radius=r, height=L, reach=0.0, boost=1.0)])
     q = 0.25 * Br * r**2
     B = lambda z: q / (z - L / 2) ** 2 - q / (z + L / 2) ** 2  # noqa: E731
     for z in (0.25, 0.4, 0.8):  # five of its lengths and more
@@ -159,7 +159,7 @@ def test_a_box_in_the_wind_speeds_up_by_its_drag(engine, vulkan):
 
 
 def test_a_magnet_lifts_iron_and_leaves_wood(vulkan):
-    mag = ForceObject("m", kind="magnet", position=(0.0, 0.0, 0.5), strength=1.3, radius=0.15, height=0.2, reach=2.0)
+    mag = ForceObject("m", type="magnet", position=(0.0, 0.0, 0.5), strength=1.3, radius=0.15, height=0.2, reach=2.0)
     two = [RigidBox("iron", (0.0, 0, 0.2), (0.04,) * 3, density=7870.0), RigidBox("wood", (0.12, 0, 0.2), (0.04,) * 3, density=600.0)]
     pull = F.ForceField([mag]).pull(np.array([[0, 0, 0.2]]), 1)[0, 2]
     assert pull > 1.5 * G
@@ -259,7 +259,7 @@ def test_the_wind_leaves_the_inside_of_a_heap_alone(vulkan):
 
 # -- 8: water ------------------------------------------------------------------------------------------------------------
 def test_a_whirlpool_turns_the_water(vulkan):
-    f = ForceObject("pool", kind="vortex", position=(0.25, 0.25, 0.0), speed=1.0, radius=0.1, reach=0.4, height=0.0, inflow=0.0, lift=0.0, stir=8.0)
+    f = ForceObject("pool", type="vortex", position=(0.25, 0.25, 0.0), speed=1.0, radius=0.1, reach=0.4, height=0.0, inflow=0.0, lift=0.0, stir=8.0)
 
     def pool(*forces):
         s = scene(*forces, liquid_bodies=[LiquidBody("w", lo=(0, 0, 0), hi=(0.5, 0.5, 0.2), cell=0.025)])
@@ -277,7 +277,7 @@ def test_a_whirlpool_turns_the_water(vulkan):
 
 
 def test_a_magnet_pulls_the_water_body_it_names(vulkan):
-    f = ForceObject("m", kind="magnet", position=(0.0, 0.0, 0.6), strength=1.3, radius=0.2, height=0.2, reach=2.0, pulls="ferro")
+    f = ForceObject("m", type="magnet", position=(0.0, 0.0, 0.6), strength=1.3, radius=0.2, height=0.2, reach=2.0, pulls="ferro")
     s = scene(f, gravity=False, liquid_bodies=[LiquidBody(n, lo=(x, -0.05, 0.2), hi=(x + 0.1, 0.05, 0.3), cell=0.025, ground=False)
                                                for n, x in (("ferro", -0.15), ("plain", 0.05))])
     s.tank = None
@@ -310,7 +310,7 @@ def test_what_flies_in_smoke_feels_the_wind_once(vulkan):
 
 # -- 10, 11: handovers, resuming -------------------------------------------------------------------------------------------
 def test_twice_the_handovers_give_the_same_path(vulkan):
-    f = ForceObject("twister", kind="vortex", speed=12.0, radius=0.5, reach=0.0, height=0.0, inflow=3.0, lift=8.0, gusts=0.3)
+    f = ForceObject("twister", type="vortex", speed=12.0, radius=0.5, reach=0.0, height=0.0, inflow=3.0, lift=8.0, gusts=0.3)
     ends = []
     for sync in (12, 24):
         s = scene(f, rigid_boxes=[RigidBox("b", (0.5, 0, 1.0), (0.1,) * 3, density=15.0)])
@@ -322,7 +322,7 @@ def test_a_resumed_run_equals_a_straight_one(vulkan):
     from orrunfx.core import checkpoint
 
     def shot():
-        mag = ForceObject("m", kind="magnet", attach_to="car", position=(0, 0, 0.3), strength=1.3, radius=0.1, height=0.2, pulls="heap",
+        mag = ForceObject("m", type="magnet", attach_to="car", position=(0, 0, 0.3), strength=1.3, radius=0.1, height=0.2, pulls="heap",
                           anim={"boost": [[0, 0.5], [6, 2.0]]})
         blow = wind(4.0, gusts=0.5, anim={"speed": [[0, 1.0], [6, 6.0]]})
         s = fan_and_puff(mag, blow, rigid_boxes=[RigidBox("car", (0.3, 0.3, 0.5), (0.08,) * 3, velocity=(1.0, 0, 0))],

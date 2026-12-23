@@ -975,10 +975,6 @@ class Weather:
     solver: str = "weather"
 
 
-FORCE_KINDS = ("wind", "vortex", "magnet")
-FORCE_SHAPES = ("everywhere", "beam", "ball")
-
-
 @dataclass
 class ForceObject:
     """Wind, a vortex or a magnet, placed in the scene and felt by every simulation near it (docs/FORCES.md).
@@ -1002,7 +998,7 @@ class ForceObject:
     played while the simulation runs."""
 
     name: str
-    kind: str = "wind"
+    type: str = "wind"
     on: bool = True
     position: Vec3 = (0.0, 0.0, 0.0)
     rotation: Vec3 = (0.0, 0.0, 0.0)

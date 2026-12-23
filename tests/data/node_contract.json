@@ -1442,6 +1442,51 @@
   ],
   "params": {}
  },
+ "force@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "boost": 1.0,
+   "cloth": true,
+   "grip": 1.0,
+   "gust_size": 1.0,
+   "gusts": 0.0,
+   "hair": true,
+   "height": 0.0,
+   "inflow": 0.0,
+   "lift": 0.0,
+   "on": true,
+   "particles": true,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pulls": "",
+   "radius": 0.5,
+   "reach": 0.0,
+   "repel": false,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "sand": true,
+   "seed": 0,
+   "shape": "everywhere",
+   "smoke": true,
+   "solids": true,
+   "speed": 5.0,
+   "spread": 7.0,
+   "stir": 0.0,
+   "strength": 1.2,
+   "type": "wind",
+   "water": true
+  }
+ },
  "force_curve@1": {
   "inputs": [
    "geometry",
@@ -1522,6 +1567,21 @@
    "speed": 5.0
   }
  },
+ "force_objects@1": {
+  "inputs": [
+   "geometry",
+   "forces"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drag": 2.0,
+   "gas": false,
+   "group": "",
+   "iron": false
+  }
+ },
  "force_point@1": {
   "inputs": [
    "geometry"
@@ -1559,6 +1619,17 @@
    "radius": 0.0,
    "strength": 10.0
   }
+ },
+ "force_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
  },
  "force_turbulence@1": {
   "inputs": [

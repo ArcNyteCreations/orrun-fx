@@ -1315,6 +1315,21 @@ class ViewportControls:
         pts = np.asarray(self.groom_stroke, np.float32)
         return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
 
+    def force_lines(self) -> list[tuple[np.ndarray, tuple[str, float]]]:
+        """Force objects (app/force_view.py) as (line pairs, (colour token, strength)); one that is off is faint."""
+        scene = self.scene
+        if scene is None or not getattr(scene, "forces", None):
+            return []
+        from ..scene.scene_map import object_boxes
+        from . import force_view as FV
+
+        rides = {}
+        if any(f.attach_to for f in scene.forces):
+            rides = {n: (c, R) for n, c, R, _half in object_boxes(scene, self.snapshot, ())}
+        frame = float(getattr(self.snapshot, "frame", 0) or 0)
+        return [(pts, ("select" if n == self.selected else "geo.points", 1.0 if on else 0.35))
+                for n, on, pts in FV.lines(scene, frame, rides, self.hidden)]
+
     def cloth_preview(self) -> np.ndarray:
         """What a cloth tool is doing, as line pairs: the drag from the grabbed point to the mouse, a Pinch
         stroke, and a cross on a two-click tool's first point."""
@@ -1593,6 +1608,10 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, m.boxes, w, h, QColor(TOKENS["geo.points"]), 1.5)
             for pts, col in O.colour_groups(m.lines.reshape(-1, 6), m.line_rgb) if len(m.lines) else ():
                 self._segments(p, pts.reshape(-1, 3), w, h, QColor.fromRgbF(*col), 1.5)  # curves and effects in their own colours
+        for pts, (token, strength) in self.force_lines():
+            col = QColor(TOKENS[token])
+            col.setAlphaF(strength)
+            self._segments(p, pts, w, h, col, 1.5)
         self._segments(p, self.groom_preview(), w, h, QColor(TOKENS["select"]), 2.5)
         self._segments(p, self.cloth_preview(), w, h, QColor(TOKENS["select"]), 2.0)
         self._segments(p, self.groom_cursor(), w, h, QColor(TOKENS["vp.cursor"]), 1.0)

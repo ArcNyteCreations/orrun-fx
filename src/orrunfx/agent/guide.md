@@ -414,6 +414,21 @@ fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
 ```
 
+### Forces: wind, vortex, magnet
+
+`create_force` puts a wind, a fan, a whirlwind, a whirlpool or a magnet in the scene. Every simulation near it feels it with no wiring: rigid bodies, cloth, hair, sand and snow, water, smoke. A force points along its own Z (`rotation` in degrees; `[0, 90, 0]` is +X, `[0, 0, 0]` up).
+
+```python
+list_force_presets()
+create_force(preset="fan", name="fan", position=[-1, 0, 0.5])
+set_param(name="fan", param="speed", value=12)
+set_keyframe(node="fan", param="speed", frame=48, value=0)   # keyframes play while the simulation runs
+create_force(preset="magnet", name="crane", attach_to="hook", position=[0, 0, -0.2])   # rides on a rigid or animated box
+set_param(name="crane", param="pulls", value="sand, ferro")   # besides iron and steel: treat these objects as iron
+```
+
+Air moves things by their real drag, so a crate needs a storm and a paper-light box a breeze; `grip` above 1 cheats. `stir` turns the body of water or sand, which real air cannot. Switch simulations off one by one with `solids`, `cloth`, `hair`, `sand`, `water`, `smoke`. For particles in a simulation zone wire the Force node into a Feel Forces node (`force_objects`).
+
 ### Weather: clouds, rain, snow, wet ground
 
 One `weather` object per scene. `create_weather` starts from a preset: `rain`, `downpour`, `snowfall`, `blizzard` and `after_rain` need no simulated air and are cheap; `storm_sky` and `clouds` cover the whole sky with ready-made moving clouds and are cheap too; `fair` and `storm` simulate moist air in which clouds grow by themselves (distances in metres, a sky kilometres wide).

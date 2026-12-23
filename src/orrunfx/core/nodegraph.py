@@ -36,7 +36,7 @@ from typing import Any
 
 from ..anim import keys as _K
 from ..coupling.sim_scene import PAIRS
-from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
+from ..scene.scene import (Breakable, FluidBlock, ForceObject, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank, Weather)
 from . import animation as A
 from . import params as P
@@ -90,16 +90,17 @@ class Bundle:
     mpm_bodies: tuple[MpmBody, ...] = ()
     liquid_bodies: tuple[LiquidBody, ...] = ()  # water (FLIP liquid solver)
     weathers: tuple[Weather, ...] = ()  # clouds, rain, snow (weather solver)
+    forces: tuple[ForceObject, ...] = ()  # wind, vortex, magnet (force solver)
 
     def objects(self) -> tuple:
         return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair,
-                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies, *self.weathers)
+                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies, *self.weathers, *self.forces)
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
             source: Callable | None = None, mpm_domain: Callable | None = None,
             mpm_body: Callable | None = None, liquid: Callable | None = None,
-            weather: Callable | None = None) -> Bundle:
+            weather: Callable | None = None, force: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
             tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
@@ -113,6 +114,7 @@ class Bundle:
             tuple(mpm_body(b) for b in self.mpm_bodies) if mpm_body else self.mpm_bodies,
             tuple(liquid(b) for b in self.liquid_bodies) if liquid else self.liquid_bodies,
             tuple(weather(w) for w in self.weathers) if weather else self.weathers,
+            tuple(force(f) for f in self.forces) if force else self.forces,
         )
 
     @staticmethod
@@ -122,7 +124,7 @@ class Bundle:
 
 
 _BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
-                  "mpm_domains", "mpm_bodies", "liquid_bodies", "weathers")
+                  "mpm_domains", "mpm_bodies", "liquid_bodies", "weathers", "forces")
 assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
@@ -462,6 +464,8 @@ def _transform(ctx, inputs, p):
                                   ground_size=w.ground_size * s, ground_cell=w.ground_cell * s,
                                   patch_size=w.patch_size * s, trigger_radius=w.trigger_radius * s,
                                   trigger_height=w.trigger_height * s),
+        force=lambda f: replace(f, position=f.position if f.attach_to else pt(f.position), radius=f.radius * s, reach=f.reach * s,
+                                height=f.height * s, gust_size=f.gust_size * s),
     )}  # fmt: skip
 
 
@@ -478,7 +482,7 @@ def _array(ctx, inputs, p):
     if src.tanks or src.gas_domains or src.mpm_domains:
         raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
                          "the Array")
-    boxes, fluids, breakables, gas, mpm, liquid, makers = [], [], [], [], [], [], list(src.makers)
+    boxes, fluids, breakables, gas, mpm, liquid, forces, makers = [], [], [], [], [], [], [], list(src.makers)
     used = {o.name for o in src.objects()}
 
     def name(n: str, i: int) -> str:
@@ -504,8 +508,9 @@ def _array(ctx, inputs, p):
         mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
         liquid += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off))
                    for b in src.liquid_bodies]
+        forces += [replace(f, name=name(f.name, i), position=_add(f.position, off)) for f in src.forces]
     return {"objects": Bundle(tuple(boxes), tuple(fluids), (), tuple(makers), tuple(breakables),
-                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid))}
+                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid), forces=tuple(forces))}
 
 
 @node("randomize", "Randomize", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
@@ -775,6 +780,18 @@ def _weather(ctx, inputs, p):
     return {"objects": Bundle(weathers=(w,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+# -- force objects: wind, vortex, magnet (docs/FORCES.md) --------------------------------------------
+_FORCE_DEFAULTS = {f: getattr(ForceObject("x"), f) for f in P.SPECS["force"]}
+
+
+@node("force", "Force", "source", "geometry", outputs=[OBJ_OUT], makes="force",
+      params=P.SPECS["force"], defaults=_FORCE_DEFAULTS, summary="{type}")
+def _force(ctx, inputs, p):
+    """Wind, a vortex or a magnet at a place in the scene, named after the node. Through the Force Solver every
+    simulation near it feels it: solid bodies, cloth, hair, sand, water, smoke. Its keyframes play while they run."""
+    return {"objects": Bundle(forces=(ForceObject(ctx.node_id, **p),), makers=((ctx.node_id, ctx.node_id),))}
+
+
 # -- solvers and output -------------------------------------------------------------------------
 _SOLVER_IN = [Socket("objects", "objects", multi=True), Socket("coupled in", "coupling", multi=True)]
 _SOLVER_OUT = [Socket("state", "solver"), Socket("coupled out", "coupling")]
@@ -815,6 +832,11 @@ node("weather_solver", "Weather Solver", "solver", "filter", inputs=_SOLVER_IN, 
      help="Simulates the one Weather wired into it: moist air and clouds, what falls from them, and the ground "
           "getting wet or snowed on.",
      summary="Simulates the weather wired into it")(_solver("weather"))
+
+node("force_solver", "Force Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="force",
+     help="Moves the Force objects wired into it (wind, vortex, magnet) through the shot and gives them to every other "
+          "solver in the scene; nothing else has to be wired.",
+     summary="Gives the forces wired into it to every simulation")(_solver("force"))
 
 
 _SIM_SCENE_DEFAULTS = {**dict.fromkeys(PAIRS, True), "handovers": 0}
@@ -858,6 +880,7 @@ class Cooked:
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
     weathers: list[Weather] = field(default_factory=list)
+    forces: list[ForceObject] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
     sim_scene: dict | None = None  # Scene.sim_scene, from a Sim Scene node
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
@@ -878,6 +901,7 @@ class Cooked:
         scene.mpm_bodies = list(self.mpm_bodies)
         scene.liquid_bodies = list(self.liquid_bodies)
         scene.weathers = list(self.weathers)
+        scene.forces = list(self.forces)
         # modeled solids from files live in the scene itself until meshes travel on the graph's wires
         mine = {b.name for b in self.breakables}
         scene.breakables = list(self.breakables) + [b for b in scene.breakables
@@ -1623,7 +1647,7 @@ class Graph:
             groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
                       "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair,
                       "mpm": (*b.mpm_domains, *b.mpm_bodies), "liquid": b.liquid_bodies,
-                      "weather": b.weathers}
+                      "weather": b.weathers, "force": b.forces}
             mine = groups[kind]
             other = [o for k, objs in groups.items() if k != kind for o in objs]
             if other:
@@ -1655,9 +1679,11 @@ class Graph:
                     res.liquid_bodies.append(o)
                 elif isinstance(o, Weather):
                     res.weathers.append(o)
+                elif isinstance(o, ForceObject):
+                    res.forces.append(self._play_keys(o, res))
                 else:
                     (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
-            for t in (b.tanks if kind not in ("gas", "hair", "weather") else ()):  # the gas has no tank (its domain is its box)
+            for t in (b.tanks if kind not in ("gas", "hair", "weather", "force") else ()):  # the gas has no tank (its domain is its box)
                 if t not in tanks:
                     tanks.append(t)
         if len(tanks) > 1:
@@ -1677,6 +1703,37 @@ class Graph:
                 rule = {"source": node_kind[e["from"]], "target": node_kind[e["to"]], "mode": e["mode"]}
                 if (rule["source"], rule["target"]) not in [(r["source"], r["target"]) for r in res.coupling]:
                     res.coupling.append(rule)
+
+    def _play_keys(self, f: ForceObject, res: Cooked) -> ForceObject:
+        """A force with its node's keyframes on it, which it plays while the simulation runs."""
+        maker = res.makers[f.name]
+        n = self.nodes.get(maker, {})
+        if n.get("type") != "force":
+            return f
+        if n.get("expr"):
+            res.warnings.append(f"{maker}: expressions of a force are read once, at the first frame; keyframe it to change it "
+                                "during the shot")
+        keys = {}
+        for chan, k in n.get("anim", {}).items():
+            name = A.split_channel(chan)[0]
+            if chan in n.get("expr", {}):
+                continue
+            if name == "position" and tuple(getattr(f, name)) != tuple(self._start(n, name)):
+                res.warnings.append(f"{maker}: its position is keyframed and moved by a later node; the keyframes are left out")
+                continue
+            keys[chan] = copy.deepcopy(k)
+        return replace(f, anim=keys) if keys else f
+
+    @staticmethod
+    def _start(n: dict, name: str):
+        """A parameter's value at frame 0, by the node's own number and keyframes."""
+        v = n["params"][name]
+        out = list(v) if isinstance(v, (list, tuple)) else [v]
+        for chan, k in n.get("anim", {}).items():
+            base, comp = A.split_channel(chan)
+            if base == name and k:
+                out[comp or 0] = A.evaluate_keys(k, 0.0)
+        return out
 
     # -- description -------------------------------------------------------------------------------
     def describe(self) -> dict:
@@ -1982,24 +2039,29 @@ def graph_from_scene(scene: Scene) -> dict:
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
     for w in getattr(scene, "weathers", []):
         g.add_node("weather", w.name, {f: getattr(w, f) for f in P.SPECS["weather"]}, [0.0, 0.0])
+    for f in getattr(scene, "forces", []):
+        g.add_node("force", f.name, {k: getattr(f, k) for k in P.SPECS["force"]}, [0.0, 0.0])
+        if f.anim:
+            g.nodes[f.name]["anim"] = copy.deepcopy(f.anim)
     tank = g.add_node("tank", free("tank"), {"lo": scene.tank.lo, "hi": scene.tank.hi}, [0.0, 0.0]) if scene.tank else None
     gas = (*scene.gas_domains, *scene.gas_sources)
     mpm = (*getattr(scene, "mpm_domains", []), *getattr(scene, "mpm_bodies", []))
     liquid = tuple(getattr(scene, "liquid_bodies", []))
     weather = tuple(getattr(scene, "weathers", []))
+    forces = tuple(getattr(scene, "forces", []))
     kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas),
-                               ("mpm", mpm), ("liquid", liquid), ("weather", weather))
+                               ("mpm", mpm), ("liquid", liquid), ("weather", weather), ("force", forces))
              if objs or any(k in (r["source"], r["target"]) for r in scene.coupling)]
     solver = {k: g.add_node(f"{k}_solver", free(f"{k}_solver"), pos=[0.0, 0.0]) for k in kinds}
     # fresh source nodes into their solver: valid by construction, so skip connect()'s checks,
     # which scan every wire and made building a 10k-object graph quadratic
     for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas"),
-                    (mpm, "mpm"), (liquid, "liquid"), (weather, "weather")):
+                    (mpm, "mpm"), (liquid, "liquid"), (weather, "weather"), (forces, "force")):
         g.links.extend({"from": o.name, "out": "objects", "to": solver[k], "in": "objects"} for o in objs)
     if kinds:
         out = g.add_node("output", free("output"), pos=[0.0, 0.0])
         for k in kinds:
-            if tank and k not in ("gas", "weather"):
+            if tank and k not in ("gas", "weather", "force"):
                 g.connect(tank, "objects", solver[k], "objects")
             g.connect(solver[k], "state", out, "solvers")
     for r in scene.coupling:

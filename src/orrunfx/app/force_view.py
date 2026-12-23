@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""How force objects (docs/FORCES.md) look in the viewport: line pairs showing where one stands, which way it points and
+how far it goes. Never part of a render."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..coupling.forces import at_frame, pose
+
+RING = 32
+SHOW = 1.0  # m: what has no end of its own (wind everywhere, a vortex without a top) is drawn this large
+
+
+def _ring(r: float, z: float, n: int = RING) -> np.ndarray:
+    a = np.linspace(0.0, 2.0 * np.pi, n + 1)
+    p = np.stack([r * np.cos(a), r * np.sin(a), np.full(n + 1, z)], 1)
+    return np.stack([p[:-1], p[1:]], 1).reshape(-1, 3)
+
+
+def _arrow(z0: float, z1: float, x: float = 0.0, y: float = 0.0) -> np.ndarray:
+    head = 0.18 * (z1 - z0)
+    tip = (x, y, z1)
+    return np.array([(x, y, z0), tip, tip, (x + 0.5 * head, y, z1 - head), tip, (x - 0.5 * head, y, z1 - head)])
+
+
+def outline(p: dict) -> np.ndarray:
+    """Line pairs in the force's own frame (it points along +Z). ``p``: its values (``forces.at_frame``)."""
+    r = float(p["radius"])
+    if p["type"] == "magnet":
+        half = 0.5 * max(float(p["height"]), r)
+        a = np.linspace(0.0, 2.0 * np.pi, 9)[:-1]
+        side = np.stack([r * np.cos(a), r * np.sin(a), 0 * a], 1)
+        bars = np.stack([side - (0, 0, half), side + (0, 0, half)], 1).reshape(-1, 3)
+        return np.concatenate([_ring(r, -half), _ring(r, 0.0), _ring(r, half), bars, _arrow(half, half + max(2.0 * r, 0.05))])
+    flip = np.array([1.0, 1.0, -1.0 if float(p["speed"]) < 0.0 and p["type"] == "wind" else 1.0])
+    if p["type"] == "vortex":
+        top = float(p["height"]) or max(4.0 * r, 0.3)
+        turn = 3.0 * 2.0 * np.pi * (-1.0 if float(p["speed"]) < 0.0 else 1.0)
+        t = np.linspace(0.0, 1.0, 97)
+        spiral = np.stack([r * np.cos(turn * t), r * np.sin(turn * t), top * t], 1)
+        down = float(p["lift"]) < 0.0
+        axis = _arrow(top, 0.0) if down else _arrow(0.0, top)
+        return np.concatenate([_ring(r, 0.0), _ring(r, top), np.stack([spiral[:-1], spiral[1:]], 1).reshape(-1, 3), axis])
+    if p["shape"] == "ball":
+        c = _ring(r, 0.0)
+        return np.concatenate([c, c[:, [2, 0, 1]], c[:, [1, 2, 0]], _arrow(-0.7 * r, 0.7 * r)]) * flip
+    if p["shape"] == "beam":
+        far = min(float(p["reach"]) or np.inf, max(8.0 * r, SHOW))
+        wide = r + np.tan(np.radians(float(p["spread"]))) * far
+        rays = [((r * x, r * y, 0.0), (wide * x, wide * y, far)) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1))]
+        return np.concatenate([_ring(r, 0.0), _ring(wide, far), np.array(rays).reshape(-1, 3), _arrow(0.0, 0.8 * far)]) * flip
+    gap = 0.25 * SHOW
+    return np.concatenate([_arrow(-0.5 * SHOW, 0.5 * SHOW, x, y) for x, y in ((0, 0), (gap, gap), (-gap, gap), (gap, -gap), (-gap, -gap))]) * flip
+
+
+def lines(scene, frame: float, frames: dict | None = None, hidden=()) -> list[tuple[str, bool, np.ndarray]]:
+    """(name, on, world line pairs) of each force. ``frames``: name -> (position, rotation matrix) of the boxes now."""
+    out = []
+    for f in getattr(scene, "forces", ()):
+        if f.name in hidden:
+            continue
+        p = at_frame(f, frame)
+        x, R = pose({**p, "attach_to": ""})
+        ride = (frames or {}).get(p["attach_to"]) if p["attach_to"] else None
+        if ride is not None:
+            x, R = np.asarray(ride[0], float) + ride[1] @ x, ride[1] @ R
+        out.append((f.name, bool(p["on"]), (outline(p) @ R.T + x).astype(np.float32)))
+    return out

@@ -71,7 +71,7 @@ from ..scene.scene import (
     Hardware,
     RigidBox,
     Scene,
-    GasDomain,
+    ForceObject, GasDomain,
     GasSource,
     HairObject,
     Settings,
@@ -128,6 +128,7 @@ KINDS = {
     "mpm_body": MpmBody,
     "liquid_body": LiquidBody,
     "weather": Weather,
+    "force": ForceObject,
 }
 # Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
 # made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
@@ -155,7 +156,7 @@ def _kind_of(obj) -> str:
 
 
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
-                "mpm_body": "mpm", "liquid_body": "liquid", "weather": "weather"}
+                "mpm_body": "mpm", "liquid_body": "liquid", "weather": "weather", "force": "force"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal", "liquid")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
@@ -990,7 +991,9 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
         mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
-        density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
+        density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+        force (type wind|vortex|magnet, position, rotation: it points along its own Z, speed, radius, reach...; see
+        create_force and describe_params).
         For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach."""
         _check(V.check_choice, kind, KINDS, "kind")
         _check(V.check_name, name)
@@ -1037,7 +1040,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         def verify(cooked: G.Cooked):
             if name not in [o.name for o in (*cooked.rigid_boxes, *cooked.breakables, *cooked.fluids,
                                              *cooked.gas_domains, *cooked.gas_sources, *cooked.mpm_domains,
-                                             *cooked.mpm_bodies, *cooked.liquid_bodies, *cooked.weathers)]:
+                                             *cooked.mpm_bodies, *cooked.liquid_bodies, *cooked.weathers, *cooked.forces)]:
                 raise G.GraphError(f"{name!r} would not reach the Output; check the solver's wiring")
 
         self._edit(f"create {name}", change, verify)
@@ -1230,7 +1233,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 setattr(obj, k, v)
             self._invalidate()
             return self.get_object(name)
-        keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",),
+        keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",), "force": ("position",),
                 "weather": ("lo", "hi", "ground_center")}.get(kind, ("lo", "hi"))
         if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
             raise CommandError(f"{kind} objects cannot be moved this way yet")
@@ -1810,6 +1813,46 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             g.connect(name, "objects", self._ensure_solver(g, "weather"), "objects")
 
         self._edit(f"add {preset} weather", change)
+        return self.get_object(name)
+
+    @_guarded(mutates=False)
+    def list_force_presets(self) -> list[dict]:
+        """Ready-made force objects for create_force: wind, fan, whirlwind, whirlpool, magnet."""
+        from ..coupling.force_presets import describe
+
+        return describe()
+
+    @_guarded(mutates=True)
+    def create_force(self, preset: str, name: str = "", position: list[float] | None = None,
+                     rotation: list[float] | None = None, attach_to: str = "") -> dict:
+        """Put a wind, fan, whirlwind, whirlpool or magnet in the scene (see list_force_presets): a Force node wired into
+        a Force Solver, felt by every simulation near it. It points along its own Z (rotation: XYZ Euler, degrees; wind and
+        fan blow along +X unless turned). attach_to names a rigid or animated box it rides on: position is then in that
+        box's own frame. Change any value afterwards with set_param; keyframe it with set_keyframe."""
+        from ..coupling.force_presets import FORCE_PRESETS
+
+        _check(V.check_choice, preset, tuple(FORCE_PRESETS), "force preset")
+        name = name or self._library_name(preset)
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        pre = FORCE_PRESETS[preset]
+        spec = G.NODE_TYPES["force"].params
+        params = {k: getattr(pre.force, k) for k in spec}
+        if position is None and not attach_to:
+            t = self.scene.tank
+            x, y, z = ((a + b) / 2 for a, b in zip(t.lo, t.hi, strict=True)) if t else (0.0, 0.0, 0.0)
+            position = [x, y, (t.lo[2] if t else 0.0) + pre.lift]
+        for k, v in (("position", position), ("rotation", rotation), ("attach_to", attach_to)):
+            if v is not None:
+                _check(spec[k].check, k, v)
+                params[k] = v
+
+        def change(g: G.Graph):
+            g.add_node("force", name, params)
+            g.connect(name, "objects", self._ensure_solver(g, "force"), "objects")
+
+        self._edit(f"add {pre.label.lower()}", change)
         return self.get_object(name)
 
     @_guarded(mutates=False)
@@ -2524,7 +2567,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             p = g.params_at(node, frame, self.scene.settings.fps)
         except G.GraphError as e:
             raise CommandError(str(e)) from None
-        return {"node": node, "type": t.name, "handles": [H.describe(s, p) for s in H.specs(t.name)]}
+        shown = () if t.name == "force" and p["attach_to"] else H.specs(t.name)  # one that rides on a box is placed in its frame
+        return {"node": node, "type": t.name, "handles": [H.describe(s, p) for s in shown]}
 
     @_guarded(mutates=True)
     def move_handle(self, node: str, handle: str, part: str, to: list[float] | None = None,
@@ -3422,7 +3466,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers", "forces")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:
@@ -3658,7 +3702,7 @@ COMMANDS = [
     *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
