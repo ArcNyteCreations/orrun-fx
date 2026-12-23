@@ -205,7 +205,7 @@ def _herbs() -> dict[str, Species]:
             herb=d(count=5, spread=0.06, height=2.5, leaves=1), needs=d(warm=(6, 16), warm_most=(1, 21), wet=(0.4, 0.9), shade=0.95)),
         "liana": h("vine", "Liana", "", 15.0, ("vine", "evergreen"), d(girth=0.25), leaf=d(outline="heart", length=0.14, wide=0.8, stalk=0.06, gloss=0.7, chlorophyll=50, kept=2, hang=0.8, autumn=(48, 9, 1, 0)), herb=d(count=2, spread=0.10, height=9.0, leaves=1),
             needs=d(warm=(20, 29), warm_most=(16, 32), wet=(0.7, 1.0), wet_most=(0.55, 1.0), shade=0.9)),
-        "fly agaric": h("mushroom", "Fly agaric", "Amanita muscaria", 0.05, ("mushroom",), herb=d(count=3, spread=0.09, height=0.11, lean=14, cap=0.055, cap_tall=0.55, stalk=0.2),
+        "fly agaric": h("mushroom", "Fly agaric", "Amanita muscaria", 0.05, ("mushroom",), herb=d(count=3, spread=0.09, height=0.11, lean=14, cap=0.055, cap_tall=0.55, stalk=0.2, warts=55),
             flower=d(colour=(0.55, 0.035, 0.01), inner=(0.80, 0.77, 0.70)), needs=d(warm=(0, 13), warm_most=(-4, 17), wet=(0.5, 0.95), shade=0.9)),
         "bracket fungus": h("mushroom", "Bracket fungus", "Fomes fomentarius", 4.0, ("mushroom", "on wood"), herb=d(count=4, spread=0.10, height=0.012, lean=10, cap=0.10, cap_tall=0.42, stalk=0.5),
             flower=d(colour=(0.30, 0.24, 0.18), inner=(0.42, 0.32, 0.21)), needs=d(warm=(0, 15), warm_most=(-5, 20), wet=(0.5, 1.0), shade=1.0)),
@@ -224,7 +224,7 @@ def _strange() -> dict[str, Species]:
 
     glow = changed(oak, name="Glowvein tree", latin="", measured="", source="invented", tags=("tree", "magical"), age=120.0,
         crown=d(height=15.0, height_rate=20, width=0.62, width_power=0.55, profile=(0.4, 0.85, 1.0, 1.0, 0.8, 0.3)), branching=d(gnarl=0.32, twist=9.0, angle=62, fork=0.3),
-        wood=d(old=(0.055, 0.05, 0.07), young=(0.07, 0.06, 0.10), crack=(0.01, 0.01, 0.02), glow=(0.10, 0.55, 1.0), glow_strength=3.0, bark_depth=0.03, bark_size=0.07),
+        wood=d(old=(0.055, 0.05, 0.07), young=(0.07, 0.06, 0.10), crack=(0.01, 0.01, 0.02), glow=(0.10, 0.55, 1.0), glow_strength=1.0, bark_depth=0.03, bark_size=0.07),
         leaf=d(outline="egg", lobes=0, lobe_depth=0.0, wide=0.55, length=0.11, tint=(0.30, 0.75, 2.2), chlorophyll=24, glow=(0.12, 0.65, 1.0), glow_strength=0.16, veins=0.8, vein_pairs=6, area_index=3.4, kept=2.0),
         flower=d(kind="lantern", size=0.05, petals=6, colour=(0.45, 0.80, 1.0), inner=(0.9, 0.95, 1.0), per_shoot=0.35, at=0.3, lasts=0.6, glow_strength=6.0, fruit="none", fruit_per_shoot=0.0))
     return {

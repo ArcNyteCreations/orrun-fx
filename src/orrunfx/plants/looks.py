@@ -13,11 +13,31 @@ from . import bark
 from .leaf import FAN
 from .species import Species
 
+ROUND = ("cap", "stem", "fruit")  # what is shaded smooth
 _smooth = lambda a, b, x: f("smoothstep", a, b, x)  # noqa: E731
 
 
 def _facing(back):
     return V.where(back > 0.5, 1.0, 0.0)
+
+
+def rounded() -> V.Value:
+    """The way a smooth surface faces, from ``round`` (mesh.py), so tubes and caps show no flat sides. Where that is 0, the face's own."""
+    from ..core.look_nodes import _from_object
+    from ..core.look_nodes import N as facing
+
+    r, n = attr("round", 3, "vector"), facing()
+    m = _from_object(r, "normal")
+    m = V.where(f("dot", m, n) < 0.0, m * -1.0, m)
+    return V.where(f("dot", r, r) > 0.25, m, n)
+
+
+def awake(part) -> V.Value | float:
+    """How much of its glow a part of a plant shows: all of it, or what wakes it (someone near, or a map of yours)."""
+    if part.glow_by == "always":
+        return 1.0
+    k = f("clamp", attr("near" if part.glow_by == "near" else "glow", 1), 0.0, 1.0)
+    return float(part.glow_rest) + (1.0 - float(part.glow_rest)) * k
 
 
 def veins(s: Species) -> V.Value | None:
@@ -60,7 +80,7 @@ def leaf_look(s: Species, name: str = "leaf") -> str:
     out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), has), looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": thr}, "translucent")])
     if L.glow_strength > 0:
         k = v if v is not None else V.const(1.0)
-        out.emit = V.to(V.const(tuple(map(float, L.glow))) * float(L.glow_strength) * (0.04 + 0.96 * k), 3)
+        out.emit = V.to(V.const(tuple(map(float, L.glow))) * float(L.glow_strength) * (0.04 + 0.96 * k) * awake(L), 3)
     return looks.dump(out, name=f"{s.name} {name}")
 
 
@@ -68,9 +88,9 @@ def flower_look(s: Species, name: str = "flower") -> str:
     F = s.flower
     refl, thr = attr("reflect", 3, "colour"), attr("through", 3, "colour")
     white = V.const((1.0, 1.0, 1.0))
-    out = looks.Shader([looks.Lobe(white, {"base": refl, "roughness": V.const(0.6), "ior": V.const(1.4)}), looks.Lobe(thr, {"base": white}, "translucent")])
+    out = looks.Shader([looks.Lobe(white, {"base": refl, "roughness": V.const(0.6), "ior": V.const(1.4), **({"n": rounded()} if name in ROUND else {})}), looks.Lobe(thr, {"base": white}, "translucent")])
     if F.glow_strength > 0 and name != "stem":
-        out.emit = V.to(refl * float(F.glow_strength), 3)
+        out.emit = V.to(refl * float(F.glow_strength) * awake(F), 3)
     return looks.dump(out, name=f"{s.name} {name}")
 
 
@@ -78,9 +98,9 @@ def bark_look(s: Species, name: str = "bark") -> str:
     """Bark on tubes, from ``wood`` (bark.py). Bricks carry theirs in shape and colour (wood.py)."""
     W = s.wood
     h = bark.height(s)
-    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": bark.colour(s, h), "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
+    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"n": rounded(), "base": bark.colour(s, h), "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
     if W.glow_strength > 0:
-        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(0.05, 0.35, h)) * _smooth(0.006, 0.09, attr("wood", 3).z), 3)
+        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(0.05, 0.35, h)) * _smooth(0.006, 0.09, attr("wood", 3).z) * awake(W), 3)
     return looks.dump(out, name=f"{s.name} {name}")
 
 
@@ -92,5 +112,14 @@ def brick_look(s: Species, name: str = "trunk") -> str:
     if W.glow_strength > 0:
         lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]  # noqa: E731
         dark, light = lum(W.crack), lum(W.old)
-        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(dark, max(0.45 * light + 0.55 * dark, dark + 1e-3), lum((cd.x, cd.y, cd.z)))), 3)
+        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(dark, max(0.45 * light + 0.55 * dark, dark + 1e-3), lum((cd.x, cd.y, cd.z)))) * awake(W), 3)
     return looks.dump(out, name=f"{s.name} {name}")
+
+
+def spore_look(colour, strength: float, name: str = "spore") -> str:
+    """A mote: a pale speck that glows as much as its own ``fade`` says (motes.py)."""
+    c = V.const(tuple(map(float, colour)))
+    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": c * 0.8, "roughness": V.const(0.8)})])
+    if strength > 0:
+        out.emit = V.to(c * float(strength) * attr("fade", 1, default=1.0), 3)
+    return looks.dump(out, name=name)

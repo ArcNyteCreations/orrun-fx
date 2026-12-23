@@ -4761,6 +4761,28 @@ def plants_add(what: str, on: str | None = None, climate: str | None = None, den
     [group: plants; changes the scene (undoable)]
     """
 
+def life_add(what: str, on: str | None = None, density: float = 1.0, size: float = 0.0, center: list | None = None, seed: int = 1, name: str | None = None) -> dict:
+    """
+    Signs of life and age on the ground, as nodes you can go on editing: "fresh windfall", "old logs", "felled trees", "old
+    stumps", "standing dead trees", "broken branches", "leaf litter", "burrows", "ground nests", "browsed bushes", "burnt patch" or
+    "animal trail" (plants_list names them). ``on``, ``density``, ``size``, ``center``, ``seed``: as in plants_add. A trail runs through
+    ``center``, ``size`` metres long (0: 60), and presses down the plants that grow on that ground. Returns the nodes' names.
+
+    [group: plants; changes the scene (undoable)]
+    """
+
+def scatter_edit(node: str, action: str, points: list | None = None, ids: list | None = None, size: float = 2.0, strength: float = 1.0, soft: float = 0.5, scale: float | None = None, turn: float | None = None, thing: int | None = None, layer: str = '') -> dict:
+    """
+    Change scattered things by hand, on a Scatter Things, Scatter Plants or Plant Community node. ``action``: "paint" puts more
+    things down along ``points`` [[x, y], ...] within ``size`` metres (``strength`` 1: as dense as the rest); "erase" takes them
+    away there; "put" stands one thing at points[0] (``thing``: which one, from 0); "move" takes the thing ``ids``[0] to points[0];
+    "change" makes ``ids`` ``scale`` times as large, turned by ``turn`` degrees, or another ``thing``; "remove" takes ``ids`` away;
+    "pin" keeps ``ids`` where they are whatever the settings do later; "reset" forgets the edits of ``ids``, or all of them.
+    ``layer``: which layer of a community (left out: its first; for erase: all). Ids are the point attribute id.
+
+    [group: plants; changes the scene (undoable)]
+    """
+
 def plant_set(node: str, settings: dict) -> dict:
     """
     Change settings of a Plant node by name, such as {"leaf.length": 0.2, "crown.height": 30, "leaf.outline": "heart"}. A

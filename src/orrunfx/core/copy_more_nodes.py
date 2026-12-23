@@ -14,7 +14,7 @@ from . import value_use as U
 from .geometry import Geometry, GeometryError
 from .nodegraph import GraphError, Socket
 from .params import ParamSpec
-from .value_geo_nodes import GEO, geo_node, need
+from .value_geo_nodes import geo_node, need
 
 _WHERE = VN.free("yes/no")
 _THINGS = Socket("things", "geometry", multi=True)

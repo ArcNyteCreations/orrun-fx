@@ -101,7 +101,6 @@ def _simpler(g: Geometry, tris: int) -> Geometry:
     _, piece = connected_components(coo_matrix((np.ones(len(e), np.int8), (e[:, 0], e[:, 1])), (n, n)), directed=False)
     of = piece[T[:, 0]]
     _, of = np.unique(of, return_inverse=True)
-    m = int(of.max()) + 1
     C = P[T]
     N = np.cross(C[:, 1] - C[:, 0], C[:, 2] - C[:, 0])
     area = 0.5 * np.linalg.norm(N, axis=1)

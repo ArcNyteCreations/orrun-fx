@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from .bloom import flower_sheet, fruit_sheet
+from .bloom import _ball, flower_sheet, fruit_sheet
 from .foliage import Foliage, Organs
 from .leaf import Sheet, blade, joined, leaf_sheet, placed
 from .skeleton import UP, Skeleton, across, carried, turned, unit
@@ -254,7 +254,7 @@ def vine(s: Species, age: float, rng, detail: int, vigour: float, along: np.ndar
 def mushroom_sheet(s: Species, detail: int, bend: float = 0.0) -> Sheet:
     """A cap turned on a lathe, its gills, and the stalk. Parts: 4 cap, 5 gills, 1 stalk."""
     H = s.herb
-    n, m = {0: (7, 3), 1: (16, 7), 2: (56, 22)}[detail]
+    n, m = {0: (7, 3), 1: (24, 9), 2: (56, 22)}[detail]
     R, tall = H.cap, H.height
     a = np.arange(n) * 2 * np.pi / n
     t = np.linspace(0, 1, m + 1)
@@ -277,6 +277,17 @@ def mushroom_sheet(s: Species, detail: int, bend: float = 0.0) -> Sheet:
     k = np.linspace(0, 1, 3 if detail == 0 else 7)
     r0 = R * H.stalk
     parts.append(_lathe([(r0 * (1.0 + 0.45 * (1 - v) ** 3 - 0.12 * math.sin(np.pi * v)), v * (tall + R * H.cap_tall * 0.25), 1.0, v) for v in k[::-1]], a))
+    if H.warts and detail:  # torn bits of the skin it grew in, thicker towards the top
+        rng = np.random.default_rng(int(H.warts))
+        i = np.arange(int(H.warts))
+        tt = np.sqrt((i + 0.6) / len(i)) * 0.94
+        aa, big = i * GOLD + rng.uniform(-0.35, 0.35, len(i)), R * rng.uniform(0.045, 0.10, len(i)) * (1.15 - 0.6 * tt)
+        r1, z1 = R * np.sin(tt * np.pi * 0.5) ** 0.9, tall + R * H.cap_tall * np.cos(tt * np.pi * 0.5) ** 1.15
+        for q, r, z, b in zip(aa, r1, z1, big, strict=True):
+            c = np.array([r * math.cos(q), r * math.sin(q), z])
+            up = np.array([r * math.cos(q) * H.cap_tall, r * math.sin(q) * H.cap_tall, max(z - tall, 0.05 * R) / max(H.cap_tall, 0.05)])
+            w = _ball(1.0, 0.45, 1 if detail == 2 else 0, 6.0)
+            parts.append(placed(w, c - up / np.linalg.norm(up) * b * 0.3, up, [-math.sin(q), math.cos(q), 0.0], b))
     out = joined(parts)
     if bend:
         v = np.clip(out.P[:, 2] / max(tall, 1e-6), 0, 1.4)

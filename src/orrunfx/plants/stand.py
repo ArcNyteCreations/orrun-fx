@@ -176,6 +176,8 @@ def grown(p: Placed, m: Mix, now: Now):
     for name, v in (("species", np.array([s.name for s in m.species], object)[p.thing]), ("layer", np.full(n, p.name, object))):
         pts.set_attrib("point", name, v, type="string")
     pts.set_attrib("point", "id", p.id, type="int")
+    pts.set_attrib("point", "thing", p.thing, type="int")  # (with share: what the hand tools need to pin a plant)
+    pts.set_attrib("point", "share", np.asarray(p.scale, float), type="float")
     for name, v in (("radius", p.radius), ("height", tall), ("health", health), ("stage", stage)):
         pts.set_attrib("point", name, np.asarray(v, float), type="float")
     return I.make(pts, refs, which, A)

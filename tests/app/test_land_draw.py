@@ -187,3 +187,72 @@ def test_every_setting_of_a_plant_is_in_the_lens(app, win):
     win.plant_panel.find_edit.setText("gnarl")
     assert "branching.gnarl" in win.plant_panel.rows
     win.plant_panel.find_edit.setText("")
+
+
+def test_scattered_things_are_moved_painted_erased_and_pinned_by_hand(app, win):
+    e, pen = win.engine, win.land_pen
+    win.edit_mode.set_mode("object")
+    for cmd, a in (("create_node", {"type": "box_mesh", "name": "crate"}), ("create_node", {"type": "scatter_things", "name": "crates", "params": {"density": 0.0005, "size": 300.0, "seed": 3}}),
+                   ("connect", {"source": "land", "output": "terrain", "target": "crates", "input": "terrain"}), ("connect", {"source": "crate", "output": "geometry", "target": "crates", "input": "things"}),
+                   ("set_node_flag", {"node": "crates", "flag": "display"})):  # fmt: skip
+        win._graph_edit(cmd, **a)
+    done(app, win)
+    pen.set_target("crates")
+    app.processEvents()
+    assert pen.kind() == "things" and pen.tools() == ("move", "brush", "spot")
+    wait_until(lambda: pen.things_of("crates") is not None, 30, pump=app.processEvents)
+    P, ids, layers = pen.things_of("crates")
+    assert len(P) == e.geometry("crates").count("point") and layers is None
+    pen.set_tool("move")
+    x, y = P[0, :2]
+    assert pen.press(x + 0.1, y, 1.0) and pen.thing["id"] == ids[0]
+    pen.drag(x + 5.1, y + 2.0)
+    pen.release(x + 5.1, y + 2.0)
+    done(app, win)
+
+    def now():
+        g = e.geometry("crates")
+        return dict(zip(np.asarray(g.read("point", "id")).tolist(), np.asarray(g.P), strict=True))
+
+    assert np.allclose(now()[ids[0]][:2], [x + 5, y + 2], atol=2e-3)
+    pen.set_numbers(2.0, 1.0, 0.5)  # Size: the picked thing's
+    pen.turn(15.0)
+    done(app, win)
+    import json
+
+    held = json.loads(e.scene.graph["nodes"]["crates"]["params"]["by_hand"])["move"][str(ids[0])]
+    assert held["scale"] == 2.0 and held["turn"] == 15.0
+    pen.pin()
+    done(app, win)
+    assert ids[0] not in now() and pen.thing is None
+    assert any(np.allclose(p[:2], [x + 5, y + 2], atol=5e-3) for i, p in now().items() if i < 0)
+    pen.set_tool("spot")
+    pen.press(37.0, 8.0, 1.0)
+    pen.release(37.0, 8.0)
+    done(app, win)
+    assert any(np.allclose(p[:2], [37, 8]) for p in now().values())
+    pen.set_tool("brush")
+    pen.set_numbers(20.0, 5.0, 0.0)
+    n = len(now())
+    pen.press(-50.0, 0.0, 1.0)
+    pen.drag(-10.0, 0.0)
+    pen.release(-10.0, 0.0)
+    done(app, win)
+    assert len(now()) > n
+    pen.erase = True
+    pen.press(-50.0, 0.0, 1.0)
+    pen.drag(-10.0, 0.0)
+    pen.release(-10.0, 0.0)
+    done(app, win)
+    assert not any(-50 < p[0] < -10 and abs(p[1]) < 19 for p in now().values())
+    pen.erase = False
+    wait_until(lambda: len(pen.things_of("crates")[0]) == len(now()), 30, pump=app.processEvents)
+    pen.set_tool("move")
+    assert pen.press(37.0, 8.0, 1.0)
+    pen.release(37.0, 8.0)
+    pen.delete()
+    done(app, win)
+    assert not any(np.allclose(p[:2], [37, 8]) for p in now().values())
+    pen.clear()
+    done(app, win)
+    assert now().keys() == set(ids.tolist())

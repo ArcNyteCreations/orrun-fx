@@ -200,8 +200,57 @@ def start(e: Engine, key: str) -> None:
         look(e, target, distance, 28.0, 16.0)
 
 
+def seen(e: Engine, node: str, yaw: float, pitch: float, room: float, most: float = 0.0, light: str = "partly_cloudy") -> None:
+    """Look at what ``node`` made, copies included; ``most`` keeps the camera within that many metres of its middle."""
+    from orrunfx.core import instances
+
+    lo, hi = instances.bounds(e.geometry(node))
+    lo, hi = lo.min(0), hi.max(0)
+    far = room * math.dist(lo, hi)
+    look(e, (0.5 * (lo + hi)).tolist(), min(far, most) if most else far, yaw, pitch)
+    e.apply_light_preset(light)
+
+
+def earth(e: Engine) -> None:
+    """Gently rolling ground, 128 m wide, for what grows and lies on it."""
+    e.create_node("terrain_macro", "land", {"size": 64, "cell": 2.0, "steps": 10, "uplift": 0.0, "base_relief": 1.5})
+    e.create_node("terrain_to_field", "ground", {"size": 32.0, "cell": 0.1})
+    e.connect("land", "terrain", "ground", "terrain")
+    e.set_node_flag("ground", "display")
+
+
+def newest(e: Engine, *types: str) -> str:
+    return [k for k, n in e.scene.graph["nodes"].items() if n["type"] in types][-1]
+
+
+def plant(e: Engine, key: str) -> None:
+    from orrunfx.plants.presets import preset
+
+    e.library_place(f"plant:{key}")
+    glows = "magical" in preset(key.replace("_", " ")).tags
+    seen(e, newest(e, "grow_plant"), 24.0, 6.0, 1.9, light="blue_hour" if glows else "partly_cloudy")
+
+
+def growth(e: Engine, key: str) -> None:
+    earth(e)
+    e.library_place(f"growth:{key}")
+    node = newest(e, "plant_community")
+    e.set_node_param(node, "size", 60.0)
+    seen(e, node, 24.0, 14.0, 0.8, 48.0)
+
+
+def life(e: Engine, key: str) -> None:
+    earth(e)
+    e.library_place(f"life:{key}")
+    node = newest(e, "scatter_things", "footprints")
+    if key != "animal_trail":
+        e.set_node_param(node, "size", 40.0)
+    seen(e, node, 24.0, 28.0, 0.6, 14.0)
+
+
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
-        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
+        "hdri": hdri, "cover": cover, "weather": weather,
+        "plant": plant, "growth": growth, "life": life}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

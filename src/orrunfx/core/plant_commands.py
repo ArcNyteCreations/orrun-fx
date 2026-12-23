@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-PLANT_COMMANDS = ("plants_list", "plants_add", "plant_set", "own_map_add", "own_maps", "land_draw", "own_map_picture")
+PLANT_COMMANDS = ("plants_list", "plants_add", "life_add", "scatter_edit", "plant_set", "own_map_add", "own_maps", "land_draw", "own_map_picture")
 PLANT_READS = ("plants_list", "own_maps", "own_map_picture")
 DRAWN_ON = ("own_map", "terrain_mask", "terrain_spline")
 
@@ -76,6 +76,48 @@ def dabs(points, size: float, value: float) -> list[str]:
     return [f"{x:.2f} {y:.2f} {size:g} {value:g}" for x, y in out]
 
 
+SCATTERS = ("scatter_things", "grow_plants", "plant_community")
+HAND_ACTIONS = ("paint", "erase", "put", "move", "change", "remove", "pin", "reset")
+MOST_BY_HAND = 40_000
+
+
+def _off(path: np.ndarray, at) -> float:
+    """How far a place is from a stroke."""
+    from ..usermaps import nearest
+
+    return float(nearest(path, np.array([float(at[0])]), np.array([float(at[1])]), 1e9)[0][0])
+
+
+def _sown(path: np.ndarray, size: float, density: float, old: list, seed: int) -> np.ndarray:
+    """Places along a stroke, about ``density`` a square metre and not on top of each other or of ``old`` ones; one at least."""
+    from scipy.spatial import cKDTree
+
+    from ..usermaps import nearest
+
+    lo, hi = path.min(0) - size, path.max(0) + size
+    n = float(np.prod(hi - lo)) * density
+    if n > 50 * MOST_BY_HAND:
+        raise _refuse("that is too many things to put down by hand; draw a map of your own and let it set the density")
+    rng = np.random.default_rng(seed)
+    n = max(int(rng.poisson(n)), 1)
+    q = rng.uniform(lo, hi, (n * 3, 2))  # three tries for each: the ones that stand free stay
+    q = q[nearest(path, q[:, 0], q[:, 1], 1e9)[0] <= size]
+    apart = 0.6 / np.sqrt(max(density, 1e-9))
+    tree = cKDTree(np.asarray(old, float)[:, :2]) if old else None
+    if tree is not None and len(q):
+        q = q[tree.query(q)[0] >= apart]
+    if len(q) > 1:
+        free, keep, near = np.ones(len(q), bool), [], cKDTree(q)
+        for i in range(len(q)):
+            if free[i]:
+                keep.append(i)
+                free[near.query_ball_point(q[i], apart)] = False
+        q = q[keep]
+    if len(q):
+        return q
+    return path[:1] if tree is None or tree.query(path[0])[0] > 1e-3 else np.zeros((0, 2))
+
+
 class PlantCommands:
     """Mixed into Engine."""
 
@@ -134,7 +176,7 @@ class PlantCommands:
 
             if single:
                 x, y = 0.0, 0.0
-                made["plant"] = add("plant", kind, {"species": kind, "seed": int(seed)})
+                made["plant"] = add("plant", kind, {"species": kind, "seed": int(seed), "alone": 1.0})  # (it stands by itself, so it grows wide)
                 made["grown"] = last = add("grow_plant", kind + "_grown", {"trunk": False})
                 _wire(g, made["plant"], "plant", last, "plant")
                 if any(at):
@@ -398,6 +440,127 @@ class PlantCommands:
 
         self._edit(f"draw on {n['params'].get('name') or nid}", change)
         return {"node": nid, "marks": len(marks_of({"params": params}))} if n["type"] == "own_map" else {"node": nid}
+
+    def scatter_edit(self, node: str, action: str, points: list | None = None, ids: list | None = None, size: float = 2.0, strength: float = 1.0,
+                     soft: float = 0.5, scale: float | None = None, turn: float | None = None, thing: int | None = None, layer: str = "") -> dict:
+        """Change scattered things by hand, on a Scatter Things, Scatter Plants or Plant Community node. ``action``: "paint" puts more
+        things down along ``points`` [[x, y], ...] within ``size`` metres (``strength`` 1: as dense as the rest); "erase" takes them
+        away there; "put" stands one thing at points[0] (``thing``: which one, from 0); "move" takes the thing ``ids``[0] to points[0];
+        "change" makes ``ids`` ``scale`` times as large, turned by ``turn`` degrees, or another ``thing``; "remove" takes ``ids`` away;
+        "pin" keeps ``ids`` where they are whatever the settings do later; "reset" forgets the edits of ``ids``, or all of them.
+        ``layer``: which layer of a community (left out: its first; for erase: all). Ids are the point attribute id."""
+        from ..plants.communities import community
+
+        n = self.scene.graph["nodes"].get(node)
+        if n is None or n["type"] not in SCATTERS:
+            raise _refuse(f"{node!r} is not a Scatter Things, Scatter Plants or Plant Community node")
+        if action not in HAND_ACTIONS:
+            raise _refuse(f"action is one of {', '.join(HAND_ACTIONS)}")
+        whole = n["type"] == "plant_community"
+        layers = {m.name: m for m in community(n["params"].get("kind", "broadleaf forest"))} if whole else {}
+        if layer and layer not in layers:
+            raise _refuse(f"no layer {layer!r}" + (f"; it has {', '.join(layers)}" if layers else ": only a community has layers"))
+        text = str(n["params"].get("by_hand", "")).strip()
+        try:
+            data = json.loads(text) if text else {}
+        except json.JSONDecodeError:
+            raise _refuse("the edits it holds can't be read; clear By hand first") from None
+        key = layer or (next(iter(layers)) if whole and action != "erase" else "")
+        mine = data.setdefault(key, {}) if key else data
+        P = np.zeros((0, 2))
+        if action in ("paint", "erase", "put", "move"):
+            try:
+                P = np.asarray(points, float).reshape(len(points), -1)[:, :2]
+            except (TypeError, ValueError):
+                P = np.zeros((0, 2))
+            if not len(P) or P.shape[1] != 2 or not np.isfinite(P).all():
+                raise _refuse(f"{action} needs points: [[x, y], ...]")
+        want = [int(i) for i in ids or []]
+        if action in ("move", "change", "remove", "pin") and not want:
+            raise _refuse(f"{action} needs ids: the point attribute id of what to change")
+        if not (np.isfinite(size) and size > 0 and np.isfinite(strength) and 0 <= strength <= 100 and 0 <= soft <= 1) or (scale is not None and not 1e-3 <= scale <= 1e3):
+            raise _refuse("size and scale are above 0, strength 0..100 and soft 0..1")
+        add = mine.setdefault("add", [])
+        for i, a in enumerate(add):
+            a.setdefault("id", -1 - i)
+        free = min([0, *(a["id"] for a in add)]) - 1
+        by_id = {a["id"]: a for a in add}
+        moved = mine.setdefault("move", {})
+        if action == "erase":
+            data.setdefault("erase", []) if not key else mine.setdefault("erase", [])
+            (mine if key else data)["erase"].append({"points": np.round(P, 3).tolist(), "size": float(size), "strength": float(min(strength, 1.0)), "soft": float(soft)})
+            for part in [mine] if key or not whole else [v for v in data.values() if isinstance(v, dict) and "add" in v]:
+                part["add"] = [a for a in part["add"] if _off(P, a["at"]) > size * (1 - 0.5 * soft)]
+        elif action == "put":
+            add.append({"at": np.round(P[0], 3).tolist(), "id": free, "thing": int(thing or 0), "scale": float(scale or 1.0), **({} if turn is None else {"turn": float(turn)})})
+        elif action == "paint":
+            many, dense = 1, 0.1
+            if whole:
+                m = layers[key]
+                dense, many = (1.0 / m.patch**2 if m.patch else m.layer.density * float(n["params"].get("density", 1.0))), len(m.species)
+            elif n["type"] == "grow_plants":
+                patch = float(n["params"].get("patch", 0.0))
+                dense = 1.0 / patch**2 if patch else float(n["params"].get("per_ha", 300.0)) * 1e-4
+                many = sum(1 for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] == "plants")
+            else:
+                dense = float(n["params"].get("density", 0.1))
+                many = sum(1 for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] == "things")
+            at = _sown(P, float(size), dense * float(strength), [a["at"] for a in add], len(add) + 7)
+            if len(add) + len(at) > MOST_BY_HAND:
+                raise _refuse(f"{len(at):,} more would make over {MOST_BY_HAND:,} things put down by hand; draw a map of your own and let it set the density")
+            rng = np.random.default_rng(len(add) + 11)
+            lo, hi = (float(n["params"].get(k, d)) for k, d in (("scale_low", 0.8), ("scale_high", 1.2)))
+            for i, q in enumerate(at):
+                add.append({"at": np.round(q, 3).tolist(), "id": free - i, "thing": int(thing) if thing is not None else int(rng.integers(0, max(many, 1))), "scale": round(float(scale or rng.uniform(lo, hi)), 3)})
+        elif action in ("move", "change"):
+            for i in want if action == "change" else want[:1]:
+                m = by_id.get(i)
+                m = moved.setdefault(str(i), {}) if m is None else m
+                if action == "move":
+                    m["at"] = np.round(P[0], 3).tolist()
+                else:
+                    if scale is not None:
+                        m["scale"] = round(float(m.get("scale", 1.0)) * float(scale), 5)
+                    if turn is not None:
+                        m["turn"] = round((float(m.get("turn", 0.0)) + float(turn)) % 360.0, 3)
+                    if thing is not None:
+                        m["thing"] = int(thing)
+        elif action == "remove":
+            mine["add"] = [a for a in add if a["id"] not in want]
+            mine["remove"] = sorted({*(mine.get("remove") or []), *(i for i in want if i >= 0)})
+            for i in want:
+                moved.pop(str(i), None)
+        elif action == "pin":
+            g = self.geometry(node)
+            have = np.asarray(g.read("point", "id"), np.int64) if g.has_attrib("point", "id") else np.zeros(0, np.int64)
+            of = np.asarray(g.read("point", "layer")) if g.has_attrib("point", "layer") else np.full(len(have), key, object)
+            here = {int(have[j]): j for j in np.flatnonzero(np.isin(have, want) & ((of == key) if whole else True))}
+            if miss := [i for i in want if i not in here]:
+                raise _refuse(f"nothing with id {miss[0]} is there now")
+            big = np.asarray(g.read("point", "share" if g.has_attrib("point", "share") else "pscale"), float)
+            kind = np.asarray(g.read("point", "thing"), np.int64) if g.has_attrib("point", "thing") else np.asarray(g.read("point", "instance"), np.int64)
+            ax = np.asarray(g.read("point", "axes_x"), float), np.asarray(g.read("point", "axes_y"), float)
+            for i in want:
+                if i < 0:
+                    continue  # put down by hand: it stays anyway
+                j = here[i]
+                yaw = float(np.degrees(np.arctan2(ax[1][j, 0], ax[0][j, 0])) % 360.0)
+                add.append({"at": np.round(np.asarray(g.P)[j, :2], 4).tolist(), "id": free, "thing": int(kind[j]), "scale": round(float(big[j]), 5), "turn": round(yaw, 3)})
+                free -= 1
+                mine["remove"] = sorted({*(mine.get("remove") or []), i})
+                moved.pop(str(i), None)
+        elif want:  # reset
+            mine["remove"] = [i for i in mine.get("remove") or [] if i not in want]
+            mine["add"] = [a for a in add if a["id"] not in want]
+            for i in want:
+                moved.pop(str(i), None)
+        else:
+            data.clear()
+        data = {k: ({a: b for a, b in v.items() if b} if isinstance(v, dict) and whole else v) for k, v in data.items()}
+        data = {k: v for k, v in data.items() if v}
+        self._edit(f"{action} on {node} by hand", lambda g: g.set_param(node, "by_hand", json.dumps(data, separators=(",", ":")) if data else ""))
+        parts = [v for v in data.values() if isinstance(v, dict) and "add" in v] if whole else [data]
+        return {"node": node, "added": sum(len(v.get("add") or []) for v in parts), "newest": free if action == "put" else None}
 
     def own_map_picture(self, map: str, path: str, size: int = 513, frame: float = 1.0) -> dict:
         """Write one of your maps as a greyscale PNG over the scene's terrain (or round what is drawn on it); white is its

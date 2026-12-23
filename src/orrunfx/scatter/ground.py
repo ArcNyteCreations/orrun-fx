@@ -214,6 +214,9 @@ class Skin:
         P = np.einsum("nk,nkd->nd", w, self.P[self.T[t]]) if len(t) else np.zeros((0, 3))
         N = np.einsum("nk,nkd->nd", w, self.N[self.T[t]]) if self.N is not None and len(t) else self.face[t]
         N = N / np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
+        return Spots(P, N, t << 24 | k, self._know(P, N, t, w), rehash(h, 3))
+
+    def _know(self, P, N, t, w) -> dict:
         know = _plain(P, N) | {"under_water": np.zeros(len(P))}
         for name, a in self.attrs.items():
             a = np.asarray(a, float)
@@ -221,7 +224,37 @@ class Skin:
                 know[name] = (w * a[self.T[t]]).sum(1)
             elif a.ndim == 1 and len(a) == len(self.T):
                 know[name] = a[t]
-        return Spots(P, N, t << 24 | k, know, rehash(h, 3))
+        return know
+
+    def at(self, x, y) -> tuple[np.ndarray, np.ndarray, dict]:
+        """The top of the surface straight above or below each place; beside it, its nearest corner."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if not len(self.T):
+            raise ScatterError("the surface has no faces")
+        A = self.P[self.T]
+        lo, hi = A[:, :, :2].min(1), A[:, :, :2].max(1)
+        t, w = np.zeros(len(x), np.int64), np.zeros((len(x), 3))
+        for i, q in enumerate(np.stack([x, y], 1)):
+            j = np.flatnonzero(((lo <= q) & (hi >= q)).all(1))
+            a, b, c = A[j, 0], A[j, 1], A[j, 2]
+            det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+            ok = np.abs(det) > 1e-18
+            safe = np.where(ok, det, 1.0)
+            v = ((q[0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (q[1] - a[:, 1]) * (c[:, 0] - a[:, 0])) / safe
+            u = ((b[:, 0] - a[:, 0]) * (q[1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (q[0] - a[:, 0])) / safe
+            ok &= (v >= -1e-9) & (u >= -1e-9) & (u + v <= 1 + 1e-9)
+            if ok.any():
+                z = np.where(ok, a[:, 2] * (1 - u - v) + b[:, 2] * v + c[:, 2] * u, -np.inf)
+                m = int(np.argmax(z))
+                t[i], w[i] = j[m], (1 - u[m] - v[m], v[m], u[m])
+            else:
+                d = np.linalg.norm(A[:, :, :2] - q, axis=2)
+                m, k = np.unravel_index(int(np.argmin(d)), d.shape)
+                t[i], w[i, k] = m, 1.0
+        P = np.einsum("nk,nkd->nd", w, A[t])
+        N = np.einsum("nk,nkd->nd", w, self.N[self.T[t]]) if self.N is not None else self.face[t]
+        N = N / np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
+        return P, N, self._know(P, N, t, w)
 
 
 class Along:

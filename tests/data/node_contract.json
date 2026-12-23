@@ -5622,6 +5622,7 @@
   ],
   "params": {
    "by_camera": true,
+   "by_hand": "",
    "center": [
     0.0,
     0.0,
@@ -5673,6 +5674,36 @@
     0.0
    ],
    "turned": 0.0
+  }
+ },
+ "plant_spores@1": {
+  "inputs": [
+   "geometry",
+   "thing"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": [
+    0.55,
+    1.0,
+    0.75
+   ],
+   "eddy": 1.5,
+   "glow": 6.0,
+   "high": 0.3,
+   "keep": true,
+   "life": 8.0,
+   "number": 400,
+   "rise": 0.15,
+   "seed": 1,
+   "size": 0.008,
+   "tumble": 0.0,
+   "vary": 0.5,
+   "wander": 0.5,
+   "way": 0.0,
+   "wind": 0.3
   }
  },
  "plant_trim@1": {

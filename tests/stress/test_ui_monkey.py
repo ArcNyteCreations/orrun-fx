@@ -1790,7 +1790,13 @@ def a_land_draw(r, w):
     every tool with drags and clicks on the map card and in the shot, its keys, the numbers, End line / Delete / Clear all,
     undo, and the Lens's Plant section."""
     pen, g = w.land_pen, w.engine.scene.graph
-    maps = [k for k, n in g["nodes"].items() if n["type"] == "own_map"]
+    maps = [k for k, n in g["nodes"].items() if n["type"] in ("own_map", "scatter_things")]
+    if maps and "monkey_crates" not in g["nodes"] and r.random() < 0.2:  # something scattered, for the same tools
+        w._graph_edit("create_node", type="box_mesh", name="monkey_crate")
+        w._graph_edit("create_node", type="scatter_things", name="monkey_crates", params={"density": 0.02, "size": 40.0})
+        w._graph_edit("connect", source="monkey_crate", output="geometry", target="monkey_crates", input="things")
+        w._graph_edit("set_node_flag", node="monkey_crates", flag="display")
+        return
     if not maps:
         w.terrain_panel.maps.add(r.choice(["Old roads", "Magic", "été"]))
         return
@@ -1815,7 +1821,7 @@ def a_land_draw(r, w):
             QTest.mouseDClick(t, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key" and w.edit_mode.mode == "land":
         w.viewport.setFocus()
-        QTest.keyClick(w.viewport, r.choice([Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
+        QTest.keyClick(w.viewport, r.choice([Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
     elif step == "numbers" and w.land_mode.panel is not None:
         r.choice(list(w.land_mode.panel.bar.boxes.values())).setValue(r.choice([0.0, 0.3, 1.0, 40.0, 1e9]))
     elif step == "button" and w.land_mode.panel is not None:

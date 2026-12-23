@@ -16,6 +16,7 @@ OUTLINES = ("ellipse", "egg", "spear", "heart", "wedge", "round", "lobed", "hand
 COMPOUND = ("single", "feather", "twice feather", "hand", "fascicle")
 BARKS = ("smooth", "furrowed", "plates", "peeling", "fibrous", "rings", "scaly", "crystal")
 FRUITS = ("none", "ball", "nut", "cone", "pod", "winged", "drop")
+GLOW_BY = ("always", "near", "map")  # near: as someone comes (Plants React); map: your own map, written as "glow" (Map to Attribute)
 FLOWERS = ("none", "open", "bell", "daisy", "catkin", "plume", "star", "lantern")
 
 
@@ -80,6 +81,8 @@ class Wood:
     moss: float = 0.0
     glow: tuple = (0.0, 0.0, 0.0)  # light from the cracks
     glow_strength: float = 0.0
+    glow_by: str = "always"  # near: wakes as someone comes (Plants React); map: follows an attribute called glow (Map to Attribute)
+    glow_rest: float = 0.0  # share of the glow it keeps when nothing wakes it
     rough: float = 0.85
 
 
@@ -122,6 +125,8 @@ class Leaf:
     tint: tuple = (1.0, 1.0, 1.0)  # for plants not of this Earth: a filter over the pigments
     glow: tuple = (0.0, 0.0, 0.0)  # light from the veins
     glow_strength: float = 0.0
+    glow_by: str = "always"  # near: wakes as someone comes (Plants React); map: follows an attribute called glow (Map to Attribute)
+    glow_rest: float = 0.0  # share of the glow it keeps when nothing wakes it
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,8 @@ class Flower:
     at: float = 0.30  # share of the warm season gone when it opens
     lasts: float = 0.12
     glow_strength: float = 0.0
+    glow_by: str = "always"  # near: wakes as someone comes (Plants React); map: follows an attribute called glow (Map to Attribute)
+    glow_rest: float = 0.0  # share of the glow it keeps when nothing wakes it
     fruit: str = "none"
     fruit_size: float = 0.02
     fruit_colour: tuple = (0.35, 0.03, 0.02)
@@ -163,6 +170,7 @@ class Herb:
     cap: float = 0.05  # a mushroom's cap radius
     cap_tall: float = 0.6
     stalk: float = 0.35  # a mushroom's stalk radius over its cap's
+    warts: int = 0  # flecks on a cap
 
 
 @dataclass(frozen=True)
@@ -281,7 +289,8 @@ def check(s: Species) -> None:
     for value, allowed, what in ((s.form, FORMS, "form"), (s.branching.how, BRANCHING, "branching"), (s.branching.order, LEAF_ORDER, "bud order"),
                                  (s.leaf.order, LEAF_ORDER, "leaf order"), (s.leaf.outline, OUTLINES, "leaf outline"),
                                  (s.leaf.compound, COMPOUND, "leaf kind"), (s.wood.bark, BARKS, "bark"), (s.flower.kind, FLOWERS, "flower"),
-                                 (s.flower.fruit, FRUITS, "fruit")):  # fmt: skip
+                                 (s.flower.fruit, FRUITS, "fruit"),
+                                 *((part.glow_by, GLOW_BY, "glow by") for part in (s.wood, s.leaf, s.flower))):  # fmt: skip
         if value not in allowed:
             raise PlantError(f"{what} must be one of {', '.join(allowed)}; got {value!r}")
 

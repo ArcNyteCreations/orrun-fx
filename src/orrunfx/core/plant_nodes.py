@@ -48,7 +48,8 @@ class Setting:
     choices: tuple = ()
 
 
-CHOICES = {"branching.how": SP.BRANCHING, "branching.order": SP.LEAF_ORDER, "leaf.order": SP.LEAF_ORDER, "leaf.outline": SP.OUTLINES, "leaf.compound": SP.COMPOUND,
+CHOICES = {"wood.glow_by": SP.GLOW_BY, "leaf.glow_by": SP.GLOW_BY, "flower.glow_by": SP.GLOW_BY,
+           "branching.how": SP.BRANCHING, "branching.order": SP.LEAF_ORDER, "leaf.order": SP.LEAF_ORDER, "leaf.outline": SP.OUTLINES, "leaf.compound": SP.COMPOUND,
            "wood.bark": SP.BARKS, "flower.kind": SP.FLOWERS, "flower.fruit": SP.FRUITS, "rules.shape": R.SHAPES, "rules.side_shape": R.SHAPES}  # fmt: skip
 
 
@@ -492,7 +493,7 @@ def _stand(G, ctx, p, mixes, own=()):
 
 
 @geo_node("plant_community", "Plant Community", options={"kind": pick("Community", COMMUNITIES, "broadleaf forest"), "density": num("Density", 1.0, 0.0, 100.0, (0.0, 2.0), help="1: as it is found in nature"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
-          "layers": text("Layers", "", "Only these of its layers, such as: trees, grass. Empty: all", 400), "grass_to": num("Low plants to", 140.0, 0.0, 1e6, (0.0, 1000.0), "m", "Distance from the camera by which grass has faded out; 0: never", 1.0, 0), **_MANY},
+          "layers": text("Layers", "", "Only these of its layers, such as: trees, grass. Empty: all", 400), "grass_to": num("Low plants to", 140.0, 0.0, 1e6, (0.0, 1000.0), "m", "Distance from the camera by which grass has faded out; 0: never", 1.0, 0), **_MANY, "by_hand": (HAND, "")},
           geos=(*GROUND, CLIMATE, RULES, MAPS, BEFORE), category="plants", copies=True, wanted=False, summary="{kind}")  # fmt: skip
 def _community(G, S, p, ctx):
     """A whole plant community at once: trees, young trees, shrubs, the forest floor and grass, laid in that order. For your own
@@ -504,11 +505,14 @@ def _community(G, S, p, ctx):
         if want and (bad := set(want) - {m.name for m in ms}):
             raise PlantError(f"{p['kind']} has no layer {', '.join(sorted(bad))}; it has {', '.join(m.name for m in ms)}")
         where, near, own = rules_in(G["rules"])
+        hand = from_json(p["by_hand"], "the hand edits", {})  # erase: for every layer; the rest under each layer's name
         out = []
         for k, m in enumerate(ms):
             if want and m.name not in want:
                 continue
-            L = replace(m.layer, density=m.layer.density * p["density"], seed=p["seed"] + 1000 * k, where=(*m.layer.where, *where), near=(*m.layer.near, *near))
+            mine = hand.get(m.name) or {}
+            mine = {**mine, "erase": [*(hand.get("erase") or []), *(mine.get("erase") or [])]}
+            L = replace(m.layer, density=m.layer.density * p["density"], seed=p["seed"] + 1000 * k, by_hand=mine, where=(*m.layer.where, *where), near=(*m.layer.near, *near))
             out.append(replace(m, layer=L, tufts=m.tufts * p["density"], seen_to=p["grass_to"] if m.seen_to else 0.0))
         return _stand(G, ctx, p, out, own)
 
@@ -692,5 +696,28 @@ def _react(G, S, p, ctx):
     return react(g, B, p["reach"], 0.0 if p["how"] == "not at all" else p["most"], "towards" if p["how"] == "towards" else "away", p["soft"])[0]
 
 
+@geo_node("plant_spores", "Drifting Spores", options={"number": whole("How many", 400, 0, 1_000_000, (0, 5000), "In the air at once"), "size": num("Size", 0.008, 0.0, 100.0, (0.001, 0.1), "m", "Across, at its widest", dec=4), "vary": num("Sizes differ", 0.5, 0.0, 3.0, (0.0, 1.5)),
+          "life": num("Lives for", 8.0, 0.01, 1e5, (1.0, 60.0), "s", dec=1), "rise": num("Rises", 0.15, -100.0, 100.0, (-1.0, 1.0), "m/s", "Below 0 it sinks, as pollen and falling leaves do"), "wander": num("Wanders", 0.5, 0.0, 1e4, (0.0, 3.0), "m", "How far eddies carry it off its way"),
+          "eddy": num("Eddies", 1.5, 0.01, 1e5, (0.1, 10.0), "m", "Their size: motes closer together than this drift together"), "wind": num("Wind", 0.3, 0.0, 100.0, (0.0, 5.0), "m/s"), "way": num("Blows towards", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
+          "high": num("Leaves from above", 0.3, 0.0, 1.0, (0.0, 1.0), help="Share of the plant's height that lets nothing go"), "colour": vec("Colour", (0.55, 1.0, 0.75), soft=(0.0, 1.0), lo=0.0, hi=1.0), "glow": num("Glow", 6.0, 0.0, 1e6, (0.0, 30.0), help="0: only the light that falls on it"),
+          "tumble": num("Tumbles", 0.0, 0.0, 100.0, (0.0, 2.0), "/s", "Turns a second, for leaves and seeds"), "keep": flag("With the plants", True, "Off: only what drifts"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+          geos=(GEO, Socket("thing", "geometry")), category="plants", copies=True, timed=lambda p: p.get("number", 1) > 0, summary="{number} in the air")  # fmt: skip
+def _spores(G, S, p, ctx):
+    """Spores, pollen, fluff or lights that leave plants and drift on the air, each fading in and out. Wire anything into 'thing'
+    to have that drift instead: a seed, a leaf, a petal. Any frame can be rendered by itself."""
+    from ..plants.looks import spore_look
+    from ..plants.motes import Drift, motes, speck
+    from .look_nodes import put
+
+    g, thing = G["geometry"], G.get("thing")
+    if not g.count("point") or not p["number"]:
+        return g if p["keep"] else Geometry()
+    if thing is None or not thing.count("point"):
+        thing = put(speck(), spore_look(p["colour"], p["glow"]))
+    d = Drift(p["life"], p["rise"], p["wander"], p["eddy"], p["wind"], p["way"], p["size"], p["vary"])
+    out = motes(g, thing, int(p["number"]), d, ctx.frame / max(ctx.fps, 1e-6), int(p["seed"]), p["high"], p["tumble"])
+    return Geometry.merge([g, out]) if p["keep"] else out
+
+
 NODES = ("plant", "plant_change", "plant_blend", "plant_trim", "plant_season", "grow_plant", "plant_vine", "climate", "climate_area", "climate_ground", "grow_plants", "plant_community",
-         "dead_wood", "life_sign", "footprints", "plant_wind", "plant_react")  # fmt: skip
+         "dead_wood", "life_sign", "footprints", "plant_wind", "plant_react", "plant_spores")  # fmt: skip

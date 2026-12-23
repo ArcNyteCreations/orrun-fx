@@ -47,6 +47,7 @@ class OverlayMesh:
     lines: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     line_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     geo: object = None  # the geometry it draws: Rendered and final renders read its particles, curves and effects
+    whole: object = None  # the same with its copies still copies: the hand tools find scattered things in it
     label: str = ""
     # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
     tri_shape: np.ndarray = field(default_factory=lambda: np.zeros(0, object))
@@ -100,7 +101,7 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     geo = stand_in(geo) if many else real(geo)
     if geo is None or geo.count("point") == 0:
         return None
-    m = OverlayMesh(label=label, geo=whole if many else geo)
+    m = OverlayMesh(label=label, geo=whole if many else geo, whole=whole)
     objects = geo.has_attrib("point", "scale") and geo.read("point", "scale").shape[1:] == (3,)
     rgb = point_rgb(geo)
     npts = geo.count("point")

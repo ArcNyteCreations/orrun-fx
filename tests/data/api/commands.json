@@ -2077,6 +2077,15 @@
    "folder": "optional",
    "ref": "optional"
   },
+  "life_add": {
+   "center": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
   "list_assets": {},
   "list_bricks": {},
   "list_effects": {},
@@ -2851,6 +2860,19 @@
   },
   "save_scene": {
    "path": "required"
+  },
+  "scatter_edit": {
+   "action": "required",
+   "ids": "optional",
+   "layer": "optional",
+   "node": "required",
+   "points": "optional",
+   "scale": "optional",
+   "size": "optional",
+   "soft": "optional",
+   "strength": "optional",
+   "thing": "optional",
+   "turn": "optional"
   },
   "scene_image": {
    "labels": "optional",

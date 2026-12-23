@@ -199,7 +199,6 @@ def by_rules(r: Rules, seed: int = 0) -> Skeleton:
         ids, whose, start, dd, ss, LL, RR, jj = (np.concatenate([p[i] for p in path]) for i in range(8))
         want = int(lv(r.branches, n + 1))
         bare = r.base if n == 0 else r.side_base
-        rel = LL / max(float(LL.max()), 1e-9)
         per = np.full(S, want) if n == 0 else np.maximum(np.round(want * (0.2 + 0.8 * np.clip(st["L"] / max(float(st["L"].max()), 1e-9), 0, 1))), 1).astype(np.int64)
         w = np.repeat(np.arange(S), per)
         i = np.arange(len(w)) - np.repeat(np.cumsum(per) - per, per)

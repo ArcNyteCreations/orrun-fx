@@ -9,7 +9,7 @@ import numpy as np
 
 from . import foliage as fo
 from .leaf import leaf_colour
-from .looks import bark_look, flower_look, leaf_look
+from .looks import ROUND, bark_look, flower_look, leaf_look
 from .plant import Plant
 
 
@@ -21,6 +21,16 @@ class Piece:
     attrs: dict = field(default_factory=dict)  # a row a point
     look: str = ""
     seen: tuple = (0.1, 0.2, 0.05)  # its mean colour, for views that draw plain colours
+
+
+def round_normals(P: np.ndarray, T: np.ndarray, on: np.ndarray | None = None) -> np.ndarray:
+    """Which way a smooth surface through these points faces at each (n, 3); 0 where not ``on``."""
+    A = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    N = np.stack([np.bincount(T.ravel(), np.repeat(A[:, k], 3), len(P)) for k in range(3)], 1)
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-30)
+    if on is not None:
+        N[~on] = 0.0
+    return N.astype(np.float32)
 
 
 def leaf_colours(p: Plant, o: fo.Organs) -> tuple[np.ndarray, np.ndarray]:
@@ -62,10 +72,14 @@ def _organ(p: Plant, name: str, o: fo.Organs) -> Piece:
         if kind == "cap":
             m = part == 1
             refl[m], thr[m] = (inner * tone)[m], 0.02
+            m = part == 6
+            refl[m], thr[m] = (np.minimum(1.1 * inner, 0.9) * tone)[m], 0.02
             m = part == 4
             refl[m], thr[m] = (col * tone * (0.75 + 0.35 * at[:, :1] ** 2))[m], 0.02
         look = flower_look(p.species, kind)
     attrs = {"at": at.astype(np.float32), "part": part.astype(np.float32), "reflect": refl.astype(np.float32), "through": thr.astype(np.float32)}
+    if kind in ROUND:
+        attrs["round"] = round_normals(P, T, np.isin(part, (1, 3, 4)))
     return Piece(name, P, T, attrs, look, tuple(float(x) for x in (refl + 0.5 * thr).mean(0)))
 
 
@@ -95,8 +109,8 @@ def wood_mesh(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = T
     if herb:  # green stems
         green = np.tile(np.float32([0.07, 0.12, 0.03]), (len(P), 1))
         z = np.zeros((len(P), 3), np.float32)
-        return Piece("wood", P, T, {"at": z, "part": np.ones(len(P), np.float32), "reflect": green, "through": green * 0.1}, flower_look(p.species, "stem"), (0.07, 0.12, 0.03))
-    return Piece("wood", P, T, {"wood": wood}, bark_look(p.species), tuple(0.5 * a + 0.5 * b for a, b in zip(W.young, W.old, strict=True)))
+        return Piece("wood", P, T, {"at": z, "part": np.ones(len(P), np.float32), "reflect": green, "through": green * 0.1, "round": round_normals(P, T)}, flower_look(p.species, "stem"), (0.07, 0.12, 0.03))
+    return Piece("wood", P, T, {"wood": wood, "round": round_normals(P, T)}, bark_look(p.species), tuple(0.5 * a + 0.5 * b for a, b in zip(W.young, W.old, strict=True)))
 
 
 def pieces(p: Plant, sides: int = 6, thinner: float = np.inf, twigs: bool = True, least: float = 0.0, organs: bool = True) -> list[Piece]:
