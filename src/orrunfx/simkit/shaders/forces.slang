@@ -33,7 +33,9 @@ float3 gusts(float* f, float3 q, float rate)
     return s;
 }
 
-public Air force_air(float* f, float3 p, int who)
+// the air of the forces that act on `who`, less those that also act on `less`; when `only` is not 0, just those that
+// act on it too (a simulation inside another's air leaves out what that air carries)
+public Air force_air(float* f, float3 p, int who, int less, int only)
 {
     Air a;
     a.u = float3(0.0); a.w = 0.0; a.stir = 0.0;
@@ -43,7 +45,8 @@ public Air force_air(float* f, float3 p, int who)
     {
         float* r = f + HEAD + WAVE * WAVES + REC * k;
         int kind = int(r[0]);
-        if (kind == 2 || (int(r[1]) & who) == 0) continue;
+        int feels = int(r[1]);
+        if (kind == 2 || (feels & who) == 0 || (feels & less) != 0 || (only != 0 && (feels & only) == 0)) continue;
         float3 d = p - float3(r[4], r[5], r[6]), axis = float3(r[8], r[9], r[10]);
         float reach = r[7], radius = r[11], h = dot(d, axis);
         float3 out = d - h * axis;
@@ -86,15 +89,20 @@ public Air force_air(float* f, float3 p, int who)
     return a;
 }
 
-// acceleration [m/s^2] magnets give iron at p: M grad|B| / density
-public float3 force_pull(float* f, float3 p, int who)
+public Air force_air(float* f, float3 p, int who) { return force_air(f, p, who, 0, 0); }
+
+// the wind that moves a still fibre as `a` does with its grip: a thin fibre's drag grows as the 4/3 power of the speed
+public float3 fibre_wind(Air a) { return a.w > 0.0 ? a.u * pow(a.w, 0.75) : float3(0.0); }
+
+// acceleration [m/s^2] magnets give iron at p: M grad|B| / density; `mask`: which magnets pull (coupling/forces.py)
+public float3 force_pull(float* f, float3 p, int who, int mask)
 {
     float3 a = float3(0.0);
     int n = int(f[0]);
     for (int k = 0; k < n; k++)
     {
         float* r = f + HEAD + WAVE * WAVES + REC * k;
-        if (int(r[0]) != 2 || (int(r[1]) & who) == 0) continue;
+        if (int(r[0]) != 2 || (int(r[1]) & who) == 0 || (int(r[29]) & mask) == 0) continue;
         float3 d = p - float3(r[4], r[5], r[6]), axis = float3(r[8], r[9], r[10]);
         float edge = r[7] > 0.0 ? fade(length(d) / r[7]) : 1.0;
         if (edge <= 0.0) continue;

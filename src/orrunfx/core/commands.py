@@ -1237,6 +1237,15 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 "weather": ("lo", "hi", "ground_center")}.get(kind, ("lo", "hi"))
         if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
             raise CommandError(f"{kind} objects cannot be moved this way yet")
+        if kind == "force" and obj.attach_to:  # its position is measured in the frame of the box it rides on
+            ride = next((b for b in self.scene.animated_boxes if b.name == obj.attach_to), None)
+            if ride is not None:
+                import numpy as np
+
+                from ..coupling.forces import _matrix
+                from ..solvers.animated import sample
+
+                offset = [float(v) for v in np.asarray(offset, float) @ _matrix(sample(ride, 0.0)[1])]
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
         node = self._source_node(name)
         params = self.scene.graph["nodes"][node]["params"]  # move the node's own start, before any modifiers

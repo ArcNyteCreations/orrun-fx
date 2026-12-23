@@ -26,7 +26,8 @@ SHAPE = {"everywhere": 0, "beam": 1, "ball": 2}
 # floats of the buffer: a head (count, time, waves), the gust waves, then REC floats per force:
 # 0 kind, 1 who feels it, 2 shape, 3 grip, 4-6 position, 7 reach (0: none), 8-10 axis, 11 radius, 12 speed, 13 inflow,
 # 14 lift, 15 height, 16 gusts, 17 1 / gust size, 18 gust seed offset, 19 gust rate, 20 stir, 21 tan(spread),
-# 24 pole strength [T m^2], 25 half length, 26 pole softening^2, 27 boost (negative: repels), 28 largest acceleration
+# 24 pole strength [T m^2], 25 half length, 26 pole softening^2, 27 boost (negative: repels), 28 largest acceleration,
+# 29 this magnet's bit in the masks that say which magnets pull a thing
 HEAD, WAVE, WAVES, REC = 8, 8, 8, 32
 MU0 = 4.0e-7 * math.pi
 SATURATION = 1.71e6  # A/m, magnetisation of saturated iron
@@ -35,6 +36,7 @@ AIR_DENSITY = 1.2  # kg/m^3, as the gas solver's box drag
 BOX_DRAG = 1.05  # drag coefficient of a box
 MAX_PULL = 5000.0  # m/s^2: a pole face is no harder to simulate than this
 MAGNETIC = {"iron", "steel", "cast_iron", "spring_steel", "sheet_steel"}  # materials a magnet pulls by itself
+ALL = 2**24 - 1  # the mask of iron: every magnet pulls it (magnets past the 24th share the last bit)
 STEP = 1.0 / 240.0  # s: simulations that take a force between their own steps do so at least this often
 
 
@@ -99,7 +101,7 @@ def pose(p: dict, frames: dict | None = None) -> tuple[np.ndarray, np.ndarray]:
     return x, R
 
 
-def record(p: dict, x: np.ndarray, R: np.ndarray) -> np.ndarray:
+def record(p: dict, x: np.ndarray, R: np.ndarray, bit: int = 1) -> np.ndarray:
     r = np.zeros(REC)
     radius = max(float(p["radius"]), 1e-4)
     size = max(float(p["gust_size"]), 1e-3)
@@ -115,7 +117,7 @@ def record(p: dict, x: np.ndarray, R: np.ndarray) -> np.ndarray:
         r[25] = 0.5 * max(float(p["height"]), radius)
         r[26] = 0.25 * radius**2  # its face field then peaks at 0.4 of the strength, as a bar's does
         r[27] = p["boost"] * (-1.0 if p["repel"] else 1.0)
-        r[28] = MAX_PULL
+        r[28], r[29] = MAX_PULL, bit
     return r
 
 
@@ -176,8 +178,9 @@ def air_at(recs: np.ndarray, t: float, x: np.ndarray, who: int) -> tuple[np.ndar
     return U, W, S
 
 
-def pull_at(recs: np.ndarray, x: np.ndarray, who: int) -> np.ndarray:
-    """Acceleration (n, 3) [m/s^2] magnets give iron at points ``x``: M grad|B| / density."""
+def pull_at(recs: np.ndarray, x: np.ndarray, who: int, mask=ALL) -> np.ndarray:
+    """Acceleration (n, 3) [m/s^2] magnets give iron at points ``x``: M grad|B| / density. ``mask``: which magnets pull,
+    one for all points or one each (``ForceField.magnets``)."""
     x = np.asarray(x, float).reshape(-1, 3)
     out = np.zeros_like(x)
     for r in recs:
@@ -196,7 +199,7 @@ def pull_at(recs: np.ndarray, x: np.ndarray, who: int) -> np.ndarray:
         m = 3.0 / MU0 * size
         g = (r[27] * edge * m / (1.0 + m / SATURATION) / IRON)[:, None] * grad
         big = np.linalg.norm(g, axis=1)
-        out += np.where(size > 1e-12, np.minimum(1.0, r[28] / np.maximum(big, 1e-30)), 0.0)[:, None] * g
+        out += np.where((size > 1e-12) & ((np.asarray(mask) & int(r[29])) != 0), np.minimum(1.0, r[28] / np.maximum(big, 1e-30)), 0.0)[:, None] * g
     return out
 
 
@@ -208,22 +211,28 @@ class ForceField:
         self.time = 0.0
         self.recs = np.zeros((0, REC))
         # not walked by checkpoints: made from the scene
-        self._in = SimpleNamespace(forces=list(forces), bufs={}, gas=None, gas_who=0)
+        self._in = SimpleNamespace(forces=list(forces), bufs={}, gas=None, gas_who=0, water=None,
+                                   bits=magnet_bits(forces))
         self.advance(0.0)
 
     def advance(self, t: float, frames: dict | None = None) -> None:
         """The forces at ``t`` seconds; ``frames``: where the boxes they ride on are."""
         self.time = float(t)
         rows = []
-        for f in self._in.forces:
+        for f, bit in zip(self._in.forces, self._in.bits, strict=True):
             p = at_frame(f, self.time * self.fps)
             if p["on"]:
-                rows.append(record(p, *pose(p, frames)))
+                rows.append(record(p, *pose(p, frames), bit))
         self.recs = np.array(rows).reshape(-1, REC)
-        self.after_restore()
+        self._upload()
 
     def after_restore(self) -> None:
-        """The copies on the simulations' devices follow the records (also those of a resumed run)."""
+        """The copies on the simulations' devices follow the records of a resumed run."""
+        self._upload()
+        if self._in.water is not None:
+            self._in.water.forget()
+
+    def _upload(self) -> None:
         for buf in self._in.bufs.values():
             buf.copy_from_numpy(self._flat().view(np.uint8))
 
@@ -266,6 +275,10 @@ class ForceField:
         fast = np.sqrt(r[:, 12] ** 2 + (r[:, 0] == 1) * (r[:, 13] ** 2 + r[:, 14] ** 2)) + 3.0 * np.abs(r[:, 12]) * r[:, 16]
         return float(fast.sum())
 
+    def top_grip(self, who: int) -> float:
+        r = self._mine(who)
+        return float(r[r[:, 0] != 2][:, 3].max(initial=0.0))
+
     def top_pull(self, who: int) -> float:
         """The strongest pull there can be [m/s^2] (at the poles' faces)."""
         r = self._mine(who)
@@ -279,31 +292,66 @@ class ForceField:
     def air(self, x: np.ndarray, who: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         return air_at(self.recs, self.time, x, who)
 
-    def pull(self, x: np.ndarray, who: int) -> np.ndarray:
-        return pull_at(self.recs, x, who)
+    def pull(self, x: np.ndarray, who: int, mask=ALL) -> np.ndarray:
+        return pull_at(self.recs, x, who, mask)
 
-    def names_pulled(self) -> set[str]:
-        """Objects the magnets take for iron because the scene says so."""
-        return pulled(self._in.forces)
+    def magnets(self, obj) -> int:
+        """Which magnets pull an object: all of them if it is iron, else those that name it under Also pulls."""
+        if hasattr(obj, "sound_material") and is_iron(obj):  # a solid; loose material and water only when named
+            return ALL
+        return sum({bit for f, bit in zip(self._in.forces, self._in.bits, strict=True) if obj.name in pulled(f)})
 
     def acts_on(self, who: int) -> bool:
         """Whether any of the forces is meant for ``who`` at all, now or later."""
         name = next(k for k, bit in FEELS.items() if bit == who)
         return any(getattr(f, name) for f in self._in.forces)
 
+    # -- who else brings the wind, or keeps it off ---------------------------------------------------------------------
     def use_gas(self, gas, who: int) -> None:
-        """A gas solver whose moving air the simulations ``who`` feel: inside its smoke that air already carries the wind,
-        so they leave the wind itself out there (``outside_gas``)."""
+        """A gas solver whose moving air the simulations ``who`` feel: inside its smoke that air already carries the wind
+        of the forces smoke feels, so they leave those out there."""
         self._in.gas, self._in.gas_who = gas, int(who)
+
+    def use_water(self, water) -> None:
+        """A ``coupling.forces_gpu.Water``: no wind blows on what is under it."""
+        self._in.water = water
+
+    def in_mixture(self, name: str) -> bool:
+        """Whether the gas gave solver ``name``'s loose material its air in its last step, this wind included."""
+        m = getattr(self._in.gas, "mixture", None)
+        return m is not None and bool(m.carries) and name in m.sources()
 
     def outside_gas(self, x: np.ndarray, who: int) -> np.ndarray:
         if self._in.gas is None or not self._in.gas_who & who:
             return np.ones(len(x), bool)
         return ~self._in.gas.simulated(x)
 
+    def dry(self, x: np.ndarray) -> np.ndarray:
+        """Share (0 to 1) of each point's surroundings that is not water."""
+        return np.ones(len(x)) if self._in.water is None else 1.0 - self._in.water.share(x)
 
-def pulled(forces) -> set[str]:
-    return {n.strip() for f in forces if f.type == "magnet" and f.on for n in f.pulls.split(",") if n.strip()}
+    def wind(self, x: np.ndarray, who: int, points=None) -> tuple[np.ndarray, np.ndarray]:
+        """The moving air a solver brings to points ``x`` itself: velocity (n, 3) and drag weight (n,), without what a gas
+        carries there already. ``points``: a ``PointForces`` that does the sums."""
+        x = np.asarray(x, float).reshape(-1, 3)
+        u, w, _ = self.air(x, who) if points is None else points.air(x)
+        inside = ~self.outside_gas(x, who)
+        if inside.any():
+            rest = self.recs[(self.recs[:, 1].astype(int) & FEELS["smoke"]) == 0]
+            u[inside], w[inside], _ = air_at(rest, self.time, x[inside], who)
+        return u, w
+
+
+def magnet_bits(forces) -> list[int]:
+    out, k = [], 0
+    for f in forces:
+        out.append(1 << min(k, 23) if f.type == "magnet" else 0)
+        k += f.type == "magnet"
+    return out
+
+
+def pulled(f: ForceObject) -> set[str]:
+    return {n.strip() for n in f.pulls.split(",") if n.strip()} if f.type == "magnet" else set()
 
 
 def is_iron(obj) -> bool:

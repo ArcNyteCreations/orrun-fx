@@ -130,3 +130,42 @@ def test_a_force_is_picked_where_it_stands_or_rides():
     assert pick(e.scene, None, np.array([2.0, 0, 5.0]), down) == "f"
     assert pick(e.scene, None, np.array([0.0, 0, 5.0]), down) == "m"  # 1 m over the box
     assert pick(e.scene, None, np.array([0.0, 0, 5.0]), down, hidden={"m"}) == "b"
+
+
+def test_keyframed_sizes_scale_with_a_later_transform():
+    e = Engine()
+    e.create_force("whirlwind", "v")
+    e.set_param("v", "radius", 0.5)
+    e.set_keyframe("v", "radius", 0, 0.5)
+    e.set_keyframe("v", "radius", 10, 1.0)
+    e.create_node("transform", "t", params={"scale": 10.0})
+    solver = next(n for n, d in e.scene.graph["nodes"].items() if d["type"] == "force_solver")
+    e.disconnect("v", "objects", solver, "objects")
+    e.connect("v", "objects", "t", "objects")
+    e.connect("t", "objects", solver, "objects")
+    f = e.scene.forces[0]
+    from orrunfx.coupling.forces import at_frame
+
+    assert at_frame(f, 0)["radius"] == pytest.approx(5.0) and at_frame(f, 10)["radius"] == pytest.approx(10.0)
+
+
+def test_moving_a_riding_force_goes_the_way_it_is_told():
+    from orrunfx.coupling.forces import pose
+
+    e = Engine()
+    e.create_object("animated_box", "crane", half_extents=[0.1, 0.1, 0.1], keys=[{"time": 0.0, "position": [1, 0, 1], "rotation": [0, 0, 90]}])
+    e.create_force("magnet", "m", position=[0.0, 0.0, -0.2], attach_to="crane")
+    e.translate_object("m", [1.0, 0.0, 0.0])
+    from orrunfx.solvers.animated import sample
+
+    x, _ = pose(vars(e.scene.forces[0]), {"crane": sample(e.scene.animated_boxes[0], 0.0)})
+    assert np.allclose(x, [2.0, 0.0, 0.8])
+
+
+def test_a_referenced_magnet_keeps_what_it_rides_on_and_pulls():
+    from orrunfx.scene.compose import _namespace
+
+    nodes = {"hook": {"type": "rigid_box", "params": {}}, "sand": {"type": "mpm_body", "params": {}},
+             "m": {"type": "force", "params": {"attach_to": "hook", "pulls": "sand, else"}}}
+    p = _namespace({"graph": {"nodes": nodes, "links": []}}, "ref")["graph"]["nodes"]["ref:m"]["params"]
+    assert p == {"attach_to": "ref:hook", "pulls": "ref:sand, else"}

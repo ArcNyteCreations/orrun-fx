@@ -342,12 +342,12 @@ class MpmCore:
         self.bufs["forces"] = buffer(self.dev, 32)
         # addresses of this run's buffers: held where a checkpoint does not carry them to another run
         self._force_links = SimpleNamespace(at=(int(records.device_address), int(self.bufs["force_rows"].device_address)))
-        self.force_with(False, 0.0, 0.0)
+        self.force_with(0, 0.0, 0.0)
         self._drop_recordings()
         self._write_info()
 
-    def force_with(self, air: bool, pull: float, speed: float) -> None:
-        """For the next calls: whether the wind is taken from them here (not where a gas gives it), and the most they add:
+    def force_with(self, air: int, pull: float, speed: float) -> None:
+        """For the next calls: which wind is taken from them here (mpm_force.slang ``air``: 0 none, 1 all, 2 what no gas brings), and the most they add:
         acceleration [m/s^2] and speed [m/s]."""
         self.forced = (float(pull), float(speed))
         self.bufs["forces"].copy_from_numpy(np.frombuffer(struct.pack("<2Q4i", *self._force_links.at, int(air), 0, 0, 0), np.uint8).copy())

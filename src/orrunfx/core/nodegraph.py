@@ -1722,7 +1722,24 @@ class Graph:
                 res.warnings.append(f"{maker}: its position is keyframed and moved by a later node; the keyframes are left out")
                 continue
             keys[chan] = copy.deepcopy(k)
+            if name in ("radius", "reach", "height", "gust_size"):  # a later node may have scaled the force
+                start = float(self._start(n, name)[0])
+                if start and abs(getattr(f, name) / start - 1.0) > 1e-9:
+                    self._scale_keys(keys[chan], getattr(f, name) / start)
         return replace(f, anim=keys) if keys else f
+
+    @staticmethod
+    def _scale_keys(keys: list, by: float) -> None:
+        from ..anim.keys import value
+
+        for i, k in enumerate(keys):
+            if isinstance(k, dict):
+                k["v"] = value(k) * by
+                for h in ("hl", "hr"):
+                    if h in k:
+                        k[h] = [k[h][0], k[h][1] * by]
+            else:
+                keys[i] = [k[0], k[1] * by, *k[2:]]
 
     @staticmethod
     def _start(n: dict, name: str):

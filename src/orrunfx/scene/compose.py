@@ -303,6 +303,11 @@ def _namespace(parts: dict, ref: str) -> dict:
             n["net"] = f"{ref}{SEP}{n['net']}"
         if isinstance(n.get("expr"), dict):
             n["expr"] = {k: _rename_expr(v, renamed, ref) if isinstance(v, str) else v for k, v in n["expr"].items()}
+        if n.get("type") == "force" and isinstance(n.get("params"), dict):  # the things it rides on and pulls came along
+            p = n["params"]
+            for key in ("attach_to", "pulls"):
+                if isinstance(p.get(key), str) and p[key]:
+                    p[key] = ", ".join(rn(x) if x in nodes else x for x in (y.strip() for y in p[key].split(",")) if x)
         new_nodes[rn(nid)] = n
     # graph-wide view state (the display flag) stays the scene's own: a reference brings nodes, not a view
     out_g = {"nodes": new_nodes,

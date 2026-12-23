@@ -85,7 +85,7 @@ def test_the_gpu_and_numpy_agree(vulkan):
         assert np.abs(got - want).max() < 1e-4 * np.abs(want).max()
     # the magnet, through the water kernel: every particle iron, a tiny push
     v, flag = buffer(dev, 12 * len(x), np.zeros_like(x)), buffer(dev, 4 * len(x), np.zeros(len(x), np.uint32))
-    iron = buffer(dev, 0, np.array([(0, len(x), 1.0)], np.float32))
+    iron = buffer(dev, 0, np.array([(0, len(x), F.ALL)], np.float32))
     pts.run("fp_water", len(x), x=buffer(dev, 0, x), v=v, flag=flag, iron=iron, rows=1, air=False, dt=1.0)
     got, want = fetch(dev, v).view(np.float32).reshape(-1, 3), field.pull(x, F.FEELS["water"])
     stir = field.air(x, F.FEELS["water"])[2] > 0
@@ -318,6 +318,121 @@ def test_what_flies_in_smoke_feels_the_wind_once(vulkan):
     dry = scene(s.forces[0], gravity=False, rigid_boxes=list(box))
     a, b = (run(q, 10).solvers["rigid"].body_transforms()[0, 0] + 0.3 for q in (s, dry))
     assert b > 0.02 and 0.5 < a / b < 1.3, (a, b)
+
+
+def test_grains_in_a_mixed_gas_feel_the_wind_once(vulkan):
+    """Loose grains that share the cells of a gas: its air or the force itself carries them, never both."""
+    def speed(gas):
+        s = fan_and_puff(gravity=False, mpm_bodies=[MpmBody("grit", lo=(0.3, -0.05, 0.45), hi=(0.4, 0.05, 0.55))])
+        s.settings.sims_together = True
+        if not gas:
+            s.gas_domains, s.gas_sources = [], []
+        sim = Simulation(s)
+        c = sim.solvers["mpm"].c
+        c.write("x", (c.read("x") - (0.35, 0.0, 0.5)) * 4.0 + (0.35, 0.0, 0.5))  # strewn: no two of them touch
+        for _ in range(3):
+            sim.step()
+        if gas:
+            assert sim.solvers["force"].field.in_mixture("mpm")
+        return sim.solvers["mpm"].c.read("v")[:, 0].mean()
+
+    mixed, alone = speed(True), speed(False)
+    # the grains weigh about 20 times the air they fill, which slows down as it speeds them up; the force alone never does
+    assert alone > 0.1 and 0.05 < mixed / alone < 0.6, (mixed, alone)
+
+
+def test_a_force_smoke_does_not_feel_still_blows_things_in_it(vulkan):
+    box = [RigidBox("b", (-0.4, 0.0, 0.5), (0.05,) * 3, density=20.0)]
+    s = fan_and_puff(gravity=False, rigid_boxes=box)
+    s.forces[0].smoke = False
+    dry = scene(s.forces[0], gravity=False, rigid_boxes=list(box))
+    a, b = (run(q, 6).solvers["rigid"].body_transforms()[0, 0] + 0.4 for q in (s, dry))
+    assert b > 0.005 and 0.5 < a / b < 1.3, (a, b)
+
+
+def test_a_one_way_gas_leaves_the_wind_to_the_force(vulkan):
+    box = [RigidBox("b", (-0.4, 0.0, 0.5), (0.05,) * 3, density=20.0)]
+    s = fan_and_puff(gravity=False, rigid_boxes=box)
+    s.coupling = [{"source": "rigid", "target": "gas", "mode": "one_way"}]
+    dry = scene(s.forces[0], gravity=False, rigid_boxes=list(box))
+    a, b = (run(q, 6).solvers["rigid"].body_transforms()[0, 0] + 0.4 for q in (s, dry))
+    assert 0.8 < a / b < 1.2, (a, b)
+
+
+def test_no_wind_blows_under_water(vulkan):
+    """A heavy crate on the bottom of a tank stays put in a storm that pushes the same crate about on dry land."""
+    def crate(depth):
+        s = scene(wind(30.0), rigid_boxes=[RigidBox("c", (0.4, 0.4, 0.061), (0.06,) * 3, density=1100.0)])
+        s.tank = Tank((0, 0, 0), (0.8, 0.8, 0.8))
+        if depth:
+            s.liquid_bodies = [LiquidBody("w", lo=(0, 0, 0), hi=(0.8, 0.8, depth), cell=0.04)]
+        sim = Simulation(s)
+        sim.step()
+        f = sim.solvers["force"]
+        c = f._t.cols
+        F_, _ = f.on_bodies(c.transform.numpy(), c.half_extents.numpy(), np.zeros((1, 6)), c.mass.numpy())
+        return F_[0, 0]
+
+    dry, wet = crate(0.0), crate(0.32)
+    assert dry > 5.0 and wet < 0.05 * dry, (dry, wet)
+
+
+def test_a_breakable_in_one_piece_is_blown_as_one_box(vulkan):
+    from orrunfx.scene.scene import Breakable
+
+    def push(**kw):
+        s = scene(wind(20.0), gravity=False, **kw)
+        sim = Simulation(s)
+        sim.step()
+        f = sim.solvers["force"]
+        c = f._t.cols
+        q, half, m = c.transform.numpy(), c.half_extents.numpy(), c.mass.numpy()
+        return f.on_bodies(q, half, np.zeros((len(q), 6)), m)[0][:, 0].sum(), len(q)
+
+    whole, _ = push(rigid_boxes=[RigidBox("b", (0, 0, 1.0), (0.25,) * 3, density=600.0)])
+    cut, n = push(breakables=[Breakable("b", (0, 0, 1.0), (0.25,) * 3, material="oak", pieces=60, strength=1000.0, anchored=False)])
+    assert n > 30 and 0.8 < cut / whole < 1.25, (cut, whole)
+
+
+def test_a_magnet_pulls_only_what_it_names():
+    a, b = (ForceObject(n, type="magnet", strength=1.3, radius=0.1, reach=2.0, pulls=p) for n, p in (("a", "sand"), ("b", "")))
+    field, x = F.ForceField([a, b]), np.array([[0.0, 0.0, 0.3]])
+    sand, iron = field.magnets(MpmBody("sand")), field.magnets(RigidBox("i", (0, 0, 0), (0.1,) * 3, density=7870.0))
+    one, both = field.pull(x, F.FEELS["sand"], sand), field.pull(x, F.FEELS["sand"], iron)
+    assert np.allclose(2.0 * one, both) and np.abs(one).max() > 0
+    assert field.magnets(MpmBody("mud")) == 0
+
+
+def test_grip_says_how_hard_a_wind_holds(vulkan):
+    """No grip, no push; more grip, more push."""
+    from orrunfx.hair import sim_gate
+    from orrunfx.hair.solver import FibreParams
+    from orrunfx.hair.solver_slang import SlangFibreSolver
+
+    tips = []
+    for grip in (None, 0.0, 1.0, 3.0):
+        s = SlangFibreSolver(sim_gate.straight_fibre(25, 0.06), FibreParams(hold=0.0, drag=0.0, air=1.0), device="cpu")
+        if grip is not None:
+            s.set_air_forces(F.ForceField([wind(0.7, along="z", grip=grip)]))
+        for _ in range(6):
+            s.step(1 / 24)
+        tips.append(s.points()[0, -1])
+    none, one, three = (np.linalg.norm(t - tips[0]) for t in tips[1:])
+    assert one > 1e-4 and none < 0.05 * one and three > 1.3 * one, tips
+
+
+def test_waking_water_is_pushed_once(vulkan):
+    f = ForceObject("pool", type="vortex", speed=0.5, radius=0.1, reach=0.4, height=0.0, inflow=0.0, lift=0.0, stir=2.0, position=(0.25, 0.25, 0.0))
+    s = scene(f, liquid_bodies=[LiquidBody("w", lo=(0, 0, 0), hi=(0.5, 0.5, 0.2), cell=0.05)])
+    s.tank = Tank((0, 0, 0), (0.5, 0.5, 0.6))
+    k = Simulation(s).solvers["liquid"]
+    given = []
+    push = k._blow.points.water
+    k._blow.points.water = lambda core, dt, *a: (given.append(dt), push(core, dt, *a))[1]
+    k.asleep = True
+    for _ in range(40):
+        k.step(1 / 240)
+    assert abs(sum(given) - (40 / 240 - k._acc)) < 1e-9
 
 
 # -- 10, 11: handovers, resuming -------------------------------------------------------------------------------------------

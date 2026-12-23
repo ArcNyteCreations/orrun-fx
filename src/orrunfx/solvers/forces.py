@@ -13,8 +13,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ..coupling.forces import AIR_DENSITY, BOX_DRAG, FEELS, ForceField, _matrix, is_iron, pulled
+from ..coupling.forces import AIR_DENSITY, BOX_DRAG, FEELS, ForceField, _matrix
 from ..coupling.interfaces import BoxColliders, ForceBatch
+from ..coupling.coupler import CouplingMode
 from ..scene.scene import Scene
 
 log = logging.getLogger(__name__)
@@ -46,9 +47,16 @@ class ForceSolver:
             self._iron = self._which_iron(scene, solvers["rigid"])
         gas = solvers.get("gas")
         if gas is not None and hasattr(gas, "simulated"):
-            fed = {r.source if r.target == "gas" else r.target for r in rules if "gas" in (r.source, r.target)}
+            # who the gas's air pushes: lagged rules hand its drag back to their source, field rules its flow to their target
+            fed = {r.source for r in rules if r.target == "gas" and r.mode is CouplingMode.LAGGED}
+            fed |= {r.target for r in rules if r.source == "gas" and r.mode is CouplingMode.FIELD}
             bits = sum(FEELS[b] for n, b in (("rigid", "solids"), ("cloth", "cloth"), ("hair", "hair")) if n in fed)
             self.field.use_gas(gas, bits)
+        water = solvers.get("liquid")
+        if water is not None and hasattr(water, "c"):
+            from ..coupling.forces_gpu import Water
+
+            self.field.use_water(Water(water))
         for name, s in solvers.items():
             felt = any(getattr(f, SIMS[name]) for f in scene.forces if f.on) if name in SIMS else False
             if not felt:
@@ -65,18 +73,15 @@ class ForceSolver:
             log.warning("force objects are not felt by %s", ", ".join(self.deaf))
         self.advance_to(0.0)
 
-    @staticmethod
-    def _which_iron(scene: Scene, rigid) -> np.ndarray:
-        """1 for each body of the rigid solver a magnet pulls."""
-        named = pulled(scene.forces)
-        objs = {o.name: o for o in (*scene.rigid_boxes, *scene.breakables)}
-        yes = {n for n, o in objs.items() if n in named or is_iron(o)}
-        out = np.array([n in yes for n in rigid.names], float)
+    def _which_iron(self, scene: Scene, rigid) -> np.ndarray:
+        """The mask of magnets that pull each body of the rigid solver."""
+        yes = {o.name: self.field.magnets(o) for o in (*scene.rigid_boxes, *scene.breakables)}
+        out = np.array([yes.get(n, 0) for n in rigid.names], np.int64)
         pieces = getattr(rigid, "breakables", None) or []
         n = max([len(out), *(b.first_body + len(b.fracture.pieces) for b in pieces)])
-        out = np.concatenate([out, np.zeros(n - len(out))])
+        out = np.concatenate([out, np.zeros(n - len(out), np.int64)])
         for b in pieces:
-            out[b.first_body : b.first_body + len(b.fracture.pieces)] = b.name in yes
+            out[b.first_body : b.first_body + len(b.fracture.pieces)] = yes[b.name]
         return out
 
     # -- clock ---------------------------------------------------------------------------------------------------------
@@ -134,12 +139,13 @@ class ForceSolver:
         F, T = np.zeros((n, 3)), np.zeros((n, 3))
         safe = np.maximum(mass, 1e-12)
         if self.field.has_air(who):
-            u, w, _ = self.field.air(x, who)
-            w = np.where(self.field.outside_gas(x, who), w, 0.0).reshape(n, 8)
+            u, w = self.field.wind(x, who)
+            w = (w * self._dry(x, R, half)).reshape(n, 8)
             slip = u.reshape(n, 8, 3) - (vel[:, None, :3] + np.cross(vel[:, None, 3:6], arm))
             size = np.linalg.norm(slip, axis=2)
             along = np.abs(np.einsum("nji,nkj->nki", R, slip)) / np.maximum(size, 1e-12)[..., None]  # in the box's frame
             face = 4.0 * np.stack([half[:, 1] * half[:, 2], half[:, 0] * half[:, 2], half[:, 0] * half[:, 1]], 1)
+            face *= self._bare(q, R, half, face)
             k = 0.5 * AIR_DENSITY * BOX_DRAG / 8.0 * (along * face[:, None]).sum(2) * size * w  # N s/m at each point
             f = k[..., None] * slip
             sq = half**2
@@ -147,22 +153,62 @@ class ForceSolver:
             F += f.sum(1) / (1.0 + self._dt * k.sum(1) / safe)[:, None]
             T += np.cross(arm, f).sum(1) / (1.0 + self._dt * (k * (arm**2).sum(2)).sum(1) / np.maximum(inertia, 1e-18))[:, None]
         if self.field.has_pull(who) and self._iron[:n].any():
-            f = (self._iron[:n] * mass / 8.0)[:, None, None] * self.field.pull(x, who).reshape(n, 8, 3)
-            iron = np.flatnonzero((self._iron[:n] > 0) & (mass > 0))
+            mask = self._iron[:n]
+            f = (mass / 8.0)[:, None, None] * self.field.pull(x, who, np.repeat(mask, 8)).reshape(n, 8, 3)
+            iron = np.flatnonzero((mask > 0) & (mass > 0))
             total = f.sum(1)
-            total[iron] = mass[iron, None] * self._steady(total[iron] / mass[iron, None], q[iron, :3], vel[iron, :3], who)
+            total[iron] = mass[iron, None] * self._steady(total[iron] / mass[iron, None], q[iron, :3], vel[iron, :3], who, mask[iron])
             F += total
             T += np.cross(arm, f).sum(1)
         F[mass <= 0.0] = T[mass <= 0.0] = 0.0
         return F, T
 
-    def _steady(self, a, x, v, who) -> np.ndarray:
+    def _dry(self, x, R, half) -> np.ndarray:
+        """Share of the wind that reaches each of the bodies' points: none under water, asked just outside the faces next
+        to the point (there is no water inside a body)."""
+        water = self.field._in.water
+        if water is None or water.liquid.c is None:
+            return np.ones(len(x))
+        out = half[:, None, :] * (1.0 - np.abs(GAUSS)[None]) + water.liquid.c.dx
+        steps = np.einsum("nij,nkj->nkij", R, np.sign(GAUSS)[None] * out)  # (n, 8, 3, axis)
+        at = x.reshape(-1, 8, 3, 1) + steps
+        return self.field.dry(np.moveaxis(at, 3, 2).reshape(-1, 3)).reshape(-1, 3).min(1)
+
+    def _bare(self, q, R, half, face) -> np.ndarray:
+        """Share of each body's faces (n, 3) the wind reaches: pieces still glued together are blown as the one solid they
+        make, not each on faces that touch the next piece."""
+        glue, n = getattr(self._t.solvers.get("rigid"), "glue", None), len(q)
+        out = np.ones((n, 3))
+        if glue is None:
+            return out
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+
+        a, b = (np.asarray(e.numpy() if hasattr(e, "numpy") else e, np.int64) for e in (glue.body_a, glue.body_b))
+        ok = (a >= 0) & (b >= 0) & (a < n) & (b < n) & ~np.asarray(glue.broken_mask(), bool)
+        _, group = connected_components(coo_matrix((np.ones(ok.sum()), (a[ok], b[ok])), shape=(n, n)), directed=False)
+        first = np.unique(group, return_index=True)[1]
+        F = R[first][group]  # the frame of each group's first piece: they were cut from one solid, so they share it
+        x = np.einsum("nji,nj->ni", F, q[:, :3])
+        ext = np.einsum("nij,nj->ni", np.abs(np.einsum("nji,njk->nik", F, R)), half)
+        lo, hi = np.full((len(first), 3), np.inf), np.full((len(first), 3), -np.inf)
+        np.minimum.at(lo, group, x - ext)
+        np.maximum.at(hi, group, x + ext)
+        size = hi - lo
+        whole = np.stack([size[:, 1] * size[:, 2], size[:, 0] * size[:, 2], size[:, 0] * size[:, 1]], 1)
+        parts = np.zeros((len(first), 3))
+        np.add.at(parts, group, face)
+        many = np.bincount(group)[group] > 1
+        out[many] = np.minimum(1.0, whole / np.maximum(parts, 1e-30))[group][many]
+        return out
+
+    def _steady(self, a, x, v, who, mask) -> np.ndarray:
         """The pull ``a`` as it is at the end of the handover. Close to a pole it changes within millimetres, and one held
         still for a whole handover would overshoot the pole and gain speed on every pass; where it varies little over
         the way a body goes, this changes nothing."""
         h, dt = 0.002, self._dt
         steps = h * np.eye(3)
-        J = np.stack([(self.field.pull(x + e, who) - self.field.pull(x - e, who)) / (2 * h) for e in steps], 2)
+        J = np.stack([(self.field.pull(x + e, who, mask) - self.field.pull(x - e, who, mask)) / (2 * h) for e in steps], 2)
         w, V = np.linalg.eigh(0.5 * (J + J.transpose(0, 2, 1)))
         w = np.minimum(w, 0.0)  # only directions that pull back: they are the ones that overshoot
         along = np.einsum("nji,nj->ni", V, a) + dt * w * np.einsum("nji,nj->ni", V, v)

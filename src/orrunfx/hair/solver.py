@@ -354,7 +354,9 @@ class FibreSolver:
         f = self.air_forces
         if f is None:
             return np.zeros_like(x)
-        return (f.air(x, WHO)[0] * f.outside_gas(x, WHO)[:, None]).astype(np.float32)
+        u, w = f.wind(x, WHO)
+        dry = 1.0 if self.wet is None else 1.0 - self.wet.phi.numpy()[: len(x)]
+        return (u * (w**0.75 * dry)[:, None]).astype(np.float32)  # with its grip, as forces.slang's fibre_wind
 
     def set_liquid_field(self, liquid) -> None:
         """Get wet in a particle liquid (``coupling.liquid.LiquidField``), or None out of it (wet hair dries)."""

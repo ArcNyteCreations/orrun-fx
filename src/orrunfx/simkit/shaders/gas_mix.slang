@@ -12,6 +12,7 @@ import forces;
 
 static const int ACC = 13;  // int64 per voxel: volume, volume * velocity (3), then per lower face m, m v, K
 static const float PACKED = 0.5;
+static const int SMOKE = 32;  // coupling/forces.py FEELS["smoke"]: the forces this gas carries
 
 // Args, the same for every kernel here:
 // p0 x, p1 v, p2 tag (MPM: material | GONE; water: LIQUID, SPRAY, DEAD), p3 records (REC per material), p4 pmap,
@@ -218,8 +219,8 @@ ENTRY void gas_mix_g2p(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             float grip = 1.0;
             if (A.i[4] != 0)  // and with the scene's force objects (g2 holds them)
             {
-                Air a = force_air((float*)A.g2, x, A.i[4]);
-                vr += a.u;
+                Air a = force_air((float*)A.g2, x, A.i[4], 0, SMOKE);
+                vr += min(a.w, 1.0) * a.u;
                 grip = max(a.w, 1.0);
             }
             float k = air_drag(length(vr), rec[0], rec[1], A.s[4], A.s[5]) * A.s[2] * A.s[3] * missing * grip;

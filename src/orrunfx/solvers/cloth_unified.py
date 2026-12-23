@@ -480,9 +480,8 @@ class UnifiedClothSolver(ClothSolver):
 
             self._blow = SimpleNamespace(points=PointForces(self.core.dev, field, who))
         x = self.core.positions().astype(float)
-        u, w, _ = self._blow.points.air(x)
-        here = field.outside_gas(x, who)
-        w = np.where(here, w, 0.0)
+        u, w = field.wind(x, who, self._blow.points)
+        w = w * field.dry(x)
         f += ((self._drag() * w)[:, None] * u).astype(np.float32)
         return self._drag() * np.maximum(w, 1.0)
 

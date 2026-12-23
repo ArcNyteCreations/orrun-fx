@@ -35,11 +35,14 @@ Each solver drags towards it with the drag it already has:
 | Water | Spray in the air is blown; the body of water only turns with Stir |
 | Smoke and fire | The gas is brought to the wind's speed in about a tenth of a second, then flows round walls by itself |
 
-Things inside simulated smoke feel the smoke's own air, which already carries the wind, so nothing is pushed twice.
+Things inside simulated smoke feel the smoke's own air, which already carries the wind, so nothing is pushed twice. A
+force that Smoke is switched off for still pushes them itself, and so does any force where the scene's coupling does not
+hand the gas's air to them. No wind reaches solids, cloth, hair or grains under water (Liquid Body water). A breakable that
+is still whole is blown as one solid, not piece by piece.
 
 A **magnet** is a bar with two poles. The pull on iron is `M grad|B|`, with `M = 3B/mu0` levelling off at iron's
 saturation, 1.71 MA/m. It fades within a few radii, as real ones do; Boost is there for a crane magnet's reach. It pulls
-bodies whose material is iron or steel, and what Also pulls names. Magnets do not act on each other. Bodies take the
+bodies whose material is iron or steel, and what its own Also pulls names. Magnets do not act on each other. Bodies take the
 pull as it is at the end of each handover, so pieces settle on a pole instead of overshooting it and being thrown out.
 
 The swirl is the Burgers-Rott vortex with Baker's inflow and updraft; gusts are waves without sources
@@ -58,4 +61,7 @@ Falling rain and snow (they have the weather's wind), flesh, metal sheets and th
 | Loose grains in an updraft: the wind less their terminal speed; inside of a heap moves | 10 %; 1 mm |
 | Whirlpool: water turns the right way and keeps its volume | 2 % |
 | Smoke in a fan's beam against the fan's speed | 15 % |
+| Wind on a crate under water against the same crate on dry land | 5 % |
+| Whole breakable of 60 pieces against a box of its size | 25 % |
+| Steel drawn to a strong pole stays within a piece's size of it | 0.12 m |
 | Twice the handovers; resuming a saved run | 5 %; bit for bit |

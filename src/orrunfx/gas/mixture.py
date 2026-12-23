@@ -43,6 +43,10 @@ class Mixture:
         self.carries = False  # the last step gave loose material its air
         self.wind = None  # coupling.forces.ForceField: the wind where the gas is not simulated
 
+    def sources(self) -> set[str]:
+        """The solvers whose loose material this gas moves."""
+        return set(self._in.sources)
+
     def add_material(self, name: str, solver) -> None:
         """An MPM solver's bodies."""
         spacing = 0.5 * solver.c.dx

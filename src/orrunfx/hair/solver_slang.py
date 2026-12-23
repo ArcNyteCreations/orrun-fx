@@ -19,6 +19,7 @@ import numpy as np
 from ..simkit import device as simdev
 from ..simkit.prims import HashGrid, Kernels, Mesh, buffer
 from ..simkit.readback import fetch
+from ..coupling.forces import FEELS
 from .cloth_contact import ClothBase
 from .contact import ContactParams
 from .heat import CHAR_FULL, CHAR_TIME, SINGE_ON, Heat
@@ -335,8 +336,8 @@ class SlangFibreSolver(FibreSolver):
         b = lambda a: a.buf.b  # noqa: E731
         f = self.air_forces
         blown = f is not None and f.has_air(WHO)
-        pl.add("hair_wind", n, g.addr, p=(g["u"], g["v"], g["w"], b(self.x), b(self._wind_pt), *((f.buffer(r.dev),) if blown else ())),
-               i=(n, WHO if blown else 0))
+        pl.add("hair_wind", n, g.addr, p=(g["u"], g["v"], g["w"], b(self.x), b(self._wind_pt), *((f.buffer(r.dev), *([] if self.wet is None else [b(self.wet.phi)])) if blown else ())),
+               i=(n, WHO if blown else 0, FEELS["smoke"], int(self.wet is not None)))
         if "temperature" in gas.channels:
             if self.heat is None:
                 self.heat = Heat(self, self._dens)
@@ -351,7 +352,8 @@ class SlangFibreSolver(FibreSolver):
 
         if self.sim.blow is None or self.sim.blow.field is not self.air_forces:
             self.sim.blow = PointForces(self.sim.dev, self.air_forces, WHO, rp=self.sim.rp)
-        self.sim.blow.run("fp_wind", self.S * self.n, x=self.x.buf.b, out=self._wind_pt.buf.b)
+        self.sim.blow.run("fp_wind", self.S * self.n, x=self.x.buf.b, out=self._wind_pt.buf.b,
+                          v=None if self.wet is None else self.wet.phi.buf.b, rows=int(self.wet is not None))
 
     def _sample_warp(self, field, h: float) -> None:
         import warp as wp

@@ -217,6 +217,7 @@ class LiquidSolver:
         self.frozen = False  # dormant off screen (core/activity.py)
         self._last_boxes = None
         self._acc = 0.0  # handover time not yet stepped
+        self._given = 0.0  # of which the force objects have acted for already
         self._t.last_forces, self._t.dt, self._t.pushed, self._t.surface_key = {}, 0.0, None, None  # nothing old
         self._since_check = 0.0
         self.steps = 0
@@ -295,23 +296,21 @@ class LiquidSolver:
         from ..coupling.forces_gpu import PointForces
         from ..simkit.prims import buffer
 
-        named = field.names_pulled()
-        rows = [(a, b, 1.0) for n, (a, b) in self.ranges.items() if n in named]
+        pulled = {b.name: field.magnets(b) for b in self.bodies}
+        rows = [(a, b, float(pulled[n])) for n, (a, b) in self.ranges.items() if pulled.get(n)]
         self._wind = field
         self._blow = SimpleNamespace(points=PointForces(self.c.dev, field, FEELS["water"], rp=self.c.rp), rows=len(rows),
-                                     iron=buffer(self.c.dev, 0, np.array(rows or [(0, 0, 0)], np.float32)), gas=None)
+                                     iron=buffer(self.c.dev, 0, np.array(rows or [(0, 0, 0)], np.float32)))
 
     def _pushed(self, dt: float) -> bool:
         """Give the water ``dt`` seconds of the force objects; whether any of it felt them."""
         from ..coupling.forces import FEELS
 
         field, who, b = self._wind, FEELS["water"], self._blow
-        air, pull = field.has_air(who), b.rows > 0 and field.has_pull(who)
+        air, pull = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0, b.rows > 0 and field.has_pull(who)
         if not self.c.n or not (air or pull):
             return False
-        gas = b.gas
-        carried = gas is not None and gas.mixture is not None and gas.mixture.carries
-        felt, speed = b.points.water(self.c, dt, b.iron, b.rows if pull else 0, air and not carried)
+        felt, speed = b.points.water(self.c, dt, b.iron, b.rows if pull else 0, air)
         self.c.max_speed = max(self.c.max_speed, speed)
         return felt
 
@@ -376,6 +375,7 @@ class LiquidSolver:
         moving = self._colliders_move() or self._material_moves()
         if self.asleep and not moving and not self.frozen and self._wind is not None:
             moving = self._pushed(dt)
+            self._given = dt if moving else 0.0  # already felt when the step it wakes for comes
         if self.asleep and moving:
             self.asleep, self.calm = False, 0.0
         self.time += dt
@@ -393,7 +393,8 @@ class LiquidSolver:
             return
         h, self._acc = self._acc, 0.0
         if self._wind is not None:
-            moving = self._pushed(h) or moving
+            moving = self._pushed(h - min(self._given, h)) or moving
+            self._given = 0.0
         if self._t.pushed is None:
             self._push()
         sheet = getattr(self._t, "sheet", None)

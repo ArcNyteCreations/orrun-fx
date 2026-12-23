@@ -267,8 +267,7 @@ class MpmSolver:
         from ..coupling.forces import STEP
         from ..gas.mixture import grain_record
 
-        named = field.names_pulled()
-        rows = [(*grain_record(m, 0.5 * self.c.dx)[:2], float(b.name in named), m.density)
+        rows = [(*grain_record(m, 0.5 * self.c.dx)[:2], float(field.magnets(b)), m.density)
                 for b, m in zip(self.bodies, self.materials, strict=True)]
         self._wind = field
         self._grains = np.array(rows or [(1.0, 1.0, 0.0, 1.0)], np.float64)
@@ -279,13 +278,13 @@ class MpmSolver:
         from ..coupling.forces import AIR_DENSITY, FEELS
 
         field, who = self._wind, FEELS["sand"]
-        gas = getattr(self._t, "gas", None)
-        air = field.has_air(who) and not (gas is not None and gas.mixture is not None and gas.mixture.carries)
-        pull = field.top_pull(who) * float(self._grains[:, 2].max()) if field.has_pull(who) else 0.0
+        air = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0
+        pull = field.top_pull(who) if field.has_pull(who) and self._grains[:, 2].any() else 0.0
         top = field.top_speed(who) if air else 0.0
         # the most a grain picks up in the call: Newton's drag at the full speed, and all of it where the force stirs
         gain = dt * 0.33 * AIR_DENSITY * float((self._grains[:, 1] / self._grains[:, 0]).max()) * top
         gain = gain + dt * 18.0 * 1.81e-5 * float((self._grains[:, 1] ** 2 / self._grains[:, 0]).max())
+        gain *= field.top_grip(who)
         speed = field.top_speed(who) if field.stirs(who) else top * gain / (1.0 + gain)
         self.c.force_with(air, pull, speed)
 

@@ -1055,8 +1055,8 @@ class ClothSolver:
         twice = np.maximum(np.linalg.norm(n, axis=1), 1e-12)
         n /= twice[:, None]
         mid = (a + b + c) / 3.0
-        u, w, _ = field.air(mid, who)
-        w = np.where(field.outside_gas(mid, who), w, 0.0)
+        u, w = field.wind(mid, who)
+        w = w * field.dry(mid)
         # the solver's own drag holds the cloth to still air; this turns it into drag to the wind, times its grip
         push = w[:, None] * u - np.maximum(w - 1.0, 0.0)[:, None] * v[tris].mean(1)
         square = (push * n).sum(1)[:, None] * n
