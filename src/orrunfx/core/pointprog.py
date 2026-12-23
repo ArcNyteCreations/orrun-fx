@@ -189,6 +189,11 @@ class Typed:
     locals: dict
 
 
+def replaced(t: Typed) -> set[str]:
+    """The attributes that ``t`` gives a new value whatever they held: never read, and set whole outside any if."""
+    return {s[2] for s in t.body if s[0] == "set" and s[1] == "A" and s[3] is None} - set(t.reads)
+
+
 _BIN = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "pow", ast.Mod: "mod"}
 _CMP = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq: "==", ast.NotEq: "!="}
 

@@ -235,16 +235,49 @@ def _force_vortex(ctx, inputs, p):
                             **{k: p[k] for k in ("position", "swirl", "pull", "lift", "radius", "drag")})}
 
 
+MANY = 2_000  # new particles in a step from which they are made by point code (whatever the machine: another random set)
+_BALL = """a = rand3(index, $s)
+z = 2 * a.x - 1
+q = sqrt(max(0, 1 - z * z))
+n = vec(q * cos(tau * a.y), q * sin(tau * a.y), z)
+@P = $center + n * ($radius * a.z ** (1 / 3))
+b = rand3(index, $s + 1)
+w = 2 * b.x - 1
+q = sqrt(max(0, 1 - w * w))
+@v = $velocity + $normal_speed * n + vec(q * cos(tau * b.y), q * sin(tau * b.y), w) * ($spread * b.z)
+@life = max(0, $life + $life_spread * (2 * rand(index, $s + 2) - 1))
+@age = 0
+@pscale = $size"""
+
+
+def _many(ctx, g: Geometry, n: int, p) -> Geometry:
+    """``n`` new particles in a ball, made where the others are."""
+    first = int(g.detail("next_id")) if "next_id" in g.attribs["detail"] else 0
+    new = Geometry.from_points(np.zeros((n, 3)))
+    s = int(PN._seed("source", int(p["seed"]), ctx.node_id, round(float(ctx.time) * 1e6)).integers(1 << 22))
+    new = run(ctx, new, _BALL, s=s, **{k: p[k] for k in ("center", "radius", "velocity", "normal_speed", "spread", "life", "life_spread", "size")})
+    new.set_attrib("point", "id", np.arange(first, first + n, dtype=np.int64), type="int")  # (past what 32-bit numbers count)
+    new.set_group("point", "particles", np.ones(n, dtype=bool))
+    new.set_attrib("detail", "next_id", [first + n], type="int")
+    return new
+
+
 @_again("particle_source")
 def _particle_source(ctx, inputs, p):
     g = inputs.get("geometry")
+    em = inputs.get("emitter")
+    n = PN._emit_count(float(p["rate"]), float(ctx.time), float(ctx.step))
+    many = MANY <= n <= PN.MAX_EMIT and (em is None or not em.count("point"))
+    if many and (g is None or not (g.count("point") or g.count("prim"))):
+        g = g or Geometry()
+        return {"geometry": PN._keep_detail(g, _many(ctx, g, n, p))}
     if g is None or not g.count("point") or g.count("prim"):
         return PN._particle_source(ctx, inputs, p)
     # the new ones alone, made as before, then added to the others where those are
     first = int(g.detail("next_id")) if "next_id" in g.attribs["detail"] else 0
     seen = Geometry()
     seen.set_attrib("detail", "next_id", [first], type="int")
-    new = PN._particle_source(ctx, {**inputs, "geometry": seen}, p)["geometry"]
+    new = _many(ctx, seen, n, p) if many else PN._particle_source(ctx, {**inputs, "geometry": seen}, p)["geometry"]
     if not new.count("point"):
         return {"geometry": g}
     if g.count("point") + new.count("point") > PN.MAX_PARTICLES:

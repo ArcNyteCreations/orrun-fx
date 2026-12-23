@@ -398,3 +398,28 @@ def test_buffers_are_cut_from_chunks_and_used_again(vulkan, monkeypatch):
     del a, c
     pool.take(1 << 20)
     assert not pool.free[next(iter(pool.free))]  # what lay unused was let go
+
+
+def test_many_new_particles_fill_the_ball(where):
+    """From MANY a step they are made by point code: the ball, the speeds, the lives and the ids are what the settings say."""
+    p = {"rate": 24 * 40_000.0, "center": (1.0, 2.0, 3.0), "radius": 0.5, "velocity": (0.0, 0.0, 4.0), "spread": 1.0, "normal_speed": 0.0,
+         "life": 2.0, "life_spread": 0.5, "size": 0.02}
+    g = cook("particle_source", None, frame=1, **p)
+    n = g.count("point")
+    assert n == pytest.approx(40_000, abs=1)
+    P = np.asarray(g.read("point", "P")) - (1.0, 2.0, 3.0)
+    r = np.linalg.norm(P, axis=1)
+    assert r.max() <= 0.5 + 1e-5 and np.abs(P.mean(0)).max() < 0.01
+    assert np.mean(r < 0.25) == pytest.approx(1 / 8, abs=0.01)  # evenly through the volume
+    v = np.asarray(g.read("point", "v")) - (0.0, 0.0, 4.0)
+    speed = np.linalg.norm(v, axis=1)
+    assert speed.max() <= 1.0 + 1e-5 and speed.mean() == pytest.approx(0.5, abs=0.01) and np.abs(v.mean(0)).max() < 0.02
+    life = np.asarray(g.read("point", "life"))
+    assert life.min() >= 1.5 - 1e-5 and life.max() <= 2.5 + 1e-5 and life.mean() == pytest.approx(2.0, abs=0.01)
+    assert np.allclose(g.read("point", "pscale"), 0.02) and not np.asarray(g.read("point", "age")).any()
+    g2 = cook("particle_source", g, frame=2, **p)
+    ids = np.asarray(g2.read("point", "id"))
+    assert np.array_equal(ids, np.arange(len(ids))) and int(g2.detail("next_id")) == len(ids)
+    assert g2._read_group("point", "particles").all()
+    new = np.asarray(g2.read("point", "P"))[n:]
+    assert np.abs(new[:100] - np.asarray(g.read("point", "P"))[:100]).max() > 0.05  # another set each step

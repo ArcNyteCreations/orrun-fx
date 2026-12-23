@@ -350,7 +350,8 @@ def _lazy(g, n, t, params, glob, mask, ints) -> dict | None:
     now = {k: a for k, a in dict.items(A)}
     jobs = {id(a._job): a._job for a in now.values() if isinstance(a, Column) and a._job is not None}
     job = next(iter(jobs.values())) if len(jobs) == 1 else None
-    need = [k for k in {**t.reads, **t.writes} if k in now]
+    fresh_all = PP.replaced(t) if mask is None else set()  # their old values need not go to the card
+    need = [k for k in {**t.reads, **t.writes} if k in now and k not in fresh_all]
     if job is not None and (len(job.steps) >= MAX_STEPS or _changed(job, now, t)):
         job = None  # what is pending runs first, in a kernel of its own
     inputs = dict(job.inputs) if job else {}
