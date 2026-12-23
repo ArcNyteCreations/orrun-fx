@@ -101,5 +101,7 @@ Right-to-left and joined scripts (Text to Shape has neither). Sounds.
   command, lists took no values, dates counted, and three unclear messages or lines in the guide.
 - Small text from far away: the Lit and Solid views draw windows two to four times as fine as the screen and average them, so thin lines
   and small letters stay readable.
+- The Rendered view's moving frames have no effects, so a window vanished whenever the camera moved. It is now laid over those frames
+  as in the Lit view, hidden by what the camera rays hit; the still picture has it with its glow.
 - Known limits: a window
   that follows the camera stops with an error when the scene's render camera is taken away. Line, Buttons and Columns have no *Shown*.

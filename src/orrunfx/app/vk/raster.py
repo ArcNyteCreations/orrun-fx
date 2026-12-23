@@ -99,6 +99,7 @@ class Raster:
             file, vs, fs = {
                 "bg": ("raster.slang", "bg_vs", "bg_fs"), "grid": ("raster.slang", "grid_vs", "grid_fs"),
                 "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "sheet": ("raster.slang", "mesh_vs", "sheet_fs"),
+                "sheet_traced": ("raster.slang", "mesh_vs", "sheet_traced_fs"),
                 "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
                 "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
                 "surfel": ("raster.slang", "surfel_vs", "surfel_fs"),

@@ -217,6 +217,18 @@ float4 sheet_fs(MeshOut i) : SV_Target0 {
     return float4(i.rgb, D.base.a);
 }
 
+// Over Rendered's moving frames, which leave no depth: hidden by what each pixel's camera ray hit
+struct TracedArgs { StructuredBuffer<float4> hit; int width; int ss; };
+ParameterBlock<TracedArgs> TracedIn;
+
+[shader("fragment")]
+float4 sheet_traced_fs(MeshOut i) : SV_Target0 {
+    int2 p = int2(i.pos.xy) / TracedIn.ss;
+    float4 c = mul(F.view_proj, float4(TracedIn.hit[p.y * TracedIn.width + p.x].xyz, 1.0));
+    if (c.w > 0.0 && i.pos.z * c.w > c.z) discard;
+    return float4(i.rgb, D.base.a);
+}
+
 [shader("fragment")]
 Targets sheets_over_fs(BgOut i) {
     int2 at = (int2(i.pos.xy) - SheetsIn.origin) * SheetsIn.ss;

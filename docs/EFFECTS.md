@@ -1,7 +1,8 @@
 # Energy effects
 
 Shields, portals, beams, lightning, magic, shock waves and black holes, built from nodes and drawn by our own renderer:
-in the still Rendered view and in final renders. Lit and Solid views show their points, curves and outlines, and windows as flat faces.
+in the still Rendered view and in final renders. Lit and Solid views show their points, curves and outlines, and windows as flat faces;
+so does the Rendered view while it moves, for windows.
 Glowing game windows (status, level up, warnings) have a page of their own: [WINDOWS.md](WINDOWS.md).
 
 ## Ready effects

@@ -603,3 +603,31 @@ def test_window_sheets_are_smooth_and_hidden_by_what_stands_in_front(vk_app, mod
         assert np.abs(covered - none).mean() > 3 and np.abs(_rgb(vp.render_to_image(400, 300)) - covered).max() <= 1
     finally:
         vp.close()
+
+
+def test_window_sheets_over_rendereds_moving_frames_are_hidden_by_what_the_rays_hit(vk_app, monkeypatch):
+    """Rendered's moving frames have no effects of their own and leave no depth: the camera rays' hits hide the window."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    vp = _view(size=(400, 300))
+    try:
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_shading("solid")
+        vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2, 0.0, 4.0
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        none = _rgb(vp.render_to_image(400, 300))
+        m = OverlayMesh()
+        m.sheets = [(np.float32([[-1, 0, 0], [1, 0, 0], [1, 0, 1], [-1, 0, 1]]), np.uint32([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 255, np.uint8), 1.0)]
+        vp.overlay_effects = (m,)
+        eye, to = np.asarray(vp.camera.eye(), float), np.array([0.0, 0.0, 0.5])
+        hits = np.zeros((300, 400, 4), np.float32)
+        hits[:, :200, :3], hits[:, 200:, :3] = eye + (to - eye) * 0.5, eye + (to - eye) * 1e5  # left: something nearer; right: the sky
+        buf = vp._raster.static_buffer(hits.reshape(-1, 4))
+        real = vp._draw_light_sheets
+        monkeypatch.setattr(vp, "_draw_light_sheets", lambda: real(buf))
+        got = np.abs(_rgb(vp.render_to_image(400, 300)) - none).sum(-1)
+        assert got[:, :200].max() <= 3 and (got[:, 200:] > 60).sum() > 3000
+    finally:
+        vp.close()
