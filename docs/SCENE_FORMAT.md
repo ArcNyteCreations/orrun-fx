@@ -51,6 +51,7 @@ Every `.orrun` file starts with its format:
 | 26 | `characters[].tier` may be `"tissue"`: simulated muscle, fat and skin, with its settings in `flesh` ([FLESH.md](FLESH.md)). Older files have no such character: their tiers play as saved |
 | 27 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
 | 28 | Characters get `layers` (over their own channels), `contacts` (spans a joint is held or free) and `live` (spans between keys worked out as they play), all in the character's frames; a key can carry a breakdown mark ([ANIMATION.md](ANIMATION.md)). Older files have none and play the same; a scene-level layer aimed at a character stays unused, as before |
+| 29 | Value, text and material nodes and their wires ([VALUES.md](VALUES.md)); `graph.view`: the render camera, kept only while a node of the graph reads it. Older files have none |
 
 ## Node versions
 

@@ -52,7 +52,9 @@ NODE_TOKENS = {
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
     "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
-    "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.other": "#a1a1a1",
+    "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.value": "#b7c4cf", "wire.shader": "#5fe08a",
+    "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0",
+    "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
     # data type stays on the socket shapes and colours at each end
     "wire.idle": "rgba(196, 210, 222, 0.62)", "wire.live": "#38e0ff", "wire.halo": "rgba(5, 9, 13, 0.85)",
@@ -91,7 +93,7 @@ LODS = ("far", "mid", "near")
 # editor divides again when it reports a move): old scenes open without overlaps; the scene format is unchanged.
 SPREAD = (2.0, 2.4)
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
-FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",
+FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "value": "mod", "text": "mod", "material": "fld", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",
           "particles": "emi", "effects": "emi", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair",
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
@@ -407,7 +409,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 # -- sockets -----------------------------------------------------------------------------------------------
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
                 "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
-                "layers": "arrow", "mask": "spark", "texture": "star"}
+                "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack"}
 
 
 def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
@@ -442,6 +444,22 @@ def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
                                    for a, q in ((-math.pi / 2 + i * math.pi / n, r if i % 2 == 0 else 0.5 * r)
                                                 for i in range(2 * n))]))
         path.closeSubpath()
+    elif shape == "drop":  # a small tag pointing the way its number goes
+        k = 0.8 * r
+        path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in ((-k, -k), (0.2 * r, -k), (r, 0.0), (0.2 * r, k), (-k, k))]))
+        path.closeSubpath()
+    elif shape == "plus":
+        k = 0.38 * r
+        path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in (
+            (-k, -r), (k, -r), (k, -k), (r, -k), (r, k), (k, k), (k, r), (-k, r), (-k, k), (-r, k), (-r, -k), (-k, -k))]))
+        path.closeSubpath()
+    elif shape == "letter":  # a T
+        k, h = 0.34 * r, 0.3 * r
+        path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in ((-r, -r), (r, -r), (r, -h), (k, -h), (k, r), (-k, r), (-k, -h), (-r, -h))]))
+        path.closeSubpath()
+    elif shape == "stack":  # two bars: several things in one wire
+        for y in (-r, 0.2 * r):
+            path.addRect(QRectF(c.x() - r, c.y() + y, size, 0.8 * r))
     elif shape == "arrow":  # up the stack
         k = 0.45 * r
         path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in (

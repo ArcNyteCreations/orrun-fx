@@ -61,13 +61,7 @@ def _sample(g: Geometry, idx, at, curve: np.ndarray, dist: np.ndarray) -> dict:
     """Every point attribute ``dist`` metres along curve number ``curve``."""
     P = np.asarray(g.P)[idx]
     s, length = _along(P, at)
-    # one search over all curves: each curve's distances are shifted past the one before
-    shift = np.concatenate([[0.0], np.cumsum(length + 1.0)])[:-1]
-    k = np.searchsorted(s + np.repeat(shift, np.diff(at)), dist + shift[curve], side="right") - 1
-    k = np.clip(k, at[curve], np.maximum(at[curve + 1] - 2, at[curve]))
-    j = np.minimum(k + 1, at[curve + 1] - 1)
-    span = s[j] - s[k]
-    f = np.clip(np.where(span > 0, (dist - s[k]) / np.where(span > 0, span, 1.0), 0.0), 0.0, 1.0)
+    k, j, f = _between(s, length, at, curve, dist)
     out = {}
     for name in g.attribs["point"]:
         a = np.asarray(g.read("point", name))[idx]
@@ -80,6 +74,18 @@ def _sample(g: Geometry, idx, at, curve: np.ndarray, dist: np.ndarray) -> dict:
     out["tangent"] = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
     out["u"] = np.where(length[curve] > 0, dist / np.where(length[curve] > 0, length[curve], 1.0), 0.0)
     return out
+
+
+def _between(s, length, at, curve: np.ndarray, dist: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The two points ``dist`` metres along each ``curve`` lies between, and how far from the first to the second."""
+    # one search over all curves: each curve's distances are shifted past the one before
+    shift = np.concatenate([[0.0], np.cumsum(length + 1.0)])[:-1]
+    k = np.searchsorted(s + np.repeat(shift, np.diff(at)), dist + shift[curve], side="right") - 1
+    k = np.clip(k, at[curve], np.maximum(at[curve + 1] - 2, at[curve]))
+    j = np.minimum(k + 1, at[curve + 1] - 1)
+    span = s[j] - s[k]
+    f = np.clip(np.where(span > 0, (dist - s[k]) / np.where(span > 0, span, 1.0), 0.0), 0.0, 1.0)
+    return k, j, f
 
 
 def _polylines(points: dict, n: np.ndarray) -> Geometry:
@@ -223,11 +229,16 @@ def _loose(pts: dict) -> Geometry:
       summary="Tubes {radius} thick")  # fmt: skip
 def _curve_tube(ctx, inputs, p):
     """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface."""
+    return _tube(ctx, inputs, p)
+
+
+def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = True, sides: bool = False):
+    """``shape``: the outline to carry along instead of a circle, (m, 2) across and up. ``sides``: follow the curves' N."""
     if _none(inputs):
         return {"geometry": inputs["geometry"]}
     g, idx, at = _curves(ctx, inputs)
     P = np.asarray(g.P)[idx]
-    n, m = np.diff(at), int(p["sides"])
+    n, m = np.diff(at), int(p["sides"]) if shape is None else len(shape)
     if len(P) * m > MAX_POINTS:
         raise GeometryError("the tubes have too many points; use fewer sides or resample the curves")
     curve = np.repeat(np.arange(len(n)), n)
@@ -253,6 +264,11 @@ def _curve_tube(ctx, inputs, p):
             x[lost] = np.cross(np.where(np.abs(q[:, 2:3]) < 0.9, np.array([[0.0, 0.0, 1.0]]), np.array([[0.0, 1.0, 0.0]])), q)
             w = np.linalg.norm(x, axis=1, keepdims=True)
         X[i] = x / np.maximum(w, 1e-12)
+    if sides and g.has_attrib("point", "N"):
+        x = np.asarray(g.read("point", "N"), float)[idx]
+        x = x - (x * t).sum(1, keepdims=True) * t
+        w = np.linalg.norm(x, axis=1, keepdims=True)
+        X = np.where(w > 1e-6, x / np.maximum(w, 1e-12), X)
     Y = np.cross(t, X)
     s, length = _along(P, at)
     u = s / np.where(length > 0, length, 1.0)[curve]
@@ -260,19 +276,44 @@ def _curve_tube(ctx, inputs, p):
     r = np.full(len(P), float(p["radius"]))
     if g.has_attrib("point", "pscale"):
         r = r * np.asarray(g.read("point", "pscale"))[idx]
-    ring = np.cos(a)[..., None] * X[:, None] + np.sin(a)[..., None] * Y[:, None]
+    if shape is None:
+        ring = np.cos(a)[..., None] * X[:, None] + np.sin(a)[..., None] * Y[:, None]
+    else:
+        w = np.radians(float(p["twist"])) * u[:, None]
+        x = shape[:, 0] * np.cos(w) - shape[:, 1] * np.sin(w)
+        y = shape[:, 0] * np.sin(w) + shape[:, 1] * np.cos(w)
+        ring = x[..., None] * X[:, None] + y[..., None] * Y[:, None]
     Q = P[:, None] + r[:, None, None] * ring
     k = np.flatnonzero(~last)
-    j = np.arange(m)
+    j = np.arange(m if ring_closed else m - 1)
     j2 = (j + 1) % m
     quads = np.stack([k[:, None] * m + j, k[:, None] * m + j2, (k[:, None] + 1) * m + j2, (k[:, None] + 1) * m + j], -1).reshape(-1, 4)
     out = Geometry.from_polys(Q.reshape(-1, 3), quads)
-    out.set_attrib("point", "N", ring.reshape(-1, 3))
+    if shape is None:
+        out.set_attrib("point", "N", ring.reshape(-1, 3))
     out.set_attrib("point", "u", np.repeat(u, m))
     for name in g.attribs["point"]:
         if name not in ("P", "N", "u", "pscale"):
             out.attribs["point"][name] = np.repeat(np.asarray(g.read("point", name))[idx], m, axis=0)
     return {"geometry": out}
+
+
+@node("curve_tube", "Curve Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
+      params=NODE_TYPES["curve_tube"].params, defaults=NODE_TYPES["curve_tube"].defaults, version=2, upgrade=dict)  # fmt: skip
+def _curve_tube_v2(ctx, inputs, p):
+    """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface. Wire a flat curve into outline to carry
+    that shape along instead of a circle (rails, gutters, ribbons); Curve Sides says which way it lies."""
+    shape, ring = None, True
+    o = inputs.get("outline")
+    if o is not None and o.count("prim"):
+        q = np.asarray(o.P)[o.prim_points(0)]
+        ring = bool(o.prim_closed[0]) or np.allclose(q[0], q[-1])
+        q = q[:-1] if ring and not o.prim_closed[0] else q
+        if len(q) < 2:
+            raise GeometryError("the outline needs two points or more")
+        shape = q[:, :2] * float(p["radius"])
+        p = {**p, "radius": 1.0}
+    return _tube(ctx, inputs, p, shape, ring, True)
 
 
 @node("lightning", "Lightning", "effects", "geometry", inputs=[Socket("path", "geometry")], outputs=[GEO_OUT],

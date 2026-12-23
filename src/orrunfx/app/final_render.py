@@ -169,6 +169,12 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
 
 def _display_mesh(shot: O.Shot, m) -> None:
     if getattr(m, "geo", None) is not None:
+        if m.geo.has_attrib("prim", "look"):  # looks made of nodes: with the attributes they read
+            from ..render.look_scene import meshes
+
+            shot.effects.append((m.label or "geometry", m.geo))
+            shot.meshes += meshes(m.label or "geometry", m.geo, O.MeshItem)
+            return
         shot.effects.append((m.label or "geometry", m.geo))
     tris = np.asarray(getattr(m, "tris", ()), np.int64).reshape(-1, 3)
     pts = np.asarray(getattr(m, "points", ()), np.float64).reshape(-1, 3)

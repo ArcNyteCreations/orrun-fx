@@ -39,6 +39,7 @@ from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank, Weather)
 from . import animation as A
+from . import instances, scene_view
 from . import params as P
 from .geometry import GeometryError
 from .params import ParamSpec
@@ -222,6 +223,8 @@ class Ctx:
     fps: float = 24.0
     dt: float | None = None  # seconds one step covers inside a simulation zone (core/zones.py); else one frame
     iteration: int = 0  # the pass of the innermost for-each or repeat zone this cook is in (0 outside zones)
+    view: dict | None = None  # the render camera, when a node of the graph reads it (core/scene_view.py)
+    final: bool = False  # cooked for the final picture, not for the viewport
 
     @property
     def time(self) -> float:
@@ -1382,7 +1385,7 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "value": -130.0, "text": -130.0, "material": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
         if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
             x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
@@ -1590,6 +1593,9 @@ class Graph:
                 st["summary_parts"] = self.summary_parts(k)
             st["summary"] = "".join(text for text, _ in st["summary_parts"])
             vals = run.values.get(k)
+            if vals is not None and self.type_of(k).name == "text_warning" and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
+                st["note"] = str(g.read("detail", "note")[0])  # what a Warn node has to say
+                st["summary_parts"], st["summary"] = [[st["note"], True]], st["note"]
             if vals is not None:
                 st["counts"] = {o: c for o, v in vals.items() if (c := node_story.output_counts(v))}
             key = run.keys.get(k)
@@ -1699,7 +1705,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "text", "material") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1785,7 +1791,8 @@ class _Run:
             frame = self.frame if t.time_dependent or (t.timed is not None and t.timed(n["params"])) else None
             extra = KEY_EXTRA.get(t.name)
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
-                               *(() if extra is None else (extra(self, node_id),))], sort_keys=True)
+                               *(() if extra is None else (extra(self, node_id),)),
+                               *scene_view.key_part(t.name, t.category, self.g.data)], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
@@ -1835,12 +1842,15 @@ class _Run:
                 continue
             got = [value_of(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
             got += self.given.get((node_id, s.name), [])
+            if s.type == "geometry" and t.name not in instances.TAKES:
+                got = [instances.real(v) for v in got]
             inputs[s.name] = got if s.multi else (got[0] if got else None)
         p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
         try:
             if self.g.nodes[node_id].get("flags", {}).get("bypass"):
                 return _bypassed(t, inputs)
-            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it), inputs, p)
+            data = self.g.data
+            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final"))), inputs, p)
         except GeometryError as e:  # an attribute or group a node needs is missing, etc.
             raise GraphError(f"node {node_id!r}: {e}") from None
 
@@ -2066,6 +2076,17 @@ from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, mas
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
+from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
+from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
+from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
+from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
+from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
+from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
+from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
+from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
+from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
+from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

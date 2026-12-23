@@ -1,0 +1,233 @@
+# The 227 Blender 5.3.1 nodes that Orrun FX had no answer for on 2026-12-22, and what does each one's job now.
+# node[setting] or node[setting=choice,choice] or node>output; + where it takes two; "command name" for an action of the app.
+# tests/core/test_blender_coverage.py fails when one of these isn't in the app. Compositor nodes are left out (owner's choice).
+
+# geometry
+Align Rotation to Vector: value_rotation[from=align]
+Axes to Rotation: value_rotation[from=two_axes]
+Axis Angle to Rotation: value_rotation[from=axis_angle]
+Bit Math: value_integer_math[operation=bit_and,bit_or,bit_exclusive_or,bit_not,bit_shift,bit_rotate]
+Combine Matrix: value_matrix
+Combine Transform: value_transform
+Euler to Rotation: value_rotation[from=euler]
+Find in String: text_find>first
+Format String: text_format
+Integer Vector: value_integer_math[parts=vector]
+Special Characters: text_text
+Invert Matrix: value_matrix_math[operation=invert]
+Invert Rotation: value_rotate_rotation[space=invert]
+Match String: text_find>starts
+Matrix Determinant: value_matrix_parts>determinant
+Multiply Matrices: value_matrix_math[operation=multiply]
+Matrix SVD: value_matrix_parts>u
+Project Point: value_matrix_apply[as=project]
+Quaternion to Rotation: value_rotation[from=quaternion]
+Replace String: text_change[change=replace]
+Reverse String: text_change[change=backwards]
+Rotate Rotation: value_rotate_rotation[space=global,local]
+Rotation to Axis Angle: value_rotation_parts>axis
+Rotation to Euler: value_rotation_parts>euler
+Rotation to Quaternion: value_rotation_parts>w
+Separate Matrix: value_matrix_cells
+Separate Transform: value_matrix_parts>move
+Set String Case: text_change[change=upper case,lower case]
+Slice String: text_change[change=part]
+Split String: text_split
+String Length: text_find>length
+String to Value: text_number
+Transform Direction: value_matrix_apply[as=direction]
+Transpose Matrix: value_matrix_math[operation=transpose]
+Trim String: text_change[change=trim]
+Value to String: text_from_number
+Accumulate Field: near_accumulate
+Blur Attribute: near_blur
+Bone Info: scene_bone
+Bounding Box: shape_bounds
+Camera Info: scene_camera
+Closure to List: list_make
+Cluster by Distance: near_cluster
+Collection Children: instance_split
+Collection Info: instance_make
+Combine List: list_of
+Construct Curves: curve_make
+Convex Hull: shape_hull
+Curve of Point: curve_info>curve
+Quadrilateral: curve_quad
+Distribute Points in Grid: volume_points[how=random,even]
+Distribute Points in Volume: volume_points
+Duplicate Elements: shape_repeat
+Edge Paths to Curves: edge_paths_curves
+Edge Paths to Selection: edge_paths_on
+Evaluate at Index: near_index
+Field to List: list_make
+Field Variance: near_statistics>variance
+Fillet Curve: curve_fillet
+Filter List: list_filter
+Geometry Materials: text_names[of=materials]
+Geometry to Instance: instance_make
+Get Attribute Names: text_names[of=attributes]
+Get Geometry Bundle: value_attribute
+Clip Grid: volume_clip
+Grid Curl: volume_slope>curl
+Grid Divergence: volume_slope>divergence
+Grid Gradient: volume_slope>gradient
+Grid Info: volume_info
+Grid Topology Boolean: volume_combine[how=either,both,first only]
+Voxelize Grid: volume_from_value
+Image Info: value_image_info
+Import CSV: file_table
+Import PLY: file_shape
+Import STL: file_shape
+Import Text: text_file
+Import VDB: volume_import
+Index of Nearest: near_neighbour
+Active Camera: scene_camera
+Collection: instance_make
+Font: text_shape[font]
+Image: value_image
+Instance Bounds: instance_info>own_low
+Instance Reference: instance_info>thing
+Instance Rotation: instance_info>rotation
+Instance Scale: instance_info>scale
+Material Index: material_info>index
+Shortest Edge Paths: edge_paths
+Instance Transform: instance_info>matrix
+Instances to Points: instance_to_points
+Is Viewport: scene_final
+Get List Item: near_index
+List Length: list_count
+Material Selection: material_info>value
+Merge by Distance: shape_join[by=distance]
+Merge Points: shape_join[by=number]
+Mesh to Curve: curve_from_edges
+Mesh to Density Grid: volume_from_shape[make=fog]
+Mesh to SDF Grid: volume_from_shape[make=distance]
+Mesh to Volume: volume_from_shape[source=faces]
+Offset Point in Curve: curve_info>next
+Points of Curve: curve_point
+Points to SDF Grid: volume_from_shape[source=points]
+Points to Volume: volume_from_shape[source=points]
+Geometry Proximity: near_surface[to=faces,edges,points]
+Raycast: near_ray
+Realize Instances: instance_realize
+Replace Material: material_change[by=replace]
+Reverse Curve: curve_reverse
+Rotate Instances: instance_transform
+Sample Curve: curve_sample
+Sample Grid: volume_sample
+Sample Grid Index: volume_sample[how=nearest]
+Sample Index: near_index
+Sample Nearest: near_element
+Sample Nearest Surface: near_surface>value
+Sample Sound Frequencies: value_sound
+Sample UV Surface: near_uv
+Scale Instances: instance_transform
+Set Curve Normal: curve_normal
+Set Geometry Bundle: value_store[on=detail]
+Set Geometry Name: shape_name
+Set Grid Background: volume_outside
+Set Grid Transform: volume_place
+Set Instance Transform: instance_set_transform
+Set Material Index: material_change[by=number]
+Sort Elements: shape_sort
+Sort List: shape_sort
+Split to Instances: instance_split
+Join Strings: text_join
+String to Curves: text_shape[make=curves]
+Tag Filter: text_tags
+Transfer Attributes: attribute_transfer
+Translate Instances: instance_transform
+UV Tangent: uv_tangent
+Warning: text_warning
+Closure Input: function_input
+Closure Output: function_use[function]
+Combine Bundle: bundle_put
+Evaluate Closure: function_use
+Get Bundle Item: bundle_take
+Get Nested Bundle Paths: bundle_names
+Join Bundle: bundle_join
+Separate Bundle: bundle_take
+Store Bundle Item: bundle_put
+RGB Curves: value_curve[red]
+Radial Tiling: value_radial
+Brick Texture: value_brick
+Checker Texture: value_checker
+Gabor Texture: value_gabor
+Magic Texture: value_magic
+# shader
+Boolean Math: value_boolean
+Find in String: text_find
+Format String: text_format
+Get Vector Component: value_separate[as=vector]
+Special Characters: text_text
+Integer Math: value_integer_math[parts=number]
+Match String: text_find>ends
+Replace String: text_change[change=replace]
+Reverse String: text_change[change=backwards]
+Set String Case: text_change[change=upper case]
+Slice String: text_change[change=part]
+String Length: text_find>length
+String to Value: text_number
+Trim String: text_change[change=trim]
+Value to String: text_from_number
+Index Switch: value_choose
+Menu Switch: value_choose
+Repeat Input: function_repeat
+Repeat Output: function_repeat
+Switch: value_switch
+Warning: text_warning
+Closure Input: function_input
+Closure Output: function_use[function]
+Combine Bundle: bundle_put
+Enable Output: value_switch
+Evaluate Closure: function_use
+Group Input: command create_subnet
+Group Output: command create_subnet
+Implicit Conversion: value_math[a]
+Join Bundle: bundle_join
+Separate Bundle: bundle_take
+Attribute: value_attribute
+Bevel: look_bevel
+Blackbody: value_blackbody
+Toon BSDF: look_lobe[kind=toon,toon_glossy]
+Camera Data: look_camera
+Combine Color: value_combine[as=rgb,hsv,hsl]
+Combine XYZ: value_combine[as=vector]
+Float Curve: value_curve
+Fresnel: look_fresnel>fresnel
+Curves Info: curve_info>share
+Holdout: look_lobe[kind=holdout]
+Layer Weight: look_fresnel>facing
+Light Accumulation: look_light>light + look_lobe[kind=glow]
+Light Evaluation: look_light>brightness + look_lamp>direction
+Light Falloff: look_falloff
+Light Info: look_lamp>colour
+Light Iter Internal Input: look_light[light]
+Light Iter Internal Output: look_light[light]
+Light Path: look_path
+Geometry: look_face + value_position>normal
+Normal: value_vector + value_vector_math[operation=dot]
+Object Info: look_object
+AOV Output: look_pass
+RGB to BW: value_separate>brightness
+Radial Tiling: value_radial
+Raycast: look_ray
+Script: value_code
+Separate Color: value_separate[as=rgb,hsv,hsl]
+Separate XYZ: value_separate[as=vector]
+Shader to RGB: look_light
+Shadow Raycast: look_light>shadow
+Brick Texture: value_brick
+Checker Texture: value_checker
+Gabor Texture: value_gabor
+IES Texture: value_ies
+Magic Texture: value_magic
+UV Map: look_place>uv
+Vector Curves: value_curve[blue]
+Vector Displacement: look_displace[space=tangent,object,world]
+Vector Math: value_vector_math
+Vector Rotate: value_rotate_vector
+Vector Transform: look_space
+Volume Info: look_gas
+Wavelength: value_wavelength
+Wireframe: look_edge

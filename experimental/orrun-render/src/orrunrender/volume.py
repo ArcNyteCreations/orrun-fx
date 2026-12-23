@@ -91,6 +91,10 @@ class Volume:
     glow_color2: tuple = (0.6, 0.85, 1.0)
     glow_from: str = "density"
     glow_grid: Grid | None = None
+    # colours of their own at every voxel (blocks (n, 8, 8, 8, 3) on the density's lattice), in place of ``color`` and of
+    # ``glow`` and its colours: what light it scatters (0 to 1), and what it gives [radiance per metre]
+    color_grid: Grid | None = None
+    glow_rgb: Grid | None = None
 
     def __post_init__(self):
         self.density = Grid.of(self.density)
@@ -100,9 +104,12 @@ class Volume:
             self.flame = Grid.of(self.flame)
         if self.glow_grid is not None:
             self.glow_grid = Grid.of(self.glow_grid)
+        for k in ("color_grid", "glow_rgb"):
+            if getattr(self, k) is not None:
+                setattr(self, k, Grid.of(getattr(self, k)))
         if self.glow_from not in GLOW_FROM:
             raise ValueError(f"glow_from must be one of {GLOW_FROM}")
-        for g in (self.temperature_grid, self.flame, self.glow_grid):
+        for g in (self.temperature_grid, self.flame, self.glow_grid, self.color_grid, self.glow_rgb):
             if g is not None and (abs(g.voxel_size - self.density.voxel_size) > 1e-9 * self.density.voxel_size
                                   or np.abs(np.subtract(g.translation, self.density.translation)).max()
                                   > 1e-6 * self.density.voxel_size):
@@ -155,11 +162,30 @@ def bb_table() -> np.ndarray:
     return _BB
 
 
-def _leaf_rows(g: Grid, keys: dict, rows: int) -> np.ndarray:
-    out = np.zeros((rows, 512), np.float32)
-    for n, t in enumerate(np.asarray(g.tiles, np.int64)):
-        out[keys[tuple(t)]] = np.asarray(g.blocks[n], np.float32).reshape(512)
+def _leaf_rows(g: Grid, keys: dict, rows: int, spare: tuple | float = 0.0) -> np.ndarray:
+    """The grid's values by leaf row, 0 (or ``spare``, for colours) where it has no leaf."""
+    out = np.zeros((rows, 512, *np.shape(spare)), np.float32)
+    out[...] = spare
+    if len(g.tiles):
+        out[[keys[tuple(t)] for t in np.asarray(g.tiles, np.int64)]] = np.asarray(g.blocks, np.float32).reshape(-1, *out.shape[1:])
     return out
+
+
+def _power(vol: Volume, dens, temp, flame, glow, rgb) -> np.ndarray:
+    """About how much light each leaf gives (volume.slang vol_emit + vol_glow at its voxels): what light samples go by."""
+    p = np.zeros(len(dens))
+    if vol.blackbody > 0:
+        t = float(vol.temperature) + (float(vol.temperature_scale) * temp.astype(np.float64) if vol.temperature_grid is not None else 0.0)
+        t = np.where(np.broadcast_to(t, dens.shape) >= BB_MIN_K, t, 0.0)
+        b = float(vol.blackbody) * (flame if vol.flame is not None else np.ones_like(dens))
+        p += (np.where((t > 0) & (b > 0), 1.0 + b * (t**4 - 1.0), 0.0) * (5.670373e-8 * 1.0e-6 / np.pi)).sum(1) * float(np.mean(vol.blackbody_tint))
+    if rgb is not None:
+        p += rgb[..., 3:].astype(np.float64).mean(-1).sum(1)
+    elif glow is not None:
+        a, b = (np.maximum(np.asarray(c, float), 0.0).mean() for c in (vol.glow_color, vol.glow_color2))
+        g = glow.astype(np.float64)
+        p += ((a + (b - a) * np.clip(g, 0.0, 1.0)) * g).sum(1) * float(vol.glow)
+    return p * float(vol.density.voxel_size) ** 3
 
 
 def empty_tree():
@@ -171,7 +197,7 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     density / temperature / flame voxel rows (512 a leaf), colours and their spectra, the blackbody table."""
     if vol is None:
         return empty_tree()
-    grids = [vol.density] + [g for g in (vol.temperature_grid, vol.flame, vol.glow_grid) if g is not None]
+    grids = [vol.density] + [g for g in (vol.temperature_grid, vol.flame, vol.glow_grid, vol.color_grid, vol.glow_rgb) if g is not None]
     keys: dict = {}
     for g in grids:
         for t in np.asarray(g.tiles, np.int64):
@@ -182,8 +208,15 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     dens = _leaf_rows(vol.density, keys, rows)
     temp = _leaf_rows(vol.temperature_grid, keys, rows) if vol.temperature_grid is not None else np.zeros((1, 512), np.float32)
     flame = _leaf_rows(vol.flame, keys, rows) if vol.flame is not None else np.zeros((1, 512), np.float32)
-    glow = None
-    if vol.glow > 0:
+    glow = rgb = None
+    if vol.color_grid is not None or vol.glow_rgb is not None:
+        own = tuple(np.clip(np.asarray(vol.color, float), 0.0, 1.0))
+        rgb = np.zeros((rows, 512, 6), np.float32)
+        rgb[..., :3] = np.clip(_leaf_rows(vol.color_grid, keys, rows, own), 0.0, 1.0) if vol.color_grid is not None else own
+        if vol.glow_rgb is not None:
+            rgb[..., 3:] = np.maximum(_leaf_rows(vol.glow_rgb, keys, rows, (0.0, 0.0, 0.0)), 0.0) * float(unit_scale)
+            glow = rgb[..., 3:].max(-1)
+    elif vol.glow > 0:
         src = {"density": vol.density, "temperature": vol.temperature_grid, "flame": vol.flame, "glow": vol.glow_grid}[vol.glow_from]
         if src is not None:
             glow = np.maximum(dens if src is vol.density else _leaf_rows(src, keys, rows), 0.0)
@@ -241,6 +274,13 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     t.temp = temp.reshape(-1)
     t.flame = flame.reshape(-1)
     t.glow = None if glow is None else glow.reshape(-1)
+    t.rgb = None if rgb is None else np.concatenate([rgb[..., :3], np.zeros_like(rgb[..., :1]), rgb[..., 3:], np.zeros_like(rgb[..., :1])], -1).reshape(-1, 4)
+    power = np.zeros(tuple(dim[::-1]))
+    power[idx[:, 2], idx[:, 1], idx[:, 0]] = _power(vol, dens, temp, flame, glow, rgb)[rows_of]
+    t.power = np.where(maj > 0, power, 0.0).reshape(-1)
+    top = max(float(t.power.max()), 1e-300)
+    leaves = float((t.power / top).sum()) ** 2 / max(float(((t.power / top) ** 2).sum()), 1e-300)  # about how many share the light
+    t.deep = 8.0 * float(vol.density.voxel_size) * max(leaves, 1.0) ** (1.0 / 3.0)
     t.glow_colour, t.glow_colour2 = (tuple(float(max(c, 0.0)) for c in x) for x in (vol.glow_color, vol.glow_color2))
     t.glow_strength = float(vol.glow) * float(unit_scale)
     t.has_t = int(vol.temperature_grid is not None)

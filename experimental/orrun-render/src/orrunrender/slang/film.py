@@ -18,6 +18,7 @@ import time
 import numpy as np
 import slangpy as spy
 
+from .. import matgraph
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 10  # float channel slots per instance (field_layout.NF)
@@ -74,8 +75,11 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_en_tri": np.zeros((1, 4), np.int32), "g_en_v": f4, "g_en_n": f4, "g_en_p": f4,
         "g_en_s": np.zeros((7, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
+        "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_lc": np.zeros(1, np.float32),
+        "g_vol_li": np.zeros((1, 2), np.int32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_portal": np.zeros((1, 4), np.float32),
+        "g_mg_m": np.full((1, 4), -1, np.int32), "g_mg_u": np.zeros(1, np.float32), "g_mg_v": np.zeros(1, np.int32), "g_mg_a": f4,
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -315,6 +319,7 @@ class FilmRenderer(SlangRenderer):
         self._wet(scene, a)
         self._hole(scene, a)
         self._glow(scene, a)
+        self._graph(scene, a)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -335,9 +340,17 @@ class FilmRenderer(SlangRenderer):
         # OpenPBR geometry_opacity tiles: rays and shadow rays step through cut-outs the way they pass thin walls
         thin = thin or any("openpbr_mask" in getattr(f.bricks.levels[0], "tiles", {}) for f in scene.fields) \
             or any(m.bsdf is not None and getattr(m, "opacity", 1.0) < 1.0 for m in scene.materials)
+        thin = thin or any(g is not None and g.passes for g in matgraph.graphs(scene))
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
                        "g_px_angle": self._px,
                        "g_thin": int(thin)}
+
+    def _graph(self, scene, a: dict) -> None:
+        """Looks made of nodes (matgraph.py)."""
+        self.graph_name, self.graph_code, which = matgraph.program(scene)
+        if self.graph_name:
+            a.update(matgraph.arrays(scene, which))
+            self.has_sss = self.has_sss or any(g is not None and g.subsurface for g in matgraph.graphs(scene))
 
     def _motion(self, scene, arrays: dict, a: dict) -> None:
         """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =
@@ -679,6 +692,7 @@ class FilmRenderer(SlangRenderer):
         v = np.zeros(max(len(ts), 1), VOL_DT)
         fx = np.zeros((4 * len(v), 4), np.float32)
         cells = rows = 0
+        self.vol_tint = any(t.rgb is not None for t in ts)
         parts: dict[str, list] = {k: [] for k in ("leaf", "maj", "dens", "temp", "flame", "glow")}
         for i, t in enumerate(ts):
             n = len(t.dens)
@@ -687,7 +701,7 @@ class FilmRenderer(SlangRenderer):
                 parts[k].append(getattr(t, k).astype(np.float32))
             for k, on in (("temp", t.has_t), ("flame", t.has_f), ("glow", t.glow is not None)):
                 parts[k].append(getattr(t, k).astype(np.float32) if on else np.zeros(n, np.float32))
-            fx[4 * i:4 * i + 3] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0))
+            fx[4 * i:4 * i + 4] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0), (float(t.rgb is not None), t.deep, 0.0, 0.0))
             cells += len(t.leaf)
             rows += n // 512
             if cells > 1 << 24:
@@ -708,7 +722,31 @@ class FilmRenderer(SlangRenderer):
                 else:
                     a[f"g_vol_{k}"] = np.zeros(1, np.float32)
             a["g_bb_tab"] = np.asarray(ts[0].bb_tab, np.float32).reshape(-1, 4)
+            if self.vol_tint:
+                a["g_vol_rgb"] = np.concatenate([t.rgb if t.rgb is not None else np.zeros((2 * len(t.dens), 4), np.float32) for t in ts])
+            self._volume_lights(ts, a)
         a["g_vol"], a["g_vol_fx"] = v, fx
+
+    def _volume_lights(self, ts: list, a: dict) -> None:
+        """The leaves of glowing gas that light samples pick (volume.slang vol_light)."""
+        power = np.concatenate([t.power for t in ts])
+        total = float(power.sum())
+        self.vol_light = bool(self.gas_light and total > 0.0 and np.isfinite(total))
+        if not self.vol_light:
+            return
+        lit = np.nonzero(power > 0.0)[0]
+        chance = power[lit] / total
+        first = np.cumsum([0, *(len(t.power) for t in ts)])
+        vol = np.searchsorted(first, lit, side="right") - 1
+        a["g_vol_li"] = np.concatenate([[[len(lit), 0]], np.stack([vol, lit - first[vol]], 1)]).astype(np.int32)
+        a["g_vol_lc"] = np.concatenate([[0.0], np.cumsum(chance)]).astype(np.float32)
+        a["g_vol_lc"][-1] = 1.0
+        lp = np.zeros(len(power), np.float32)
+        lp[lit] = chance * (np.array([t.inv_vs for t in ts])[vol] / 8.0) ** 3
+        a["g_vol_lp"] = lp
+
+    # surfaces find glowing gas with light samples (off: by their own rays alone, the slow reference)
+    gas_light = os.environ.get("ORRUNRENDER_GAS_LIGHT", "1") != "0"
 
     def _hole(self, scene, a: dict) -> None:
         from .. import volume as volume_mod
@@ -900,12 +938,16 @@ class FilmRenderer(SlangRenderer):
         if getattr(self, "vol_white", False):
             src += "#define FILM_VOL_RR 0\n"
             name += "_vw"
-        mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
+        film = '#include "film.slang"\n'
+        if getattr(self, "graph_name", ""):
+            head, _, code = self.graph_code.partition("//@@\n")
+            name, src, film = f"{name}_{self.graph_name}", src + head, film + code
+        mod = self.dev.load_module_from_source(name, src + film)
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
             # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
             rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
-                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + '#include "film.slang"\n')
+                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + film)
             rprog = self.link([rmod], ["film_rg"])
             pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=self.rt_recursion,
                                                         max_ray_payload_size=16)
@@ -965,15 +1007,19 @@ class FilmRenderer(SlangRenderer):
         lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
         sph = bool(self.light_spherical)
         vols, glow = int(getattr(self, "vol_count", 1)), bool(getattr(self, "vol_glow", False))
-        if not (hair or shells or sph or vols > 1 or glow) and fields:
+        tint = bool(getattr(self, "vol_tint", False))
+        # (rays bend near a black hole and jump at a portal: there a light sample and a ray don't mean the same way)
+        gas = bool(getattr(self, "vol_light", False)) and not getattr(self, "has_hole", False) and not getattr(self, "has_portals", False)
+        if not (hair or shells or sph or vols > 1 or glow or tint or gas) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
-            f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n")
+            f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
+            f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n")
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.
@@ -986,7 +1032,10 @@ class FilmRenderer(SlangRenderer):
             return -1
         used = {1: pm["metallic"], 2: pm["transmission"], 4: pm["coat_w"], 8: pm["sheen_w"], 16: pm["tf_w"],
                 32: np.maximum(pm["aniso"], pm["coat_aniso"]), 64: pm["diff_rough"], 128: pm["disp_vd"]}
-        return sum(bit for bit, v in used.items() if np.any(np.asarray(v) != 0.0))
+        bits = sum(bit for bit, v in used.items() if np.any(np.asarray(v) != 0.0))
+        for g in matgraph.graphs(self.scene):
+            bits |= 0 if g is None else g.lobe_bits
+        return bits
 
     # film v2: leave brick-field code out of the program for a scene of meshes only (ORRUNRENDER_MESH_ONLY=0: keep it)
     mesh_only = os.environ.get("ORRUNRENDER_MESH_ONLY", "1") != "0"

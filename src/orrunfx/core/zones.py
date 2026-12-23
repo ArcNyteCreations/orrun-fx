@@ -75,7 +75,7 @@ def _size(v: Any) -> int:
         n = v.vertex_point.nbytes + v.prim_start.nbytes + v.prim_closed.nbytes
         for d in (*v.attribs.values(), *v.groups.values()):
             n += sum(a.nbytes for a in dict.values(d))
-        return n + 256
+        return n + 256 + sum(_size(r) for r in v.refs)
     if isinstance(v, Bundle):
         return 256 + 256 * sum(len(getattr(v, f)) for f in G._BUNDLE_FIELDS)
     if isinstance(v, dict):
@@ -475,6 +475,8 @@ def _take(g: Geometry, points: np.ndarray, prims: np.ndarray) -> Geometry:
     out.vertex_point = np.searchsorted(points, g.vertex_point[verts]).astype(np.int64)
     out.prim_start = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
     out.prim_closed = g.prim_closed[prims]
+    if g.refs:
+        out.refs = g.refs
     return out
 
 
