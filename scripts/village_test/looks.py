@@ -202,11 +202,11 @@ def straw(kind="roof"):
     p, a, t = P(), at(), tone()
     n = facing()
     k = a.y
-    c = rgb(t) * (0.45 + 1.05 * k)
+    c = rgb(t) * (0.70 + 0.95 * k)
     c = V.mix(c, vec(0.30, 0.225, 0.115), smooth(0.88, 0.99, a.z) * 0.55)  # a few still gold
     if kind == "roof":
         wet = noise(vec(p.x * 1.6, p.y * 0.7, p.z * 0.7), 4.0, 0.55)
-        c = c * (0.62 + 0.70 * wet)
+        c = c * (0.75 + 0.55 * wet)
         m = smooth(0.60, 0.80, noise(p * 2.2, 5.0, 0.62) + t.w * 0.3)
         c = V.mix(c, vec(0.060, 0.070, 0.022) * (0.4 + 1.1 * k), m * 0.8)
         c = c * (0.55 + 0.45 * smooth(0.0, 0.7, a.x))  # the tucked-in end is dirty
@@ -217,7 +217,7 @@ def mass():
     """What the straw lies on, and the roof seen from inside."""
     p, n = P(), facing()
     tex = _pic("thatch", vec(p.x / 0.9, (p.z + f("abs", p.y) * 0.4) / 0.9))
-    c = vec(0.135, 0.095, 0.052) * rgb(tex) / GREY * (0.6 + 0.7 * noise(p * 2.0, 3.0))
+    c = vec(0.215, 0.165, 0.105) * rgb(tex) / GREY * (0.6 + 0.7 * noise(p * 2.0, 3.0))
     return surface("straw bed", c, 0.9, bumped(tex.w, V.const(1.0), V.const(0.014), n), 0.2)
 
 
