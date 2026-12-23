@@ -1,0 +1,171 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 26,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": "cpu",
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "cloth_unified": true,
+    "sims_together": true,
+    "rigid_engine": "slang",
+    "hair_engine": "slang",
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [
+    {
+      "name": "strap",
+      "start": [
+        0,
+        0,
+        1.0
+      ],
+      "end": [
+        0,
+        0,
+        0.8
+      ],
+      "width": 0.025,
+      "material": "leather",
+      "across": [
+        1,
+        0,
+        0
+      ],
+      "resolution": 0.0125,
+      "solver": "cloth",
+      "pin": "",
+      "group": "",
+      "path": [],
+      "holes": []
+    }
+  ],
+  "hardware": [
+    {
+      "name": "buckle",
+      "position": [
+        0,
+        0,
+        0.778
+      ],
+      "half_extents": [
+        0.025,
+        0.004,
+        0.02
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "material": "brass",
+      "density": null,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "solver": "cloth",
+      "pin": "",
+      "group": "",
+      "shape": "box",
+      "bar": 0.004,
+      "slots": 1,
+      "fixed": false,
+      "prong": 0.0,
+      "keys": [],
+      "source": "",
+      "prim": "",
+      "points": [],
+      "triangles": [],
+      "scale": 1.0,
+      "looks": [],
+      "face_look": [],
+      "render_points": [],
+      "render_triangles": []
+    }
+  ],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [
+    {
+      "object": "strap",
+      "where": "start",
+      "target": "world",
+      "stiffness": null,
+      "length": 0.02,
+      "gather": 1.0,
+      "slide_to": null,
+      "release": null,
+      "path": null
+    },
+    {
+      "object": "strap",
+      "where": "end",
+      "target": "buckle",
+      "stiffness": null,
+      "length": 0.0,
+      "gather": 1.0,
+      "slide_to": null,
+      "release": null,
+      "path": null
+    }
+  ],
+  "joints": [],
+  "coupling": [],
+  "sim_scene": null,
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
+  "graph": null,
+  "anim": null
+}
