@@ -194,7 +194,7 @@ WEIGHTS = {"tripod": 0.0, "dolly": 0.4, "crane": 0.9, "steadicam": 0.7, "car mou
     "dead": (n("Free play", "", 0.0, 1.0, (0.0, 0.5), 0.01, 2, "How far it may wander before the operator moves, as a share of half the picture"), 0.05),
     "lead": (n("Leads by", "s", 0.0, 10.0, (0.0, 1.0), 0.05, 2, "Leaves room in front of something that moves"), 0.0),
     "amount": (n("Amount", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "0 leaves the aim as it was; key it to hand over"), 1.0),
-}, wired=("point", "at_x", "at_y", "amount"), summary="Keeps {follow} in frame")  # fmt: skip
+}, wired=("point", "at_x", "at_y", "amount"), summary="Held by hand[, keeps {follow} in frame|follow]")  # fmt: skip
 def _operator(ctx, p):
     """A person behind the camera: follows a pick a moment late, pans a little past it and corrects."""
 
