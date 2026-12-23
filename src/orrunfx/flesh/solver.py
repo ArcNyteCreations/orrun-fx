@@ -42,8 +42,9 @@ class TissueSolver:
         self.W /= np.maximum(self.W.sum(1, keepdims=True), 1e-12)
         self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
         self.faces = triangles(ch)
-        self.bind = Bind(self.rest, model.born, model.tet, -vertex_areas_normals(self.rest, self.faces)[1])
         self.relax = Relax(self.rest, self.faces, reach=0.015)
+        area, n = vertex_areas_normals(self.rest, self.faces)
+        self.bind = Bind(self.rest, model.born, model.tet, -self.relax.together(n * area[:, None]))
         self.rig_names = [m.name for m in ch.muscles]
         self.rows = effort_map(model.names, self.rig_names)
         self.core = None

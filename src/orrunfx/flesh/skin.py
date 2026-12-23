@@ -110,6 +110,11 @@ class Relax:
         smooth = self._smooth(self.rest)
         self.offset = np.einsum("nji,nj->ni", self._frame(smooth), self.rest - smooth)
 
+    def together(self, n) -> np.ndarray:
+        """Unit normals from area-weighted ones, the same for points at one place: a texture seam splits the skin there."""
+        n = np.stack([np.bincount(self.weld, n[:, k]) for k in range(3)], 1)[self.weld]
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
     def _smooth(self, p, steps=None):
         for _ in range(self.steps if steps is None else steps):
             p = self.S @ p

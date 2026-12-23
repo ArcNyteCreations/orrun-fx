@@ -11,7 +11,7 @@ from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
 from orrunfx.flesh.geom import volume
 from orrunfx.flesh.groin import Groin
 from orrunfx.flesh.model import TissueModel, TissueSettings
-from orrunfx.flesh.skin import Bind
+from orrunfx.flesh.skin import Bind, Relax
 
 
 @pytest.fixture(scope="module")
@@ -224,3 +224,17 @@ def test_lying_on_one_side_goes_by_how_the_body_was_made():
     assert turn[:2] == pytest.approx([0, 0], abs=1e-6) and 0 < turn[2] < 10 and turn[3] == 10
     a, leg = 0.28 / 2 - 0.08, np.hypot(0.28 / 2 - 0.08, 0.8)
     assert 0.08 + leg * np.sin(np.arctan2(a, 0.8) - np.radians(turn[2])) + 0.14 == pytest.approx(0.21)
+
+
+def test_a_texture_seam_stays_shut():
+    """Two sheets that meet at an angle along x = 60 mm, each with its own copy of the points there."""
+    x, tet = _block(0, 12)
+    (a, fa), (c, fc) = _plate(0.04, 0.0601, 0.001, 0.042), _plate(0.06, 0.08, 0.001, 0.042)
+    c[:, 2] -= 0.8 * (c[:, 0] - 0.06)
+    p, f = np.concatenate([a, c]), np.concatenate([fa, fc + len(a)])
+    fn = np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]])
+    n = np.stack([np.bincount(f.ravel(), np.repeat(fn[:, k], 3), len(p)) for k in range(3)], 1)
+    q = Bind(p, x, tet, -Relax(p, f).together(n))(x + np.random.default_rng(5).normal(0, 0.002, x.shape))
+    i = np.nonzero(np.abs(a[:, 0] - 0.06) < 1e-9)[0]
+    j = len(a) + np.nonzero(np.abs(c[:, 0] - 0.06) < 1e-9)[0]
+    assert len(i) == len(j) > 30 and np.allclose(p[i], p[j]) and np.abs(q[i] - q[j]).max() < 1e-9
