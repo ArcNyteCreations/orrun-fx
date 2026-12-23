@@ -14,7 +14,7 @@ from . import value_nodes as VN
 from . import values as V
 from .geometry import CLASSES, Geometry, GeometryError
 from .nodegraph import GraphError, Socket, node
-from .params import ParamSpec
+from .params import LinesSpec, ParamSpec
 from .scene_nodes import stamp
 from .value_geo_nodes import GEO, geo_node
 from .value_nodes import choice, num, value_node, whole, words
@@ -54,7 +54,7 @@ def typed(text: str) -> str:
     return re.sub(r"\\([nt\\])", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}[m[1]], text)
 
 
-@value_node("text_text", "Text", options={"text": (ParamSpec("Text", text=True, max_len=20_000, help="\\n starts a new line, \\t is a tab"), "")},
+@value_node("text_text", "Text", options={"text": (LinesSpec("Text", text=True, max_len=20_000, help="\\n starts a new line, \\t is a tab"), "")},
             outs=(TEXT,), category="text", summary="A text[: {text}]")  # fmt: skip
 def _text(S, p, ctx):
     """A text to use in more than one place, or to put together with others."""
@@ -117,7 +117,7 @@ def filled(form: str, numbers: list[tuple[str, float]], texts: list[str]) -> str
 
 
 @node("text_format", "Fill In Text", "text", "attribute", inputs=[Socket("form", "text"), *(Socket(k, "value") for k in "abcd"), Socket("texts", "text", multi=True)],
-      outputs=[TEXT], params={"form": ParamSpec("Text", text=True, max_len=20_000, help="{} takes the next thing wired in, {a} the value at a; {a:.2f} with two decimals")},
+      outputs=[TEXT], params={"form": LinesSpec("Text", text=True, max_len=20_000, help="{} takes the next thing wired in, {a} the value at a; {a:.2f} with two decimals")},
       defaults={"form": "{}"}, summary="A text with values filled in")  # fmt: skip
 def _format(ctx, inputs, p):
     """Writes values and texts into a text: Frame {a:04} or {a:.1f} m. For labels, counters and file names."""
@@ -290,24 +290,99 @@ def _names(G, S, p, ctx):
     return listed(got, "name"), V.const(float(len(got)), "integer")
 
 
+FONT_HELP = "A .ttf, .otf, .ttc or .woff file, or one that comes with the app: Inter, Rajdhani, Cinzel, EB Garamond; empty: Inter"
+
+
 # -- text as shapes -----------------------------------------------------------------------------------------------------------------
 @geo_node("text_shape", "Text to Shape", {"text": words("Text", "Text", "\\n starts a new line", 20_000), "size": num("Size", 1.0, 1e-4, 1e5, (0.05, 5.0), unit="m", help="How high a line is")}, {
     "make": (choice("Make", ("solid", "faces", "curves")), "solid"), "deep": (num("Depth", 0.1, 0.0, 1e4, (0.0, 1.0), unit="m", help="For solid").spec, 0.1),
-    "font": (ParamSpec("Font", text=True, max_len=4096, help="A .ttf, .otf, .ttc or .woff file; empty: Inter"), ""),
+    "font": (ParamSpec("Font", text=True, max_len=4096, help=FONT_HELP), ""),
     "across": (choice("Line up", ("left", "middle", "right", "justify", "spread")), "left"), "up": (choice("Height 0 at", ("first line", "top", "middle", "last line", "bottom")), "first line"),
     "spacing": (num("Letter spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "words": (num("Word spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "lines": (num("Line spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0),
     "width": (num("Box width", 0.0, 0.0, 1e6, (0.0, 10.0), unit="m", help="Lines break to fit; 0: they don't").spec, 0.0), "height": (num("Box height", 0.0, 0.0, 1e6, (0.0, 10.0), unit="m", help="0: as high as it needs").spec, 0.0),
     "over": (choice("Too much text", ("overflow", "shrink", "cut"), help="When the box is too low"), "overflow"), "pivot": (choice("Pivot", tuple(L.PIVOTS), help="The point of each letter to turn it about"), "middle"),
-    "kerning": (ParamSpec("Kerning", toggle=True, help="Close the gaps in pairs like AV, as the font asks"), True), "smooth": (whole("Smoothness", 8, 1, 64, help="Steps in each bend").spec, 8)},
+    "kerning": (ParamSpec("Kerning", toggle=True, help="Close the gaps in pairs like AV, as the font asks"), True), "smooth": (whole("Smoothness", 8, 1, 64, help="Steps in each bend").spec, 8),
+    "marks": (ParamSpec("Read marks", toggle=True, help="[b]bold[/b], [i]italic[/i], [u]underlined[/u], [sc]Small Capitals[/sc], [c1] to [c9] a number kept as the attribute style, [k=0.1] more room, [/] ends the last"), False),
+    "slant": (num("Slant", 0.0, -5.0, 5.0, (-1.0, 1.0), help="Leans the letters").spec, 0.0), "thicker": (num("Thicker", 0.0, -1e4, 1e4, (-0.05, 0.05), unit="m", help="Grows each letter's outline on all sides; below 0: thinner").spec, 0.0),
+    "edge": (num("Rounded edge", 0.0, 0.0, 1e4, (0.0, 0.1), unit="m", help="For solid: the sides swell out this far in a quarter circle").spec, 0.0), "edge_steps": (whole("Edge steps", 4, 1, 64).spec, 4),
+    "bold_font": (ParamSpec("Bold font", text=True, max_len=4096, help="For [b]; empty: the font's own bold, or made from it"), ""),
+    "italic_font": (ParamSpec("Italic font", text=True, max_len=4096, help="For [i]; empty: made from the font"), ""),
+    "both_font": (ParamSpec("Bold italic font", text=True, max_len=4096, help="For both; empty: made from the others"), ""),
+    "small": (num("Small capitals", 0.75, 0.01, 10.0, (0.5, 1.0), help="How big beside capitals").spec, 0.75),
+    "line_at": (num("Underline height", 0.0, -10.0, 10.0, (-0.2, 0.8), help="In lines, from its usual place").spec, 0.0), "line_thick": (num("Underline thickness", 0.05, 1e-4, 10.0, (0.01, 0.2), help="In lines").spec, 0.05)},
           geos=(), outs=(GEO, Socket("rest", "text")), category="geometry", cls="geometry", copies=True, summary="A {make} text, {size} high")  # fmt: skip
 def _shape(G, S, p, ctx):
     """Makes a text a shape: solid letters, flat faces or curves. Each letter is a light copy with its number, line, word and pivot, so
     letters can fly in, turn or fall one by one. What doesn't fit the box comes out as rest."""
-    size = one(S["size"], "the size")
+    size = max(one(S["size"], "the size"), 1e-6)
     f = L.face(p["font"])
     text = S["text"] if ctx_wired(S["text"], p["text"]) else typed(p["text"])
-    page = L.lay_out(f, text, max(size, 1e-6), p["spacing"], p["words"], p["lines"], p["across"], p["up"], (p["width"], p["height"]), p["over"], p["kerning"])
-    return L.text_geometry(f, page, p["make"], int(p["smooth"]), float(p["deep"]), p["pivot"]), page.rest
+    st = None
+    if p["marks"]:
+        text, how = L.marked(text.replace("\r\n", "\n").replace("\r", "\n"))
+        st = styles_of(p["font"], how, p["bold_font"], p["italic_font"], p["both_font"], p["small"])
+    page = L.lay_out(f, text, size, p["spacing"], p["words"], p["lines"], p["across"], p["up"], (p["width"], p["height"]), p["over"], p["kerning"], st)
+    cut = L.Cut(p["slant"], p["thicker"], p["edge"], int(p["edge_steps"]), p["line_at"], p["line_thick"])
+    return L.text_geometry(f, page, p["make"], int(p["smooth"]), float(p["deep"]), p["pivot"], cut), L.remarked(page.rest, st.marks[len(text) - len(page.rest) :]) if st else page.rest
+
+
+def styles_of(font: str, how, bold: str = "", italic: str = "", both: str = "", small: float = 0.75) -> L.Styles:
+    """How marked letters look, with the font's own bold where it has one."""
+    own = f"{font.strip() or 'Inter'} Bold"
+    thick = L.face(bold) if bold.strip() else L.face(own) if L.own_files(own) else None
+    return L.Styles(how, thick, L.face(italic) if italic.strip() else None, L.face(both) if both.strip() else None, small)
+
+
+@geo_node("text_along_curve", "Text along Curve", {"start": num("Start", 0.0, soft=(-1.0, 1.0), unit="m", help="How far along the curve the text's 0 lies"), "up": VN.vec3("Up", (0.0, 0.0, 1.0), help="Which way the letters stand")}, {
+    "across": (choice("Line up", ("start", "middle", "end"), help="Where on the curve the text's 0 lies"), "start")},
+          geos=(GEO, Socket("curve", "geometry")), category="geometry", cls="geometry", copies=True, summary="Letters along a curve")  # fmt: skip
+def _along(G, S, p, ctx):
+    """Lays a text's letters (or any copies) along a curve: how far right a letter is becomes how far along it stands, how high it
+    is stays its height. Letters past an end go straight on. Bends each letter's place, not the letter."""
+    from . import instances as I
+    g, c = G["geometry"], G["curve"]
+    if c is None:
+        raise GeometryError("nothing is wired into 'curve'")
+    if not I.is_copy(g).any():
+        raise GeometryError("it needs copies: a Text to Shape, or Split into Copies")
+    if not c.count("prim"):
+        raise GeometryError("there is no curve in what is wired into 'curve'")
+    Q = np.asarray(c.P[c.prim_points(0)], float)
+    if c.prim_closed[0]:
+        Q = np.r_[Q, Q[:1]]
+    step = np.linalg.norm(np.diff(Q, axis=0), axis=1)
+    Q = Q[np.r_[True, step > 1e-12]]
+    if len(Q) < 2:
+        raise GeometryError("the curve has no length")
+    step = np.linalg.norm(np.diff(Q, axis=0), axis=1)
+    s = np.r_[0.0, np.cumsum(step)]
+    mid = np.asarray(g.read("point", "pivot"), float)[:, 0] if g.has_attrib("point", "pivot") else np.zeros(g.count("point"))
+    x = np.asarray(g.P)[:, 0] + mid + one(S["start"], "the start") + {"start": 0.0, "middle": 0.5, "end": 1.0}[p["across"]] * s[-1]
+    k = np.clip(np.searchsorted(s, x, side="right") - 1, 0, len(step) - 1)
+    T = (Q[1:] - Q[:-1]) / step[:, None]
+    tangents = np.r_[T[:1], T[:-1] + T[1:], T[-1:]]  # (at the curve's points, so letters turn smoothly round a bend)
+    u = np.clip((x - s[k]) / step[k], 0.0, 1.0)[:, None]
+    t = (1.0 - u) * tangents[k] + u * tangents[k + 1]
+    t = np.where(np.linalg.norm(t, axis=1, keepdims=True) > 1e-9, t, T[k])
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    at = Q[k] + T[k] * (x - s[k])[:, None]
+    want = V.constant(S["up"])
+    if want is None:
+        raise V.ValueError_("up is one direction for the whole text")
+    want = np.broadcast_to(np.asarray(want, float), (3,))
+    up = want - t * (t @ want)[:, None]
+    if (np.linalg.norm(up, axis=1) < 1e-6).any():
+        raise GeometryError("the curve runs along Up somewhere; choose another direction for Up")
+    up /= np.linalg.norm(up, axis=1, keepdims=True)
+    out = np.cross(t, up)
+    R = np.stack([t, up, out], 1)  # rows: where the letter's x, y and z go
+    M4 = np.zeros((len(x), 4, 4))
+    M4[:, 3, 3] = 1.0
+    A = I.axes(g)
+    M4[:, :3, :3] = np.einsum("nij,njk->nik", np.swapaxes(R, 1, 2), A)
+    PZ = np.asarray(g.P)
+    M4[:, :3, 3] = at + up * PZ[:, 1:2] + out * PZ[:, 2:3] - t * mid[:, None]
+    return I.place(g, M4)
 
 
 def ctx_wired(got: str, typed_in: str) -> bool:
@@ -333,7 +408,7 @@ def _register() -> None:
     from . import nodegraph
 
     nodegraph.KEY_EXTRA["text_file"] = stamp("file")
-    nodegraph.KEY_EXTRA["text_shape"] = stamp("font")
+    nodegraph.KEY_EXTRA["text_shape"] = stamp("font", "bold_font", "italic_font", "both_font")
 
 
 _register()

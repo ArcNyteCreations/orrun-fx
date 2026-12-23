@@ -1,6 +1,9 @@
 """D1 relief gate (docs/plans/data-fitted-hand-d1.md): the shipped skin relief, made on a flat patch on the CPU and
 shaded, against the texture statistics of the three Commons reference photos. No render, no GPU."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -8,6 +11,11 @@ pytest.importorskip("PIL.Image")
 pytest.importorskip("scipy")
 
 from orrunrender.bench import relief_fit as F  # noqa: E402
+
+# The photos' envelopes, measured by main() below from Commons' 3840 px copies, the ones relief_fit.D1_MEASURED was scored
+# on (the full-size files score up to 0.3 higher, with the same relief). Saved, since Wikimedia limits downloads from
+# shared addresses such as CI's
+TARGETS = Path(__file__).parent / "data" / "relief_photo_targets.json"
 
 
 def test_patch_is_the_recipes_relief():
@@ -35,22 +43,31 @@ def test_envelope_takes_its_own_relief_and_refuses_flat_skin():
     assert lo_flat > 2 * F.Z_MAX
 
 
-@pytest.fixture(scope="module")
-def photos():
-    from orrunrender.bench import fr7, fr7_grown
-
-    got = fr7_grown.load_photos(fr7._fetch, fr7.cache_dir() / "photos", log=print)
-    missing = set(fr7_grown.PHOTOS) - set(got)
-    assert not missing, f"Commons photos did not download: {sorted(missing)} (network; the CI doctor re-runs it)"
-    return got
-
-
-def test_shipped_relief_against_the_commons_photo_envelopes(photos):
+def test_shipped_relief_against_the_commons_photo_envelopes():
     """The target is every photo inside Z_MAX; D1 reached it on the back of the hand only (relief_fit.D1_MEASURED,
     the misses are on the fit board for D3). This holds the relief to no worse than that, and the back of the hand
     inside the target."""
-    rows = F.gate(photos)
+    rows = F.gate(json.loads(TARGETS.read_text(encoding="utf-8")))
     print({k: (v["scale"], v["max_z"], v["pass"], v["z"]) for k, v in rows.items()})
     worse = {k: v for k, v in rows.items() if not v["no_worse"]}
     assert not worse, worse
     assert rows["back_of_hand"]["pass"], rows["back_of_hand"]
+
+
+def main() -> None:
+    """Measure the photos again (after a change to relief_fit's statistics, crops or photos)."""
+    from PIL import Image
+
+    from orrunrender.bench import fr7, fr7_grown
+
+    got = {}
+    for name in F.PHOTO_OF.values():
+        folder, file = fr7_grown.PHOTOS[name][0].split("/commons/")[1].rsplit("/", 1)
+        url = f"https://thumb.wikimedia.org/wikipedia/commons/thumb/{folder}/{file}/3840px-{file}"
+        path = fr7_grown._fetch_patiently(fr7._fetch, url, fr7.cache_dir() / "photos-3840" / file)
+        got[name] = np.asarray(Image.open(path).convert("RGB"), np.uint8)
+    TARGETS.write_text(json.dumps(F.targets_of(got), indent=1) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

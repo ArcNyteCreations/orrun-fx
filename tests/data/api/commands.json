@@ -1,5 +1,5 @@
 {
- "api": "1.14",
+ "api": "1.16",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -180,6 +180,12 @@
    "b": "required",
    "garment": "required",
    "stiffness": "optional"
+  },
+  "add_to_window": {
+   "at": "optional",
+   "params": "optional",
+   "part": "required",
+   "window": "required"
   },
   "anim_bake": {
    "end": "optional",
@@ -1269,6 +1275,16 @@
    "size": "optional",
    "surface": "optional"
   },
+  "create_window": {
+   "faces": "optional",
+   "follow_camera": "optional",
+   "kind": "optional",
+   "look": "optional",
+   "name": "optional",
+   "position": "optional",
+   "size": "optional",
+   "title": "optional"
+  },
   "create_wired_node": {
    "input": "optional",
    "name": "optional",
@@ -2117,6 +2133,7 @@
   "list_sound_materials": {},
   "list_stitch_styles": {},
   "list_weather_presets": {},
+  "list_windows": {},
   "load_scene": {
    "path": "required"
   },
@@ -2172,6 +2189,10 @@
    "node": "required",
    "part": "required",
    "to": "optional"
+  },
+  "move_in_window": {
+   "node": "required",
+   "to": "required"
   },
   "move_network_items": {
    "boxes": "optional",
@@ -3154,6 +3175,9 @@
   "swap_node": {
    "node": "required",
    "type": "required"
+  },
+  "take_from_window": {
+   "node": "required"
   },
   "terrain_build": {
    "cell": "optional",

@@ -7,7 +7,9 @@ import pytest
 
 from orrunfx.cloth.gate import check, run_gate
 
-pytestmark = pytest.mark.slow
+# The gate's 84 frames are one fixture: 240 to 360 s on GitHub's machines, over 570 on a slow and busy one, where the suite's
+# 600 s limit took the whole test process down (twice, 2026-12-23).
+pytestmark = [pytest.mark.slow, pytest.mark.timeout(1200)]
 CHECKS = 10
 
 

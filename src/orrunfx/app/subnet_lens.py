@@ -12,10 +12,12 @@ from __future__ import annotations
 import dataclasses
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton
 
 from ..core import nets as NETS
 from ..core import nodegraph as G
+from ..core import window_presets as WP
+from ..core.window_commands import items_of
 from .widgets import PropPanel
 
 
@@ -74,7 +76,7 @@ def fill(mw, net: str) -> None:
         unpack.setObjectName("subnetUnpack")
         unpack.setToolTip("Its nodes go back to this level; promoted settings stay on their nodes")
         unpack.clicked.connect(lambda _=False: mw._graph_edit("explode_subnet", net=net))
-        pack = QPushButton("Package as asset…")
+        pack = QPushButton("Package…")
         pack.setObjectName("subnetPackage")
         pack.setToolTip("One reusable node with these promoted settings, saved to the asset library")
         pack.clicked.connect(lambda _=False: mw.package_asset([net]))
@@ -83,6 +85,9 @@ def fill(mw, net: str) -> None:
     name.body_layout.addLayout(acts)
     mw.params_layout.addWidget(name)
 
+    if any(graph["nodes"][k]["type"] == "window" for k in held if k in graph["nodes"]):
+        _window_parts(mw, net)
+
     params = rec.get("params", [])
     groups: dict[str, list[dict]] = {}
     for p in params:
@@ -90,26 +95,27 @@ def fill(mw, net: str) -> None:
     g = G.Graph(graph)
     for title, items in groups.items():
         panel = PropPanel(title)
+        rows: list[tuple[QLabel, dict]] = []  # each row's label, with the setting it shows
         for p in items:
             node, _, param = p["target"].partition(".")
             if node not in graph["nodes"]:
                 continue
             t = g.type_of(node)
             spec = dataclasses.replace(t.params[param], label=p.get("label") or t.params[param].label)
+            before = set(panel.findChildren(QLabel, "fieldLabel"))
             values = mw._values_now(node, graph["nodes"][node]["params"])
             mw._rows(panel, graph["nodes"][node]["type"], NODE_OWNER + node, {param: values[param]}, [param],
                      {param: spec})
+            rows += [(lab, p) for lab in panel.findChildren(QLabel, "fieldLabel") if lab not in before]
         labs = panel.findChildren(QLabel, "fieldLabel")
         widest = max((lab.sizeHint().width() for lab in labs), default=0)
         for lab in labs:  # each promoted setting is its own row grid: line their fields up
             lab.setMinimumWidth(widest)
-        for lab in labs:
-            item = next((p for p in items if p.get("label") and lab.text().startswith(p["label"])), None)
-            if item is not None:
-                lab.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-                lab.customContextMenuRequested.connect(
-                    lambda at, lab=lab, item=item: _menu(mw, net, item, list(groups)).popup(lab.mapToGlobal(at)))
-                lab.setToolTip(f"{item['target']} · right-click to group, rename or take it off")
+        for lab, item in rows:
+            lab.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            lab.customContextMenuRequested.connect(
+                lambda at, lab=lab, item=item: _menu(mw, net, item, list(groups)).popup(lab.mapToGlobal(at)))
+            lab.setToolTip(f"{item['target']} · right-click to group, rename or take it off")
         mw.params_layout.addWidget(panel)
     if not params:
         none = QLabel("No settings shown here yet: drag a setting's name from an inner node's Lens onto this "
@@ -118,6 +124,59 @@ def fill(mw, net: str) -> None:
         none.setWordWrap(True)
         mw.params_layout.addWidget(none)
     mw.params_layout.addStretch(1)
+
+
+def _window_parts(mw, net: str) -> None:
+    """Buttons that add a part to a window, and what is in it, to move up and down or take out."""
+    graph = mw.engine.scene.graph
+    win = next(k for k in sorted(NETS.inside(graph, net)) if graph["nodes"].get(k, {}).get("type") == "window")
+    panel = PropPanel("In the window")
+    add = QGridLayout()
+    for n, (part, (_type, label)) in enumerate(WP.PARTS.items()):
+        b = QPushButton(f"+ {label}")
+        b.setObjectName(f"windowAdd_{part}")
+        b.setToolTip(f"Add {label.lower()} at the bottom")
+        b.clicked.connect(lambda _=False, part=part: mw._graph_edit("add_to_window", window=win, part=part))
+        add.addWidget(b, n // 2, n % 2)
+    g = G.Graph(graph)
+    listed = []  # (node, its place, how many are beside it, whether it stands in columns)
+    for i, k in enumerate(held := items_of(graph, win)):
+        listed.append((k, i, len(held), False))
+        if graph["nodes"][k]["type"] == "window_columns":
+            inner = items_of(graph, k)
+            listed += [(q, j, len(inner), True) for j, q in enumerate(inner)]
+    for n, (k, i, many, inside) in enumerate(listed):
+        row = QHBoxLayout()
+        lab = QLabel(f"{'    ' if inside else ''}{g.type_of(k).label.removeprefix('Window ')} · {k.removeprefix(net + '_')}")
+        lab.setObjectName("faint")
+        row.addWidget(lab, 1)
+        if graph["nodes"][k]["type"] == "window_columns":
+            more = QPushButton("+")
+            more.setObjectName(f"windowInto_{n}")
+            more.setToolTip("Add a part to these columns")
+            more.setFixedWidth(26)
+            menu = QMenu(more)
+            for part, (_type, label) in WP.PARTS.items():
+                menu.addAction(label, lambda part=part, k=k: mw._graph_edit("add_to_window", window=k, part=part))
+            more.clicked.connect(lambda _=False, b=more, m=menu: m.popup(b.mapToGlobal(b.rect().bottomLeft())))
+            row.addWidget(more)
+        for name, tip, to in (("up", "Move up", i - 1), ("down", "Move down", i + 1)):
+            b = QPushButton({"up": "↑", "down": "↓"}[name])
+            b.setObjectName(f"windowMove_{name}_{n}")
+            b.setToolTip(tip)
+            b.setFixedWidth(26)
+            b.setEnabled(0 <= to < many and g.type_of(k).category == "windows")
+            b.clicked.connect(lambda _=False, k=k, to=to: mw._graph_edit("move_in_window", node=k, to=to))
+            row.addWidget(b)
+        b = QPushButton("×")
+        b.setObjectName(f"windowRemove_{n}")
+        b.setToolTip("Take it out")
+        b.setFixedWidth(26)
+        b.clicked.connect(lambda _=False, k=k: mw._graph_edit("take_from_window", node=k))
+        row.addWidget(b)
+        panel.body_layout.addLayout(row)
+    panel.body_layout.addLayout(add)
+    mw.params_layout.addWidget(panel)
 
 
 def _menu(mw, net: str, item: dict, groups: list[str]) -> QMenu:

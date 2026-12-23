@@ -39,7 +39,7 @@ def vk_proj(proj) -> np.ndarray:
 class State:
     """Fixed-function state of one draw (a pipeline per distinct state)."""
 
-    blend: bool | str = False  # True: alpha blending, "add": additive
+    blend: bool | str = False  # True: alpha blending, "add": additive, "over": what is drawn is already times its alpha
     depth_test: bool = True
     depth_write: bool = True
     cull: str = "none"  # none, back, front
@@ -83,6 +83,7 @@ class Raster:
             address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge,
             address_w=spy.TextureAddressingMode.clamp_to_edge)
         self.rp = None
+        self.enc: Any = None  # the open pass is part of this command encoder
         self._frame: dict = {}
         self.film_block: dict | None = None  # the Lit pass's G block (film.py), bound for its programs
         self._formats = ((), None)
@@ -97,7 +98,9 @@ class Raster:
         if p is None:
             file, vs, fs = {
                 "bg": ("raster.slang", "bg_vs", "bg_fs"), "grid": ("raster.slang", "grid_vs", "grid_fs"),
-                "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
+                "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "sheet": ("raster.slang", "mesh_vs", "sheet_fs"),
+                "sheet_traced": ("raster.slang", "mesh_vs", "sheet_traced_fs"),
+                "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
                 "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
                 "surfel": ("raster.slang", "surfel_vs", "surfel_fs"),
                 "field": ("field_view.slang", "box_vs", "field_fs"),
@@ -120,7 +123,7 @@ class Raster:
             return pipe
         spy = self.spy
         add = st.blend == "add"
-        src = spy.BlendFactor.one if add else spy.BlendFactor.src_alpha
+        src = spy.BlendFactor.one if add or st.blend == "over" else spy.BlendFactor.src_alpha
         dst = spy.BlendFactor.one if add else spy.BlendFactor.inv_src_alpha
         blend = {"enable_blend": True, "color": {"src_factor": src, "dst_factor": dst},
                  "alpha": {"src_factor": spy.BlendFactor.one, "dst_factor": dst}} if st.blend else {}
@@ -135,12 +138,12 @@ class Raster:
         if st.bias:
             raster["depth_bias"] = int(st.bias)
             raster["slope_scaled_depth_bias"] = float(np.sign(st.bias))
+        depth = {"depth_stencil": {"format": self._formats[1], "depth_test_enable": st.depth_test,
+                                   "depth_write_enable": st.depth_write,
+                                   "depth_func": getattr(spy.ComparisonFunc, st.depth_func)}} if self._formats[1] is not None else {}
         pipe = self.dev.create_render_pipeline(
             program=self._program(prog), input_layout=self.dev.create_input_layout(input_elements=[], vertex_streams=[]),
-            primitive_topology=spy.PrimitiveTopology.triangle_list, targets=targets, rasterizer=raster,
-            depth_stencil={"format": self._formats[1], "depth_test_enable": st.depth_test,
-                           "depth_write_enable": st.depth_write,
-                           "depth_func": getattr(spy.ComparisonFunc, st.depth_func)})
+            primitive_topology=spy.PrimitiveTopology.triangle_list, targets=targets, rasterizer=raster, **depth)
         self._pipes[key] = pipe
         return pipe
 
@@ -259,19 +262,20 @@ class Raster:
         self.begin_targets(enc, [color, normal], depth, [clear, (0.0, 0.0, 0.0, 0.0)], load)
 
     def begin_targets(self, enc, colors, depth, clears=None, load: bool = False, clear_depth: bool | None = None):
-        """Start a pass on any colour targets (none: depth only, a shadow map) and a depth target."""
+        """Start a pass on any colour targets (none: depth only, a shadow map) and a depth target (or None)."""
         spy = self.spy
+        self.enc = enc
         ref = colors[0] if colors else depth
         self.size = (ref.width, ref.height)
         op = spy.LoadOp.load if load else spy.LoadOp.clear
         dop = op if clear_depth is None else (spy.LoadOp.clear if clear_depth else spy.LoadOp.load)
         clears = clears or [(0.0, 0.0, 0.0, 0.0)] * len(colors)
+        under = {"depth_stencil_attachment": {"view": depth.create_view({}), "depth_load_op": dop, "depth_store_op": spy.StoreOp.store,
+                                              "depth_clear_value": 1.0}} if depth is not None else {}
         self.rp = enc.begin_render_pass({
             "color_attachments": [{"view": c.create_view({}), "load_op": op, "store_op": spy.StoreOp.store,
-                                   "clear_value": [float(v) for v in cl]} for c, cl in zip(colors, clears, strict=True)],
-            "depth_stencil_attachment": {"view": depth.create_view({}), "depth_load_op": dop,
-                                         "depth_store_op": spy.StoreOp.store, "depth_clear_value": 1.0}})
-        self._formats = (tuple(c.format for c in colors), depth.format)
+                                   "clear_value": [float(v) for v in cl]} for c, cl in zip(colors, clears, strict=True)], **under})
+        self._formats = (tuple(c.format for c in colors), depth.format if depth is not None else None)
         self._viewport = (0, 0, *self.size)
         self.draws = 0
 
@@ -348,7 +352,7 @@ class Raster:
     def mesh(self, pos, nrm, idx=None, *, model=None, base=(1, 1, 1), veil: float = 0.0, inside=None,
              first: int = 0, count: int | None = None, state: State = OPAQUE, flat: bool = False,
              keep: tuple | None = None, prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0),
-             heat: tuple | None = None, rgb=None, tint=(0.0, 0.0, 0.0, 0.0)) -> None:
+             heat: tuple | None = None, rgb=None, tint=(0.0, 0.0, 0.0, 0.0), blocks: dict | None = None) -> None:
         """Triangles (``idx`` rows, or every three of ``pos``) lit as Solid (or flat), ``veil`` see-through.
         ``keep`` = (name, owner): the vertex buffers stay while ``owner``'s arrays are the same objects.
         ``first`` / ``count``: a range of the index (or vertex) list. ``heat`` = (min, max): ``inside`` is then a
@@ -382,7 +386,7 @@ class Raster:
             d["idx"] = bi
         if bv is not None:
             d["val"] = bv
-        self._draw(prog, state, int(n), d)
+        self._draw(prog, state, int(n), d, blocks)
 
     def lines(self, pts, rgba, width: float = 1.0, depth: bool = True, keep: tuple | None = None) -> None:
         """Segments (pairs of points) ``width`` device pixels wide, blended; ``depth`` False draws on top."""

@@ -487,6 +487,8 @@ public float3 tx_gabor<let D : int>(float4 p, float frequency, float anisotropy,
 }
 
 // -- brick ---------------------------------------------------------------------------------------------------------------
+// a modulo n, 0 or more. (Vulkan leaves % of a negative number undefined; NVIDIA cards take it as unsigned)
+int tx_wrapped(int a, int n) { return a >= 0 ? a % n : n - 1 - (~a) % n; }
 float tx_brick_random(uint n)
 {
     n = (n + 1013u) & 0x7FFFFFFFu;
@@ -500,8 +502,8 @@ public float2 tx_brick<let O : int, let S : int>(float4 p, float mortar, float m
     float shift = 0.0;
     if (O != 0 && S != 0)
     {
-        width *= row % max(S, 1) != 0 ? 1.0 : squash;
-        shift = row % max(O, 1) != 0 ? 0.0 : width * offset;
+        width *= tx_wrapped(row, max(S, 1)) != 0 ? 1.0 : squash;
+        shift = tx_wrapped(row, max(O, 1)) != 0 ? 0.0 : width * offset;
     }
     int num = int(floor((p.x + shift) / width));
     float x = p.x + shift - width * float(num), y = p.y - height * float(row);
@@ -532,7 +534,7 @@ public float tx_bits<let B : int>(float fa, float fb)
     if (B == 4) return abs(b) > 31 ? 0.0 : float(b >= 0 ? a << b : int(uint(a) >> uint(-b)));
     if (B == 5)
     {
-        uint s = uint(((b % 32) + 32) % 32);
+        uint s = uint(tx_wrapped(b, 32));
         return s == 0u ? float(a) : float(int((uint(a) << s) | (uint(a) >> (32u - s))));
     }
     if (B == 6) return float(tx_gcd(a, b));

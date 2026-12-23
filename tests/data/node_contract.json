@@ -193,11 +193,19 @@
    "objects"
   ],
   "params": {
+   "active_from": 0,
    "anchored": "on",
+   "asleep": "off",
+   "bend": 0.0,
+   "bounce": 0.0,
+   "breaks": 0,
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
    "dust": 1.0,
+   "dust_cloud": 0.0,
+   "fissure": "",
+   "friction": -1.0,
    "glue": "on",
    "grain": [
     0.0,
@@ -217,46 +225,110 @@
    "impact_focus": 0.0,
    "inside": "",
    "material": "concrete",
+   "max_pieces": 0,
+   "move_damping": 0.0,
    "pieces": 40,
    "position": [
     0.0,
     0.0,
     0.5
    ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
    "rotation": [
     0.0,
     0.0,
     0.0
    ],
    "seed": 0,
-   "sound_material": "auto",
-   "strength": 1.0,
-   "style": "auto",
-   "velocity": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "active_from": 0,
-   "asleep": "off",
-   "bend": 0.0,
-   "bounce": 0.0,
-   "breaks": 0,
-   "dust_cloud": 0.0,
-   "fissure": "",
-   "friction": -1.0,
-   "max_pieces": 0,
-   "move_damping": 0.0,
-   "rebar": 0.0,
-   "rebar_size": 0.012,
    "shards": 0.0,
+   "sound_material": "auto",
    "spin": [
     0.0,
     0.0,
     0.0
    ],
    "spots": "",
-   "turn_damping": 0.0
+   "strength": 1.0,
+   "style": "auto",
+   "turn_damping": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "breakable@2": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "active_from": 0,
+   "anchored": "on",
+   "asleep": "off",
+   "bend": 0.0,
+   "bounce": 0.0,
+   "breaks": 1,
+   "debris": 1.0,
+   "density": 0.0,
+   "detail": 0.05,
+   "dust": 1.0,
+   "dust_cloud": 0.0,
+   "fissure": "",
+   "friction": -1.0,
+   "glue": "on",
+   "grain": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "half_extents": [
+    0.5,
+    0.1,
+    0.5
+   ],
+   "impact": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "impact_focus": 0.0,
+   "inside": "",
+   "material": "concrete",
+   "max_pieces": 0,
+   "move_damping": 0.0,
+   "pieces": 40,
+   "position": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0,
+   "shards": 400.0,
+   "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "spots": "",
+   "strength": 1.0,
+   "style": "auto",
+   "turn_damping": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
   }
  },
  "bundle_join@1": {
@@ -672,7 +744,8 @@
    "ring_width": 0.05,
    "scale": 0.5,
    "seed": 0,
-   "sharpness": 4.0
+   "sharpness": 4.0,
+   "tinted": false
   }
  },
  "field_array@1": {
@@ -1694,6 +1767,27 @@
    "between": "comma",
    "file": "",
    "place": "x y z"
+  }
+ },
+ "fissure@1": {
+  "inputs": [
+   "objects",
+   "curve"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "branches": 4,
+   "burst": 0.0,
+   "depth": 0.0,
+   "ease": 0.25,
+   "jag": 0.35,
+   "lift": 0.12,
+   "reach": 0.0,
+   "speed": 8.0,
+   "start": 1.0,
+   "width": 0.35
   }
  },
  "fluid_block@1": {
@@ -5158,33 +5252,33 @@
    "objects"
   ],
   "params": {
+   "asleep": "off",
+   "bounce": 0.0,
    "density": 800.0,
+   "friction": 0.5,
    "half_extents": [
     0.06,
     0.06,
     0.06
    ],
+   "move_damping": 0.0,
    "position": [
     0.0,
     0.0,
     0.5
    ],
    "sound_material": "auto",
-   "velocity": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "asleep": "off",
-   "bounce": 0.0,
-   "friction": 0.5,
-   "move_damping": 0.0,
    "spin": [
     0.0,
     0.0,
     0.0
    ],
-   "turn_damping": 0.0
+   "turn_damping": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
   }
  },
  "rigid_solver@1": {
@@ -6029,6 +6123,26 @@
    "seed": 0
   }
  },
+ "text_along_curve@1": {
+  "inputs": [
+   "geometry",
+   "curve",
+   "start",
+   "up"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "across": "start",
+   "start": 0.0,
+   "up": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
  "text_change@1": {
   "inputs": [
    "text",
@@ -6178,18 +6292,29 @@
   ],
   "params": {
    "across": "left",
+   "bold_font": "",
+   "both_font": "",
    "deep": 0.1,
+   "edge": 0.0,
+   "edge_steps": 4,
    "font": "",
    "height": 0.0,
+   "italic_font": "",
    "kerning": true,
+   "line_at": 0.0,
+   "line_thick": 0.05,
    "lines": 1.0,
    "make": "solid",
+   "marks": false,
    "over": "overflow",
    "pivot": "middle",
    "size": 1.0,
+   "slant": 0.0,
+   "small": 0.75,
    "smooth": 8,
    "spacing": 1.0,
    "text": "Text",
+   "thicker": 0.0,
    "up": "first line",
    "width": 0.0,
    "words": 1.0
@@ -7625,97 +7750,261 @@
   ],
   "params": {}
  },
- "breakable@2": {
-  "inputs": [],
+ "window@1": {
+  "inputs": [
+   "items",
+   "title",
+   "open",
+   "written",
+   "position",
+   "look_at"
+  ],
   "outputs": [
-   "objects"
+   "panel",
+   "glow",
+   "frame",
+   "bars",
+   "text",
+   "shapes"
   ],
   "params": {
-   "active_from": 0,
-   "anchored": "on",
-   "asleep": "off",
-   "bend": 0.0,
-   "bounce": 0.0,
-   "breaks": 1,
-   "debris": 1.0,
-   "density": 0.0,
-   "detail": 0.05,
-   "dust": 1.0,
-   "dust_cloud": 0.0,
-   "fissure": "",
-   "friction": -1.0,
-   "glue": "on",
-   "grain": [
+   "anchor": "middle",
+   "border": "by look",
+   "close": 0,
+   "closes": 0.3,
+   "corner": "by look",
+   "corner_size": 0.7,
+   "curve": 0.0,
+   "depth": 0.2,
+   "direction": [
     0.0,
-    0.0,
+    -1.0,
     0.0
    ],
-   "half_extents": [
-    0.5,
-    0.1,
-    0.5
+   "flicker": 0.0,
+   "font": "",
+   "gap": 0.45,
+   "glow": 1.0,
+   "heading": "by look",
+   "height": 0.0,
+   "hover": 0.0,
+   "hover_time": 4.0,
+   "line": 0.07,
+   "look": "modern",
+   "main": [
+    0.07,
+    0.42,
+    1.0
    ],
-   "impact": [
-    0.0,
-    0.0,
-    0.5
+   "open": 1.0,
+   "opening": "unfold",
+   "opens": 0.5,
+   "own_colours": false,
+   "padding": 1.2,
+   "panel_colour": [
+    0.008,
+    0.03,
+    0.1
    ],
-   "impact_focus": 0.0,
-   "inside": "",
-   "material": "concrete",
-   "max_pieces": 0,
-   "move_damping": 0.0,
-   "pieces": 40,
    "position": [
     0.0,
     0.0,
-    0.5
-   ],
-   "rebar": 0.0,
-   "rebar_size": 0.012,
-   "rotation": [
-    0.0,
-    0.0,
     0.0
    ],
+   "scan_lines": 0.0,
+   "scan_speed": 1.0,
    "seed": 0,
-   "shards": 400.0,
-   "sound_material": "auto",
-   "spin": [
-    0.0,
-    0.0,
-    0.0
+   "start": 0,
+   "text_colour": [
+    0.72,
+    0.86,
+    1.0
    ],
-   "spots": "",
-   "strength": 1.0,
-   "style": "auto",
-   "turn_damping": 0.0,
-   "velocity": [
-    0.0,
-    0.0,
-    0.0
-   ]
+   "text_glow": 0.25,
+   "text_size": 0.045,
+   "title": "Window",
+   "title_colour": [
+    0.85,
+    0.94,
+    1.0
+   ],
+   "title_font": "",
+   "title_size": 1.4,
+   "together": false,
+   "turn": 0.0,
+   "upright": true,
+   "width": 0.9,
+   "writes": 1.5,
+   "writing": "letters",
+   "written": 1.0
   }
  },
- "fissure@1": {
+ "window_bar@1": {
   "inputs": [
-   "objects",
-   "curve"
+   "label",
+   "value",
+   "most",
+   "before"
   ],
   "outputs": [
-   "objects"
+   "geometry"
   ],
   "params": {
-   "branches": 4,
-   "burst": 0.0,
-   "depth": 0.0,
-   "ease": 0.25,
-   "jag": 0.35,
-   "lift": 0.12,
-   "reach": 0.0,
-   "speed": 8.0,
-   "start": 1.0,
-   "width": 0.35
+   "before": 0.0,
+   "colour": "main",
+   "decimals": 0,
+   "kind": "by look",
+   "label": "Health",
+   "label_room": 0.2,
+   "least": 0.0,
+   "most": 100.0,
+   "own_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "parts": 20,
+   "place": "above",
+   "show": "value and most",
+   "shown": 1.0,
+   "size": 1.0,
+   "thick": 0.4,
+   "trail": false,
+   "value": 70.0
+  }
+ },
+ "window_buttons@1": {
+  "inputs": [
+   "labels",
+   "picked"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": "main",
+   "labels": "Yes | No",
+   "own_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "picked": 0,
+   "share": true,
+   "size": 1.0,
+   "wide": 6.0
+  }
+ },
+ "window_columns@1": {
+  "inputs": [
+   "items"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "gap": 0.8,
+   "up": "top",
+   "widths": ""
+  }
+ },
+ "window_icon@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "across": "middle",
+   "colour": "main",
+   "icon": "star",
+   "own_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "ring": false,
+   "shown": 1.0,
+   "size": 3.0
+  }
+ },
+ "window_line@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": "main",
+   "kind": "fading",
+   "own_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "room": 0.6
+  }
+ },
+ "window_list@1": {
+  "inputs": [
+   "rows",
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "a": 0.0,
+   "b": 0.0,
+   "bold": true,
+   "c": 0.0,
+   "colour": "text",
+   "count": true,
+   "d": 0.0,
+   "lines": 1.0,
+   "own_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "rows": "Strength | 12\\nAgility | 9",
+   "shown": 1.0,
+   "size": 1.0,
+   "stripes": false,
+   "values": "main"
+  }
+ },
+ "window_text@1": {
+  "inputs": [
+   "text",
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "a": 0.0,
+   "across": "left",
+   "b": 0.0,
+   "c": 0.0,
+   "colour": "text",
+   "d": 0.0,
+   "font": "",
+   "lines": 1.0,
+   "own_colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "shown": 1.0,
+   "size": 1.0,
+   "spacing": 1.0,
+   "text": "Text",
+   "writing": "as window"
   }
  }
 }

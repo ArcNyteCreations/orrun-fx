@@ -85,6 +85,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.error: str | None = None
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
         self._film_pass = None
+        self._sheet_fine = None  # windows' own finer picture (_draw_light_sheets)
         self._gas_vol_pass = None
         self.weather_view = WeatherView(self)
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
@@ -151,6 +152,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.update()
 
     def device_lost(self) -> None:
+        self._sheet_fine = None
         self._film_pass = None
         self._gas_vol_pass = None
         self.weather_view.device_lost()
@@ -883,8 +885,40 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo"), state=st, first=3 * first,
                        count=3 * n, inside=inside, keep=keep)
 
-    def _draw_overlay_lines(self):
+    def _draw_light_sheets(self, hits=None) -> None:
+        """Windows: flat faces in their own light, over what is behind them. ``hits``: where each pixel's camera ray
+        landed (Rendered's moving frames), instead of the view's depth."""
+        sheets = O.far_first((self.overlay_display, *self.overlay_effects), self.camera.eye())
+        if not sheets:
+            self._sheet_fine = None
+            return
+        import slangpy as spy
+
+        R, (col, nrm, dep) = self.raster, self.targets
+        x0, _y0, w, h = view = R._viewport
+        ss = 4 if w * h < 1_200_000 else 3 if w * h < 2_600_000 else 2
+        fine = self._sheet_fine
+        if fine is None or (fine.width, fine.height) != (w * ss, h * ss):
+            use = spy.TextureUsage.render_target | spy.TextureUsage.shader_resource
+            fine = self._sheet_fine = self.device.create_texture(format=spy.Format.rgba16_float, width=w * ss, height=h * ss, usage=use)
+        block = {"origin": spy.int2(int(x0), 0), "ss": ss, "pad": 0}
+        enc = R.enc
+        hides_by = ("sheet", {"SheetIn": {**block, "depth": dep}}) if hits is None else ("sheet_traced", {"TracedIn": {"hit": hits, "width": w, "ss": ss}})
+        R.end()
+        R.begin_targets(enc, [fine], None)
+        up = np.array([0.0, 0.0, 1.0], np.float32)
+        for i, (pts, tris, rgb, hides) in enumerate(sheets):
+            R.mesh(pts, np.broadcast_to(up, pts.shape), tris, rgb=rgb, flat=True, veil=1.0 - hides, prog=hides_by[0], keep=(f"sheet_{i}", (pts,)),
+                   state=State(blend=True, depth_test=False, depth_write=False), blocks=hides_by[1])
+        R.end()
+        R.begin(enc, col, nrm, dep, load=True)
+        R._viewport = view
+        R.fullscreen("sheets_over", State(blend="over", depth_test=False, depth_write=False, normals=False), {"SheetsIn": {**block, "fine": fine}})
+
+    def _draw_overlay_lines(self, sheets: bool = True):
         self.stream_overlay()
+        if sheets:
+            self._draw_light_sheets()
         cross = max(self.camera.distance * 0.012, 1e-4)
         self._draw_template_fields()
         r, g, b = _rgb("geo.template")
@@ -1075,7 +1109,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._vp, self._view_px = R.view_proj, (width, height)
         if self.show_bodies:
             self._draw_selection()
-        self._draw_overlay_lines()
+        hits = self._rendered.moving_hits()
+        if hits is not None:  # (the still picture has the windows, with their glow)
+            self._draw_light_sheets(hits)
+        self._draw_overlay_lines(sheets=False)
         self._draw_handles()
         return True
 

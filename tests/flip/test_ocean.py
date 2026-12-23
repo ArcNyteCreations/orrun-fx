@@ -7,17 +7,6 @@ import numpy as np
 import pytest
 
 
-@pytest.fixture(scope="module")
-def vulkan():
-    pytest.importorskip("slangpy")
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 @pytest.mark.parametrize("wind, fetch, depth", [(10.0, 50_000.0, 0.0), (15.0, 100_000.0, 10.0)])
 def test_the_sea_has_its_winds_spectrum(wind, fetch, depth):
     """L5: buoys' records (heights over time, their spectrum taken by Fourier transform, averaged over a thousand

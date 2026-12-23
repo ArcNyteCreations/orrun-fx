@@ -166,6 +166,14 @@ struct EnergyShade
     int group;
 };
 
+// A corner's colour, as a share of the sheet's brightest (glow.py packed_tint)
+float3 energy_tint(int v)
+{
+    float gb = R.g_en_p[v].w, g = floor(gb / 4096.0);
+    float3 c = float3(R.g_en_n[v].w, g, gb - 4096.0 * g) / 4095.0;
+    return c * c;
+}
+
 // The sheet at a hit seen along d; ``behind``: how far beyond it the next solid thing is
 EnergyShade energy_shade(EnergyHit h, float3 o, float3 d, float behind)
 {
@@ -194,6 +202,9 @@ EnergyShade energy_shade(EnergyHit h, float3 o, float3 d, float behind)
     float touch = ht.z > 0.0 ? 4.0 * exp(-behind / ht.z) : 0.0;
     float lit = level * (v * (1.0 + rim) + touch);
     r.le = lerp(c0.xyz, c1.xyz, saturate(pat + touch)) * (c0.w * lit);
+    float most = R.g_en_s[s + 6].y;
+    if (most > 0.0)
+        r.le *= most * (b.x * energy_tint(t.x) + b.y * energy_tint(t.y) + b.z * energy_tint(t.z));
     r.tr = 1.0 - c1.w * saturate(lit);
     r.group = int(mo.z);
     r.bend = float3(0.0);

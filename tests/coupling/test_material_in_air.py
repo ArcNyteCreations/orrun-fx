@@ -11,14 +11,7 @@ pytest.importorskip("slangpy")
 from orrunfx.gas.settings import Channel, GasSettings  # noqa: E402
 
 
-@pytest.fixture(autouse=True)
-def vulkan():
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
+pytestmark = pytest.mark.usefixtures("vulkan")
 
 
 def sand(x, v, dx, gravity=(0.0, 0.0, 0.0)):
