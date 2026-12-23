@@ -108,11 +108,19 @@ def showcase() -> dict:
     stroke_s = []
     for x in (-0.055, -0.025, 0.005, 0.035):
         B.drag(w, [[x, y, 0.062], [x + 0.022, y, 0.084]], "stripe")
-        t0 = time.perf_counter()  # the mouse is up: the paint cook, then the first Rendered frame that shows it
-        B.wait(w)
-        t1 = time.perf_counter()
-        vp.render_to_image()
-        stroke_s.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+        t0, taken, seen, stop = time.perf_counter(), getattr(vp._rendered, "retiled", 0), None, 0.0
+        while seen is None or w.busy or w.pending or w.geo_jobs._busy:  # the mouse is up: until its paint is drawn
+            t = time.perf_counter()
+            if seen is None and (B.VIEW != "rendered" or vp._rendered.retiled > taken):
+                if B.VIEW == "rendered":
+                    vp.device.wait()
+                seen = round(time.perf_counter() - t0, 3)
+            if t - t0 > 60:
+                raise RuntimeError("the stroke never showed")
+            B.app.processEvents()
+            stop = max(stop, time.perf_counter() - t)
+            time.sleep(0.001)
+        stroke_s.append([seen, round(time.perf_counter() - t0, 3), round(stop, 3)])
     pm.send("paint_text", text="ORRUN 07", origin=[-0.06, y, 0.1], u=[0.12, 0, 0], v=[0, 0, 0.022],
             color=[0.95, 0.95, 0.9])
     B.wait(w)
@@ -127,7 +135,7 @@ def showcase() -> dict:
     B.wait(w)
     B.shot(w, "09-housing-object-mode.png")
     return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed, "view": view,
-            "stroke_cook_and_frame_s": stroke_s}
+            "stroke_shown_done_stop_s": stroke_s}
 
 
 class Sampler:
