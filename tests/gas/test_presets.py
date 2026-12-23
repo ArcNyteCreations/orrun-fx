@@ -180,8 +180,10 @@ def test_without_gas_export_is_refused(engine):
 def test_viewport_preview_shows_smoky_and_hot_voxels(engine):
     engine.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
     engine.step(frames=10)
-    vol = engine.sim.solvers["gas"].volume()  # soot at its own temperature, for the viewport and the renderers
-    assert vol["fire"] == "soot" and vol["flame"].max() > 0.05 and vol["temperature"].max() > 900.0
+    gas = engine.sim.solvers["gas"]
+    vol = gas.volume()  # soot at its own temperature, for the viewport and the renderers (without Vulkan it burns the older way)
+    assert vol["fire"] == ("soot" if gas.oxygen else "flame") and gas.oxygen == gas.vk
+    assert vol["flame"].max() > 0.05 and vol["temperature"].max() > 900.0
     assert vol["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness
     pts, dens, heat = engine.sim.solvers["gas"].preview(max_points=500)
     assert 0 < len(pts) <= 500 and len(pts) == len(dens) == len(heat)
