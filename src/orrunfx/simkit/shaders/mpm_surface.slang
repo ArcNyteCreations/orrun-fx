@@ -30,6 +30,8 @@ struct SurfArgs
     float* x0;          // surf_rest: their places at rest (where each started)
     float* rest;        // surf_rest out: per point, float3 packed, the offset to its place at rest
     HashGrid* wide;     // over the same particles, cell width >= far: tells empty space at a glance
+    int loose;          // 1: particles that crowd at will (foam): the inside is not pushed down
+    int pad;
 };
 
 struct AnisoArgs
@@ -93,7 +95,8 @@ float surf_phi(SurfArgs a, float3 p)
     if (ws > 0.0)
     {
         phi = length(p - xs / ws) - a.r;
-        if (ws > 0.5 * a.rho0)  // maybe deep inside: ask a kernel twice as wide (far less noisy than this one)
+        // (not for particles that crowd: they weigh as much well outside their surface, and phi would jump there)
+        if (a.loose == 0 && ws > 0.5 * a.rho0)  // maybe deep inside: ask a kernel twice as wide (far less noisy than this one)
         {
             float ww = 0.0;
             float inv2 = 0.5 * inv;

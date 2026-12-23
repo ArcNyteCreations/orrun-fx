@@ -259,7 +259,7 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, copies=None, copy_attrs: dict | None = None,
+    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None, copies=None, copy_attrs: dict | None = None,
              speed=None, copy_speed=None) -> None:
         """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once."""
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
@@ -281,7 +281,7 @@ class _Builder:
                 return
             sizes = {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in {**attrs, **(copy_attrs or {})}.items()}
             mat = self.look(text, name, local.min(0), local.max(0), sizes, like=mat)
-        me = self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, copies, copy_attrs)
+        me = self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals, copies, copy_attrs)
         me.attrs = attrs or None
         step = 1.0 / max(float(self.shot.scene.settings.fps), 1e-6)
         if speed is not None:
@@ -614,8 +614,8 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, m.copies, m.copy_attrs,
-               m.speed, m.copy_speed)
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, copies=m.copies, copy_attrs=m.copy_attrs,
+               speed=m.speed, copy_speed=m.copy_speed)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -659,18 +659,21 @@ def _mpm(b: _Builder) -> None:
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
-    from ..solvers.liquid import FOAM, FOAM_COLOUR, SEA, body_of
+    from ..core.character_view import vertex_normals
+    from ..solvers.liquid import CAPS, FOAM, FOAM_COLOUR, RIVER, SEA, body_of
     from ..solvers.weather import owner
 
     seas = getattr(snap, "seas", None) or {}
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
         if owner(body_of(name)) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
             white = name.endswith(FOAM)
-            look = DEEP_WATER if name + SEA in seas else WATER  # (seen through, a tank in the sea is a block of glass)
+            look = DEEP_WATER if name + SEA in seas or name + RIVER in seas else WATER  # (seen through, a tank in the sea is a block of glass)
             b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(look))
     for name, (pts, tris) in seas.items():
         if body_of(name) not in b.shot.hidden:
-            b.mesh(name, pts, tris, b.material(DEEP_WATER))
+            white = name.endswith(CAPS)
+            b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER),
+                   normals=vertex_normals(pts, tris))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
@@ -870,9 +873,9 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
-    from ..solvers.liquid import body_of
+    from ..solvers.liquid import SEA, body_of
 
-    if any(body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
+    if any(n.endswith(SEA) and body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
         return  # (open sea: a floor at its still level would cut through the waves)
     from orrunrender.look import material_from_look
 

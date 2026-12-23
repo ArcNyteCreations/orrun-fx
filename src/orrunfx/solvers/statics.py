@@ -13,7 +13,7 @@ WALL = 0.1  # half-thickness of the static tank walls [m]
 def add_static_colliders(b: newton.ModelBuilder, scene, mu: float = 0.5) -> None:
     cfg = newton.ModelBuilder.ShapeConfig(mu=mu)
     if scene.tank is None:
-        b.add_ground_plane(cfg=cfg)
+        b.add_ground_plane(height=scene.ground_height(), cfg=cfg)
         return
     lo, hi = np.array(scene.tank.lo), np.array(scene.tank.hi)
     c, h = (lo + hi) / 2, (hi - lo) / 2

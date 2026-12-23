@@ -175,6 +175,8 @@ struct SceneRes
     StructuredBuffer<float4> g_cp_m;      // a mesh copy's local-to-world matrix, 3 rows
     StructuredBuffer<float4> g_cp_v;      // motion blur: how far a copy moves over the shutter, by its row / 3 in g_cp_m
     int g_cp_mo;                          // 1: there are such copies
+    StructuredBuffer<float4> g_vn;        // per vertex of a smooth mesh its normal, 0 0 0: flat (read if g_has_vn)
+    int g_has_vn;
     StructuredBuffer<float> g_tri_area;
     StructuredBuffer<float> g_tri_pmf;    // NEE power share; negative = one-sided emitter (a lamp)
     StructuredBuffer<int> g_light_tri;

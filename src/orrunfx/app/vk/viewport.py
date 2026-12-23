@@ -554,18 +554,19 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def shows_sea(self) -> bool:
         """An open sea is drawn: the floor at z = 0 would cut through its waves, so it is left out."""
-        from ...solvers.liquid import body_of
+        from ...solvers.liquid import SEA, body_of
 
-        return any(body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
+        return any(n.endswith(SEA) and body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
 
     def _draw_seas(self):
         """The open sea round an ocean's simulated piece, in the water's look."""
-        from ...solvers.liquid import body_of
+        from ...solvers.liquid import CAPS, FOAM_COLOUR, body_of
 
         for name, (pts, tris) in (getattr(self.snapshot, "seas", None) or {}).items():
             if body_of(name) not in self.hidden:
+                rgb, rough = (FOAM_COLOUR, 0.9) if name.endswith(CAPS) else (WATER_LOOK[0], WATER_LOOK[2])
                 self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
-                           base=self._colour(_gamma(WATER_LOOK[0]), "water", name), rough=WATER_LOOK[2], metallic=0.0)
+                           base=self._colour(_gamma(rgb), "water", name), rough=rough, metallic=0.0)
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
