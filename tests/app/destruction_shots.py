@@ -87,7 +87,7 @@ def wall(out: Path) -> dict:
                     rebar=0.28, rebar_size=0.014)  # fmt: skip
     e.create_object("rigid_box", "ram", position=[0.1, 0.6, 1.3], half_extents=[0.16] * 3, density=7800, velocity=[0, -14, 0])
     e.apply_light_preset("golden_hour", subject="wall")
-    return _clip(e, out, "wall", 48, {"eye": [-3.4, -4.6, 1.5], "target": [0.1, -0.5, 1.05], "fov": 38}, (3, 8, 20, 48))
+    return _clip(e, out, "wall", 60, {"eye": [-3.4, -4.6, 1.5], "target": [0.1, -0.5, 1.05], "fov": 38}, (3, 8, 20, 60))
 
 
 def glass(out: Path) -> dict:
@@ -106,9 +106,9 @@ def plate(out: Path) -> dict:
 
     e = Engine()
     e.create_object("metal_sheet", "plate", position=[0, 0, 1.0], size=[1.8, 1.8], rotation=[90, 0, 0], resolution=0.05,
-                    thickness=0.002, tear=1.0, tear_size=0.01)
+                    thickness=0.003, tear=1.0, tear_size=0.01)
     e.create_object("breakable", "wedge", position=[0, 0.42, 1.0], half_extents=[0.18] * 3, rotation=[45, 0, 35.26],
-                    material="sheet_steel", anchored="off", pieces=1, velocity=[0, -22, 0], shards=0, breaks=0)
+                    material="sheet_steel", anchored="off", pieces=1, velocity=[0, -12, 0], shards=0, breaks=0)
     e.apply_light_preset("golden_hour", subject="plate")
     return _clip(e, out, "plate", 24, {"eye": [-1.7, -2.9, 1.7], "target": [0, -0.2, 1.0], "fov": 34}, (1, 2, 4, 24))
 

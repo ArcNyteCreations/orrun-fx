@@ -76,6 +76,8 @@ on a CPU: 1 s a frame without it, over 12 s with it, because it is a gas simulat
 - **T1** a fast slug rips a hole through a plate and leaves with less speed; a slow one only dents it. **T2** area and mass
   are kept to 0.1 % by refining and splitting. **T3** with tearing off, results are bit-identical to before.
 - **O1** files from every older format build and give the same pieces and bonds as before.
+- **T4** (added 2026-12-23, from the owner's look at the clips) metal stands still within a few frames of the hit; a wall breaks out
+  once: nothing is thrown from the hole later, and a 3 s run stays sound.
 - **H1** (MoonHome) hero shot in the app: reinforced concrete wall, glass pane, steel plate; stills and a clip for the owner. **H2** a character stomps and a
   fissure runs along a bent path to a mark; a clip for the owner.
 - A fresh-subagent check against this file, reported in the PR.

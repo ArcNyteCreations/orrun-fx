@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Only the fissure of destruction_shots.py (H2 of docs/plans/destruction-film.md): the slang-render workflow's cmd takes a
+"""The wall, plate and fissure of destruction_shots.py (H1, H2 of docs/plans/destruction-film.md): the slang-render workflow's cmd takes a
 file and no arguments."""
 
 import sys
@@ -9,4 +9,4 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from destruction_shots import main  # noqa: E402
 
 if __name__ == "__main__":
-    sys.exit(main(Path("slang-out"), ["fissure"]))
+    sys.exit(main(Path("slang-out"), ["plate", "fissure", "wall"]))

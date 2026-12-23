@@ -129,7 +129,8 @@ struct Rigid
     float rho_max, max_spin, share, weight_g;
     int max_events, n_loop;
     float slip_rho, near;
-    int n_col, pad;  // colours the recording solves in turn; bodies of later ones go to LATE
+    int n_col;       // colours the recording solves in turn; bodies of later ones go to LATE
+    float part;      // m/s: the fastest that depth two bodies start a step with goes out; 0: as alpha has it
 };
 
 struct Push { Rigid* s; float h; int par; int a; int b; };
@@ -187,6 +188,13 @@ void basis(float3 n, out float3 t1, out float3 t2)
 }
 bool moves(Rigid* s, int i) { return i >= 0 && i < s.nb && s.held[i] == 0; }
 float inv_mass(Rigid* s, int i) { return moves(s, i) ? 1.0 / s.mass[i] : 0.0; }
+// the mass two bodies meet with. Where neither moves (one sleeps on the ground) it is as if they did: this step may wake them
+float met_mass(Rigid* s, int a, int b)
+{
+    float w = inv_mass(s, a) + inv_mass(s, b);
+    if (w <= 0.0) w = (a < s.nb ? 1.0 / s.mass[a] : 0.0) + (b < s.nb ? 1.0 / s.mass[b] : 0.0);
+    return 1.0 / max(w, 1.0e-12);
+}
 
 // ---- broad phase -------------------------------------------------------------------------------------------------
 [shader("compute")][numthreads(64, 1, 1)]
@@ -623,7 +631,7 @@ void rb_collide(uint3 tid: SV_DispatchThreadID)
         if (j == b) { old = o; break; }
         if (j < b) lo = mid + 1; else hi = mid;
     }
-    float meff = 1.0 / max(inv_mass(s, a) + inv_mass(s, b), 1.0e-12);
+    float meff = met_mass(s, a, b);
     float near = 0.15 * min(s.gsize[8 * a + 7], s.gsize[8 * b + 7]);
     near = near * near;
     int used = 0;
@@ -939,6 +947,13 @@ float3 between(Rigid* s, int a, int b, float3 ra, float3 rb)
     return u;
 }
 
+// how deep a contact may still be after the step that starts ``depth`` (< 0) deep
+float deep(Rigid* s, float depth)
+{
+    float d = min(depth, 0.0), slow = s.alpha * d;
+    return s.part > 0.0 ? min(slow, d + s.part * pc.h) : slow;
+}
+
 // contact force on a at the current poses, u its point from b's; K its stiffness
 float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out float3 l, out bool stick)
 {
@@ -946,7 +961,7 @@ float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out
     basis(n, t1, t2);
     float rho = d[12], rt = rho * s.slip_rho;
     // depth already there at the start of the step goes out slowly (alpha), so nothing pops
-    float cn = dot(u, n) - s.alpha * min(d[6], 0.0);
+    float cn = dot(u, n) - deep(s, d[6]);
     float2 ct = float2(dot(u, t1) - s.alpha * d[7], dot(u, t2) - s.alpha * d[8]);
     l.x = max(d[9] - rho * cn, 0.0);
     float2 lt = float2(d[10], d[11]) - rt * ct;
@@ -1098,7 +1113,8 @@ void dual_pair(Rigid* s, uint k)
     if (n == 0) return;
     int a = asint(p[0]), b = asint(p[1]);
     float4 qa = ld4(s.q, a), qb = ld4(s.q, b);
-    float top = s.rho_max / max(inv_mass(s, a) + inv_mass(s, b), 1.0e-12);
+    if (!moves(s, a) && !moves(s, b)) return;  // what held them when they came to rest holds them when they wake
+    float top = s.rho_max * met_mass(s, a, b);
     for (int c = 0; c < n; ++c)
     {
         float* d = p + 16 + PT * c;
@@ -1107,7 +1123,7 @@ void dual_pair(Rigid* s, uint k)
         bool st;
         float3 u = between(s, a, b, qrot(qa, at3(d)), qrot(qb, at3(d + 3)));
         contact_force(s, p, d, u, K, l, st);
-        float cn = dot(u, at3(p + 4)) - s.alpha * min(d[6], 0.0);
+        float cn = dot(u, at3(p + 4)) - deep(s, d[6]);
         put3(d + 9, l);
         d[13] = asfloat(st && l.x > 0.0 ? 1 : 0);
         if (l.x > 0.0 && abs(cn) > 2.0e-6) d[12] = min(d[12] * s.ramp, top);

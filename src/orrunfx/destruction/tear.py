@@ -8,8 +8,11 @@ the plastic sheets of ``crumple.py``:
   ``tear_strain`` the triangles are split (longest edge first), so a crack finds a fine mesh under it.
 * Each corner gathers the stretch round it as a tensor. Past ``tear_strain``, and while the metal is still being pulled
   (a dent that has been stretched far but rests does not tear), the sheet opens there along the edges nearest to square
-  with the pull. The corner beside it, at the new crack's tip, then carries more: the crack runs.
+  with the pull. The corner beside it, at the new crack's tip, then carries more and needs less to give: the crack runs on
+  from there, rather than others starting beside it or fraying its open sides.
 * Cutting frees corners: one that no longer joins the triangles on its two sides becomes two.
+
+Metal does not ring on like a drum skin: what a hit leaves is its bends, and the shaking is taken out (``settle``).
 
 Splitting halves an edge's rest length and carries over what the metal has been through (plastic stretch, folds), so
 splitting alone moves nothing; mass, momentum and area are kept exactly. The measuring and the cutting run on the host in
@@ -23,12 +26,19 @@ import numpy as np
 import warp as wp
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from ..core.tri_edges import edges_and_quads
 from .crumple import CrumpleSheets
 
-REFINE_AT = 0.4  # share of the tear strain from which triangles are split
+REFINE_AT = 0.3  # share of the tear strain from which triangles are split
 PULLED = 0.5  # share of the yield strain that has to be in the metal for it to count as being pulled
+TIP, FLANK = 0.4, 4.0  # what tears a corner at a crack's tip and one on its open sides, x the tear strain: the mesh is too
+# coarse for the peak at a tip, and without the two a hole frays all round where metal splits in a few long cracks
+APART = 20.0  # smallest sides between a corner that starts a crack and the cracks there are (nearer ones run on instead)
+SCRAP = 12  # triangles: torn off parts smaller than this are crumbs: still there, but neither drawn nor counted
+SETTLE = 0.02  # s, in which a sheet's shaking falls to a third: bends stay, ringing does not
+SETTLE_EVERY = 8  # small steps
 MOST_CORNERS = 60_000  # in all sheets together; past this they still tear, but refine no further
 
 
@@ -58,6 +68,7 @@ class TearingSheets(CrumpleSheets):
         es = self.v_sheet[self.edges[:, 0]]
         self.s_edge = np.array([[p[es == i][0] for p in per_edge] for i in range(n)], np.float32)
         self.made = self._x0 + self.origin  # (V, 3) every corner on the sheet as it was made
+        self.crack = np.zeros(self.count, np.int8)  # per corner: 1 the tip of a crack, 2 on its open sides
         self.e_col = np.zeros(len(self.edges), np.int32)
         self.b_col = np.zeros(len(self.quads), np.int32)
         for col, groups in ((self.e_col, self.e_colours), (self.b_col, self.b_colours)):
@@ -74,9 +85,9 @@ class TearingSheets(CrumpleSheets):
         self.topology = 0  # counts changes of the mesh; 0: as built
         # what is worked out from the mesh, with the ``topology`` it was worked out for. In a type checkpoints don't walk
         # into: a sim put back a frame must not take these for its own
-        self._made_for = SimpleNamespace(groups=0, frames=None)
+        self._made_for = SimpleNamespace(groups=0, frames=None, parts=None)
         self._sides()
-        self._home = {k: getattr(self, k) for k in ("ranges", "count", "faces", "edges", "quads", "v_sheet", "f_sheet", "made",
+        self._home = {k: getattr(self, k) for k in ("ranges", "count", "faces", "edges", "quads", "v_sheet", "f_sheet", "made", "crack",
                                                     "e_col", "b_col", "fe", "qe", "count")}
         self._home_arrays = {k: getattr(self, k).numpy().copy() for k in _DEVICE}
         self._home_types = {k: getattr(self, k).dtype for k in _DEVICE}
@@ -150,6 +161,42 @@ class TearingSheets(CrumpleSheets):
         super().step(dt)
         if self.count and self.step_count % self.every == 0:
             self.tear()
+        if self.count and self.step_count % SETTLE_EVERY == 0:
+            self.settle(SETTLE_EVERY * dt)
+
+    def _parts(self) -> tuple[np.ndarray, int]:
+        """Which connected part each corner is in, and how many there are."""
+        got = self._made_for.parts
+        if got is None or got[0] != self.topology:
+            i, j = self.edges.T
+            n, part = connected_components(coo_matrix((np.ones(len(i), np.int8), (i, j)), shape=(self.count, self.count)), directed=False)
+            got = self._made_for.parts = (self.topology, part, n)
+        return got[1], got[2]
+
+    def settle(self, dt: float) -> None:
+        """Take the shaking out of sheets that can tear: each part's motion falls to what it would be as one stiff piece, so
+        flying and tumbling are left alone. A held part comes to rest against what holds it."""
+        part, n = self._parts()
+        v, x = self.v.numpy().astype(float), self.x.numpy().astype(float)
+        inv = self.inv_m.numpy().astype(float)
+        m = np.where(inv > 0, 1.0 / np.maximum(inv, 1e-30), 0.0)
+        hold = np.zeros(self.count, bool)
+        hold[self.weld_v.numpy()[self.weld_broken.numpy() == 0]] = True
+        held = np.zeros(n, bool)
+        held[part[hold]] = True
+        w = np.where(held[part] & ~hold, 0.0, m)  # a held part moves as the corners that are held do
+        add = lambda a: np.stack([np.bincount(part, a[:, k], n) for k in range(a.shape[1])], 1)  # noqa: E731
+        mass = np.maximum(np.bincount(part, w, n), 1e-30)[:, None]
+        c, mean = add(w[:, None] * x) / mass, add(w[:, None] * v) / mass
+        r = x - c[part]
+        spin = add(w[:, None] * np.cross(r, v - mean[part]))
+        rr = add(w[:, None] * (r[:, :, None] * r[:, None, :]).reshape(-1, 9)).reshape(-1, 3, 3)
+        size = np.trace(rr, axis1=1, axis2=2)
+        inertia = (size * (1 + 1e-6) + 1e-20)[:, None, None] * np.eye(3) - rr
+        omega = np.linalg.solve(inertia, spin[:, :, None])[:, :, 0]
+        stiff = mean[part] + np.cross(omega[part], r)
+        keep = np.where(self.s_limit > 0, np.exp(-dt / SETTLE), 1.0)[self.v_sheet][:, None]
+        self.v.assign((stiff + keep * (v - stiff)).astype(np.float32))
 
     def _groups(self) -> None:
         if self._made_for.groups == self.topology:
@@ -207,7 +254,7 @@ class TearingSheets(CrumpleSheets):
     def _to_cut(self, r: np.ndarray, d: np.ndarray) -> np.ndarray:
         """Edges the sheet opens along now. No two corners next to each other in one go: the second would tear on a pull
         that the first has just let go."""
-        if r.max() < 1.0:
+        if r.max() < TIP:
             return np.zeros(0, np.int64)
         area = self._frames()[3]
         t = np.zeros((self.count, 3, 3))
@@ -216,11 +263,25 @@ class TearingSheets(CrumpleSheets):
         for k in range(3):
             np.add.at(t, self.faces[:, k], per)
             np.add.at(w, self.faces[:, k], area)
-        near = np.unique(self.faces[r >= 1.0])  # (an average over the triangles round it reaches 1 only here)
+        near = np.unique(self.faces[r >= TIP])  # (an average over the triangles round it reaches that only here)
         val, vec = np.linalg.eigh(t[near] / w[near][:, None, None])
-        hot = np.flatnonzero(val[:, 2] >= 1.0)
+        over = val[:, 2] / np.array([1.0, TIP, FLANK])[self.crack[near]]
+        hot = np.flatnonzero(over >= 1.0)
         if not len(hot):
             return hot
+        hot = hot[np.lexsort((near[hot], -over[hot]))]
+        at = near[hot]
+        fresh = (self.crack[at] == 0) & (over[hot] < FLANK)
+        if fresh.any():
+            reach = APART * np.maximum(self.s_size[self.v_sheet[at]], 1e-6)
+            old = np.flatnonzero(self.crack)
+            far = np.ones(len(at), bool)
+            if len(old):
+                far = cKDTree(self.made[old]).query(self.made[at])[0] > reach
+            for i in np.flatnonzero(fresh & far):  # the hardest pulled first
+                if far[i]:
+                    far[i + 1 :] &= np.linalg.norm(self.made[at[i + 1 :]] - self.made[at[i]], axis=1) > reach[i]
+            hot = hot[~fresh | far]
         hinged = np.zeros(len(self.edges), bool)
         hinged[self.qe] = True
         ends = np.concatenate([self.edges, self.edges[:, ::-1]])
@@ -228,7 +289,7 @@ class TearingSheets(CrumpleSheets):
         begin = np.searchsorted(ends[order, 0], np.arange(self.count + 1))
         taken: set[int] = set()
         out = []
-        for h in hot[np.lexsort((near[hot], -val[hot, 2]))]:
+        for h in hot:
             v = int(near[h])
             mine = order[begin[v] : begin[v + 1]]
             about = ends[mine, 1]
@@ -267,7 +328,7 @@ class TearingSheets(CrumpleSheets):
         on_edge["b_col"] = a[fe]
         self.s, self.f = on_edge, self.faces.copy()
         corner = {k: getattr(self, k).numpy() for k in ("x", "x_prev", "v", "ignore")}
-        corner |= {"made": self.made, "v_sheet": self.v_sheet}
+        corner |= {"made": self.made, "v_sheet": self.v_sheet, "crack": self.crack}
         welds = {k: getattr(self, k).numpy() for k in _WELD}
         if split is not None:
             corner = self._halve(split, corner)
@@ -284,6 +345,9 @@ class TearingSheets(CrumpleSheets):
         new[split] = n + np.arange(len(split))
         same = (corner["ignore"][a] == corner["ignore"][b]).all(1)[:, None]
         mid = {k: 0.5 * (corner[k][a] + corner[k][b]) for k in ("x", "x_prev", "v", "made")}
+        # halfway along a crack's open side is on it too; elsewhere a new corner has seen no crack
+        side = np.bincount(self.fe.ravel(), minlength=len(self.edges))[split] == 1
+        mid |= {"crack": np.where(side & (corner["crack"][a] > 0) & (corner["crack"][b] > 0), 2, 0)}
         mid |= {"v_sheet": corner["v_sheet"][a], "ignore": np.where(same, corner["ignore"][a], -1)}
         corner = {k: np.concatenate([corner[k], mid[k].astype(corner[k].dtype)]) for k in corner}
         m = new[self.fe]
@@ -344,6 +408,8 @@ class TearingSheets(CrumpleSheets):
                 made[v, c] = n + len(source)
                 source.append(v)
             f[h // 3, h % 3] = made[v, c]
+        corner["crack"] = np.where(end, 1, corner["crack"]).astype(np.int8)
+        corner["crack"][source] = 2  # both halves of a corner that came apart (the copies are taken from it)
         corner = {k: np.concatenate([a, a[source]]) if source else a for k, a in corner.items()}
         # both copies of a held corner stay held, each with half its strength
         twice = [(k, n + i) for i, v in enumerate(source) for k in np.flatnonzero(welds["weld_v"] == v)]
@@ -365,6 +431,7 @@ class TearingSheets(CrumpleSheets):
         corner = {k: a[vo] for k, a in corner.items()}
         f, side = to[f[fo]], {k: a[fo] for k, a in side.items()}
         self.f_sheet, self.v_sheet, self.made = self.f_sheet[fo], corner.pop("v_sheet"), corner.pop("made")
+        self.crack = corner.pop("crack")
         self.faces, self.count = f, len(vo)
         self.edges, self.quads = edges_and_quads(f)
         self._sides()
@@ -417,7 +484,7 @@ class TearingSheets(CrumpleSheets):
         for k, a in self._home_arrays.items():
             setattr(self, k, wp.array(a, dtype=self._home_types[k], device=self.device))
         if self.topology:
-            self.topology, self._made_for = 0, SimpleNamespace(groups=-1, frames=None)
+            self.topology, self._made_for = 0, SimpleNamespace(groups=-1, frames=None, parts=None)
         self.lost_fold[:] = 0
         self.lost_work[:] = 0
         super().reset()
@@ -427,16 +494,26 @@ class TearingSheets(CrumpleSheets):
         a, n, _, _ = self.ranges[name]
         return self.v.numpy()[a : a + n].astype(float)
 
+    def triangles(self, name: str) -> np.ndarray:
+        a, _, f0, nf = self.ranges[name]
+        f = self.faces[f0 : f0 + nf]
+        if not self.topology:
+            return f - a
+        part, _ = self._parts()
+        size = np.bincount(part[f[:, 0]])
+        return f[size[part[f[:, 0]]] >= min(SCRAP, size.max())] - a
+
     def torn(self, name: str) -> dict:
         """How far a sheet has torn: into how many parts, and the length of the edges that opened (m, both sides of a crack
         once)."""
         a, n, f0, nf = self.ranges[name]
         f = self.faces[f0 : f0 + nf] - a
         i, j = f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel()
-        parts, _ = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)), directed=False)
+        _, part = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)), directed=False)
+        parts = max(int((np.bincount(part[f[:, 0]]) >= SCRAP).sum()), 1)
         rim = np.bincount(self.fe[f0 : f0 + nf].ravel(), minlength=len(self.edges)) == 1
         ln = float(np.linalg.norm(np.diff(self.made[self.edges[rim]], axis=1), axis=2).sum())
-        return {"parts": int(parts), "torn": 0.5 * max(ln - self._rim(name), 0.0)}
+        return {"parts": parts, "torn": 0.5 * max(ln - self._rim(name), 0.0)}
 
     def _rim(self, name: str) -> float:
         h = self._home

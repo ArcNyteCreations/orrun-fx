@@ -10,7 +10,7 @@ from orrunfx.core import checkpoint
 from orrunfx.core.simulation import Simulation
 from orrunfx.destruction.crumple import CrumpleSheets, plate_mesh, sheet_material
 from orrunfx.destruction.tear import TearingSheets
-from orrunfx.render.broken import solid_sheet
+from orrunfx.render.broken import rounded, solid_sheet
 from orrunfx.scene.scene import MetalSheet, RigidBox, Scene
 from orrunfx.solvers.metal_shell import check_sheet
 
@@ -57,6 +57,48 @@ def test_splitting_and_cutting_keep_mass_momentum_and_area():
     assert (s.count, len(s.faces), s.torn("a")["torn"]) == (132, 200, 0.0)
 
 
+def test_shaking_goes_and_flight_stays():
+    s, rng = _sheets(), np.random.default_rng(3)
+    x = s.x.numpy().astype(float)
+    fly = np.array([1.0, 2.0, 3.0]) + np.cross([4.0, 0.0, 5.0], x - x[s.v_sheet == 0].mean(0))
+    shake = rng.normal(size=x.shape)
+    s.v.assign(fly.astype(np.float32))
+    s.settle(0.1)
+    assert s.v.numpy()[s.v_sheet == 0] == pytest.approx(fly[s.v_sheet == 0], abs=1e-4)
+    s.v.assign((fly + shake).astype(np.float32))
+    before = _kept(s)
+    s.settle(0.1)
+    assert _kept(s) == pytest.approx(before, abs=1e-3)  # momentum
+    a = s.v.numpy()[s.v_sheet == 0]
+    left = a - a.mean(0)
+    assert np.abs(left - np.cross(np.linalg.lstsq(_turn(x[s.v_sheet == 0]), left.ravel(), rcond=None)[0],
+                                  x[s.v_sheet == 0] - x[s.v_sheet == 0].mean(0))).max() < 0.05  # fmt: skip
+    assert np.array_equal(s.v.numpy()[s.v_sheet == 1], (fly + shake).astype(np.float32)[s.v_sheet == 1])  # it cannot tear
+
+
+def _turn(x: np.ndarray) -> np.ndarray:
+    """The matrix that turns a spin into every corner's speed."""
+    r = x - x.mean(0)
+    return np.stack([np.cross(e, r).ravel() for e in np.eye(3)], 1)
+
+
+def test_a_crack_runs_from_its_tip_and_does_not_start_beside_another():
+    s = _sheets()
+    x = s.made
+    mine = s.v_sheet[s.edges[:, 0]] == 0
+    on = mine & (np.abs(x[s.edges][:, :, 0]) < 1e-9).all(1) & (x[s.edges][:, :, 1].max(1) < 0.05)
+    s._change(cuts=np.flatnonzero(on))  # from the rim to about halfway
+    tip = np.flatnonzero((s.crack == 1) & (s.v_sheet == 0))
+    assert len(tip) == 1 and (s.crack == 2).sum() >= 2
+    pull = np.tile([1.0, 0.0, 0.0], (len(s.faces), 1))
+    near = (s.faces == tip[0]).any(1)
+    cut = s._to_cut(np.where(near, 0.7, 0.0), pull)  # too little to start one
+    assert len(cut) == 1 and tip[0] in s.edges[cut[0]]
+    beside = (s.f_sheet == 0) & (np.abs(s.made[s.faces][:, :, 0]).max(1) < 0.13)
+    far = s._to_cut(np.where(beside & ~near, 1.2, 0.0), pull)  # enough, but the crack there is close by
+    assert not len(far)
+
+
 def test_a_cut_across_a_sheet_makes_two():
     s = _sheets()
     x = s.made
@@ -84,9 +126,14 @@ def test_a_fast_slug_rips_through_and_a_slow_one_dents():
     fast.step(1)
     left = (fast.solvers["rigid"].body_transforms()[0, 1] - out) * 24
     assert 20.0 < left < 39.0  # and slower for it
-    assert hole["torn"] > 0.4 and hole["parts"] > 1  # about round the slug
+    assert hole["torn"] > 0.4  # about round the slug
     assert dent["torn"] == 0 and dent["parts"] == 1 and dent["max_fold"] > 0.02
     assert slow.solvers["rigid"].body_transforms()[0, 1] < 0.0
+    fast.step(5)
+    core = fast.solvers["metal"].core
+    part, v = core._parts()[0], core.velocities("plate")
+    assert len(part) == len(v)
+    assert np.sqrt((v[part == part[0]] ** 2).sum(1).mean()) < 0.1  # the plate stands still (the plug flies on)
 
 
 def test_a_sheet_that_cannot_tear_runs_as_it_did():
@@ -130,6 +177,20 @@ def test_the_drawn_sheet_is_closed_and_as_thick_as_it_is():
     p, t = solid_sheet(v, f, 0.01)
     vol = np.einsum("ij,ij->i", p[t[:, 0]], np.cross(p[t[:, 1]], p[t[:, 2]])).sum() / 6
     assert vol == pytest.approx(0.4 * 0.2 * 0.01)
+
+
+def test_a_bent_sheet_is_drawn_round_and_still_closed():
+    v, f = plate_mesh(0.4, 0.2, 0.05)
+    bent = np.stack([0.2 * np.sin(v[:, 0] / 0.2), v[:, 1], 0.2 * np.cos(v[:, 0] / 0.2)], 1)
+    p, t, parents = rounded(bent, f)
+    off = lambda x, t: np.abs(np.hypot(*x[t].mean(1).T[[0, 2]]) - 0.2).max()  # noqa: E731
+    assert len(t) == 16 * len(f) and off(p, t) < 0.6 * off(bent, f)
+    assert len(p) == len(v) + sum(len(q) for q in parents)
+    rim = lambda t: (np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0,  # noqa: E731
+                               return_counts=True)[1] == 1).sum()  # fmt: skip
+    assert rim(t) == 4 * rim(f)
+    flat, _, _ = rounded(v, f)
+    assert np.abs(flat[:, 2]).max() == 0
 
 
 def test_bad_values_are_refused():

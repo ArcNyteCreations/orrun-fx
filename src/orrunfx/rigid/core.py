@@ -29,7 +29,7 @@ BATCH = 12  # most substeps in one submit (even, so the pair lists end where the
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
             "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters crush hits cue_bond cue_body clock").split()  # fmt: skip
-INFO = struct.Struct(f"<{len(POINTERS) + 3}Q4i4f4f4f2i2f2i")
+INFO = struct.Struct(f"<{len(POINTERS) + 3}Q4i4f4f4f2i2f1i1f")
 PUSH = struct.Struct("<Qf3i")
 ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_tree_count", "rb_tree_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
            "rb_adj_clear", "rb_adj_count", "rb_adj_fill", "rb_adj_sort", "rb_colour", "rb_order_clear", "rb_order_count",
@@ -102,6 +102,7 @@ class RigidCore:
         self.margin = 1.0e-3
         self.alpha, self.gamma, self.rho0, self.ramp, self.rho_max = 0.9, 1.0, 2.0, 1.0, 200.0
         self.slip_rho, self.near = 1.0, 2.0e-3
+        self.part = 0.0  # m/s: the fastest that depth two bodies start a step with goes out (0: no limit but alpha)
         self.max_spin, self.force_share = 500.0, 0.1
         self.cap = int(pairs or max(64, 16 * self.nb + 4 * len(statics)))
         self.ckpt, self.ckpt_sizes = np.zeros(0, np.uint8), []
@@ -281,7 +282,7 @@ class RigidCore:
                         self.bvh.info.device_address if self.bvh is not None else 0,
                         self.shards.info.device_address if self.shards is not None else 0, self.nb, self.ng, self.nbond, self.cap, *g, self.margin,
                         self.alpha, self.gamma, self.rho0, self.ramp, self.rho_max, self.max_spin, self.force_share,
-                        float(np.linalg.norm(g)) or 9.81, MAX_EVENTS if self.nbond else 0, self.n_loop, self.slip_rho, self.near, self.colours, 0)  # fmt: skip
+                        float(np.linalg.norm(g)) or 9.81, MAX_EVENTS if self.nbond else 0, self.n_loop, self.slip_rho, self.near, self.colours, self.part)  # fmt: skip
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def want_bvh(self) -> None:

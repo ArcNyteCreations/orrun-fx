@@ -27,6 +27,7 @@ from .core import BATCH, GONE, MAX_HITS, Part
 from .hull import Hull, convex_hull
 
 POINT = 0.9  # a lump of size d cracks under a point load of strength * d^2 / POINT (point load test, Broch and Franklin 1972)
+PART = 0.1  # m/s: parts that start inside a neighbour (cracks are rough) ease out of it, and are not thrown
 SMALLEST = 0.22  # parts are not cut below this share of the first pieces' size,
 LEAST = 0.008  # nor below this size [m]
 RINGS = 6.0  # a blow lasts about this many crossings of the piece by a sound wave
@@ -62,6 +63,8 @@ class Breaker:
         self.spots = [spots_of(br) for br, _ in solids]
         self.k = Kernels.get(core.rp, "rigid_crush.slang", ("rb_crush",))
         self.copy = Kernels.get(core.rp, "words_copy.slang", ("words_copy",))["words_copy"]
+        core.part = PART
+        core.touch()
         self.tree = C.Tree([br for br, _ in solids], solids[0][1].first_body)
         self.made, self.bonds0 = core.made, len(core.bonds) if core.bonds is not None else 0
         self._bodies0, self._skip0 = list(core.bodies), list(skip)

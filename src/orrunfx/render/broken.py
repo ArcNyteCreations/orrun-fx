@@ -190,12 +190,45 @@ def solid_sheet(pts, tris, thickness: float) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate([v, v[ends.ravel()]]), np.concatenate([t, t[:, ::-1] + m, walls])
 
 
+def rounded(pts, tris, rounds: int = 2) -> tuple[np.ndarray, np.ndarray, list]:
+    """A bent sheet drawn finer than it was solved: every triangle in four, ``rounds`` times, the new corners on the curve
+    the corners' normals describe (Boubekeur and Alexa, "Phong Tessellation", 2008), so metal bends without facets. A new
+    corner depends on its edge's two ends alone: neighbours still meet. Returns the points, the triangles and, per
+    round, the two corners each new one lies between."""
+    p, t = np.asarray(pts, float), np.asarray(tris, np.int64)
+    n = np.zeros_like(p)
+    fn = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    for k in range(3):
+        np.add.at(n, t[:, k], fn)
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+    parents = []
+    for _ in range(rounds):
+        side = np.sort(np.concatenate([t, t[:, [1, 2, 0]], t[:, [2, 0, 1]]])[:, :2], 1)
+        _, first, which = np.unique(side @ np.array([len(p), 1]), return_index=True, return_inverse=True)
+        a, c = side[first].T
+        d = p[c] - p[a]
+        # halfway, plus 3/4 of the way to the mean of its places on the planes through both ends
+        up = 0.25 * (np.einsum("ij,ij->i", d, n[c])[:, None] * n[c] - np.einsum("ij,ij->i", d, n[a])[:, None] * n[a])
+        bent = np.einsum("ij,ij->i", n[a], n[c]) > 0.5  # a sharper fold than 60 degrees stays a fold
+        m = len(p) + which.reshape(3, -1).T
+        mid = n[a] + n[c]
+        p = np.concatenate([p, 0.5 * (p[a] + p[c]) + 0.75 * up * bent[:, None]])
+        n = np.concatenate([n, mid / np.maximum(np.linalg.norm(mid, axis=1), 1e-20)[:, None]])
+        t = np.concatenate([np.stack([t[:, 0], m[:, 0], m[:, 2]], 1), np.stack([m[:, 0], t[:, 1], m[:, 1]], 1),
+                            np.stack([m[:, 2], m[:, 1], t[:, 2]], 1), m])
+        parents.append(np.stack([a, c], 1))
+    return p, t, parents
+
+
 def torn_sheet(b, name: str, pts, tris, velocity, mat: int) -> None:
     sheet = next(s for s in b.shot.scene.metal_sheets if s.name == name)
     if not len(tris):
         return
     d = np.asarray(velocity, float) / b.shot.scene.settings.fps
-    now, prev, nxt = (solid_sheet(np.asarray(pts, float) + k * d, tris, sheet.thickness) for k in (0, -1, 1))
+    pts, tris, parents = rounded(pts, tris)
+    for pair in parents:
+        d = np.concatenate([d, 0.5 * d[pair].sum(1)])
+    now, prev, nxt = (solid_sheet(pts + k * d, tris, sheet.thickness) for k in (0, -1, 1))
     if not hasattr(b.sc, "own_motion"):
         b.sc.own_motion = {}
     b.sc.own_motion[len(b.sc.meshes)] = {"prev": prev[0], "next": nxt[0]}
