@@ -53,6 +53,7 @@ Every `.orrun` file starts with its format:
 | 28 | Characters get `layers` (over their own channels), `contacts` (spans a joint is held or free) and `live` (spans between keys worked out as they play), all in the character's frames; a key can carry a breakdown mark ([ANIMATION.md](ANIMATION.md)). Older files have none and play the same; a scene-level layer aimed at a character stays unused, as before |
 | 29 | `settings.cloth_unified_hung`: the unified cloth solver also takes groups where a free piece of hardware hangs on the cloth ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved. A file that names the unified solver itself (`cloth_backend` or `pin`) gets the corrected motion: there the buckles bounced (a bug fix, no switch) |
 | 30 | Value, text and material nodes and their wires ([VALUES.md](VALUES.md)); `graph.view`: the render camera, kept only while a node of the graph reads it. Older files have none |
+| 31 | `forces`: force objects ([FORCES.md](FORCES.md)). Older files have none |
 
 ## Node versions
 

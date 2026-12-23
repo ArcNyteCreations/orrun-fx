@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 30
+FORMAT_VERSION = 31
 
 
 class FormatError(ValueError):
@@ -308,6 +308,13 @@ def _v29_to_v30(d: dict) -> dict:
     return d
 
 
+def _v30_to_v31(d: dict) -> dict:
+    """Format 31: ``forces``, the shot's force objects (docs/FORCES.md). Older files have none."""
+    if "forces" in d or "compose" not in d:
+        d.setdefault("forces", [])
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -339,6 +346,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
     28: ("buckles hanging on cloth keep the solver of older files (VBD)", _v28_to_v29),
     29: ("value and material nodes (none in older files)", _v29_to_v30),
+    30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
 }
 
 

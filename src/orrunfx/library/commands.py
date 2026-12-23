@@ -269,6 +269,12 @@ class LibraryCommands:
         self.create_weather(key, name, surface=surface)
         return r["name"], {"objects": [name]}
 
+    def _place_force(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """Where it is dropped; the preset's own height when that is nowhere."""
+        r, name = SRC.lookup(f"force:{key}"), self._library_name(key)
+        self.create_force(key, name, position=pos)
+        return r["name"], {"objects": [name]}
+
     def _place_cover(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"cover:{key}")
         self.set_sky_cover(key, self._library_name("weather"))
