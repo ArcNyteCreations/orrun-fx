@@ -104,7 +104,14 @@ def fragment(seed: int, size, cuts: float, tilt: float = 13.0) -> tuple[np.ndarr
         corner = signs[i] * half
         n.append(v / ln)
         d.append(float((corner @ v - 1.0) / ln))
-    return np.array(n), np.array(d)
+    n, d = np.array(n), np.array(d)
+    x = fragment_corners(n, d)[1]  # the leaning faces reach past the box: bring it to the size asked for
+    lo, hi = x.min(0), x.max(0)
+    grow = 2 * half / (hi - lo)
+    d = d - n @ ((lo + hi) / 2)
+    n = n / grow
+    ln = np.linalg.norm(n, axis=1)
+    return n / ln[:, None], d / ln
 
 
 def fragment_corners(n: np.ndarray, d: np.ndarray) -> tuple[int, np.ndarray]:

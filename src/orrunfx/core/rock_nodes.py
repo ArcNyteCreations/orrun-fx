@@ -41,9 +41,11 @@ _COUNT = {
     "count": ParamSpec("Number of rocks", "", 1, 2000, 1, 60, 1, 0, integer=True, help="More than 1: that many rocks lying on level ground"),
     "spread": ParamSpec("Spread", "m", 0.0, 1e4, 0.0, 50.0, 0.1, 2, help="How far from the middle the rocks lie"),
     "size_vary": ParamSpec("Size variation", "", 0.0, 4.0, 0.0, 2.0, 0.05, 2, help="0: all one size; 1: from half to twice the size"),
+    "axis_vary": ParamSpec("Variation by axis", "", 0.0, 4.0, 0.0, 2.0, 0.05, 2, vector=True,
+                           help="How much each different rock's width, depth and height differ; 1: from half to twice"),
     "variants": ParamSpec("Different rocks", "", 1, 64, 1, 12, 1, 0, integer=True, help="How many different shapes the rocks pick from"),
 }
-_COUNT0 = {"count": 1, "spread": 5.0, "size_vary": 0.5, "variants": 4}
+_COUNT0 = {"count": 1, "spread": 5.0, "size_vary": 0.5, "axis_vary": (0.0, 0.0, 0.0), "variants": 4}
 
 
 def make(ctx, spec: RockSpec, look: RockLook, cell: float, p: dict) -> dict:
@@ -66,7 +68,7 @@ def make(ctx, spec: RockSpec, look: RockLook, cell: float, p: dict) -> dict:
         if rows is None:
             shape = one(spec)
         else:
-            parts = [one(RG.variant(spec, k)) for k in range(min(int(p["variants"]), n))]
+            parts = [one(RG.variant(spec, k, p["axis_vary"])) for k in range(min(int(p["variants"]), n))]
             key = "rocks-" + hashlib.sha1(json.dumps([[s.ref for s in parts], rows]).encode()).hexdigest()[:20]
             shape = EXTERNALS.get("import-" + key)
             if shape is None:

@@ -219,8 +219,9 @@ def _columns(sh: Sheet, k: int, box, hole: bool = True) -> np.ndarray:
     return ij[keep]
 
 
-def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float) -> tuple:
-    """Bricks of the columns ``ij`` (all in one work tile) at level ``lv`` over ring ``k``: coords, distances, channel."""
+def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: np.ndarray | None = None) -> tuple:
+    """Bricks of the columns ``ij`` (all in one work tile) at level ``lv`` over ring ``k``: coords, distances, channel.
+    ``these``: just these bricks (column's row in ``ij``, height), whatever they hold."""
     from ..unified.bricks import KEEP
 
     c = sh.cells[k]
@@ -263,6 +264,8 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float) -> tuple
         far[on] = (dm > b_ + half + pad) | (dm < -a_ - half - pad)
         far &= (zm - half > col.max((1, 2))[r] + pad) | (zm + half < col.min((1, 2))[r] - pad)
         r, kz = r[~far], kz[~far]
+    if these is not None:
+        r, kz = these[:, 0], these[:, 1]
     e = np.arange(BRICK)
     at = (u[r, 1, None, None] + e[None, :, None], u[r, 0, None, None] + e[None, None, :])
     z = z0 + (kz[:, None] * BRICK + e[None]) * cl  # (m, 8)
@@ -296,7 +299,9 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float) -> tuple
     # blocks end in jumps, not slopes: a brick beside one is kept even when its own samples are all well inside
     keep = np.abs(d).min(1) <= np.where(wall[r], STEEP_KEEP, KEEP) * cl
     keep |= wall[r] & (d.min(1) < 0) & (d.max(1) > 0)
-    if wall.any() and len(band):
+    if these is not None:
+        keep[:] = True
+    elif wall.any() and len(band):
         # of the rest only those next to a kept brick, or at this tile's edge, can hold a side of the surface
         g = band[~keep[band]]
         co = np.stack([ij[r, 0] - a[0] + 1, ij[r, 1] - a[1] + 1, kz - kz.min() + 1], 1)
@@ -361,6 +366,12 @@ def _sub(self: Sheet, k: int, s: int, i0: int, j0: int, nx: int, ny: int) -> dic
 Sheet.sub = _sub
 
 
+def _number(b: np.ndarray) -> np.ndarray:
+    """One integer a brick."""
+    b = b.astype(np.int64) + (1 << 20)
+    return (b[:, 0] << 42) | (b[:, 1] << 21) | b[:, 2]
+
+
 def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> object:
     from ..unified.bricks import BrickStore, Level, morton
 
@@ -379,9 +390,23 @@ def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> obj
         cut = np.nonzero(np.diff(key[order]))[0] + 1
         jobs.append([pool.submit(_tile_bricks, sh, k, lv, cols[g], z0) for g in np.split(order, cut)])
         cols = np.unique(cols >> 1, axis=0)
+    below = None
     for lv, js in enumerate(jobs):
         parts = [j.result() for j in js]
+        if below is not None:  # a cliff's coarse blocks may lie elsewhere than its fine ones: every brick needs its parent
+            have = np.concatenate([p[0] for p in parts])
+            up = np.unique(below >> 1, axis=0)
+            up = up[~np.isin(_number(up), _number(have))]
+            if len(up):
+                cols, row = np.unique(up[:, :2], axis=0, return_inverse=True)
+                tile = cols // TILE
+                for g in np.unique(tile, axis=0):
+                    on = (tile == g).all(1)
+                    new = np.cumsum(on) - 1
+                    m = on[row.ravel()]
+                    parts.append(_tile_bricks(sh, k, lv, cols[on], z0, np.stack([new[row.ravel()[m]], up[m, 2]], 1)))
         co = np.concatenate([p[0] for p in parts])
+        below = co.copy()
         co[:, :2] -= org >> lv
         o = np.argsort(morton(co), kind="stable")
         L = Level(co[o], np.concatenate([p[1] for p in parts])[o])
@@ -391,6 +416,7 @@ def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> obj
                     name=name)
     st.voxel_channels[FG.CHANNEL] = FG.channel()
     st.ground = FG.Surface(sh.spec.layers, float(c) if sh.spec.depth > 0 else 0.0)
+    st.lipschitz = st.measured_slope()
     return st
 
 
@@ -506,6 +532,7 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
         for st, M in zip(rocks, place_rocks(sh, box, list(rocks)), strict=True):
             if len(M):
                 root.instance(st, M)
+    root.lipschitz = max(r.lipschitz for r in root.refs)
     root.view_store = whole
     root.terrain_tile = HeightTile.encode(H, i0, j0, cell)
     whole.terrain_tile = root.terrain_tile

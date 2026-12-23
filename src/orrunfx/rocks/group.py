@@ -48,12 +48,15 @@ def assemble(stores: list, spec: RockSpec, rows, cell: float, name: str):
             M.append(m)
         if M:
             root.instance(st, np.stack(M))
+    root.lipschitz = max((r.lipschitz for r in root.refs), default=1.0)
     return root
 
 
-def variant(spec: RockSpec, k: int) -> RockSpec:
-    """The ``k``-th different rock: another seed and slightly other proportions."""
-    if k == 0:
+def variant(spec: RockSpec, k: int, vary=(0.0, 0.0, 0.0)) -> RockSpec:
+    """The ``k``-th different rock: another seed, slightly other proportions, and each side ``vary`` larger or smaller."""
+    if k == 0 and max(vary) <= 0:
         return spec
     r = np.random.default_rng(spec.seed * 31 + k)
-    return with_(spec, seed=spec.seed + 1009 * k, size=tuple(float(a * b) for a, b in zip(spec.size, r.uniform(0.85, 1.18, 3), strict=True)))
+    f = r.uniform(0.85, 1.18, 3) if k else np.ones(3)
+    f = f * np.exp(r.uniform(-1, 1, 3) * np.log1p(np.asarray(vary, np.float64)))
+    return with_(spec, seed=spec.seed + 1009 * k, size=tuple(float(a * b) for a, b in zip(spec.size, f, strict=True)))

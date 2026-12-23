@@ -315,7 +315,7 @@ def _noise_v2(p: dict) -> dict:
 
 @node("terrain_noise", "Terrain Noise", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
       version=2, upgrade=_noise_v2,
-      params={"type": ParamSpec("Pattern", choices=PT.TYPES, help="Fractal sums (fbm to billow), terraced steps, wind-blown dunes, marble bands or ripples"),
+      params={"type": ParamSpec("Pattern", choices=PT.TYPES, help="Fractal sums (fbm to billow), terraced steps, wind-blown dunes, bands and waves, craters, cracks, blocks"),
               "basis": ParamSpec("Base noise", choices=PT.BASES, help="What each octave is made of"),
               "amplitude": _m("Height", 0.0, 1e4, (0.0, 100.0), 0.1, 2),
               "scale": _m("Size", 0.05, 1e5, (1.0, 2000.0), 0.5, 1),
@@ -326,7 +326,7 @@ def _noise_v2(p: dict) -> dict:
               "gain": _m("Gain", 0.0, 6.0, (0.0, 4.0), 0.05, 2, "", "hybrid and ridged_multi: how much ridges feed the detail on them"),
               "distortion": _m("Distortion", 0.0, 10.0, (0.0, 2.0), 0.05, 2, "", "Bends the pattern with another noise"),
               "hard": ParamSpec("Hard", toggle=True, help="Creased valleys in place of soft ones"),
-              "bias": ParamSpec("Band shape", choices=("sine", "saw", "triangle"), help="marble and ripples"),
+              "bias": ParamSpec("Band shape", choices=("sine", "saw", "triangle"), help="marble, ripples, waves, rings and spiral"),
               "sharp": _m("Sharpness", 0.5, 5.0, (1.0, 4.0), 0.5, 1, "", "Crests of bands and dunes, steps of terraces"),
               "seed": _i("Seed", 0, 2**31 - 1, (0, 1000), "Another pattern of the same kind"),
               "move": _vec("Move", "Shifts the pattern (x, y)"),
@@ -344,8 +344,8 @@ def _noise_v2(p: dict) -> dict:
       defaults={**{k: v for k, v in PT.DEFAULTS.items() if k not in ("move", "stretch")}, "move": (0.0, 0.0, 0.0), "stretch": (1.0, 1.0, 1.0)},
       summary="{type} {amplitude} high, {scale} wide")  # fmt: skip
 def _terrain_noise_2(ctx, inputs, p):
-    """Landscape patterns on top of the terrain, or in place of it: seven base noises in nine kinds of fractal sum, terraces,
-    dunes, bands and ripples, mixed in seven ways. Chain several for effects on effects."""
+    """Landscape patterns on top of the terrain, or in place of it: nine base noises in eight kinds of fractal sum, terraces,
+    dunes, bands, craters, cracks and blocks, mixed in ten ways. Chain several for effects on effects."""
     return _stage(ctx, inputs, {"kind": "pattern", **{k: (list(p[k])[:2] if k in ("move", "stretch") else p[k]) for k in p}})
 
 
@@ -363,7 +363,7 @@ def _terrain_noise_2(ctx, inputs, p):
               "amount": _m("Mix amount", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "")},
       defaults={"path": "", "center": (0.0, 0.0, 0.0), "width": 1000.0, "height": 100.0, "midlevel": 0.0, "angle": 0.0,
                 "repeat": False, "edge": 0.1, "blur": 0.0, "mix": "add", "amount": 1.0},
-      summary="{path}, {height} high")  # fmt: skip
+      summary="A height picture {width} wide, {height} high")  # fmt: skip
 def _terrain_image(ctx, inputs, p):
     """Raises the terrain by a height picture: a real elevation map, or one painted or sculpted elsewhere. Later stages
     add detail, layers, rocks and cliffs to it."""

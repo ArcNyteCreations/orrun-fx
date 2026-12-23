@@ -1,0 +1,285 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Terrain built with its real surface: displacement that is geometry, rings without seams, cliffs without holes, rocks on
+the ground, and detail along the camera's way (docs/plans/rocks-and-ground.md, acceptance)."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from orrunfx_testing import assert_fast
+
+from orrunfx.core import nodegraph as G
+from orrunfx.core.commands import Engine
+from orrunfx.fields import ground as FG
+from orrunfx.terrain import cliffs as TC
+from orrunfx.terrain import focus as TF
+from orrunfx.terrain import ground as TG
+from orrunfx.terrain import patterns as PT
+from orrunfx.terrain import presets as TP
+from orrunfx.terrain.core import Terrain
+from orrunfx.terrain.images import write_png
+
+SCENES = Path(__file__).resolve().parents[1] / "data" / "scenes"
+HERE = (-864.0, 40.0)  # a steep wall of the mesas preset
+
+
+@pytest.fixture(scope="module")
+def hills():
+    return Terrain({"seed": 3, "size": 64, "cell": 30.0}, {"steps": 6, "thermal_iterations": 2}).with_stage(
+        {"kind": "material", "rock_slope": 25.0, "grass_line": 1900.0, "sand": 1.0, "grass": 0.3})
+
+
+@pytest.fixture(scope="module")
+def mesas():
+    return TP.preset("mesas").with_stage({"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 38.0})
+
+
+def _built(t, box=(-16.0, -16.0, 16.0, 16.0), cell=1.0, rocks=(), **kw):
+    kw.setdefault("layers", FG.layers_of(TG.surfaces(t)))
+    return TG.build(t, box, cell, TG.GroundSpec(**{"path": [([[0.3, 0.2]], 0.0)], "near": 0.0625, "radius": 2.0, **kw}), rocks=rocks)
+
+
+def _top(st, x, y, lo, hi):
+    """The highest place the surface of one store crosses above each (x, y)."""
+    z = np.arange(hi, lo, -st.cell)
+    P = np.stack([np.repeat(x, len(z)), np.repeat(y, len(z)), np.tile(z, len(x))], 1)
+    d = st.distance(P).reshape(len(x), -1)
+    i = np.argmax(d < 0, 1)
+    r = np.arange(len(x))
+    a, b = d[r, np.maximum(i - 1, 0)], d[r, i]
+    return z[np.maximum(i - 1, 0)] - st.cell * a / np.where(a > b, a - b, 1.0)
+
+
+def open_sides(st) -> int:
+    """Sides of finest bricks the surface runs out of, up, down or into a neighbour column the store holds, with no brick."""
+    L = st.levels[0]
+    have = {tuple(c) for c in L.coord.tolist()}
+    cols = {c[:2] for c in have}
+    q = np.asarray(L.sdf).reshape(-1, 8, 8, 8) < 128
+    n = 0
+    for ax in range(3):
+        for step, end in ((1, 7), (-1, 0)):
+            f = np.take(q, end, 3 - ax).reshape(len(q), -1)
+            for i in np.nonzero(f.any(1) & ~f.all(1))[0]:
+                c = L.coord[i].tolist()
+                c[ax] += step
+                n += tuple(c[:2]) in cols and tuple(c) not in have
+    return n
+
+
+def test_the_app_and_the_renderer_know_the_same_surfaces():
+    from orrunrender.ground import MATERIALS
+
+    assert set(FG.MATERIALS) == set(MATERIALS)
+
+
+def test_displacement_is_geometry_and_brick_heights_are_base_plus_texture(hills):
+    """The bricks' own surface is the bare ground plus the texture's height, to half a cell."""
+    c = 1 / 64
+    deep, flat = _built(hills, near=c, radius=1.0), _built(hills, near=c, radius=1.0, layers=FG.layers_of(TG.surfaces(hills), height=0.0), depth=0.0)
+    r = np.random.default_rng(0)
+    x, y = r.uniform(-0.2, 0.6, 400), r.uniform(-0.2, 0.6, 400)
+    a, b = deep.refs[0], flat.refs[0]
+    assert a.cell == c
+    h = TG.reader(hills, c)(x, y)
+    ta, tb = (_top(s, x, y, h.min() - 0.6, h.max() + 0.6) for s in (a, b))
+    raised = ta - tb
+    assert raised.std() > 0.008  # stones stand out of the ground
+    sh = TG.Sheet(hills, TG.GroundSpec(path=[([[0.3, 0.2]], 0.0)], near=c, radius=1.0,
+                                       layers=FG.layers_of(TG.surfaces(hills))), [c * 2**k for k in range(7)])
+    F = sh.fields(0, -32, -32, 64, 64)
+    i, j = np.meshgrid(np.arange(-16, 17), np.arange(-16, 17))
+    want = (F["h"] + F["D"] / F["nz"])[j + 32, i + 32].ravel()
+    got = _top(a, i.ravel() * c, j.ravel() * c, want.min() - 0.3, want.max() + 0.3)
+    assert np.quantile(np.abs(got - want), 0.95) < 0.5 * c
+
+
+def test_rings_meet_without_a_step_and_without_holes(hills):
+    st = _built(hills, near=0.125, radius=3.0)
+    rings = st.refs
+    assert [r.cell for r in rings] == [0.125, 0.25, 0.5, 1.0]
+    assert all(open_sides(r) == 0 for r in rings)
+    a = np.linspace(0, 2 * np.pi, 160, endpoint=False)
+    for k in range(3):
+        R = 3.0 * 2**k - 0.75 * 8 * rings[k].cell  # inside the strip both rings hold
+        x, y = 0.3 + R * np.cos(a), 0.2 + R * np.sin(a)
+        h = TG.reader(hills, 0.25)(x, y)
+        both = [_top(s, x, y, h.min() - 2, h.max() + 2) for s in (rings[k], rings[k + 1])]
+        assert np.abs(both[0] - both[1]).max() < 0.5 * rings[k + 1].cell
+
+
+def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
+    x, y = HERE
+    box = (x - 48, y - 48, x + 48, y + 48)
+    spec = {"path": [([[x, y]], 0.0)], "near": 0.5, "radius": 200.0}
+    st = _built(mesas, box, 1.0, **spec)
+    ref = st.refs[0]
+    assert ref.cell == 0.5 and open_sides(ref) == 0
+    assert ref.lipschitz >= ref.measured_slope()
+    # overhangs: some columns cross the surface more than once
+    gx, gy = np.meshgrid(np.arange(x - 44, x + 44, 2.0), np.arange(y - 44, y + 44, 2.0))
+    gx, gy = gx.ravel(), gy.ravel()
+    h = TG.reader(mesas, 0.25)(gx, gy)
+    z = np.arange(h.min() - 4, h.max() + 6, 0.25)
+    d = ref.distance(np.stack([np.repeat(gx, len(z)), np.repeat(gy, len(z)), np.tile(z, len(gx))], 1)).reshape(len(gx), -1)
+    turns = (np.diff((d < 0).astype(int), axis=1) != 0).sum(1)
+    assert (turns > 1).mean() > 0.01
+    # level ground is left as it was
+    e = 2.0
+    slope = np.degrees(np.arctan(np.hypot(TG.reader(mesas, 0.25)(gx + e, gy) - TG.reader(mesas, 0.25)(gx - e, gy),
+                                          TG.reader(mesas, 0.25)(gx, gy + e) - TG.reader(mesas, 0.25)(gx, gy - e)) / (2 * e)))
+    plain = _built(TP.preset("mesas"), box, 1.0, **spec).refs[0]
+    skin = TC.Cliffs(mesas, mesas.stages[-1]).skin(box)
+    p = np.stack([gx, gy, h], 1)
+    level = skin.at(p)[:, 5] <= 0
+    assert level.any() and slope[level].max() < 45
+    lo, hi = h.min() - 4, h.max() + 6
+    calm = level & (slope < 20)
+    np.testing.assert_allclose(_top(ref, gx[calm], gy[calm], lo, hi), _top(plain, gx[calm], gy[calm], lo, hi), atol=0.25)
+
+
+def test_scattered_rocks_stand_in_the_ground(hills):
+    from orrunfx.rocks import presets as RP
+    from orrunfx.rocks.bricks import build
+
+    spec, look, cell = RP.preset("granite_boulder")
+    rock = build(spec, look, cell * 5)
+    t = hills.with_stage({"kind": "scatter", "spacing": 5.0, "density": 0.8, "material": "", "scale": [0.4, 1.0],
+                          "slope_max": 60.0, "align": 0.5, "assets": 1, "sink": 0.2})
+    st = _built(t, near=0.25, radius=8.0, rocks=[rock])
+    M = st.inst_xf[st.inst_ref == next(i for i, r in enumerate(st.refs) if r is rock)]
+    assert len(M) > 10
+    lo, hi = rock.bounds()
+    mid = (lo + hi) / 2
+    foot = np.einsum("nij,j->ni", M[:, :3, :3], [mid[0], mid[1], lo[2]]) + M[:, :3, 3]
+    ctr = np.einsum("nij,j->ni", M[:, :3, :3], mid) + M[:, :3, 3]
+    h = TG.reader(t, 0.25)
+    assert (foot[:, 2] < h(foot[:, 0], foot[:, 1])).all()
+    assert (ctr[:, 2] > h(ctr[:, 0], ctr[:, 1])).all()
+
+
+def test_stretches_of_a_long_way_hold_the_same_bricks(hills):
+    """Two overlapping stretches of a camera move: where both are finest, byte for byte the same."""
+    way = np.stack([np.linspace(-10, 10, 21), np.zeros(21)], 1)
+    box = (-16.0, -16.0, 16.0, 16.0)
+    a, b = (_built(hills, box, near=0.125, path=[(w, 0.0)]).refs[0] for w in (way[:14], way[7:]))
+    ka, kb = ({tuple(c): i for i, c in enumerate((s.levels[0].coord + np.round((s.origin / (8 * s.cell))).astype(int)).tolist())} for s in (a, b))
+    both = [k for k in ka if k in kb and -2.0 < k[0] < 2.0 and abs(k[1]) < 1.5]  # brick numbers: 1 m each
+    assert len(both) > 5
+    ia, ib = [ka[k] for k in both], [kb[k] for k in both]
+    assert np.array_equal(a.levels[0].sdf[ia], b.levels[0].sdf[ib])
+    assert np.array_equal(a.levels[0].voxels[FG.CHANNEL][ia], b.levels[0].voxels[FG.CHANNEL][ib])
+
+
+def test_the_ground_is_finest_under_every_frame_of_the_camera(hills):
+    way = np.stack([np.linspace(-10, 10, 40), 4 * np.sin(np.linspace(0, 3, 40))], 1)
+    ref = _built(hills, near=0.125, path=[(way, 0.0)]).refs[0]
+    h = TG.reader(hills, 0.125)(way[:, 0], way[:, 1])
+    assert ref.cell == 0.125
+    assert ref.present(np.column_stack([way, _top(ref, way[:, 0], way[:, 1], h.min() - 2, h.max() + 2)])).all()
+
+
+def test_follow_camera_keeps_up_with_the_camera_and_undo():
+    e = Engine()
+    e.create_node("follow_camera", "f")
+    e.set_render_settings(camera={"eye": [5.0, 6.0, 20.0], "target": [9.0, 6.0, 0.0]})
+    path = lambda: e.scene.graph["nodes"]["f"]["params"]["path"]  # noqa: E731
+    first = path()
+    assert TF.parse(first)[0][0, 1:3] == pytest.approx([5, 6])
+    e.set_render_settings(camera={"eye": [8.0, 6.0, 20.0], "target": [9.0, 6.0, 0.0]})
+    assert TF.parse(path())[0][0, 1:3] == pytest.approx([8, 6])
+    e.undo()
+    assert path() == first
+
+
+def test_scenes_saved_with_the_first_nodes_build_what_they_did():
+    """format28-terrain-v1.orrun and its bricks were written by the last version without this ground."""
+    from orrunfx.core.import_nodes import store_of
+
+    e = Engine()
+    e.load_scene(str(SCENES / "format28-terrain-v1.orrun"))
+    st = store_of(G.Graph(e.scene.graph).evaluate("field")["field"])
+    want = np.load(SCENES / "format28-terrain-v1.bricks.npz")
+    L = st.levels[0]
+    o = np.lexsort(L.coord.T)
+    assert np.array_equal(L.coord[o], want["coord"])
+    assert np.abs(L.sdf[o].astype(int) - want["sdf"].astype(int)).max() <= 1
+
+
+def test_at_least_twenty_presets_all_finite():
+    assert len(TP.names()) >= 20
+    r = np.random.default_rng(0)
+    x, y = r.uniform(-900, 900, 300), r.uniform(-900, 900, 300)
+    seen = []
+    for n in TP.names():
+        h = TP.preset(n).height(x, y)
+        assert np.isfinite(h).all() and np.ptp(h) > 0.5, n
+        seen.append(h)
+    assert all(not np.allclose(a, b) for i, a in enumerate(seen) for b in seen[:i])
+
+
+@pytest.mark.parametrize("kind", PT.TYPES)
+def test_every_pattern_is_finite_bounded_and_the_same_in_any_tile(kind):
+    x, y = np.meshgrid(np.arange(-64.0, 64.0), np.arange(-64.0, 64.0))
+    s = {"type": kind, "amplitude": 2.0, "scale": 25.0}
+    n = PT.pattern(x, y, s, 3, 1.0)
+    assert np.isfinite(n).all() and np.abs(n).max() < 8 and n.std() > 0.02
+    assert np.array_equal(PT.pattern(x[40:50, 7:90], y[40:50, 7:90], s, 3, 1.0), n[40:50, 7:90])
+
+
+@pytest.mark.parametrize("basis", PT.BASES)
+def test_every_base_noise_stays_in_range(basis):
+    p = np.random.default_rng(0).uniform(-50, 50, (2, 4000))
+    v = PT.base(basis, *p, 1, 2)
+    assert -1.0001 <= v.min() < -0.2 and 0.2 < v.max() <= 1.0001
+
+
+def test_mixes_do_what_they_say():
+    h, n = np.array([1.0, 4.0, -2.0]), np.array([2.0, 1.0, 1.0])
+    want = {"add": h + n, "subtract": h - n, "multiply": h * (1 + n / 2), "max": [2, 4, 1], "min": [1, 1, -2], "replace": n,
+            "difference": [1, 3, 3], "absolute": [3, 5, 3], "screen": [2, 3, 0], "modulo": [1, 1, 1]}
+    assert set(want) == set(PT.MIXES)
+    for k, w in want.items():
+        np.testing.assert_allclose(PT.mix(h, n, k, 2.0), w, err_msg=k)
+
+
+def test_a_height_picture_raises_the_ground_the_right_way_up(tmp_path):
+    im = np.zeros((65, 129), np.uint16)
+    im[:32] = 65535  # the top of the picture is north
+    f = tmp_path / "h.png"
+    write_png(str(f), im)
+    e = Engine()
+    e.create_node("terrain_macro", "m", {"size": 32, "steps": 2})
+    e.create_node("terrain_image", "i", {"path": str(f), "width": 256.0, "height": 50.0, "mix": "replace"})
+    e.connect("m", "terrain", "i", "terrain")
+    read = lambda: G.Graph(e.scene.graph).evaluate("i")["terrain"]  # noqa: E731
+    np.testing.assert_allclose(read().height(np.zeros(2), np.array([30.0, -30.0])), [50, 0], atol=1e-6)
+    was = read().key()
+    write_png(str(f), im[::-1])
+    import os
+
+    os.utime(f, (1, 1))
+    assert read().key() != was  # a changed file is another terrain
+    np.testing.assert_allclose(read().height(np.zeros(2), np.array([30.0, -30.0])), [0, 50], atol=1e-6)
+    f.unlink()
+    with pytest.raises(G.GraphError, match="height picture"):
+        read()
+
+
+def test_a_way_too_long_for_the_brick_limit_says_what_to_change(hills):
+    with pytest.raises(ValueError, match="Fine radius"):
+        _built(hills, max_bricks=100)
+
+
+@pytest.mark.serial
+@pytest.mark.slow
+def test_a_hero_tile_builds_in_ninety_seconds():
+    t = TP.preset("hills")
+    spec = TG.GroundSpec(path=[([[0.0, 0.0]], 0.0)], near=1 / 64, radius=6.0, layers=FG.layers_of(TG.surfaces(t)))
+    a = time.perf_counter()
+    TG.build(t, (-256, -256, 256, 256), 2.0, replace(spec), name="t")
+    assert_fast(time.perf_counter() - a, 90.0, "512 m of ground, 1.6 cm fine")

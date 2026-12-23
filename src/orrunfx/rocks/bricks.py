@@ -40,7 +40,9 @@ def layers(spec: RockSpec, look: RockLook) -> tuple:
     m = np.asarray(look.tint, float)
     mats = (t.main, t.band, look.fill, "moss", "lichen", "snow")
     tints = (tuple(m * t.main_tint), tuple(m * t.band_tint), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1))
-    return FG.layers_of(mats, tints, scale=look.texture_size, height=look.depth, midlevel=look.midlevel, fine=look.fine)
+    # the scans are of rock faces a metre or two wide: a stone smaller than that wears them smaller, relief and all
+    g = float(np.prod(spec.size)) ** (1 / 3) * (0.35 if spec.form == "pile" else 1.0)
+    return FG.layers_of(mats, tints, scale=look.texture_size * min(g / 0.9, 1.0), height=look.depth, midlevel=look.midlevel, fine=look.fine)
 
 
 class _Volume:
@@ -199,7 +201,7 @@ def build(spec: RockSpec, look: RockLook | None = None, cell: float = 0.02, name
             return d
 
         store = BrickStore.from_distance(lambda p: run(dist, np.asarray(p, np.float32)), (lo, hi), float(cell), edges=None,
-                                         lipschitz=LIPSCHITZ, name=name)
+                                         lipschitz=LIPSCHITZ + amp / (16 * cell), name=name, keep=3.0)  # room for the textures' relief
 
         drop_crumbs(store, vol)
 
@@ -210,5 +212,5 @@ def build(spec: RockSpec, look: RockLook | None = None, cell: float = 0.02, name
 
         FG.set_surface(store, FG.Surface(lay, float(cell) if look.depth > 0 else 0.0),
                        lambda p: run(values, np.asarray(p, np.float32)))
-    store.lipschitz = 1.0  # what the bricks give between their samples (the bound above only finds them)
+    store.lipschitz = store.measured_slope()  # texture depth makes it steep in places; the bound above only finds bricks
     return store

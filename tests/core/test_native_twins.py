@@ -331,6 +331,19 @@ def _triplanar_read():
     return [*_triplanar(img, q, w, (0.7, -0.7)), _triplanar(img, q, w)[0]]
 
 
+def _cliff_cut():
+    from orrunfx.terrain import cliffs
+    from orrunfx.terrain.core import Terrain
+
+    t = Terrain({"seed": 2, "size": 32, "cell": 20.0}, {"steps": 3, "thermal_iterations": 0, "base_relief": 900.0})
+    c = cliffs.Cliffs(t, {"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 12.0})
+    skin = c.skin((-20.0, -20.0, 20.0, 20.0))
+    q = P64[:300] * 6.0
+    q[:, 2] += t.height(q[:, 0], q[:, 1])
+    ground = skin.near(q)[0]
+    return [c.carve(q, ground, np.ones(len(q)), skin, 0.25)]
+
+
 def _rock_waves():
     from orrunfx.rocks import noise
 
@@ -384,6 +397,7 @@ CALLS = {
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
     "rock_waves": lambda t: _rock_waves(),
+    "cliff_cut": lambda t: _cliff_cut(),
     "quad_positions": lambda t: _quad_positions(),
     "triplanar_read": lambda t: _triplanar_read(),
 }

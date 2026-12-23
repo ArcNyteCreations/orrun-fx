@@ -14,9 +14,9 @@ from .fmath import fcos, fsin, hash2, rehash, smoothstep, unit
 from .noise import gradient
 
 TYPES = ("fbm", "ridged", "turbulence", "multifractal", "hetero", "hybrid", "ridged_multi", "billow", "terraced", "dunes",
-         "marble", "ripples")
-BASES = ("gradient", "value", "voronoi_f1", "voronoi_f2", "voronoi_edges", "crackle", "cells")
-MIXES = ("add", "subtract", "multiply", "max", "min", "difference", "replace")
+         "marble", "ripples", "waves", "rings", "spiral", "craters", "cracks", "blocks", "grid", "dots", "slickrock")
+BASES = ("gradient", "value", "voronoi_f1", "voronoi_f2", "voronoi_f3", "voronoi_f4", "voronoi_edges", "crackle", "cells")
+MIXES = ("add", "subtract", "multiply", "max", "min", "difference", "replace", "absolute", "screen", "modulo")
 FALLOFFS = ("none", "x", "y", "both", "round")
 
 DEFAULTS = {"type": "fbm", "basis": "gradient", "amplitude": 1.0, "scale": 30.0, "octaves": 4, "dimension": 1.0,
@@ -52,6 +52,17 @@ def _voronoi(x, y, seed, salt):
     return f1, f2
 
 
+def _voronoi_n(x, y, seed, salt, n: int):
+    """Distance to the ``n``-th nearest scattered point."""
+    i, j, u, v = _lattice(x, y)
+    d = []
+    for q in (-2, -1, 0, 1, 2):
+        for p in (-2, -1, 0, 1, 2):
+            h = hash2(i + p, j + q, seed, salt)
+            d.append((p + unit(h) - u) ** 2 + (q + unit(rehash(h, 1)) - v) ** 2)
+    return np.sqrt(np.partition(np.stack(d), n - 1, axis=0)[n - 1])
+
+
 def base(name: str, x, y, seed: int, salt: int) -> np.ndarray:
     """One octave of a base noise, about in [-1, 1]."""
     if name == "gradient":
@@ -61,6 +72,9 @@ def base(name: str, x, y, seed: int, salt: int) -> np.ndarray:
     if name == "cells":
         i, j, _u, _v = _lattice(x, y)
         return unit(hash2(i, j, seed, salt)) * 2 - 1
+    if name in ("voronoi_f3", "voronoi_f4"):
+        k = int(name[-1])
+        return np.clip(_voronoi_n(x, y, seed, salt, k) * (1.15 if k == 3 else 1.0) - 1, -1, 1)
     f1, f2 = _voronoi(x, y, seed, salt)
     if name == "voronoi_f1":
         return np.clip(f1 * 2 - 1, -1, 1)
@@ -146,23 +160,71 @@ def pattern(x, y, s: dict, seed: int, step: float = 0.0) -> np.ndarray:
     if s["distortion"]:
         k = float(s["distortion"])
         u, v = u + k * gradient(u * 0.9 + 3.1, v * 0.9, seed, 1201), v + k * gradient(u * 0.9, v * 0.9 + 7.7, seed, 1202)
-    if kind == "dunes":
+    if kind in ("craters", "cracks", "blocks", "grid", "dots"):
+        n = _cells(kind, u, v, s, seed, step)
+    elif kind == "dunes":
         n = _dunes(u, v, seed, float(s["sharp"]))
-    elif kind in ("marble", "ripples"):
-        w = _fractal("fbm", u, v, s, seed, step) * (1.0 if kind == "marble" else 0.25)
-        n = _wave(u + w, s["bias"])
+    elif kind in ("marble", "ripples", "waves", "rings", "spiral"):
+        w = _fractal("fbm", u, v, s, seed, step) * {"marble": 1.0, "ripples": 0.25}.get(kind, 0.0)
+        t = u
+        if kind in ("rings", "spiral"):
+            t = np.sqrt(u * u + v * v)
+            if kind == "spiral":
+                t = t + np.arctan2(v, u) / (2 * np.pi)
+        n = _wave(t + w, s["bias"])
         for _ in range(int(round(float(s["sharp"]))) - 1):  # sharper crests
             n = np.sqrt((n + 1) / 2) * 2 - 1
-        n = n if kind == "marble" else n * (0.6 + 0.4 * gradient(u * 0.13, v * 0.13, seed, 1203))
+        n = n if kind != "ripples" else n * (0.6 + 0.4 * gradient(u * 0.13, v * 0.13, seed, 1203))
     elif kind == "terraced":
         q = (_fractal("fbm", u, v, s, seed, step) + 1) * 3
         f = np.floor(q)
         n = (f + smoothstep(0.0, 1.0, np.clip((q - f - 0.5) * (1 + 3 * float(s["sharp"])) + 0.5, 0, 1))) / 3 - 1
+    elif kind == "slickrock":  # smooth domes parted by narrow drains
+        n = 1 - np.minimum(np.abs(_fractal("fbm", u, v, s, seed, step)) * 2, 1) ** (1.0 / max(float(s["sharp"]), 0.2)) * 2
     else:
         n = _fractal(kind, u, v, s, seed, step)
     if s["invert"]:
         n = -n
     return np.clip(float(s["amplitude"]) * n + float(s["lift"]), float(s["lowest"]), float(s["highest"]))
+
+
+def _cells(kind: str, u, v, s: dict, seed: int, step: float) -> np.ndarray:
+    """Patterns built from scattered or regular cells, about in [-1, 1]."""
+    sharp = max(float(s["sharp"]), 0.2)
+    if kind == "craters":
+        return _craters(u, v, s, seed, step)
+    if kind == "cracks":  # flat ground split by a net of narrow cracks
+        f1, f2 = _voronoi(u, v, seed, 1221)
+        return smoothstep(0.0, 1.0, np.clip((f2 - f1) * 6 * sharp, 0, 1)) * 2 - 1
+    i, j, a, b = _lattice(u, v)
+    edge = np.minimum(np.minimum(a, 1 - a), np.minimum(b, 1 - b))
+    if kind == "blocks":  # every square at its own height
+        return (unit(hash2(i, j, seed, 1222)) * 2 - 1) * smoothstep(0.0, 1.0, np.clip(edge * 10 * sharp, 0, 1))
+    if kind == "grid":
+        return smoothstep(0.0, 1.0, np.clip(edge * 6 * sharp, 0, 1)) * 2 - 1
+    r = np.sqrt((a - 0.5) ** 2 + (b - 0.5) ** 2)  # dots
+    return smoothstep(0.0, 1.0, np.clip((0.35 - r) * 6 * sharp + 0.5, 0, 1)) * 2 - 1
+
+
+def _craters(u, v, s: dict, seed: int, step: float) -> np.ndarray:
+    """Impact craters: a bowl, a raised rim, and thrown-out ground thinning as the cube of the distance; each octave has
+    craters ``lacunarity`` times smaller, one to a cell."""
+    total = np.zeros(np.broadcast(u, v).shape)
+    f = 1.0
+    for o in range(max(1, int(s["octaves"]))):
+        if o and step > 0 and float(s["scale"]) / f < 4 * step:
+            break
+        i, j, a, b = _lattice(u * f + o * 17.31, v * f - o * 9.73)
+        for q in (-1, 0, 1):
+            for p in (-1, 0, 1):
+                h = hash2(i + p, j + q, seed, 1231 + o)
+                R = 0.14 + 0.28 * unit(rehash(h, 2)) ** 2
+                r = np.sqrt((p + 0.2 + 0.6 * unit(h) - a) ** 2 + (q + 0.2 + 0.6 * unit(rehash(h, 1)) - b) ** 2) / R
+                bowl = np.where(r < 1, -1.0 + 1.35 * np.minimum(r, 1) ** (1.5 + float(s["sharp"])), 0.35 / np.maximum(r, 1) ** 3)
+                # gone before the search window ends
+                total = total + np.where(unit(rehash(h, 3)) < 0.7, bowl * R / 0.42 * np.clip((1.0 / R - r) * R * 2, 0, 1), 0) / f
+        f *= max(float(s["lacunarity"]), 1.01)
+    return total
 
 
 def _dunes(u, v, seed: int, sharp: float) -> np.ndarray:
@@ -201,7 +263,9 @@ def falloff(x, y, s: dict, extent) -> np.ndarray:
 def mix(h, n, how: str, size: float) -> np.ndarray:
     """The ground ``h`` and a pattern ``n`` of height ``size`` joined ``how``."""
     return {"add": lambda: h + n, "subtract": lambda: h - n, "max": lambda: np.maximum(h, n), "min": lambda: np.minimum(h, n),
-            "multiply": lambda: h * (1 + n / max(abs(size), 1e-6)), "difference": lambda: np.abs(h - n), "replace": lambda: n}[how]()
+            "multiply": lambda: h * (1 + n / max(abs(size), 1e-6)), "difference": lambda: np.abs(h - n), "replace": lambda: n, "absolute": lambda: np.abs(h) + n,
+            "screen": lambda: h + n - h * n / max(abs(size), 1e-6),  # adds less where the ground is high already
+            "modulo": lambda: h + n - size * np.floor((h + n) / max(abs(size), 1e-6)) if size else h + n}[how]()
 
 
 def apply(h, x, y, s: dict, seed: int, strength, extent, step: float = 0.0) -> np.ndarray:

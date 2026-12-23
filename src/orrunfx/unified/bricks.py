@@ -305,6 +305,24 @@ def _smin(a, b, k):
     return np.minimum(a, b) - h * h * k * 0.25
 
 
+def steepest(apron: np.ndarray, band: float) -> float:
+    """The largest slope inside any cell of these bricks ((n, 9, 9, 9) 8-bit corners): what a march through them
+    must divide its steps by. A field's own bound can be many times higher (it adds up the worst of every node)."""
+    top = 0.0
+    for s in range(0, len(apron), 2048):
+        v = apron[s:s + 2048].astype(np.int16)
+        g = np.zeros((len(v), 8, 8, 8), np.int32)
+        for ax in (1, 2, 3):
+            d = np.abs(np.diff(v, axis=ax)).astype(np.int32)
+            for other in (1, 2, 3):  # each cell's steepest of its four edges along this axis
+                if other != ax:
+                    n = d.shape[other] - 1
+                    d = np.maximum(np.take(d, range(n), other), np.take(d, range(1, n + 1), other))
+            g += d * d
+        top = max(top, float(g.max(initial=0)))
+    return float(np.sqrt(top)) * 2.0 * band / 255.0
+
+
 # -- the store --------------------------------------------------------------------------------------------------------
 @dataclass
 class BrickStore:
@@ -720,6 +738,10 @@ class BrickStore:
         v = self._corner_values(c, level, self.far()).reshape(n, len(g))
         out[:, g[:, 2], g[:, 1], g[:, 0]] = self.quantise(v, level)
         return out
+
+    def measured_slope(self) -> float:
+        """The steepest the stored distance is anywhere (at least 1): a bound for ``lipschitz`` that holds."""
+        return max(1.0, *(steepest(self.apron(lv), self.band) for lv in range(len(self.levels)) if len(self.levels[lv])), 1.0)
 
     # -- surface tiles --------------------------------------------------------------------------------------------
     def bake_tiles(self, ch: TileChannel, points: np.ndarray, facing: np.ndarray, values: np.ndarray,
