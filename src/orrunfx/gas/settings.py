@@ -39,7 +39,8 @@ class Source:
     values: dict = field(default_factory=dict)  # channel -> amount
     velocity: tuple = (0.0, 0.0, 0.0)
     spin: tuple = (0.0, 0.0, 0.0)
-    mode: int = 0  # 0 max, 1 add
+    push_out: float = 0.0  # m/s along the shape's outward normal
+    mode: int = 0  # 0 max, 1 add, 2 remove (whatever the gas carries inside the shape goes)
     noise: float = 0.0
     noise_size: float = 0.25
     active: bool = True
@@ -66,6 +67,7 @@ class GasSettings:
     buoyancy: float = 1.0
     smoke_weight: float = 0.0
     vorticity: float = 0.3
+    flame_vorticity: float = 0.0  # more of it where the gas is hot enough to burn
     wind: tuple = (0.0, 0.0, 0.0)  # background air velocity [m/s]; everything is carried by it
     pad: int = 1  # tiles kept active around busy ones
     max_tiles: int = 100_000  # budget of active tiles (~40 KB each): past it the gas stops spreading, with a warning

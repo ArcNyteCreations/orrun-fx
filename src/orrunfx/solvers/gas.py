@@ -29,6 +29,7 @@ from ..scene.scene import GasDomain, GasSource, Scene
 ENGINES = ("simkit", "warp")
 FIRE_FPS = 96  # fewest steps a second for burning with oxygen
 COMBUSTION = ("simple", "oxygen")
+MODES = {"max": 0, "add": 1, "remove": 2}  # GasSource.mode, as gas.settings.Source has it
 
 MIN_SYNC_FPS = 24.0
 
@@ -75,8 +76,9 @@ class GasDomainSolver:
                 raise ValueError(f"gas domain {dom.name!r}: unknown side {side!r} (use -x, +x, -y, +y, -z, +z)")
             closed |= SIDES[side]
         st = GasSettings(lo=tuple(dom.lo), hi=tuple(dom.hi), dx=dom.voxel_size, closed=closed,
-                         gravity=tuple(scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
-                         smoke_weight=dom.smoke_weight, vorticity=dom.vorticity, wind=tuple(dom.wind),
+                         gravity=tuple(c * dom.gravity_scale for c in scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
+                         smoke_weight=dom.smoke_weight, vorticity=dom.vorticity,
+                         flame_vorticity=dom.flame_vorticity, wind=tuple(dom.wind),
                          scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid,
                          velocity_advection=dom.velocity_advection, pad=dom.pad, max_tiles=dom.max_tiles)
         if dom.velocity_advection not in VELOCITY_ADVECTION:
@@ -88,7 +90,7 @@ class GasDomainSolver:
         self.oxygen = False  # burning with oxygen (gas/vk.py VkOxygenCombustion): set below once the engine is known
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
-        self.burns = any(s.fuel > 0.0 or s.fire_power > 0.0 for s in self.scene_sources)
+        self.burns = any((s.fuel > 0.0 or s.fire_power > 0.0) and s.mode != "remove" for s in self.scene_sources)
         if dom.engine not in ENGINES:
             raise ValueError(f"gas domain {dom.name!r}: engine must be one of {', '.join(ENGINES)}")
         self.vk = dom.engine == "simkit"
@@ -100,7 +102,9 @@ class GasDomainSolver:
             self.vk = False
             lost = [what for what, on in (("subgrid turbulence", st.subgrid != "none"),
                                           ("flow-map air motion", st.velocity_advection != "maccormack"),
-                                          ("burning with oxygen", self.burns and dom.combustion == "oxygen")) if on]
+                                          ("burning with oxygen", self.burns and dom.combustion == "oxygen"),
+                                          ("flame vorticity", self.burns and dom.flame_vorticity > 0.0),
+                                          ("outward push", any(s.push_out for s in self.scene_sources))) if on]
             if lost:
                 st = replace(st, subgrid="none", velocity_advection="maccormack")
                 self.note = (f"gas domain {dom.name!r}: no Vulkan device, so it runs on the Warp engine without "
@@ -197,13 +201,18 @@ class GasDomainSolver:
                 raise ValueError(f"gas source {s.name!r}: shape must be sphere or box")
             active = frame >= s.start and (s.end < 0 or frame < s.end)
             size = (s.size[0],) * 3 if s.shape == "sphere" else tuple(s.size)
+            if s.mode == "remove":  # a drain: it only takes away
+                out.append(Source(shape=SPHERE if s.shape == "sphere" else BOX, size=size, attach=s.attach_to,
+                                  transform=(*s.center, 0.0, 0.0, 0.0, 1.0), mode=MODES[s.mode], noise=s.noise,
+                                  noise_size=s.noise_size, active=active, seed=self.gas.s.seed * 7919 + i))
+                continue
             out.append(Source(shape=SPHERE if s.shape == "sphere" else BOX,
                               transform=(*s.center, 0.0, 0.0, 0.0, 1.0), size=size, attach=s.attach_to,
                               values={"density": s.density, "temperature": s.temperature,
                                       # without oxygen burning (no Vulkan) a fire of so many kW is just fuel
                                       "fuel": s.fuel if self.oxygen or s.fire_power <= 0.0 else max(s.fuel, 1.0)},
                               fire_power=s.fire_power if self.oxygen else 0.0,
-                              velocity=tuple(s.velocity), mode=0 if s.mode == "max" else 1, noise=s.noise,
+                              velocity=tuple(s.velocity), mode=MODES[s.mode], push_out=s.push_out, noise=s.noise,
                               noise_size=s.noise_size, active=active, seed=self.gas.s.seed * 7919 + i,
                               heat_release=s.heat_release, inflow_turbulence=s.inflow_turbulence))
         return out
@@ -249,12 +258,12 @@ class GasDomainSolver:
     def _plan_frame(self) -> None:
         """Steps for the coming frame from the fastest gas now (CFL). Planned at the end of the previous
         frame, so the scheduler sees ``max_dt`` before the frame starts."""
-        frame_dt = 1.0 / self.fps
+        frame_dt = self.domain.time_scale / self.fps  # the gas's own seconds in a frame
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
         reach = self._reach() * (self.PROXY_CFL if self.proxy else 1.0)
         n = math.ceil(speed * frame_dt / max(reach, 1e-9) - 1e-9)
         least = math.ceil(frame_dt * FIRE_FPS - 1e-9) if self.oxygen and not self.proxy else 1  # soot forms in 20 ms
-        n = min(max(n, least), max(1, self.domain.max_steps))
+        n = min(max(n, least, 1 if self.proxy else self.domain.min_steps), max(1, self.domain.max_steps))
         self._stride = 1
         if self.proxy and n == 1:  # slow: one step every few frames, still within the reach
             self._stride = int(min(self.PROXY_STRIDE, max(1, reach // max(speed * frame_dt, 1e-9))))
@@ -266,7 +275,7 @@ class GasDomainSolver:
             self._total_calls = calls
         else:
             self._n = calls * math.ceil(n / calls)
-            self.max_dt = frame_dt / self._n  # the scheduler splits each handover into n / calls calls
+            self.max_dt = 1.0 / self.fps / self._n  # the scheduler splits each handover into n / calls calls
             self._every = 1
             self._total_calls = self._n
 
@@ -280,7 +289,7 @@ class GasDomainSolver:
             self.frozen_steps += 1
         elif due and not self._skip:
             self._ride()
-            self.gas.step(self._acc)
+            self.gas.step(self._acc * self.domain.time_scale)
             if self.mixture is not None:
                 self.mixture.finish()
             self._acc = 0.0
@@ -344,13 +353,14 @@ class GasDomainSolver:
         t = min(self.missed, budget)
         if t <= 0.0 or self.frozen:
             return self.missed
-        speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
+        ts = self.domain.time_scale
+        speed = (self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))) * ts
         n = math.ceil(speed * t / max(self._reach(), 1e-9) - 1e-9)
-        least = math.ceil(t * FIRE_FPS - 1e-9) if self.oxygen else 1
+        least = math.ceil(t * ts * FIRE_FPS - 1e-9) if self.oxygen else 1
         n = min(max(n, least, 1), max(1, self.domain.max_steps * math.ceil(t * self.fps - 1e-9)))
         for _ in range(n):
             self._ride()
-            self.gas.step(t / n)
+            self.gas.step(t * ts / n)
             if self.mixture is not None:
                 self.mixture.finish()
         self.catch_up_steps += n
@@ -393,9 +403,10 @@ class GasDomainSolver:
         from ..gas.vk import PARTF, VkBoxes
 
         g = gas.grid
+        ts = self.domain.time_scale  # walls move at the shot's speed, seen from the gas's own time
         for cols in self._colliders.values():
             if cols.count:
-                rec = VkBoxes.pack(cols.transform.numpy(), cols.half_extents.numpy(), cols.velocity.numpy())
+                rec = VkBoxes.pack(cols.transform.numpy(), cols.half_extents.numpy(), cols.velocity.numpy() / ts)
                 pl.add("gas_rasterize_boxes", g.threads, g.addr, p=(gas.r.buffer(0, rec), g["solid"], g["su"],
                                                                     g["sv"], g["sw"]), i=(cols.count,))
         for source, fc in self._fields.items():
@@ -409,7 +420,7 @@ class GasDomainSolver:
             sb = self._simbricks[source][1]
             parts = np.zeros((fc.count, PARTF), np.float32)
             parts[:, 0:7] = fc.transform.numpy().reshape(-1, 7)
-            parts[:, 7:13] = fc.velocity.numpy().reshape(-1, 6)
+            parts[:, 7:13] = fc.velocity.numpy().reshape(-1, 6) / ts
             parts[:, 13] = np.arange(fc.count)
             parts[:, 16:19] = fc.lower.numpy().reshape(-1, 3)
             parts[:, 19:22] = fc.upper.numpy().reshape(-1, 3)
@@ -433,8 +444,9 @@ class GasDomainSolver:
             p, r = np.array(q[i, :3], float), np.array(q[i, 3:], float)
             off = _rotate(r, np.array(s.center, float))
             src.transform = (*(p + off), *r)
-            src.velocity = tuple(np.array(s.velocity, float) + qd[i, :3])
-            src.spin = tuple(float(x) for x in qd[i, 3:])
+            share = s.ride_push / self.domain.time_scale  # the gas's seconds are not the body's
+            src.velocity = tuple(np.array(s.velocity, float) + share * qd[i, :3])
+            src.spin = tuple(float(share * x) for x in qd[i, 3:])
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
         """Air drag of the gas on the bodies of ``source`` (lagged two-way coupling)."""
@@ -562,7 +574,7 @@ class GasDomainSolver:
             return None
         out = {"tiles": g.active_tiles()[live].astype(np.int32), "voxel_size": float(g.dx),
                "translation": tuple(float(v) for v in g.origin + 0.5 * g.dx), "ambient": float(self.domain.ambient),
-               "look": self.domain.look, "flame_brightness": float(self.domain.flame_brightness),
+               **self.domain.drawn(),
                "fire": "soot" if self.oxygen else "flame",
                "density": dens[live].astype(np.float16)}
         if temp is not None:
@@ -597,6 +609,8 @@ class GasDomainSolver:
             names["velocity"] = "velocity"
             grids = grids_from_tilegrid(self.gas.grid, names)
         for gr in grids:
+            if gr.name == "velocity":
+                gr.blocks = gr.blocks * np.float32(self.domain.time_scale)  # metres per second of the shot
             gr.metadata["orrunfx_ambient"] = float(self.domain.ambient)
             gr.metadata["orrunfx_fire"] = "soot" if self.oxygen else "flame"
         return write_vdb(path, grids)

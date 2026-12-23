@@ -61,6 +61,17 @@ def test_the_domains_flame_brightness_reaches_the_material(gas, tmp_path, bright
     assert times == pytest.approx(6.0 * (brightness or 1.0))
 
 
+@pytest.mark.parametrize("soot", [False, True])
+def test_the_domains_look_settings_reach_the_material(soot):
+    m = bp.pyro_material(293.15, 6.0, 6.0, "smoke", soot, {"smoke_color": [1.0, 0.5, 0.0], "smoke_opacity": 2.0,
+                                                            "smoke_scatter": 0.6, "flame_tint": [0.2, 0.4, 1.0]})
+    vol = next(n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeVolumePrincipled")
+    assert tuple(vol.inputs["Color"].default_value)[:3] == pytest.approx([0.86, 0.425, 0.0])
+    assert vol.inputs["Anisotropy"].default_value == pytest.approx(0.6)
+    assert vol.inputs["Density"].links[0].from_node.inputs[1].default_value == pytest.approx(12.0)
+    assert tuple(vol.inputs["Blackbody Tint"].default_value)[:3] == pytest.approx([0.2, 0.4, 1.0])
+
+
 def test_build_and_render_fire(gas, tmp_path):
     a = bp.args(["--dir", str(gas), "--out", str(tmp_path / "f_####"), "--frames", "6", "--samples", "4",
                  "--res", "64x36", "--device", "CPU", "--blend", str(tmp_path / "s.blend")])  # fmt: skip

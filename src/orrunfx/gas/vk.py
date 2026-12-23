@@ -27,7 +27,7 @@ from .tiles import (TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, lev
                     tile_keys, unique_tiles)
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
-           "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
+           "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_mask_fire", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
            "gas_grow", "gas_diffuse_mass", "gas_advect_mass", "gas_fill_space", "gas_bed", "gas_advect_flux_all", "gas_light_push", "gas_keep_pressure", "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
@@ -1196,15 +1196,21 @@ class VkGasSolver:
                 continue
             pose = [float(x) for x in src.transform] + [float(x) for x in src.size]
             freq = 1.0 / max(src.noise_size, 1e-4)
+            if src.mode == 2:  # takes away what the gas carries and leaves still-moving air
+                for name in (*self.channels, *(("mass",) if self.by_mass else ())):
+                    pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
+                           s=(*pose, 0.0, dt, src.noise, freq, self.time), i=(src.shape, 2, src.seed))
+                continue
             for name, amount in src.values.items():
                 if name == "temperature" and src.fire_power > 0.0 and self.by_mass:
                     continue  # that of the gas it gives off (gas_bed)
                 if name in self.channels and amount != 0.0:
                     pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
                            s=(*pose, float(amount), dt, src.noise, freq, self.time), i=(src.shape, src.mode, src.seed))
-            if any(src.velocity) or any(src.spin):
+            if any(src.velocity) or any(src.spin) or src.push_out:
+                out = struct.unpack("<i", struct.pack("<f", src.push_out))[0]
                 pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
-                       s=(*pose, *src.velocity, *src.spin), i=(src.shape,))
+                       s=(*pose, *src.velocity, *src.spin), i=(src.shape, out))
             vol = (source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed)
                    if src.heat_release > 0.0 and "temperature" in self.channels else 0.0)
             if vol > 0.0:  # (a source smaller than a voxel between voxel centres, or outside the domain, pours nothing)
@@ -1312,16 +1318,19 @@ class VkGasSolver:
                 pl.add("gas_fill", n, g.addr, p=(dens,), s=(0.0,))
             pl.add("gas_buoyancy", n, g.addr, p=(temp, dens, g["u"], g["v"], g["w"]),
                    s=(*s.gravity, max(s.ambient, 1.0), 0.0 if s.light_gas else s.buoyancy, s.smoke_weight, dt))
-        if s.vorticity > 0.0:
+        fire = s.flame_vorticity if "temperature" in self.channels else 0.0
+        if s.vorticity > 0.0 or fire > 0.0:
             names = [c for c in ("density", "temperature", "flame") if c in self.channels]
             if not names:
                 pl.add("gas_fill", n, g.addr, p=(g["conf_mask"],), s=(1.0,))
             else:
                 pl.add("gas_mask", n, g.addr, p=(g[names[0]], g[names[1]] if len(names) > 1 else g[names[0]],
                                                  g["conf_mask"]), s=(1.0, 1.0 / 50.0))
+            if fire > 0.0:
+                pl.add("gas_mask_fire", n, g.addr, p=(g["conf_mask"], g["temperature"]), s=(s.vorticity, fire))
             pl.add("gas_curl", n, g.addr, p=(g["u"], g["v"], g["w"], g["cx"], g["cy"], g["cz"], g["cmag"]))
             pl.add("gas_confine", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["cmag"], g["conf_mask"], g["u"], g["v"],
-                                                g["w"]), s=(s.vorticity, dt))
+                                                g["w"]), s=(1.0 if fire > 0.0 else s.vorticity, dt))
         for f in self.forces:
             f(self, pl, dt)
         if s.subgrid == "deardorff" or s.molecular:

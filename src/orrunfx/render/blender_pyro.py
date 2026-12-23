@@ -75,7 +75,12 @@ LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
 SOOT_K, SOOT_WHITE_K, FIRE_EXPOSURE, LUM_K = 8.75, 1800.0, 40.0, 25690.0
 
 
-def pyro_material(ambient: float, density: float, flame: float, look: str = "soot", soot: bool = False) -> bpy.types.Material:
+def pyro_material(ambient: float, density: float, flame: float, look: str = "soot", soot: bool = False,
+                  drawn: dict | None = None) -> bpy.types.Material:
+    """``drawn``: the domain's look settings as pyro.json has them (scene.GasDomain.drawn); neutral when missing."""
+    drawn = drawn or {}
+    tint = tuple(map(float, drawn.get("flame_tint", (1.0,) * 3)))
+    density = density * float(drawn.get("smoke_opacity", 1.0))
     m = bpy.data.materials.new("Pyro")
     m.use_nodes = True
     nt = m.node_tree
@@ -84,9 +89,11 @@ def pyro_material(ambient: float, density: float, flame: float, look: str = "soo
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     vol = nt.nodes.new("ShaderNodeVolumePrincipled")
     color, absorption = LOOKS.get(look, LOOKS["soot"])  # soot scatters a warm grey; smoke is pale
+    color = tuple(c * float(t) for c, t in zip(color, drawn.get("smoke_color", (1.0,) * 3), strict=True))
     vol.inputs["Color"].default_value = (*color, 1.0)
     vol.inputs["Absorption Color"].default_value = (*absorption, 1.0)
-    vol.inputs["Anisotropy"].default_value = 0.3  # forward scattering, as smoke does
+    vol.inputs["Anisotropy"].default_value = float(drawn.get("smoke_scatter", 0.3))  # forward, as smoke does
+    vol.inputs["Blackbody Tint"].default_value = (*tint, 1.0)
     # the node's own attribute fields multiply its inputs by grids of those names; our links do it instead
     for field in ("Density Attribute", "Color Attribute", "Temperature Attribute"):
         if field in vol.inputs:
@@ -116,7 +123,11 @@ def pyro_material(ambient: float, density: float, flame: float, look: str = "soo
         bb = nt.nodes.new("ShaderNodeBlackbody")
         nt.links.new(math("POWER", math("SUBTRACT", inv, 3.9e-5), -1.0), bb.inputs["Temperature"])
         em = nt.nodes.new("ShaderNodeEmission")
-        nt.links.new(bb.outputs["Color"], em.inputs["Color"])
+        dye = nt.nodes.new("ShaderNodeVectorMath")
+        dye.operation = "MULTIPLY"
+        dye.inputs[1].default_value = tint
+        nt.links.new(bb.outputs["Color"], dye.inputs[0])
+        nt.links.new(dye.outputs["Vector"], em.inputs["Color"])
         s = nt.nodes.new("ShaderNodeMath")
         s.operation = "MULTIPLY"
         nt.links.new(math("MULTIPLY", light, flame), s.inputs[0])
@@ -235,7 +246,7 @@ def build(a: argparse.Namespace) -> dict:
     soot = man.get("fire") == "soot"
     glow = a.flame * FIRE_EXPOSURE / 6.0 if soot else a.flame  # --flame 6 is the look's own
     vol.materials.append(pyro_material(float(man["ambient"]), a.density,
-                                       glow * float(man.get("flame_brightness", 1.0)), man.get("look", "soot"), soot))
+                                       glow * float(man.get("flame_brightness", 1.0)), man.get("look", "soot"), soot, man))
     obj = bpy.data.objects.new("Pyro", vol)
     scn.collection.objects.link(obj)
     studio(man["lo"], man["hi"], a.key)

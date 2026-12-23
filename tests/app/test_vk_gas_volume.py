@@ -229,8 +229,23 @@ def test_flame_brightness_scales_the_glow_in_the_viewport_and_finals():
         added = []
         builder = SimpleNamespace(shot=shot, notes=[], _grow=lambda box: None,
                                   sc=SimpleNamespace(volumes=[], add_volume=added.append))
+        builder.room = lambda: True
+        builder.volume = lambda *args: orrun._Builder.volume(builder, *args)
         orrun._gas(builder)  # what a final render draws
         assert added[0].blackbody == pytest.approx(6.0 * brightness)
+
+
+def test_tint_and_thickness_change_the_drawn_gas():
+    spy, dev = _device()
+    vol = _slab(0.0)
+    shape = vol["density"].shape
+    for fire, flame in (("flame", 0.01), ("soot", 0.5)):
+        hot = {**vol, "temperature": np.full(shape, 1200.0, np.float16), "flame": np.full(shape, flame, np.float16), "fire": fire}
+        one = _march(spy, dev, hot, background=0.0)[0][12:20, 12:20].mean((0, 1))[:3]
+        dyed = _march(spy, dev, {**hot, "flame_tint": (0.5, 1.0, 0.0)}, background=0.0)[0][12:20, 12:20].mean((0, 1))[:3]
+        assert dyed == pytest.approx(one * (0.5, 1.0, 0.0), rel=1e-3, abs=1e-6)
+    thick, thin = _slab(0.6), {**_slab(0.3), "smoke_opacity": 2.0}
+    assert _march(spy, dev, thin)[0] == pytest.approx(_march(spy, dev, thick)[0], rel=1e-2, abs=1e-3)
 
 
 def _soot_slab(kelvin: float, ppm: float):

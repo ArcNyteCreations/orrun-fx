@@ -782,6 +782,15 @@ ENTRY void gas_mask(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[2][n] = clamp(max(A.p[0][n] * A.s[0], A.p[1][n] * A.s[1]), 0.0, 1.0);
 }
 
+// More swirl where it burns: the mask becomes s0 mask + s1 (0 below 500 K over the air, 1 from 1000 K)
+ENTRY void gas_mask_fire(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 mask, p1 temperature; s0 vorticity, s1 flame vorticity
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[0][n] = A.s[0] * A.p[0][n] + A.s[1] * smoothstep(500.0, 1000.0, A.p[1][n]);
+}
+
 ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // p0 fuel, p1 temp, p2 dens, p3 flame, p4 expansion; s0 ignition, s1 ramp_k, s2 rate, s3 heat, s4 tmax,
@@ -1022,13 +1031,14 @@ ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float nz = 0.5 + 0.5 * noise(state, float4(q, 0.7 * time));
         cv = cv * clamp(1.0 - nz_amount + 2.0 * nz_amount * nz, 0.0, 1.0);
     }
-    if (A.i[1] == 0) A.p[0][n] = max(A.p[0][n], A.s[10] * cv);
+    if (A.i[1] == 2) A.p[0][n] = A.p[0][n] * (1.0 - cv);  // remove
+    else if (A.i[1] == 0) A.p[0][n] = max(A.p[0][n], A.s[10] * cv);
     else A.p[0][n] = A.p[0][n] + A.s[10] * cv * A.s[11] / (A.i[3] != 0 ? max(1.0 + A.p[1][n], 0.02) : 1.0);
 }
 
 ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape
+    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape, i1 speed out of the surface (float)
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 centre = float3(A.s[0], A.s[1], A.s[2]);
@@ -1041,6 +1051,15 @@ ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         if (cv > 0.0)
         {
             float3 target = vel + cross(spin, p - centre) - wind(g);
+            if (A.i[1] != 0)
+            {
+                Pose t = pose_arr(A.s);
+                float e = 0.5 * g.dx;
+                float3 out_n = float3(shape_sdf(A.i[0], t, p + float3(e, 0.0, 0.0)) - shape_sdf(A.i[0], t, p - float3(e, 0.0, 0.0)),
+                                      shape_sdf(A.i[0], t, p + float3(0.0, e, 0.0)) - shape_sdf(A.i[0], t, p - float3(0.0, e, 0.0)),
+                                      shape_sdf(A.i[0], t, p + float3(0.0, 0.0, e)) - shape_sdf(A.i[0], t, p - float3(0.0, 0.0, e)));
+                target += out_n / max(length(out_n), 1.0e-6 * g.dx) * asfloat(A.i[1]);
+            }
             A.p[axis][n] = wlerp(A.p[axis][n], target[axis], cv);
         }
     }

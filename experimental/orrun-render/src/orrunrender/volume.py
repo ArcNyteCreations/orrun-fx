@@ -132,16 +132,23 @@ FIRE_EXPOSURE = 40.0  # radiance of opaque 1800 K soot in the pyro look: the one
 
 
 def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot",
-                brightness: float = 1.0, fire: str = "flame") -> Volume:
+                brightness: float = 1.0, fire: str = "flame", drawn: dict | None = None) -> Volume:
     """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
     flame times ``brightness``, the Gas Domain's) over a gas cache's grids (``read_vdb`` output). ``fire`` "soot": the
-    flame grid is soot in ppm and glows by Planck's law (Gas Domain ``combustion`` "oxygen")."""
+    flame grid is soot in ppm and glows by Planck's law (Gas Domain ``combustion`` "oxygen"). ``drawn``: the domain's
+    look settings (``GasDomain.drawn``), all neutral when missing: smoke_color (times the look's), smoke_opacity,
+    smoke_scatter (anisotropy), flame_tint, flame_brightness."""
+    drawn = drawn or {}
+    brightness = float(drawn.get("flame_brightness", brightness))
     soot = fire == "soot"
     color, absorption = GAS_LOOKS[look]
-    density, anisotropy = LOOK_MEDIUM.get(look, (density, 0.3))
+    density, anisotropy = LOOK_MEDIUM.get(look, (density, float(drawn.get("smoke_scatter", 0.3))))
+    color = tuple(c * float(t) for c, t in zip(color, drawn.get("smoke_color", (1.0,) * 3), strict=True))
+    density *= float(drawn.get("smoke_opacity", 1.0))
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
                   color=color, absorption_color=absorption, anisotropy=anisotropy,
                   blackbody=(FIRE_EXPOSURE if soot else flame) * brightness if "flame" in grids else 0.0,
+                  blackbody_tint=tuple(map(float, drawn.get("flame_tint", (1.0,) * 3))),
                   temperature=float(ambient), soot=soot, name="pyro", look=look)
 
 

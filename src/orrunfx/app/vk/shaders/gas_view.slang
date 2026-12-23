@@ -51,6 +51,7 @@ struct GasView {
     float4 oct;       // x: octave contribution a = min(albedo, 1/2), y: octaves, z: 1 = fire glow on
     float4 col;       // scattering colour; w: anisotropy g
     float4 kab;       // absorption factor max(1 - sqrt(absorption colour), 0); w: blackbody input
+    float4 fire_tint; // colour on the fire's light
     float4 misc;      // x: density scale (per metre), y: temperature offset (ambient K), z: step (voxels), w: jitter seed
     int4 view;        // x0, y0, w, h of the view in the target
     int mode;
@@ -321,10 +322,10 @@ float3 emission(Corners c) {
     float t = V.misc.y + ((V.dim.w & 1) != 0 ? read(c, 1) : 0.0);
     if (t < BB_MIN_K) return float3(0.0);
     if ((V.dim.w & 4) != 0)  // soot: its absorption times Planck's light (volume.slang vol_emit)
-        return max(bb_row(1.0 / (1.0 / t - 3.9e-5)).rgb, 0.0)
+        return V.fire_tint.rgb * max(bb_row(1.0 / (1.0 / t - 3.9e-5)).rgb, 0.0)
              * (b * SOOT_K * bb_row(SOOT_WHITE_K).w / max(bb_row(t).w, 1e-30));
     float t2 = t * t;
-    return bb_row(t).rgb * SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0));
+    return V.fire_tint.rgb * bb_row(t).rgb * SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0));
 }
 
 // what glowing soot itself absorbs, per metre

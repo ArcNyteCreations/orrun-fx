@@ -174,8 +174,9 @@ float4 vol_emit(VolInfo v, Corners c, float4 lam, int spec)
         float4 rs = bb_row(tc);
         float ks = b * SOOT_K * v.tint_c.w * bb_row(SOOT_WHITE_K).w / max(bb_row(temp).w, 1.0e-30);
         if (spec == 1)
-            return float4(planck_v(lam.x, tc), planck_v(lam.y, tc), planck_v(lam.z, tc), planck_v(lam.w, tc)) * (ks * rs.w);
-        return max(float4(rs.x, rs.y, rs.z, rs.y), float4(0.0)) * ks;
+            return spec4(v.tint_c.xyz, lam)
+                * float4(planck_v(lam.x, tc), planck_v(lam.y, tc), planck_v(lam.z, tc), planck_v(lam.w, tc)) * (ks * rs.w);
+        return max(float4(rs.x, rs.y, rs.z, rs.y), float4(0.0)) * float4(v.tint.xyz, v.tint.y) * ks;
     }
     float t2 = temp * temp;
     float inten = SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0)) * v.tint_c.w;

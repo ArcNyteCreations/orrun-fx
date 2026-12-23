@@ -237,7 +237,7 @@ class _Builder:
             return
         grids = volume_grids(vol) if grids is None else grids
         v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"),
-                        brightness=float(vol.get("flame_brightness", 1.0)), fire=str(vol.get("fire", "flame")))
+                        fire=str(vol.get("fire", "flame")), drawn=vol)
         g = vol.get("glow") or {}
         if float(g.get("strength", 0.0)) > 0.0:
             v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
@@ -630,8 +630,7 @@ def _gas(b: _Builder) -> None:
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
     fire = str(meta.get("orrunfx_fire", vol.get("fire", domains[0].fire) if vol else domains[0].fire))
-    b.volume({"glow": glows[0] if glows else None, "fire": fire,
-              "flame_brightness": float(getattr(domains[0], "flame_brightness", 1.0))}, g, look, ambient)
+    b.volume({**domains[0].drawn(), "glow": glows[0] if glows else None, "fire": fire}, g, look, ambient)
     for d in domains:
         b._grow([d.lo, d.hi])
 
