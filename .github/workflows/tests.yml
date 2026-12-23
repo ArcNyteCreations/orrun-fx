@@ -254,6 +254,9 @@ jobs:
       # one rerun of a failed test (a pass then is reported as flaky); a hung test fails after 10 minutes
       # and dumps its stacks instead of holding the runner
       PYTEST_CI: --reruns 1 --timeout=600 --timeout-method=thread
+      # GitHub's Linux machines have 4 logical cores on 2 real ones. `-n auto` counts the real ones: 2 test processes with 4
+      # lavapipe threads each. 3 with 2 each took 955 s for the heaviest tests against 1,173 (measured there, 2026-12-23).
+      LP_NUM_THREADS: "2"
       # test impact selection on PRs: the affected test files, or empty for the whole suite
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
@@ -319,7 +322,7 @@ jobs:
           COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-        run: python -m pytest -q -n auto --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+        run: python -m pytest -q -n 3 --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)
