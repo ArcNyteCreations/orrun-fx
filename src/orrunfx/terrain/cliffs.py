@@ -30,6 +30,7 @@ DEFAULTS: dict[str, Any] = {"rock": "sandstone", "block": 3.0, "depth": 0.6, "sl
             "rough": 1.0, "strength": 1.0}
 SLIVER = 0.3  # a block whose middle stands this far before its face (of its own half width) falls out whole
 LIP = 0.08  # how far round the lip of a hollow is worn, x the smallest side of a block
+BARE = 4.0  # how soon the rock round a cliff is as broken as its blocks, over how much of a cliff a spot is
 SOFT = 9.0  # degrees either side of the slope they start at
 
 
@@ -377,13 +378,19 @@ class Cliffs:
             e = np.clip(np.minimum(f, 1 - f) / 0.25, 0, 1)
             e = e * np.clip(1.25 + d / (1.2 * self.small), 0, 1)  # worn from outside: not deep in the rock
             d = d + (0.1 + 1.4 * T.bed_cut) * float(s["ledges"]) * self.small * 0.9 * soft**3 * e * e * (3 - 2 * e)
-        amp = T.rough * 1.4 * float(s["rough"]) * self.small
-        if amp > 0:
-            on = np.nonzero(np.abs(d) < 1.5 * amp + 4.5 * c)[0]
-            d[on] -= amp * N.rough(p[on], self.seed + 101, 1.2 * self.small, max(2.5 * c, 0.02 * self.small), T.hurst, T.facet)
         # where a cliff begins the cut starts shallow and gets deeper, so the ground runs into it without a jump
         # (the lip where a hollow meets the ground is worn round, not a knife's edge)
-        return np.minimum(smax(d, ground - m * v[:, 6] * 2.2 * self.out, LIP * self.small), ground + m * 1.3 * self.core)
+        def cut(d, ground, m, bare):
+            return np.minimum(smax(d, ground - m * bare * 2.2 * self.out, LIP * self.small), ground + m * 1.3 * self.core)
+
+        amp = T.rough * 1.4 * float(s["rough"]) * self.small
+        if amp > 0:  # the blocks' faces are broken, and so is the bare rock between and below them
+            near = 1.5 * amp + 4.5 * c
+            on = np.nonzero((np.abs(d) < near) | (np.abs(cut(d, ground, m, v[:, 6])) < near))[0]
+            broken = amp * N.rough(p[on], self.seed + 101, 1.2 * self.small, max(2.5 * c, 0.02 * self.small), T.hurst, T.facet)
+            d[on] -= broken
+            ground[on] -= broken * v[on, 6] * np.minimum(BARE * m[on], 1)
+        return cut(d, ground, m, v[:, 6])
 
     def reach(self) -> tuple[float, float]:
         """Metres along the normal the surface may move (in, out)."""

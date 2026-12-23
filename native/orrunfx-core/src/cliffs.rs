@@ -93,6 +93,8 @@ fn unit(i: i64, j: i64, k: i64, add: u32) -> f64 {
     (hash([i as i32, j as i32, k as i32], add) as f32 * (1.0f32 / 4_294_967_296.0)) as f64
 }
 
+/// How soon the rock round a cliff is as broken as its blocks (as BARE in terrain/cliffs.py).
+const BARE: f64 = 4.0;
 /// How far round a lip is worn, x the smallest side of a block (the same number as in terrain/cliffs.py).
 const LIP: f64 = 0.08;
 
@@ -348,11 +350,19 @@ fn cut(
             (f.min(1.0 - f) / 0.25).clamp(0.0, 1.0) * (1.25 + d / (1.2 * c.small)).clamp(0.0, 1.0);
         d += c.ledge * soft * soft * soft * e * e * (3.0 - 2.0 * e);
     }
-    if c.amp > 0.0 && d.abs() < 1.5 * c.amp + 4.5 * c.cell {
-        d -= c.amp * waves_at(p.map(|x| x as f32), waves) as f64;
-    }
     // the lip where a hollow meets the ground is worn round, not a knife's edge
-    smax(d, ground - m * v[6] * 2.2 * c.out, LIP * c.small).min(ground + m * 1.3 * c.core)
+    let whole = |d: f64, ground: f64| {
+        smax(d, ground - m * v[6] * 2.2 * c.out, LIP * c.small).min(ground + m * 1.3 * c.core)
+    };
+    let near = 1.5 * c.amp + 4.5 * c.cell;
+    let mut ground = ground;
+    // the blocks' faces are broken, and so is the bare rock between and below them
+    if c.amp > 0.0 && (d.abs() < near || whole(d, ground).abs() < near) {
+        let broken = c.amp * waves_at(p.map(|x| x as f32), waves) as f64;
+        d -= broken;
+        ground -= broken * v[6] * (BARE * m).min(1.0);
+    }
+    whole(d, ground)
 }
 
 type Cut<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<i64>>);

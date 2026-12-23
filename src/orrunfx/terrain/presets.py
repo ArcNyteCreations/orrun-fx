@@ -118,7 +118,7 @@ def _shape(shape, center, radius, height, **kw):
 _add("granite_peaks", "Granite peaks", "Bare granite walls and towers above scree, with snow in the high hollows.", (224, 30.0),
      {**_HIGH, "talus": 58.0, "thermal_iterations": 20}, [],
      [{"kind": "detail", "cell": 3.75, "years": 15000.0}, {"kind": "amplify", "wavelength": 70.0, "amplitude": 6.0, "octaves": 3},
-      {"kind": "strata", "spacing": 42.0, "amount": 0.7, "sharpness": 5.0, "vary": 1.0, "warp": 16.0}, _cliffs("granite", 9.0, 40.0), {"kind": "climate", "snow_line": 900.0, "wind": 250.0}, _mat({"rock": "granite"}, grass_line=500.0, rock_slope=33.0),
+      {"kind": "strata", "spacing": 42.0, "amount": 0.7, "sharpness": 5.0, "vary": 1.0, "warp": 16.0}, _cliffs("granite", 9.0, 40.0), {"kind": "climate", "snow_line": 900.0, "wind": 250.0}, _mat({"rock": "granite"}, grass_line=500.0, rock_slope=50.0),
       _rocks(9.0, 0.4, 0.5, 2.2, "scree")])
 _add("snowfield", "Snowfields", "Smooth snow over a high plateau with rock ribs showing through.", (192, 30.0),
      {**_LOW, "base_relief": 120.0, "uplift": 0.7}, [],
@@ -132,7 +132,7 @@ _add("glacial_valley", "Glacial valley", "A wide flat-floored valley between ste
       {"kind": "climate", "snow_line": 1100.0, "wind": 270.0}, _mat(grass_line=800.0), _rocks(14.0, 0.35, 0.4, 2.0)])
 _add("alpine_meadow", "Alpine meadow", "Grass slopes dotted with boulders under rocky crests.", (192, 30.0),
      {**_LOW, "uplift": 0.9, "base_relief": 90.0}, [],
-     [_p("hetero", 5.0, 120.0, octaves=6), _cliffs("limestone", 3.0, 40.0), _mat({"rock": "limestone"}, rock_slope=36.0),
+     [_p("hetero", 5.0, 120.0, octaves=6), _cliffs("limestone", 3.0, 40.0), _mat({"rock": "limestone"}, rock_slope=46.0),
       _rocks(8.0, 0.3, 0.3, 1.6)])
 _add("karst_towers", "Karst towers", "Steep limestone towers standing out of a green plain.", (192, 30.0),
      {**_FLAT, "talus": 75.0},
@@ -204,7 +204,7 @@ _add("fjord", "Fjord", "Deep drowned valleys between sheer walls.", (224, 30.0),
        "grade": 0.0005, "strength": 1.0}],
      [{"kind": "detail", "cell": 3.75, "years": 10000.0}, _cliffs("gneiss", 7.0, 44.0), {"kind": "climate", "snow_line": 1000.0, "wind": 260.0}, _mat()])
 _add("rocky_highlands", "Rocky highlands", "Heather hills with granite tors and boulder fields.", (192, 30.0), {**_LOW, "uplift": 0.5}, [],
-     [_p("hybrid", 9.0, 180.0, octaves=6), _cliffs("granite", 3.0, 36.0), _mat({"rock": "granite"}, rock_slope=30.0), _rocks(5.0, 0.4, 0.3, 1.7)])
+     [_p("hybrid", 9.0, 180.0, octaves=6), _cliffs("granite", 3.0, 36.0), _mat({"rock": "granite"}, rock_slope=40.0), _rocks(5.0, 0.4, 0.3, 1.7)])
 _add("river_plain", "River plain", "Level grassland with a winding river and gravel banks.", (192, 30.0), dict(_FLAT),
      [{"kind": "spline", "spline": "river", "points": "-2800 -200; -2000 400; -1200 -300; -300 350; 500 -350; 1400 300; 2800 -100", "width": 60.0,
        "soft": 90.0, "depth": 6.0, "grade": 0.0008, "strength": 0.9}],
