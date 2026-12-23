@@ -67,6 +67,15 @@ CP_AIR = 1005.0  # J/(kg K)
 R_AIR = 287.05  # J/(kg K)
 
 
+# fields a step fills before it reads them: no checkpoint needs them
+SCRATCH = frozenset(("u2", "v2", "w2", "rhs", "tmp_a", "tmp_b", "tmp_c", "cx", "cy", "cz", "cmag", "conf_mask", "pcg_r", "pcg_z",
+                     "pcg_p", "pcg_ap", "pcg_rows", "mg_t"))
+
+
+def _is_state(name: str) -> bool:
+    return name not in SCRATCH and not name.startswith("flux_")
+
+
 def air_density(ambient: float) -> float:
     """Air at one atmosphere and ``ambient`` kelvin [kg/m^3]."""
     return 101325.0 / (R_AIR * max(float(ambient), 1.0))
@@ -412,7 +421,10 @@ class VkGrid(HostTiles):
 
     # -- host access ---------------------------------------------------------
     def field_numpy(self, name: str) -> np.ndarray:
-        return self.fields[name].to_numpy().view(self._dtypes[name])[: self.capacity * TILE_VOXELS].copy()
+        from ..simkit.readback import fetch
+
+        raw = fetch(self.r.dev, self.fields[name], self.capacity * TILE_VOXELS * 4)
+        return raw.view(self._dtypes[name])
 
     def set_field(self, name: str, data: np.ndarray) -> None:
         self.fields[name].copy_from_numpy(np.ascontiguousarray(data, self._dtypes[name]).ravel())
@@ -793,17 +805,16 @@ class VkGasSolver:
         self.ckpt = {name: np.zeros(0, np.int32 if name == "kind" else np.float32) for name in self.grid.fields}
         if self.cg is not self.grid:
             self.ckpt.update({"fine_" + name: np.zeros(0, np.float32) for name in self.cg.fields})
-        self.ckpt = {name: a for name, a in self.ckpt.items() if "flux_" not in name}  # scratch, made on first use
+        self.ckpt = {name: a for name, a in self.ckpt.items() if _is_state(name.removeprefix("fine_"))}
 
     def close(self) -> None:
         self.r.close()
 
     # -- checkpoints (core/checkpoint.py walks numpy arrays and numbers, not sim-device buffers) -------------------
     def before_checkpoint(self) -> None:
-        self.ckpt = {name: self.grid.field_numpy(name) for name in self.grid.fields if not name.startswith("flux_")}
+        self.ckpt = {name: self.grid.field_numpy(name) for name in self.grid.fields if _is_state(name)}
         if self.cg is not self.grid:
-            self.ckpt.update({"fine_" + name: self.cg.field_numpy(name) for name in self.cg.fields
-                              if not name.startswith("flux_")})
+            self.ckpt.update({"fine_" + name: self.cg.field_numpy(name) for name in self.cg.fields if _is_state(name)})
 
     def after_restore(self) -> None:
         for g, pre in ((self.grid, ""), (self.cg, "fine_")):
