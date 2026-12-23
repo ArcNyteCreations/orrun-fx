@@ -108,6 +108,12 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
   and ravines (`phasor_sums`) and cliffs (`cliff_cut`) are compiled. All give the bricks they gave before.
 - **Added after the first pictures:** scattered rocks sink to where they are broad, boulders are turned to lie on their underside,
   and *Bare patches* lets soil and stones through grass and sand.
+- **Repaired after the second app pictures** (run 51344829706): dark slits where a coarse ring's last cell lay millimetres over the fine
+  ground (its rim goes under now); hollows in cliffs had saw-toothed lips and stretched stones, and single blocks hung in the air;
+  the canyon was smooth from far away (bigger blocks, *Rock bands*); grass, soil and stones met along smooth lines.
+- **The live view and ten thousand stones:** the low desert shot lost the graphics card. The view learned the light on every brick side of
+  every stone (about ten million places, 32 times over) in one go, and Windows resets a card that is busy for over 2 s. It now
+  takes at most a million places at a time.
 - **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
 - **What the fresh check found** (acceptance 15): no broken feature. Tests were missing for the outline, shadows and contact of displaced
   stones, for rays between rings, for the shader's height and for the moving view; they are there now. Line 5 holds for 99 % of the points:

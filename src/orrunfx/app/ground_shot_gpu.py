@@ -28,8 +28,8 @@ SHOTS = {
     "desert_low": ("stony_desert", ("walk", 0.3, 1.8), "golden_hour", 40.0),
     "boulder": ("rock:granite_boulder", ("round", 2.6, 28.0, 9.0), "golden_hour", 32.0),
     "arch": ("rock:sandstone_arch", ("round", 2.0, 24.0, 6.0), "clear_noon", 38.0),
-    "cliff": ("granite_peaks", ("face", 32.0), "clear_noon", 50.0),
-    "wide": ("red_canyon", ("at", (-1450.0, -200.0, 330.0), (0.0, 130.0, 150.0)), "golden_hour", 42.0),
+    "cliff": ("granite_peaks", ("face", 60.0), "clear_noon", 50.0),
+    "wide": ("red_canyon", ("at", (-1450.0, -200.0, 330.0), (0.0, 130.0, 150.0)), "clear_noon", 42.0),
 }
 FAILURES: list = []  # what the open window said went wrong
 TILE = {"wide": (3072.0, 4.0), "cliff": (512.0, 1.0)}  # tile size and far cell, else 256 m at 2 m
@@ -86,11 +86,24 @@ def stand(t, how: tuple) -> tuple:
         eye = (px, py, h(px, py) + v[0])
         tx, ty = px + v[1] * math.cos(a), py + v[1] * math.sin(a)
         return eye, (tx, ty, h(tx, ty) + 0.25 * v[0])
-    i = np.unravel_index(int(np.argmax(np.where(np.hypot(x, y) < 70, s, 0))), s.shape)  # face
-    d = np.array([gx[i], gy[i]]) / max(float(s[i]), 1e-6)
-    px, py = float(x[i]), float(y[i])
-    ex, ey = px - v[0] * d[0] + 0.35 * v[0] * d[1], py - v[0] * d[1] - 0.35 * v[0] * d[0]
-    return (ex, ey, h(ex, ey) + 1.7), (px, py, h(px, py) + 2.0)
+    x, y, z, s, gx, gy = heights(t, 200.0, 4.0)  # face: where the ground rises most over the way to the eye and beyond
+    dx, dy = gx / np.maximum(s, 1e-6), gy / np.maximum(s, 1e-6)
+    see = reader(t, 4.0)
+    at = lambda k: see((x + k * dx).ravel(), (y + k * dy).ravel()).reshape(x.shape)  # noqa: E731
+    rise = np.minimum(at(0.4 * v[0]) - at(-0.4 * v[0]), 1.2 * v[0]) - 0.8 * np.abs(at(-0.4 * v[0]) - at(-v[0]))  # a wall over a flat foot
+    rise[np.hypot(x, y) > 150] = -1e9
+    u = np.linspace(0.0, 0.7, 24)
+    best = None
+    for i in np.argsort(-rise, axis=None)[:4000:5]:  # the best one that nothing hides
+        px, py, d = float(x.flat[i]), float(y.flat[i]), (float(dx.flat[i]), float(dy.flat[i]))
+        ex, ey = px - v[0] * d[0] + 0.35 * v[0] * d[1], py - v[0] * d[1] - 0.35 * v[0] * d[0]
+        eye, to = (ex, ey, h(ex, ey) + 1.7), (px, py, h(px, py) + 0.12 * v[0])
+        best = best or (eye, to)
+        way = see(ex + u * (px - ex), ey + u * (py - ey))
+        if (eye[2] + u * (to[2] - eye[2]) - way > 1.2 + 3.0 * u).all():
+            return eye, to
+    assert best is not None
+    return best
 
 
 def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, **follow) -> tuple:
@@ -213,7 +226,7 @@ def shot(name: str) -> int:
     what, how, light, fov = SHOTS[name]
     app, w = window()
     t0 = time.time()
-    eye, target = place(w, what, how, TILE.get(name, (256.0, 2.0)), fine=0.5 if name == "wide" else 0.0125)
+    eye, target = place(w, what, how, TILE.get(name, (256.0, 2.0)), **({"radius": 8.0} if name == "wide" else {}))
     settled(app, w)
     print(f"{name}: built in {time.time() - t0:.1f} s, eye {eye}, target {target}", flush=True)
     lo, hi = (np.asarray(v, float) for v in w.engine.field(w.engine.scene.graph["display"]).bounds())

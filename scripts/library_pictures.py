@@ -317,13 +317,8 @@ def start(e: Engine, key: str) -> None:
         look(e, target, distance, 28.0, 16.0)
 
 
-<<<<<<< HEAD
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
-        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
-=======
-MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force}  # the quick ones first
->>>>>>> origin/main
 
 
 def picture(ref: str, out: Path) -> None:

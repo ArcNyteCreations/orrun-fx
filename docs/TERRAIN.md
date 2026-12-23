@@ -116,7 +116,11 @@ stones therefore have outlines, cast shadows and touch what stands on them. The 
 than a cell, so nothing counts twice. *Texture depth* 0 gives bump alone, *Bump strength* 0 gives shape alone.
 
 **Rings.** Bricks are finest near the hero point or the camera's way; each ring outward has twice the cell. Neighbouring rings
-blend to one height at their border.
+blend to one height at their border, and the coarser one's rim tucks under the finer ground, so a low camera sees no gap.
+
+**Bare patches and rock bands.** *Bare patches* lets soil and stones through grass and sand; where two materials meet they run
+into each other in tufts and crumbs. *Rock bands* lays lighter and darker beds through bare sandstone, limestone and slate, which
+is what a canyon's walls show from far away. Other rocks have none.
 
 **Follow Camera** reads the shot camera's whole move ahead and builds the fine ground along it once, so nothing changes while
 the shot plays. *Build in stretches of* splits a very long move: only that part of the way is held at a time, and bricks two

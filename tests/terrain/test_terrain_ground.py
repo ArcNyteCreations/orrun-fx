@@ -490,3 +490,37 @@ def test_a_moved_way_reuses_tiles_and_gives_the_ground_a_fresh_build_gives(monke
         for x, y in zip(a.levels, b.levels, strict=True):
             assert np.array_equal(x.coord, y.coord) and np.array_equal(x.sdf, y.sdf)
             assert np.array_equal(x.voxels["ground"], y.voxels["ground"])
+
+
+def test_a_coarse_ring_goes_under_the_fine_one_where_they_meet(hills):
+    """Its last cell is off by millimetres: on top of the fine ground, a low camera saw in under it as a dark slit."""
+    R, c = 4.0, 1 / 32
+    st = _built(hills, near=c, radius=R)
+    fine, coarse = st.refs[:2]
+    b = 8 * coarse.cell
+    a = np.linspace(0, 2 * np.pi, 160, endpoint=False)
+    for r in (R - 1.6 * b, R - 1.9 * b):
+        x, y = 0.3 + r * np.cos(a), 0.2 + r * np.sin(a)
+        h = TG.reader(hills, c)(x, y)
+        f, g = (_top(s, x, y, h.min() - 0.5, h.max() + 0.5) for s in (fine, coarse))
+        on = np.isfinite(f) & np.isfinite(g)
+        assert on.sum() > 40 and (g[on] < f[on]).all()
+
+
+def test_rock_bands_lighten_and_darken_bare_layered_rock_only():
+    t = TP.preset("red_canyon")
+    look = lambda bands, layers: TG.Sheet(t, TG.GroundSpec(path=None, layers=layers, bands=bands), [2.0]).beds(  # noqa: E731
+        np.zeros(200), np.zeros(200), np.linspace(0, 200, 200), 2.0)
+    layered = FG.layers_of(TG.surfaces(t))
+    assert layered[0].material in TG.BEDDED
+    got = look(0.6, layered)
+    assert got.std() > 0.03 and abs(got.mean()) < 0.1
+    assert not look(0.0, layered).any()
+    assert not look(0.6, FG.layers_of(TG.surfaces(TP.preset("rocky_highlands")))).any()
+
+
+def test_pieces_of_a_cliff_that_hang_in_the_air_are_left_out():
+    floor = np.stack([*(v.ravel() for v in np.meshgrid(np.arange(8), np.arange(8))), np.zeros(64, int)], 1)
+    loose = np.array([[3, 3, 5], [3, 4, 5]])
+    on = TG._held(np.concatenate([floor, loose]))
+    assert on[:64].all() and not on[64:].any()

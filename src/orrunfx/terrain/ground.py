@@ -50,6 +50,7 @@ CARVE_SLOPE = 2.0
 STEEP_KEEP = 2.5  # a cliff's distance changes at most this fast (tests/terrain/test_terrain_ground.py measures it)
 SPAN = 512  # brick columns a side of one store (the renderer takes up to 1024)
 RELIEF = np.array([1.0, 0.8, 0.45, 0.4, 0.3, 0.25])  # metre-scale relief by material (terrain.core.MATERIALS order)
+BEDDED = {"sandstone": 1.0, "limestone": 0.6, "slate": 0.5}  # how much each rock's beds differ in colour
 TERRAIN_LAYERS = ("grey rock", "scree", "dirt", "grass", "sand", "snow")
 
 
@@ -81,6 +82,7 @@ class GroundSpec:
     layers: tuple = field(default_factory=lambda: FG.layers_of(TERRAIN_LAYERS))
     patches: float = 0.4  # share of the grass and sand broken up by bare soil and stones
     tint: float = 0.35  # large soft patches of lighter and darker ground
+    bands: float = 0.6  # lighter and darker beds across bare rock that has beds (BEDDED)
     max_bricks: int = 160_000
 
     def lines(self) -> list[tuple[np.ndarray, float]]:
@@ -240,13 +242,32 @@ class Sheet:
     def _patches(self, W, X, Y, c: float) -> np.ndarray:
         """Grass and sand worn through to soil and stones in uneven spots, as the ground outdoors is."""
         W, amount = W.copy(), self.spec.patches
-        for size, salt, into, share in ((5.0, 851, 2, 1.0), (2.2, 871, 1, 0.7)):  # soil, then stones
-            bare = smoothstep(0.62 - 0.6 * amount, 0.9 - 0.6 * amount, 0.5 + 1.1 * self._waves(X, Y, c, size, salt)) * share
+        for size, salt, into, share in ((5.0, 851, 2, 0.75), (2.2, 871, 1, 0.65)):  # soil, then stones
+            bare = smoothstep(0.5 - 0.6 * amount, 1.02 - 0.6 * amount, 0.5 + 1.1 * self._waves(X, Y, c, size, salt)) * share
             for m in (3, 4):  # grass, sand
                 moved = W[..., m] * bare
                 W[..., m] -= moved
                 W[..., into] += moved
-        return W
+        # where two materials meet they run into each other in tufts and crumbs, not along a line
+        total = W.sum(-1, keepdims=True)
+        for m in range(W.shape[-1]):
+            if W[..., m].any():
+                W[..., m] *= np.exp(16.0 * amount * (0.7 * self._waves(X, Y, c, 0.55, 907 + 13 * m) + self._waves(X, Y, c, 0.2, 1009 + 13 * m)))
+        return W * (total / np.maximum(W.sum(-1, keepdims=True), 1e-12))
+
+    def beds(self, x, y, z, c: float) -> np.ndarray:
+        """Lighter and darker beds of bare rock at world points, added to the tint: level, a little wavy, without beds thinner
+        than cells of ``c`` can hold. A canyon's walls show them from kilometres away."""
+        amount = 0.45 * self.spec.bands * BEDDED.get(self.spec.layers[0].material, 0.0)
+        out = np.zeros(np.broadcast(x, y, z).shape)
+        if amount <= 0:
+            return out
+        z = z + 3.0 * gradient(x / 160.0, y / 160.0, self.t.seed, 891)
+        for o, (lam, a) in enumerate(((31.0, 1.0), (11.0, 0.9), (4.3, 0.7), (1.6, 0.45), (0.5, 0.3))):
+            fade = float(np.clip(lam / (4 * c) - 1, 0, 1))
+            if fade > 0:
+                out += a * fade * np.tanh(3.0 * gradient(z / lam, (x + 0.6 * y) / (90.0 * lam) + 11.3 * o, self.t.seed, 893 + o))
+        return amount * out
 
     def _relief(self, X, Y, c: float) -> np.ndarray:
         return self._waves(X, Y, c, self.spec.relief_size, 831)
@@ -273,13 +294,18 @@ class Sheet:
         GX, GY = np.meshgrid(np.arange(i0, i0 + nx) / BRICK - a, np.arange(j0, j0 + ny) / BRICK - b)
         return bilinear(d, GX, GY)
 
+    def join(self, k: int) -> tuple[float, float]:
+        """The distances from the path between which ring ``k`` turns into the next one: done before that one comes up from under
+        it (``_tuck``)."""
+        R = self.reach[k]
+        return 0.7 * R, max(R - 4 * BRICK * self.cells[k], 0.75 * R)
+
     def fields(self, k: int, i0: int, j0: int, nx: int, ny: int) -> dict:
         f = self.raw(k, i0, j0, nx, ny)
         if k == len(self.cells) - 1:
             return f
-        d, R = self.dist(k, i0, j0, nx, ny), self.reach[k]
-        edge = 2 * OVERLAP * BRICK * self.cells[k]
-        s = smoothstep(0.7 * R, max(R - edge, 0.75 * R), d)
+        d = self.dist(k, i0, j0, nx, ny)
+        s = smoothstep(*self.join(k), d)
         if not (s > 0).any():
             return f
         ci, cj = i0 // 2 - 1, j0 // 2 - 1
@@ -431,6 +457,13 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
     at = (u[r, 1, None, None] + v[None, :, None], u[r, 0, None, None] + v[None, None, :])
     W, tint, up = f["W"][at], f["tint"][at], f["up"][at]  # (n, 4, 4, ...): the same at every height
     ch = np.repeat(FG.packed(W, tint, up)[:, None], 4, 1).reshape(len(r), 64, FG.WIDTH)
+    mid = lambda g: tuple(((q_[g, None] * BRICK) + v[None]) * cl for q_ in (ij[r, 0], ij[r, 1], kz))
+    bedded = sh.spec.bands > 0 and sh.spec.layers[0].material in BEDDED
+    on = np.nonzero(W[..., 0].max((1, 2)) > 0.05)[0] if bedded else np.zeros(0, np.int64)
+    if len(on):
+        x, y, zz = mid(on)
+        b_ = sh.beds(x[:, None, None, :], y[:, None, :, None], z0 + zz[:, :, None, None], cl) * W[on][:, None, ..., 0]
+        ch[on, :, FG.TINT] = np.rint(np.clip(tint[on][:, None] + b_, 0, 1) * 255).astype(np.uint8).reshape(len(on), 64)
     on = np.nonzero(wall[r])[0]
     if len(on):  # a cliff is bare rock, whatever lies on the ground above it
         w = (v + 0.0) * cl
@@ -439,12 +472,33 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
         P = np.stack(np.broadcast_arrays(x[:, None, None, :], y[:, None, :, None], zz[:, :, None, None]), -1).reshape(-1, 3)
         k3 = skin.at(P)
         many = lambda q_: np.repeat(q_[on][:, None], 4, 1).reshape(len(P), *q_.shape[3:])
-        bare = (np.clip(1.6 * k3[:, 6], 0, 1) * np.minimum(many(f["cliff"][at]) * 2, 1))[:, None]
+        # rock where the wall is steep, and where a block is gone: inside the old ground, or where the cut's own face leans
+        nz = _lean(d[on].reshape(-1, 8, 8, 8), k3[:, 7])
+        hollow = smoothstep(0.06, 0.25, -k3[:, 4] / sh.cliffs.small)
+        face = smoothstep(0.75, 0.5, nz) * np.minimum(20 * k3[:, 5], 1)
+        bare = (np.maximum(np.clip(1.6 * k3[:, 6], 0, 1), np.maximum(hollow, face)) * np.minimum(many(f["cliff"][at]) * 2, 1))[:, None]
         rock = np.zeros((len(P), W.shape[-1]))
         rock[:, 0] = 1
-        ch[on] = FG.packed(many(W) * (1 - bare) + rock * bare, many(tint), many(up) * (1 - bare[:, 0]) + FG.up_of(k3[:, 7]) * bare[:, 0]).reshape(len(on), 64, FG.WIDTH)
+        beds = sh.beds(*P.T, cl) * (many(W)[:, 0] * (1 - bare[:, 0]) + bare[:, 0]) if bedded else 0.0
+        ch[on] = FG.packed(many(W) * (1 - bare) + rock * bare, many(tint) + beds, many(up) * (1 - bare[:, 0]) + FG.up_of(nz) * bare[:, 0]).reshape(len(on), 64, FG.WIDTH)
     q = np.rint((np.clip(d / (4.0 * cl), -1, 1) + 1) * 127.5).astype(np.uint8)
     return np.concatenate([ij[r], kz[:, None]], 1), q, ch
+
+
+def _lean(d: np.ndarray, other) -> np.ndarray:
+    """The height of the surface's own normal at a brick's 4 x 4 x 4 channel samples, from its distances (n, z, y, x);
+    ``other`` where a brick holds no slope."""
+    lo, hi = np.array([0, 2, 4, 5]), np.array([2, 4, 6, 7])
+    m = (d[:, :, :, lo] + d[:, :, :, hi]) / 2  # each axis' slope over two cells, the other axes averaged alike
+    m = (m[:, :, lo] + m[:, :, hi]) / 2
+    gz = (m[:, hi] - m[:, lo]).reshape(-1)
+    m = (d[:, lo] + d[:, hi]) / 2
+    gx = (m[:, :, lo] + m[:, :, hi]) / 2
+    gx = (gx[:, :, :, hi] - gx[:, :, :, lo]).reshape(-1)
+    gy = m[:, :, hi] - m[:, :, lo]
+    gy = ((gy[:, :, :, lo] + gy[:, :, :, hi]) / 2).reshape(-1)
+    n = np.sqrt(gx * gx + gy * gy + gz * gz)
+    return np.where(n > 1e-9, gz / np.maximum(n, 1e-9), other)
 
 
 class _Tiles:
@@ -465,7 +519,7 @@ class _Tiles:
             c = sh.cells[k] * BRICK
             a, b = ij.min(0) - 2, ij.max(0) + 4
             d = sh.away(*np.meshgrid(np.arange(a[0], b[0]) * c, np.arange(a[1], b[1]) * c))
-            h.update(d.tobytes() if (d > 0.7 * sh.reach[k]).any() else b"inside")
+            h.update(d.tobytes() if (d > sh.join(k)[0]).any() else b"inside")
         key = h.digest()
         with self.lock:
             if key in self.kept:
@@ -506,7 +560,66 @@ def _number(b: np.ndarray) -> np.ndarray:
     return (b[:, 0] << 42) | (b[:, 1] << 21) | b[:, 2]
 
 
-def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> Any:
+def _held(co: np.ndarray) -> np.ndarray:
+    """Which bricks belong to the ground: not those of a block of rock that hangs in the air because everything round it has
+    fallen. Such a block's bricks touch no others and don't reach the edge of the region, where its hold may lie outside."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    key = _number(co)
+    o = np.argsort(key)
+    at = key[o]
+    a, b = [], []
+    for step in np.ndindex(3, 3, 3):
+        if step <= (1, 1, 1):  # each pair once
+            continue
+        want = _number(co + (np.array(step) - 1))
+        i = np.minimum(np.searchsorted(at, want), len(at) - 1)
+        hit = np.nonzero(at[i] == want)[0]
+        a.append(hit)
+        b.append(o[i[hit]])
+    i, j = np.concatenate(a), np.concatenate(b)
+    n, part = connected_components(coo_matrix((np.ones(len(i), bool), (i, j)), (len(co), len(co))), directed=False)
+    if n == 1:
+        return np.ones(len(co), bool)
+    col = co[:, :2] - co[:, :2].min(0) + 1
+    have = np.zeros(col.max(0) + 2, bool)
+    have[col[:, 0], col[:, 1]] = True
+    edge = ~(have[col[:, 0] - 1, col[:, 1]] & have[col[:, 0] + 1, col[:, 1]] & have[col[:, 0], col[:, 1] - 1] & have[col[:, 0], col[:, 1] + 1])
+    keep = np.zeros(n, bool)
+    keep[part[edge]] = True
+    return keep[part]
+
+
+def _tuck(sh: Sheet, k: int, lv: int, co: np.ndarray, vox: np.ndarray, ends: tuple) -> np.ndarray:
+    """The distances of a sheet with its rims bent down under the sheet that goes on there: ring ``k``'s inner rim under the finer
+    ring, and a part's far sides (``ends``: x and y, or None) under the next part. The last cell of a sheet is drawn with a
+    coarser level's corners, up to some millimetres off: lying on top, it would let a low camera look in under it."""
+    c = sh.cells[k]
+    b, cl = BRICK * c, c * (1 << lv)
+    inner = sh.reach[k - 1] if k > 0 else 0.0
+    cols, row = np.unique(co[:, :2], axis=0, return_inverse=True)
+    p = (cols[:, None] * BRICK + np.stack(np.meshgrid(np.arange(BRICK), np.arange(BRICK)), -1).reshape(1, -1, 2)) * cl  # (n, 64, 2)
+    low = np.zeros(p.shape[:2])
+    if inner > 0:
+        near = np.nonzero(sh.away(*((cols + 0.5) * BRICK * cl).T) < inner + BRICK * cl)[0]
+        if len(near):
+            q = p[near]
+            low[near] = 1 - smoothstep(inner - 2 * b, inner - b, sh.away(q[..., 0].ravel(), q[..., 1].ravel())).reshape(q.shape[:2])
+    for ax, end in enumerate(ends):
+        if end is not None:
+            low = np.maximum(low, smoothstep(end - 0.75 * b, end - c, p[..., ax]))
+    low = np.rint(low * 2 * c / cl * 127.5 / 4).astype(np.int16)[row.ravel()]
+    on = np.nonzero(low.any(1))[0]
+    if len(on):
+        vox = vox.copy()
+        v = vox[on].reshape(len(on), BRICK, -1)
+        vox[on] = np.minimum(v + low[on][:, None], 255).astype(vox.dtype).reshape(len(on), -1)
+    return vox
+
+
+def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool, ends: tuple | None = None) -> Any:
+    """Ring ``k``'s bricks over the columns ``ij``. ``ends``: this sheet is one of several (``_tuck``); None: it lies alone."""
     from ..unified.bricks import BrickStore, Level, morton
 
     c = sh.cells[k]
@@ -539,12 +652,17 @@ def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> Any
                     new = np.cumsum(on) - 1
                     m = on[row.ravel()]
                     parts.append(_tile_bricks(sh, k, lv, cols[on], z0, np.stack([new[row.ravel()[m]], up[m, 2]], 1)))
-        co = np.concatenate([p[0] for p in parts])
+        co, vox, chan = (np.concatenate([p[a] for p in parts]) for a in range(3))
+        if sh.cliffs is not None and len(co):
+            on = _held(co)
+            co, vox, chan = co[on], vox[on], chan[on]
         below = co.copy()
+        if ends is not None and len(co):
+            vox = _tuck(sh, k, lv, co, vox, ends)
         co[:, :2] -= org >> lv
         o = np.argsort(morton(co), kind="stable")
-        L = Level(co[o], np.concatenate([p[1] for p in parts])[o])
-        L.voxels[FG.CHANNEL] = np.concatenate([p[2] for p in parts])[o]
+        L = Level(co[o], vox[o])
+        L.voxels[FG.CHANNEL] = chan[o]
         out.append(L)
     st = BrickStore(np.array([org[0] * BRICK * c, org[1] * BRICK * c, z0]), float(c), out, lipschitz=1.0, dense_top=False,
                     name=name)
@@ -677,8 +795,10 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
                 if total > spec.max_bricks:
                     raise ValueError(f"the fine ground would take over {spec.max_bricks:,} bricks: use a smaller Fine "
                                      "radius, a larger Fine cell or a shorter camera path")
+                last = ij.max(0)
                 for g in _spans(ij):
-                    refs.append(_store(sh, k, g, z0, f"{name}.{k}", pool))
+                    ends = tuple((m + 1) * BRICK * sh.cells[k] if m < w else None for m, w in zip(g.max(0), last, strict=True))
+                    refs.append(_store(sh, k, g, z0, f"{name}.{k}", pool, ends))
         else:
             refs = [whole]
     root = BrickStore(np.array([box[0], box[1], z0], np.float64), cell, [], lipschitz=1.0, dense_top=False, name=name)

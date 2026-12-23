@@ -24,6 +24,8 @@ struct UpdateArgs
     int view_w;       // 1: weight each ray by whether the camera sees its start point
     float4 cam_pos;
     uint dispatch_w;
+    int first;        // this frame's part of the sites: from here on, wrapping round
+    int count;
 };
 ParameterBlock<UpdateArgs> g_upd;
 
@@ -104,7 +106,9 @@ float3 sun_nee(float4 ul, float3 o, float3 n, out float lum_un, out float lum_sh
 void cache_update(uint3 tid: SV_DispatchThreadID)
 {
     int t = int(tid.y * g_upd.dispatch_w + tid.x);
-    if (t >= RT.n_sites) return;
+    if (t >= g_upd.count) return;
+    t += g_upd.first;
+    if (t >= RT.n_sites) t -= RT.n_sites;
     int2 site = RT.u_site[t];
     int inst = site.x;
     int sg = RT.f_soff[inst] + site.y;

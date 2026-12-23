@@ -29,6 +29,7 @@ from .fmath import bilinear, smoothstep
 DEFAULTS: dict[str, Any] = {"rock": "sandstone", "block": 3.0, "depth": 0.6, "slope": 42.0, "fallen": 0.4, "ledges": 1.0, "crack": 1.0,
             "rough": 1.0, "strength": 1.0}
 SLIVER = 0.3  # a block whose middle stands this far before its face (of its own half width) falls out whole
+LIP = 0.08  # how far round the lip of a hollow is worn, x the smallest side of a block
 SOFT = 9.0  # degrees either side of the slope they start at
 
 
@@ -375,7 +376,8 @@ class Cliffs:
             on = np.nonzero(np.abs(d) < 1.5 * amp + 4.5 * c)[0]
             d[on] -= amp * N.rough(p[on], self.seed + 101, 1.2 * self.small, max(2.5 * c, 0.02 * self.small), T.hurst, T.facet)
         # where a cliff begins the cut starts shallow and gets deeper, so the ground runs into it without a jump
-        return np.clip(d, ground - m * v[:, 6] * 2.2 * self.out, ground + m * 1.3 * self.core)
+        # (the lip where a hollow meets the ground is worn round, not a knife's edge)
+        return np.minimum(smax(d, ground - m * v[:, 6] * 2.2 * self.out, LIP * self.small), ground + m * 1.3 * self.core)
 
     def reach(self) -> tuple[float, float]:
         """Metres along the normal the surface may move (in, out)."""

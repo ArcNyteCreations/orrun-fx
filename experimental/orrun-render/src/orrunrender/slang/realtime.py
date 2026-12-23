@@ -29,6 +29,9 @@ from .renderer import BUF, DISPATCH_W, device_kernels, shared_kernel
 FIELD_CELLS = 1 << 18
 FIELD_RES = (8, 4, 2, 1)
 FIELD_GAP = 2.0
+# most cache entries one frame works on: a scene of ten thousand stones has ten million, and a dispatch over all of them runs
+# into Windows' 2 s limit, which takes the graphics card away. The frames then take turns.
+MOST_SITES = 1 << 20
 ALPHA_MIN = 0.03
 YOUNG_CNT = 8
 CACHE_RAYS = 4
@@ -284,6 +287,7 @@ class RealtimeFrame:
         self.display = display
         self.set_view(view, display)
         self.frames = 0
+        self._next_site = 0  # where the next frame's part of the light cache starts
         self._moved = False
         self.resize(w, h)
 
@@ -388,6 +392,21 @@ class RealtimeFrame:
         cur["RT"] = self.rt
         cur["g_frame"] = frame
 
+    def encode_update(self, enc, frame: dict, seed: int, rays: int) -> None:
+        """Record one update of the light cache: every entry, or the next ``MOST_SITES`` of a scene that has more."""
+        n = len(self.layout.sites)
+        if not n:
+            return
+        turn = min(n, MOST_SITES)
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(self.k_update.pipeline))
+            self._bind_scene(cur, frame)
+            cur["g_upd"] = {"rays": int(rays), "seed": int(seed) + 15485863, "alpha_min": ALPHA_MIN, "young_cnt": YOUNG_CNT,
+                            "view_w": self.view_weighted, "cam_pos": frame["cam_pos"], "dispatch_w": DISPATCH_W,
+                            "first": self._next_site, "count": turn}
+            pe.dispatch([DISPATCH_W, (turn + DISPATCH_W - 1) // DISPATCH_W, 1])
+        self._next_site = (self._next_site + turn) % n
+
     def encode(self, enc, seed: int | None = None, update: bool = True, clear: bool = True,
                rays: int | None = None) -> None:
         """Record one cached frame: cache update (``update``), 1-spp cached path trace added to the frame's samples
@@ -401,19 +420,8 @@ class RealtimeFrame:
         if self._moved:
             self._to_prev.copy_from_numpy(self._ident)
         frame = r._frame(self.frames, 1, seed)  # noqa: SLF001
-        n_sites = len(self.layout.sites)
-        if n_sites and update:
-            with enc.begin_compute_pass() as pe:
-                cur = spy.ShaderCursor(pe.bind_pipeline(self.k_update.pipeline))
-                self._bind_scene(cur, frame)
-                cur["g_upd"]["rays"] = int(rays or self.cache_rays)
-                cur["g_upd"]["seed"] = int(seed) + 15485863
-                cur["g_upd"]["alpha_min"] = ALPHA_MIN
-                cur["g_upd"]["young_cnt"] = YOUNG_CNT
-                cur["g_upd"]["view_w"] = self.view_weighted
-                cur["g_upd"]["cam_pos"] = frame["cam_pos"]
-                cur["g_upd"]["dispatch_w"] = DISPATCH_W
-                pe.dispatch([DISPATCH_W, (n_sites + DISPATCH_W - 1) // DISPATCH_W, 1])
+        if update:
+            self.encode_update(enc, frame, int(seed), int(rays or self.cache_rays))
         if clear:
             enc.clear_buffer(r.accum)
             r.samples = 0

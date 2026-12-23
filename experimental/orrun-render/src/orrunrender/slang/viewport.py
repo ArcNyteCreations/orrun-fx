@@ -110,9 +110,7 @@ class SlangViewport:
         self._seed = 0
         self.info: FrameInfo | None = None
         if warm > 0 and len(self.rf.layout.sites):  # the cache learns the scene's light before the first frame
-            enc = self.dev.create_command_encoder()
-            for k in range(int(warm)):
-                self._encode_update(enc, k)
+            enc = self._warm(self.dev.create_command_encoder(), warm)
             self.dev.submit_command_buffer(enc.finish())
             if self._wait:  # else the queue runs them before the first frame
                 self.dev.wait()
@@ -145,9 +143,7 @@ class SlangViewport:
         self._seed = self._still = 0
         self._moved = True
         self.info = None
-        if len(self.rf.layout.sites):
-            for k in range(int(warm)):
-                self._encode_update(enc, k)
+        enc = self._warm(enc, warm)
         self.dev.submit_command_buffer(enc.finish())
         if self._wait:
             self.dev.wait()
@@ -165,22 +161,23 @@ class SlangViewport:
         self._core(sc, self.rf.view, self.rf.exposure, warm)
         self._film_held = False
 
-    def _encode_update(self, enc, seed: int) -> None:
-        import slangpy as spy
+    def _warm(self, enc, warm: int):
+        """The cache learns the scene's light before its first frame: ``warm`` updates of every entry, recorded into ``enc``. A
+        scene with more than a frame's share gets its shares one submission each (Windows resets the graphics card when one
+        runs over 2 s), at least one for every entry. Gives the encoder to go on with."""
+        from .realtime import MOST_SITES
 
-        from .realtime import ALPHA_MIN, YOUNG_CNT
-        from .renderer import DISPATCH_W
-
-        rf, r = self.rf, self.r
-        frame = r._frame(0, 1, seed)  # noqa: SLF001
-        n = len(rf.layout.sites)
-        with enc.begin_compute_pass() as pe:
-            cur = spy.ShaderCursor(pe.bind_pipeline(rf.k_update.pipeline))
-            rf._bind_scene(cur, frame)  # noqa: SLF001
-            cur["g_upd"] = {"rays": self.cache_rays, "seed": int(seed) + 15485863, "alpha_min": ALPHA_MIN,
-                            "young_cnt": YOUNG_CNT, "view_w": rf.view_weighted, "cam_pos": frame["cam_pos"],
-                            "dispatch_w": DISPATCH_W}
-            pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])
+        rf, n = self.rf, len(self.rf.layout.sites)
+        if warm <= 0 or not n:
+            return enc
+        for k in range(max(int(warm), -(-n // MOST_SITES))):
+            rf.encode_update(enc, self.r._frame(0, 1, k), k, self.cache_rays)  # noqa: SLF001
+            if n > MOST_SITES:
+                self.dev.submit_command_buffer(enc.finish())
+                if self._wait:
+                    self.dev.wait()
+                enc = self.dev.create_command_encoder()
+        return enc
 
     @property
     def cache_rays(self) -> int:

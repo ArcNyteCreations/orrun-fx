@@ -93,6 +93,9 @@ fn unit(i: i64, j: i64, k: i64, add: u32) -> f64 {
     (hash([i as i32, j as i32, k as i32], add) as f32 * (1.0f32 / 4_294_967_296.0)) as f64
 }
 
+/// How far round a lip is worn, x the smallest side of a block (the same number as in terrain/cliffs.py).
+const LIP: f64 = 0.08;
+
 #[inline]
 fn smax(a: f64, b: f64, k: f64) -> f64 {
     if k <= 0.0 {
@@ -348,8 +351,8 @@ fn cut(
     if c.amp > 0.0 && d.abs() < 1.5 * c.amp + 4.5 * c.cell {
         d -= c.amp * waves_at(p.map(|x| x as f32), waves) as f64;
     }
-    d.max(ground - m * v[6] * 2.2 * c.out)
-        .min(ground + m * 1.3 * c.core)
+    // the lip where a hollow meets the ground is worn round, not a knife's edge
+    smax(d, ground - m * v[6] * 2.2 * c.out, LIP * c.small).min(ground + m * 1.3 * c.core)
 }
 
 type Cut<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<i64>>);

@@ -48,7 +48,7 @@ listed, no code was copied.
 | Amplitude and frequency (turbulence) | *Dimension* and *Lacunarity* | Other way |
 | Height, invert, offset, maximum, minimum | *Height*, *Invert*, *Height offset*, *Plateau from above* and *below* | Have |
 | Falloff X, Y, both, edge level | *Edge falloff* none, x, y, both, round; *Falloff width*; *Edge level* | Better: also round |
-| Strata: smooth, sharp add and subtract, quantize | *Terrain Strata* (*Sharpness*, *Amount*), and *Tilt*, *Warp*, *Min slope* | Better |
+| Strata: smooth, sharp add and subtract, quantize | *Terrain Strata* (*Sharpness*, *Amount*), and *Tilt*, *Warp*, *Min slope*; *Rock bands* colours the beds | Better |
 | Effect mix: mix, add, sub, mul, abs, screen, modulo, min, max | *Mix*: ten modes, with *Mix amount* | Have |
 | Effect types: waves, bumps, zigzag, rings, spiral, dots, blocks, grid, square, crackle, cracks, rock, lunar, cosine, spikes, stone, flat turbulence and Voronoi, gradient, tech | waves (sine, saw, triangle), rings, spiral, dots, blocks, grid, cracks, craters, and the fractals and bases above, chained as often as you like | Have; *tech* and the plain gradient: use a height picture |
 | Effect turbulence, depth, size, offset, height, invert | each Terrain Noise node has its own full set | Better |
