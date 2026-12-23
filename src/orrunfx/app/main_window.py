@@ -138,6 +138,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
                  "create_zone", "bake_node", "clear_node_bake", "create_effect")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
+KEY_COLOURS = {"keyed": "#ffbe33", "animated": "#7bd88f"}  # a setting's key mark: a key on this frame, keys on others
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -939,9 +940,9 @@ class MainWindow(QMainWindow):
         self.act_field_collider = A("Use Field As Collider", self.field_to_collider, None, "mod_physics",
                                     tip="Liquid, smoke and cloth collide with the selected field node's shape "
                                         "directly (no mesh), and see its damage and melting as the shot plays")
-        self.act_field_water = A("Fill Field With Water", lambda: self.field_to_water("body"), None, "mod_fluidsim",
+        self.act_field_water = A("Fill Field with Water", lambda: self.field_to_water("body"), None, "mod_fluidsim",
                                  tip="Water in the shape of the selected field node, where it stands")
-        self.act_field_pour = A("Pour Water From Field", lambda: self.field_to_water("inflow"), None, "mod_fluidsim",
+        self.act_field_pour = A("Pour Water from Field", lambda: self.field_to_water("inflow"), None, "mod_fluidsim",
                                 tip="Water comes in through the selected field node's shape; set its litres and speed")
         self.act_field_drain = A("Drain Water Through Field", lambda: self.field_to_water("outflow"), None, "mod_fluidsim",
                                  tip="Water that enters the selected field node's shape is taken out")
@@ -4948,7 +4949,7 @@ class MainWindow(QMainWindow):
         self.send("field_collider", node=node, name=name)
 
     def field_to_water(self, use: str) -> None:
-        """Simulate > Fill Field With Water, Pour Water From Field, Drain Water Through Field."""
+        """Simulate > Fill Field with Water, Pour Water from Field, Drain Water Through Field."""
         node = self.selected_node or self.selected
         g = self.engine.scene.graph or {"nodes": {}}
         if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
@@ -7380,7 +7381,7 @@ class MainWindow(QMainWindow):
         if node is None:
             return
         state, frame = self._chan_state(node, key), self.slider.value()
-        btn = KeyButton(state, {"keyed": "#ffbe33", "animated": "#7bd88f"}.get(state, TOKENS["text.faint"]))
+        btn = KeyButton(state, KEY_COLOURS.get(state, TOKENS["text.faint"]))
         btn.setToolTip(f"Delete the key on frame {frame}" if state == "keyed" else f"Key {key} on frame {frame}")
         btn.clicked.connect(lambda: self._anim_edit("delete_keyframe", node, key, frame=float(frame)) if state == "keyed"
                             else self._anim_edit("set_keyframe", node, key, frame=float(frame), value=float(box.isChecked())))
@@ -7404,18 +7405,16 @@ class MainWindow(QMainWindow):
             return
         chan = A.channel_name(key, axis)
         state = self._chan_state(node, chan)
-        colour = {"keyed": "#ffbe33", "animated": "#7bd88f", "expression": TOKENS["state.cached"],
-                  "none": TOKENS["text.faint"]}[state]
-        btn = KeyButton(state, colour)
+        colour = TOKENS["state.cached"] if state == "expression" else KEY_COLOURS.get(state)
+        btn = KeyButton(state, colour or TOKENS["text.faint"])
         btn.setToolTip({"keyed": f"Delete the key on frame {self.slider.value()}",
                         "animated": f"Key {chan} on frame {self.slider.value()}",
                         "expression": "Driven by an expression (right-click the field to edit)",
                         "none": f"Key {chan} on frame {self.slider.value()}"}[state])
         btn.clicked.connect(lambda: self.toggle_key(node, chan, spin))
         grid.addWidget(btn, row, 2)
-        edge = {"keyed": "#ffbe33", "animated": "#7bd88f", "expression": TOKENS["state.cached"]}.get(state)
-        if edge:
-            spin.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {edge}; }}")
+        if colour:
+            spin.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {colour}; }}")
         if state == "expression":
             text = self.engine.scene.graph["nodes"][node]["expr"][chan]
             spin.setReadOnly(True)

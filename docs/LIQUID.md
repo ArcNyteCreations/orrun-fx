@@ -122,7 +122,7 @@ overflow that is always full, a drain, a pump. Each is a Water node set to "infl
 scene's water. Its outline and an arrow show in the viewport, never in a render; its handles move, size and turn it.
 
 - **Shape.** Any: a box, a ball, a cylinder along its own Z, or a field model (Model names its node; an imported mesh is one).
-  Simulate > Pour Water From Field and Drain Water Through Field do it for the selected field, and Fill Field With Water
+  Simulate > Pour Water from Field and Drain Water Through Field do it for the selected field, and Fill Field with Water
   starts the shot with water in its shape (`water_from_model`). Grow shape by makes it bigger all round; Only its skin keeps
   to a layer a cell thick.
 - **How much.** Litres a second is exact, to a particle. At 0, an inflow gives what its speed carries through the shape, and
