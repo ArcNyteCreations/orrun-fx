@@ -56,7 +56,11 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
-                                "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent"),
+                                "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach", "whitecaps", "ocean_height",
+                                "ocean_chop", "ocean_shortest", "ocean_alignment", "ocean_against", "ocean_peak", "foam_speed",
+                                "foam_rise", "foam_most", "foam_spray", "foam_bubbles", "step_cells", "most_steps",
+                                "surface_radius", "surface_smooth", "surface_detail", "flow", "flow_rate",
+                                "roughness", "map_cell"),
                 "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
                                "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
                 "mpm_domain": ("kill_below", "max_blocks"),

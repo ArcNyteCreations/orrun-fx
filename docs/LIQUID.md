@@ -48,7 +48,17 @@ bit and resumes from a checkpoint bit for bit.
 the air, foam at the surface (it rides the water and fades over **Foam lasts** seconds) or bubbles inside (they rise at
 0.25 m/s and do not fade until they reach the top), decided each step by the water round it. Slots are handed out by
 prefix sums, so it repeats bit for bit and resumes from a checkpoint. At most 200,000 at a time. It is drawn as white
-specks (`<name>::foam`); hiding the water hides them.
+specks (`<name>::foam`); hiding the water hides them. **Foam starts at** is the water's speed it takes (lower it for small,
+close shots), **Bubbles rise** their speed, **Most foam** how many specks there can be, and **Show spray** and **Show
+bubbles** leave those kinds out of the picture.
+In open water, foam that leaves the patches of full water rides on with the sea or the river.
+
+## Steps and the drawn surface
+
+**Cells a step** (1) is how far water may move in one step: less is more exact and slower. **Most steps a frame** (500, 0 no
+limit) keeps a frame from taking for ever when something flies off. **Surface thickness**, **Surface smoothing** and
+**Surface detail** shape the drawn surface only; they never change how the water moves. In files from before scene format 32
+the waves stay round and the steps have no limit.
 
 ## Thick liquids and surface tension
 
@@ -66,24 +76,62 @@ specks (`<name>::foam`); hiding the water hides them.
 
 ## Ocean
 
-**Ocean wind** on the Water node (or Add > Ocean) makes the water's box a piece cut out of open sea
-(`src/orrunfx/flip/ocean.py`): things float, splash and make foam in it as in any water, and the sea is drawn round it.
+**Ocean wind** on the Water node (or Add > Ocean) makes it open sea, still water at the box's top
+(`src/orrunfx/flip/ocean.py`): things float, splash and make foam in it as in any water, and the sea is drawn round them.
 
 - **Waves.** The heights follow the JONSWAP spectrum for the wind (m/s, 10 m up) and the distance it blew over
   (**Wind's run**), lowered in shallow water (TMA, **Sea depth**), spread round the wind's direction as Hasselmann
   et al. 1980 measured; formulas as collected by Horvath 2015, summed with FFTs (Tessendorf 2001) over three patches
   that repeat at different lengths. 10 m/s over 50 km: 1.45 m waves, 38 m long. Phases come from the seed.
-- **The tank.** Its sides and floor move as linear wave theory says the sea does there (depth counted from the moving
-  surface, Wheeler 1970). Each substep the two cells round it are refilled with water that moves with the sea, so
-  water flows in and out; what splashes over a side is gone. Within 15 % of the sides the water is eased to the sea's
-  speed, so a wake does not bounce back. Linear waves carry slightly the wrong volume (a share of their steepness), so
-  the sides let in the difference: the level stays with the sea's.
-- **What to set.** The box's top is still water's level. Make it at least half a wave wide and deeper than the waves are
-  high. Waves shorter than 8 cells are left out of the tank and the sea alike. One water per Liquid Solver, no tank
-  object. It never sleeps.
-- **Limits.** The sea does not break or feel what happens in the tank (a wake ends at the side). The sea outside is a
-  surface with no chop (its crests are as round as its troughs), and at the edge of the simulated piece the FLIP
-  surface can show a slight step against it.
+- **Where it is simulated.** See "Open water" below: there is no box to set. Waves shorter than 8 cells are left out of
+  the simulated water and the sea alike. One water per Liquid Solver, no tank object.
+- **The waves' shape.** **Wave height** scales them all. **Choppiness** sharpens crests and flattens troughs by Stokes'
+  second order, (h |k|h - D . grad h) / 2 with D the water's sideways motion (1 as at sea, 0 round waves; the sea's level
+  and height stay). **Smallest wave** leaves out shorter ones. **Waves follow the wind** and **Waves against the wind**
+  change the measured spread (1 is the measurement), and **Peak sharpness** is JONSWAP's: 1 gives Pierson and Moskowitz's
+  fully grown sea, 7 nearly a swell.
+- **Whitecaps** (`flip/whitecaps.py`): foam where a crest falls faster than a share of gravity. The share is set so that
+  the foam covers as much of the sea as this wind does (Monahan and O'Muircheartaigh 1980: 1 % at 10 m/s, 4 % at 15).
+  **Whitecaps** scales it.
+- **Files from before scene format 32** keep their tank: the Water's box is the piece of sea simulated, on the ground at
+  z = 0. Its sides and floor move as linear wave theory says the sea does there (depth counted from the moving surface,
+  Wheeler 1970), and the two cells round it are refilled each substep. The scene setting `open_water` turns the new way on.
+- **Limits.** The drawn sea does not feel what happens in the simulated water (a wake ends at its side). Its waves
+  stay a height over each place, so a crest can be sharp but not curl over; full water does that.
+
+## Open water
+
+The sea and rivers are simulated in full only where something happens (`src/orrunfx/flip/patches.py`): in square tiles
+round every solid in or near the water, before it gets there, and, in rivers, where the water falls or breaks. Tiles
+that touch are one patch. They follow what moves, go deeper with what dives, and go again 3 s after the last thing
+left. With nothing in it the sea costs no particles.
+
+- **Size.** By default a patch reaches past a thing by its own size, at least 12 cells; **Full water round things** asks for
+  more, in metres. It is as deep as the thing and the waves need, not as the sea is (deep water adds pressure rounds, not detail).
+- **At its edges** the two cells round a patch, and under it, are refilled each substep with water that moves as the sea
+  or river does there, and over the outermost tile the water is eased to that. A slow flow through the sides keeps the
+  patch's volume that of the water it stands in for.
+- **What sinks** out of the patch still feels the water's lift and drag, and is not simulated round any more.
+- **The drawn surface** follows the simulated water through the last cells of a patch, then crosses under it, so no line
+  shows where they meet.
+
+## Rivers and floods
+
+**Water is a** on the Water node (or Add > River): a **spring** gives **Flow** cubic metres a second over a disc as
+wide as its box, a **drain** takes it, **rain** falls over it (mm/h), and a **lake** fills the hollow it stands in up to its box's top
+(only its box, where the ground holds no lake). Together they are one river, which runs over the ground, field parts and
+boxes that stand still.
+
+- **Method** (`src/orrunfx/flip/flood.py`, `simkit/shaders/flood.slang`): the shallow water equations on a height map
+  that grows with the water: HLLC fluxes, slopes limited in space, Heun steps in time, hydrostatic reconstruction after
+  Chen and Noelle 2017 (still water stays still over any ground, thin water runs down steep slopes), and Manning's
+  friction (**Ground's roughness**). **River map cell** is its detail; 0 means four cells of the full water.
+- **Full water** (above) takes over by itself where the surface is steeper than 0.4 (falls, bores) and round things.
+- **Limits.** Things feel the map's water, and the map does not feel them or the full water: a log jam does not dam the
+  river, and where a surge in the full water meets the calmer map a thin row of foam can form. Rigid bodies meet the
+  ground plane, boxes and other rigid bodies, not terrain. The ground is read at the middle
+  of each map cell, so a wall thinner than a cell can be missed. A flow thinner than a cell of the full water is held as
+  water but not resolved. A river can't share its solver with other water, and its springs keep to the map.
 
 ## Look
 
@@ -95,6 +143,29 @@ as small droplets 0.2 cells across, so a splash reads as mist, not marbles. Hidi
 Lit shows it glossy blue-green; film renders (F12) trace it as water (IOR 1.333) with Beer-Lambert absorption at
 pure water's measured coefficients (Pope and Fry 1997: 0.26, 0.057, 0.009 per metre at 610, 550, 450 nm): clear in a
 glass, blue-green when deep. (The live Rendered view shows it opaque until its film preview takes over.)
+
+## Against Blender
+
+Checked 2026-12-23 against the manual's pages for the Ocean modifier and the liquid domain, flow and effector.
+
+| Blender | Here |
+| --- | --- |
+| Ocean: depth, scale, smallest wave, choppiness, wind velocity, alignment, direction, damping, seed, fetch, sharpness | Sea depth, Wave height, Smallest wave, Choppiness, Ocean wind, Waves follow the wind, Wind direction, Waves against the wind, Seed, Wind's run, Peak sharpness |
+| Ocean: spectrum | One, measured at sea (JONSWAP, TMA in shallow water). Established Ocean is Peak sharpness 1 with a long run. Turbulent Ocean (Phillips): **missing** |
+| Ocean: foam coverage, spray map | Whitecaps; full water makes its own spray and foam |
+| Ocean: repeat, spatial size, resolution | Sea drawn; nothing repeats visibly. Detail follows the eye, **no setting for it** |
+| Ocean: time | Runs with the shot. **Missing:** a sea sped up, slowed or stopped by a key |
+| Ocean: displace your own mesh, bake to images | **Missing** |
+| Liquid: domain, resolution, border collisions | No domain: Cell size, and the grid follows the water |
+| Liquid: CFL number, most and fewest steps | Cells a step, Most steps a frame. **Missing:** fewest steps |
+| Liquid: time scale | **Missing** |
+| Liquid: FLIP ratio, viscosity, surface tension | Splash, Thickness, Surface tension, Contact angle |
+| Liquid: inflow and outflow objects (a tap, a hose) | Springs and drains for rivers only. **Missing:** for full water, with a starting speed, keyed on and off |
+| Liquid: any mesh as the starting water | Box or ball. **Missing:** a mesh or field model |
+| Spray, foam, bubbles: on or off, speed limits, life, buoyancy, amounts | Foam, Foam starts at, Foam lasts, Bubbles rise, Most foam, Show spray, Show bubbles. **Missing:** separate amounts for wave crests and trapped air, bubble drag |
+| Mesh: upres, particle radius, smoothing, concavity | Surface detail, Surface thickness, Surface smoothing |
+| Guides: water steered by a moving object | **Missing** |
+| Force fields on liquids | Force objects ([FORCES.md](FORCES.md)) act on full water. **Missing:** on the height map of a river and on the drawn sea |
 
 ## Gates
 
@@ -113,7 +184,13 @@ CI on lavapipe (`tests/flip`, simkit-tests workflow, about 8 minutes):
 | Swinging drop | Rayleigh's period, 6 cells a radius | 10 % (8.6 % now) |
 | Foam | made against the energy the water loses (Lamarre and Melville 1991): correlation, amount per joule between a 0.3 m and a 0.8 m dam; gone when calm | 0.93, 40 %, under 10 % of the peak |
 | Ocean spectrum | a thousand buoys' records against JONSWAP / TMA, four bands of equal energy | 5 % |
-| Ocean tank | a 10 m tank in 1 m waves for 3 s: level against the sea's, shape of its middle | 8 %, 5 % of the wave height |
+| Ocean tank (before format 32) | a 10 m tank in 1 m waves for 3 s: level against the sea's, shape of its middle | 8 %, 5 % of the wave height |
+| Open sea (P1-P5) | water before a crate lands and gone after it; a towed crate and one 1 km off; draft of a floating crate; level | see `tests/flip/test_open_water.py` |
+| Patch edge (J1) | the drawn sea against the simulated surface over the last cells | 0.05 cells |
+| Whitecaps (W1) | cover at 8, 12 and 20 m/s against Monahan and O'Muircheartaigh | a factor 1.5 |
+| Flood | lake at rest over rough ground; dam breaks on wet and dry beds (Stoker, Ritter); Thacker's bowl; Manning's depth; volume | see `tests/flip/test_flood.py` |
+| A lone drop at a floor's edge | its speed must not grow (it did, 1.7 times a step, and a river's frame never ended) | 0.1 m/s |
+| River (R6) | flow through the full water at a fall against the river's; a crate floats and goes downstream | 15 % |
 | Contact angle | half ball settling at 60 and 120 degrees, no gravity | 20 degrees |
 
 The maximum particle speed never reaches 1 % of sqrt(g h) at rest: FLIP keeps a few cm/s of jitter in the top
