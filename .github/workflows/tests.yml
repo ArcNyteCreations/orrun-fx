@@ -28,10 +28,9 @@ permissions:
 
 jobs:
   where:
-    # Windows tests run on GitHub's windows-latest first. The spare runner on Tora's PC (label pc-ci) is a last
-    # resort: only when hosted jobs are already stuck waiting for a slot and the PC is idle with nothing queued,
-    # so they never wait on a busy or switched-off PC either. Fork PRs get
-    # no secrets, so they always stay on GitHub's runners.
+    # Windows tests run on GitHub's windows-latest. Only with the repository variable CI_PC_TESTS=on may the spare
+    # runner on Tora's PC (label pc-ci) take them, as a last resort: when hosted jobs are already stuck waiting for a
+    # slot and the PC's runner is idle with nothing queued. Fork PRs get no secrets, so they always stay on GitHub's.
     # It also skips every test job for a pull request that only touches docs or notes (*.md, docs/,
     # LICENSE). A skipped job counts as passed for branch protection, so such PRs merge in a minute.
     name: plan (docs-only? Windows runner)
@@ -210,8 +209,10 @@ jobs:
         # Fork PRs never get the PC runner (the PC's job guard refuses them too; see packaging/runners).
         # Merge queue runs stay on GitHub's runners: the PC's guard refuses merge_group, and the queue's
         # check is the one that lands code on main, so it runs on the clean hosted image.
-        # Repository variable CI_PC_TESTS=off keeps Windows parts off the PC without a PR.
-        if: vars.CI_PC_TESTS != 'off' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # Off unless the repository variable CI_PC_TESTS is "on": "idle" here only means the runner has no job. With the
+        # PC busy with graphics work, 27 tests of PR 649 ran into their 10 minute limit there (2026-12-23), and the
+        # four parts wait for each other on its one runner.
+        if: vars.CI_PC_TESTS == 'on' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}  # empty on fork PRs, which then stay on GitHub's runners
           GH_ACTIONS_TOKEN: ${{ github.token }}
@@ -476,6 +477,8 @@ jobs:
           # CPU check: on the PC hide the RTX 4090, so xdist workers don't each open a CUDA context
           # beside the GPU runner's job, and the PC runs the same CPU paths as GitHub's Windows machines.
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
+          # the PC has 32 threads, and as many workers starve each other (and whoever uses the PC)
+          PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}
           # quick check on PRs (no slow simulations); main and the nightly run it all
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
         run: python -m pytest -q -n auto --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
