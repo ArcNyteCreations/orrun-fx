@@ -64,6 +64,14 @@ def test_a_wired_file_is_read_again_when_it_changes(tmp_path):
     assert e.geometry("table").count("point") == 3
 
 
+def test_a_typed_windows_path_keeps_its_backslashes():
+    from orrunfx.core.text_nodes import typed
+
+    for path in (r"C:\new\t.csv", r'"D:\a\nodes\table.csv"', r"\\server\tools\n.csv"):
+        assert typed(path) == path
+    assert typed(r"one\ntwo\tthree\\") == "one\ntwo\tthree\\"
+
+
 def test_a_broken_table_says_so(tmp_path):
     (tmp_path / "bad.csv").write_text('x\n"' + "1" * 200_000)
     with pytest.raises(GeometryError, match="can't be read"):
