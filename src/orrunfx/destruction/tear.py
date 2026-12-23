@@ -26,7 +26,7 @@ import numpy as np
 import warp as wp
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
 from ..core.tri_edges import edges_and_quads
 from .crumple import CrumpleSheets
@@ -501,7 +501,7 @@ class TearingSheets(CrumpleSheets):
             return f - a
         part, _ = self._parts()
         size = np.bincount(part[f[:, 0]])
-        return f[size[part[f[:, 0]]] >= min(SCRAP, size.max())] - a
+        return f[size[part[f[:, 0]]] >= min(SCRAP, int(np.amax(size)))] - a
 
     def torn(self, name: str) -> dict:
         """How far a sheet has torn: into how many parts, and the length of the edges that opened (m, both sides of a crack
