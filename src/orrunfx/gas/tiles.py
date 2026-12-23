@@ -306,7 +306,7 @@ class HostTiles:
         at, loc = np.nonzero(self._leaf >= 0)
         blocks = self._coord[self._leaf[at, loc]].astype(np.int64) // BLOCK
         rows, first = np.unique(at, return_index=True)
-        self._top = {tuple(int(v) for v in blocks[k]): int(row) for row, k in zip(rows, first, strict=True)}
+        self._top = {(int(x), int(y), int(z)): int(row) for row, (x, y, z) in zip(rows, blocks[first], strict=True)}
         self._block_free = sorted(set(range(len(self._leaf))) - set(rows.tolist()), reverse=True)
         self._free = sorted(set(range(self.capacity)) - set(self._active.tolist()), reverse=True)
 

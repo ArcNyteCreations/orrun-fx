@@ -18,7 +18,7 @@ from orrunfx.gas import vk
 
 
 def shot(name: str, m: dict, dx: float) -> None:
-    from PIL import Image
+    from PIL import Image  # ty: ignore[import-not-found]
 
     def show(p):
         return np.pad(np.clip(p, 0, 1).T[::-1], 2, constant_values=0.5)
