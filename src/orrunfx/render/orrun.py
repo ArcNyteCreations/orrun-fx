@@ -1230,7 +1230,9 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
 def geometry_items(shot: Shot, name: str, geo) -> None:
     """A node's geometry into ``shot``: its surfaces by material, its hair, and its particles, curves and effects."""
     from ..core.effects import fibre_segments, surface_triangles
+    from ..core.instances import real
 
+    geo = real(geo)
     if geo is None or not geo.count("point"):
         return
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
@@ -1287,6 +1289,7 @@ def shot_outputs(shot: Shot, engine) -> None:
 def displayed_items(shot: Shot, node: str, engine) -> None:
     """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
     from ..core.effects import carried
+    from ..core.instances import real
 
     if any(k == node for k, _g in shot.effects):
         return
@@ -1294,7 +1297,7 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
     if bad.get("error") or bad.get("upstream_error"):
         shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
         return
-    geo = engine.geometry(node, frame=shot.frame)
+    geo = real(engine.geometry(node, frame=shot.frame))
     if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
         geometry_items(shot, node, geo)
 

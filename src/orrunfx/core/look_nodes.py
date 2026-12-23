@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import instances
 from . import looks as L
 from . import pointprog as PP
 from . import value_nodes as VN
@@ -482,17 +483,20 @@ def _output(ctx, inputs, p):
 
             g = Geometry()
         move, where = inputs.get("move"), inputs.get("where")
+        if g.refs and move is None and where is None:
+            return {"geometry": instances.each(g, lambda x: put(x.copy(), text, held=x.refs and not x.count("prim")))}
+        g = instances.real(g)
         g = U.store(g, "point", {"P": P() + to(move, 3)}, None, ctx) if move is not None and g.count("point") else g.copy()
         return {"geometry": put(g, text, where, ctx)}
     except V.ValueError_ as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
-def put(g, text: str, where=None, ctx=None):
-    """``g`` (changed in place) with a look on its faces, or on its points where it has no faces."""
+def put(g, text: str, where=None, ctx=None, held=False):
+    """``g`` (changed in place) with a look on its faces, or on its points where it has no faces. ``held``: it only holds copies."""
     key = L.name_of(text)
     cls = "prim" if g.count("prim") else "point"
-    n = g.count(cls)
+    n = 0 if held else g.count(cls)
     if n:
         old = np.asarray(g.read(cls, L.ATTR), object) if g.has_attrib(cls, L.ATTR) else np.full(n, "", object)
         new = np.full(n, key, object)

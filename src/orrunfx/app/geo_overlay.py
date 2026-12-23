@@ -92,6 +92,9 @@ BOX_EDGES = _box_edges()  # 12 edges of the unit cube [-1, 1]^3 as 24 points
 
 def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     """The drawable pieces of a geometry, or None when there is nothing to draw."""
+    from ..core.instances import real
+
+    geo = real(geo)
     if geo is None or geo.count("point") == 0:
         return None
     m = OverlayMesh(label=label, geo=geo)

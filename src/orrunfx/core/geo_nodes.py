@@ -569,6 +569,12 @@ def _transform_geometry(ctx, inputs, p):
             inv = np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale))
             a = native.transform_points(g.read("point", vec), np.diag(inv) @ R, mask=m)
             g.attribs["point"][vec] = native.unit_rows(a, m)
+    if g.refs:
+        from . import instances
+
+        M = instances.matrices(g)
+        M[:, :3, :3] = R @ np.diag(scale) @ M[:, :3, :3]
+        g = instances.place(g, M, m)
     return {"geometry": g}
 
 

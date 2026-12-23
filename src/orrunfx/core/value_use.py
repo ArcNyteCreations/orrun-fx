@@ -87,6 +87,13 @@ class Here:
         self._seen: dict[int, tuple] = {}  # host step -> (the step, its numbers)
         self._env: dict[str, np.ndarray | None] = {}
         self._on: dict[str, Here] = {cls: self}
+        self._once: dict = {}
+
+    def once(self, key, make):
+        """What ``make()`` gave the first time it was asked for under ``key`` (outputs of one node share their work)."""
+        if key not in self._once:
+            self._once[key] = make()
+        return self._once[key]
 
     def on(self, cls: str) -> Here:
         """The same geometry's other elements."""

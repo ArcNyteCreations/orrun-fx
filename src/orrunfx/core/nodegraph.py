@@ -39,6 +39,7 @@ from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank, Weather)
 from . import animation as A
+from . import instances
 from . import params as P
 from .geometry import GeometryError
 from .params import ParamSpec
@@ -1835,6 +1836,8 @@ class _Run:
                 continue
             got = [value_of(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
             got += self.given.get((node_id, s.name), [])
+            if s.type == "geometry" and t.name not in instances.TAKES:
+                got = [instances.real(v) for v in got]
             inputs[s.name] = got if s.multi else (got[0] if got else None)
         p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
         try:
@@ -2068,6 +2071,8 @@ from . import point_nodes  # noqa: E402,F401  (registers the point code nodes an
 from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
+from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
+from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
