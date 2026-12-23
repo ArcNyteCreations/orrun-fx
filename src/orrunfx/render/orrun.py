@@ -64,6 +64,7 @@ class MeshItem:
     triangles: np.ndarray
     material: str = "plastic"
     colour: tuple | None = None  # linear RGB in place of the material's base colour
+    look: dict = field(default_factory=dict)  # other values in place of the material's
 
 
 @dataclass
@@ -82,6 +83,7 @@ class Shot:
     snap: Any = None
     look: Any = None
     camera: ShotCamera | None = None
+    cameras: dict = field(default_factory=dict)  # frame -> ShotCamera beside this one (motion blur of a moving camera)
     hidden: frozenset = frozenset()
     fields: list[FieldItem] = field(default_factory=list)
     meshes: list[MeshItem] = field(default_factory=list)
@@ -203,13 +205,13 @@ class _Builder:
         self.hi = np.full(3, -np.inf)
 
     # materials
-    def material(self, name: str, colour=None, roughness=None, **extra) -> int:
+    def material(self, name: str, colour=None, roughness=None, opacity: float = 1.0, **extra) -> int:
         """The Look's physical material ``name`` (scene override, library, else neutral), its base colour (linear)
         and roughness replaced when given. Made once per (name, colour, roughness)."""
         from orrunrender.look import material_from_look
 
         key = (name, None if colour is None else tuple(np.round(colour, 5)),
-               None if roughness is None else round(float(roughness), 5), tuple(sorted(extra.items())))
+               None if roughness is None else round(float(roughness), 5), float(opacity), tuple(sorted(extra.items())))
         if key in self.mats:
             return self.mats[key]
         look = self.shot.look
@@ -220,6 +222,8 @@ class _Builder:
         if roughness is not None:
             d["roughness"] = float(roughness)
         mat = material_from_look({**d, **extra, "name": name}, getattr(look, "working_space", "Rec709"))
+        if opacity < 1.0:
+            mat = replace(mat, opacity=float(opacity))
         self.sc.materials.append(mat)
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
@@ -254,7 +258,8 @@ class _Builder:
         if not self.room():
             return
         grids = volume_grids(vol) if grids is None else grids
-        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"))
+        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient),
+                        look=look or vol.get("look", "soot"), brightness=float(vol.get("flame_brightness", 1.0)))
         g = vol.get("glow") or {}
         if float(g.get("strength", 0.0)) > 0.0:
             v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
@@ -531,7 +536,7 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour))
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.look))
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -646,7 +651,8 @@ def _gas(b: _Builder) -> None:
     glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
-    b.volume({"glow": glows[0] if glows else None}, g, look, ambient)
+    b.volume({"glow": glows[0] if glows else None,
+              "flame_brightness": getattr(domains[0], "flame_brightness", 1.0)}, g, look, ambient)
     for d in domains:
         b._grow([d.lo, d.hi])
 
@@ -901,7 +907,8 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             sides.append(None)
             continue
         other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None, cloud_volume=None, falling=False, effects=[])
+                                    gas_volume=None, cloud_volume=None, falling=False, effects=[],
+                                    camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
 
@@ -1127,7 +1134,6 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     from ..core.lighting_commands import scene_look
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
-    from ..paint.export import whole_picture
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
@@ -1147,27 +1153,55 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
             shot.strands.append(st)
     shot_outputs(shot, engine)
     if disp:
-        f = None
-        try:
-            f = engine.field(disp, frame=shot.frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
-        except Exception:  # noqa: BLE001 - not a field node
-            f = None
-        if f is not None:
-            from ..core.field_nodes import view_bricks
-            from ..core.import_nodes import store_instances, textured_parts
-
-            parts = textured_parts(f, ground=True)  # imports and painted fields: their own tiles, as the app's Render Image
-            if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
-                parts = [x for st, m in parts for x in store_instances(st, m)]
-                shot.fields.append(FieldItem(disp, parts=parts))
-            else:
-                shot.fields.append(FieldItem(disp, store=view_bricks(f, field_cells, True)))
+        items = field_items(engine, disp, shot.frame, field_cells)
+        if items is not None:
+            shot.fields.extend(items)
         else:
             try:
                 displayed_items(shot, disp, engine)
             except Exception:  # noqa: BLE001 - nothing to draw
                 pass
     return shot
+
+
+def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:
+    """The field that ``node`` makes at ``frame`` (its full bake); None when it makes none."""
+    from ..core.field_nodes import view_bricks
+    from ..core.import_nodes import store_instances, textured_parts
+    from ..paint.export import whole_picture
+
+    try:
+        f = engine.field(node, frame=frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
+    except Exception:  # noqa: BLE001 - not a field node
+        return None
+    if f is None:
+        return None
+    parts = textured_parts(f, ground=True)  # imports and painted fields: their own tiles, as the app's Render Image
+    if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
+        return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
+    return [FieldItem(node, store=view_bricks(f, field_cells, True))]
+
+
+def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:
+    """The faces as one mesh for each material: the scene's physical ones (``material``), a file's as the file says it
+    looks, and plastic for the rest."""
+    from ..core.file_nodes import face_materials
+
+    if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
+        return [MeshItem(name, P, tris, material="plastic")]
+    which, found = face_materials(geo)
+    of_tri, out = which[prim], []
+    for k in np.unique(of_tri):
+        t = tris[of_tri == k]
+        what, m = found[k] if k >= 0 else ("", None)
+        if m is None:
+            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic"))
+        else:  # on a neutral surface, not on the scene's material that happens to have the same name
+            look = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
+            if any(m.emission):
+                look |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
+            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, look=look))
+    return out
 
 
 def geometry_items(shot: Shot, name: str, geo) -> None:
@@ -1182,12 +1216,8 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
             shot.strands.append(st)
     elif geo.count("prim"):
         tris, prim = surface_triangles(geo)
-        P = np.asarray(geo.P, float)
-        mats = np.asarray([str(x) for x in geo.read("prim", "material")]) if geo.has_attrib("prim", "material") else None
-        for m in ([""] if mats is None else sorted(set(mats))) if len(tris) else ():
-            t = tris if mats is None else tris[mats[prim] == m]
-            if len(t):
-                shot.meshes.append(MeshItem(f"{name}.{m}" if m else name, P, t, m or "plastic"))
+        if len(tris):
+            shot.meshes.extend(_by_material(name, np.asarray(geo.P, float), tris, geo, prim))
     shot.effects.append((name, geo))
 
 

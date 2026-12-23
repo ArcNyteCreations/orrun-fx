@@ -217,6 +217,7 @@ def clip() -> int:
     same object throughout (nothing is rebuilt, so nothing can pop)."""
     import numpy as np
 
+    from orrunfx.core.render_camera import camera_at, key_camera
     from orrunfx.terrain import presets as TP
     from orrunfx.terrain.ground import reader
 
@@ -228,19 +229,20 @@ def clip() -> int:
     z = reader(t, 1.0)(way[:, 0], way[:, 1])
     z = np.convolve(np.pad(z, 8, mode="edge"), np.ones(17) / 17, "valid")  # a steady hand
     place(w, "rocky_highlands", ("walk", 0.6, 4.0), (256.0, 2.0))
-    keys = [{"frame": int(f), "eye": [*map(float, way[f]), float(z[f]) + 0.6],
-             "target": [*map(float, way[f] + 4.0 * d), float(z[f]) + 0.1]} for f in range(0, CLIP + 1, 6)]
-    for k in keys:
-        w.send("keyframe_camera", **k) if hasattr(w.engine, "keyframe_camera") else w.send("set_keyframe", target="camera", **k)
+    frames = range(1, CLIP + 1)
+    key_camera(w.engine.scene, frames, [
+        {"eye": [*map(float, way[f]), float(z[f]) + 0.6], "target": [*map(float, way[f] + 4.0 * d), float(z[f]) + 0.1],
+         "up": [0.0, 0.0, 1.0], "fov": 45.0} for f in frames])
+    w.send("set_render_settings", samples=int(w.engine.scene.render.samples))  # any command: Follow Camera reads the keys
     settled(app, w)
+    path = w.engine.scene.graph["nodes"]["terrain_follow_camera"]["params"]["path"]
+    print("clip: the way has", path.count(";") + 1, "points", flush=True)
     w.send("apply_light_preset", name="golden_hour", set_view=True)
     seen, os.environ["ORRUNFX_SHOT_SIZE"] = set(), os.environ.get("ORRUNFX_CLIP_SIZE", "960,540")
     os.environ["ORRUNFX_SHOT_SPP"] = os.environ.get("ORRUNFX_CLIP_SPP", "96")
-    from orrunfx.terrain.focus import _camera_at
-
-    for f in range(CLIP):
-        c = _camera_at(w.engine.scene, f)
-        aim(w.viewport.camera, c[:3], c[3:6], 45.0)
+    for f in frames:
+        c = camera_at(w.engine.scene, f)
+        aim(w.viewport.camera, c["eye"], c["target"], c["fov"])
         seen.add(id(w.engine.field(w.engine.scene.graph["display"])))
         film(w, f"clip_{f:03d}")
     print("CLIP " + json.dumps({"frames": CLIP, "grounds": len(seen)}), flush=True)

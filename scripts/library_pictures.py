@@ -131,9 +131,7 @@ def gas_box(e: Engine):
 def effect(e: Engine, key: str) -> None:
     import numpy as np
 
-    # half the detail is more than a small picture shows. A flame glows by its thickness: a candle's, a centimetre
-    # across, is too faint to see in a final render, so its picture is of one twelve times the size
-    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5, scale=12.0 if key == "candle" else 1.0)
+    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5)  # half the detail is more than a small picture shows
     e.step(FRAMES.get(key, 48))
     box = gas_box(e)
     if box is None:
@@ -194,6 +192,15 @@ def terrain(e: Engine, key: str) -> None:
     e.apply_light_preset("golden_hour")
 
 
+def rock(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.library_place(f"rock:{key}")
+    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
+    look(e, (0.5 * (lo + hi)).tolist(), 2.0 * float(np.linalg.norm(hi - lo)), 32.0, 14.0)
+    e.apply_light_preset("golden_hour")
+
+
 def start(e: Engine, key: str) -> None:
     e.library_place(f"start:{key}")
     frame, target, distance = STARTS.get(key, (30, None, 0.0))
@@ -202,7 +209,7 @@ def start(e: Engine, key: str) -> None:
         look(e, target, distance, 28.0, 16.0)
 
 
-MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
 
 
@@ -231,8 +238,22 @@ def skies() -> None:
         store.activate()
 
 
+def surfaces() -> None:
+    """The scanned rock and ground surfaces; without them rocks and terrains are plain colours."""
+    from orrunfx.components import manifest, store
+    from orrunfx.fields.ground import scanned
+
+    store.activate()
+    if not scanned():
+        for name, why in store.install_many([manifest.load().get("ground-textures")]).items():
+            if why:
+                raise SystemExit(f"{name} did not download: {why}")
+        store.activate()
+
+
 def main(want: list[str]) -> int:
     skies()
+    surfaces()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
     if want:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]

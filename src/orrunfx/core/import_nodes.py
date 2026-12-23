@@ -31,10 +31,16 @@ from .params import ParamSpec
 
 VERSION = 1  # of the import (cache key): bump when import_parts' output changes
 EXTS = (".gltf", ".glb")
+ALL_EXTS = (*EXTS, ".usd", ".usda", ".usdc", ".usdz", ".abc", ".fbx")  # the rest go through interchange/props.py
 MAX_BYTES = 2 << 30  # a prop's files together
 Y_UP_TO_Z_UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
 _LOCK = threading.Lock()  # one import at a time (an import holds the prop's textures in memory)
 _STORES: weakref.WeakValueDictionary = weakref.WeakValueDictionary()  # content key -> store, while a field holds it
+
+
+def readable(path: str | Path) -> bool:
+    """Whether Field Import reads this kind of file."""
+    return Path(path).suffix.lower() in ALL_EXTS
 
 
 def cache_dir() -> Path:
@@ -129,10 +135,15 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
             st = B.open_store(path)
             _STORES[key] = st
         return st, key
-    if path.suffix.lower() not in EXTS:
-        raise ValueError(f"{path.name}: Field Import reads .gltf and .glb files (or a saved brick store folder)")
+    if not readable(path):
+        raise ValueError(f"{path.name}: Field Import reads {', '.join(ALL_EXTS)} files (or a saved brick store folder)")
     if not path.is_file():
         raise ValueError(f"no file at {path}")
+    name = path.stem
+    if path.suffix.lower() not in EXTS:  # another tool's file: written once as the GLB this reads
+        from ..interchange.props import as_glb
+
+        path = as_glb(path, cache_dir().with_name(cache_dir().name + "-glb"))
     if not (0 < float(scale) < 1e6) or not (0.1 <= float(detail) <= 4.0):
         raise ValueError("scale must be above 0 and detail from 0.1 to 4")
     key = content_key(path, scale, detail)
@@ -154,7 +165,7 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
             maps = _turned(M.load_maps(path), scale)
             progress.report(1, 3, f"baking {path.name} into bricks and surface tiles")
             st = M.import_parts(maps, step=float(detail), log=log)
-            st.name = path.stem
+            st.name = name
             progress.report(2, 3, "saving the import")
             tmp = folder.with_name(folder.name + f".part{os.getpid()}")
             B.save(st, tmp)
@@ -367,7 +378,7 @@ def has_ground(store) -> bool:
 
 @node("field_import", "Field Import", "field", "field", outputs=[FIELD_OUT],
       params={"path": ParamSpec("File", text=True, max_len=4096,
-                                help="A textured prop: a .gltf or .glb with PBR textures (base colour, metal + "
+                                help="A textured prop: a glTF, USD, Alembic or FBX file with PBR textures (base colour, metal + "
                                      "roughness, occlusion, normal map), or a saved brick store folder"),
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.01, 10.0, 0.01, 4,
                                  help="The file's units in metres (glTF is in metres: 1)"),
@@ -382,7 +393,7 @@ def _field_import(ctx, inputs, p):
     bakes it (minutes for a big prop); after that it opens from the import cache."""
     path = str(p["path"]).strip()
     if not path:
-        raise GraphError(f"node {ctx.node_id!r}: pick a .gltf or .glb file (File)")
+        raise GraphError(f"node {ctx.node_id!r}: pick a glTF, USD, Alembic or FBX file (File)")
     try:
         st, key = import_store(Path(path).expanduser(), float(p["scale"]), float(p["detail"]))
     except (OSError, ValueError, KeyError, IndexError) as e:

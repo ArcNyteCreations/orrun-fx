@@ -111,6 +111,14 @@ def note_use(graph: dict, names: list[str], a: dict, v: int) -> None:
                         **{n: {"id": a["id"], "name": a["name"], "version": v} for n in names}}
 
 
+def _plain_ground() -> dict:
+    """What to say when the scanned surfaces are not on this computer."""
+    from ..fields.ground import scanned
+
+    return {} if scanned() else {"notes": ["its scanned surfaces are not installed, so it has plain colours "
+                                           "(Preferences > Tools: Ground and rock surfaces)"]}
+
+
 class LibraryCommands:
     """Mixed into the Engine (core/commands.py)."""
 
@@ -284,7 +292,7 @@ class LibraryCommands:
             g.data["display"] = m
 
         self._edit(f"add {key}", change)
-        return r["name"], {"nodes": made}
+        return r["name"], {"nodes": made, **_plain_ground()}
 
     def _place_terrain(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"terrain:{key}")
@@ -314,7 +322,7 @@ class LibraryCommands:
             g.data["display"] = last
 
         self._edit(f"add {key}", change)
-        return r["name"], {"nodes": made}
+        return r["name"], {"nodes": made, **_plain_ground()}
 
     def _place_start(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"start:{key}")

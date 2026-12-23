@@ -199,8 +199,8 @@ class CreatorCommands:
 
     def import_body(self, path: str, name: str = "", height_m: float = 0.0, up: str = "auto", tier: str = "background",
                     position: list | None = None, look: bool = True, skin_mm: float = 0.0) -> dict[str, Any]:  # fmt: skip
-        """Make a posable character from a finished body mesh (OBJ, glTF/GLB or USD) that has no skeleton. Its shape
-        is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
+        """Make a posable character from a finished body mesh (OBJ, glTF/GLB, USD, FBX or Alembic); a
+        skeleton in the file is left out. Its shape is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
         and its skin gets weights, fingers included. The body must stand in an A-pose or T-pose with open hands,
         fingers apart, and hands and arms clear of the body. height_m: the person's height in metres (0: the file's own
         size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,

@@ -50,6 +50,15 @@ def layers_of(materials, tints=None, scale: float = 1.0, height: float = 1.0, mi
     return tuple(Layer(m, tuple(t), float(scale), float(height) or 1.0, 0.5 - float(midlevel), float(fine)) for m, t in zip(materials, tints, strict=True))
 
 
+def scanned() -> bool:
+    """Whether the photo-scanned surfaces are on this computer (component ``ground-textures``)."""
+    import os
+    from pathlib import Path
+
+    d = os.environ.get("ORRUNFX_GROUND_DIR")
+    return bool(d) and any(Path(d).glob("*_disp_2k.jpg"))
+
+
 def channel():
     from ..unified.bricks import VoxelChannel
 

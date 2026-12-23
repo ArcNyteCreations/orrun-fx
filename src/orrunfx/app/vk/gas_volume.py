@@ -167,6 +167,7 @@ class GasVolumePass:
         self.info = SimpleNamespace(
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
             ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
+            flame=FLAME_SCALE * float(vol.get("flame_brightness", 1.0)),
             medium=look_medium(str(vol.get("look", "soot"))),
             cloud=int(vol.get("look") == "cloud"), dark=float(vol.get("dark", 0.0)), period=int(vol.get("period", 0)),
             flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0))
@@ -186,7 +187,7 @@ class GasVolumePass:
             "bb": b.bb, "org": spy.float4(*i.org, i.vs), "lo": spy.int4(*map(int, i.lo), i.rows),
             "dim": spy.int4(*map(int, i.dim), i.flags), "key_dir": spy.float4(*key_dir, 0.0),
             "key_col": spy.float4(*key_col, 0.0), "sky": spy.float4(*sky, 0.0), "col": spy.float4(*col, aniso),
-            "kab": spy.float4(*kab, FLAME_SCALE if i.flags & 2 else 0.0),
+            "kab": spy.float4(*kab, i.flame if i.flags & 2 else 0.0),
             "ground": spy.float4(*ground, shadow),
             # octaves: contribution a = min(albedo, 1/2) each (energy bounded), 4 of them for bright smoke
             "oct": spy.float4(min(albedo, 0.5), 4.0 if albedo > 0.8 else 3.0,

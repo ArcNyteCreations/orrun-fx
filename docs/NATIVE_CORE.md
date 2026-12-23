@@ -54,7 +54,8 @@ binding system.
 - **Compiled only** (owner decision 2026-12-15): Sculpt mode's brushes (`SculptStroke`, `sculpt_correction`,
   `sculpt_correction_stats`, `sculpt_changed`; docs/SCULPT_MODE.md "On bricks") have no numpy twin. They are
   listed in `native.COMPILED_ONLY`; without the core the mode says so and does not open, the commands refuse
-  with a readable error, and `tests/sculpt` and `tests/app/test_sculpt_mode.py` skip (the `Compiled core` job
+  with a readable error. The same goes for `fbx_scene` (ufbx, the FBX reader; docs/INTERCHANGE.md): every other format
+  works without the core. Without it `tests/sculpt`, `tests/app/test_sculpt_mode.py` and the FBX tests skip (the `Compiled core` job
   runs them).
 - **A kernel earns its place with a number.** It must be at least 1.5x faster than its numpy twin on
   1M elements (`test_phase1_gate_native_beats_numpy`; the limit fails only nightly, like every speed limit).
@@ -104,6 +105,7 @@ checksums, so hostile headers get past the CRC, and checks the scan returns exac
 `cache_read` goes through `CacheReader::read` as well: well-formed, checksummed array parts with fuzzer-chosen
 `raw`, `row0`, `shuffle`, codec and payload (plus raw bytes), and every array must decode to exactly the size its
 checked headers add up to or be refused (backlog B10's caps; 177K runs, no finding, on its first 2 minutes).
+`fbx_load` reads arbitrary bytes as an FBX file with the settings `fbx_scene` uses.
 
 ```
 rustup toolchain install nightly-2026-12-13 && cargo install cargo-fuzz --version 0.13.2 --locked
