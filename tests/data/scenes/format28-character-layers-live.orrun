@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 27,
+    "version": 28,
     "app": "0.1.0-rc.1"
   },
   "settings": {

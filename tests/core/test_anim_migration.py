@@ -134,15 +134,15 @@ def test_scene_layers_older_files_hold_for_a_character_stay_ignored(lim):
             assert root_at(a, t) == root_at(b, t)
 
 
-def test_format27_layers_and_live_frames_play_as_saved(lim):
+def test_format28_layers_and_live_frames_play_as_saved(lim):
     """A layered character with live in-betweens and a held foot (saved by the build that added them)."""
     from orrunfx.character.motion import played_root
     from orrunfx.solvers.character import pose_at
 
-    c = Scene.load(DATA / "scenes" / "format27-character-layers-live.orrun").characters[0]
+    c = Scene.load(DATA / "scenes" / "format28-character-layers-live.orrun").characters[0]
     assert [ly["name"] for ly in c.layers] == ["physics", "look", "off"] and c.live and c.contacts
     assert any(K.extras(k).get("k") == "breakdown" for k in c.channels["l_uparm.rx"])
-    for g in json.loads((DATA / "anim" / "golden_character_layers_format27.json").read_text()):
+    for g in json.loads((DATA / "anim" / "golden_character_layers_format28.json").read_text()):
         pose = pose_at(c, g["t"], lim)
         for j, v in g["pose"].items():
             assert np.abs(pose[j] - v).max() < 1e-3, (g["t"], j)  # degrees: the live frames are solved

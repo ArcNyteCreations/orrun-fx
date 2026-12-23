@@ -12,6 +12,8 @@ import principled;
 import lights;
 import scene;
 import volume;
+import glow;
+import portal;
 
 struct AovRes
 {
@@ -49,8 +51,8 @@ struct AovFrame
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
     int row_stride;  // as film.slang's FilmFrame
-    int pad1;
-    int pad2;
+    int has_glow;  // particles and curves (glow.slang)
+    int has_portal;  // (portal.slang) the passes show what is seen through them, at the distance it seems
 };
 
 ParameterBlock<AovRes> A;
@@ -95,16 +97,57 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
         float3 eye = ro;
         float3 rd = d;
         float tmax = 1.0e30;
+        float3 d0 = d;
+        float gone = 0.0, shrink = 1.0;  // through portals: how far the ray seems to have come, and this side's scale
+        if (fr.has_portal != 0)
+        {
+            float at = 0.0;
+            for (int j = 0; j < 16; j++)
+            {
+                Hit hp = scene_query(ro, rd, at, 1.0e30, 0);
+                PortalHit ph = portal_trace(ro, rd, at, hp.kind == 0 ? 1.0e30 : hp.t);
+                if (ph.i < 0) break;
+                gone += ph.t * shrink;
+                shrink /= portal_scale(ph.i);
+                ro = portal_point(ph.i, ro + rd * ph.t);
+                rd = portal_turn(ph.i, rd);
+                at = RAY_EPS;
+            }
+            eye = ro;
+            d = rd;
+        }
         int skip = -1;  // FR8: the fibre an AO ray leaves (from exactly its surface)
         for (int k = 0; k < 2; k++)  // k = 0 the camera ray, k = 1 the AO ray
         {
             rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
             g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
             Hit h = scene_query(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, tmax, 0);
+            GlowHit gh;
+            gh.prim = -1;
+            if (fr.has_glow != 0)
+                gh = glow_trace(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, h.kind == 0 ? tmax : h.t, k == 1, k == 1);
             if (k == 1)
             {
-                if (h.kind == 0) A.ao[pix] = A.ao[pix] + 1.0;
+                if (h.kind == 0 && gh.prim < 0) A.ao[pix] = A.ao[pix] + 1.0;
                 break;
+            }
+            if (gh.prim >= 0)  // a particle or a curve: a surface with its colour (energy surfaces are see-through: none)
+            {
+                float3 xg = eye + gh.t * d;
+                float3 ngl = dot(gh.normal, d) > 0.0 ? -gh.normal : gh.normal;
+                add3(A.albedo, pix, R.g_gl_c[gh.prim].xyz);
+                A.hits[pix] = A.hits[pix] + 1.0;
+                A.depth[pix] = A.depth[pix] + (fr.has_portal != 0 ? (gone + gh.t * shrink) * dot(d0, cam_fwd) : dot(xg - cam_pos, cam_fwd));
+                add3(A.normal, pix, ngl);
+                add3(A.position, pix, xg);
+                add3(A.pos_prev, pix, xg);
+                add3(A.pos_next, pix, xg);
+                float g1 = randf(rng);
+                float g2 = randf(rng);
+                ro = xg + ngl * RAY_EPS;
+                rd = onb_cosine(ngl, g1, g2);
+                tmax = ao_dist;
+                continue;
             }
             if (h.kind == 0)
             {
@@ -123,7 +166,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
                 float3 nf = dot(n, d) > 0.0 ? -n : n;
                 add3(A.gloss, pix, exp(-4.0 * R.g_st_hair[R.g_st_curve[h.prim]].xyz));
                 A.hits[pix] = A.hits[pix] + 1.0;
-                A.depth[pix] = A.depth[pix] + dot(x - cam_pos, cam_fwd);
+                A.depth[pix] = A.depth[pix] + (fr.has_portal != 0 ? (gone + h.t * shrink) * dot(d0, cam_fwd) : dot(x - cam_pos, cam_fwd));
                 add3(A.normal, pix, nf);
                 add3(A.position, pix, x);
                 add3(A.pos_prev, pix, x);
@@ -194,7 +237,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             else
                 add3(A.albedo, pix, alb);
             A.hits[pix] = A.hits[pix] + 1.0;
-            A.depth[pix] = A.depth[pix] + dot(x - cam_pos, cam_fwd);
+            A.depth[pix] = A.depth[pix] + (fr.has_portal != 0 ? (gone + h.t * shrink) * dot(d0, cam_fwd) : dot(x - cam_pos, cam_fwd));
             add3(A.normal, pix, n);
             add3(A.position, pix, x);
             float3 xp = x;  // FR4: where the point is at the previous / next frame (a field instance with motion carries it)

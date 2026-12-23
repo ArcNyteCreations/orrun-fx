@@ -19,7 +19,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "orrunfx"
 PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface", "orrunfx.app.vk.render_check"}
 # PRE_RELEASE 2.7 "Promotion" (the owner's rc.1 list: Cycles is no longer needed for a final): the final render path,
 # headless too (MCP render_final, render pods), reads scenes into Orrun Render here.
-PROMOTED |= {"orrunfx.render.orrun"}
+PROMOTED |= {"orrunfx.render.orrun", "orrunfx.render.effects"}  # (effects: the part of orrun.py that reads effect nodes)
 KNOWN = {
     "orrunfx.render.preview": {"orrunfx.app.matcap"},
 }
