@@ -2158,6 +2158,7 @@ dev = [
     { name = "pillow" },
     { name = "pytest" },
     { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
 ]
 
 [package.metadata]
@@ -2171,6 +2172,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-timeout", marker = "extra == 'dev'" },
+    { name = "pytest-xdist", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },
     { name = "slangpy", specifier = "==0.43.1" },
 ]
