@@ -183,6 +183,8 @@ _PATTERNS = ("even", "plasma", "cells", "hexagons")
               "distortion": ParamSpec("Distortion", "°", 0.0, 60.0, 0.0, 10.0, 0.1, 2, help="Shimmers what is seen through it, as hot air does"),
               "lens": ParamSpec("Lens", "°", -60.0, 60.0, -20.0, 20.0, 0.1, 2,
                                 help="Bends light smoothly towards the middle of a tube or ball, as gravity does (below 0: away from it)"),
+              "tinted": ParamSpec("Colours from points", toggle=True,
+                                  help="Multiplies both colours by the points' own (Cd), read as light: one sheet of many colours"),
               "seed": _SEED,
               "ring_speed": ParamSpec("Hit ring speed", "m/s", 0.0, 1e5, 0.0, 5.0, 0.05, 2,
                                       help="How fast rings spread from the points wired into Hits"),
@@ -191,7 +193,7 @@ _PATTERNS = ("even", "plasma", "cells", "hexagons")
               "ring_strength": ParamSpec("Hit ring brightness", "", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="Beside the pattern's 1")},
       defaults={"colour": (0.15, 0.45, 1.0), "colour2": (0.7, 0.9, 1.0), "brightness": 0.5, "opacity": 0.0,
                 "pattern": "plasma", "scale": 0.5, "amount": 0.9, "sharpness": 4.0, "flow": (0.0, 0.0, 0.1), "change": 0.3,
-                "rim": 3.0, "rim_width": 3.0, "contact": 0.0, "distortion": 0.0, "lens": 0.0, "seed": 0, "ring_speed": 1.5,
+                "rim": 3.0, "rim_width": 3.0, "contact": 0.0, "distortion": 0.0, "lens": 0.0, "tinted": False, "seed": 0, "ring_speed": 1.5,
                 "ring_width": 0.05, "ring_life": 1.0, "ring_strength": 4.0},
       time_dependent=True, summary="A see-through {pattern} glow")  # fmt: skip
 def _energy_surface(ctx, inputs, p):
@@ -199,6 +201,8 @@ def _energy_surface(ctx, inputs, p):
     send out rings (their ``age`` in seconds says how far each has come, 0 without one). A point attribute ``energy``
     scales the glow, ``rest`` holds the pattern to a moving surface."""
     g = need(inputs, ctx).copy()
+    if not g.count("point"):
+        return {"geometry": g}  # nothing yet, such as a window that is still closed
     if not g.prim_closed.any():
         raise GraphError(f"node {ctx.node_id!r}: it needs faces (wire a sphere, a disc or any mesh in)")
     s = max(float(p["scale"]), 1e-9)
@@ -207,6 +211,8 @@ def _energy_surface(ctx, inputs, p):
                "distortion": math.radians(float(p["distortion"])), "lens": math.radians(float(p["lens"]))}
     d.update({k: [float(c) for c in p[k]] for k in ("colour", "colour2")})
     d.update({k: float(p[k]) for k in ("brightness", "opacity", "amount", "sharpness", "rim", "rim_width", "contact")})
+    if p["tinted"]:
+        d["tinted"] = True
     h = inputs.get("hits")
     if h is not None and h.count("point"):
         age = np.asarray(h.read("point", "age"), float) if h.has_attrib("point", "age") else np.zeros(h.count("point"))

@@ -162,7 +162,10 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     look = x
     if size != 1.0:  # a patch at 80 % shows what B has at 1/0.8 of the distance from the tip
         look = skin.query.closest(tips[near] + (x - tips[near]) / size)[0]
-    y = _settle(m, m(look), H, fr)
+    y = m(look)
+    if patches:
+        y = _round_tips(m, look, y, near, tips, match, fr)
+    y = _settle(m, y, H, fr)
     q, turn = np.empty_like(x), np.empty((len(x), 3, 3))
     for k in np.unique(near):
         g = near == k
@@ -260,6 +263,19 @@ def _edge_turn(G, reg, n) -> dict:
     ang = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", n[i[k]], n[j[k]]), -1, 1)))
     return {"median": round(float(np.median(ang)), 2), "p95": round(float(np.percentile(ang, 95)), 2),
             "worst": round(float(ang.max()), 2)} if len(ang) else {}
+
+
+def _round_tips(m: BodyMap, x: np.ndarray, y: np.ndarray, near: np.ndarray, tips: np.ndarray, match: dict,
+                free: np.ndarray) -> np.ndarray:
+    """B's skin laid evenly round each nipple: turned and sized as the map has it at the patch's edge, centred on B's
+    own tip. The map itself follows the whole breast, so two breasts of a different shape stretch it to one side; the
+    nipple then landed up to 11 mm beside the body's own, and its round areola came out oval."""
+    out = np.empty_like(y)
+    for k, side in enumerate(ROUND[match["list"]]):
+        g, tip = near == k, np.array(match["points"][ROUND[match["list"]][side][0]]["b"], np.float64) * match["b"]["scale"]
+        s, R, _ = similarity(x[g & ~free], y[g & ~free])
+        out[g] = m.b.query.closest(tip + s * (x[g] - tips[k]) @ R.T)[0]
+    return out
 
 
 def _settle(m: BodyMap, y: np.ndarray, H: np.ndarray, free: np.ndarray, rounds: int = 12) -> np.ndarray:

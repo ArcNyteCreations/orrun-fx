@@ -17,7 +17,7 @@ from . import texture_math as TM
 from . import value_ops as O
 from . import values as V
 from .nodegraph import GraphError, Socket, node
-from .params import ParamSpec
+from .params import LinesSpec, ParamSpec
 from .pictures import IES_SIZE, WRAPS, source
 from .values import Matrix, Value, f, to, vec
 
@@ -79,7 +79,7 @@ def free(kind: str, make: Callable | None = None) -> In:
 
 def words(label, d="", help="", most=4096) -> In:
     """A text: typed into the setting, or from a text wire."""
-    return In("text", ParamSpec(label, text=True, max_len=most, help=help), d)
+    return In("text", (LinesSpec if most >= 20_000 else ParamSpec)(label, text=True, max_len=most, help=help), d)
 
 
 def wire(name: str, s: In) -> Socket:

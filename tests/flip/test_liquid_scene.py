@@ -9,16 +9,6 @@ import pytest
 pytest.importorskip("slangpy")
 
 
-@pytest.fixture
-def vulkan():
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 def test_water_is_a_graph_node_and_round_trips(tmp_path):
     from orrunfx.core.commands import Engine
     from orrunfx.scene.scene import Scene

@@ -32,7 +32,7 @@ def add_effects(b, name: str, geo) -> None:
         for k in ("colour", "colour2", "offset"):
             if k in d:
                 kw[k] = tuple(d[k])
-        sc.add_energy(s.P, s.tris, level=s.level, rest=s.rest, normals=s.normals, hits=d.get("hits") or None, name=name, **kw)
+        sc.add_energy(s.P, s.tris, level=s.level, rest=s.rest, normals=s.normals, tint=s.tint, hits=d.get("hits") or None, name=name, **kw)
         b._grow(s.P)
     _holes(b, name, p)
     _portals(b, p)

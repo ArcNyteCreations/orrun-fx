@@ -10,16 +10,6 @@ import pytest
 pytest.importorskip("slangpy")
 
 
-@pytest.fixture(scope="module")
-def vulkan():
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 def _tank(L, W, H, dx, top=None, **kw):
     from orrunfx.flip.core import FlipCore
     from orrunfx.flip.gates import seed_box, tank_boxes
