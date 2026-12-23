@@ -15,6 +15,7 @@ from PySide6.QtGui import QColor
 
 from ..camera import optics as O
 from ..core import view_options as VO
+from .theme import TOKENS
 from .viewport import OrbitCamera
 
 SHARP = {"red": (1.0, 0.16, 0.12), "green": (0.2, 1.0, 0.3), "blue": (0.25, 0.5, 1.0), "yellow": (1.0, 0.85, 0.1), "white": (1.0, 1.0, 1.0)}
@@ -177,7 +178,7 @@ def paint_frame(p, cam: ShotCamera, w: float, h: float, x0: float = 0.0, y0: flo
     x, y = x + x0, y + y0
     line = QColor(line or "white")
     if g["surround"] > 0.0:
-        dark = QColor(0, 0, 0)
+        dark = QColor(TOKENS["vp.matte"])
         dark.setAlphaF(float(g["surround"]))
         left, top = min(max(x, x0), x0 + w), min(max(y, y0), y0 + h)
         right, bottom = min(max(x + fw, x0), x0 + w), min(max(y + fh, y0), y0 + h)
@@ -204,7 +205,7 @@ def paint_frame(p, cam: ShotCamera, w: float, h: float, x0: float = 0.0, y0: flo
         box(b, 0.45)
     crop = VO.crop_box(g, aspect)
     if crop is not None:
-        dark = QColor(0, 0, 0)
+        dark = QColor(TOKENS["vp.matte"])
         dark.setAlphaF(0.35)
         a0, b0, a1, b1 = crop
         for r in ((0.0, 0.0, 1.0, b0), (0.0, b1, 1.0, 1.0), (0.0, b0, a0, b1), (a1, b0, 1.0, b1)):

@@ -90,7 +90,7 @@ TOKENS = {
     # ink drawn straight on the stage, no glass under it: the tank's edges (front, back), words under Shader
     # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
     # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
-    "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
+    "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.matte": "#000000", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
     "vp.poly": "#5fd4b4", "vp.splat": "#f59ac8",  # Compare's view titles (the pipeline colours)
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
