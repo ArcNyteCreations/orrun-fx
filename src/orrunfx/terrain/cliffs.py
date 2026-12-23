@@ -50,7 +50,7 @@ class Skin:
 
     def __init__(self, cl: Cliffs, box):
         from scipy.ndimage import gaussian_filter, minimum_filter
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         from ..unified.meshquery import MeshQuery, engine
 
@@ -86,7 +86,7 @@ class Skin:
         # (only spots this close to a wall change; none is nearer to a triangle than to its corners less its longest side)
         reach = 1.5 * cl.core
         side = max(float(np.linalg.norm(self.p[steep[:, i]] - self.p[steep[:, i - 1]], axis=1).max()) for i in range(3))
-        far = cKDTree(self.p[np.unique(steep)]).query(self.p, distance_upper_bound=(reach + side) * 1.001)[0]
+        far = KDTree(self.p[np.unique(steep)]).query(self.p, distance_upper_bound=(reach + side) * 1.001)[0]
         by = np.flatnonzero(np.isfinite(far))
         dist, f, bary = MeshQuery(self.p, steep, engine_=kind).query(self.p[by])
         top = (self.p[steep[f], 2] * bary).sum(1)

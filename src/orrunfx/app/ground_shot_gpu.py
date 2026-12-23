@@ -25,7 +25,7 @@ from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 SHOTS = {
     "ground_eye": ("rocky_highlands", ("walk", 1.6, 5.0), "clear_noon", 45.0),
     "ground_low": ("rocky_highlands", ("walk", 0.3, 1.6), "golden_hour", 40.0),
-    "desert_low": ("stony_desert", ("walk", 0.3, 1.8), "golden_hour", 40.0),
+    "desert_low": ("stony_desert", ("at", (1.0, 1.0, 12.55), (-0.41, -1.65, 12.33)), "golden_hour", 36.0),
     "boulder": ("rock:granite_boulder", ("round", 2.6, 28.0, 9.0), "golden_hour", 32.0),
     "arch": ("rock:sandstone_arch", ("round", 2.0, 24.0, 6.0), "clear_noon", 38.0),
     "cliff": ("granite_peaks", ("face", 60.0), "clear_noon", 50.0),
@@ -131,7 +131,7 @@ def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, radius: f
         w.send("set_node_param", name="terrain_build", param="radius", value=radius)
     rocks = TP.rocks_of(what)
     if rocks:
-        w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 0.6})
+        w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 2.0})
         w.send("connect", source="stones", output="field", target="terrain_build", input="rocks")
         w.send("set_node_flag", node="terrain_build", flag="display", on=True)
     done(w)
