@@ -21,7 +21,6 @@ static const int K_TET = 2;
 static const int K_SPRING = 3;
 static const int K_BODY = 4;   // a rigid body's contact row (solid_rigid.slang)
 
-static const int LIST = 16;    // contacts kept per vertex / triangle / edge
 
 // shape types of the analytic colliders
 static const int S_PLANE = 0;
@@ -76,11 +75,11 @@ struct Solid
     int* vedge_ptr;    // vertex -> edges CSR
     int* vedge;
     int* vt_n;         // per vertex: triangles near it ...
-    int* vt;           // ... LIST per vertex
+    int* vt;           // ... `lists` per vertex
     int* tv_n;         // per triangle: vertices near it ...
-    int* tv;           // ... LIST per triangle
+    int* tv;           // ... `lists` per triangle
     int* ee_n;         // per edge: edges near it ...
-    int* ee;           // ... LIST per edge
+    int* ee;           // ... `lists` per edge
     uint* bound_key;   // per vertex: float_key of its nearest non-adjacent distance (atomic min)
     float* bound;      // per vertex: how far it may move from xd this substep
     float* grid_v;     // coupling grid velocity, float3 per node (null when n_grid = 0)
@@ -113,6 +112,7 @@ struct Solid
     int gdz;
     int n_part;        // field parts in `part`
     int carry;         // 1 = contact is found where the bones carry each vertex this substep (kin_a -> kin_b, free ones too)
+    int lists;         // contacts kept per vertex / triangle / edge
     float gx;          // gravity
     float gy;
     float gz;
@@ -837,13 +837,13 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
             float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
             best = min(best, d);
-            if (d < 2.0 * s.radius + s.query && cnt < LIST)
+            if (d < 2.0 * s.radius + s.query && cnt < s.lists)
             {
-                s.vt[LIST * v + cnt] = t;
+                s.vt[s.lists * v + cnt] = t;
                 cnt++;
                 int slot;
                 InterlockedAdd(s.tv_n[t], 1, slot);
-                if (slot < LIST) s.tv[LIST * t + slot] = v;
+                if (slot < s.lists) s.tv[s.lists * t + slot] = v;
             }
             // the triangle's corners may not come closer than this either (OGC bounds are symmetric)
             Atomic<uint>* bk = (Atomic<uint>*)s.bound_key;
@@ -897,7 +897,7 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
             float3 p1 = xa + sc.x * (xb - xa), p2 = ld(s.xd, lo) + sc.y * (ld(s.xd, hi) - ld(s.xd, lo));
             float d = length(p1 - p2);
             best = min(best, d);
-            if (d < 2.0 * s.radius + s.query && cnt < LIST)
+            if (d < 2.0 * s.radius + s.query && cnt < s.lists)
             {
                 // find the edge id of (lo, hi) in lo's edge list
                 int id = -1;
@@ -907,8 +907,8 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
                     if (s.edge[2 * ej] == lo && s.edge[2 * ej + 1] == hi) id = ej;
                 }
                 bool dup = false;
-                for (int j = 0; j < cnt; j++) dup = dup || s.ee[LIST * e + j] == id;
-                if (id >= 0 && !dup) { s.ee[LIST * e + cnt] = id; cnt++; }
+                for (int j = 0; j < cnt; j++) dup = dup || s.ee[s.lists * e + j] == id;
+                if (id >= 0 && !dup) { s.ee[s.lists * e + cnt] = id; cnt++; }
             }
         }
     }
@@ -929,14 +929,14 @@ void sd_sort(uint3 tid: SV_DispatchThreadID)
     Solid* s = pc.s;
     if (i < s.n_tri)
     {
-        int n = min(s.tv_n[i], LIST);
+        int n = min(s.tv_n[i], s.lists);
         s.tv_n[i] = n;
         for (int a = 1; a < n; a++)
         {
-            int key = s.tv[LIST * i + a];
+            int key = s.tv[s.lists * i + a];
             int b = a - 1;
-            while (b >= 0 && s.tv[LIST * i + b] > key) { s.tv[LIST * i + b + 1] = s.tv[LIST * i + b]; b--; }
-            s.tv[LIST * i + b + 1] = key;
+            while (b >= 0 && s.tv[s.lists * i + b] > key) { s.tv[s.lists * i + b + 1] = s.tv[s.lists * i + b]; b--; }
+            s.tv[s.lists * i + b + 1] = key;
         }
     }
     if (i < s.n)
@@ -981,18 +981,18 @@ void accum(Solid* s, int v, out float3 f, out float3x3 H)
     colliders(s, v, x, f, H);
     if (s_self(s) != 0)
     {
-        for (int j = 0; j < s.vt_n[v]; j++) vt_contact(s, v, s.vt[LIST * v + j], 3, f, H);
+        for (int j = 0; j < s.vt_n[v]; j++) vt_contact(s, v, s.vt[s.lists * v + j], 3, f, H);
         for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
         {
             if ((s.vadj_kind[j] >> 2) != K_TRI) continue;
             int t = s.vadj[j], o = s.vadj_kind[j] & 3;
-            for (int k = 0; k < s.tv_n[t]; k++) vt_contact(s, s.tv[LIST * t + k], t, o, f, H);
+            for (int k = 0; k < s.tv_n[t]; k++) vt_contact(s, s.tv[s.lists * t + k], t, o, f, H);
         }
         for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
         {
             int e = s.vedge[j];
             int o = s.edge[2 * e] == v ? 0 : 1;
-            for (int k = 0; k < s.ee_n[e]; k++) ee_contact(s, e, s.ee[LIST * e + k], o, f, H);
+            for (int k = 0; k < s.ee_n[e]; k++) ee_contact(s, e, s.ee[s.lists * e + k], o, f, H);
         }
     }
     float c = s.drag[v] + (s.grid_dx > 0.0 ? s.grid_drag * m : 0.0);
@@ -1439,18 +1439,18 @@ float3 Ap_elastic(Solid* s, int v)
     }
     if (s_self(s) != 0)  // contact pairs: d2E g g^T with barycentric weights, friction on the tangent plane
     {
-        for (int j = 0; j < s.vt_n[v]; j++) out_v += Ap_vt(s, v, s.vt[LIST * v + j], 3);
+        for (int j = 0; j < s.vt_n[v]; j++) out_v += Ap_vt(s, v, s.vt[s.lists * v + j], 3);
         for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
         {
             if ((s.vadj_kind[j] >> 2) != K_TRI) continue;
             int t = s.vadj[j], o = s.vadj_kind[j] & 3;
-            for (int k = 0; k < s.tv_n[t]; k++) out_v += Ap_vt(s, s.tv[LIST * t + k], t, o);
+            for (int k = 0; k < s.tv_n[t]; k++) out_v += Ap_vt(s, s.tv[s.lists * t + k], t, o);
         }
         for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
         {
             int e = s.vedge[j];
             int o = s.edge[2 * e] == v ? 0 : 1;
-            for (int k = 0; k < s.ee_n[e]; k++) out_v += Ap_ee(s, e, s.ee[LIST * e + k], o);
+            for (int k = 0; k < s.ee_n[e]; k++) out_v += Ap_ee(s, e, s.ee[s.lists * e + k], o);
         }
     }
     return out_v;
@@ -1962,7 +1962,7 @@ float vertex_energy(Solid* s, int v, float* X)
         float r = 2.0 * s.radius;
         for (int j = 0; j < s.vt_n[v]; j++)
         {
-            int t = s.vt[LIST * v + j];
+            int t = s.vt[s.lists * v + j];
             int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
             float3 xa = ld(X, a), xb = ld(X, b), xc = ld(X, c);
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
@@ -1980,7 +1980,7 @@ float vertex_energy(Solid* s, int v, float* X)
             int a = s.edge[2 * e1], b = s.edge[2 * e1 + 1];
             for (int k = 0; k < s.ee_n[e1]; k++)
             {
-                int e2 = s.ee[LIST * e1 + k];
+                int e2 = s.ee[s.lists * e1 + k];
                 int c = s.edge[2 * e2], d2 = s.edge[2 * e2 + 1];
                 float3 xa = ld(X, a), xb = ld(X, b), xc = ld(X, c), xd = ld(X, d2);
                 float3 st3 = closest_point_edge_edge(xa, xb, xc, xd, 1e-12);
