@@ -73,7 +73,7 @@ def _broadleaves() -> dict[str, Species]:
             d(kind="open", size=0.042, petals=5, wide=0.8, colour=(0.88, 0.74, 0.76), inner=(0.75, 0.62, 0.15), per_shoot=2.4, at=0.10, lasts=0.07, fruit="ball", fruit_size=0.072, fruit_colour=(0.42, 0.045, 0.025), fruit_per_shoot=0.16, fruit_at=0.75),
             d(warm=(5, 14), warm_most=(1, 18), wet=(0.4, 0.75), shade=0.2, bud_heat=130, turn_day=11.0)),
         "cherry": _t("Cherry", "Prunus avium", "Prunus avium", 35, 100,
-            d(height=22.0, height_rate=19, width=0.45, width_power=0.60, girth=0.8, clear=0.25, profile=(0.55, 0.9, 1.0, 0.9, 0.65, 0.2)),
+            d(height=22.5, height_rate=18, width=0.45, width_power=0.60, girth=0.8, clear=0.25, profile=(0.55, 0.9, 1.0, 0.9, 0.65, 0.2)),
             d(angle=48, angle_top=35, gnarl=0.08, fork=0.65),
             d(bark="rings", bark_depth=0.003, bark_size=0.05, bark_long=0.25, old=(0.14, 0.07, 0.05), crack=(0.24, 0.16, 0.10), rough=0.45),
             d(outline="egg", wide=0.48, length=0.105, stalk=0.03, teeth=0.1, per_shoot=6, shoot=0.12, hang=0.6, area_index=4.0, autumn=(3, 9, 8, 0.03)),
