@@ -35,7 +35,7 @@ def test_fixed_point_scatter_exact_and_repeatable():
     from orrunfx.simkit.vkreplay import Replay
 
     try:
-        dev = device.make_device()
+        dev = device.sim_device()
     except Exception as e:  # no Vulkan driver at all
         pytest.skip(f"no Vulkan device: {e}")
     rp = Replay(dev)

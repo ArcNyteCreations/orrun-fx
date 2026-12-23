@@ -163,7 +163,7 @@ MeshOut mesh_vert(uint vid) {
     o.inside = D.stripes != 0 ? D.val[v] : 0.0;
     o.rgb = D.base.rgb;
     if (D.stripes == 3) {  // a whole number under 2^24, which a float holds exactly
-        uint q = uint(o.inside + 0.5);
+        uint q = uint(o.inside);  // (no + 0.5: from 2^23 on that rounds odd numbers up, and red 255 becomes 0)
         o.rgb = lerp(float3(q & 255, (q >> 8) & 255, q >> 16) / 255.0, D.tint.rgb, D.tint.a);
         o.inside = 0.0;
     }
@@ -195,6 +195,49 @@ Targets mesh_fs(MeshOut i) {
         return t;
     }
     t.color = float4(studio(col, N, V, L), D.base.a);
+    return t;
+}
+
+// ---------------------------------------------------------------- light sheets
+// Windows and other sheets in their points' colours: drawn ``ss`` times as fine on their own picture, far ones first, so that small
+// letters and thin lines stay readable; then laid over the view.
+struct SheetArgs {
+    Texture2D<float> depth;  // the view's: what stands in front hides them
+    int2 origin;  // where the view starts in its target
+    int ss;
+    int pad;
+};
+ParameterBlock<SheetArgs> SheetIn;
+struct SheetsArgs { Texture2D<float4> fine; int2 origin; int ss; int pad; };
+ParameterBlock<SheetsArgs> SheetsIn;
+
+[shader("fragment")]
+float4 sheet_fs(MeshOut i) : SV_Target0 {
+    if (i.pos.z > SheetIn.depth.Load(int3(int2(i.pos.xy) / SheetIn.ss + SheetIn.origin, 0))) discard;
+    return float4(i.rgb, D.base.a);
+}
+
+// Over Rendered's moving frames, which leave no depth: hidden by what each pixel's camera ray hit
+struct TracedArgs { StructuredBuffer<float4> hit; int width; int ss; };
+ParameterBlock<TracedArgs> TracedIn;
+
+[shader("fragment")]
+float4 sheet_traced_fs(MeshOut i) : SV_Target0 {
+    int2 p = int2(i.pos.xy) / TracedIn.ss;
+    float4 c = mul(F.view_proj, float4(TracedIn.hit[p.y * TracedIn.width + p.x].xyz, 1.0));
+    if (c.w > 0.0 && i.pos.z * c.w > c.z) discard;
+    return float4(i.rgb, D.base.a);
+}
+
+[shader("fragment")]
+Targets sheets_over_fs(BgOut i) {
+    int2 at = (int2(i.pos.xy) - SheetsIn.origin) * SheetsIn.ss;
+    float4 sum = 0.0;
+    for (int y = 0; y < SheetsIn.ss; y++)
+        for (int x = 0; x < SheetsIn.ss; x++) sum += SheetsIn.fine.Load(int3(at + int2(x, y), 0));
+    Targets t;
+    t.color = sum / float(SheetsIn.ss * SheetsIn.ss);
+    t.normal = 0.0;
     return t;
 }
 

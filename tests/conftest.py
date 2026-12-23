@@ -58,12 +58,13 @@ if settings is not None:
 
 @pytest.fixture(scope="session")
 def vulkan():
-    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe)."""
+    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe). It is the
+    process's one device (sim_device): each device made keeps about 175 MB until the process ends (issue 680)."""
     pytest.importorskip("slangpy")
     from orrunfx.simkit import device
 
     try:
-        device.make_device()
+        return device.sim_device()
     except Exception as e:  # no Vulkan driver at all
         pytest.skip(f"no Vulkan device: {e}")
 
