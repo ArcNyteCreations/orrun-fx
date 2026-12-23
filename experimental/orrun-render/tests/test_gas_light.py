@@ -105,3 +105,15 @@ def test_colours_at_every_voxel_match_the_same_colour_for_all():
     for spectral in (False, True):
         a, b = (_look(_scene([v], **lamp), True, 4096, spectral) for v in (one, all_))
         assert a.mean((0, 1)) == pytest.approx(b.mean((0, 1)), rel=0.02)
+
+
+def test_soot_is_bounded_without_smoke():
+    """A fire whose smoke is turned off (density_scale 0) still has soot that absorbs: the renderer's bound on how
+    much gas a ray meets has to cover it."""
+    from dataclasses import replace
+
+    from orrunrender.volume import SOOT_K, upload
+
+    vol = replace(_soot(), density_scale=0.0)
+    most = max(float(np.max(b)) for b in np.asarray(upload(vol, 1.0).maj)[None])
+    assert most >= 0.3 * 0.9 * SOOT_K

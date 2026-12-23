@@ -265,11 +265,11 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     cmax = max(1.0, float(col.max()))
     dscale = float(vol.density_scale) * float(unit_scale)
     lmax = np.zeros(tuple(dim[::-1]), np.float32)
-    lmax[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(dens).max(1)[rows_of]
+    lmax[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(dens).max(1)[rows_of] * (dscale * cmax)
     if vol.soot and vol.flame is not None:  # soot absorbs too: the bound covers smoke and soot together
         lsoot = np.zeros_like(lmax)
         lsoot[idx[:, 2], idx[:, 1], idx[:, 0]] = np.abs(flame).max(1)[rows_of]
-        lmax += lsoot * (SOOT_K * float(unit_scale) / (dscale * cmax)) if dscale > 0 else 0.0
+        lmax += lsoot * (SOOT_K * float(unit_scale))
     emits = np.zeros(tuple(dim[::-1]), bool)
     if vol.blackbody > 0:
         f = flame.max(1) if vol.flame is not None else np.ones(rows, np.float32)
@@ -287,7 +287,7 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
             for dx in range(3):
                 dil = np.maximum(dil, pad[dz:dz + nz, dy:dy + ny, dx:dx + nx])
                 edil |= epad[dz:dz + nz, dy:dy + ny, dx:dx + nx]
-    maj = dil * (dscale * cmax * 1.0001)
+    maj = dil * 1.0001
     floor = 2.0 / float(vol.density.voxel_size)  # two tentative collisions per voxel where it only emits
     maj = np.where(edil, np.maximum(maj, floor), maj).astype(np.float32)
     t = SimpleNamespace(n=1)

@@ -58,6 +58,8 @@ the old burning and says so), learned upres, the magic presets' look.
 - The app's first timing (2026-12-23) was 2.1 s a frame for the campfire, 4.1 torch, 2.6 candle: over the limit. Half of a
   step was the processor listing 7,500 to 10,000 awake tiles. One tile of margin round the fire instead of two, and
   lists rebuilt only when the gas has moved.
+- Reading the fields back for the viewport was half of what was left (uncached memory; `simkit/readback.fetch` now).
+  Final on the 4080: campfire 0.99 s a frame, torch 0.73, candle 0.58, wreckage fire 0.51. Limit 2 s: met.
 
 ## Merging with several volumes per scene
 

@@ -301,6 +301,15 @@ class HostTiles:
             out[inside] = got
         return out
 
+    def reindex(self) -> None:
+        """Make the block map and the free lists again from the slot arrays: a checkpoint keeps arrays, not these."""
+        at, loc = np.nonzero(self._leaf >= 0)
+        blocks = self._coord[self._leaf[at, loc]].astype(np.int64) // BLOCK
+        rows, first = np.unique(at, return_index=True)
+        self._top = {tuple(int(v) for v in blocks[k]): int(row) for row, k in zip(rows, first, strict=True)}
+        self._block_free = sorted(set(range(len(self._leaf))) - set(rows.tolist()), reverse=True)
+        self._free = sorted(set(range(self.capacity)) - set(self._active.tolist()), reverse=True)
+
     # -- topology ----------------------------------------------------------
     def _grow(self, capacity: int) -> None:
         old = self.capacity

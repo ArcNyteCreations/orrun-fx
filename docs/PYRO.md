@@ -75,7 +75,8 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 - **Swelling.** Gas swells until its mass at its temperature fills its voxel (`gas_fill_space`), which takes in burning,
   radiation and mixing at once.
 - **The bed** gives off exactly its power as hot gas, whatever air blows through it (`gas_bed`); embers relight it on its own
-  fuel. `tests/gas/test_light_gas.py` holds heat plus unburnt fuel to within 3 % of what was fed in.
+  fuel. A box-shaped bed with full `noise` is patchy and dies away towards a round, ragged rim (`bed_taper`) at the same
+  total power, so its flames don't stand on a bright rectangle. `tests/gas/test_light_gas.py` holds heat plus unburnt fuel to within 3 % of what was fed in.
 - **Burning.** `min(fuel, what the air can burn)` at FDS's mixing rate (the fastest of molecular mixing, subgrid eddies
   and buoyancy across a voxel), out below 13.5 % oxygen when cool.
 - **Hot gas is light** (`GasSettings.light_gas`): a pressure slope pushes gas at 1500 K five times as hard as cold air, which
@@ -89,7 +90,11 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
   1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.
 - **Gates** (`gas/fire_gate.py`, `fire_gpu.py` on a GPU): height `0.235 Q^0.4 - 1.02 D` (Heskestad), puffing
-  `1.5 / sqrt(D)` Hz, candle 2 to 4 cm and 1600 to 2100 K.
+  `1.5 / sqrt(D)` Hz, candle 2 to 4 cm and 1600 to 2100 K. `fire_gpu.py` burns the presets as they ship and fails
+  when height or puffing is more than 25 % off.
+- **Against footage** (FIRESENSE wood fires, Zenodo 836749): rims and bodies have the colours of the real ones; the
+  brightest parts stay less yellow (green/red 0.63 to 0.78 against 0.98 to 1.01), as those cameras overexpose them, and
+  the edges are smoother than a real log fire's.
 - It runs on the simkit engine only. Without a Vulkan device the domain falls back to simple burning, with a note.
 
 ### Fine fire over coarser air
@@ -104,6 +109,15 @@ With the split, one fine tile of still gas stays awake round the fire and the ai
 chosen again only once the fastest gas could have crossed half that margin, or a source has moved or changed size (`_tiles_hold`).
 A graphics card drops to idle clocks between small dispatches, so the same step can take several times as long on a card
 with little else to do: compare timings only beside the clocks `fire_gpu.py` prints.
+
+Seconds a frame to simulate and show in the app at Detail 1, RTX 4080, 2026-12-23 (version 4 of the preset beside it):
+
+| Fire | Version 5 | Version 4 |
+|---|---|---|
+| Campfire | 0.99 | 0.48 |
+| Torch | 0.73 | 0.58 |
+| Candle | 0.58 | 0.41 |
+| Wreckage fire | 0.51 | 0.97 |
 
 ### Turbulence and plume gates
 

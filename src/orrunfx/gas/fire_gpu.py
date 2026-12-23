@@ -56,19 +56,29 @@ def profile(s, steps: int = 6) -> dict:
         s.r.timing = None
 
 
-CAMP = dict(q_kw=65.0, size=(0.28, 0.28, 0.0125), box=(0.6, 2.0), noise=1.0, noise_size=0.1)  # as in presets.REAL_FIRES
-CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is the air's
-    "camp_still": dict(**CAMP, dx=0.025, split=True),
-    "camp_fast": dict(**CAMP, dx=0.025, split=True, turbulence=2.5),
-    "torch_fast": dict(q_kw=5.0, size=(0.065, 0.065, 0.01), dx=0.01, box=(0.3, 1.2), noise=1.0, noise_size=0.03,
-                       turbulence=2.5, split=True),
-    "wreckage": dict(q_kw=2000.0, size=(1.5, 1.0, 0.05), dx=0.1, box=(3.0, 8.0), noise=1.0, noise_size=0.45, smoke=1.0,
-                     turbulence=2.5, split=True),
-    "candle": dict(q_kw=0.07, size=(0.004, 0.004, 0.004), dx=0.0025, split=True, box=(0.03, 0.12), shape=0, vorticity=0.0,
-                   noise=0.0, smoke=0.0, temperature=900.0),
-}
 PATCHY = 0.55**0.5  # a patchy bed dies away towards its rim (gas.slang bed_taper): the disc that gives off as much is smaller
-SECONDS = {"wreckage": 6.0, "candle": 0.6, "torch_fast": 2.0}
+CASES = {"campfire": 4.0, "torch": 2.0, "wreckage_fire": 6.0, "candle": 0.6}  # preset -> seconds
+OFF = 0.25  # how far height and puffing may be from the measured laws
+
+
+def case(preset: str) -> dict:
+    """``fire_gate.fire``'s arguments for a preset as it ships, on fine fire over coarser air."""
+    from orrunfx.gas.presets import build
+
+    dom, (src,) = build(preset, "fire", real=True)
+    assert dom.combustion == "oxygen" and dom.air == "fast" and (not dom.turbulence or np.isclose(dom.turbulence_size, 2.0 * src.noise_size))
+    return dict(q_kw=src.fire_power, size=tuple(src.size), dx=2.0 * dom.voxel_size, box=(dom.hi[0], dom.hi[2]),
+                shape=int(src.shape == "box"), temperature=src.temperature, vorticity=dom.vorticity, cooling=dom.cooling,
+                smoke=dom.soot, turbulence=dom.turbulence, noise=src.noise, noise_size=src.noise_size, split=True)
+
+
+def misses(preset: str, m: dict, want_height: float, want_hz: float) -> list[str]:
+    """What is off (docs/plans/real-fire.md, Acceptance)."""
+    if preset == "candle":
+        ok = {"height": 0.02 <= m["height"] <= 0.04, "hottest gas": 1600.0 <= m["peak_k"] <= 2100.0}
+    else:
+        ok = {"height": abs(m["height"] / want_height - 1.0) <= OFF, "puffing": abs(m["hz"] / want_hz - 1.0) <= OFF}
+    return [k for k, good in ok.items() if not good]
 
 
 def old_campfire() -> None:
@@ -119,18 +129,22 @@ def report(name: str, s, wall: float, what: str) -> None:
 
 def main() -> int:
     old_campfire()
-    for name, c in CASES.items():
+    bad = 0
+    for name, secs in CASES.items():
+        c = case(name)
         t = time.perf_counter()
         s = fg.fire(**c)
-        secs = SECONDS.get(name, 4.0)
         m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.3, 0.5, 0.65, 0.8, 0.9, 1.0)])
-        d = 2.0 * math.sqrt(c["size"][0] * c["size"][1]) * (1.128 * PATCHY if c.get("shape", 1) else 1.0)
-        report(name, s, time.perf_counter() - t,
-               f"height {m['height']:.3f} m (Heskestad {fg.heskestad(c['q_kw'], d):.3f}), {m['hz']:.2f} Hz "
-               f"({fg.puffing(d):.2f}), peak {m['peak_k']:.0f} K, light {m['light']:.4f}, {m['steps']} steps, ")
+        d = 2.0 * math.sqrt(c["size"][0] * c["size"][1]) * (1.128 * (PATCHY if c["noise"] >= 1.0 else 1.0) if c["shape"] else 1.0)
+        tall, hz = fg.heskestad(c["q_kw"], d), fg.puffing(d)
+        report(name, s, time.perf_counter() - t, f"height {m['height']:.3f} m (Heskestad {tall:.3f}), {m['hz']:.2f} Hz "
+               f"({hz:.2f}), peak {m['peak_k']:.0f} K, light {m['light']:.4f}, {m['steps']} steps, ")
+        off = misses(name, m, tall, hz)
+        print(f"FIRE_GATE {name}: {'FAIL ' + ', '.join(off) if off else 'PASS'}", flush=True)
+        bad += bool(off)
         shot(name, m, s.cg.dx)
         s.close()
-    return 0
+    return int(bad > 0)
 
 
 if __name__ == "__main__":

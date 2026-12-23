@@ -116,6 +116,9 @@ class GasDomainSolver:
             raise ValueError(f"gas domain {dom.name!r}: subgrid turbulence, flow-map air motion, heat release and "
                              "inflow turbulence need "
                              "the simkit engine (Gas Domain node version 3 or later) and a Vulkan device")
+        if dom.engine == "warp" and ((self.burns and dom.flame_vorticity > 0.0) or any(s.push_out for s in self.scene_sources)):
+            self.note = f"gas domain {dom.name!r}: flame vorticity and outward push need the simkit engine, so they do nothing here"
+            print(f"[orrunfx] {self.note}", file=sys.stderr)
         if self.vk:
             from ..gas import vk
         # solids that burn (wood breakables) light from the gas and feed it fuel (gas/burning.py)
@@ -388,13 +391,15 @@ class GasDomainSolver:
 
     def _rasterize(self, gas: GasSolver) -> None:
         g = gas.grid
+        ts = self.domain.time_scale  # as _rasterize_vk
+        slow = lambda v: v if ts == 1.0 else wp.array(v.numpy() / ts, dtype=v.dtype, device=v.device)  # noqa: E731
         for cols in self._colliders.values():
             if cols.count:
                 wp.launch(k_rasterize_boxes, g.threads, [g.view, cols.count, cols.transform, cols.half_extents,
-                                                         cols.velocity, g["solid"], g["su"], g["sv"], g["sw"]],
+                                                         slow(cols.velocity), g["solid"], g["su"], g["sv"], g["sw"]],
                           device=self.device)
         for fc in self._fields.values():
-            wp.launch(k_rasterize_fields, g.threads, [g.view, fc.count, fc.volumes, fc.transform, fc.velocity, fc.lower,
+            wp.launch(k_rasterize_fields, g.threads, [g.view, fc.count, fc.volumes, fc.transform, slow(fc.velocity), fc.lower,
                                                       fc.upper, fc.band, g["solid"], g["su"], g["sv"], g["sw"]],
                       device=self.device)
 

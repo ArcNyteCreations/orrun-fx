@@ -108,3 +108,32 @@ def test_tiles_are_chosen_again_before_the_gas_can_leave_them():
     assert few < many
     assert held == pytest.approx(fresh, rel=0.02)
     assert abs(top - top2) <= 1
+
+
+def test_a_fire_carries_on_from_a_checkpoint_as_if_never_stopped():
+    """The map from place to tile is not an array, so a checkpoint leaves it out: it is made again after one. Two
+    frames and more, with the plume reaching a new block of tiles (3.2 m up) on the way."""
+    from orrunfx.core import checkpoint
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import GasDomain, GasSource, Scene, Settings
+
+    def make():
+        sc = Scene(settings=Settings(device="cpu"))
+        sc.add(GasDomain("air", lo=(-0.4, -0.4, 0), hi=(0.4, 0.4, 4), voxel_size=0.05, air="fast",
+                         advection="conservative", subgrid="deardorff", combustion="oxygen"))
+        sc.add(GasSource("f", center=(0, 0, 2.85), size=(0.1, 0.1, 0.05), shape="box", temperature=900.0,
+                         fire_power=20.0))
+        return Simulation(sc)
+
+    a, b = make(), make()
+    a.step(6)
+    arrays, scalars = checkpoint.snapshot(a)
+    checkpoint.resume(b, arrays, scalars)
+    ga, gb = a.solvers["gas"].gas, b.solvers["gas"].gas
+    for g, h in ((ga.grid, gb.grid), (ga.cg, gb.cg)):
+        assert g._top and g._top == h._top and g._free == h._free
+    for _ in range(3):
+        a.step(1)
+        b.step(1)
+        assert np.array_equal(ga.grid.active_tiles(), gb.grid.active_tiles())
+        assert np.allclose(ga.grid.values("temperature"), gb.grid.values("temperature"), rtol=1e-4, atol=0.05)

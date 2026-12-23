@@ -827,6 +827,7 @@ class VkGasSolver:
         for g, pre in ((self.grid, ""), (self.cg, "fine_")):
             if pre and g is self.grid:
                 break
+            g.reindex()
             for name in list(g.fields):
                 g.fields[name] = self.r.buffer(g.capacity * TILE_VOXELS * 4)
                 if pre + name in self.ckpt:
