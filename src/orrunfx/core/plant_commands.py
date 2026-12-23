@@ -588,6 +588,14 @@ class PlantCommands:
             if not len(P) or P.shape[1] != 2 or not np.isfinite(P).all():
                 raise _refuse(f"{action} needs points: [[x, y], ...]")
         want = [int(i) for i in ids or []]
+        if thing is not None:
+            if whole:
+                many = len(layers[key].species) if key else 0
+            else:
+                many = sum(1 for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] in ("things", "plants"))
+                many = 1 if n["params"].get("together") else max(many, 1)
+            if not 0 <= int(thing) < many:
+                raise _refuse(f"there is no thing number {thing}; {'there is only number 0' if many == 1 else f'they are 0 to {many - 1}'}")
         if action in ("move", "change", "remove", "pin") and not want:
             raise _refuse(f"{action} needs ids: the point attribute id of what to change")
         if not (np.isfinite(size) and size > 0 and np.isfinite(strength) and 0 <= strength <= 100 and 0 <= soft <= 1) or (scale is not None and not 1e-3 <= scale <= 1e3):
@@ -616,8 +624,10 @@ class PlantCommands:
                 many = sum(1 for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] == "plants")
             else:
                 dense = float(n["params"].get("density", 0.1))
-                many = sum(1 for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] == "things")
-            at = _sown(P, float(size), dense * float(strength), [a["at"] for a in add], len(add) + 7)
+                if n["params"].get("amount"):  # so many in all: the node says how dense that is
+                    dense = float(self.geometry(node).detail("scatter_density"))
+                many = 1 if n["params"].get("together") else sum(1 for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] == "things")
+            at = _sown(P, float(size), dense * float(strength), [a["at"][:2] for a in add], len(add) + 7)
             if len(add) + len(at) > MOST_BY_HAND:
                 raise _refuse(f"{len(at):,} more would make over {MOST_BY_HAND:,} things put down by hand; draw a map of your own and let it set the density")
             rng = np.random.default_rng(len(add) + 11)
@@ -629,6 +639,8 @@ class PlantCommands:
                 m = by_id.get(i)
                 m = moved.setdefault(str(i), {}) if m is None else m
                 if action == "move":
+                    if len(m.get("at") or []) > 2:
+                        m["z"] = m["at"][2]  # its height where there is no ground to ask
                     m["at"] = np.round(P[0], 3).tolist()
                 else:
                     if scale is not None:
@@ -643,6 +655,9 @@ class PlantCommands:
             for i in want:
                 moved.pop(str(i), None)
         elif action == "pin":
+            from .instances import axes
+            from .scatter_nodes import STANDS
+
             g = self.geometry(node)
             have = np.asarray(g.read("point", "id"), np.int64) if g.has_attrib("point", "id") else np.zeros(0, np.int64)
             of = np.asarray(g.read("point", "layer")) if g.has_attrib("point", "layer") else np.full(len(have), key, object)
@@ -651,18 +666,24 @@ class PlantCommands:
                 raise _refuse(f"nothing with id {miss[0]} is there now")
             big = np.asarray(g.read("point", "share" if g.has_attrib("point", "share") else "pscale"), float)
             kind = np.asarray(g.read("point", "thing"), np.int64) if g.has_attrib("point", "thing") else np.asarray(g.read("point", "instance"), np.int64)
-            ax = np.asarray(g.read("point", "axes_x"), float), np.asarray(g.read("point", "axes_y"), float)
+            ax = axes(g)
+            if n["type"] == "scatter_things":
+                if (up := n["params"].get("axis", "z")) != "z":
+                    ax = ax @ STANDS[up].T
+                ax = ax / np.maximum(big, 1e-12)[:, None, None]
+            else:  # (how well a plant does also sizes it, and will again)
+                ax = ax / np.maximum(np.linalg.norm(ax, axis=1), 1e-12)[:, None, :]
             for i in want:
                 if i < 0:
                     continue  # put down by hand: it stays anyway
                 j = here[i]
-                yaw = float(np.degrees(np.arctan2(ax[1][j, 0], ax[0][j, 0])) % 360.0)
-                add.append({"at": np.round(np.asarray(g.P)[j, :2], 4).tolist(), "id": free, "thing": int(kind[j]), "scale": round(float(big[j]), 5), "turn": round(yaw, 3)})
+                add.append({"at": np.round(np.asarray(g.P, float)[j], 4).tolist(), "id": free, "thing": int(kind[j]), "scale": round(float(big[j]), 5), "axes": np.round(ax[j].ravel(), 6).tolist(), "was": i})
                 free -= 1
                 mine["remove"] = sorted({*(mine.get("remove") or []), i})
                 moved.pop(str(i), None)
         elif want:  # reset
-            mine["remove"] = [i for i in mine.get("remove") or [] if i not in want]
+            back = {*want, *(a["was"] for a in add if a["id"] in want and "was" in a)}  # (a pinned thing is itself again)
+            mine["remove"] = [i for i in mine.get("remove") or [] if i not in back]
             mine["add"] = [a for a in add if a["id"] not in want]
             for i in want:
                 moved.pop(str(i), None)
@@ -762,9 +783,11 @@ def map_picture(graph: dict, node: str, size: int = 257, frame: float = 1.0, box
     end = last_of(graph, node)
     m = G.Graph(graph).evaluate(end, frame=frame)["map"]
     if box is None:
-        land = getattr(m.land, "terrain", None)
+        land = m.land
+        while hasattr(land, "land"):  # filled by trees too
+            land = land.land
         if land is not None:
-            box = land.extent()
+            box = land.t.extent()
         else:
             P = [np.asarray(q, float)[:2] for k in m.data["marks"] for q in (k.get("points") or ([k["at"]] if "at" in k else []))]
             P = np.array(P) if P else np.array([[-50.0, -50.0], [50.0, 50.0]])

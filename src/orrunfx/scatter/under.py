@@ -6,12 +6,14 @@ from __future__ import annotations
 import numpy as np
 
 
-def top(P, T, x, y, N=None) -> tuple[np.ndarray, np.ndarray]:
-    """Height (nan off the mesh) and normal at each (x, y)."""
+def top(P, T, x, y, N=None, on_face: bool = False) -> tuple[np.ndarray, ...]:
+    """Height (nan off the mesh) and normal at each (x, y). ``on_face``: the triangle there (-1: none) and its corners' shares
+    instead of the normal."""
     x, y = np.asarray(x, float), np.asarray(y, float)
     z, n = np.full(len(x), np.nan), np.tile([0.0, 0.0, 1.0], (len(x), 1))
+    face, share = np.full(len(x), -1, np.int64), np.zeros((len(x), 3))
     if not len(T) or not len(x):
-        return z, n
+        return (z, face, share) if on_face else (z, n)
     A, B, C = (P[T[:, k]] for k in range(3))
     lo, hi = np.minimum(np.minimum(A, B), C)[:, :2], np.maximum(np.maximum(A, B), C)[:, :2]
     # triangles by the cells of a grid they touch
@@ -47,6 +49,9 @@ def top(P, T, x, y, N=None) -> tuple[np.ndarray, np.ndarray]:
     last = order[np.r_[np.diff(who[order]) != 0, True]] if len(order) else order  # the highest of each
     i = on[who[last]]
     z[i] = h[last]
+    if on_face:
+        face[i], share[i] = tri[last], np.stack([u[last], v[last], 1 - u[last] - v[last]], 1)
+        return z, face, share
     if N is not None:
         m = u[last, None] * N[T[tri[last], 0]] + v[last, None] * N[T[tri[last], 1]] + (1 - u - v)[last, None] * N[T[tri[last], 2]]
     else:

@@ -83,7 +83,8 @@ rivers and lakes are wet anywhere.
   order or by an attribute.
 - **For the camera**: fade out with distance, leave out what the view can't see, with a margin.
 - **By hand**: paint more, erase, put one, move, scale, turn, pin, take away. In the shot and on the map card. Changes stay when
-  the settings change.
+  the settings change. Along curves with Even on, another density is another row: changes wait for the row they were made in, and
+  what is pinned stays.
 
 The result is light copies: one shape held once, drawn at many places, in the view and in final pictures. 1 km² of forest with grass is
 867,000 plants from under a hundred shapes, laid in under a minute in 4 GB.

@@ -322,26 +322,17 @@ class Skin:
         x, y = np.asarray(x, float), np.asarray(y, float)
         if not len(self.T):
             raise ScatterError("the surface has no faces")
+        from .under import top
+
+        _z, t, w = top(self.P, self.T, x, y, on_face=True)
+        off = np.flatnonzero(t < 0)
+        if len(off):
+            from scipy.spatial import cKDTree
+
+            used, first = np.unique(self.T, return_index=True)
+            near = first[cKDTree(self.P[used, :2]).query(np.stack([x[off], y[off]], 1))[1]]
+            t[off], w[off] = near // 3, np.eye(3)[near % 3]
         A = self.P[self.T]
-        lo, hi = A[:, :, :2].min(1), A[:, :, :2].max(1)
-        t, w = np.zeros(len(x), np.int64), np.zeros((len(x), 3))
-        for i, q in enumerate(np.stack([x, y], 1)):
-            j = np.flatnonzero(((lo <= q) & (hi >= q)).all(1))
-            a, b, c = A[j, 0], A[j, 1], A[j, 2]
-            det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
-            ok = np.abs(det) > 1e-18
-            safe = np.where(ok, det, 1.0)
-            v = ((q[0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (q[1] - a[:, 1]) * (c[:, 0] - a[:, 0])) / safe
-            u = ((b[:, 0] - a[:, 0]) * (q[1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (q[0] - a[:, 0])) / safe
-            ok &= (v >= -1e-9) & (u >= -1e-9) & (u + v <= 1 + 1e-9)
-            if ok.any():
-                z = np.where(ok, a[:, 2] * (1 - u - v) + b[:, 2] * v + c[:, 2] * u, -np.inf)
-                m = int(np.argmax(z))
-                t[i], w[i] = j[m], (1 - u[m] - v[m], v[m], u[m])
-            else:
-                d = np.linalg.norm(A[:, :, :2] - q, axis=2)
-                m, k = np.unravel_index(int(np.argmin(d)), d.shape)
-                t[i], w[i, k] = m, 1.0
         P = np.einsum("nk,nkd->nd", w, A[t])
         N = np.einsum("nk,nkd->nd", w, self.N[self.T[t]]) if self.N is not None else self.face[t]
         N = N / np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
@@ -349,7 +340,10 @@ class Skin:
 
 
 class Along:
-    """The length of curves. Density is places a metre."""
+    """The length of curves. Density is places a metre.
+
+    Spread evenly, all the places of a curve are laid anew when their number changes, so they get new ids then: a change made by
+    hand waits for the row it was made in and never lands on another thing. By chance, a denser set holds the thinner one."""
 
     def __init__(self, curves, up=(0.0, 0.0, 1.0), maps=None):
         self.curves = [np.asarray(c, float) for c in curves if len(c) > 1]
@@ -361,10 +355,13 @@ class Along:
     def places(self, density: float, seed: int, even: bool = True, first=None) -> Spots:
         Ps, Ds, ids, part, hs = [], [], [], [], []
         _enough(self.area() * density, "Scatter")
+        # short curves take turns, so that all of them together have as many places as they should
+        turn = (0.5 + np.arange(len(self.curves)) * 0.6180339887498949) % 1.0
         for i, c in enumerate(self.curves):
             e = np.diff(c, axis=0)
             s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(e, axis=1))])
-            n = max(int(round(s[-1] * density)), 0)
+            want = s[-1] * density
+            n = int(want) + (want % 1.0 >= turn[i])
             k = np.arange(n)
             h = hash2(k, 0 * k + i, seed, 41)
             at = (k + 0.5) / max(n, 1) * s[-1] if even else unit(rehash(h, 1)) * s[-1]
@@ -372,7 +369,7 @@ class Along:
             t = (at - s[j]) / np.maximum(s[j + 1] - s[j], 1e-12)
             Ps.append(c[j] + e[j] * t[:, None])
             Ds.append(e[j] / np.maximum(np.linalg.norm(e[j], axis=1), 1e-12)[:, None])
-            ids.append((np.int64(i) << 32) + k)
+            ids.append(np.int64(i) << 40 | ((n & 0xFFFF) << 24 if even else 0) | k)
             part.append(at / max(s[-1], 1e-12))
             hs.append(rehash(h, 3))
         P, D = (np.concatenate(v) if v else np.zeros((0, 3)) for v in (Ps, Ds))

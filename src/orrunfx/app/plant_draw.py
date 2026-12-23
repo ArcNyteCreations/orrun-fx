@@ -20,6 +20,7 @@ from .draw_modes import DrawMode, _Box, _fit, _place_right
 from .sculpt_mode import col
 
 PLANT_NOTE = "Plant · B branch · T trim · [ ] size of the trimmer · Esc drop the stroke · Tab: Object"
+SWAYS = ("plant_wind", "plant_react")  # they bend a plant and leave its foot where it is
 NEAR = {"branch": 40.0, "trim": 90.0}  # pixels from wood within which a stroke starts
 
 
@@ -32,11 +33,11 @@ def affine(graph: dict, node: str, frame: float = 0.0) -> np.ndarray:
     g, k = G.Graph(graph), node
     for _ in range(32):
         after = [ln for ln in graph.get("links", []) if ln["from"] == k and ln["in"] == "geometry"]
-        k = next((ln["to"] for ln in after if graph["nodes"][ln["to"]]["type"] == "transform_geometry"), None)
+        k = next((ln["to"] for ln in after if graph["nodes"][ln["to"]]["type"] in ("transform_geometry", *SWAYS)), None)
         if k is None:
             break
         n = graph["nodes"][k]
-        if n.get("flags", {}).get("bypass"):
+        if n["type"] in SWAYS or n.get("flags", {}).get("bypass"):
             continue
         p = {**g.type_of(k).defaults, **n.get("params", {})}
         p = {a: tuple(v) if isinstance(v, list) else v for a, v in p.items()}

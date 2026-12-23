@@ -413,6 +413,7 @@ def _scatter(G, S, p, ctx):
         if p["amount"]:
             size = ground.area()
             L["density"] = p["amount"] / size if size > 0 else 0.0
+        used.append(L["density"])
         d = scatter(ground, L, placed_of(G["before"]), maps)
         if p["shown"] < 1.0 and not ctx.final:
             d = d.take(unit(hash2(d.id & 0xFFFFFFFF, d.id >> 32, 7, 409)) < p["shown"])
@@ -420,8 +421,10 @@ def _scatter(G, S, p, ctx):
             d.A = d.A @ STANDS[p["axis"]]
         return things, d
 
+    used: list = []
     things, d = said(ctx, run)
     pts = Geometry.from_points(d.P)
+    pts.set_detail("scatter_density", float(used[-1]))  # what the brush paints with
     pts.set_attrib("point", "id", d.id, type="int")
     pts.set_attrib("point", "N", d.N, type="float")
     pts.set_attrib("point", "pscale", d.scale, type="float")
@@ -451,11 +454,11 @@ def _trail(G, S, p, ctx):
         if not p["find"]:
             lines = [curve(pts, max(p["width"] * 0.5, 0.05))]
         else:
-            if not hasattr(g, "at"):
+            if isinstance(g, Skin):
                 g = Below(g)
             lines = trails.easiest(g, pts, G["avoid"].at if G.get("avoid") is not None else None, p["steep"], p["follow"], fine=p["fine"])
         m = OwnMap(json.dumps(trails.trail(lines, p["width"], p["use"], p["name"].strip() or "trail", p["wander"], p["seed"])))
-        zs = [(g if hasattr(g, "at") else Below(g)).at(L[:, 0], L[:, 1])[0] for L in lines]
+        zs = [g.at(L[:, 0], L[:, 1])[0] for L in lines]
         ends = np.cumsum([len(z) for z in zs])
         return m, Geometry.from_polys(np.concatenate(zs), [np.arange(b - len(z), b) for z, b in zip(zs, ends, strict=True)], closed=False)
 
@@ -463,7 +466,7 @@ def _trail(G, S, p, ctx):
 
 
 class Below(Ground):
-    """A mesh asked for its height at x and y, from above."""
+    """A mesh as land: it has an edge, and is asked for its height at x and y from above."""
 
     def __init__(self, skin: Skin):
         lo, hi = skin.P.min(0), skin.P.max(0)
@@ -471,12 +474,7 @@ class Below(Ground):
         self.skin = skin
 
     def at(self, x, y):
-        from ..scatter.ground import _plain
-        from ..scatter.under import top
-
-        z, N = top(self.skin.P, self.skin.T, x, y, self.skin.N)
-        P = np.stack([x, y, np.where(np.isfinite(z), z, 0.0)], 1)
-        return P, N, _plain(P, N) | {"under_water": np.zeros(len(P))}
+        return self.skin.at(x, y)
 
 
 @geo_node("press_down", "Press Down", options={"most": num("Lean", 75.0, 0.0, 90.0, (0.0, 90.0), "°", "How far growth is pushed over where the map is 1", 1.0), "bare": num("Gone above", 0.75, 0.0, 10.0, (0.0, 1.0), help="Where the map is stronger nothing grows"),

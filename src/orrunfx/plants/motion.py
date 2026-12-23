@@ -121,11 +121,17 @@ def moved(g: Geometry, change, later=None, dt: float = 1.0) -> Geometry:
     if m.any():
         A = I.axes(g)
         still = m & (np.abs(P).max(1) < 1e-9) & (np.abs(A - np.eye(3)).max((1, 2)) < 1e-9)
+        first = int(np.argmax(m))
+        if not still.any() and m.sum() > 1 and (np.ptp(P[m], axis=0).max() < 1e-9 and np.abs(A[m] - A[first]).max() < 1e-9):
+            still = m  # (moved or turned as a whole since)
         if still.any():  # parts of one plant, held apart only to save memory
             ref = np.asarray(g.read("point", I.REF))
             refs = list(g.refs)
+            B, at = A[first], np.array(P[first])
+            back = np.linalg.inv(B)
+            here = lambda f: None if f is None else lambda Q, leaf: (f(Q @ B.T + at, leaf) - at) @ back.T  # noqa: E731
             for k in np.unique(ref[still]):
-                refs[k] = moved(refs[k], change, later, dt)
+                refs[k] = moved(refs[k], here(change), here(later), dt)
             out.refs = tuple(refs)
         rest = m & ~still
         if rest.any():
@@ -134,6 +140,18 @@ def moved(g: Geometry, change, later=None, dt: float = 1.0) -> Geometry:
     if later is not None:
         out.set_attrib("point", I.VELOCITY, (moved(without_velocity(g), later).P - P) / dt, type="vector")
     return out
+
+
+ONE = "one_plant"  # a number that the parts of one plant share (Grow Plant writes it): they move together, however they are kept
+
+
+def _by_plant(g: Geometry, change) -> Geometry:
+    """``change(part, whether it is one plant)`` made to every plant that Grow Plant marked, and to all the rest at once."""
+    num = np.asarray(g.read("point", ONE), np.int64)
+    kinds = np.unique(num)
+    if len(kinds) == 1:
+        return change(g, bool(kinds[0]))
+    return Geometry.merge([change(g.delete("point", num != k), bool(k)) for k in kinds])
 
 
 def without_velocity(g: Geometry) -> Geometry:
@@ -148,9 +166,15 @@ def blow(g: Geometry, w: Wind, t: float, poses: int = 4, eye=None, own_within: f
     """Plants (copies) in the wind at a time in seconds. ``poses``: how many each shape has at once. ``own_within``: copies nearer
     than this to ``eye`` get a pose of their own (at most ``most_own``). ``force(P, t) -> (n, 3)`` m/s: more air movement.
     ``blur`` s: write down how fast every point moves, from where it is that much later (finals smear it over the shutter)."""
+    if g.has_attrib("point", ONE):
+        return _by_plant(g, lambda part, one: _blow(part, w, t, poses, eye, own_within, most_own, force, blur, one))
+    return _blow(g, w, t, poses, eye, own_within, most_own, force, blur, False)
+
+
+def _blow(g: Geometry, w: Wind, t: float, poses, eye, own_within, most_own, force, blur, one: bool) -> Geometry:
     m = I.is_copy(g)
-    if not m.any():
-        lo, hi = g.P.min(0), g.P.max(0)
+    if one or not m.any():
+        lo, hi = I.box_of(g)
         at = np.array([[(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2]])
         v, way = _air(w, np.c_[at, lo[2:3]], t, force)
         foot = np.array([at[0, 0], at[0, 1], lo[2]])
@@ -260,6 +284,9 @@ def react(g: Geometry, by: np.ndarray, reach: float, most: float = 40.0, how: st
     P = np.asarray(g.P, float)
     if not len(by) or reach <= 0:
         return g.copy(), np.zeros(len(P))
+    if g.has_attrib("point", ONE) and np.asarray(g.read("point", ONE)).any():
+        out = _by_plant(g, lambda part, one: _lean(part, by, reach, most, how, soft) if one else react(part.copy(), by, reach, most, how, soft)[0])
+        return out, np.asarray(out.read("point", "near"), float)
     d, i = cKDTree(by).query(P)
     near = np.asarray(_ease(d, reach, soft), float)
     way = (P - by[i])[:, :2] * (1.0 if how == "away" else -1.0)
@@ -270,3 +297,20 @@ def react(g: Geometry, by: np.ndarray, reach: float, most: float = 40.0, how: st
     out = I.place(g, M)
     out.set_attrib("point", "near", near, type="float")
     return out, near
+
+
+def _lean(g: Geometry, by, reach: float, most: float, how: str, soft: float) -> Geometry:
+    """``react`` for one plant kept in parts: it leans about its foot as a whole."""
+    lo, hi = I.box_of(g)
+    foot = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
+    turned, near = react(I.make(Geometry.from_points(foot[None]), [g], np.zeros(1, np.int64), np.eye(3)), by, reach, most, how, soft)
+    T = np.eye(4)
+    T[:3, :3] = I.axes(turned)[0]
+    T[:3, 3] = foot - T[:3, :3] @ foot
+    m = I.is_copy(g)
+    out = I.place(g, T @ I.matrices(g)) if m.any() else g.copy()
+    P = np.array(out.P, float)
+    P[~m] = np.asarray(g.P, float)[~m] @ T[:3, :3].T + T[:3, 3]
+    out.set_attrib("point", "P", P)
+    out.set_attrib("point", "near", np.full(len(P), near[0]), type="float")
+    return out

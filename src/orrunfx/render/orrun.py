@@ -939,6 +939,38 @@ def _pair(cur: list, other: list, key) -> dict[int, Any]:
     return out
 
 
+TURNED_COPIES = 3_000_000  # triangles: copies that turn between frames are laid out up to here, for each point to go its own way
+
+
+def _copies_moved(scene, prev, nxt) -> None:
+    """Copies that stand somewhere else in the frames beside this one. Where they only go, each says how far; where they turn or
+    grow, they are laid out so that every corner blurs its own way (many of them: by how far their middles go)."""
+    sides = [(k, None if o is None else _pair(scene.meshes, [m for m in o.meshes], _copied)) for k, o in (("prev", prev), ("next", nxt))]
+    for i, m in enumerate(scene.meshes):
+        if m.copies is None or m.copy_move is not None or m.vertices_prev is not None or m.vertices_next is not None:
+            continue
+        there = {k: by[i] for k, by in sides if by is not None and i in by and np.array_equal(by[i].triangles, m.triangles)}
+        now = np.asarray(m.copies, np.float64)
+        moved = {k: np.asarray(o.copies, np.float64) for k, o in there.items() if not np.array_equal(o.copies, m.copies)}
+        if not moved:
+            continue
+        turned = max(float(np.abs(M[:, :, :3] - now[:, :, :3]).max()) for M in moved.values()) > 1e-6
+        if (turned or any(not np.array_equal(o.vertices, m.vertices) for o in there.values())) and len(m.triangles) * len(now) <= TURNED_COPIES:
+            one = m.real()
+            for k, o in there.items():
+                setattr(one, f"vertices_{k}", np.asarray(o.real().vertices, np.float64))
+            scene.meshes[i] = one
+            continue
+        mid = 0.5 * (np.min(m.vertices, 0) + np.max(m.vertices, 0))
+        at = lambda M: np.einsum("kij,j->ki", M[:, :, :3], mid) + M[:, :, 3]  # noqa: E731, B023
+        steps = [(at(M) - at(now)) * (1.0 if k == "next" else -1.0) for k, M in moved.items()]
+        m.copy_move = np.sum(steps, 0) / len(there)
+
+
+def _copied(m):
+    return m.name, len(m.vertices), len(m.triangles), 0 if m.copies is None else len(m.copies)
+
+
 def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
     """Motion blur (orrunrender.motion): ``scene`` (this frame's render scene) gets ``shutter`` and where each thing is
     in ``prev`` / ``nxt`` (the previous / next frame's render scenes, or None): meshes with the same name and
@@ -946,11 +978,12 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
     Things whose shape changes between frames (a remeshed liquid surface) stay sharp. Returns notes."""
     scene.shutter = float(shutter)
     notes: list[str] = []
+    _copies_moved(scene, prev, nxt)
     for side, other in (("prev", prev), ("next", nxt)):
         if other is None:
             continue
         setattr(scene, f"camera_{side}", other.camera)
-        mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
+        mp = _pair(scene.meshes, other.meshes, _copied)
         for i, m in enumerate(scene.meshes):
             o = mp.get(i)
             if o is not None and m.copy_move is None and getattr(m, f"vertices_{side}") is None and np.array_equal(o.triangles, m.triangles):
@@ -971,7 +1004,7 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
             if o is not None:
                 setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
     stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None
-             and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
+             and m.copy_move is None and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
     if stays:
         notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")
     return notes

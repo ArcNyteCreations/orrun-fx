@@ -256,3 +256,15 @@ def test_scattered_things_are_moved_painted_erased_and_pinned_by_hand(app, win):
     pen.clear()
     done(app, win)
     assert now().keys() == set(ids.tolist())
+
+def test_two_scatters_of_one_name_each_show_their_own(app, win):
+    e = win.engine
+    for k, x in (("a", 0.0), ("b", 100.0)):
+        e.create_node("grid", f"floor_{k}", {"size": [20.0, 20.0, 0.0], "center": [x, 0.0, 3.0]})
+        e.create_node("box_mesh", f"crate_{k}")
+        e.create_node("scatter_things", k, {"density": 0.1})
+        e.connect(f"floor_{k}", "geometry", k, "surface")
+        e.connect(f"crate_{k}", "geometry", k, "things")
+    for k, x in (("a", 0.0), ("b", 100.0)):
+        P, _ids, _layers = win._things_of(k)
+        assert len(P) == e.geometry(k).count("point") and np.abs(P[:, 0] - x).max() <= 10.0

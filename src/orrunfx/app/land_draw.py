@@ -352,6 +352,15 @@ class Pen(QObject):
             self.send("land_draw", on=self.target)
 
 
+def layer_names(node: dict) -> tuple[str, ...]:
+    """The names of the layers a scatter lays."""
+    if node["type"] == "plant_community":
+        from ..plants.communities import community
+
+        return tuple(m.name for m in community(node["params"].get("kind", "broadleaf forest")))
+    return (str(node["params"].get("name") or "").strip() or ("plants" if node["type"] == "grow_plants" else "things"),)
+
+
 def things_shown(meshes, node: dict, names: tuple[str, ...]) -> tuple | None:
     """What a scatter put down, from the geometry that is on the screen: (places, ids, layers or None)."""
     for m in meshes:
@@ -365,10 +374,44 @@ def things_shown(meshes, node: dict, names: tuple[str, ...]) -> tuple | None:
     return None
 
 
+def surface_under(graph: dict | None, node: str | None) -> tuple[str, str] | None:
+    """(node, output) of the mesh a scatter stands on; None when it stands on a terrain, along curves or inside something."""
+    n = (graph or {}).get("nodes", {}).get(node)
+    if n is None or n["type"] not in SCATTERS or n["params"].get("on", "surface") != "surface":
+        return None
+    into = {ln["in"]: (ln["from"], ln["out"]) for ln in graph.get("links", []) if ln["to"] == node and ln["in"] in ("terrain", "surface")}
+    return None if "terrain" in into else into.get("surface")
+
+
+def _upstream(graph: dict, node: str) -> list[str]:
+    todo, seen = [node], set()
+    while todo:
+        k = todo.pop()
+        if k not in seen:
+            seen.add(k)
+            todo += [ln["from"] for ln in graph.get("links", []) if ln["to"] == k]
+    return sorted(seen)
+
+
+def mesh_heights(graph: dict, stands: tuple[str, str], frame: float) -> tuple[np.ndarray, tuple]:
+    """The top of a mesh on a grid of ``HEIGHTS`` places each way (its lowest point where it has a hole), and the grid's box."""
+    from ..core import nodegraph as G
+    from ..core.scatter_nodes import ground_of
+    from ..scatter.under import top
+
+    s = ground_of({"surface": G.Graph(graph).evaluate(stands[0], frame=frame)[stands[1]]})
+    lo, hi = s.P.min(0), s.P.max(0)
+    x, y = np.meshgrid(np.linspace(lo[0], hi[0], HEIGHTS), np.linspace(lo[1], hi[1], HEIGHTS))
+    z = top(s.P, s.T, x.ravel(), y.ravel())[0].reshape(HEIGHTS, HEIGHTS)
+    return np.where(np.isfinite(z), z, lo[2]), (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))
+
+
 class MapLook:
     """The picture of the map that is drawn on, and the ground's heights, made on a worker thread."""
 
-    def __init__(self, graph_of, terrain_of):
+    def __init__(self, graph_of, terrain_of, level_of=lambda node: 0.0):
+        """``level_of(node)``: the height of the plane to draw on where there is no ground."""
+        self.level_of, self.level = level_of, 0.0
         self.graph_of, self.terrain_of = graph_of, terrain_of
         self.picture: tuple | None = None  # (values (n, n), box)
         self.heights: tuple | None = None  # (z (n, n), box)
@@ -388,17 +431,24 @@ class MapLook:
             chain = [k for k in g["nodes"] if g["nodes"][k]["type"].startswith(("own_map", "terrain_"))]
             blob = json.dumps([node, [(k, g["nodes"][k].get("params")) for k in chain], [ln for ln in g.get("links", []) if ln["to"] in chain], frame if '"keys"' in str(n["params"]) else 0], sort_keys=True, default=str)
             key = hashlib.sha1(blob.encode()).hexdigest()
-        hkey = None if t is None else t.key()
+        stands = surface_under(g, node)  # what is scattered stands on a mesh of its own
+        if stands is not None:
+            up = _upstream(g, stands[0])
+            blob = json.dumps([stands, [(k, g["nodes"][k]) for k in up], [ln for ln in g.get("links", []) if ln["to"] in up]], sort_keys=True, default=str)
+            t, hkey = None, hashlib.sha1((blob + (str(frame) if '"keys"' in blob else "")).encode()).hexdigest()
+        else:
+            hkey = None if t is None else t.key()
+        self.level = float(self.level_of(node)) if stands is None and t is None else 0.0
         if key is None:
             self.picture = None
         if (key == self._key and hkey == self._hkey) or (self._thread is not None and self._thread.is_alive()):
             return
         self._key = key
         do_h, self._hkey = hkey != self._hkey, hkey
-        self._thread = threading.Thread(target=self._run, args=(g, node, frame, key, t, do_h), name="own-map-picture", daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(g, node, frame, key, t, do_h, stands), name="own-map-picture", daemon=True)
         self._thread.start()
 
-    def _run(self, g, node, frame, key, t, do_h) -> None:
+    def _run(self, g, node, frame, key, t, do_h, stands=None) -> None:
         pic, err, z = None, "", self.heights
         try:
             if key is not None:
@@ -415,7 +465,12 @@ class MapLook:
             err = str(e)
         if do_h:
             z = None
-            if t is not None:
+            if stands is not None:
+                try:
+                    z = mesh_heights(g, stands, frame)
+                except Exception as e:  # noqa: BLE001
+                    err = err or str(e)
+            elif t is not None:
                 try:
                     from ..scatter import Land
 
@@ -436,7 +491,7 @@ class MapLook:
         """The ground's height at places (0 without a terrain)."""
         x, y = np.asarray(x, float), np.asarray(y, float)
         if self.heights is None:
-            return np.zeros(np.broadcast(x, y).shape)
+            return np.full(np.broadcast(x, y).shape, self.level)
         from ..terrain.fmath import bilinear
 
         z, (x0, y0, x1, y1) = self.heights
@@ -447,7 +502,7 @@ class MapLook:
         """Where a view ray meets the ground."""
         o, d = np.asarray(o, float), np.asarray(d, float)
         if self.heights is None:
-            if abs(d[2]) < 1e-9 or (t := -o[2] / d[2]) <= 0:
+            if abs(d[2]) < 1e-9 or (t := (self.level - o[2]) / d[2]) <= 0:
                 return None
             return o + t * d
         z, (x0, y0, x1, y1) = self.heights

@@ -306,7 +306,7 @@ def _added(L: Layer, ground) -> tuple[Spots | None, np.ndarray, np.ndarray, np.n
     else:
         from .ground import _plain
 
-        P = np.nan_to_num(P)
+        P[:, 2] = np.where(np.isfinite(P[:, 2]), P[:, 2], [float(a.get("z", 0.0)) for a in add])
         N = np.array([a.get("normal", (0, 0, 1)) for a in add], float)
         know = _plain(P, N)
     s = Spots(P, N, ids, know, hash2(ids, ids * 0, L.seed, 91), None if not hasattr(ground, "curves") else np.tile([0.0, 1.0, 0.0], (len(P), 1)))
@@ -325,7 +325,7 @@ def _hand(L: Layer) -> None:
         except (TypeError, ValueError):
             a = np.zeros(0)
         if a.ndim != 1 or len(a) < least or not np.isfinite(a).all():
-            raise ScatterError(f"{L.name}: a {what} by hand needs {'a place, x and y' if least == 2 else 'a number'}; got {v!r}")
+            raise ScatterError(f"{L.name}: a {what} by hand needs {'a place, x and y' if least == 2 else 'a number' if least == 1 else f'{least} numbers'}; got {v!r}")
 
     def thing(k):
         if isinstance(k, bool) or not isinstance(k, int | np.integer) or not 0 <= k < len(L.weights):
@@ -342,9 +342,11 @@ def _hand(L: Layer) -> None:
     for e in d.get("add") or []:
         numbers(e.get("at") if isinstance(e, dict) else None, 2, "thing added")
         thing(e.get("thing", 0))
-        for k in ("scale", "turn"):
+        for k in ("scale", "turn", "z"):
             if e.get(k) is not None:
                 numbers([e[k]], 1, k)
+        if e.get("axes") is not None:
+            numbers(e["axes"], 9, "pinned thing's axes")
     try:
         [int(i) for i in [*(d.get("remove") or []), *(d.get("move") or {})]]
     except (TypeError, ValueError):
@@ -442,6 +444,11 @@ def scatter(ground, layer, before: list[Placed] = (), maps=None) -> Placed:
         if given.any():
             B = _stand(Layer.of({**{f.name: getattr(L, f.name) for f in fields(L)}, "turn": (0.0, 0.0)}), more, big)[1]
             A[given] = _spin(np.tile([0.0, 0.0, 1.0], (int(given.sum()), 1)), np.radians(turn[given])) @ B[given]
+        for i, a in enumerate(L.by_hand["add"]):
+            if a.get("axes") is not None:  # pinned: just as it stood, and what was done to it since
+                A[i] = _spin(np.array([[0.0, 0.0, 1.0]]), np.radians([float(a.get("turn") or 0.0)]))[0] @ np.reshape(a["axes"][:9], (3, 3)) * big[i]
+                if len(a["at"]) > 2:
+                    P[i] = a["at"][:3]
         add = Placed(L.name, P, A, what, more.id, more.N, radii[what] * big, big, more.know)
         out = _join(out, add)
     return out

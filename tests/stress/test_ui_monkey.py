@@ -1873,6 +1873,9 @@ def a_land_draw(r, w):
         if pp is None:
             return
         try:
+            if r.random() < 0.25:
+                (pp.wind_btn if r.random() < 0.5 or not hasattr(pp, "shape_btn") else pp.shape_btn).click()
+                return
             r.choice(list(pp.parts.values())).toggle.toggle()
             if pp.rows:
                 row = r.choice(list(pp.rows.values()))

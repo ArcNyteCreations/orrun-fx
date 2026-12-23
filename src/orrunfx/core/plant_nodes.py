@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import zlib
 from dataclasses import dataclass, fields, replace
 
 import numpy as np
@@ -19,13 +20,14 @@ from ..plants import species as SP
 from ..plants.communities import COMMUNITIES, community
 from ..plants.drawn import limb
 from ..plants.grow import Around
+from ..plants.motion import ONE
 from ..plants.plant import State, plant, summer
 from ..plants.presets import preset, presets
 from ..plants.shape import LEVELS, geometry
 from ..plants.skeleton import Skeleton
 from ..plants.species import PARTS, PlantError, Species
 from ..plants.stand import Mix, Now, grown, lay
-from ..scatter import Layer
+from ..scatter import Layer, Skin
 from . import instances as I
 from .geometry import Geometry
 from .nodegraph import Bundle, GraphError, Socket
@@ -252,7 +254,7 @@ def _trim(G, S, p, ctx):
         cuts = from_json(p["cuts"], "the cuts", [])
         if any(len(c) != 4 for c in cuts):
             raise PlantError("each cut is [x, y, z, radius]")
-        return replace(r, cuts=r.cuts + tuple(tuple(map(float, c)) for c in cuts), below=max(r.below, p["below"]), above=p["above"] or r.above)
+        return replace(r, cuts=r.cuts + tuple(tuple(map(float, c)) for c in cuts), below=max(r.below, p["below"]), above=min((v for v in (r.above, p["above"]) if v > 0), default=0.0))
 
     return said(ctx, make)
 
@@ -320,7 +322,10 @@ def _grow(G, S, p, ctx):
         field, thinner = None, np.inf
         if p["trunk"] and P.wood is not None and len(P.wood) and r.species.form in ("tree", "palm"):
             field, thinner = trunk_field(ctx.node_id, r, P.wood, p["cell"])
-        return geometry(P, L, thinner), field, wood_curves(P.wood)
+        g = geometry(P, L, thinner)
+        if g.count("point"):  # its parts belong together: wind bends them as one
+            g.set_attrib("point", ONE, np.full(g.count("point"), zlib.crc32(ctx.node_id.encode()) | 1), type="int")
+        return g, field, wood_curves(P.wood)
 
     return said(ctx, make)
 
@@ -667,7 +672,7 @@ def _footprints(G, S, p, ctx):
         line = I.real(G["line"])
         try:
             ground = ground_of(G)
-            ground = ground if hasattr(ground, "at") else Below(ground)
+            ground = Below(ground) if isinstance(ground, Skin) else ground
         except ValueError:
             ground = _OnLine(np.concatenate(curves_of(line)))
         Ps, As = [], []

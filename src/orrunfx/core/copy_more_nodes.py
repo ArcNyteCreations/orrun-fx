@@ -222,7 +222,7 @@ def _array(G, S, p, ctx):
     v = varied(M, p)
     if not p["vary_ends"] and n:
         v[0], v[-1] = M[0], M[-1]
-    keep = np.arange(n)[p["first"]: n - p["last"] if p["last"] else n]
+    keep = np.arange(n)[p["first"]: max(n - p["last"], 0)]
     out = _made(v[keep], things, keep % len(things))
     out.set_attrib("point", "id", keep, type="int")
     if p["join"] > 0:

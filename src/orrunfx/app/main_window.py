@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from PySide6.QtCore import (
     QEvent,
@@ -1347,7 +1348,7 @@ class MainWindow(QMainWindow):
         self.land_pen = Pen(lambda: self.engine.scene.graph, lambda c, **a: self._graph_edit(c, **a), self)
         self._things_seen: tuple = (None, None)
         self.land_pen.things_of = self._things_of
-        self.land_look = MapLook(lambda: self.engine.scene.graph, lambda: self.terrain_watch.terrain)
+        self.land_look = MapLook(lambda: self.engine.scene.graph, lambda: self.terrain_watch.terrain, self._things_level)
         self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch, pen=self.land_pen)
         self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.build_dock)
@@ -2499,7 +2500,8 @@ class MainWindow(QMainWindow):
 
     def _things_of(self, node: str | None) -> tuple | None:
         """What a scatter node shows now, for the hand tools."""
-        from .land_draw import things_shown
+        from ..core.plant_commands import SCATTERS
+        from .land_draw import layer_names, things_shown
 
         n = self.engine.scene.graph["nodes"].get(node)
         if n is None:
@@ -2507,14 +2509,20 @@ class MainWindow(QMainWindow):
         meshes = [m for m in (self.viewport.overlay_display, *self.viewport.overlay_effects) if m is not None]
         key = (node, repr(n["params"]), tuple(id(m.whole) for m in meshes))
         if self._things_seen[0] != key:
-            if n["type"] == "plant_community":
-                from ..plants.communities import community
-
-                names = tuple(m.name for m in community(n["params"].get("kind", "broadleaf forest")))
-            else:
-                names = (str(n["params"].get("name") or "").strip() or ("plants" if n["type"] == "grow_plants" else "things"),)
+            names = layer_names(n)
+            alike = [k for k, o in self.engine.scene.graph["nodes"].items() if k != node and o["type"] in SCATTERS and set(layer_names(o)) & set(names)]
+            if alike:  # another scatter's layer has the same name: only the node itself says which things are its own
+                try:
+                    meshes = [SimpleNamespace(whole=self.engine.geometry(node, frame=float(getattr(self, "last_cooked", 0) or 0)))]
+                except CommandError:
+                    meshes = []
             self._things_seen = (key, things_shown(meshes, n, names))
         return self._things_seen[1]
+
+    def _things_level(self, node: str | None) -> float:
+        """The height of what a scatter put along curves or inside something, for the pointer to meet."""
+        got = self._things_of(node) if node is not None and self.land_pen.kind() == "things" else None
+        return float(sorted(got[0][:, 2])[len(got[0]) // 2]) if got is not None and len(got[0]) else 0.0
 
     def _node_type(self, node: str | None) -> str:
         return self.engine.scene.graph["nodes"].get(node, {}).get("type", "")
