@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Text nodes, held against Blender's answers (tests/data/geometry/make_text.py, and FunctionNode* cooked one by one in 5.3.1)."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -200,3 +201,89 @@ def test_warning_shows_on_the_node():
     assert "Too few points" in e.node_status()["nodes"]["w"]["error"]
     with pytest.raises(CommandError, match="cannot wire"):
         e.connect("g", "geometry", "w", "message")
+
+
+# -- the settings of Blender's text object (tests/data/geometry/make_text_style.py) -----------------------------------------------------
+STYLE = json.loads((Path(__file__).parents[1] / "data" / "geometry" / "text_style.json").read_text())
+
+
+def styled(text, **kw):
+    g = I.real(cook("text_shape", {"text": text}, **{"make": "faces", "font": "Rajdhani", "smooth": 12, "marks": True, **kw})["geometry"])
+    P, (t, _) = np.asarray(g.P), g.triangles()
+    return P.min(0), P.max(0), 0.5 * np.linalg.norm(np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]]), axis=1).sum()
+
+
+@pytest.mark.parametrize(("name", "text", "kw"), [
+    ("plain", "Rag", {}), ("shear", "Rag", {"slant": 0.3}), ("thicker", "Rag", {"thicker": 0.02}), ("thinner", "Rag", {"thicker": -0.01}), ("size2 thicker", "Rag", {"thicker": 0.02, "size": 2.0}),
+    ("caps", "[sc]Rag", {"small": 0.6}), ("under", "[u]Rag", {}), ("under2", "[u]Rag[/u]", {"size": 2.0, "line_at": 0.2, "line_thick": 0.1}), ("solid", "Rag", {"make": "solid", "deep": 0.2}),
+    ("edge", "Rag", {"make": "solid", "deep": 0.2, "edge": 0.03, "edge_steps": 5}),
+])  # fmt: skip
+def test_text_settings_as_blender_does(name, text, kw):
+    lo, hi, area = styled(text, **kw)
+    B_ = STYLE[name]
+    tol = 0.01 * kw.get("size", 1.0) * 0.5
+    close(lo, B_["lo"], tol, name)
+    close(hi, B_["hi"], tol, name)
+    if name != "edge":  # (Blender's rounded sides cross one another in the corners, and it counts them twice)
+        assert area == pytest.approx(B_["area"], rel=0.02), name
+
+
+def test_marks_that_are_no_marks_stay_text():
+    assert L.marked("[b]a[/] [x] [Yes] [c4]b[/c4] [k=0.2]c")[0] == "a [x] [Yes] b c"
+    g = cook("text_shape", {"text": "a[c4]b[/]"}, marks=True)["geometry"]
+    assert list(g.read("point", "style")) == [0, 4]
+    plain = cook("text_shape", {"text": "a[c4]b[/]"})["geometry"]
+    assert plain.count("point") == len("a[c4]b[/]")  # off by default: old scenes keep their brackets
+
+
+def test_a_rounded_solid_is_closed():
+    import manifold3d as M
+
+    for text in ("a", "B", "%"):
+        g = I.real(cook("text_shape", {"text": text}, deep=0.2, edge=0.02)["geometry"])
+        t, _ = g.triangles()
+        P, inv = np.unique(np.round(np.asarray(g.P), 7), axis=0, return_inverse=True)
+        m = M.Manifold(M.Mesh64(P, inv.reshape(-1)[t].astype(np.uint64)))
+        assert m.status() == M.Error.NoError and m.volume() > 0
+
+
+def test_text_runs_along_a_curve():
+    g = cook("text_shape", {"text": "round"}, size=0.2, across="left")["geometry"]
+    ring = cook("curve_shape", points=200, radius=1.0)["geometry"]
+    out = cook("text_along_curve", {"geometry": g, "curve": ring})["geometry"]
+    mid = np.asarray(g.read("point", "pivot"), float)
+    A = I.axes(out) / 0.2  # (a letter's axes are as long as it is large)
+    at = np.asarray(out.P) + np.einsum("nij,nj->ni", A, mid * (1.0, 0.0, 0.0))
+    close(np.linalg.norm(at[:, :2], axis=1), np.ones(len(at)), 1e-3)
+    s = np.unwrap(np.arctan2(at[:, 1], at[:, 0]))
+    close(np.abs(np.diff(s)), np.diff(np.asarray(g.P)[:, 0] + mid[:, 0]), 1e-3)  # as far along as they were apart
+    t = np.c_[-at[:, 1], at[:, 0]] * np.sign(s[1] - s[0])
+    assert (np.einsum("ni,ni->n", A[:, :2, 0], t) > 0.999).all()  # each stands along the ring
+    with pytest.raises(GeometryError, match="copies"):
+        cook("text_along_curve", {"geometry": ring, "curve": ring})
+
+
+def test_what_does_not_fit_keeps_its_marks():
+    p = {"marks": True, "over": "cut", "width": 4.0, "height": 1.0}
+    src = "[b]aaa bbb [c2]ccc[k=0.2] ddd[/] eee[/] [skill]"
+    out = cook("text_shape", {"text": src}, **p)
+    letters, how = L.marked(src)
+    n = len(L.marked(out["rest"])[0])
+    assert 0 < n < len(letters) and L.marked(out["rest"]) == (letters[-n:], how[-n:])
+
+
+def test_an_underline_has_no_holes_in_stretched_lines():
+    g = cook("text_shape", {"text": "[u]aa bb cc dddddd eeee[/]"}, marks=True, width=3.2, across="justify")["geometry"]
+    n = np.asarray(g.read("point", "instance"))
+    under = n == n.max()
+    line, x, wide = np.asarray(g.read("point", "line"))[under], np.asarray(g.P)[under, 0], I.axes(g)[under][:, 0, 0]
+    assert (line == 0).sum() > 3
+    for k in np.unique(line):
+        a, b = x[line == k], (x + wide)[line == k]
+        close(b[:-1], a[1:], 1e-6)
+
+
+def test_bold_letters_are_as_large_as_the_bold_font_makes_them():
+    a = I.real(cook("text_shape", {"text": "[b]Rag[/]"}, marks=True, font="Rajdhani")["geometry"])
+    b = I.real(cook("text_shape", {"text": "Rag"}, font="Rajdhani Bold")["geometry"])
+    close(np.asarray(a.P).max(0), np.asarray(b.P).max(0), 1e-6)  # (as in Blender, which sizes every font by its own box)

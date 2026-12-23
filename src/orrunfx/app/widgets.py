@@ -4,12 +4,15 @@ panels and icon buttons."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt
+import re
+
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QStyle,
     QStyleOptionComboBox,
     QToolButton,
@@ -275,3 +278,44 @@ class ReflowBar(QFrame):
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         self.reflow()
+
+
+def _unwritten(m) -> str:
+    return "\n" if m[0] == "\\n" else m[0]
+
+
+class LinesEdit(QPlainTextEdit):
+    """A text of several lines, for settings that write a new line as \\n. ``done`` gives the setting's text once the field is
+    left, or with Ctrl+Enter."""
+
+    done = Signal(str)
+
+    def __init__(self, text: str, max_len: int, parent=None):
+        super().__init__(parent)
+        self.setObjectName("lines")
+        self.max_len = max_len
+        self.setPlainText(re.sub(r"\\\\|\\n", _unwritten, text))
+        self._last = self.value()
+        self.setTabChangesFocus(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        rows = min(max(self.toPlainText().count("\n") + 1, 1), 8)
+        self.setFixedHeight(rows * self.fontMetrics().lineSpacing() + 12)
+
+    def value(self) -> str:
+        return self.toPlainText().replace("\n", "\\n")[: self.max_len]
+
+    def commit(self) -> None:
+        if self.value() != self._last:
+            self._last = self.value()
+            self.done.emit(self._last)
+
+    def focusOutEvent(self, e) -> None:
+        super().focusOutEvent(e)
+        if e.reason() != Qt.FocusReason.PopupFocusReason:
+            self.commit()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.commit()
+            return
+        super().keyPressEvent(e)

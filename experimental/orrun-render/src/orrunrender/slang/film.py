@@ -803,8 +803,9 @@ class FilmRenderer(SlangRenderer):
                 h0 += len(e.hits)
             a["g_en_tri"] = np.concatenate(tri).astype(np.int32)
             a["g_en_v"] = np.concatenate([np.column_stack([e.vertices, e.level]) for e in energy]).astype(np.float32)
-            a["g_en_n"] = _f4(np.concatenate([e.normals for e in energy]))
-            a["g_en_p"] = _f4(np.concatenate([e.rest for e in energy]))
+            tint = np.concatenate([e.packed_tint() for e in energy])
+            a["g_en_n"] = np.column_stack([np.concatenate([e.normals for e in energy]), tint[:, 0]]).astype(np.float32)
+            a["g_en_p"] = np.column_stack([np.concatenate([e.rest for e in energy]), tint[:, 1]]).astype(np.float32)
             a["g_en_s"] = np.concatenate(sheets)
             if h0:
                 a["g_en_hit"] = np.concatenate(hits).astype(np.float32)
