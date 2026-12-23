@@ -113,7 +113,7 @@ def make_shapes(k: Kit, fine: float = 1.0) -> None:
     wall, flag = K.stone(), K.stone("floor")
     for i, (n, (w, d, h, many)) in enumerate(STONES.items()):
         for j in range(many):
-            k.shape(f"stone_{n}{j}", S.stone((w, d, h), 10 * i + j + 1, cell, rounding=0.012 if n in ("thin", "quoin") else 0.017), wall)
+            k.shape(f"stone_{n}{j}", S.stone((w, d, h), 10 * i + j + 1, cell, rounding=0.008 if n in ("thin", "quoin") else 0.012), wall)
     for j in range(3):
         k.shape(f"flag{j}", S.stone((0.62, 0.46, 0.10), 90 + j, cell * 1.6, rounding=0.007, rough=0.35, chips=4), flag)
     al, ar = int(260 * fine), int(184 * fine)
@@ -158,7 +158,7 @@ def dome(r, h):
 
 # -- putting it together ---------------------------------------------------------------------------------------------------------
 HONEY = np.array([[0.47, 0.365, 0.205], [0.43, 0.345, 0.225], [0.40, 0.345, 0.25], [0.52, 0.42, 0.265], [0.36, 0.30, 0.205], [0.42, 0.285, 0.15], [0.33, 0.30, 0.25]])
-OAK_OUT, OAK_IN = np.array([0.150, 0.125, 0.096]), np.array([0.095, 0.058, 0.032])
+OAK_OUT, OAK_IN = np.array([0.150, 0.125, 0.096]), np.array([0.135, 0.084, 0.047])
 
 
 def stone_tone(rng):
@@ -184,7 +184,7 @@ def build_wall(k: Kit, z, start, along, length, holes=(), corner=(None, None), l
     taken: list = []
 
     def put(a, b, lo, hi, quoin=False):
-        gap = rng.uniform(0.006, 0.014)
+        gap = rng.uniform(0.003, 0.010)
         w, h = b - a - gap, hi - lo - gap
         if w < 0.03 or h < 0.02:
             return
@@ -289,7 +289,7 @@ def stones_and_walls(k: Kit, fine):
     build_wall(k, z, np.array([X0, Y1, 0]), (0, -1, 0), Y1 - Y0, (), (1, 1))
     c = 0.011 / fine
     lime = K.mortar()
-    rough = lambda P: S.noise(P, 6.0, 4, 5) * 0.006 + S.noise(P, 30.0, 2, 8) * 0.0022 - 0.0125  # noqa: E731
+    rough = lambda P: S.noise(P, 6.0, 4, 5) * 0.006 + S.noise(P, 30.0, 2, 8) * 0.0022 - 0.0075  # noqa: E731
     for corner, u, holes in (((X0, Y0, -0.12), (X1 - X0, 0, 0), front), ((X1, Y0, -0.12), (0, Y1 - Y0, 0), ()), ((X1, Y1, -0.12), (X0 - X1, 0, 0), ()), ((X0, Y1, -0.12), (0, Y0 - Y1, 0), ())):
         L = np.linalg.norm(u)
         k.sheet(lime, corner, u, (0, 0, WALL + 0.12), int(L / c), int(WALL / c), rough, [(a, b, lo + 0.12, hi + 0.12) for a, b, lo, hi in holes])

@@ -138,7 +138,7 @@ def mortar(inside=False):
     p, n = P(), facing()
     g = noise(p * 260.0, 3.0, 0.6)
     lumps = noise(p * 38.0, 4.0, 0.6)
-    c = vec(0.36, 0.315, 0.235) * (0.62 + 0.45 * lumps + 0.30 * g)
+    c = vec(0.50, 0.435, 0.32) * (0.62 + 0.45 * lumps + 0.30 * g)
     low = 1.0 - smooth(0.0, 0.7, p.z + 0.35 * (noise(p * 1.7, 3.0) - 0.5))
     c, _ = grown(c * (1.0 - 0.42 * low), low * 0.7, n.z, p)
     return surface("lime mortar", c, 0.95, bumped(lumps * 0.7 + g * 0.3, V.const(1.0), V.const(0.006), n), 0.2)
@@ -258,7 +258,7 @@ def embers():
     p, n = P(), facing()
     k = smooth(0.42, 0.68, noise(p * 34.0, 4.0, 0.6))
     hot = V.mix(vec(1.0, 0.12, 0.01), vec(1.0, 0.36, 0.06), k)
-    return surface("embers", vec(0.05, 0.047, 0.045), 0.95, n, 0.2, emit=hot * k * 10.0)
+    return surface("embers", vec(0.05, 0.047, 0.045), 0.95, n, 0.2, emit=hot * k * 6.0)
 
 
 def ground():
@@ -271,7 +271,7 @@ def ground():
 
 def flame():
     a = at()
-    return L.dump(L.Shader([L.Lobe(V.const((0.0, 0.0, 0.0)), {"base": V.const((0.0, 0.0, 0.0))})], emit=C3(V.mix(vec(1.0, 0.42, 0.10), vec(1.0, 0.72, 0.34), a.x) * 22.0), through=V.const((0.6, 0.6, 0.6))), name="flame")
+    return L.dump(L.Shader([L.Lobe(V.const((0.0, 0.0, 0.0)), {"base": V.const((0.0, 0.0, 0.0))})], emit=C3(V.mix(vec(1.0, 0.42, 0.10), vec(1.0, 0.72, 0.34), a.x) * 14.0), through=V.const((0.6, 0.6, 0.6))), name="flame")
 
 
 def printed(name: str, picture: Path, rough: float = 0.7, metal: float = 0.0):
