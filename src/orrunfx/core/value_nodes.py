@@ -18,6 +18,7 @@ from . import value_ops as O
 from . import values as V
 from .nodegraph import GraphError, Socket, node
 from .params import ParamSpec
+from .pictures import IES_SIZE, WRAPS, source
 from .values import Matrix, Value, f, to, vec
 
 BIG = 1e9
@@ -585,6 +586,34 @@ def _radial(S, p, ctx):
 
 
 # -- vectors, rotations, matrices ----------------------------------------------------------------------------------------------------------------
+@value_node("value_image", "Image", {"at": In("vector", free=lambda: V.attr("uv", 3, "vector", V.attr("P", 3)))}, {
+    "image": (ParamSpec("Image", text=True, max_len=4096, help="The picture's file: PNG, JPEG, BMP, WebP or Radiance HDR"), ""),
+    "holds": (choice("Holds", ("colour", "data"), help="colour: as a screen shows it; data: numbers such as roughness or height"), "colour"),
+    "outside": (choice("Outside", WRAPS), "repeat"), "smooth": (ParamSpec("Smooth", toggle=True), True)},
+            outs=("colour", "alpha"), summary="Shows {image}")  # fmt: skip
+def _image(S, p, ctx):
+    """A picture file, laid out by the geometry's uv, or by any place you wire in (x to the right and y up, 0 to 1)."""
+    if not p["image"].strip():
+        return V.const((1.0, 1.0, 1.0), "colour"), V.const(1.0, "number")
+    c = V.image(source("image", p["image"], p["holds"]), S["at"], WRAPS.index(p["outside"]), int(p["smooth"]))
+    return vec(c[0], c[1], c[2]).as_("colour"), c[3]
+
+
+@value_node("value_ies", "Light Profile", {"direction": In("vector", free=lambda: V.attr("P", 3, "vector")), "strength": num("Strength", 1.0, 0.0, soft=(0.0, 10.0))}, {
+    "file": (ParamSpec("File", text=True, max_len=4096, help="An .ies file, as lamp makers publish them"), "")}, summary="Shines as {file}")  # fmt: skip
+def _ies(S, p, ctx):
+    """How much light a real lamp sends each way, measured by its maker: an .ies file. The direction is the way the light goes;
+    down (-z) is the lamp's axis."""
+    if not p["file"].strip():
+        return S["strength"].as_("number")
+    d = f("normalize", S["direction"])
+    w, h = IES_SIZE
+    u = f("fract", f("atan2", d.x, d.y) / math.tau)
+    v = f("acos", f("clamp", -d.z, -1.0, 1.0)) / math.pi
+    uv = vec((u * (w - 1.0) + 0.5) / w, (v * (h - 1.0) + 0.5) / h)  # (from corner pixel to corner pixel)
+    return (V.image(source("ies", p["file"]), uv, 1, 1, "")[0] * S["strength"]).as_("number")
+
+
 @value_node("value_mapping", "Mapping", {"vector": place(), "move": vec3("Move", unit="m"), "turn": turn("Turn"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
             {"kind": (choice("Kind", ("point", "texture", "vector", "normal")), "point")}, summary="Moved, turned, scaled")  # fmt: skip
 def _mapping(S, p, ctx):

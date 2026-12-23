@@ -499,6 +499,8 @@ class Scene:
     # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
     # it; scenes saved without the key load as "absorbing" so they render as they did)
     skin_model: str = "layered"
+    # {name: {material: (graph, graph)}}: values that looks write into layers of their own (orrunfx.render.orrun.extra_passes)
+    look_passes: dict = field(default_factory=dict)
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""

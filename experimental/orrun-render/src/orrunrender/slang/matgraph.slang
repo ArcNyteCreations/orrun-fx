@@ -83,6 +83,31 @@ float mg_table(int i, int n, float t)
     return lerp(R.g_mg_u[i + k], R.g_mg_u[i + k + 1], x - float(k));
 }
 
+// a picture's four numbers at uv (0..1, row 0 at the bottom), its pixels from i on: orrunfx.core.pictures read
+float4 mg_texel(int i, int2 size, int wrap, int2 p)
+{
+    if (wrap == 2 && (any(p < int2(0)) || any(p >= size))) return float4(0.0);
+    if (wrap == 0) p = ((p % size) + size) % size;
+    else if (wrap == 3)
+    {
+        int2 two = 2 * size;
+        p = ((p % two) + two) % two;
+        p = min(p, two - 1 - p);
+    }
+    else p = clamp(p, int2(0), size - 1);
+    return mg_u4(i + 4 * (p.y * size.x + p.x));
+}
+float4 mg_image(int i, int2 size, int wrap, int smooth, float2 uv)
+{
+    float2 x = clamp(uv * float2(size), float2(-1.0e9), float2(1.0e9));
+    if (smooth == 0) return mg_texel(i, size, wrap, int2(floor(x)));
+    x -= float2(0.5);
+    float2 f = x - floor(x);
+    int2 p = int2(floor(x));
+    return lerp(lerp(mg_texel(i, size, wrap, p), mg_texel(i, size, wrap, p + int2(1, 0)), f.x),
+                lerp(mg_texel(i, size, wrap, p + int2(0, 1)), mg_texel(i, size, wrap, p + int2(1, 1)), f.x), f.y);
+}
+
 // attribute ``slot`` of the mesh, ``b`` the place in the triangle
 float4 mg_attr_at(MgIn s, int slot, float3 b)
 {

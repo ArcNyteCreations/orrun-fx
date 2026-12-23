@@ -225,6 +225,68 @@ def even(v: Value | None, given: dict) -> tuple | None:
     return V.constant(V.with_attrs([V.to(v, 3)], {k: V.const(x) for k, x in given.items()})[0])
 
 
+GAS = {"density": 1, "temperature": 1, "flame": 1, "glow": 1, "Cd": 3}
+_LEAVES = 1024  # leaves (512 voxels each) worked out at a time
+
+
+def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict | None = None) -> None:
+    """A look's filling (Filling node) on gas: ``vol`` (orrunrender.volume.Volume) takes its density, colours and glow from it,
+    worked out at every voxel. ``extra``: more channels, {name: blocks} on the density's leaves."""
+    from orrunrender.volume import Grid
+
+    s, _more = L.load(text)
+    if s.volume is None:
+        return
+    d = vol.density
+    outs = [V.to(s.volume["density"], 1), V.to(s.volume["colour"], 3), V.to(s.volume["glow"], 3), V.to(s.volume["absorb"], 3), V.to(s.volume["anisotropy"], 1)]
+    outs = V.with_attrs(outs, {k: V.const(v) for k, v in (given or {}).items()})
+    want = V.attrs_of(outs)
+    grids = {"density": d.blocks, "temperature": getattr(vol.temperature_grid, "blocks", None), "flame": getattr(vol.flame, "blocks", None), **(extra or {})}
+    v = np.stack(np.meshgrid(*[np.arange(8)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    n = len(d.tiles)
+    rho, col, glow = np.zeros((n, 512), np.float32), np.zeros((n, 512, 3), np.float32), np.zeros((n, 512, 3), np.float32)
+    rest = np.zeros(5)
+    for a in range(0, n, _LEAVES):
+        t = np.asarray(d.tiles[a:a + _LEAVES], float)
+        m = len(t) * 512
+        env = {}
+        for k, size in want.items():
+            if k == "P":
+                env[k] = ((t[:, None] * 8.0 + v) * d.voxel_size + np.asarray(d.translation)).reshape(-1, 3)
+            elif grids.get(k) is not None:
+                x = np.asarray(grids[k][a:a + _LEAVES], float).reshape(m, -1)
+                env[k] = (x[:, 0] if size == 1 else x) + (ambient if k == "temperature" else 0.0)
+            elif k in GAS or k not in look_code.SEEN:
+                env[k] = np.full(m if size == 1 else (m, size), {"Cd": 1.0, "temperature": ambient}.get(k, 0.0))
+            else:
+                env[k] = np.zeros(m if size == 1 else (m, size))
+        got = [np.nan_to_num(np.asarray(x, float)) for x in V.evaluate(outs, m, env)]
+        w = np.maximum(np.broadcast_to(got[0].reshape(-1), m), 0.0)
+        rho[a:a + _LEAVES] = w.reshape(-1, 512)
+        col[a:a + _LEAVES] = np.clip(np.broadcast_to(got[1], (m, 3)), 0.0, 1.0).reshape(-1, 512, 3)
+        glow[a:a + _LEAVES] = np.maximum(np.broadcast_to(got[2], (m, 3)), 0.0).reshape(-1, 512, 3)
+        rest += [*(np.broadcast_to(got[3], (m, 3)) * w[:, None]).sum(0), float((np.broadcast_to(got[4].reshape(-1), m) * w).sum()), w.sum()]
+    grid = lambda x, *more: Grid(d.tiles, x.reshape(n, 8, 8, 8, *more), d.voxel_size, d.translation, d.copies)  # noqa: E731
+    vol.density, vol.density_scale, vol.look, vol.blackbody, vol.glow = grid(rho), 1.0, "nodes", 0.0, 0.0
+    vol.color_grid, vol.glow_rgb = None, None
+    vol.color = tuple(float(x) for x in col.reshape(-1, 3).mean(0)) if n else (0.5, 0.5, 0.5)
+    if n and np.ptp(col.reshape(-1, 3), axis=0).max() > 1e-4:
+        vol.color_grid = grid(col, 3)
+    if glow.any():
+        vol.glow_rgb = grid(glow, 3)
+    rest /= max(rest[4], 1e-30)  # (these two are the same everywhere: the mean where there is gas)
+    vol.absorption_color, vol.anisotropy = tuple(np.clip(rest[:3], 0.0, 1.0)), float(np.clip(rest[3], -0.99, 0.99))
+
+
+def pass_graphs(s: L.Shader, sizes: dict, rows: list, field: bool, given: dict) -> dict[str, tuple]:
+    """{name: (graph that glows with the value, one that glows with what is below 0)} of a look's extra passes."""
+    out = {}
+    for name, v in s.outs.items():
+        v = V.to(v, 3)
+        out[name] = tuple(look_code.matgraph(L.Shader(emit=e, through=s.through), sizes, rows, field, given) for e in (v, -v))
+    return out
+
+
 def finish(b) -> None:
     """Gives every material that waits for one its graph (``b``: orrun._Builder), once the camera and the lamps are known."""
     rows, lamps = lamp_rows(b.sc)
@@ -233,6 +295,8 @@ def finish(b) -> None:
         s, _more = L.load(text)
         mat, g = b.sc.materials[i], {**given, **own}
         plain_material(mat, s, g)
+        for name, pair in pass_graphs(s, sizes, rows, field, g).items():
+            b.sc.look_passes.setdefault(name, {})[i] = pair
         glow = even(s.emit, g)
         mat.emission = (0.0, 0.0, 0.0)
         if glow is not None and not field:  # the same everywhere: a lamp like any other, found by light samples

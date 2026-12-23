@@ -19,7 +19,7 @@ MOST_LOBES = 24
 class MatGraph:
     code: str
     lobes: int
-    uniforms: list = field(default_factory=list)
+    uniforms: list | np.ndarray = field(default_factory=list)
     attrs: list = field(default_factory=list)  # names of the mesh attributes the code reads, by slot
     lobe_bits: int = 0  # principled.slang PRIN_LOBES bits its lobes can use
     subsurface: bool = False

@@ -194,6 +194,11 @@ def native(name: str, size: int, ints: tuple, *args, kind: str = "") -> Value:
     return Value("native", size, (name, tuple(ints), *(a if isinstance(a, Value) else lit(a) for a in args)), kind)
 
 
+def image(src: tuple, uv, wrap: int = 0, smooth: int = 1, kind: str = "colour") -> Value:
+    """The four numbers of a picture (core/pictures.py ``source``) at a place (u, v)."""
+    return Value("image", 4, (tuple(src), (int(wrap), int(smooth)), to(uv, 2)), kind)
+
+
 def host(size: int, fn, kind: str = "") -> Value:
     """A step that needs the whole geometry it is used on: ``fn(here)`` gives (n,) or (n, size) numbers, ``here`` a
     :class:`orrunfx.core.value_use.Here`. It runs in NumPy, so materials can't hold one."""
@@ -314,6 +319,12 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "") -> 
             name = f"{prefix}c{len(params)}"
             params[name] = a[0]
             ir = keep(("table", 1, name, now[id(a[1])]))
+        elif op == "image":
+            from .pictures import texels
+
+            name = f"{prefix}c{len(params)}"
+            params[name] = texels(a[0]).reshape(-1)
+            ir = keep(("image", 4, name, a[0], *a[1], now[id(a[2])]))
         elif op == "comp":
             ir = ("comp", 1, now[id(a[0])], a[1])
         elif op == "host":

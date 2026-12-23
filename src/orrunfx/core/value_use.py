@@ -159,7 +159,7 @@ class Here:
 def _on_card(g: Geometry, values: list[Value]) -> dict[str, int] | None:
     """The sizes of the point attributes that ``values`` read, when points alone can answer; None when they can't."""
     names = V.attrs_of(values)
-    if any(v.op == "host" for v in V.order(values)):
+    if any(v.op in ("host", "image") for v in V.order(values)):
         return None
     A, sizes = g.attribs["point"], {}
     for name in names:

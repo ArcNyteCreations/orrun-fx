@@ -74,7 +74,7 @@ def mix(a: Shader | None, b: Shader | None, t: Value) -> Shader:
 
 
 # -- text ------------------------------------------------------------------------------------------------------------------------
-_OPS = {"num", "const", "attr", "global", "table", "comp", "native", "call", "vec", "where", "neg", "not", "+", "-", "*", "/", "<", "<=", ">", ">=",
+_OPS = {"num", "const", "attr", "global", "table", "image", "comp", "native", "call", "vec", "where", "neg", "not", "+", "-", "*", "/", "<", "<=", ">", ">=",
         "==", "!=", "and", "or", *PP.FUNCS}  # fmt: skip
 
 

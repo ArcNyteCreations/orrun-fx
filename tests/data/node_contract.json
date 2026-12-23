@@ -5343,6 +5343,34 @@
    "on": "point"
   }
  },
+ "value_ies@1": {
+  "inputs": [
+   "direction",
+   "strength"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "file": "",
+   "strength": 1.0
+  }
+ },
+ "value_image@1": {
+  "inputs": [
+   "at"
+  ],
+  "outputs": [
+   "colour",
+   "alpha"
+  ],
+  "params": {
+   "holds": "colour",
+   "image": "",
+   "outside": "repeat",
+   "smooth": true
+  }
+ },
  "value_integer_math@1": {
   "inputs": [
    "a",

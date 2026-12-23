@@ -569,6 +569,10 @@ def _run(t: Typed, sl: slice, A: dict, params: dict, glob: dict, mask, want: str
             u, x = np.asarray(params[v[2]], F), np.clip(ex(v[3]), F(0), F(1)) * F(len(params[v[2]]) - 1)
             i = np.minimum(x.astype(np.int32), len(u) - 2)
             return u[i] + (u[i + 1] - u[i]) * (x - i.astype(F))
+        if op == "image":
+            from .pictures import read
+
+            return read(v[3], v[4], v[5], ex(v[6]))
         if op == "native":
             r = NATIVE[v[2]].host(v[3], *(ex(x) for x in v[4:]))
             return r.astype(F) if r.dtype != F else r
@@ -671,6 +675,8 @@ def slang(t: Typed, pre: str, tables: Callable | None = None) -> str:
             return f"pp_pow{v[3]}({ex(v[2])})"
         if op == "table":
             return tables(v[2], t.params[v[2]], ex(v[3]))
+        if op == "image":  # (``tables`` of materials only: point code with a picture runs in NumPy)
+            return tables(v[2], t.params[v[2]], ex(v[6]), v[3:6])
         if op == "native":
             return NATIVE[v[2]].gpu(v[3], *(ex(x) for x in v[4:]))
         if op == "call":

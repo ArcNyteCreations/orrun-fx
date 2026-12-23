@@ -24,6 +24,7 @@ Depth, Normal, Albedo, light passes and Cryptomatte, ``orrunrender.slang.aov``) 
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -259,8 +260,9 @@ class _Builder:
         self.notes.append(f"at most {MAX_VOLUMES} volumes a scene: one was left out")
         return False
 
-    def volume(self, vol: dict, grids: dict | None = None, look: str | None = None, ambient: float | None = None) -> None:
-        """Gas (``solvers.gas.GasDomainSolver.volume``'s layout) as one more volume of the scene."""
+    def volume(self, vol: dict, grids: dict | None = None, look: str | None = None, ambient: float | None = None, nodes: str = "") -> None:
+        """Gas (``solvers.gas.GasDomainSolver.volume``'s layout) as one more volume of the scene. ``nodes``: a look
+        made of nodes whose filling it takes."""
         from orrunrender.volume import Grid, pyro_volume
 
         if not self.room():
@@ -277,6 +279,13 @@ class _Builder:
             if {"temperature": v.temperature_grid, "flame": v.flame, "glow": v.glow_grid}.get(v.glow_from, True) is None:
                 self.notes.append(f"the gas has no {v.glow_from} to glow by: it glows by its smoke")
                 v.glow_from = "density"
+        if nodes:
+            from .look_scene import fill, object_values
+
+            t = np.asarray(v.density.tiles, float) * 8.0 * v.density.voxel_size + np.asarray(v.density.translation)
+            lo, hi = (t.min(0), t.max(0) + 8.0 * v.density.voxel_size) if len(t) else (np.zeros(3), np.ones(3))
+            extra = {k: vol[s] for k, s in (("glow", "glow_grid"), ("Cd", "colour_grid")) if vol.get(s) is not None}
+            fill(v, nodes, v.temperature, extra, object_values("gas", lo, hi, 0))
         self.sc.add_volume(v)
 
     def field(self, name: str, store, mat: int, matrix=None, tiles: bool = False, look: str = "") -> None:
@@ -662,7 +671,8 @@ def _gas(b: _Builder) -> None:
     glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
-    b.volume({"glow": glows[0] if glows else None}, g, look, ambient)
+    nodes = next((b.shot.looks[n] for n in (*(d.name for d in domains), "gas") if n in b.shot.looks), "")
+    b.volume({"glow": glows[0] if glows else None}, g, look, ambient, nodes)
     for d in domains:
         b._grow([d.lo, d.hi])
 
@@ -1062,6 +1072,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                                              .astype(np.float32), "RGBA")
             if lens is not None:  # what glare changed: Combined less this pass is the picture without it
                 layers.passes["Glare"] = ((img - clean).astype(np.float32), "RGB")
+            for name, extra_img in extra_passes(scene, spp, int(settings.seed), device).items():
+                layers.passes[name] = (extra_img.astype(np.float32), "RGB")
             if denoised:
                 layers.passes["Noisy Image"] = (raw.astype(np.float32), "RGB")
             Path(exr).parent.mkdir(parents=True, exist_ok=True)
@@ -1074,6 +1086,31 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     finally:
         r.close()
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
+    return out
+
+
+def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.ndarray]:
+    """The Extra Pass nodes' pictures: the scene once more with those values as its only light, seen straight on."""
+    from orrunrender.scene import Material
+    from orrunrender.slang import FilmRenderer
+
+    out = {}
+    dark = Material(name="dark", albedo=(0.0, 0.0, 0.0))
+    for name, mats in sorted(getattr(scene, "look_passes", {}).items()):
+        img: Any = 0.0
+        for k, sign in enumerate((1.0, -1.0)):
+            sc = copy.copy(scene)
+            sc.materials = [replace(dark, name=m.name, graph=mats[i][k]) if i in mats else replace(dark, name=m.name, opacity=m.opacity)
+                            for i, m in enumerate(scene.materials)]
+            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars = [], [], [], [], [], None, None
+            sc.environment, sc.env_map, sc.sky, sc.wet, sc.max_bounces = (0.0, 0.0, 0.0), None, None, None, -1  # (nothing past the first hit)
+            r = FilmRenderer(sc, "vulkan", device=device)
+            try:
+                r.render(min(spp, 64), seed=seed, _image=False)
+                img = img + sign * r.image("srgb").astype(np.float64)
+            finally:
+                r.close()
+        out[name] = img
     return out
 
 

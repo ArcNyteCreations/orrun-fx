@@ -14,6 +14,7 @@ import numpy as np
 from ..core import look_nodes, looks
 from ..core import pointprog as PP
 from ..core import values as V
+from ..core.pictures import texels
 from ..core.values import Value
 
 # what a hit knows without the geometry's help: size and where it is in matgraph.slang's MgIn
@@ -34,9 +35,16 @@ _SWIZ = {1: ".x", 2: ".xy", 3: ".xyz", 4: ""}
 class _Writer:
     def __init__(self, sizes: dict[str, int], own: dict[str, tuple[int, str]], slots: dict[str, int]):
         self.sizes, self.own, self.slots = sizes, own, slots
-        self.numbers: list[float] = []
+        self.numbers: list[np.ndarray] = []
+        self.count = 0
+        self.pictures: dict[int, int] = {}  # where a picture's pixels are, by their address: two that share one hold it once
         self.rays = False
         self.lamps = False
+
+    def add(self, v) -> int:
+        self.numbers.append(np.asarray(v, np.float32).ravel())
+        self.count += self.numbers[-1].size
+        return self.count - self.numbers[-1].size
 
     def body(self, outs: dict[str, Value]) -> str:
         """Statements that work out ``outs`` into locals ``A_<name>``."""
@@ -47,9 +55,19 @@ class _Writer:
         t, params = V.program(outs, known)
         at = {}
         for k, v in params.items():
-            at[k] = len(self.numbers)
-            self.numbers += [float(x) for x in np.ravel(v)]
-        code = PP.slang(t, "U_", lambda name, n, x: f"mg_table(s.u + {at[name]}, {n}, {x})")
+            where = v.__array_interface__["data"][0] if isinstance(v, np.ndarray) else None
+            at[k] = self.pictures[where] if where in self.pictures else self.add(v)
+            if where is not None:
+                self.pictures[where] = at[k]
+
+        def table(name, n, x, picture=None):
+            if picture is None:
+                return f"mg_table(s.u + {at[name]}, {n}, {x})"
+            src, wrap, smooth = picture
+            h, w = texels(src).shape[:2]
+            return f"mg_image(s.u + {at[name]}, int2({w}, {h}), {wrap}, {smooth}, {x})"
+
+        code = PP.slang(t, "U_", table)
         out = []
         for k in t.reads:
             n = known[k]
@@ -124,9 +142,9 @@ def matgraph(s: looks.Shader, sizes: dict[str, int], lamps=(), field: bool = Fal
     funcs.append(f"void mg_lobe_@(MgIn s, int pick, inout MgLobe l)\n{{\n    switch (pick)\n    {{\n{cases}        default: break;\n    }}\n}}")
     code = "\n".join(funcs)
     if w.lamps:
-        code = code.replace("MG_LAMPS", f"(s.u + {len(w.numbers)})")
+        code = code.replace("MG_LAMPS", f"(s.u + {w.count})")
         rows = np.asarray(lamps, float).reshape(-1, 12)
-        w.numbers += [float(len(rows)), *rows.ravel().tolist()]
+        w.add([float(len(rows)), *rows.ravel()])
     d = PP.defined_slang(code)
     for name in PP.DEFINED:  # two looks may both bring one
         d, code = re.sub(rf"\bdf_{name}\b", f"df_{name}_@", d), re.sub(rf"\bdf_{name}\b", f"df_{name}_@", code)
@@ -135,7 +153,7 @@ def matgraph(s: looks.Shader, sizes: dict[str, int], lamps=(), field: bool = Fal
         code = code.replace("pp_heat(", "pp_heat_@(")
     for g in ("time", "frame", "dt", "index", "count"):
         code = code.replace(f"G_{g}", "0.0f")
-    return MatGraph((d + "\n" + code) if d else code, n, w.numbers, attrs, bits, any("sss" in x.has for x in s.lobes), w.rays, s.through is not None,
+    return MatGraph((d + "\n" + code) if d else code, n, np.concatenate([np.zeros(0, np.float32), *w.numbers]), attrs, bits, any("sss" in x.has for x in s.lobes), w.rays, s.through is not None,
                     "N" if "N" in attrs else "")  # fmt: skip
 
 
