@@ -89,8 +89,8 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
   part of its heat away (`radiation` 0.3 of the thin-gas rate, since soot sheets are far thinner than a voxel), which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
 - **Smoke** is the share of escaping soot set by `soot`, and it does not feed back on the flame. The campfire at 0.2 gives
   off 0.38 m^2 of smoke a second; dry wood gives about 0.65 (1.5 % of its mass as soot, 8.7 m^2/g, 13 MJ/kg), a share of
-  0.35. The presets keep less so the flames stay clear:
-  0.05 for campfire and torch, 0.12 for the wreckage fire, none for the candle. Turn `soot` up for damp wood or burning
+  0.35. The presets are set by eye (owner 2026-12-23):
+  0.05 for the campfire, 0.08 for the torch, 0.6 for the wreckage fire, none for the candle. Turn `soot` up for damp wood or burning
   plastic.
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
   1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.

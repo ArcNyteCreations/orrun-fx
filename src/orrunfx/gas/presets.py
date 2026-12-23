@@ -131,13 +131,13 @@ REAL_FIRES: dict[str, tuple[dict, dict]] = {
     "campfire": (_real(voxel_size=0.0125, turbulence=1.0, turbulence_size=0.2),
                  {"size": (0.28, 0.28, 0.0125), "center": (0.0, 0.0, 0.0125), "fire_power": 65.0, "temperature": 900.0,
                   "noise": 1.0, "noise_size": 0.1}),
-    "torch": (_real(voxel_size=0.005, turbulence=2.5, turbulence_size=0.06),
+    "torch": (_real(voxel_size=0.005, soot=0.08, turbulence=2.5, turbulence_size=0.06),
               {"shape": "box", "size": (0.065, 0.065, 0.01), "center": (0.0, 0.0, 0.05), "fire_power": 5.0,
                "temperature": 900.0, "noise": 1.0, "noise_size": 0.03}),
     "candle": (_real(voxel_size=0.00125, vorticity=0.0, soot=0.0),
                {"size": (0.004, 0.004, 0.004), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
     # the campfire four and a half times the size (Froude: power goes as size^2.5), and sootier
-    "wreckage_fire": (_real(voxel_size=0.05, soot=0.12, turbulence=1.5, turbulence_size=0.9),
+    "wreckage_fire": (_real(voxel_size=0.05, soot=0.6, turbulence=1.5, turbulence_size=0.9),
                       {"size": (1.5, 1.0, 0.05), "center": (0.0, 0.0, 0.05), "fire_power": 2000.0, "temperature": 900.0,
                        "density": 0.0, "noise": 1.0, "noise_size": 0.45}),
 }
