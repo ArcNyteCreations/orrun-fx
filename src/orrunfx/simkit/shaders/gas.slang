@@ -518,7 +518,7 @@ ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     // A fuel bed or wick gives off exactly its power as hot gas, whatever air blows through it.
     // p0 density less 1, p1 temperature, p2 fuel, p3 burnt; s0..9 transform + size, s10 gas given off [1/s, of ambient
     // density], s11 dt, s12 noise, s13 freq, s14 time, s15 its temperature; i0 shape, i1 seed, i2 heat, i3 full
-    // temperature rise of a perfect mixture
+    // temperature rise of a perfect mixture (both the bits of floats)
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 p = cell_centre(g, i, j, k);
@@ -535,7 +535,7 @@ ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float f = (had * A.p[2][n] + more * BED_FUEL) / now;
     float b = (had * A.p[3][n] + more * (1.0 - BED_FUEL / FUEL_PURE)) / now;
     // embers keep it alight on some of its own fuel: heat K a unit, cap units fresh air can burn
-    float heat = float(A.i[2]), cap = float(A.i[3]) / heat;
+    float heat = asfloat(A.i[2]), cap = asfloat(A.i[3]) / heat;
     float coal = min(max(A.s[15] - t, 0.0) / heat, min(f, max(1.0 - b - f / FUEL_PURE, 0.0) * cap));
     A.p[3][n] = min(b + coal * (1.0 / cap + 1.0 / FUEL_PURE), 1.0);
     A.p[2][n] = f - coal;
@@ -1005,7 +1005,8 @@ float shape_sdf(int shape, Pose t, float3 p)
 
 ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0 f; s0..9 transform + size, s10 amount, s11 dt, s12 noise, s13 freq, s14 time; i0 shape, i1 mode, i2 seed
+    // p0 f, p1 density less 1 (i3 = 1: the amount is for gas of ambient density, shared by what is there);
+    // s0..9 transform + size, s10 amount, s11 dt, s12 noise, s13 freq, s14 time; i0 shape, i1 mode, i2 seed
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 p = cell_centre(g, i, j, k);
@@ -1021,7 +1022,7 @@ ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         cv = cv * clamp(1.0 - nz_amount + 2.0 * nz_amount * nz, 0.0, 1.0);
     }
     if (A.i[1] == 0) A.p[0][n] = max(A.p[0][n], A.s[10] * cv);
-    else A.p[0][n] = A.p[0][n] + A.s[10] * cv * A.s[11];
+    else A.p[0][n] = A.p[0][n] + A.s[10] * cv * A.s[11] / (A.i[3] != 0 ? max(1.0 + A.p[1][n], 0.02) : 1.0);
 }
 
 ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
@@ -1791,7 +1792,8 @@ float hull_distance(float* bx, float* planes, int first, int count, float3 p)
 
 ENTRY void gas_burn_surface(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p6 temp, p7 fuel; s0 ambient, s1 fuel_per_heat, s2 ember, s3 dt; i0 count
+    // p6 temp, p7 fuel, p9 density less 1 (i1 = 1); s0 ambient, s1 fuel_per_heat (gas of ambient density), s2 ember,
+    // s3 dt; i0 count
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 cc = cell_centre(g, i, j, k);
@@ -1805,7 +1807,7 @@ ENTRY void gas_burn_surface(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         if (d <= 0.0 || d > shell) continue;
         if (A.p[4][b] > 0.0)
         {
-            A.p[7][n] = A.p[7][n] + bp[2] * bp[0] * A.s[1] * A.s[3];
+            A.p[7][n] = A.p[7][n] + bp[2] * bp[0] * A.s[1] * A.s[3] / (A.i[1] != 0 ? max(1.0 + A.p[9][n], 0.02) : 1.0);
             A.p[6][n] = max(A.p[6][n], A.s[2] - A.s[0]);
         }
         else

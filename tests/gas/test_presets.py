@@ -197,9 +197,11 @@ def test_gas_sequence_for_blender(engine, tmp_path):
     r = engine.export_gas_sequence(folder=str(tmp_path / "gas"), end=6, every=3)
     assert r["frames"] == [3, 6]
     man = json.loads((tmp_path / "gas" / "pyro.json").read_text())
-    assert man["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness and man["fire"] == "soot"
+    assert man["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness
+    grids = read_vdb(tmp_path / "gas" / "gas_0006.vdb")
+    assert man["fire"] == grids["density"]["metadata"]["orrunfx_fire"]  # as simulated (simpler without Vulkan)
     assert man["format"] == "orrunfx-pyro-1" and man["burns"] and man["ambient"] == pytest.approx(293.15)
-    assert {"flame", "temperature"} <= set(read_vdb(tmp_path / "gas" / "gas_0006.vdb"))
+    assert {"flame", "temperature"} <= set(grids)
     with pytest.raises(CommandError, match="after the current frame"):
         engine.export_gas_sequence(folder=str(tmp_path / "gas"), end=6)
     r = engine.export_gas_sequence(folder=str(tmp_path / "picked"), end=10, frames=[7, 9])

@@ -125,7 +125,7 @@ class GasDomainSolver:
         if self.split:
             st = replace(st, dx=2.0 * dom.voxel_size, split=True)
         if self.oxygen:
-            st = replace(st, molecular=True, light_gas=True)
+            st = replace(st, molecular=True, light_gas=st.velocity_advection == "maccormack")
             channels = burning_channels(dom.dissipation, dom.cooling)
         elif self.burns:
             channels += [Channel("fuel"), Channel("flame", decay=flame_decay(dom.flame_lifetime))]
@@ -133,7 +133,7 @@ class GasDomainSolver:
         if self.burner is not None:
             self.gas.reactions.append(self.burner)  # its fuel burns in the same step
         if self.oxygen:
-            self.gas.fuel_heat = dom.heat
+            self.gas.fuel_heat, self.gas.flame_rise = dom.heat, dom.max_temperature
             self.gas.reactions.append(vk.VkOxygenCombustion(ignition=dom.ignition, heat=dom.heat, soot=dom.soot,
                                                             max_temperature=dom.max_temperature,
                                                             expansion=dom.expansion))
@@ -346,7 +346,8 @@ class GasDomainSolver:
             return self.missed
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
         n = math.ceil(speed * t / max(self._reach(), 1e-9) - 1e-9)
-        n = min(max(n, 1), max(1, self.domain.max_steps * math.ceil(t * self.fps - 1e-9)))
+        least = math.ceil(t * FIRE_FPS - 1e-9) if self.oxygen else 1
+        n = min(max(n, least, 1), max(1, self.domain.max_steps * math.ceil(t * self.fps - 1e-9)))
         for _ in range(n):
             self._ride()
             self.gas.step(t / n)

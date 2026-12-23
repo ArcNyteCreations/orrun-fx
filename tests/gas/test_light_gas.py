@@ -58,6 +58,46 @@ def test_a_fire_gives_off_the_power_asked_for():
     assert held[-1] - held[23] == pytest.approx(60.0 * 24 / 96, rel=0.03)
 
 
+def test_a_heater_gives_off_the_power_asked_for_in_gas_it_has_made_thin():
+    from orrunfx.gas.settings import Source
+    from orrunfx.gas.vk import VkGasSolver
+
+    s = VkGasSolver(GasSettings(lo=(-0.6, -0.6, 0), hi=(0.6, 0.6, 2), dx=0.05, ambient=300.0, light_gas=True,
+                                scalar_advection="conservative", vorticity=0.0), [Channel("temperature", threshold=0.5)])
+    s.sources = [Source(shape=1, transform=(0, 0, 0.2, 0, 0, 0, 1), size=(0.1, 0.1, 0.1), values={}, heat_release=50.0)]
+    for _ in range(48):
+        s.step(1 / 96)
+    c = s.cg
+    kelvin = c.values("temperature").astype(np.float64)
+    held = float(((1.0 + c.values("mass")) * kelvin).sum()) * c.dx**3 * 101325 / (287.05 * 300) * 1.005
+    s.close()
+    assert kelvin.max() > 600.0  # thin enough to tell
+    assert held == pytest.approx(50.0 * 48 / 96, rel=0.03)
+
+
+def test_oxygen_burning_takes_flow_map_air_and_catches_up_in_fire_steps():
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import GasDomain, GasSource, Scene
+
+    def sim(**kw):
+        sc = Scene()
+        sc.add(GasDomain("air", lo=(-0.4, -0.4, 0), hi=(0.4, 0.4, 0.8), voxel_size=0.05, combustion="oxygen", **kw))
+        sc.add(GasSource("bed", center=(0, 0, 0.1), size=(0.1, 0.1, 0.05), shape="box", fuel=1.0, temperature=700.0))
+        return Simulation(sc)
+
+    a = sim(velocity_advection="flow_map")
+    a.step()
+    assert a.solvers["gas"].oxygen and not a.solvers["gas"].gas.s.light_gas
+    a.close()
+    b = sim()
+    b.step()
+    gas = b.solvers["gas"]
+    gas.missed, before = 0.25, gas.catch_up_steps
+    gas.catch_up(0.25)
+    assert gas.catch_up_steps - before >= 24  # 96 a second
+    b.close()
+
+
 def test_a_hot_ball_takes_off_as_its_weight_says():
     """Ball of density ratio r in still air: (1 - r) / (r + 1/2) g, the 1/2 being the air it has to move."""
     r = 300.0 / 1500.0

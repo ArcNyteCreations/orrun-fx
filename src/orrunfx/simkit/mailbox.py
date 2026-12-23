@@ -9,6 +9,7 @@ other at its end (``vkreplay.Recording.cb``)."""
 from __future__ import annotations
 
 import ctypes as C
+import sys
 
 import numpy as np
 
@@ -53,6 +54,12 @@ class Mailbox:
         self.box = _Reader.of(device)
         self.up: _Memory | None = None
         self.down: _Memory | None = None
+
+    def __del__(self):
+        """As ``Replay``: a sim thrown away without ``close`` gives its memory back (at exit the driver does)."""
+        if getattr(self, "up", None) is not None or getattr(self, "down", None) is not None:
+            if not sys.is_finalizing():
+                self.close()
 
     def close(self) -> None:
         for m in (self.up, self.down):

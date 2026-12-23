@@ -254,7 +254,12 @@ class Plan:
             r._arena = r.buffer(ARGS * r._arena_n)
         base = r.addr(r._arena)
         assert r.rp is not None
-        sends = [(int(b.native_handle.value), 0, x) for b, x in self.sends]
+        last: dict[int, np.ndarray] = {}  # copies in one submit run in any order: one per buffer, the newest on top
+        for b, x in self.sends:
+            h = int(b.native_handle.value)
+            old = last.get(h)
+            last[h] = x if old is None or len(old) <= len(x) else np.concatenate([x, old[len(x):]])
+        sends = [(h, 0, x) for h, x in last.items()]
         if n:
             sends.append((int(r._arena.native_handle.value), 0, np.frombuffer(b"".join(it[3] for it in self.items), np.uint8)))
         waits = self._waits()
@@ -762,6 +767,7 @@ class VkGasSolver:
         self.colliders: list = []  # callables (solver, plan): rasterize into solid/su/sv/sw
         self.uses_expansion = False
         self.fuel_heat = 1600.0  # K one unit of fuel heats its voxel by (sources' fire_power)
+        self.flame_rise = 2250.0  # K a perfect mixture of fuel and air heats by (the fire_power beds' embers)
         self.last_flux_substeps = 0
         self.time = 0.0
         self.steps = 0
@@ -1205,17 +1211,19 @@ class VkGasSolver:
                 # kelvin a second that pours heat_release in over the shape's volume, as the solver keeps heat:
                 # rho_ambient cp dT per unit volume (the flux a plane sees is rho_a cp int dT w dA)
                 rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * vol)
-                pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["temperature"],),
-                       s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed))
+                mass = (cg["mass"],) if self.by_mass else ()  # thin hot gas warms more from the same heat
+                pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["temperature"], *mass),
+                       s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed, len(mass)))
             if src.fire_power > 0.0 and "burnt" in self.channels:
                 # a bed or wick gives off hot gas of a fixed mixture (BED_FUEL, the rest cannot burn, no air)
                 v = source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed)
                 if v > 0.0 and self.by_mass:  # exactly as much as holds fire_power
                     bed = max(src.values.get("temperature", 0.0), 0.0)
                     held = air_density(self.s.ambient) * CP_AIR * (self.fuel_heat * BED_FUEL + bed)
+                    bits = struct.unpack("<2i", struct.pack("<2f", self.fuel_heat, self.flame_rise))
                     pl.add("gas_bed", cg.threads, cg.addr, p=(cg["mass"], cg["temperature"], cg["fuel"], cg["burnt"]),
                            s=(*pose, src.fire_power * 1000.0 / (held * v), dt, src.noise, freq, self.time, bed),
-                           i=(src.shape, src.seed, int(self.fuel_heat), 2250))
+                           i=(src.shape, src.seed, *bits))
                 elif v > 0.0:  # just fast enough to carry fire_power out of its top
                     for name, amount, noise in (("fuel", BED_FUEL, src.noise), ("burnt", 1.0 - BED_FUEL / FUEL_PURE, 0.0)):
                         pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
@@ -1492,8 +1500,10 @@ class VkBurning:
             n = len(s.alight)
             bufs = [r.buffer(0, s.poses), r.buffer(0, s.planes), r.buffer(0, s.prange), r.buffer(0, s.burn),
                     r.buffer(0, s.alight), r.buffer(0, np.zeros(n, np.uint32)), g["temperature"], g["fuel"], r.buffer(0, s.char)]
+            if solver.by_mass:
+                bufs.append(g["mass"])
             sv = (self.ambient, fuel_per_heat, self.ember, dt)
-            pl.add("gas_burn_surface", g.threads, g.addr, p=bufs, s=sv, i=(n,))
+            pl.add("gas_burn_surface", g.threads, g.addr, p=bufs, s=sv, i=(n, int(solver.by_mass)))
             pl.add("gas_burn_update", n, g.addr, p=bufs, s=sv, i=(n,))
             pl.run()
             s.alight = bufs[4].to_numpy().view(np.float32)[:n].copy()

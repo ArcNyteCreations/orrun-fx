@@ -1883,7 +1883,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
-                        "flame_brightness": d.flame_brightness, "fire": d.fire,
+                        "flame_brightness": d.flame_brightness, "fire": "soot" if sim.solvers["gas"].oxygen else "flame",
                         "fps": self.scene.settings.fps,
                         "burns": "flame" in sim.solvers["gas"].gas.channels, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -3122,12 +3122,13 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 shutil.copyfile(baked[f], tmp)
                 tmp.replace(dst)
                 files.append({"frame": f, "file": dst.name})
+            burns, fire = _burns(baked[picked[-1]])
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
-                        "flame_brightness": d.flame_brightness, "fire": d.fire,
+                        "flame_brightness": d.flame_brightness, "fire": fire,
                         "fps": self.scene.settings.fps,
-                        "burns": _burns(baked[picked[-1]]), "frames": files}
+                        "burns": burns, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         except OSError as e:
             raise CommandError(f"could not write to {out}: {e.strerror or e}") from None
@@ -3383,14 +3384,16 @@ def _gas_dir(cache: Path) -> Path:
     return cache.with_suffix(".gas")
 
 
-def _burns(vdb: Path) -> bool:
-    """Whether a gas VDB holds a flame grid (fire, not only smoke)."""
+def _burns(vdb: Path) -> tuple[bool, str]:
+    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"): as baked,
+    which a PC without Vulkan does with the simpler fire whatever the scene asks for."""
     from ..gas.vdb import read_vdb
 
     try:
-        return "flame" in read_vdb(vdb)
+        grids = read_vdb(vdb)
+        return "flame" in grids, str(grids["density"]["metadata"].get("orrunfx_fire", "flame"))
     except Exception:  # noqa: BLE001 - only says how Blender shades it
-        return False
+        return False, "flame"
 
 
 class _LatestWriter:

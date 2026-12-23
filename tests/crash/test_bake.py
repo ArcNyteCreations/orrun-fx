@@ -142,7 +142,8 @@ def test_bake_writes_smoke_and_export_copies_it_without_stepping_the_app(tmp_pat
     assert r["frames"] == [2, 4] and e.sim is sim_before  # nothing stepped or built here
     man = json.loads((tmp_path / "seq" / "pyro.json").read_text())
     assert man["format"] == "orrunfx-pyro-1" and man["burns"] and [f["frame"] for f in man["frames"]] == [2, 4]
-    assert {"flame", "temperature"} <= set(read_vdb(tmp_path / "seq" / "gas_0004.vdb"))
+    grids = read_vdb(tmp_path / "seq" / "gas_0004.vdb")
+    assert {"flame", "temperature"} <= set(grids) and man["fire"] == grids["density"]["metadata"]["orrunfx_fire"]
     ref = Engine()  # the reference: the same fire stepped in one process
     ref.new_scene()
     ref.set_settings(device="cpu")
