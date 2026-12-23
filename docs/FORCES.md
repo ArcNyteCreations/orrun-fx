@@ -47,7 +47,7 @@ Each solver drags towards it with the drag it already has:
 | Cloth (unified, VBD) | The solver's air drag, relative to the wind. ZOZO and NeDO cannot take it: automatic choice avoids them |
 | Hair | Each fibre's own air drag |
 | Sand, snow, mud | Drag on grains (Schiller and Naumann) that lie loose; the inside of a heap is sheltered |
-| Water | Spray in the air is blown; the body of water only turns with Stir |
+| Water | Spray in the air is blown; the body of water only turns with Stir. On open sea and rivers this goes for the full water round things, not for the drawn sea or a river's height map |
 | Smoke and fire | The gas is brought to the wind's speed in about a tenth of a second, then flows round walls by itself |
 
 Things inside simulated smoke feel the smoke's own air, which already carries the wind, so nothing is pushed twice. A

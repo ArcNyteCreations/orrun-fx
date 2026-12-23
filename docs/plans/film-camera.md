@@ -25,7 +25,7 @@ picture it was before.
   of the new settings compile the kernel they compile today.
 - **Settings.** One schema (key, label, group, limits, default, Blender's name, help) feeds validation, the panels, the
   docs table and the tests, so a setting cannot exist in one place only.
-- **Scene format 32** for cameras and new render settings. Old files open unchanged.
+- **Scene format 33** for cameras and new render settings. Old files open unchanged.
 
 ## Scope
 

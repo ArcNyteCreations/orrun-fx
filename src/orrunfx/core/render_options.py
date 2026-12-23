@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The render settings beyond the first ones (scene format 32): the frame, film, light paths, colour, files and time.
+"""The render settings beyond the first ones (scene format 33): the frame, film, light paths, colour, files and time.
 
 ``scene.render.options`` holds only what differs from :data:`DEFAULTS`, so a scene that sets nothing renders as it always
 did. One table feeds the checks, the commands, the settings window and docs/CAMERAS.md, so a setting can't exist in one

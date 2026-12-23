@@ -88,6 +88,7 @@ class Mesh:
     # where the vertices are at the previous and next frame (same triangles), for motion blur; None = not moving
     vertices_prev: np.ndarray | None = None
     vertices_next: np.ndarray | None = None
+    normals: np.ndarray | None = None  # (n, 3) at the vertices: shaded smooth with them; None = each triangle flat
     attrs: dict | None = None  # name -> (n,) or (n, up to 4) numbers a vertex, for looks made of nodes
 
 
@@ -640,13 +641,19 @@ class Scene:
                                        str(lightgroup), bsdf))
         return len(self.materials) - 1
 
-    def add_mesh(self, name: str, vertices, triangles, material: int = 0) -> Mesh:
+    def add_mesh(self, name: str, vertices, triangles, material: int = 0, normals=None) -> Mesh:
+        """Triangles as an object. ``normals`` (n, 3), at the vertices on the triangles' winding side: the film shades it
+        smooth with them; without, each triangle is flat."""
         if not 0 <= material < len(self.materials):
             raise ValueError(f"material {material} does not exist")
         mesh = Mesh(name, np.asarray(vertices, dtype=np.float64).reshape(-1, 3),
                     np.asarray(triangles, dtype=np.int64).reshape(-1, 3), material)
         if mesh.triangles.size and (mesh.triangles.min() < 0 or mesh.triangles.max() >= len(mesh.vertices)):
             raise ValueError(f"mesh {name} has triangle indices out of range")
+        if normals is not None:
+            mesh.normals = np.asarray(normals, dtype=np.float32).reshape(-1, 3)
+            if len(mesh.normals) != len(mesh.vertices):
+                raise ValueError(f"mesh {name} has {len(mesh.normals)} normals for {len(mesh.vertices)} vertices")
         self.meshes.append(mesh)
         return mesh
 
@@ -830,6 +837,8 @@ class Scene:
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
+            if m.normals is not None:
+                arrays[f"mesh{i}_n"] = m.normals
             arrays.update({f"mesh{i}_a_{k}": np.asarray(v) for k, v in (m.attrs or {}).items()})
             meta["meshes"].append({"name": m.name, "material": m.material, "attrs": sorted(m.attrs or {})})
         if self.gaussians is not None:
@@ -899,7 +908,8 @@ class Scene:
                                for k, v in la.items()})
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
-            mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"])
+            mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"],
+                                  arrays[f"mesh{i}_n"] if f"mesh{i}_n" in arrays else None)
             mesh.attrs = {k: arrays[f"mesh{i}_a_{k}"] for k in m.get("attrs", ())} or None
         loaded: dict[int, object] = {}
         shells: dict[int, object] = {}

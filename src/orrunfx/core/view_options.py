@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the viewport shows while it looks through a camera (scene format 32): frame, guides, safe areas, sensor, sharpness, a
+"""What the viewport shows while it looks through a camera (scene format 33): frame, guides, safe areas, sensor, sharpness, a
 picture behind the shot, and which cameras stand beside the view. ``scene.render.viewing`` holds what differs from
 :data:`DEFAULTS`. Nothing here changes a render."""
 

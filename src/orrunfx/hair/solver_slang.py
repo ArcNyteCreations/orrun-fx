@@ -384,6 +384,17 @@ class SlangFibreSolver(FibreSolver):
         liq: Any = self.liquid
         lq: Any = self.sim.liquid
         core = getattr(liq, "core", None)
+        if core is not None and getattr(core, "ocean", None) is not None:  # it keeps spare particles that are no water
+            pos, vel, gone = core.read("x"), core.read("v"), core.read("flag") == 2
+            pos[gone] = np.column_stack([1e6 + np.arange(int(gone.sum())) % 65536, np.zeros((int(gone.sum()), 2))])
+            if lq is None or lq.n != core.n or lq.x is core.bufs["x"]:
+                dev = self.sim.dev
+                self.sim.liquid = SimpleNamespace(n=core.n, x=buffer(dev, pos.nbytes, pos), v=buffer(dev, vel.nbytes, vel),
+                                                  grid=HashGrid(self.sim.rp, 64, 64, 64, core.n))
+            else:
+                lq.x.copy_from_numpy(pos.view(np.uint8).ravel())
+                lq.v.copy_from_numpy(vel.view(np.uint8).ravel())
+            return
         if core is not None:
             x, v = core.bufs["x"], core.bufs["v"]
             if lq is None or lq.n != core.n or lq.x is not x or lq.v is not v:

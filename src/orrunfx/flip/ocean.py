@@ -39,28 +39,31 @@ def peak_frequency(wind: float, fetch: float) -> float:
     return 22.0 * (G * G / (wind * fetch)) ** (1.0 / 3.0)
 
 
-def jonswap(w, wind: float, fetch: float, depth: float = 0.0):
-    """Energy density S(w) [m^2 s] of the height at frequency ``w`` [rad/s]; ``depth`` 0: deep water, else TMA."""
+def jonswap(w, wind: float, fetch: float, depth: float = 0.0, peak: float = GAMMA):
+    """Energy density S(w) [m^2 s] of the height at frequency ``w`` [rad/s]; ``depth`` 0: deep water, else TMA. ``peak``: how
+    much of it sits at the spectrum's peak (1: Pierson and Moskowitz's shape, a sea that has stopped growing)."""
     w = np.asarray(w, np.float64)
     wp = peak_frequency(wind, fetch)
     alpha = 0.076 * (wind * wind / (fetch * G)) ** 0.22
     safe = np.maximum(w, 1e-9)
     sigma = np.where(w <= wp, 0.07, 0.09)
     r = np.exp(-((w - wp) ** 2) / (2.0 * sigma**2 * wp * wp))
-    s = alpha * G * G / safe**5 * np.exp(-1.25 * (wp / safe) ** 4) * GAMMA**r
+    s = alpha * G * G / safe**5 * np.exp(-1.25 * (wp / safe) ** 4) * peak**r
     if depth > 0:
         o = w * math.sqrt(depth / G)
         s = s * np.where(o <= 1.0, 0.5 * o * o, np.where(o < 2.0, 1.0 - 0.5 * (2.0 - o) ** 2, 1.0))
     return np.where(w > 0, s, 0.0)
 
 
-def spreading(w, theta, wind: float, fetch: float):
-    """Share of a frequency's energy per radian at ``theta`` from the wind (its integral over the circle is 1)."""
+def spreading(w, theta, wind: float, fetch: float, align: float = 1.0):
+    """Share of a frequency's energy per radian at ``theta`` from the wind (its integral over the circle is 1). ``align``:
+    1 as measured at sea, 0 every way alike, more: closer to the wind."""
     from scipy.special import gammaln
 
     wp = peak_frequency(wind, fetch)
     q = np.maximum(np.asarray(w, np.float64) / wp, 1e-6)
     s = np.where(q <= 1.0, 6.97 * q**4.06, 9.77 * q ** (-2.33 - 1.45 * (wind * wp / G - 1.17)))
+    s = s * align
     ln_norm = (2 * s - 1) * math.log(2.0) - math.log(math.pi) + 2 * gammaln(s + 1) - gammaln(2 * s + 1)
     return np.exp(ln_norm + 2 * s * np.log(np.maximum(np.abs(np.cos(0.5 * np.asarray(theta))), 1e-300)))
 
@@ -81,12 +84,6 @@ def group_speed(k, depth: float = 0.0):
     return 0.5 * w / k * (1.0 + 2.0 * kh / np.sinh(2.0 * kh))
 
 
-OVERLAP = 3  # cells the drawn sea reaches into the tank: at its edge the particles' surface rounds down
-RING = 1.5  # cells inside the tank's sides where its drawn surface is measured (nearer them it rounds down)
-DIVE = 0.6  # cells the drawn sea goes under the tank's surface by the inner end of the overlap
-EASE = 10.0  # cells round the tank over which the drawn sea comes to the tank's height
-RIM = 3.0  # cells: how far the drawn sea's inner rim hangs down
-
 
 class _Patch:
     """The waves with wavenumbers in [k0, k1) on an ``n`` x ``n`` grid over ``size`` metres."""
@@ -105,8 +102,9 @@ class _Patch:
                 kx, ky = np.meshgrid((m + ax) * dk, (m + ay) * dk, indexing="ij")
                 k = np.hypot(kx, ky)
                 w = frequency(k, ocean.depth)
-                s = (jonswap(w, ocean.wind, ocean.fetch, ocean.depth) * group_speed(k, ocean.depth) / np.maximum(k, 1e-9)
-                     * spreading(w, np.arctan2(ky, kx) - ocean.angle, ocean.wind, ocean.fetch))
+                s = (jonswap(w, ocean.wind, ocean.fetch, ocean.depth, ocean.peak) * group_speed(k, ocean.depth) / np.maximum(k, 1e-9)
+                     * spreading(w, np.arctan2(ky, kx) - ocean.angle, ocean.wind, ocean.fetch, ocean.align))
+                s = np.where(kx * math.cos(ocean.angle) + ky * math.sin(ocean.angle) < 0, ocean.against * s, s)
                 energy += np.where((k >= k0) & (k < k1), s, 0.0) * dk * dk / len(sub) ** 2
         energy[0, 0] = 0.0
         self.kx, self.ky = np.meshgrid(m * dk, m * dk, indexing="ij")
@@ -114,39 +112,62 @@ class _Patch:
         self.w = frequency(self.k, ocean.depth)
         amp = np.sqrt(2.0 * energy)  # of cos(k x - w t + phase): its mean square is the cell's energy
         self.h0 = amp * np.exp(1j * rng.uniform(0.0, 2.0 * math.pi, (n, n)))
+        # what a real field needs of the grid waves: only those that hold energy, up to column ``c``, and each one's
+        # mirror image, conjugate (the transform back makes the other half itself)
+        self.c = c = min(int(np.ceil(k1 / dk)) + 2, n // 2)
+        self._half = self.h0[:, :c].astype(np.complex64)
+        self._mirror = np.conj(np.roll(self.h0[::-1, ::-1], 1, (0, 1)))[:, :c].astype(np.complex64)
 
     def modes(self, t: float) -> np.ndarray:
         return self.h0 * np.exp(-1j * self.w * t)
 
     def field(self, modes: np.ndarray) -> np.ndarray:
         """Real part of the sum of ``modes`` exp(i k x) on the grid (x = i size / n)."""
-        return self.fields(modes, None)[0]
+        mirror = np.conj(np.roll(modes[::-1, ::-1], 1, (0, 1)))
+        return self._sum((0.5 * (modes + mirror))[:, : self.c].astype(np.complex64))
 
-    def fields(self, a: np.ndarray, b: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
-        """``field`` of two sets of modes for the price of one transform: made into real fields' modes (a wave and its
-        mirror image, conjugate), one goes in the real part and the other in the imaginary."""
-        from scipy.fft import ifft2
+    def parts(self, t: float) -> tuple[np.ndarray, np.ndarray]:
+        """The waves at ``t`` as real fields' modes, columns up to ``c``: (what a factor that is the same for a wave and
+        its mirror image goes on, what one of opposite sign goes on)."""
+        turn = np.exp(-1j * self.w[:, : self.c] * t).astype(np.complex64)
+        a, b = 0.5 * self._half * turn, 0.5 * self._mirror * np.conj(turn)
+        return a + b, a - b
 
-        def real(m):
-            return 0.5 * (m + np.conj(np.roll(m[::-1, ::-1], 1, (0, 1))))
+    def _sum(self, half: np.ndarray) -> np.ndarray:
+        """The real fields (.., n, n) of modes (.., n, c)."""
+        from scipy.fft import ifft, irfft
 
-        m = real(a) if b is None else real(a) + 1j * real(b)
-        out = ifft2(m.astype(np.complex64), norm="forward", workers=-1)
-        return out.real, out.imag
+        return irfft(ifft(half, axis=-2, norm="forward", workers=-1), n=self.n, axis=-1, norm="forward", workers=-1)
+
+    def height(self, even: np.ndarray, chop: float) -> np.ndarray:
+        """The surface over the grid, from ``parts``' first. ``chop``: crests sharper and troughs flatter, as water moving
+        to and fro under them makes them: Stokes' second order at 1, (h |k|h - D . grad h) / 2 with D the sideways motion
+        (its mean is 0, so the sea's level stays)."""
+        if not chop:
+            return self._sum(even)
+        kx, ky, k = (a[:, : self.c].astype(np.float32) for a in (self.kx, self.ky, np.maximum(self.k, 1e-12)))
+        h, hk, dx, dy, hx, hy = self._sum(np.stack([even, even * k, *(1j * even * a for a in (kx / k, ky / k, kx, ky))]))
+        return h + 0.5 * chop * (h * hk - dx * hx - dy * hy)
 
 
 class Ocean:
     """The sea a ``wind`` [m/s, 10 m up] blowing towards ``direction`` [degrees from +x] raises over ``fetch`` [m] of
     water ``depth`` metres deep (0: deep). Waves shorter than ``shortest`` [m] are left out. ``seed`` picks the
-    phases; ``height`` scales every wave."""
+    phases; ``height`` scales every wave. ``chop`` sharpens the crests (_Patch.height; 1 as at sea, 0 round as sines),
+    ``align`` and ``peak`` are spreading's and jonswap's, ``against`` is the share kept of waves running into the wind.
+    ``as_saved``: the tables to the last digit as files from before scene format 32 had them (slower)."""
 
     def __init__(self, wind: float = 10.0, fetch: float = 50_000.0, direction: float = 0.0, depth: float = 0.0,
-                 shortest: float = 1.0, seed: int = 0, n: int = 256, max_patches: int = 3, height: float = 1.0):
+                 shortest: float = 1.0, seed: int = 0, n: int = 256, max_patches: int = 3, height: float = 1.0,
+                 chop: float = 0.0, align: float = 1.0, against: float = 1.0, peak: float = GAMMA,
+                 as_saved: bool = False):
         for name, v in (("wind", wind), ("fetch", fetch), ("shortest", shortest)):
             if not (math.isfinite(v) and v > 0):
                 raise ValueError(f"ocean: {name} must be more than 0")
         self.wind, self.fetch, self.depth = float(wind), float(fetch), max(float(depth), 0.0)
         self.angle, self.n, self.height = math.radians(direction), int(n), float(height)
+        self.as_saved = bool(as_saved)
+        self.chop, self.align, self.against, self.peak = float(chop), float(align), float(against), float(peak)
         wp = peak_frequency(self.wind, self.fetch)
         k = np.geomspace(1e-5, 1e4, 20000)
         self.k_peak = float(np.interp(wp, frequency(k, self.depth), k))
@@ -169,10 +190,39 @@ class Ocean:
         """Significant wave height [m] of the waves kept (four times the height's standard deviation)."""
         return 4.0 * math.sqrt(sum(float((np.abs(p.h0) ** 2).sum()) / 2.0 for p in self.patches))
 
-    def tables(self, t: float, deep: float) -> list[tuple[np.ndarray, np.ndarray]]:
-        """Per patch: the height (n, n) and the velocity (LEVELS, n, n, 3) at depths deep (l / (LEVELS - 1))^2 under
+    def tables(self, t: float, deep: float) -> tuple[np.ndarray, np.ndarray]:
+        """Per patch: the heights (patches, n, n) and the velocities (patches, LEVELS, n, n, 3) at depths deep (l / (LEVELS - 1))^2 under
         the moving surface."""
-        out = []
+        if self.as_saved:
+            return self._tables_as_saved(t, deep)
+        eta = np.empty((len(self.patches), self.n, self.n), np.float32)
+        vel = np.zeros((len(self.patches), LEVELS, self.n, self.n, 3), np.float32)
+        for i, p in enumerate(self.patches):
+            even, odd = p.parts(t)
+            kx, ky, k, w = (a[:, : p.c] for a in (p.kx, p.ky, p.k, p.w))
+            unit = w / np.maximum(k, 1e-12)
+            ways = np.stack([(unit * kx).astype(np.float32) * odd, (unit * ky).astype(np.float32) * odd,
+                             -1j * w.astype(np.float32) * odd])
+            depths = [deep * (lv / (LEVELS - 1)) ** 2 for lv in range(LEVELS)]
+            depths = [z for z in depths if p.k0 * z <= 9.0]  # (under it the longest wave is down to 1/8000)
+            left = np.array([(a, a, u) for a, u in (self._decay(k, z) for z in depths)], np.float32)
+            np.stack(list(np.moveaxis(p._sum(left * ways), 1, 0)), -1, out=vel[i, : len(depths)])
+            eta[i] = p.height(even, self.chop)
+        return eta, vel
+
+    def _tables_as_saved(self, t: float, deep: float) -> tuple[np.ndarray, np.ndarray]:
+        """``tables`` in the order of sums older files were made with: the last digits of a sum depend on it, and a splash
+        grows out of them. Do not tidy."""
+        from scipy.fft import ifft2
+
+        def real(m):
+            return 0.5 * (m + np.conj(np.roll(m[::-1, ::-1], 1, (0, 1))))
+
+        def fields(a, b=None):  # one in the real part, the other in the imaginary
+            out = ifft2((real(a) if b is None else real(a) + 1j * real(b)).astype(np.complex64), norm="forward", workers=-1)
+            return out.real, out.imag
+
+        etas, vels = [], []
         for p in self.patches:
             h = p.modes(t)
             inv = np.where(p.k > 0, 1.0 / np.maximum(p.k, 1e-12), 0.0)
@@ -180,17 +230,33 @@ class Ocean:
             m = h * p.w
             for lv in range(LEVELS):
                 z = deep * (lv / (LEVELS - 1)) ** 2
-                if p.k0 * z > 9.0:  # its longest wave is down to 1/8000 here
+                if p.k0 * z > 9.0:
                     break
                 along, up = self._decay(p.k, z)
-                vel[lv, ..., 0], vel[lv, ..., 1] = p.fields(m * along * p.kx * inv, m * along * p.ky * inv)
+                vel[lv, ..., 0], vel[lv, ..., 1] = fields(m * along * p.kx * inv, m * along * p.ky * inv)
                 rise = -1j * m * up
                 if lv == 0:
-                    vel[lv, ..., 2], eta = p.fields(rise, h)
+                    vel[lv, ..., 2], eta = fields(rise, h)
                 else:
-                    vel[lv, ..., 2] = p.field(rise)
-            out.append((np.ascontiguousarray(eta, np.float32), vel))
-        return out
+                    vel[lv, ..., 2] = fields(rise)[0]
+            etas.append(np.ascontiguousarray(eta, np.float32))
+            vels.append(vel)
+        return np.stack(etas), np.stack(vels)
+
+    def smooth(self, t: float):
+        """height(xy) at ``t``, read from the tables with cubics (the solver reads them with straight lines)."""
+        from scipy.ndimage import map_coordinates, spline_filter
+
+        tables = [spline_filter(p.height(p.parts(t)[0], self.chop).astype(np.float64), 3, mode="grid-wrap") for p in self.patches]
+
+        def height(xy):
+            xy = np.asarray(xy, np.float64)
+            out = np.zeros(len(xy))
+            for p, h in zip(self.patches, tables, strict=True):
+                out += map_coordinates(h, (xy * (p.n / p.size)).T % p.n, order=3, mode="grid-wrap", prefilter=False)
+            return out
+
+        return height
 
     def _decay(self, k, z):
         """How much of a wave's surface motion is left ``z`` under the surface: along it, and up and down."""
@@ -207,7 +273,16 @@ class Ocean:
     # -- at any place, every wave summed (exact; for tests, seeding and single points) ------------------------------
     def height_at(self, xy, t: float) -> np.ndarray:
         """Height [m] over still water at (m, 2) places."""
-        return self._sum(xy, t, lambda p: (p.modes(t),))[0]
+        out = np.zeros(len(np.asarray(xy).reshape(-1, 2)))
+        for p in self.patches:
+            m = p.modes(t)
+            if not self.chop:
+                out += self._sum(p, xy, m)[0]
+                continue
+            k = np.maximum(p.k, 1e-12)
+            h, hk, dx, dy, hx, hy = self._sum(p, xy, m, m * k, *(1j * m * a for a in (p.kx / k, p.ky / k, p.kx, p.ky)))
+            out += h + 0.5 * self.chop * (h * hk - dx * hx - dy * hy)
+        return out
 
     def velocity_at(self, xyz, t: float) -> np.ndarray:
         """(m, 3) velocity of the water at places ``xyz`` (z from still water; over the surface: the surface's)."""
@@ -240,21 +315,18 @@ class Ocean:
             d = np.minimum(d, self.depth)
         return d
 
-    def _sum(self, xy, t, parts):
+    @staticmethod
+    def _sum(p, xy, *modes):
+        """Real part of the sums of patch ``p``'s ``modes`` at places."""
         xy = np.asarray(xy, np.float64).reshape(-1, 2)
-        out = None
-        for p in self.patches:
-            use = np.abs(p.h0) > 0
-            ms = [m[use] for m in parts(p)]
-            kx, ky = p.kx[use], p.ky[use]
-            got = [np.empty(len(xy)) for _ in ms]
-            for a in range(0, len(xy), 1024):
-                q = xy[a : a + 1024]
-                e = np.exp(1j * (q[:, :1] * kx + q[:, 1:] * ky))
-                for g, m in zip(got, ms, strict=True):
-                    g[a : a + 1024] = (e @ m).real
-            out = got if out is None else [o + g for o, g in zip(out, got, strict=True)]
-        return out if out is not None else [np.zeros(len(xy))]
+        use = np.abs(p.h0) > 0
+        ms = np.stack([m[use] for m in modes], 1)
+        kx, ky = p.kx[use], p.ky[use]
+        out = np.empty((len(modes), len(xy)))
+        for a in range(0, len(xy), 1024):
+            q = xy[a : a + 1024]
+            out[:, a : a + 1024] = (np.exp(1j * (q[:, :1] * kx + q[:, 1:] * ky)) @ ms).real.T
+        return out
 
 
 def tank_bounds(lo, hi, dx: float) -> tuple[np.ndarray, np.ndarray]:
@@ -306,17 +378,12 @@ def layer_cells(lo, hi, dx: float, origin, wave: float) -> np.ndarray:
     return c[~inside]
 
 
-def _growing(length: float, first: float, n: int) -> np.ndarray:
-    """0 .. ``length`` in ``n`` steps, each longer than the last by one factor, the first about ``first`` long."""
-    if n * first >= length:
-        return np.linspace(0.0, length, n + 1)
-    lo, hi = 1.0, 2.0
-    for _ in range(60):  # sum of a geometric series = length
-        q = 0.5 * (lo + hi)
-        total = first * (q**n - 1.0) / (q - 1.0) if q > 1.0 + 1e-12 else first * n
-        lo, hi = (q, hi) if total < length else (lo, q)
-    at = np.concatenate([[0.0], np.cumsum(first * hi ** np.arange(n))])
-    return at * (length / at[-1])
+def in_chunks(tank, rec, kernel: str, count: int) -> None:
+    """Record ``kernel`` of ``tank`` (an OceanTank or Patches) over ``count`` items, a bounded number to a dispatch."""
+    from .core import CHUNK
+
+    for off in range(0, count, CHUNK):
+        rec.dispatch(tank.k[kernel], min(CHUNK, count - off), tank.core._push(0.0, off), barrier=off + CHUNK >= count)
 
 
 class OceanTank:
@@ -375,14 +442,14 @@ class OceanTank:
         raw = struct.pack("<9Q4i14fi", *[b[k].device_address for k in (
             "eta", "vel", "spare", "spare_sum", "want", "want_sum", "place", "cells", "count")],
             o.n, len(o.patches), LEVELS, self.places, *sizes, *self.lo, *self.hi[:2], float(self.hi[2]), self.deep,
-            o.depth, self.width, self.rate, float(inflow), int(self.floor_open))
+            o.depth, self.width, self.rate, float(inflow), int(self.floor_open)).ljust(256, b"\0")  # (tiled: 0)
         self.core.bufs["ocean_info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
-    def begin(self, dt: float) -> None:
-        """The ocean's height and velocity at the middle of the next ``dt`` seconds."""
+    def begin(self, dt: float) -> bool:
+        """The ocean's height and velocity at the middle of the next ``dt`` seconds. True: there is water to step."""
         tables = self.ocean.tables(self.time + 0.5 * dt, self.deep)
-        self.bufs["eta"].copy_from_numpy(np.stack([a for a, _ in tables]).view(np.uint8).ravel())
-        vel = np.stack([v for _, v in tables])
+        eta, vel = tables
+        self.bufs["eta"].copy_from_numpy(eta.view(np.uint8).ravel())
         self.bufs["vel"].copy_from_numpy(vel.view(np.uint8).ravel())
         # metres the tank's level is short of the sea's by the end of this call, made good over CATCH_UP
         level = float(self.sampler(self.ocean, self.time + 0.5 * dt, self.deep, tables=tables)(self.spots, True).mean())
@@ -391,6 +458,7 @@ class OceanTank:
         self._write_info(inflow)
         self.speed = abs(inflow) + float(sum(np.sqrt((v[0] ** 2).sum(-1)).max() for v in vel))
         self.rewind()
+        return True
 
     def rewind(self) -> None:
         self.bufs["count"].copy_from_numpy(np.array([self.calls * 4096, 0, 0, 0], np.uint32).view(np.uint8))
@@ -405,11 +473,7 @@ class OceanTank:
         self._go(rec, "fo_place", self.places)
         self._go(rec, "fo_fill", c.n)
 
-    def _go(self, rec, kernel: str, count: int) -> None:
-        from .core import CHUNK
-
-        for off in range(0, count, CHUNK):
-            rec.dispatch(self.k[kernel], min(CHUNK, count - off), self.core._push(0.0, off), barrier=off + CHUNK >= count)
+    _go = in_chunks
 
     def end(self, dt: float) -> None:
         got = self.bufs["count"].to_numpy().view(np.uint32)
@@ -418,68 +482,20 @@ class OceanTank:
         self.time += dt
         self.calls += 1
 
-    def _edge_gap(self, xy, inside, top, sea) -> np.ndarray:
-        """How far the tank's drawn surface stands over the sea it stands for, for each of ``xy``: measured with ``top``
-        (``sea``: the sea's heights) in a ring just inside the tank's sides, a little smoothed, and taken from the ring's nearest place."""
-        dx = self.core.dx
-        n = [max(int(round(float(self.hi[a] - self.lo[a]) / dx)), 8) for a in range(2)]
-        gaps = []  # x low, x high, y low, y high side
-        for a in range(2):
-            t = np.linspace(self.lo[1 - a] + RING * dx, self.hi[1 - a] - RING * dx, n[1 - a])
-            for wall in (self.lo[a] + RING * dx, self.hi[a] - RING * dx):
-                p = np.empty((len(t), 2))
-                p[:, a], p[:, 1 - a] = wall, t
-                z = self.hi[2] + sea(p, True)
-                g = top(p, z) - z
-                ok = np.isfinite(g)
-                g = np.interp(t, t[ok], g[ok]) if ok.any() else np.zeros(len(t))
-                g = np.convolve(np.pad(g, 2, mode="edge"), np.full(5, 0.2), mode="valid")
-                gaps.append(np.interp(xy[:, 1 - a], t, g))
-        d = np.maximum(inside, 0.0)  # by how near each side is to the tank's nearest place, so that the corners blend
-        w = 1.0 / (d + 0.25 * dx) ** 2
-        return (np.stack(gaps, 1) * w).sum(1) / w.sum(1)
+    def cell_mask(self) -> tuple[np.ndarray, np.ndarray]:
+        """(first cell, mask of the cell columns that are simulated)."""
+        a, b = (np.round(v[:2] / self.core.dx).astype(np.int64) for v in (self.lo, self.hi))
+        return a, np.ones(tuple(b - a), bool)
 
-    def sheet(self, extent: float, most: int = 560, top=None) -> tuple[np.ndarray, np.ndarray]:
-        """Points and triangles of the sea's surface now, ``extent`` metres round the tank and OVERLAP cells into it: a
-        grid half a cell fine at the tank, coarser with distance, of about ``most`` points a side. ``top(xy, z)``: the
-        height of the tank's drawn surface near ``z`` (nan: none there), which the sea then comes to at the tank."""
-        dx = self.core.dx
-        over = min(OVERLAP * dx, 0.25 * float((self.hi - self.lo)[:2].min()))
-        axes = []
-        for a in range(2):
-            i, o = self.lo[a] + over, self.hi[a] - over  # (whole steps, so the hole fits the tank)
-            m = min(max(math.ceil(2.0 * (o - i) / dx), 1), most // 2)
-            first = (o - i) / m
-            n = min(max((most - m) // 2, 8), math.ceil((extent + over) / first))
-            away = _growing(extent + over, first, n)
-            axes.append((np.concatenate([(i - away)[:0:-1], np.linspace(i, o, m + 1), (o + away)[1:]]), n, m))
-        (gx, nx, mx), (gy, ny, my) = axes
-        xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
+    def sheet(self, extent: float, most: int = 560, top=None):
+        """The sea's surface now, ``extent`` metres round the tank (flip/sheet.py). ``top(xy, z)``: the height of the
+        tank's drawn surface near ``z`` (nan: none there)."""
+        from .sheet import build
+
         sea = self.sampler(self.ocean, self.time, self.deep)
-        z = sea(xy, True)
-        # it comes to the tank's drawn surface outside, and dives under it over the overlap: no lip where they meet
-        inside = np.stack([xy[:, 0] - self.lo[0], self.hi[0] - xy[:, 0], xy[:, 1] - self.lo[1], self.hi[1] - xy[:, 1]], 1)
-        q = np.clip(1.0 - np.hypot(*np.maximum(-np.minimum(inside[:, ::2], inside[:, 1::2]), 0.0).T) / (EASE * dx), 0.0, 1.0)
-        near = q > 0.0
-        if top is not None:
-            z[near] += (q * q * (3.0 - 2.0 * q))[near] * self._edge_gap(xy[near], inside[near], top, sea)
-        z = z - DIVE * dx * np.clip(inside.min(1) / over, 0.0, 1.0)
-        i, j = (g.ravel() for g in np.meshgrid(np.arange(len(gx) - 1), np.arange(len(gy) - 1), indexing="ij"))
-        out = ~((i >= nx) & (i < nx + mx) & (j >= ny) & (j < ny + my))
-        a = (i * len(gy) + j)[out]
-        b, c, d = a + len(gy), a + len(gy) + 1, a + 1
-        tris = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]).astype(np.int32)
-        pts = np.column_stack([xy, self.hi[2] + z])
-        # the hole's rim hangs down: the simulated surface never meets the sheet to the millimetre, and the slit would
-        # show the sky under the sea
-        rim = np.concatenate([np.arange(nx, nx + mx) * len(gy) + ny, (nx + mx) * len(gy) + np.arange(ny, ny + my),
-                              np.arange(nx + mx, nx, -1) * len(gy) + ny + my, nx * len(gy) + np.arange(ny + my, ny, -1)])
-        m = len(rim)  # (points of its own, so the sea's shading does not bend towards it)
-        top, low = np.arange(m) + len(pts), np.arange(m) + len(pts) + m
-        pts = np.concatenate([pts, pts[rim], pts[rim] - (0.0, 0.0, RIM * dx)])
-        nxt, low_nxt = np.roll(top, -1), np.roll(low, -1)
-        tris = np.concatenate([tris, np.stack([top, nxt, low_nxt], 1), np.stack([top, low_nxt, low], 1)])
-        return pts.astype(np.float32), tris.astype(np.int32)
+        first, mask = self.cell_mask()
+        return build(lambda xy: self.hi[2] + sea(xy, True), self.core.dx, self.lo[:2] - extent, self.hi[:2] + extent,
+                     first, mask, top, most)
 
     @staticmethod
     def sampler(ocean: Ocean, t: float, deep: float, tables=None):
@@ -500,7 +516,7 @@ class OceanTank:
 
         def height(x):
             eta = np.zeros(len(x))
-            for p, (h, _) in zip(ocean.patches, tables, strict=True):
+            for p, h in zip(ocean.patches, tables[0], strict=True):
                 for a, b, w in corners(p, x[:, :2]):
                     eta += w * h[a, b]
             return eta
@@ -514,7 +530,7 @@ class OceanTank:
             l0 = np.minimum(lv.astype(int), LEVELS - 2)
             f = np.clip((lv**2 - l0**2) / (2 * l0 + 1), 0.0, 1.0)
             out = np.zeros((len(x), 3))
-            for p, (_, v) in zip(ocean.patches, tables, strict=True):
+            for p, v in zip(ocean.patches, tables[1], strict=True):
                 for a, b, w in corners(p, x[:, :2]):
                     out += w[:, None] * ((1 - f)[:, None] * v[l0, a, b] + f[:, None] * v[l0 + 1, a, b])
             return out

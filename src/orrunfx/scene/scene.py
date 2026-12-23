@@ -30,6 +30,9 @@ Vec3 = tuple[float, float, float]
 Vec2 = tuple[float, float]
 
 
+NO_BED = 10_000.0  # m: how far down the ground is under a sea so deep that waves do not feel its bed
+
+
 @dataclass
 class Settings:
     fps: float = 24.0
@@ -57,6 +60,9 @@ class Settings:
     # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
     # before format 24. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"
+    # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
+    # False in files saved before format 32: there the Water's box is the piece of sea simulated, as saved.
+    open_water: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -81,7 +87,7 @@ class RenderSettings:
     max_bounces: int = 8
     seed: int = 0
     output: str = "renders/shot_####.exr"
-    active_camera: str = ""  # format 32: the Camera node in use (docs/CAMERAS.md); "" = the camera below
+    active_camera: str = ""  # format 33: the Camera node in use (docs/CAMERAS.md); "" = the camera below
     camera: dict | None = None  # {"eye": [x, y, z], "target": [x, y, z], "fov": vertical degrees}
     # format 14: motion blur (open time in frames, centred on the frame) and colour management (OCIO view, display)
     motion_blur: bool = False
@@ -102,7 +108,7 @@ class RenderSettings:
     glare_size: float = 0.03
     glare_streaks: int = 0
     glare_angle: float = 0.0
-    # format 32 (docs/CAMERAS.md): everything else about the frame, film, light paths, colour and files that differs from
+    # format 33 (docs/CAMERAS.md): everything else about the frame, film, light paths, colour and files that differs from
     # its default (core/render_options.py OPTIONS)
     options: dict[str, Any] = field(default_factory=dict)
     viewing: dict[str, Any] = field(default_factory=dict)  # what the view through a camera shows (core/view_options.py)
@@ -889,6 +895,7 @@ class MpmBody:
 
 
 LIQUID_SHAPES = ("box", "sphere")
+FLOWS = ("body", "spring", "drain", "rain", "lake")  # what a water is: a body, or part of a river
 
 
 @dataclass
@@ -902,11 +909,28 @@ class LiquidBody:
     thin as the grid allows), ``tension`` [N/m] pulls its surface tight (water 0.072; it only shows on drops and
     ripples a few cells across), and ``contact_angle`` [degrees] is how it then meets walls: under 90 it wets them,
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
-    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 cuts the body out
-    of a wind-blown sea (flip/ocean.py): its box is the piece simulated, its top still water's level, and the sides and
-    floor move as the waves do; the wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
+    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 makes it a
+    wind-blown sea (flip/ocean.py): the box's top is still water's level, and full water places itself round the things
+    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 32
+    (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
-    the box."""
+    the box, with ``whitecaps`` (1: as much of it as such a wind covers). The waves' shape: ``ocean_height`` scales them,
+    ``ocean_chop`` sharpens their crests (1 as at sea, 0 round), waves under ``ocean_shortest`` [m] are left out (0: only
+    those the cells can't hold), ``ocean_alignment`` keeps them to the wind's direction (1 as at sea, 0 every way alike),
+    ``ocean_against`` is the share kept of those running into the wind, and ``ocean_peak`` how much of the sea is waves of
+    one length (3.3 growing, 1 a sea the wind has long blown over).
+
+    Foam starts where the water moves faster than ``foam_speed`` [m/s]; its bubbles rise at ``foam_rise`` [m/s]; there are
+    at most ``foam_most`` specks, and ``foam_spray`` and ``foam_bubbles`` off leave those kinds out of the picture. Water
+    crosses at most ``step_cells`` cells a step, in at most ``most_steps`` steps a frame (0: as many as that takes). The
+    drawn surface lies ``surface_radius`` particle spacings out, is smoothed by ``surface_smooth`` (0 to 1) and has
+    ``surface_detail`` times the usual four cells to a cell of water.
+
+    ``flow`` other than "body" makes it part of a river or flood (flip/flood.py), water that runs over the ground and
+    is only simulated in full where it falls, breaks or meets something: a "spring" gives ``flow_rate`` [m3/s] over the
+    disc the box is wide, a "drain" takes it, "rain" falls over the box at ``flow_rate`` [mm/h], and a "lake" fills the
+    hollow it stands in to the box's top (only the box, where the ground holds no lake). ``roughness`` is the ground's (Manning's n: 0.015 concrete, 0.03 a clean
+    channel, 0.05 a rocky brook), ``map_cell`` [m] the height map's cell (0: four times ``cell``)."""
 
     name: str
     shape: str = "box"
@@ -930,6 +954,28 @@ class LiquidBody:
     ocean_direction: float = 0.0
     ocean_depth: float = 0.0
     ocean_extent: float = 50.0
+    ocean_reach: float = 0.0
+    whitecaps: float = 1.0
+    ocean_height: float = 1.0
+    ocean_chop: float = 1.0
+    ocean_shortest: float = 0.0
+    ocean_alignment: float = 1.0
+    ocean_against: float = 1.0
+    ocean_peak: float = 3.3
+    foam_speed: float = 0.6
+    foam_rise: float = 0.25
+    foam_most: int = 200_000
+    foam_spray: bool = True
+    foam_bubbles: bool = True
+    step_cells: float = 1.0
+    most_steps: int = 500
+    surface_radius: float = 1.2
+    surface_smooth: float = 0.9
+    surface_detail: float = 1.0
+    flow: str = "body"
+    flow_rate: float = 1.0
+    roughness: float = 0.035
+    map_cell: float = 0.0
 
 
 WEATHER_FALL = ("none", "rain", "snow", "clouds")
@@ -1266,6 +1312,17 @@ class Scene:
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""
         return [*self.rigid_boxes, *self.animated_boxes]
+
+    def ground_height(self) -> float:
+        """Where the ground lies when there is no tank [m]: 0, but in open sea its bed (far down when that is deep)."""
+        if self.settings.open_water:
+            river = [b.ground for b in self.liquid_bodies if b.flow != "body"]
+            if river and not any(river):  # (one part with ground holds the river, as it does its water)
+                return -NO_BED
+            for b in self.liquid_bodies:
+                if b.ocean_wind > 0:
+                    return float(b.hi[2]) - (float(b.ocean_depth) if b.ocean_depth > 0 else NO_BED)
+        return 0.0
 
     # -- serialization ----------------------------------------------------
     def to_dict(self) -> dict[str, Any]:

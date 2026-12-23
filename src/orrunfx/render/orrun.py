@@ -315,7 +315,7 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None) -> None:
+    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None) -> None:
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         if not len(tris):
             return
@@ -328,7 +328,7 @@ class _Builder:
                 self._grow(used)
                 return
             mat = self.look(text, name, used.min(0), used.max(0), {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in attrs.items()}, like=mat)
-        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat).attrs = attrs or None
+        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals).attrs = attrs or None
         self._grow(used)
 
     def fill(self, text: str, name: str, pts, tris) -> bool:
@@ -698,18 +698,21 @@ def _mpm(b: _Builder) -> None:
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
-    from ..solvers.liquid import FOAM, FOAM_COLOUR, SEA, body_of
+    from ..core.character_view import vertex_normals
+    from ..solvers.liquid import CAPS, FOAM, FOAM_COLOUR, RIVER, SEA, body_of
     from ..solvers.weather import owner
 
     seas = getattr(snap, "seas", None) or {}
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
         if owner(body_of(name)) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
             white = name.endswith(FOAM)
-            look = DEEP_WATER if name + SEA in seas else WATER  # (seen through, a tank in the sea is a block of glass)
+            look = DEEP_WATER if name + SEA in seas or name + RIVER in seas else WATER  # (seen through, a tank in the sea is a block of glass)
             b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(look))
     for name, (pts, tris) in seas.items():
         if body_of(name) not in b.shot.hidden:
-            b.mesh(name, pts, tris, b.material(DEEP_WATER))
+            white = name.endswith(CAPS)
+            b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER),
+                   normals=vertex_normals(pts, tris))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
@@ -909,9 +912,9 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
-    from ..solvers.liquid import body_of
+    from ..solvers.liquid import SEA, body_of
 
-    if any(body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
+    if any(n.endswith(SEA) and body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
         return  # (open sea: a floor at its still level would cut through the waves)
     from orrunrender.look import material_from_look
 
@@ -1087,7 +1090,7 @@ class Settings:
     glare_size: float = 0.03
     glare_streaks: int = 0
     glare_angle: float = 0.0
-    options: dict = field(default_factory=dict)  # format 32: core/render_options.py
+    options: dict = field(default_factory=dict)  # format 33: core/render_options.py
 
     @staticmethod
     def of(d) -> Settings:

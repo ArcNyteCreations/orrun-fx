@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 32
+FORMAT_VERSION = 33
 
 
 class FormatError(ValueError):
@@ -316,7 +316,26 @@ def _v30_to_v31(d: dict) -> dict:
 
 
 def _v31_to_v32(d: dict) -> dict:
-    """Format 32: camera nodes, ``render.active_camera``, ``render.options`` and ``render.viewing`` (docs/CAMERAS.md), a render camera's ``lens``, and
+    """Format 32: the sea's full water places itself round what is in it, with the faster pressure solve
+    (``settings.open_water``). In older files the Water's box was the piece of sea simulated; there it stays so."""
+    if d.get("settings") is None:
+        d["settings"] = {}
+    if isinstance(d["settings"], dict):
+        d["settings"].setdefault("open_water", False)
+    old = {"ocean_chop": 0.0, "most_steps": 0}  # round waves, and as many steps as the water asks for
+    g = d.get("graph")
+    nodes = g.get("nodes") if isinstance(g, dict) else None
+    rows = [n.get("params") for n in (nodes.values() if isinstance(nodes, dict) else nodes or [])
+            if isinstance(n, dict) and n.get("type") == "liquid_body"]
+    for b in (*rows, *(d.get("liquid_bodies") or [])):
+        if isinstance(b, dict):
+            for k, v in old.items():
+                b.setdefault(k, v)
+    return d
+
+
+def _v32_to_v33(d: dict) -> dict:
+    """Format 33: camera nodes, ``render.active_camera``, ``render.options`` and ``render.viewing`` (docs/CAMERAS.md), a render camera's ``lens``, and
     the object settings that renders read from now on (WAKING). Older files stored those while they did nothing, so what they
     hold is taken out: an old shot renders as it always did. Settings of the viewport stay."""
     r = d.get("render")
@@ -335,7 +354,7 @@ def _v31_to_v32(d: dict) -> dict:
     return d
 
 
-# settings that change a render, which format 31 kept and nothing read (scene/object_props.py)
+# settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
 
@@ -371,7 +390,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     28: ("buckles hanging on cloth keep the solver of older files (VBD)", _v28_to_v29),
     29: ("value and material nodes (none in older files)", _v29_to_v30),
     30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
-    31: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v31_to_v32),
+    31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
+    32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
 }
 
 

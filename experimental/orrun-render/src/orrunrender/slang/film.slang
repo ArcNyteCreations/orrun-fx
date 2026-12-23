@@ -1897,6 +1897,7 @@ void film_body(uint3 tid)
                         ng = fnr.ng;
                         n = fnr.n;
                     }
+                    else if (h.kind == 1 && R.g_has_vn != 0) n = mesh_shading_normal(h.prim, x, ng, d);
                     eps = h.eps;
 #if FEAT_GRAPH
                     if (mg_on)

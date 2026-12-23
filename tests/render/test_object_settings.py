@@ -105,7 +105,7 @@ def test_a_final_render_holds_them_too(engine, tmp_path, monkeypatch):
 
 
 def test_an_older_file_renders_as_it_did():
-    """Files up to format 31 kept these settings while nothing read them: what a render would now obey is cleared."""
+    """Files up to format 32 kept these settings while nothing read them: what a render would now obey is cleared."""
     from pathlib import Path
 
     e = Engine()
