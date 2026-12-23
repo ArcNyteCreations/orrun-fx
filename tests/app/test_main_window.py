@@ -291,6 +291,32 @@ def test_sound_material_is_a_drop_down_that_edits_the_box(app, window):
     assert window.engine.get_param("heavy", "sound_material") == "wood"
 
 
+def test_a_force_from_the_window(app, window):
+    """Wind and a magnet land in the outliner, are drawn in the viewport and their settings show."""
+    window.new_scene()
+    wait(app, lambda: not window.busy)
+    window.add_force("wind")
+    wait(app, lambda: not window.busy)
+    window.add_force("magnet")
+    wait(app, lambda: not window.busy)
+    names = [f.name for f in window.engine.scene.forces]
+    assert len(names) == 2
+    top = [window.outliner.topLevelItem(i).text(0) for i in range(window.outliner.topLevelItemCount())]
+    assert "Forces" in top
+    window.select(names[0])
+    app.processEvents()
+    drawn = window.viewport.force_lines()
+    assert len(drawn) == 2 and {token for _pts, (token, _s) in drawn} == {"select", "geo.points"}
+    window._edit(names[0], "speed", None, 12.0)
+    wait(app, lambda: not window.busy)
+    assert window.engine.get_param(names[0], "speed") == 12.0
+    window.viewport.hidden = {names[1]}
+    assert len(window.viewport.force_lines()) == 1
+    window.undo()
+    wait(app, lambda: not window.busy)
+    assert window.engine.get_param(names[0], "speed") != 12.0
+
+
 def test_pyro_preset_from_the_window(app, window):
     """A smoke preset lands in the outliner, its panels show, and the ride-on name is a text field."""
     from PySide6.QtWidgets import QLineEdit

@@ -19,10 +19,11 @@ import numpy as np
 from ..simkit import device as simdev
 from ..simkit.prims import HashGrid, Kernels, Mesh, buffer
 from ..simkit.readback import fetch
+from ..coupling.forces import FEELS
 from .cloth_contact import ClothBase
 from .contact import ContactParams
 from .heat import CHAR_FULL, CHAR_TIME, SINGE_ON, Heat
-from .solver import AIR_VISCOSITY, FibreSolver
+from .solver import AIR_VISCOSITY, WHO, FibreSolver
 from .wet import CLUMP_TIME, Wet
 
 ENTRIES = ("hr_fibre", "hr_wake", "hr_box_clear", "hr_box", "hr_lattice", "hr_cells", "hr_scatter", "hr_rest_packing",
@@ -195,7 +196,8 @@ class SlangFibreSolver(FibreSolver):
         dev = simdev.sim_device()
         rp = Replay(dev)
         self.sim = SimpleNamespace(dev=dev, rp=rp, k=Kernels.get(rp, "hair.slang", ENTRIES), info=buffer(dev, INFO.size),
-                                   recs={}, dummy=buffer(dev, 64, np.zeros(16, np.float32)), liquid=None, made_for=None)
+                                   recs={}, dummy=buffer(dev, 64, np.zeros(16, np.float32)), liquid=None, made_for=None,
+                                   blow=None)
         super().__init__(*args, **kw)
         self.sim.band = buffer(dev, 24 * self.S * self.n)
 
@@ -332,7 +334,10 @@ class SlangFibreSolver(FibreSolver):
             r.k.update(Kernels.get(r.rp, "hair_gas.slang", GAS_ENTRIES))
         pl = r.plan()
         b = lambda a: a.buf.b  # noqa: E731
-        pl.add("hair_wind", n, g.addr, p=(g["u"], g["v"], g["w"], b(self.x), b(self._wind_pt)), i=(n,))
+        f = self.air_forces
+        blown = f is not None and f.has_air(WHO)
+        pl.add("hair_wind", n, g.addr, p=(g["u"], g["v"], g["w"], b(self.x), b(self._wind_pt), *((f.buffer(r.dev), *([] if self.wet is None else [b(self.wet.phi)])) if blown else ())),
+               i=(n, WHO if blown else 0, FEELS["smoke"], int(self.wet is not None), self.force_row))
         if "temperature" in gas.channels:
             if self.heat is None:
                 self.heat = Heat(self, self._dens)
@@ -340,6 +345,19 @@ class SlangFibreSolver(FibreSolver):
                                              b(self.heat._rho_c), b(self.heat.T), b(self.heat.char)),
                    s=(h, SINGE_ON, CHAR_FULL, CHAR_TIME), i=(n,))
         pl.run()
+
+    def _reader(self):
+        """What reads the force objects at the points."""
+        from ..coupling.forces_gpu import PointForces
+
+        if self.sim.blow is None or self.sim.blow.field is not self.air_forces:
+            self.sim.blow = PointForces(self.sim.dev, self.air_forces, WHO, rp=self.sim.rp)
+        return self.sim.blow
+
+    def _blow(self) -> None:
+        """The wind of force objects at the points, where no gas is coupled."""
+        self._reader().run("fp_wind", self.S * self.n, x=self.x.buf.b, out=self._wind_pt.buf.b, row=self.force_row,
+                           v=None if self.wet is None else self.wet.phi.buf.b, rows=int(self.wet is not None))
 
     def _sample_warp(self, field, h: float) -> None:
         import warp as wp
@@ -350,7 +368,7 @@ class SlangFibreSolver(FibreSolver):
         vec: Any = lambda a: wp.array(a.numpy(), dtype=wp.vec3, device=dev)  # noqa: E731
         x, wind = vec(self.x), wp.zeros(self.S * self.n, dtype=wp.vec3, device=dev)
         sample_wind(field, x, wind)
-        self._wind_pt.assign(wind.numpy())
+        self._wind_pt.assign(wind.numpy() + self._force_wind(self.x.numpy()))
         if field.temperature is None:
             return
         if self.heat is None:
@@ -383,6 +401,7 @@ class SlangFibreSolver(FibreSolver):
     def step(self, dt: float) -> None:
         """Advance ``dt`` seconds in ``substeps`` substeps."""
         p, b, field = self.p, self.body, self.air_field
+        blown = field is not None or self.air_forces is not None
         h = dt / p.substeps
         world = (tuple(p.gravity), tuple(p.wind), float(p.air))
         wake = self._world is not None and world != self._world
@@ -392,14 +411,19 @@ class SlangFibreSolver(FibreSolver):
         if self.wet is not None and self.liquid is not None:
             self._take_liquid()
         for k in range(p.substeps):
-            sleep_on = p.sleep and self.heat is None and self.wet is None
+            pushed = self._pushed()
+            sleep_on = p.sleep and self.heat is None and self.wet is None and not pushed
             moved = b is not None and (not np.array_equal(self.body_pos, self._body_old[0])
                                        or not np.array_equal(self.body_rot, self._body_old[1]))
             if field is not None:
                 self._sample_air(field, h)
-            if k < 2 or field is not None:  # from the third substep on, nothing in it changes
-                self._write_info(h, wake or moved, sleep_on, field is not None)
-            rest = p.substeps - k if k >= 2 and field is None else 1  # the ones left are all alike: one submit
+            elif blown:
+                self._blow()
+            if pushed:
+                self._reader().run("fp_kick", self.S * self.n, x=self.x.buf.b, v=self.v.buf.b, dt=h, row=self.force_row)
+            if k < 2 or blown:  # from the third substep on, nothing in it changes
+                self._write_info(h, wake or moved, sleep_on, blown)
+            rest = p.substeps - k if k >= 2 and not blown else 1  # the ones left are all alike: one submit
             self._recording("step", k == 0, sleep_on, rest).submit()
             wake = False
             self._body_old = (self.body_pos.copy(), self.body_rot.copy())

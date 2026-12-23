@@ -183,11 +183,22 @@ def _pins(scene, g: Group) -> list[tuple[str, str]]:
     return out
 
 
+def _force_on(scene, g: Group) -> str:
+    """The first force object that acts on cloth of this group, or ''."""
+    from ..coupling.forces import feels
+
+    mine = [o for o in (*scene.garments, *scene.straps) if o.name in g.items]
+    return next((f.name for f in getattr(scene, "forces", ()) if f.cloth and feels(f, mine)), "")
+
+
 def _two_way_reason(scene, g: Group) -> str:
     """Why this group needs the two-way solver (VBD), or ''. Rigid hardware rides on it; a rigid body, hair, field
     part or gas domain that can reach its bounds pushes on it or is pushed back."""
     if g.hardware:
         return f"rigid parts ride on it ({g.hardware[0]})"
+    force = _force_on(scene, g)
+    if force:
+        return f"the force {force} acts on it"
     rules = [r for r in scene.coupling if r["target"] == "cloth" or r["source"] == "cloth"]
     if not rules:
         return ""
@@ -229,6 +240,8 @@ def _flesh_reason(scene) -> str:
 
 def _nedo_ok(scene, g: Group, preview: bool) -> bool:
     if not preview or scene.settings.repeatable:
+        return False
+    if _force_on(scene, g):
         return False
     from ..core.simulation import default_device
 
