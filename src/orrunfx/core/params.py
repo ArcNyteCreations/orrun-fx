@@ -246,7 +246,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                help="Fresh water's foam goes in 1 to 3 seconds, the sea's stays 5 to 20"),
         "ocean_wind": ParamSpec("Ocean wind", "m/s", 0.0, 60.0, 0.0, 30.0, 0.5, 1,
                                 help="Over 0 the water is a piece of open sea with this wind's waves (10 fresh, 20 a "
-                                     "gale); its top is still water's level. Waves need a box a wave or so wide"),
+                                     "gale); its box only says where still water's level is (its top) and where "
+                                     "the sea is drawn round. Full water comes by itself where something floats"),
         "ocean_fetch": ParamSpec("Wind's run", "km", 0.05, 5000.0, 1.0, 500.0, 1.0, 1,
                                  help="How far the wind has blown over the water: longer makes higher, longer waves"),
         "ocean_direction": ParamSpec("Wind direction", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 0,
@@ -255,6 +256,57 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                  help="Shallow water lowers and steepens the waves; 0 is deep sea"),
         "ocean_extent": ParamSpec("Sea drawn", "m", 0.0, 5000.0, 0.0, 200.0, 1.0, 1,
                                   help="How far the open sea is drawn round the simulated piece"),
+        "ocean_reach": ParamSpec("Full water round things", "m", 0.0, 500.0, 0.0, 50.0, 0.5, 1,
+                                 help="How far round each thing in the sea water is fully simulated; 0 picks it by "
+                                      "the thing's size"),
+        "whitecaps": ParamSpec("Whitecaps", "", 0.0, 10.0, 0.0, 3.0, 0.1, 2,
+                               help="Foam where the open sea's waves break: 1 covers as much of it as this wind does "
+                                    "at sea, 0 none"),
+        "ocean_height": ParamSpec("Wave height", "", 0.0, 10.0, 0.0, 3.0, 0.05, 2,
+                                  help="Scales every wave: 1 is what this wind raises"),
+        "ocean_chop": ParamSpec("Choppiness", "", 0.0, 3.0, 0.0, 2.0, 0.05, 2,
+                                help="Sharper crests and flatter troughs: 1 as at sea, 0 round waves"),
+        "ocean_shortest": ParamSpec("Smallest wave", "m", 0.0, 1000.0, 0.0, 20.0, 0.1, 2,
+                                    help="Leaves out waves shorter than this; 0 keeps all the cells can hold (8 cells long)"),
+        "ocean_alignment": ParamSpec("Waves follow the wind", "", 0.0, 50.0, 0.0, 5.0, 0.1, 2,
+                                     help="1 as measured at sea, 0 every way alike, more: long parallel crests"),
+        "ocean_against": ParamSpec("Waves against the wind", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
+                                   help="Share kept of the waves that run into the wind: 1 as at sea, 0 none"),
+        "ocean_peak": ParamSpec("Peak sharpness", "", 1.0, 20.0, 1.0, 7.0, 0.1, 1,
+                                help="How alike the big waves are: 3.3 a growing sea, 1 a mixed one after days of wind, 7 "
+                                     "nearly a swell"),
+        "foam_speed": ParamSpec("Foam starts at", "m/s", 0.01, 100.0, 0.1, 5.0, 0.05, 2,
+                                help="Slower water makes no foam, bubbles or spray; lower for small, close shots"),
+        "foam_rise": ParamSpec("Bubbles rise", "m/s", 0.0, 10.0, 0.0, 1.0, 0.01, 2,
+                               help="How fast bubbles come up: millimetre ones 0.25"),
+        "foam_most": ParamSpec("Most foam", "", 64, 5_000_000, 10_000, 1_000_000, 10_000, 0, integer=True,
+                               help="Specks of foam, bubbles and spray there can be at once"),
+        "foam_spray": ParamSpec("Show spray", toggle=True, help="Draw the foam's fine spray in the air"),
+        "foam_bubbles": ParamSpec("Show bubbles", toggle=True, help="Draw the bubbles under the surface"),
+        "step_cells": ParamSpec("Cells a step", "", 0.1, 5.0, 0.25, 3.0, 0.05, 2,
+                                help="How far water may move in one step: less is more exact and slower, more is quicker "
+                                     "and rougher"),
+        "most_steps": ParamSpec("Most steps a frame", "", 0, 100_000, 0, 1000, 10, 0, integer=True,
+                                help="Holds a frame to this many steps however fast the water is; 0: no limit"),
+        "surface_radius": ParamSpec("Surface thickness", "", 0.3, 4.0, 0.6, 2.0, 0.05, 2,
+                                    help="How far outside its particles the drawn surface lies, in particle spacings: more "
+                                         "joins thin sheets, less thins them"),
+        "surface_smooth": ParamSpec("Surface smoothing", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
+                                    help="1 smooth, 0 shows every particle's lump"),
+        "surface_detail": ParamSpec("Surface detail", "", 0.25, 4.0, 0.5, 2.0, 0.25, 2,
+                                    help="Finer or coarser drawn surface than the usual four cells to one of the water's"),
+        "flow": ParamSpec("Water is a", choices=("body", "spring", "drain", "rain", "lake"),
+                          help="body: the box full of water. The others make a river or flood that runs over the ground: "
+                               "a spring pours in, a drain takes out, rain falls over the box, a lake fills its hollow "
+                               "to the box's top"),
+        "flow_rate": ParamSpec("Flow", "m³/s, rain mm/h", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
+                               help="How much a spring gives or a drain takes (a brook 1, a small river 20); for rain "
+                                    "millimetres an hour (heavy 50)"),
+        "roughness": ParamSpec("Ground's roughness", "", 0.0, 1.0, 0.01, 0.1, 0.005, 3,
+                               help="How the ground slows a river (Manning's n): concrete 0.015, a clean channel 0.03, "
+                                    "a rocky brook 0.05"),
+        "map_cell": ParamSpec("River map cell", "m", 0.0, 100.0, 0.0, 2.0, 0.05, 3,
+                              help="Detail of a river where it is not fully simulated; 0: four times the cell size"),
         "ground": ParamSpec("Ground", toggle=True,
                             help="The ground (z = 0) holds the water when there is no tank"),
         "kill_height": ParamSpec("Kill height", "m", -100_000.0, 100_000.0, -200.0, 0.0, 1.0, 1,

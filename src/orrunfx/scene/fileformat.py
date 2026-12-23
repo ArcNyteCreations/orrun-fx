@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 31
+FORMAT_VERSION = 32
 
 
 class FormatError(ValueError):
@@ -315,6 +315,25 @@ def _v30_to_v31(d: dict) -> dict:
     return d
 
 
+def _v31_to_v32(d: dict) -> dict:
+    """Format 32: the sea's full water places itself round what is in it, with the faster pressure solve
+    (``settings.open_water``). In older files the Water's box was the piece of sea simulated; there it stays so."""
+    if d.get("settings") is None:
+        d["settings"] = {}
+    if isinstance(d["settings"], dict):
+        d["settings"].setdefault("open_water", False)
+    old = {"ocean_chop": 0.0, "most_steps": 0}  # round waves, and as many steps as the water asks for
+    g = d.get("graph")
+    nodes = g.get("nodes") if isinstance(g, dict) else None
+    rows = [n.get("params") for n in (nodes.values() if isinstance(nodes, dict) else nodes or [])
+            if isinstance(n, dict) and n.get("type") == "liquid_body"]
+    for b in (*rows, *(d.get("liquid_bodies") or [])):
+        if isinstance(b, dict):
+            for k, v in old.items():
+                b.setdefault(k, v)
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -347,6 +366,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     28: ("buckles hanging on cloth keep the solver of older files (VBD)", _v28_to_v29),
     29: ("value and material nodes (none in older files)", _v29_to_v30),
     30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
+    31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
 }
 
 

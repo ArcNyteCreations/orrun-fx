@@ -317,4 +317,4 @@ def pit_of(scene) -> Pit | None:
 
 
 def floor_height(scene) -> float:
-    return float(scene.tank.lo[2]) if scene.tank is not None else 0.0
+    return float(scene.tank.lo[2]) if scene.tank is not None else scene.ground_height()
