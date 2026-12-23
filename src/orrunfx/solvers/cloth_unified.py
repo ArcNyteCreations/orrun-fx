@@ -98,6 +98,7 @@ class UnifiedClothSolver(ClothSolver):
     core: SolidCore
     rigid: Any  # solid.rigid.RigidSet when the cloth holds pieces, else None
     _imp_acc: Any
+    _blow: Any  # the force objects' wind on the points (coupling.forces_gpu), None until one blows
     _air_j: Any
 
     def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 60,

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -122,7 +123,7 @@ class MpmSolver:
 
         self.device = device
         self.scene = scene
-        self._wind = None  # the scene's force objects (coupling.forces.ForceField)
+        self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 24+: couples to water and air
         self._listener = None
         self.bodies: list[MpmBody] = [b for b in scene.mpm_bodies if b.solver == self.name]
@@ -282,8 +283,8 @@ class MpmSolver:
         pull = field.top_pull(who) if field.has_pull(who) and self._grains[:, 2].any() else 0.0
         top = field.top_speed(who) if air else 0.0
         # the most a grain picks up in the call: Newton's drag at the full speed, and all of it where the force stirs
-        gain = dt * 0.33 * AIR_DENSITY * float((self._grains[:, 1] / self._grains[:, 0]).max()) * top
-        gain = gain + dt * 18.0 * 1.81e-5 * float((self._grains[:, 1] ** 2 / self._grains[:, 0]).max())
+        gain = dt * 0.33 * AIR_DENSITY * float(np.max(self._grains[:, 1] / self._grains[:, 0])) * top
+        gain = gain + dt * 18.0 * 1.81e-5 * float(np.max(self._grains[:, 1] ** 2 / self._grains[:, 0]))
         gain *= field.top_grip(who)
         speed = field.top_speed(who) if field.stirs(who) else top * gain / (1.0 + gain)
         self.c.force_with(air, pull, speed)

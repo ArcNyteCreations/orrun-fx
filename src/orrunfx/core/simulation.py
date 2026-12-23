@@ -316,7 +316,8 @@ class Simulation:
         rules += [CouplingRule.from_dict(r) for r in force_objects.default_rules(solvers, scene)]
         rules = sim_scene.allowed(scene, rules)
         if "force" in solvers:
-            solvers["force"].meet(scene, solvers, rules)
+            force: Any = solvers["force"]
+            force.meet(scene, solvers, rules)
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
         # host after every atomic launch, which a graph cannot hold, so those step directly.

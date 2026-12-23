@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -148,7 +149,7 @@ class LiquidSolver:
         self.device = device
         self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
-        self._wind = None  # the scene's force objects (coupling.forces.ForceField)
+        self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)

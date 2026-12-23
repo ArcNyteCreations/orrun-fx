@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -246,7 +247,7 @@ class FibreSolver:
         self._flat = W > 0
         self._vane = self._arr(vane.ravel(), 1)
         self._rest_vn = self._arr(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), 3)
-        self.air_forces = None  # the scene's force objects (coupling.forces.ForceField), set by set_air_forces
+        self.air_forces: Any = None  # the scene's force objects (coupling.forces.ForceField), set by set_air_forces
         self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
