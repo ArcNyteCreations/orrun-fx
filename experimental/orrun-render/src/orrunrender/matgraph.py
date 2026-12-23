@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 MOST_LOBES = 24
+TOGETHER = 4  # looks with up to this many lobes have all of them lit by each light sample
 
 
 @dataclass
@@ -78,6 +79,8 @@ void mg_lobe(MgIn s, int pick, inout MgLobe l)
 }}
 """
     head = f"#define FEAT_GRAPH 1\n#define MG_RAYS {int(any(g is not None and g.rays for g in gs))}\n"
+    many = max((g.lobes for g in gs if g is not None and g.lobes <= TOGETHER), default=1)
+    head += f"#define MG_MANY {many}\n"
     head += f"#define MG_MOST {max(1, *(g.lobes for g in gs if g is not None))}\nimport pointlib;\nimport texlib;\n"
     return "mg" + hashlib.sha256((head + text).encode()).hexdigest()[:16], head + "//@@\n" + text, which
 

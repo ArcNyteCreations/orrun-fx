@@ -39,6 +39,11 @@ struct MgCover
     float3 w;      // its weight over its chance
     float3 emit;
     float3 through;
+#if MG_MANY > 1
+    int n;             // how many lobes light samples look at together (MG_MANY at most); 0: only the one picked
+    int free;          // their normals or sides differ: lights are chosen without a normal
+    float3 all[MG_MANY];  // each one's weight
+#endif
 };
 
 struct MgLobe
