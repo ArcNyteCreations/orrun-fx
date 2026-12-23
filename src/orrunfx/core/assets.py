@@ -302,6 +302,7 @@ def _cooker(defn: dict):
             for key in ("anim", "expr"):
                 for chan in [c for c in n.get(key, {}) if c.split(".")[0] == param]:
                     del n[key][chan]
+        data |= {k: v for k, v in (("view", ctx.view), ("final", ctx.final)) if v}
         g = G.Graph(data)
         given: dict[tuple[str, str], list] = {}
         for i in frozen["inputs"]:

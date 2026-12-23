@@ -123,6 +123,7 @@ class RenderCommands:
 
         def _checkpoint(self, label: str) -> None: ...
         def _ensure_sim(self) -> Any: ...
+        def _camera_moved(self) -> None: ...
         def step(self, frames: int = 1) -> dict: ...
 
     def get_render_settings(self) -> dict:
@@ -156,6 +157,7 @@ class RenderCommands:
             return self.get_render_settings()
         self._checkpoint("render settings")
         self.scene.render = new
+        self._camera_moved()
         return self.get_render_settings()
 
     def render_final(self, frames: str = "", output: str = "", spp: int = 0, width: int = 0, height: int = 0) -> dict:

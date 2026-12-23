@@ -1583,6 +1583,28 @@
    "spatter": -1
   }
  },
+ "file_shape@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "file": "",
+   "scale": 1.0,
+   "up": "z"
+  }
+ },
+ "file_table@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "between": "comma",
+   "file": "",
+   "place": "x y z"
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [
@@ -4891,6 +4913,49 @@
    "seed": 0
   }
  },
+ "scene_bone@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "place",
+   "moved",
+   "local",
+   "rest",
+   "head",
+   "tail",
+   "length",
+   "exists"
+  ],
+  "params": {
+   "bone": ""
+  }
+ },
+ "scene_camera@1": {
+  "inputs": [],
+  "outputs": [
+   "place",
+   "position",
+   "toward",
+   "lens",
+   "angle",
+   "sensor",
+   "aspect",
+   "target_distance",
+   "view"
+  ],
+  "params": {
+   "far": 1000.0,
+   "near": 0.1
+  }
+ },
+ "scene_final@1": {
+  "inputs": [],
+  "outputs": [
+   "value"
+  ],
+  "params": {}
+ },
  "sculpt_extract@1": {
   "inputs": [
    "field"
@@ -6016,6 +6081,18 @@
    "smooth": true
   }
  },
+ "value_image_info@1": {
+  "inputs": [],
+  "outputs": [
+   "width",
+   "height",
+   "aspect",
+   "see_through"
+  ],
+  "params": {
+   "image": ""
+  }
+ },
  "value_integer_math@1": {
   "inputs": [
    "a",
@@ -6487,6 +6564,25 @@
   ],
   "params": {
    "as": "vector"
+  }
+ },
+ "value_sound@1": {
+  "inputs": [
+   "seconds",
+   "low",
+   "high"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "channel": 0,
+   "file": "",
+   "high": 10000.0,
+   "low": 0.0,
+   "size": "4096",
+   "start": 0.0,
+   "window": "hann"
   }
  },
  "value_store@1": {

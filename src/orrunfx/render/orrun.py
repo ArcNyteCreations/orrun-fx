@@ -1278,10 +1278,14 @@ def named_looks(engine, shot: Shot) -> dict[str, str]:
 
 def shot_outputs(shot: Shot, engine) -> None:
     """What the scene's Effect Output nodes carry at the shot's frame, into ``shot``."""
+    from ..core.scene_view import final
+
     shot.looks |= named_looks(engine, shot)
     for k in engine.effect_outputs():
         try:
-            geometry_items(shot, k, engine.geometry(k, frame=shot.frame))
+            with final():
+                geo = engine.geometry(k, frame=shot.frame)
+            geometry_items(shot, k, geo)
         except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders
             shot.notes.append(f"{k}: this effect is missing from the picture ({e})")
 
@@ -1290,6 +1294,7 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
     """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
     from ..core.effects import carried
     from ..core.instances import real
+    from ..core.scene_view import final
 
     if any(k == node for k, _g in shot.effects):
         return
@@ -1297,7 +1302,8 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
     if bad.get("error") or bad.get("upstream_error"):
         shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
         return
-    geo = real(engine.geometry(node, frame=shot.frame))
+    with final():
+        geo = real(engine.geometry(node, frame=shot.frame))
     if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
         geometry_items(shot, node, geo)
 
