@@ -21,6 +21,7 @@ from ..simkit.readback import fetch
 from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
+REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
 ENTRIES = ("sd_begin", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
            "nt_trial", "nt_energy", "nt_tri")
@@ -41,7 +42,7 @@ FIELDS = (
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
-    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"),
+    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"), ("lists", "i"),
     ("n_ride", "i"), ("n_rpt", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
@@ -77,7 +78,7 @@ class SolidCore:
     """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
     ``contact_k``, ``contact_kd``, ``query``, ``gamma``, ``cheb_rho``, ``avbd_*``, ``grid_drag``."""
 
-    def __init__(self, model: SolidModel, device=None, iterations: int = 10):
+    def __init__(self, model: SolidModel, device=None, iterations: int = 10, lists: int = LIST):
         from ..simkit.vkreplay import Replay
 
         self.m = model
@@ -85,6 +86,9 @@ class SolidCore:
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "solid.slang", ENTRIES)
         self.iterations = int(iterations)
+        # contacts kept per vertex, triangle and edge. Where a triangle has more, chance decides which stay, and two runs of
+        # one shot drift apart: a dense skin folding in small pieces needs more than cloth does
+        self.lists = int(lists)
         self.mode = "newton"  # "newton": global Newton-PCG steps (accurate); "vbd": per-colour sweeps (fast)
         self.newton_steps = 2
         self.cg_iterations = 40
@@ -167,11 +171,11 @@ class SolidCore:
         self._buf("vedge", vedge, np.int32)
         nt, ne = len(m.tri), len(self.edges)
         self._buf("vt_n", np.zeros(n), np.int32)
-        self._buf("vt", np.zeros(n * LIST), np.int32)
+        self._buf("vt", np.zeros(n * self.lists), np.int32)
         self._buf("tv_n", np.zeros(nt), np.int32)
-        self._buf("tv", np.zeros(nt * LIST), np.int32)
+        self._buf("tv", np.zeros(nt * self.lists), np.int32)
         self._buf("ee_n", np.zeros(ne), np.int32)
-        self._buf("ee", np.zeros(ne * LIST), np.int32)
+        self._buf("ee", np.zeros(ne * self.lists), np.int32)
         self._buf("bound_key", np.zeros(n), np.uint32)
         self._buf("bound", np.full(n, 1e30), np.float32)
         self._buf("react_fx", np.zeros(6 * len(self.shapes)), np.int64)
@@ -228,7 +232,7 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "carry": int(self.carry), "n_ride": self.n_ride, "n_rpt": self.n_rpt, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "n_rpt": self.n_rpt, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
@@ -361,7 +365,7 @@ class SolidCore:
         warm starts all carry from substep to substep, so a resumed run is bit for bit the one that never stopped.
         One array and a flat index (name, size, ...), since buffers made on the first step (the contact grid) are
         not in a freshly built core, which a checkpoint path per buffer would need."""
-        raws = [(name, np.asarray(fetch(self.dev, buf), np.uint8).ravel()) for name, buf in self.b.items()]
+        raws = [(name, np.asarray(fetch(self.dev, buf), np.uint8).ravel()) for name, buf in self.b.items() if name not in REBUILT]
         self.ckpt = np.concatenate([r for _, r in raws]) if raws else np.zeros(0, np.uint8)
         self.ckpt_index = [x for name, r in raws for x in (name, int(r.nbytes))]
 
@@ -373,6 +377,8 @@ class SolidCore:
         for name, n in zip(index[0::2], index[1::2], strict=True):
             raw = blob[off:off + int(n)].copy()
             off += int(n)
+            if name in REBUILT:  # a checkpoint from before they were left out
+                continue
             buf = self.b.get(name)
             if buf is not None and buf.size == raw.nbytes:
                 buf.copy_from_numpy(raw)
