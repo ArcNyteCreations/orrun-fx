@@ -877,7 +877,7 @@ class LiquidSolver:
             points = _Points(self.c, max(len(pts), cap or self.c.n))
             if spray:
                 mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, aniso=False,
-                                     radius=SPRAY_RADIUS)
+                                     radius=SPRAY_RADIUS, loose=True)
             else:
                 mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, kernel=SURFACE_KERNEL,
                                      smooth=float(b.surface_smooth), radius=float(b.surface_radius))

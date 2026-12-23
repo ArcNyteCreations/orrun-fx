@@ -128,7 +128,8 @@ boxes that stand still.
   friction (**Ground's roughness**). **River map cell** is its detail; 0 means four cells of the full water.
 - **Full water** (above) takes over by itself where the surface is steeper than 0.4 (falls, bores) and round things.
 - **Limits.** Things feel the map's water, and the map does not feel them or the full water: a log jam does not dam the
-  river. Rigid bodies meet the ground plane, boxes and other rigid bodies, not terrain. The ground is read at the middle
+  river, and where a surge in the full water meets the calmer map a thin row of foam can form. Rigid bodies meet the
+  ground plane, boxes and other rigid bodies, not terrain. The ground is read at the middle
   of each map cell, so a wall thinner than a cell can be missed. A flow thinner than a cell of the full water is held as
   water but not resolved. A river can't share its solver with other water, and its springs keep to the map.
 
