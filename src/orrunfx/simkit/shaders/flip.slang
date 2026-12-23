@@ -46,7 +46,7 @@ static const uint LIQUID = 0u, SPRAY = 1u, DEAD = 2u;
 // counts[]
 static const int C_ACTIVE = 0, C_OVERFLOW = 1, C_PREV = 2, C_ITERS = 3, C_SPEED = 4, C_PMAX = 5, C_RMAX = 6,
                  C_LIQ = 7, C_GRID = 8, C_RESET = 12, C_CG = 16, C_CGT = 20, C_ONE = 24, C_UNCONV = 28,
-                 C_SPRAY = 29, C_DEAD = 30, C_VITERS = 31;
+                 C_SPRAY = 29, C_DEAD = 30, C_VITERS = 31, C_EIGHTH = 32;
 
 static const int SACC = 14;    // int64 per cell: (volume, mass, momentum, volume / grain size) of faces x, y, z, then the
                                // cell's volume of porous and of solid material (all as shares of a cell)
@@ -106,7 +106,21 @@ struct OceanSim
     float ease_width, ease_rate;       // near the sides the tank's water is eased towards the ocean's
     float inflow;                      // m/s through every side (and the floor, when floor_open): keeps the tank's volume
     int floor_open;
+    // Patches that place themselves (flip/patches.py): ``tiled`` 1. The simulated water is then the active ones of
+    // ``tnx`` x ``tny`` tiles from tile (tx, ty) on, each ``tile`` metres wide, and not the box lx .. hy.
+    int tiled;
+    float* tiles;    // TILE per tile: floor (over 1e29: not active), its patch, how far it is eased to the water round
+                     // it, 1 where its level is counted (nothing solid in it)
+    uint* have;      // per patch: particles in its counted tiles
+    float* flow;     // per patch: the inflow through its sides (and floors)
+    float* map;      // height map (rivers), MAP per cell: surface, u, v, depth; 0: the wave tables
+    float* mapw;     // per cell: the surface's own vertical speed
+    int tx, ty, tnx, tny;
+    float tile, mx, my, mcell;     // the height map's corner and cell
+    int mnx, mny, use_map;
+    int capacity;                  // places there is room for (the scan's length)
 };
+static const int TILE = 4, MAP = 4;
 
 struct FlipSim
 {
@@ -160,6 +174,7 @@ struct FlipSim
     OceanSim* ocean;     // open water round the tank, when has_ocean
     int has_ocean;
     float still_drag;    // 1/m: a droplet's drag in still air (``drag`` is 0 where a gas solver gives it)
+    MgSim* mg;           // the pressure solve's coarser grids, with ``multigrid``
     int sheet_by_mass;   // cloth meets the water at a point as one mass (see fl_p2g_sheet); 0: scenes before format 22
 };
 
@@ -409,11 +424,14 @@ struct OceanAt
 {
     int4 at[3];    // each patch's four table cells
     float2 f[3];
+    float2 p;
 };
 
 OceanAt ocean_at(OceanSim o, float2 p)
 {
     OceanAt r = {};
+    r.p = p;
+    if (o.tiled != 0 && o.use_map != 0) return r;
     float size[3] = { o.s0, o.s1, o.s2 };
     for (int c = 0; c < o.patches; c++)
     {
@@ -430,9 +448,43 @@ OceanAt ocean_at(OceanSim o, float2 p)
 
 float4 ocean_w(float2 f) { return float4((1.0 - f.x) * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * (1.0 - f.y), f.x * f.y); }
 
+// the four height map cells round p and their weights
+void map_at(OceanSim o, float2 p, out int4 at, out float4 w)
+{
+    float2 q = (p - float2(o.mx, o.my)) / o.mcell - 0.5;
+    q = clamp(q, float2(0.0), float2(float(o.mnx - 1), float(o.mny - 1)));
+    int2 i = min(int2(q), int2(o.mnx - 2, o.mny - 2));
+    float2 f = q - float2(i);
+    at = int4(i.x * o.mny + i.y, i.x * o.mny + i.y + 1, (i.x + 1) * o.mny + i.y, (i.x + 1) * o.mny + i.y + 1);
+    w = float4((1.0 - f.x) * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * (1.0 - f.y), f.x * f.y);
+}
+
+// the height map's water there: surface (of its wet cells only), velocity, depth
+float4 map_read(OceanSim o, float2 p, out float rise)
+{
+    int4 at; float4 w;
+    map_at(o, p, at, w);
+    float4 r = float4(0.0);
+    float wet = 0.0;
+    rise = 0.0;
+    for (int e = 0; e < 4; e++)
+    {
+        float* m = o.map + MAP * at[e];
+        if (!(m[3] > 0.0)) continue;
+        r += w[e] * float4(m[0], m[1], m[2], 0.0);
+        r.w += w[e] * m[3];
+        rise += w[e] * o.mapw[at[e]];
+        wet += w[e];
+    }
+    if (!(wet > 1.0e-6)) return float4(-1.0e30, 0.0, 0.0, 0.0);
+    rise /= wet;
+    return float4(r.xyz / wet, r.w);
+}
+
 // height of the ocean's surface (a z, still water's included)
 float ocean_top(OceanSim o, OceanAt q)
 {
+    if (o.tiled != 0 && o.use_map != 0) { float up; return map_read(o, q.p, up).x; }
     float h = o.still;
     for (int c = 0; c < o.patches; c++)
     {
@@ -445,6 +497,14 @@ float ocean_top(OceanSim o, OceanAt q)
 // the ocean's velocity at p (over the surface: the surface's)
 float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
 {
+    if (o.tiled != 0 && o.use_map != 0)
+    {
+        // the height map's flow is the same all the way down; up and down it goes from the bed's slope (no flow through
+        // it is up to the bed itself, a collider) to the surface's own speed
+        float up;
+        float4 m = map_read(o, q.p, up);
+        return float3(m.y, m.z, up * clamp(1.0 - (top - p.z) / max(m.w, 1.0e-6), 0.0, 1.0));
+    }
     float d = max(top - p.z, 0.0);
     if (o.depth > 0.0) d *= o.depth / max(o.depth + top - o.still, 0.1 * o.depth);
     float l = sqrt(min(d / o.deep, 1.0)) * float(o.levels - 1);
@@ -466,8 +526,46 @@ float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
     return v;
 }
 
+// the tile p is in, or -1 outside the window
+int tile_of(OceanSim o, float2 p)
+{
+    int2 t = int2(floor(p / o.tile)) - int2(o.tx, o.ty);
+    if (any(t < 0) || t.x >= o.tnx || t.y >= o.tny) return -1;
+    return t.x * o.tny + t.y;
+}
+bool tile_on(OceanSim o, int t) { return t >= 0 && o.tiles[TILE * t] < 1.0e29; }
+
+// how far inside the simulated tiles p is: metres to the nearest tile that is not, at most one tile; under 0: outside
+float tiles_inside(OceanSim o, float2 p)
+{
+    float2 q = p / o.tile;
+    int2 b = int2(floor(q));
+    int2 t = b - int2(o.tx, o.ty);
+    if (any(t < 0) || t.x >= o.tnx || t.y >= o.tny || !tile_on(o, t.x * o.tny + t.y)) return -1.0;
+    float2 f = q - float2(b);
+    float best = 1.0;
+    for (int i = -1; i <= 1; i++)
+        for (int j = -1; j <= 1; j++)
+        {
+            if (i == 0 && j == 0) continue;
+            int2 n = t + int2(i, j);
+            bool on = all(n >= 0) && n.x < o.tnx && n.y < o.tny && tile_on(o, n.x * o.tny + n.y);
+            if (on) continue;
+            float dx_ = i == 0 ? 0.0 : (i > 0 ? 1.0 - f.x : f.x);
+            float dy_ = j == 0 ? 0.0 : (j > 0 ? 1.0 - f.y : f.y);
+            best = min(best, sqrt(dx_ * dx_ + dy_ * dy_));
+        }
+    return best * o.tile;
+}
+
 bool outside_tank(OceanSim o, float3 p, float pad)
 {
+    if (o.tiled != 0)
+    {
+        int t = tile_of(o, p.xy);
+        if (!tile_on(o, t) || p.z < o.tiles[TILE * t] + pad) return true;
+        return pad > 0.0 && tiles_inside(o, p.xy) < pad;
+    }
     return p.x < o.lx + pad || p.x > o.hx - pad || p.y < o.ly + pad || p.y > o.hy - pad || p.z < o.lz + pad;
 }
 
@@ -475,6 +573,24 @@ bool outside_tank(OceanSim o, float3 p, float pad)
 float3 ocean_inflow(OceanSim o, float3 p)
 {
     float3 v = float3(0.0);
+    if (o.tiled != 0)
+    {
+        int t = tile_of(o, p.xy);
+        if (tile_on(o, t))  // under its floor
+        {
+            if (o.floor_open != 0 && p.z < o.tiles[TILE * t]) v.z = o.flow[int(o.tiles[TILE * t + 1])];
+            return v;
+        }
+        for (int a = 0; a < 2; a++)  // towards the active tile beside it
+            for (int e = -1; e <= 1; e += 2)
+            {
+                float2 q = p.xy;
+                q[a] += float(e) * 0.4 * o.tile;
+                int k = tile_of(o, q);
+                if (tile_on(o, k)) v[a] += float(e) * o.flow[int(o.tiles[TILE * k + 1])];
+            }
+        return v;
+    }
     if (p.z < o.lz) { v.z = o.floor_open != 0 ? o.inflow : 0.0; return v; }
     v.x = p.x < o.lx ? o.inflow : (p.x > o.hx ? -o.inflow : 0.0);
     v.y = p.y < o.ly ? o.inflow : (p.y > o.hy ? -o.inflow : 0.0);
@@ -558,6 +674,7 @@ void fl_args(uint3 t: SV_DispatchThreadID)
     set_args(s, C_RESET, max(1u, (c + 63u) / 64u));
     set_args(s, C_CG, c);
     set_args(s, C_CGT, (c + 63u) / 64u);
+    set_args(s, C_EIGHTH, (c + 7u) / 8u);
     set_args(s, C_ONE, 1u);
     s.sums[0] = 0; s.sums[1] = 0; s.sums[2] = 0; s.sums[3] = 0;
     s.counts[C_PMAX] = 0u; s.counts[C_RMAX] = 0u;
@@ -869,6 +986,7 @@ void stop_cg(FlipSim s)
 {
     set_args(s, C_CG, 0u);
     set_args(s, C_CGT, 0u);
+    set_args(s, C_EIGHTH, 0u);
     set_args(s, C_ONE, 0u);
 }
 
@@ -977,6 +1095,362 @@ void fl_cg_end(uint3 t: SV_DispatchThreadID)
     set_args(s, C_ONE, 1u);
 }
 
+// --- multigrid (flip/core.py ``multigrid``) ----------------------------------------------------------------------------
+// The pressure solve's rounds grow with the water's depth in cells when each round only passes news one cell on. Here
+// each round's step is corrected on ever coarser grids (cells joined 2^3 to one, five times over, so 32 cells to one),
+// which carry it across the water at once. A V-cycle as the preconditioner of the same conjugate gradients: the answer
+// is the same to the solver's tolerance. Coarse equations are sums of the fine ones (aggregation), halved, which is what
+// a Laplacian on cells twice as wide is (Braess 1995); a damped Jacobi sweep before and after on every grid keeps it
+// symmetric. Grids 1 and 2 are 2^3 and 1 per block; 3 to 5 join blocks, in a hash table of their own. Children are
+// added in a fixed order, so runs repeat bit for bit.
+static const int MG_LAST = 5;    // the coarsest grid
+static const int MG_NODE = 12;   // floats per node: 0..5 couplings, 6 leak (to the free surface), 7 omega / diagonal,
+                                 // 8 right side, 9, 10 the correction (10: a sweep before the last on the coarsest)
+static const int MG_LINK = 18;   // ints per node of grids 3 to 5: block coordinate 3, hash entry, neighbours 6, children 8
+static const float MG_OMEGA = 0.8;
+
+struct MgSim
+{
+    float* node;     // 12 nodes per slot: 8 of grid 1, then 1 each of grids 2 to 5
+    int* link;       // MG_LINK per node of grids 3 to 5
+    int* parent;     // per node of grids 2 to 4
+    uint64_t* keys;  // hash table of the nodes of grids 3 to 5, as big as the blocks'
+    uint* vals;
+    uint* count;     // nodes of grids 3 to 5
+};
+
+int mg_first(FlipSim s, int l) { return l == 1 ? 0 : (6 + l) * s.cap; }  // of a grid's nodes
+float* mg_at(FlipSim s, int l, int i) { return s.mg->node + MG_NODE * (mg_first(s, l) + i); }
+int* mg_link(FlipSim s, int l, int i) { return s.mg->link + MG_LINK * ((l - 3) * s.cap + i); }
+int mg_nodes(FlipSim s, int l)
+{
+    int c = int(s.counts[C_PREV]);
+    return l == 1 ? 8 * c : (l == 2 ? c : int(s.mg->count[l - 3]));
+}
+int3 mg_key(int3 b, int l) { return int3(b.x + (l - 4) * (1 << 19), b.y, b.z); }  // grids share the table
+
+int mg_find(FlipSim s, int3 b, int l)
+{
+    int e = find_key(s.mg->keys, s.hmask, s.max_probe, mg_key(b, l));
+    return e < 0 ? -1 : int(s.mg->vals[e]);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_claim(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(thread_flat(gid, lt, 64));
+    if (i >= int(s.counts[C_PREV])) return;
+    int3 b = int3(s.bcoord[3 * i], s.bcoord[3 * i + 1], s.bcoord[3 * i + 2]);
+    for (int l = 3; l <= MG_LAST; l++)
+    {
+        int3 c = b >> (l - 2);
+        bool fresh;
+        int e = insert_key(s.mg->keys, s.hmask, s.max_probe, mg_key(c, l), fresh);
+        if (e < 0) s.counts[C_OVERFLOW] = 1u;
+        if (!fresh) continue;
+        int at = l - 3;  // (first: a pointer moved back by a constant loses NVIDIA cards, driver 617)
+        int n = int(((Atomic<uint>*)(s.mg->count + at)).add(1u));  // (never more than the blocks)
+        int* k = mg_link(s, l, n);
+        k[0] = c.x; k[1] = c.y; k[2] = c.z; k[3] = e;
+        for (int q = 0; q < 8; q++) k[10 + q] = -1;
+        s.mg->vals[e] = uint(n);
+    }
+}
+
+// each node's parent and its place among the children, and the neighbours of grids 3 to 5
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_link(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(thread_flat(gid, lt, 64));
+    for (int l = 2; l <= MG_LAST; l++)
+    {
+        if (i >= mg_nodes(s, l)) continue;
+        int* k = l > 2 ? mg_link(s, l, i) : s.bcoord + 3 * i;
+        int3 b = int3(k[0], k[1], k[2]);
+        if (l > 2)
+            for (int d = 0; d < 6; d++)
+            {
+                int3 e = int3(0);
+                e[d >> 1] = (d & 1) != 0 ? 1 : -1;
+                k[4 + d] = mg_find(s, b + e, l);
+            }
+        if (l == MG_LAST) continue;
+        int p = mg_find(s, b >> 1, l + 1);
+        s.mg->parent[(l - 2) * s.cap + i] = p;
+        if (p >= 0) mg_link(s, l + 1, p)[10 + (b.x & 1) + 2 * (b.y & 1) + 4 * (b.z & 1)] = i;
+    }
+}
+
+// the table empty again, for the next solve
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_reset(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(thread_flat(gid, lt, 64));
+    for (int l = 3; l <= MG_LAST; l++)
+        if (i < mg_nodes(s, l))
+        {
+            int e = mg_link(s, l, i)[3];
+            s.mg->keys[e] = EMPTY_KEY;
+            s.mg->vals[e] = NONE;
+        }
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fm_none(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    for (int l = 0; l < 3; l++) s.mg->count[l] = 0u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_clear(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i <= s.hmask) { s.mg->keys[i] = EMPTY_KEY; s.mg->vals[i] = NONE; }
+    if (i < 3) s.mg->count[i] = 0u;
+}
+
+// child q (its place x + 2 y + 4 z) of node n of grid l, in grid l - 1, or -1
+int mg_child(FlipSim s, int l, int n, int q)
+{
+    if (l == 2) return 8 * n + q;
+    if (l > 2) return mg_link(s, l, n)[10 + q];
+    int3 c = 2 * int3(n & 1, (n >> 1) & 1, (n >> 2) & 1) + int3(q & 1, (q >> 1) & 1, q >> 2);
+    return (n >> 3) * 64 + c.x + 4 * c.y + 16 * c.z;
+}
+
+int mg_nbr(FlipSim s, int l, int i, int d)
+{
+    if (l == 2)
+    {
+        uint n = s.nbr[6 * i + d];
+        return n == NONE ? -1 : int(n);
+    }
+    if (l > 2) return mg_link(s, l, i)[4 + d];
+    int bit = 1 << (d >> 1);
+    bool up = (d & 1) != 0;
+    if (((i & bit) != 0) != up) return i ^ bit;
+    uint n = s.nbr[6 * (i >> 3) + d];
+    return n == NONE ? -1 : 8 * int(n) + ((i & 7) ^ bit);
+}
+
+int mg_parent(FlipSim s, int l, int i)
+{
+    if (l == 0) return (i >> 6) * 8 + ((i >> 1) & 1) + 2 * ((i >> 3) & 1) + 4 * ((i >> 5) & 1);
+    return l == 1 ? i >> 3 : s.mg->parent[(l - 2) * s.cap + i];
+}
+
+// a cell's coupling to its neighbour nb along d
+float mg_cell_w(FlipSim s, int ci, int nb, int d) { return mobility(s, (d & 1) != 0 ? nb : ci, d >> 1); }
+
+// the equations of grid pc.off from those of the grid under it
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_coarse(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int l = pc.off, i = int(thread_flat(gid, lt, 64));
+    if (i >= mg_nodes(s, l)) return;
+    float w[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+    float leak = 0.0;
+    for (int q = 0; q < 8; q++)
+    {
+        int c = mg_child(s, l, i, q);
+        if (c < 0) continue;
+        if (l == 1)
+        {
+            uint cf = s.cflag[c];
+            if ((cf & 1u) == 0u) continue;
+            float in_ = 0.0;
+            for (int d = 0; d < 6; d++)
+            {
+                if ((cf & (1u << (1 + d))) == 0u) continue;
+                float m = mg_cell_w(s, c, cell_nbr(s, c, d), d);
+                in_ += m;
+                if (((q >> (d >> 1)) & 1) == (d & 1)) w[d] += 0.5 * m;
+            }
+            leak += 0.5 * max(s.cg[6 * c + 5] - in_, 0.0);
+        }
+        else
+        {
+            float* g = mg_at(s, l - 1, c);
+            for (int d = 0; d < 6; d++)
+                if (((q >> (d >> 1)) & 1) == (d & 1)) w[d] += 0.5 * g[d];
+            leak += 0.5 * g[6];
+        }
+    }
+    float* g = mg_at(s, l, i);
+    float diag = leak;
+    for (int d = 0; d < 6; d++) { g[d] = w[d]; diag += w[d]; }
+    g[6] = leak;
+    g[7] = diag > 1.0e-6 ? MG_OMEGA / diag : 0.0;
+}
+
+// a node's right side after the first sweep of grid l has been taken off
+float mg_left(FlipSim s, int l, int i)
+{
+    if (l == 0)
+    {
+        uint cf = s.cflag[i];
+        if ((cf & 1u) == 0u) return 0.0;
+        float r = (1.0 - MG_OMEGA) * s.cg[6 * i + 1];
+        for (int d = 0; d < 6; d++)
+            if ((cf & (1u << (1 + d))) != 0u)
+            {
+                int nb = cell_nbr(s, i, d);
+                r += mg_cell_w(s, i, nb, d) * MG_OMEGA * s.cg[6 * nb + 1] / s.cg[6 * nb + 5];
+            }
+        return r;
+    }
+    float* g = mg_at(s, l, i);
+    if (!(g[7] > 0.0)) return 0.0;
+    float r = (1.0 - MG_OMEGA) * g[8];
+    for (int d = 0; d < 6; d++)
+        if (g[d] > 0.0)
+        {
+            float* h = mg_at(s, l, mg_nbr(s, l, i, d));
+            r += g[d] * h[7] * h[8];
+        }
+    return r;
+}
+
+// down: what is left on the grid under grid pc.off, added up
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_down(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int l = pc.off, i = int(thread_flat(gid, lt, 64));
+    if (i >= mg_nodes(s, l)) return;
+    float* g = mg_at(s, l, i);
+    float r = 0.0;
+    if (g[7] > 0.0)
+        for (int q = 0; q < 8; q++)
+        {
+            int c = mg_child(s, l, i, q);
+            if (c >= 0) r += mg_left(s, l - 1, c);
+        }
+    g[8] = r;
+}
+
+// the first sweep and the coarser grid's correction at a node
+float mg_guess(FlipSim s, int l, int i)
+{
+    float* g = mg_at(s, l, i);
+    float e = g[7] * g[8];
+    if (l < MG_LAST)
+    {
+        int p = mg_parent(s, l, i);
+        if (p >= 0) e += mg_at(s, l + 1, p)[9];
+    }
+    return e;
+}
+
+// up: grid pc.off corrected and swept again (into 10 on the coarsest, which has one more sweep: fm_last)
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_up(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int l = pc.off, i = int(thread_flat(gid, lt, 64));
+    if (i >= mg_nodes(s, l)) return;
+    float* g = mg_at(s, l, i);
+    float e = 0.0;
+    if (g[7] > 0.0)
+    {
+        e = (1.0 - MG_OMEGA) * mg_guess(s, l, i) + g[7] * g[8];
+        for (int d = 0; d < 6; d++)
+            if (g[d] > 0.0) e += g[7] * g[d] * mg_guess(s, l, mg_nbr(s, l, i, d));
+    }
+    g[l == MG_LAST ? 10 : 9] = e;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_last(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(thread_flat(gid, lt, 64));
+    if (i >= mg_nodes(s, MG_LAST)) return;
+    float* g = mg_at(s, MG_LAST, i);
+    float e = (1.0 - MG_OMEGA) * g[10] + g[7] * g[8];
+    for (int d = 0; d < 6; d++)
+        if (g[d] > 0.0) e += g[7] * g[d] * mg_at(s, MG_LAST, mg_nbr(s, MG_LAST, i, d))[10];
+    g[9] = g[7] > 0.0 ? e : 0.0;
+}
+
+float mg_cell_guess(FlipSim s, int ci)
+{
+    return MG_OMEGA * s.cg[6 * ci + 1] / s.cg[6 * ci + 5] + mg_at(s, 1, mg_parent(s, 0, ci))[9];
+}
+
+// up to the cells: z, and r . z
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int li = int(lt.x);
+    int ci = bi * 64 + li;
+    uint cf = s.cflag[ci];
+    float rz = 0.0;
+    if ((cf & 1u) != 0u)
+    {
+        float* g = s.cg + 6 * ci;
+        float v = g[1];
+        for (int d = 0; d < 6; d++)
+            if ((cf & (1u << (1 + d))) != 0u)
+            {
+                int nb = cell_nbr(s, ci, d);
+                v += mg_cell_w(s, ci, nb, d) * mg_cell_guess(s, nb);
+            }
+        g[2] = (1.0 - MG_OMEGA) * mg_cell_guess(s, ci) + MG_OMEGA * v / g[5];
+        rz = g[1] * g[2];
+    }
+    block_reduce(s, bi, li, rz, 0.0, false);
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fm_beta(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    float rz = total(s, 0);
+    s.scal[2] = pc.off == 0 && s.scal[0] > 1.0e-30 ? rz / s.scal[0] : 0.0;  // (off 1: the first round)
+    s.scal[0] = rz;
+    s.counts[C_PMAX] = 0u;
+    s.sums[0] = 0;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fm_x(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int li = int(lt.x);
+    int ci = bi * 64 + li;
+    float ra = 0.0;
+    if ((s.cflag[ci] & 1u) != 0u)
+    {
+        float* g = s.cg + 6 * ci;
+        g[0] += s.scal[1] * g[3];
+        g[1] -= s.scal[1] * g[4];
+        ra = abs(g[1]);
+    }
+    block_reduce(s, bi, li, 0.0, ra, true);
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fm_check(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    float rmax = key_float(s.counts[C_RMAX]);
+    s.counts[C_PMAX] = 0u; s.counts[C_RMAX] = 0u;
+    s.counts[C_ITERS] += 1u;
+    if (!(rmax > s.tol * s.dx * s.dx / pc.dt)) stop_cg(s);
+}
+
 float pressure(FlipSim s, int ci) { return is_liquid(s, ci) ? s.cg[6 * ci] : 0.0; }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -1064,6 +1538,7 @@ void fl_rearm(uint3 t: SV_DispatchThreadID)
     uint c = s.counts[C_PREV];
     set_args(s, C_CG, c);
     set_args(s, C_CGT, (c + 63u) / 64u);
+    set_args(s, C_EIGHTH, (c + 7u) / 8u);
     set_args(s, C_ONE, 1u);
     s.sums[0] = 0;
     s.counts[C_PMAX] = 0u; s.counts[C_RMAX] = 0u; s.counts[C_LIQ] = 0u;
@@ -1827,6 +2302,15 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
     }
 }
 
+// in open water: is x in the cell over a floor? A shallow stream there is thinner than the phase field can show, but it
+// is water, not drops: as drops it would lie in a heap no pressure spreads
+bool on_floor(FlipSim s, float3 x)
+{
+    if (s.has_ocean == 0 || (*s.ocean).tiled == 0) return false;
+    SolidHit h = solid_at(s, x, s.dx, false);
+    return h.hit && h.n.z > 0.5;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void fl_g2p(uint3 t: SV_DispatchThreadID)
 {
@@ -1837,16 +2321,16 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
     if (fl == DEAD) return;
     float dt = pc.dt;
     float3 x = ld3(s.x, i), v = ld3(s.v, i);
-    if (fl == SPRAY)
+    bool was = fl == SPRAY, drop;  // (drop: too little water round it to be water)
+    if (was)
     {
         // a droplet in air: gravity and quadratic drag (radius a quarter cell), back in where it lands in liquid
         float sp = length(v);
         v += dt * (gravity(s) - s.drag * sp * v);
         x += dt * v;
         push_out(s, x, v);
-        if (phase_at(s, x) >= 0.5) fl = LIQUID;
+        drop = phase_at(s, x) < 0.5;
         for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
-        ((Atomic<uint>*)(s.counts + C_SPRAY)).add(fl == SPRAY ? 1u : 0u);
     }
     else
     {
@@ -1865,8 +2349,13 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         if (s.has_ocean != 0)
         {
             OceanSim o = *s.ocean;
-            float in_ = min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
+            float in_ = o.tiled != 0 ? tiles_inside(o, x.xy) : min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
             float w = 1.0 - in_ / o.ease_width;
+            if (o.tiled != 0)
+            {
+                int k = tile_of(o, x.xy);
+                if (k >= 0) w = max(w, o.tiles[TILE * k + 2]);
+            }
             if (w > 0.0)
             {
                 OceanAt q = ocean_at(o, x.xy);
@@ -1878,8 +2367,25 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         {
             s.C[9 * i + 3 * r] = C[r][0]; s.C[9 * i + 3 * r + 1] = C[r][1]; s.C[9 * i + 3 * r + 2] = C[r][2];
         }
-        if (ph0 < s.spray_phi) fl = SPRAY;
+        drop = ph0 < s.spray_phi;
     }
+    if (drop && on_floor(s, x))
+    {
+        // thin water on a floor has no pressure to hold it: by a wall or the floor's edge its affine part would feed its
+        // own speed (the still faces make a slope, and the slope a faster particle, up to 1.7 times a substep for a lone
+        // one). Without it the grid never gives back more than it got
+        drop = false;
+        for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
+    }
+    if (drop && s.has_ocean != 0 && s.ocean->tiled != 0 && tiles_inside(*s.ocean, x.xy) < s.dx)
+    {
+        // at the patch's side the cells beyond hold no water, so still water there reads half empty: it is spray only
+        // over the open water's surface (else a row of droplets draws the patch's outline)
+        OceanSim o = *s.ocean;
+        drop = x.z > ocean_top(o, ocean_at(o, x.xy)) + 0.5 * s.dx;
+    }
+    fl = drop ? SPRAY : LIQUID;
+    if (was) ((Atomic<uint>*)(s.counts + C_SPRAY)).add(drop ? 1u : 0u);
     if (x.z < s.kill_z || any(isnan(x)))
     {
         fl = DEAD;
@@ -2016,6 +2522,14 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     float life = p[6], dt = pc.dt;
     float ph = phase_at(s, x);
     int kind = ph < 0.15 ? 1 : (ph > 0.85 ? 3 : 2);
+    // past the patches of full water the sea or river carries it on: there is nothing in the grid there
+    bool past = s.has_ocean != 0 && s.ocean->tiled != 0 && outside_tank(*s.ocean, x, 0.0);
+    float top = 0.0;
+    if (past)
+    {
+        top = ocean_top(*s.ocean, ocean_at(*s.ocean, x.xy));
+        kind = x.z > top + 0.5 * s.dx ? 1 : (x.z > top - s.dx ? 2 : 3);
+    }
     if (kind == 1)  // a fine droplet: falls through the air, which holds it back
     {
         float sp = length(v);
@@ -2025,20 +2539,25 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     else
     {
         float full;
-        float3 u = water_velocity_at(s, x, full);
+        float3 u = past ? ocean_vel(*s.ocean, ocean_at(*s.ocean, x.xy), x, top) : water_velocity_at(s, x, full);
         if (kind == 2) { v = u; life -= dt; }  // foam rides the surface and fades
         else  // a bubble is light: it takes on the water's speed at once, plus a steady rise against gravity
         {
             float g = length(gravity(s));
             float3 up = g > 0.0 ? -gravity(s) / g : float3(0.0);
-            float tau = f.rise / max(2.0 * g, 1.0e-6);  // its weight and added mass give it 2 g to start with
+            float tau = max(f.rise / max(2.0 * g, 1.0e-6), 1.0e-6);  // its weight and added mass give it 2 g to start with
             float k = g > 0.0 ? dt / tau : 1.0e6;
             v = (v + k * (u + f.rise * up)) / (1.0 + k);
         }
     }
     x += dt * v;
+    if (past && kind == 2)  // it stays on that surface
+    {
+        float at = ocean_top(*s.ocean, ocean_at(*s.ocean, x.xy));
+        if (at > -1.0e29) x.z = at;
+    }
     push_out(s, x, v);
-    p[0] = x.x; p[1] = x.y; p[2] = x.z; p[3] = v.x; p[4] = v.y; p[5] = v.z; p[6] = life;
+    p[0] = x.x; p[1] = x.y; p[2] = x.z; p[3] = v.x; p[4] = v.y; p[5] = v.z; p[6] = life; p[7] = float(kind);
     if (!(life > 0.0) || x.z < s.kill_z || any(isnan(x))) return;
     f.keep[i] = 1u;
     ((Atomic<uint>*)(f.count + kind)).add(1u);
@@ -2111,6 +2630,20 @@ void fo_spare(uint3 t: SV_DispatchThreadID)
     s.ocean->spare[i] = s.flag[i] == DEAD ? 1u : 0u;
 }
 
+// how many particles each patch's counted tiles hold (the host zeroes them first)
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_have(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    OceanSim o = *s.ocean;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || s.flag[i] == DEAD) return;
+    float3 x = ld3(s.x, i);
+    if (outside_tank(o, x, 0.0)) return;
+    float* k = o.tiles + TILE * tile_of(o, x.xy);
+    if (k[3] > 0.5) ((Atomic<uint>*)(o.have + int(k[1]))).add(1u);
+}
+
 float3 place_at(FlipSim s, OceanSim o, int j)
 {
     int c = j >> 3;
@@ -2120,15 +2653,33 @@ float3 place_at(FlipSim s, OceanSim o, int j)
     return origin(s) + (corner + 0.5 * (half_ + r)) * s.dx;
 }
 
+// Whether p is inside a field part. (Deep inside one its stored distance is the same all over, so ``solid_at``, which
+// needs a way out, does not count it as a hit.)
+bool in_part(FlipSim s, float3 p)
+{
+    for (int j = 0; j < s.n_parts; j++)
+    {
+        int o = j * PART;
+        float4 qr = float4(s.parts[o + 3], s.parts[o + 4], s.parts[o + 5], s.parts[o + 6]);
+        float3 lp = quat_inv_rot(qr, p - float3(s.parts[o], s.parts[o + 1], s.parts[o + 2]));
+        float3 lo = float3(s.parts[o + 16], s.parts[o + 17], s.parts[o + 18]);
+        float3 hi = float3(s.parts[o + 19], s.parts[o + 20], s.parts[o + 21]);
+        if (all(lp >= lo) && all(lp <= hi) && brick_query(*s.bricks, int(s.parts[o + 13]), lp).x < 0.0) return true;
+    }
+    return false;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void fo_want(uint3 t: SV_DispatchThreadID)
 {
     FlipSim s = *pc.s;
     OceanSim o = *s.ocean;
     int j = int(t.x) + pc.off;
+    if (o.tiled != 0 && j < o.capacity) o.want[j] = 0u;
     if (j >= o.places) return;
     float3 p = place_at(s, o, j);
     o.want[j] = p.z < ocean_top(o, ocean_at(o, p.xy)) ? 1u : 0u;
+    if (o.tiled != 0 && o.want[j] != 0u && (in_part(s, p) || solid_at(s, p, 0.0, true).hit)) o.want[j] = 0u;
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -2146,7 +2697,8 @@ void fo_fill(uint3 t: SV_DispatchThreadID)
     OceanSim o = *s.ocean;
     int i = int(t.x) + pc.off;
     if (i >= s.n) return;
-    uint total = o.want_sum[o.places - 1] + o.want[o.places - 1];
+    int last = (o.tiled != 0 ? o.capacity : o.places) - 1;
+    uint total = o.want_sum[last] + o.want[last];
     if (i == 0)
     {
         uint have = o.spare_sum[s.n - 1] + o.spare[s.n - 1];

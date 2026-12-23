@@ -95,6 +95,7 @@ def test_each_kind_does_what_it_should():
         f.step(1 / 60)
         if k == 0:
             assert f.kinds == {"spray": 1, "foam": 1, "bubbles": 1}
+    assert (len(f.positions(spray=False)), len(f.positions(bubbles=False))) == (3 - f.kinds["spray"], 3 - f.kinds["bubbles"])
     z = f.positions()[:, 2]
     assert z[0] == pytest.approx(0.08 + 0.5 * RISE, abs=0.03)
     assert z[1] == pytest.approx(0.4, abs=0.04)
@@ -128,3 +129,27 @@ def test_foam_in_a_scene_resumes_bit_for_bit_and_is_drawn():
     b.step(4)
     np.testing.assert_array_equal(a.solvers["liquid"].foam.read(), b.solvers["liquid"].foam.read())
     assert sum(a.stats()["liquid"]["foam"].values()) > 0
+
+
+def test_crowded_foam_is_drawn_smooth():
+    """Specks far closer than water ever packs, in a slab at a slope: its drawn side is flat (it came out in steps a cell
+    high, as the surface's distance jumped where the crowd weighed as much as solid water)."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import LiquidBody, Scene
+
+    dx = 0.05
+    liq = Simulation(Scene(liquid_bodies=[LiquidBody("w", lo=(0, 0, 0), hi=(0.2, 0.2, 0.1), cell=dx, foam=1.0)])).solvers["liquid"]
+    up = np.array([-0.6, 0.0, 0.8])  # out of the slab's upper side
+    p = np.random.default_rng(1).uniform((-0.4, -0.2, -0.3), (0.4, 0.2, 0.0), (60_000, 3))
+    pts = p @ np.array([[0.8, 0, 0.6], [0, 1, 0], up]) + (0, 0, 1)
+    store = liq._surface("foam_maker", pts.astype(np.float32), "w::foam", spray=True)
+    a, b = np.meshgrid(np.linspace(-0.2, 0.2, 80), np.linspace(-0.1, 0.1, 40))
+    base = np.stack([a.ravel(), b.ravel(), 0 * a.ravel()], 1) @ np.array([[0.8, 0, 0.6], [0, 1, 0], up]) + (0, 0, 1)
+    h = np.linspace(2.0 * dx, -1.0 * dx, 151)
+    d = np.stack([np.asarray(store.sample_sdf(base + q * up)) for q in h])
+    k = np.argmax(d < 0, 0)
+    assert (k > 0).all()
+    falls = -np.diff(d, axis=0) / (h[0] - h[1])  # metres of distance per metre: 1 for a true one, and no jump
+    i = np.arange(len(k))
+    assert np.median(falls[k - 1, i]) < 1.5 and np.percentile(falls[k - 1, i], 99) < 2.5
+    assert h[k].std() < 0.06 * dx

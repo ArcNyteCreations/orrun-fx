@@ -83,7 +83,9 @@ class Water:
             return np.zeros(n)
         if self.points is None or self.points.dev is not c.dev:
             self.points, self.built = PointForces(c.dev, ForceField([]), 0, rp=c.rp), -1
-            self.grid = HashGrid(c.rp, 64, 64, 64, c.n)
+            self.grid = None
+        if self.grid is None or c.n > self.grid.capacity:  # (open water grows as its patches do)
+            self.grid, self.built = HashGrid(c.rp, 64, 64, 64, max(c.n, c.cap)), -1
         if self.built != c.calls:
             rec = c.rp.record()
             try:
@@ -96,5 +98,5 @@ class Water:
         if self.x is None or self.x.size < 12 * n:
             self.x, self.out = buffer(c.dev, 12 * n), buffer(c.dev, 4 * n)
         self.x.copy_from_numpy(np.ascontiguousarray(x, np.float32).view(np.uint8).ravel())
-        self.points.run("fp_under", n, x=self.x, v=c.bufs["x"], iron=self.grid.info, out=self.out, drag=float(c.dx))
+        self.points.run("fp_under", n, x=self.x, v=c.bufs["x"], flag=c.bufs["flag"], iron=self.grid.info, out=self.out, drag=float(c.dx))
         return fetch(c.dev, self.out).view(np.float32)[:n].astype(float)
