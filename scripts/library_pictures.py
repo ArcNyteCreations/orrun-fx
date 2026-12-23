@@ -187,9 +187,9 @@ def cover(e: Engine, key: str) -> None:
 
 def crates(e: Engine, key: str) -> None:
     """Small crates that show what a push, drag, spring or bend does to them."""
-    def crate(i: int, x: float, y: float, z: float, v: float = 0.0) -> None:
+    def crate(i: int, x: float, y: float, z: float, v: tuple = (0.0, 0.0, 0.0)) -> None:
         e.create_object("breakable", f"crate{i}", position=[x, y, z], half_extents=[0.04] * 3, material="oak", pieces=2,
-                        strength=1000.0, anchored="off", velocity=[v, 0.0, 0.0])
+                        strength=1000.0, anchored="off", velocity=list(v))
 
     if key == "push":  # a floor of them, thrown out from the middle
         for i in range(25):
@@ -211,10 +211,12 @@ def crates(e: Engine, key: str) -> None:
         for k, v in {"stiffness": 150.0, "damping": 8.0, "rest": 0.28}.items():
             e.set_param("force", k, v)
         e.step(40)
-    else:  # a row flying the same way, the faster ones on wider circles
-        for i in range(9):
-            crate(i, -0.3, -0.5, 0.05 + 0.09 * i, 0.6 + 0.5 * i)
-        e.create_force("bend", "force", position=[0.0, 0.0, 0.0])
+    else:  # flying straight on, each would leave the wheel it runs round
+        for i in range(12):
+            a = math.pi * i / 6.0
+            x, z = 0.42 * math.cos(a), 0.42 * math.sin(a)
+            crate(i, x, 0.0, 0.62 + z, (-4.0 * z, 0.0, 4.0 * x))
+        e.create_force("bend", "force", position=[0.0, 0.0, 0.62], rotation=[90.0, 0.0, 0.0])
         for k, v in {"bend": 4.0, "far": 0.0}.items():
             e.set_param("force", k, v)
         e.create_force("push", "float", rotation=[0.0, 0.0, 0.0])
@@ -275,8 +277,8 @@ def force(e: Engine, key: str) -> None:
         e.apply_light_preset("overcast")
     elif key in ("push", "drag", "spring", "bend"):
         crates(e, key)
-        look(e, [0.0, 0.0, 0.3], 3.0 if key in ("push", "bend") else 2.4, 28.0, 35.0 if key in ("push", "bend") else 12.0)
-        e.apply_light_preset("overcast")
+        look(e, [0.0, 0.0, 0.55 if key == "bend" else 0.3], 3.9 if key == "push" else 2.6, 22.0 if key == "bend" else 28.0, 35.0 if key == "push" else 12.0)
+        e.apply_light_preset("clear_noon" if key == "push" else "product")
     else:
         for i, (x, y) in enumerate([(0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0)]):
             e.create_object("breakable", f"steel{i}", position=[0.12 * x, 0.12 * y, 0.036], half_extents=[0.035] * 3, material="steel",
