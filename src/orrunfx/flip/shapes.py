@@ -135,7 +135,7 @@ class Shape:
         xy = np.stack(np.meshgrid(np.arange(-n[0], n[0]), np.arange(-n[1], n[1]), indexing="ij"), -1).reshape(-1, 2)
         for a in range(-int(n[2]), int(n[2]), 32):  # (in slabs: a model asks its field at every place)
             z = np.arange(a, min(a + 32, int(n[2])))
-            c = np.column_stack([np.tile(xy, (len(z), 1)), np.repeat(z, len(xy))])
+            c = np.column_stack([np.tile(xy, (len(z), 1)), np.repeat(z, len(xy))]).astype(np.int64)
             out.append(c[self.inside((c + 0.5 - shift) * spacing)])
         return np.concatenate(out) if out else np.zeros((0, 3), np.int64)
 
