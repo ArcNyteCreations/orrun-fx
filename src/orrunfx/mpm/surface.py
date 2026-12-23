@@ -46,11 +46,12 @@ class ParticleSurface:
     ``cell``: the store's finest cell (default half a particle spacing). ``radius`` (spacings): how far out of the
     smoothed centres the surface sits (default PARTICLE_RADIUS_ANISO; less under render grains, which then show).
     ``kernel`` (spacings): how far the smoothing reaches (default KERNEL_RADIUS; wider closes small pits).
-    ``smooth`` (Yu-Turk lambda): how far centres step towards their neighbours' mean (default SMOOTH)."""
+    ``smooth`` (Yu-Turk lambda): how far centres step towards their neighbours' mean (default SMOOTH).
+    ``loose``: the particles may crowd closer than ``spacing`` (foam)."""
 
     def __init__(self, core, domain_lo, domain_hi, spacing: float, cell: float | None = None, first: int = 0,
                  count: int | None = None, aniso: bool = True, radius: float | None = None, kernel: float | None = None,
-                 smooth: float = SMOOTH):
+                 smooth: float = SMOOTH, loose: bool = False):
         from ..unified.bricks import BAND, BRICK
 
         self.core = core
@@ -60,7 +61,7 @@ class ParticleSurface:
         self.spacing = float(spacing)
         self.cell = float(cell) if cell else 0.5 * self.spacing
         self.R = (kernel or KERNEL_RADIUS) * self.spacing
-        self.smooth = float(smooth)
+        self.smooth, self.loose = float(smooth), bool(loose)
         self.r = (radius if radius is not None else PARTICLE_RADIUS_ANISO if aniso else PARTICLE_RADIUS) * self.spacing
         self.rho0 = 4.0 * math.pi * self.R ** 3 * 16.0 / 315.0 / self.spacing ** 3
         lo, hi = np.asarray(domain_lo, np.float64), np.asarray(domain_hi, np.float64)
@@ -130,11 +131,11 @@ class ParticleSurface:
 
     def _surf_args(self, m: int = 0, pts=None, out=None, rest=None) -> None:
         x0 = self.core.bufs["x0"].device_address + 12 * self.first
-        raw = struct.pack("<4Q i 5f Q i f 4Q", self.xbar.device_address if self.aniso else self.x_addr,
+        raw = struct.pack("<4Q i 5f Q i f 4Q 2i", self.xbar.device_address if self.aniso else self.x_addr,
                           self.grid.info.device_address, (self.core.bufs["x"] if pts is None else pts).device_address,
                           (self._count if out is None else out).device_address, m, self.R, self.r, self.rho0,
                           self.deep, self.far, self.G.device_address, int(self.aniso), self.reach, self.x_addr, x0,
-                          (self._count if rest is None else rest).device_address, self.wide.info.device_address)
+                          (self._count if rest is None else rest).device_address, self.wide.info.device_address, int(self.loose), 0)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def build_grid(self) -> None:

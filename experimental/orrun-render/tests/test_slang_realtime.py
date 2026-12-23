@@ -50,18 +50,18 @@ def _warp_fr4(sc) -> dict:
 
 
 @pytest.fixture(scope="module")
-def pair():
+def pair(view_dev):
     from warp_ref import warp_ref
 
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang.realtime import RealtimeFrame
 
     sc = _scene()
-    rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
+    rf = RealtimeFrame(SlangRenderer(sc, "vulkan", device=view_dev))
     for _ in range(FRAMES):
         rf.frame()
     w = warp_ref("rt_fr4_hard48", lambda: _warp_fr4(sc))
-    ref = SlangRenderer(sc, "vulkan").render(256, seed=7)
+    ref = SlangRenderer(sc, "vulkan", device=view_dev).render(256, seed=7)
     return rf, w, w["denoised"], ref
 
 
@@ -99,12 +99,12 @@ def test_agx_display_matches_numpy(pair):
     assert np.abs(got.astype(int) - want.astype(int)).max() <= 1
 
 
-def test_moving_instance_motion_vectors():
+def test_moving_instance_motion_vectors(view_dev):
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang.realtime import RealtimeFrame
 
     sc = _scene(40)
-    rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
+    rf = RealtimeFrame(SlangRenderer(sc, "vulkan", device=view_dev))
     for _ in range(4):
         rf.frame()
     m = np.array(rf.r.inst_mats[0], np.float64)
@@ -154,14 +154,14 @@ def _far_sphere(res=64, dist=30.0, fov=4.0):
     return s, expect
 
 
-def test_camera_rays_pick_the_level_of_their_footprint():
+def test_camera_rays_pick_the_level_of_their_footprint(view_dev):
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang.realtime import RealtimeFrame
 
     sc, expect = _far_sphere()
     out = {}
     for lod in (False, True):
-        rf = RealtimeFrame(SlangRenderer(sc, "vulkan", field_lod=lod))
+        rf = RealtimeFrame(SlangRenderer(sc, "vulkan", device=view_dev, field_lod=lod))
         for _ in range(12):
             rf.frame()
         ins = rf.rt_bufs["gb_ins"].to_numpy().view(np.int32).reshape(64, 64)
@@ -176,13 +176,13 @@ def test_camera_rays_pick_the_level_of_their_footprint():
     assert abs(im1.mean() - im0.mean()) / im0.mean() < 0.01  # coarse hits shade from level 0
 
 
-def test_still_view_converges_to_the_full_paths():
+def test_still_view_converges_to_the_full_paths(view_dev):
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang.viewport import SlangViewport
 
     sc = _scene(40)
-    ref = SlangRenderer(sc, "vulkan").render(256, seed=11)
-    vp = SlangViewport(sc, api="vulkan", warm=8)
+    ref = SlangRenderer(sc, "vulkan", device=view_dev).render(256, seed=11)
+    vp = SlangViewport(sc, api="vulkan", device=view_dev, warm=8)
     info = vp.frame()
     assert info.moving
     e_moving = np.abs(vp.linear() - ref).mean() / ref.mean()
@@ -200,7 +200,7 @@ def test_still_view_converges_to_the_full_paths():
     assert info.moving and vp.image8().shape == (24, 32, 3)
 
 
-def test_a_still_flat_face_shows_no_specks():
+def test_a_still_flat_face_shows_no_specks(view_dev):
     """The owner, 2026-12-21: a plain box looked rough close up. The first full paths of a still view were shown raw,
     one or two bright specks a few pixels apart; they are filtered until enough have gathered."""
     from orrunrender.principled import Principled
@@ -217,7 +217,7 @@ def test_a_still_flat_face_shows_no_specks():
     sc.add_mesh("face", face, np.array([[0, 1, 2], [0, 2, 3]]), 0)
     floor = np.array([[-20, -20, 0], [20, -20, 0], [20, 20, 0], [-20, 20, 0]], float)
     sc.add_mesh("floor", floor, np.array([[0, 1, 2], [0, 2, 3]]), 0)
-    vp = SlangViewport(sc, api="vulkan", warm=2)
+    vp = SlangViewport(sc, api="vulkan", device=view_dev, warm=2)
     vp.frame()
     for _ in range(12):
         vp.frame()

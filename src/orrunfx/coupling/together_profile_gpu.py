@@ -102,7 +102,8 @@ def host(step, n=6):
     p.disable()
     st = pstats.Stats(p).stats
     top = sorted(st.items(), key=lambda q: -q[1][2])[:14]
-    return {f"{Path(f).name}:{ln}:{fn}": [nc // n, round(1000 * tt / n, 2)] for (f, ln, fn), (_, nc, tt, _, _) in top}
+    whole = round(1000 * sum(q[2] for q in st.values()) / n, 2)
+    return {"total": [1, whole]} | {f"{Path(f).name}:{ln}:{fn}": [nc // n, round(1000 * tt / n, 2)] for (f, ln, fn), (_, nc, tt, _, _) in top}
 
 
 def profile(step, warm, n, extra=dict):

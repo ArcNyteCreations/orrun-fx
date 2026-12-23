@@ -1249,6 +1249,15 @@ def a_ocean(r, w):
     w.add_ocean()
 
 
+def a_river(r, w):
+    """Add a river's spring (it says so and does nothing beside a tank or other water). Skipped as water is."""
+    import importlib.util
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_river()
+
+
 def a_flags(r, w):
     """Toggle display, bypass and template flags by strip, hotkey and command, then scrub, as a TD would."""
     nodes = list(w.engine.scene.graph["nodes"])
@@ -1979,7 +1988,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2325,7 +2334,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
@@ -2397,6 +2406,11 @@ def check_consistent(w):
     assert [g.name for g in fresh.gas_sources] == [g.name for g in scene.gas_sources]
 
 
+# GitHub's Windows machines have no Vulkan driver, which every PC the app runs on has: a sim added there can only say so.
+# (ui-stress installs the app's lavapipe on them, which sets this variable, and runs 30 seeds a night with sims)
+NO_VULKAN = sys.platform == "win32" and "GITHUB_ACTIONS" in os.environ and not os.environ.get("ORRUNFX_LAVAPIPE_ICD")
+
+
 def run_monkey(app, w, errors, seed, steps):
     r = random.Random(seed)
     funcs, weights = zip(*ACTIONS, strict=True)
@@ -2421,6 +2435,8 @@ def run_monkey(app, w, errors, seed, steps):
     # worker failures from commands the engine refused are fine (they are messages to the user);
     # anything that is not a CommandError is a crash in the engine
     crashes = [m for m in w.failures if "Traceback" in m or "Error:" in m and "CommandError" not in m]
+    if NO_VULKAN:
+        crashes = [m for m in crashes if "no Vulkan device for the sims" not in m]
     assert not crashes, f"seed {seed}: worker crashed after {trail}\n" + "\n".join(crashes)
     try:
         check_consistent(w)

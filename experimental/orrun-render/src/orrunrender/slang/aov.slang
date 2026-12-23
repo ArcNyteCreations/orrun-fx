@@ -218,6 +218,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
                 ng = fnr.ng;
                 n = fnr.n;
             }
+            else if (h.kind == 1 && R.g_has_vn != 0) n = mesh_shading_normal(h.prim, x, ng, d);
             if (pid >= 0)  // colour passes, as Cycles' surface_shader_diffuse / _glossy / _transmission
             {
                 PMat pm = R.g_pmats[pid];

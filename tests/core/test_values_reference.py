@@ -144,7 +144,12 @@ def test_card_like_blender(family, card):  # noqa: F811
     wrong, near = [], 6e-4  # cards may round arcsine, sine and atan2 that far off
     for k, name in enumerate(names):
         buf, s, _f = cols_out[f"o{k}"]
-        off = difference(name, card.fetch(buf, N * s, np.float32)).max(1)
+        off = difference(name, card.fetch(buf, N * s, np.float32))
+        if name.endswith(".wrap"):  # exactly at the top end a card's division may land on either end of the range
+            got = card.fetch(buf, N * s, np.float32).reshape(N, -1)
+            top = ENV["in_b"][:, :s]
+            off = np.where((ENV["in_a"][:, :s] == top) & (np.abs(got - top) < near), 0, off)
+        off = off.max(1)
         if not off.max() < near:
             wrong.append(f"{name}: {(~(off < near)).sum()} of {N}, {off.max():.3g} at {int(off.argmax())}")
     assert not wrong, "\n".join(wrong)
