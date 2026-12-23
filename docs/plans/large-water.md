@@ -69,5 +69,8 @@ Lavapipe unless marked. "Existing gates" are tests/flip and tests/coupling as th
 - **M1** The multigrid solve gives the same result as the old one to the solver's tolerance, in at most half the rounds
   on the deep tank (8 m wide, 5 m deep, 12.5 cm cells: 166 rounds before), and growth with depth is less than half as steep.
 - **M2** (MoonHome) a 50 m patch at 25 cm cells: time a frame, against the old solver. Goal at least 1.5x faster overall.
+  **Missed for the solve alone** (run 51271214913, RTX 4080, 2.9 M particles): 75.0 ms with the grids, 69.8 with the old
+  solve, although it takes 17 rounds instead of 58: a round costs more, and most of the frame is on the CPU. It wins on
+  finer water (25 m at 12.5 cm: 141 against 154 ms).
 - **S1** (MoonHome) film shots: crate in open sea, far sea with whitecaps, river over a fall with a crate.
 - Fresh check against this file; result in the PR.

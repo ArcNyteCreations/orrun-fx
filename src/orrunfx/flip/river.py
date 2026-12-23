@@ -130,15 +130,16 @@ class River:
         from scipy.ndimage import binary_dilation, uniform_filter
 
         z, wet = self.now[..., 0].astype(np.float64), self.now[..., 3] > 1e-3
-        near = wet
-        for _ in range(2):
+        near = drawn = wet
+        for k in range(3):
             w = uniform_filter(near.astype(np.float64), 3, mode="constant")
             s = uniform_filter(np.where(near, z, 0.0), 3, mode="constant")
             more = binary_dilation(near, np.ones((3, 3))) & ~near
             z = np.where(more, np.minimum(s / np.maximum(w, 1e-9), self.flood.bed - 0.02 * self.cell), z)
             z = np.where(np.isfinite(z), z, s / np.maximum(w, 1e-9))
             near = near | more
-        return z, near
+            drawn = near if k == 1 else drawn  # (the third ring only keeps the last drawn cells level)
+        return z, drawn
 
     def look(self, time: float = 0.0):
         """surface(xy): the drawn surface's height."""

@@ -51,6 +51,7 @@ prefix sums, so it repeats bit for bit and resumes from a checkpoint. At most 20
 specks (`<name>::foam`); hiding the water hides them. **Foam starts at** is the water's speed it takes (lower it for small,
 close shots), **Bubbles rise** their speed, **Most foam** how many specks there can be, and **Show spray** and **Show
 bubbles** leave those kinds out of the picture.
+In open water, foam that leaves the patches of full water rides on with the sea or the river.
 
 ## Steps and the drawn surface
 

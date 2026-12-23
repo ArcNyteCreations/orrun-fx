@@ -8,6 +8,7 @@ import pytest
 from orrunfx.scene.scene import AnimatedBox, Keyframe, LiquidBody, RigidBox, Scene
 
 DX = 0.2
+FRAME = 1 / 24
 
 
 def _wall(name, lo, hi):
@@ -78,6 +79,38 @@ def test_a_fall_is_simulated_with_nothing_in_it(vulkan):
     x = o.tiles()[:, 0] * o.size
     assert ((x <= 0.0) & (x + o.size >= 0.0)).any() and liq.stats()["particles"] > 100
     assert not liq.stats()["left_out"]
+
+
+def test_foam_rides_on_past_the_full_water(vulkan):
+    """Foam that leaves the patches of full water goes on with the river, on its surface (it used to stop at their edge
+    and pile up there); and the river is drawn level into its banks, not up them."""
+    full = LiquidBody("start", flow="lake", lo=(-9.9, -1.1, 1), hi=(-0.1, 1.1, 1.3), cell=DX, map_cell=2 * DX, foam=1.0)
+    spring = LiquidBody("brook", flow="spring", lo=(-9, -0.5, 1), hi=(-8, 0.5, 1.2), flow_rate=1.5, cell=DX,
+                        map_cell=2 * DX, foam=1.0)
+    walls = [_wall("ledge", (-10, -1.2, -1), (0, 1.2, 1)), _wall("back", (-11, -2.4, -1), (-10, 2.4, 2.2)),
+             _wall("left", (-10, 1.2, -1), (4, 2.4, 2.2)), _wall("right", (-10, -2.4, -1), (4, -1.2, 2.2))]
+    s, liq = _sim(liquid_bodies=[spring, full], animated_boxes=walls)
+    for _ in range(48):
+        s.step()
+    x = np.column_stack([np.full(9, -7.8), np.linspace(-0.6, 0.6, 9), np.zeros(9)])
+    x[:, 2] = liq.river.height(x[:, :2])
+    wet = liq.c.read("x")[liq.c.read("flag") < 2, 0]
+    assert len(wet) and np.abs(wet + 7.8).min() > 0.6  # (full water at the spring and the fall, none here)
+    speed = liq.river.current(x[:, :2])[:, 0]
+    assert speed.min() > 0.2
+    rows = np.zeros((9, 8), np.float32)
+    rows[:, :3], rows[:, 6] = x, 5.0
+    liq.foam._set(rows)
+    for _ in range(4):
+        s.step()
+    a = liq.foam.read()
+    mine = a[(a[:, 0] < -7.0) & (a[:, 6] > 4.0)]
+    assert len(mine) == 9 and (mine[:, 7] == 2).all()
+    moved = mine[:, 0] + 7.8
+    assert moved.min() > 0.5 * speed.min() * 4 * FRAME
+    assert np.abs(mine[:, 2] - liq.river.look()(mine[:, :2])).max() < 0.1
+    (pts, tris), = liq.sea_meshes().values()
+    assert pts[np.unique(tris), 2].max() < liq.river.highest() + 0.1
 
 
 def test_a_lake_stays_in_its_hollow_or_box(vulkan):

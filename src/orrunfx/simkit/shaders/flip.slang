@@ -2522,6 +2522,14 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     float life = p[6], dt = pc.dt;
     float ph = phase_at(s, x);
     int kind = ph < 0.15 ? 1 : (ph > 0.85 ? 3 : 2);
+    // past the patches of full water the sea or river carries it on: there is nothing in the grid there
+    bool past = s.has_ocean != 0 && s.ocean->tiled != 0 && outside_tank(*s.ocean, x, 0.0);
+    float top = 0.0;
+    if (past)
+    {
+        top = ocean_top(*s.ocean, ocean_at(*s.ocean, x.xy));
+        kind = x.z > top + 0.5 * s.dx ? 1 : (x.z > top - s.dx ? 2 : 3);
+    }
     if (kind == 1)  // a fine droplet: falls through the air, which holds it back
     {
         float sp = length(v);
@@ -2531,7 +2539,7 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     else
     {
         float full;
-        float3 u = water_velocity_at(s, x, full);
+        float3 u = past ? ocean_vel(*s.ocean, ocean_at(*s.ocean, x.xy), x, top) : water_velocity_at(s, x, full);
         if (kind == 2) { v = u; life -= dt; }  // foam rides the surface and fades
         else  // a bubble is light: it takes on the water's speed at once, plus a steady rise against gravity
         {
@@ -2543,6 +2551,11 @@ void fw_move(uint3 t: SV_DispatchThreadID)
         }
     }
     x += dt * v;
+    if (past && kind == 2)  // it stays on that surface
+    {
+        float at = ocean_top(*s.ocean, ocean_at(*s.ocean, x.xy));
+        if (at > -1.0e29) x.z = at;
+    }
     push_out(s, x, v);
     p[0] = x.x; p[1] = x.y; p[2] = x.z; p[3] = v.x; p[4] = v.y; p[5] = v.z; p[6] = life; p[7] = float(kind);
     if (!(life > 0.0) || x.z < s.kill_z || any(isnan(x))) return;

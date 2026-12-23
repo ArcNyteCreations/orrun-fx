@@ -43,23 +43,34 @@ def scenes(k: float) -> dict:
             ("rigid_box", "crate", dict(position=[0, 0, 1.0], half_extents=[1.5, 1.0, 0.8], density=400.0))],
             ((0, 0, 0), 45.0, 9.0), (36,)),
         "river": (None, [
-            *[("animated_box", n, dict(half_extents=[(b - a) / 2 for a, b in zip(lo, hi, strict=True)], keys=[
-                dict(time=0.0, position=[(a + b) / 2 for a, b in zip(lo, hi, strict=True)])]))
-              for n, lo, hi in (("ledge", (-6, -1.2, -1), (0, 1.2, 1)), ("back", (-7.2, -2.4, -1), (-6, 2.4, 2)),
-                                ("left", (-6, 1.2, -1), (9, 2.4, 1.7)), ("right", (-6, -2.4, -1), (9, -1.2, 1.7)),
-                                ("weir", (6, -1.2, -1), (6.8, 1.2, 0.6)))],
             ("liquid_body", "brook", dict(lo=[-5.6, -0.5, 1], hi=[-4.6, 0.5, 1.2], flow="spring", flow_rate=1.5,
                                           cell=0.075 * k, map_cell=0.3 * k, foam=1.0)),
-            ("liquid_body", "pond", dict(lo=[1, -0.5, 0], hi=[5, 0.5, 0.6], flow="lake", cell=0.075 * k,
+            ("liquid_body", "pond", dict(lo=[0.1, -1.1, 0], hi=[5.9, 1.1, 0.6], flow="lake", cell=0.075 * k,
                                          map_cell=0.3 * k, foam=1.0)),
             ("rigid_box", "crate", dict(position=[2.5, 0, 0.8], half_extents=[0.25, 0.25, 0.25], density=400.0))],
-            ((1.5, 0, 0.6), 10.0, 40.0), (72, 120)),
+            ((1.2, 0, 0.6), 12.0, 52.0), (72, 120)),
         "sand": (((0, 0, 0), (0.9, 0.5, 0.7)), [
             ("liquid_body", "water", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.25], cell=0.0125 * k)),
             ("mpm_domain", "box", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.9], cell=0.0125 * k)),
             ("mpm_body", "sand", dict(material="sand", lo=[0.33, 0.15, 0.4], hi=[0.57, 0.35, 0.68]))],
             ((0.45, 0.25, 0.18), 1.7, 20.0), (10, 30)),
     }
+
+
+def _banks(send) -> None:
+    """The river's ground: a channel on a ledge, a pool under its fall and a weir, as a field that is seen and that the
+    water runs over (Simulate > Use Field As Collider)."""
+    parts = (("ledge", (-6, -1.8, -1), (0, 1.8, 1)), ("back", (-7.2, -2.4, -1), (-6, 2.4, 1.6)),
+             ("left", (-6, 1.2, -1), (0, 2.4, 1.5)), ("right", (-6, -2.4, -1), (0, -1.2, 1.5)),
+             ("pool_left", (0, 1.2, -1), (9, 2.4, 1.2)), ("pool_right", (0, -2.4, -1), (9, -1.2, 1.0)),
+             ("weir", (6, -1.8, -1), (6.8, 1.8, 0.6)))
+    send("create_node", type="field_boolean", name="banks", params={"mode": "union"})
+    for i, (n, lo, hi) in enumerate(parts):
+        send("create_node", type="field_box", name=n, params={
+            "size": [b - a for a, b in zip(lo, hi, strict=True)], "center": [(a + b) / 2 for a, b in zip(lo, hi, strict=True)]})
+        send("connect", source=n, output="field", target="banks", input="b" if i else "a")
+    send("set_node_flag", node="banks", flag="display", on=True)
+    send("field_collider", node="banks", name="ground")
 
 
 def shot(name: str) -> int:
@@ -83,6 +94,8 @@ def shot(name: str) -> int:
     _wait(app, 2.0)
     if tank is not None:
         w.send("set_tank", lo=list(tank[0]), hi=list(tank[1]))
+    if name == "river":
+        _banks(w.send)
     for kind, obj, params in objects:
         w.send("create_object", kind=kind, name=obj, **params)
     if tank is not None:
