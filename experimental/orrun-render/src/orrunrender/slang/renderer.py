@@ -24,12 +24,14 @@ import numpy as np
 import slangpy as spy
 
 from . import ntc as NTC
+from .backend import is_cpu_adapter
 
 HERE = Path(__file__).resolve().parent
 DEVICE_TYPES = {"vulkan": spy.DeviceType.vulkan, "d3d12": spy.DeviceType.d3d12}
 BUF = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
 AS_IN = spy.BufferUsage.shader_resource | spy.BufferUsage.acceleration_structure_build_input
 DISPATCH_W = 4096
+DISPATCHES_PER_SUBMIT = 1024  # most dispatches render() records in one command buffer
 DISPATCH_BUDGET_S = 0.25  # longest GPU dispatch render() records (the Windows watchdog resets the GPU at 2 s)
 NONE = np.uint32(0xFFFFFFFF)
 MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
@@ -136,15 +138,42 @@ def ntc_constants(dev, ntc_mode: int):
 
 def link_program(dev, modules: list, entries: list, ntc_mode: int = 0):
     c = ntc_constants(dev, ntc_mode)
-    mods = list(modules) + ([c] if c is not None else [])
-    return dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
+    return kept_program(dev, list(modules) + ([c] if c is not None else []), entries)
+
+
+def kept_program(dev, modules: list, entries: list):
+    """The linked program of ``modules`` (entry points named in the first), one a device and kept until it closes (see
+    device_kernels). A device refuses two modules of one name with different code, so the names tell programs apart."""
+    made = device_kernels(dev)
+    key = ("linked", tuple(m.name for m in modules), tuple(entries))
+    if key not in made:
+        made[key] = dev.link_program(modules, [modules[0].entry_point(e) for e in entries])
+    return made[key]
+
+
+KEPT_PIPELINES = 16  # a device's film pipelines: a session that edits node materials makes a new one at each change
+
+
+def kept_pipeline(dev, prog, kind: str, make):
+    """``make()`` for ``prog`` (a kept_program), or the one made before on this device: a second renderer with the same
+    program has nothing left to compile. Only the last KEPT_PIPELINES stay; their programs always do."""
+    made = device_kernels(dev).setdefault("pipelines", {})
+    key = (id(prog), kind)  # (a kept program is never freed, so its id is its own)
+    pipe = made.pop(key, None)
+    made[key] = pipe = make() if pipe is None else pipe
+    while len(made) > KEPT_PIPELINES:
+        made.pop(next(iter(made)))
+    return pipe
 
 
 def load_program(dev, file: str, entries: list, ntc_mode: int = 0):
     """A program that reads tiles, with the neural tier's mode linked in (the renderer and warm.py: the same
     program, so the caches hold for both)."""
     if not ntc_mode:
-        return dev.load_program(file, entries)
+        made, key = device_kernels(dev), ("loaded", file, tuple(entries))
+        if key not in made:
+            made[key] = dev.load_program(file, entries)
+        return made[key]
     return link_program(dev, [dev.load_module(file)], entries, ntc_mode)
 
 
@@ -157,9 +186,10 @@ _KERNELS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # device -> {
 
 
 def device_kernels(dev) -> dict:
-    """The compute kernels kept for ``dev`` until it closes. Never drop one earlier: SlangPy 0.43.1 can crash in a
-    later ``create_shader_object`` once a program was freed on a device that lives on (access violation in ``rt_off``
-    when the view made its second renderer)."""
+    """The programs and compute kernels kept for ``dev`` until it closes. Never drop a program earlier: SlangPy 0.43.1
+    can crash in a later ``create_shader_object`` once one was freed on a device that lives on (access violation in
+    ``rt_off`` when the view made its second renderer; film mode's crash in CI, issue 607). It seems to know a block's
+    layout by its address, which a new program can get again: tests/test_program_lifetime.py."""
     made = _KERNELS.get(dev)
     if made is None:
         made = _KERNELS[dev] = {}
@@ -820,8 +850,8 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_use_passes": 0, "g_use_guides": 0,
-                      "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_has_vn": 0,
+                      "g_use_passes": 0, "g_use_guides": 0, "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
         self.clear()
@@ -1290,10 +1320,10 @@ class SlangRenderer:
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean (h, w, 3) float32, row 0 at the top."""
         t0 = time.perf_counter()
-        if self._chunk_cap is None and spp > 1:
+        if self._chunk_cap is None and spp > 1 and not is_cpu_adapter(self.dev.info.adapter_name, 0):
             # one sample alone first, timed: a dispatch must stay well under the OS's GPU watchdog (Windows TDR,
             # 2 s), which otherwise resets the device and leaves a blank picture. Samples are numbered, so
-            # chunking never changes the result.
+            # chunking never changes the result. (No watchdog on lavapipe, where the first dispatch also compiles.)
             enc = self.dev.create_command_encoder()
             self.encode(enc, 1, seed, 1)
             self.dev.submit_command_buffer(enc.finish())
@@ -1303,12 +1333,17 @@ class SlangRenderer:
             self.samples += 1
             spp -= 1
         chunk = min(chunk, self._chunk_cap or chunk)
-        enc = self.dev.create_command_encoder()
-        self.encode(enc, spp, seed, chunk)
-        self.dev.submit_command_buffer(enc.finish())
-        self.dev.wait()
+        while spp > 0:
+            # each recorded dispatch holds driver memory until its command buffer is done; tens of thousands in one
+            # buffer run a process out of memory maps on Linux (65,530) and crash it
+            n = min(spp, chunk * DISPATCHES_PER_SUBMIT)
+            enc = self.dev.create_command_encoder()
+            self.encode(enc, n, seed, chunk)
+            self.dev.submit_command_buffer(enc.finish())
+            self.samples += n
+            spp -= n
+            self.dev.wait()
         self.seconds += time.perf_counter() - t0
-        self.samples += spp
         return self.image() if _image else None
 
     def render_for(self, seconds: float, seed: int = 0, chunk: int = 4) -> np.ndarray:

@@ -90,6 +90,11 @@ class _Bars:
         print(f"{e.id:<24} [{bar}] {pct:3d}% {e.state}{speed} {e.message}".rstrip(), flush=True)
 
 
+def _is_current(c: Component) -> bool:
+    st = status(c)
+    return st.installed and (not c.version or st.version in ("", c.version))
+
+
 def cmd_install(m: Manifest, comps: list[Component], accept: bool) -> int:
     need = [c for c in comps if c.accept_licence and not accept]
     if need:
@@ -197,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--required", action="store_true", help="every required component")
     p.add_argument("--all", action="store_true", help="everything for this platform")
     p.add_argument("--accept-licences", action="store_true", help="accept licences that ask for it")
+    p.add_argument("--missing", action="store_true", help="only those not installed yet at the listed version")
     p = sub.add_parser("uninstall")
     p.add_argument("id")
     p = sub.add_parser("bundle")
@@ -214,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         comps = _pick(m, a.ids, a.required, a.all)
         if not comps:
             ap.error("name components, or pass --required or --all")
+        if a.missing:
+            comps = [c for c in comps if not _is_current(c)]
         return cmd_install(m, comps, a.accept_licences)
     if a.cmd == "uninstall":
         c = m.get(a.id)

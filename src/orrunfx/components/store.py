@@ -513,6 +513,38 @@ class _Meter:
         self.last = 0
 
 
+def _swap_in(staging: Path, dest: Path, preserve: Iterable[str]) -> None:
+    """Put ``staging`` where ``dest`` is, keeping ``preserve`` (e.g. models the user added). The old folder is moved
+    away whole before anything in it is touched: Windows refuses that while a program has one of its files open, and
+    then the old version is still complete (deleting it file by file left half of it behind)."""
+    old = dest.with_name(dest.name + ".old")
+    shutil.rmtree(old, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    had = dest.exists()
+    if had:
+        try:
+            os.replace(dest, old)
+        except PermissionError as e:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise PermissionError(f"{dest} is in use; close the programs that use it and install again ({e})") from e
+    moved = []
+    try:
+        for keep in preserve:
+            if (old / keep).exists():
+                shutil.rmtree(staging / keep, ignore_errors=True)
+                (staging / keep).parent.mkdir(parents=True, exist_ok=True)
+                os.replace(old / keep, staging / keep)
+                moved.append(keep)
+        os.replace(staging, dest)
+    except BaseException:
+        if had and not dest.exists():
+            for keep in moved:
+                os.replace(staging / keep, old / keep)
+            os.replace(old, dest)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def install(c: Component, emit: Listener | None = None, cancel: threading.Event | None = None,
             home: Path | None = None, keep_cache: bool = False) -> Status:
     """Download, check and unpack one component. Raises on failure; ``emit`` hears every step."""
@@ -547,16 +579,7 @@ def install(c: Component, emit: Listener | None = None, cancel: threading.Event 
         for f, t in plain:
             shutil.copy2(t, staging / f.path)
             names.append(f.path)
-        if dest.exists():
-            for keep in c.preserve:  # e.g. models the user added: an update must not delete them
-                old, new = dest / keep, staging / keep
-                if old.exists():
-                    shutil.rmtree(new, ignore_errors=True)
-                    new.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(old, new)
-            shutil.rmtree(dest)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(staging, dest)
+        _swap_in(staging, dest, c.preserve)
         for pattern in c.drop:
             for p in list(dest.glob(pattern)):
                 if p.is_file():

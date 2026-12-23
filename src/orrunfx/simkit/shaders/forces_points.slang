@@ -90,7 +90,7 @@ void fp_water(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 }
 
 // how much of each point's surroundings is water: x the points, v the water's particles, iron the hash grid over them,
-// drag their cell; out 1 per point
+// flag what each of them is, drag their cell; out 1 per point
 [shader("compute")][numthreads(64, 1, 1)]
 void fp_under(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
@@ -100,7 +100,7 @@ void fp_under(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     int near = 0, j;
     HashGridQuery q = hash_grid_query(*(HashGrid*)pc.iron, p, pc.drag);
     while (q.next(j))
-        if (length(at(pc.v, j) - p) < pc.drag) near++;
+        if (pc.flag[j] != 2u && length(at(pc.v, j) - p) < pc.drag) near++;  // (2: an empty place)
     // 34 particles stand within a cell of a point under water, 17 at its surface
     pc.out[i] = saturate((float(near) - 8.0) / 9.0);
 }

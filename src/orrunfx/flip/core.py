@@ -16,6 +16,7 @@ total of per-block partials (the order blocks were claimed in never reaches a nu
 from __future__ import annotations
 
 import math
+import os
 import struct
 from types import SimpleNamespace
 
@@ -31,7 +32,9 @@ ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl
            "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
            "fl_p2g_sheet", "fl_sheet_water", "fls_mark", "fls_p2g", "fls_faces", "fls_fill", "fls_g2p",
            "fl_load", "fl_clear_table", "fl_rearm", "fl_vis_fill", "fl_vis_w", "fl_vis_s", "fl_vis_init", "fl_vis_start",
-           "fl_vis_q", "fl_vis_x", "fl_vis_b", "fl_vis_d", "fl_vis_end", "fl_vis_wall", "fl_ten_blur", "fl_ten_n", "fl_ten_k", "fl_ten_skin")
+           "fl_vis_q", "fl_vis_x", "fl_vis_b", "fl_vis_d", "fl_vis_end", "fl_vis_wall", "fl_ten_blur", "fl_ten_n", "fl_ten_k", "fl_ten_skin",
+           "fm_claim", "fm_link", "fm_reset", "fm_none", "fm_clear", "fm_coarse", "fm_down", "fm_up", "fm_last", "fm_cells",
+           "fm_beta", "fm_x", "fm_check")
 SAVED = 16
 BOX, PART = 24, 24
 CHUNK = MAX_GROUPS_X * 64
@@ -39,14 +42,16 @@ ACC = 10
 LIQUID, SPRAY, DEAD = 0, 1, 2
 C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
 C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD, C_VITERS = 7, 12, 16, 20, 24, 28, 29, 30, 31
-C_GRID = 8
-N_COUNTS = 32
+C_GRID, C_EIGHTH = 8, 32
+MG_LAST, MG_NODE, MG_LINK = 5, 12, 18  # flip.slang: the coarsest grid of the pressure solve, floats and ints a node
+MG_ROUNDS = 40  # rounds a multigrid solve records (deep water takes under 20)
+N_COUNTS = 36
 MAX_RECORDINGS = 16  # by substeps a call: a splash runs through many, and recording one takes longer than running it
 SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26fQifi"
+INFO_FMT = "<36Q10iQ26fQifQi"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -74,13 +79,14 @@ class FlipCore:
     the world). ``flip``: share of FLIP in the PIC/FLIP blend. ``tol``: the pressure solve stops when no cell's
     volume changes by more than ``tol`` per substep. ``max_iter``: most CG iterations a substep records.
     ``viscosity`` [Pa s] (0: none, water slips along walls), ``tension`` [N/m] (0: none) and the ``contact_angle``
-    [degrees, through the liquid] its surface meets walls at.
+    [degrees, through the liquid] its surface meets walls at. ``multigrid``: the pressure solve corrects each round on
+    coarser grids too, so deep water takes a tenth of the rounds (the same answer to ``tol``, not to the bit).
     """
 
     def __init__(self, dx: float, x, v, density: float = 1000.0, gravity=(0, 0, -9.81), ground=None,
                  kill_z: float | None = None, flip: float = 0.9, tol: float = 1e-4, max_iter: int = 300,
-                 cfl: float = 1.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None,
-                 viscosity: float = 0.0, tension: float = 0.0, contact_angle: float = 90.0):
+                 cfl: float = 1.0, most_rate: float = 0.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None,
+                 viscosity: float = 0.0, tension: float = 0.0, contact_angle: float = 90.0, multigrid: bool = False):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "flip.slang", ENTRIES)
@@ -97,10 +103,12 @@ class FlipCore:
         self.ground = ground
         self.kill_z = -1e30 if kill_z is None else float(kill_z)
         self.flip, self.tol, self.max_iter, self.cfl = float(flip), float(tol), int(max_iter), float(cfl)
+        self.most_rate = float(most_rate)  # substeps a second at most, however fast the water (0: no limit)
         self.kappa, self.spray_phi = float(kappa), float(spray_phi)
         g = math.sqrt(sum(a * a for a in self.gravity)) or 9.81
         self.viscosity, self.tension = float(viscosity), float(tension)
         self.contact_angle = float(contact_angle)
+        self.multigrid = bool(multigrid) and os.environ.get("ORRUNFX_WATER_GRIDS") != "0"  # ("0": the plain solve)
         self.ten_passes = (0,)
         self.relax = 2.0 * math.sqrt(self.dx / g)  # s: packed cells spread back over this
         self.rho_dx3 = self.density * self.dx ** 3
@@ -111,8 +119,8 @@ class FlipCore:
         self.drag = self.still_drag  # 0 while a gas solver gives the spray its drag (gas/mixture.py)
         self._x0 = (x.copy(), np.ascontiguousarray(v, np.float32).reshape(-1, 3).copy())
         n = max(self.n, 1)
-        self.bufs = {name: buffer(self.dev, 4 * n * w) for name, w in (("x", 3), ("v", 3), ("C", 9), ("flag", 1),
-                                                                       ("saved", SAVED))}
+        self.bufs = {}
+        self._alloc_particles(n)
         self.bufs["counts"] = buffer(self.dev, 4 * N_COUNTS)
         self.bufs["sums"] = buffer(self.dev, 32)
         self.bufs["scal"] = buffer(self.dev, 16)
@@ -130,7 +138,8 @@ class FlipCore:
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
         self._sed_solid = False
-        self.ocean = None  # flip/ocean.py's OceanTank: open water round this one
+        self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
+        self._idle: tuple | None = None  # (boxes, cloth points, grains) told that there is no water round them
         self.box_speed = 0.0
         self._mesh_speed = 0.0
         self._recs: dict = {}
@@ -146,12 +155,37 @@ class FlipCore:
         self.reset()
 
     # -- state ------------------------------------------------------------------------------------------------------
+    def _alloc_particles(self, n: int) -> None:
+        for name, w in (("x", 3), ("v", 3), ("C", 9), ("flag", 1), ("saved", SAVED)):
+            self.bufs[name] = buffer(self.dev, 4 * max(n, 1) * w)
+
+    def grow(self, n: int) -> None:
+        """Room for ``n`` particles (never fewer than now); the new ones are out of the water until they are used."""
+        n = int(n)
+        if n <= self.n:
+            return
+        old = {name: self.read(name) for name, _ in STATE} if self.n else {}
+        self._alloc_particles(n)
+        had, self.n = self.n, n
+        for name, w in STATE:
+            full = np.full((n, w), DEAD, np.uint32) if name == "flag" else np.zeros((n, w), np.float32)
+            if had:
+                full[:had] = old[name].reshape(had, w)
+            self.write(name, full)
+        self._drop_recordings()
+        self._write_info()
+
     def reset(self) -> None:
         x, v = self._x0
-        for name, arr in (("x", x), ("v", v), ("C", np.zeros((self.n, 9), np.float32)),
-                          ("flag", np.zeros((self.n, 1), np.uint32))):
+        if len(x) != self.n:  # it has grown since (``grow``): the rest are spare
+            self.write("flag", np.full(self.n, DEAD, np.uint32))
+        for name, arr in (("x", x), ("v", v), ("C", np.zeros((len(x), 9), np.float32)),
+                          ("flag", np.zeros((len(x), 1), np.uint32))):
             if len(arr):
-                self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).view(np.uint8).ravel())
+                part = np.ascontiguousarray(arr)
+                if len(x) != self.n:
+                    part = np.concatenate([part, self.read(name).reshape(self.n, -1)[len(x):]])
+                self.bufs[name].copy_from_numpy(part.view(np.uint8).ravel())
         self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
         want = len(blocks_of(x, self.origin, self.dx))
         self._alloc_pool(max(self.cap, 2 * want + 64))
@@ -175,6 +209,13 @@ class FlipCore:
                 b["vis"] = buffer(dev, 4 * VIS * 64 * cap)
             if self.tension > 0:
                 b["ten"] = buffer(dev, 4 * TEN * 64 * cap)
+            if self.multigrid:
+                for name, size in (("mg_node", 4 * MG_NODE * 12 * cap), ("mg_link", 4 * MG_LINK * 3 * cap),
+                                   ("mg_parent", 12 * cap), ("mg_keys", 8 * hcap), ("mg_vals", 4 * hcap), ("mg_count", 16)):
+                    b[name] = buffer(dev, size)
+                info = [b[k].device_address for k in ("mg_node", "mg_link", "mg_parent", "mg_keys", "mg_vals", "mg_count")]
+                b["mg_info"] = buffer(dev, 64)
+                b["mg_info"].copy_from_numpy(np.frombuffer(struct.pack("<8Q", *info, 0, 0), np.uint8).copy())
             for name in ("sed_acc", "sed_f"):
                 b.pop(name, None)  # made again, at this size, when there is material in the water
             self._drop_recordings()
@@ -208,7 +249,8 @@ class FlipCore:
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
                           self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
                           math.cos(wall), math.sin(wall),
-                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag, int(self.sheet_by_mass))
+                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag,
+                          self._addr(b.get("mg_info")), int(self.sheet_by_mass))
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -226,6 +268,8 @@ class FlipCore:
     def _clear_table(self) -> None:
         rec = self.rp.record()
         self._per_particle(rec, "fl_clear_table", 0.0, self._pool.hcap)
+        if self.multigrid:
+            self._per_particle(rec, "fm_clear", 0.0, self._pool.hcap)
         rec.end()
         rec.submit()
         rec.free()
@@ -397,11 +441,13 @@ class FlipCore:
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def substeps_for(self, dt: float) -> int:
-        """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep."""
+        """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep,
+        but no more than ``most_rate`` a second."""
         g = math.sqrt(sum(x * x for x in self.gravity))
         speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0,
                                               self.ocean.speed if self.ocean is not None else 0.0)
-        return max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
+        k = max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
+        return min(k, max(1, math.ceil(dt * self.most_rate - 1e-9))) if self.most_rate > 0 else k
 
     def tension_dt(self) -> float:
         """Longest step the shortest capillary wave on the grid allows (Brackbill et al. 1992)."""
@@ -411,6 +457,9 @@ class FlipCore:
         self._cells(rec, "fl_cells", h, C_GRID)
         self._cells(rec, "fl_sum", h, C_CGT)
         self._cells(rec, "fl_cg_init", h, C_ONE)
+        if self.multigrid:
+            self._record_multigrid(rec, h)
+            return
         for _ in range(self.max_iter):
             self._cells(rec, "fl_cg_q", h, C_CG)
             self._cells(rec, "fl_sum", h, C_CGT)
@@ -419,6 +468,38 @@ class FlipCore:
             self._cells(rec, "fl_sum", h, C_CGT)
             self._cells(rec, "fl_cg_b", h, C_ONE)
             self._cells(rec, "fl_cg_d", h, C_CG)
+        self._record_project(rec, h)
+
+    def _record_multigrid(self, rec, h: float) -> None:
+        """Conjugate gradients with a V-cycle over five coarser grids as the preconditioner (flip.slang fm_*)."""
+        def grid(kernel: str, n: int) -> None:
+            self._cells(rec, kernel, h, C_EIGHTH if n == 1 else C_CGT, n)
+
+        rec.dispatch(self.k["fm_none"], 1, self._push(h))
+        self._cells(rec, "fm_claim", h, C_CGT)
+        self._cells(rec, "fm_link", h, C_CGT)
+        for n in range(1, MG_LAST + 1):
+            grid("fm_coarse", n)
+        for r in range(min(self.max_iter, MG_ROUNDS)):
+            for n in range(1, MG_LAST + 1):
+                grid("fm_down", n)
+            grid("fm_up", MG_LAST)
+            grid("fm_last", MG_LAST)
+            for n in range(MG_LAST - 1, 0, -1):
+                grid("fm_up", n)
+            self._cells(rec, "fm_cells", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fm_beta", h, C_ONE, 1 if r == 0 else 0)
+            self._cells(rec, "fl_cg_d", h, C_CG)
+            self._cells(rec, "fl_cg_q", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_cg_a", h, C_ONE)
+            self._cells(rec, "fm_x", h, C_CG)
+            self._cells(rec, "fm_check", h, C_ONE)
+        self._cells(rec, "fm_reset", h, C_RESET)
+        self._record_project(rec, h)
+
+    def _record_project(self, rec, h: float) -> None:
         rec.dispatch(self.k["fl_cg_end"], 1, self._push(h))
         self._cells(rec, "fl_project", h, C_GRID)
         if self.n_box:
@@ -473,6 +554,19 @@ class FlipCore:
         self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet, 3 * self.n_sed))
         return self._keep("start", rec)
 
+    def _walls_now(self) -> None:
+        """The colliders' trees, built ahead of the call's own start (water is filled in round them)."""
+        rec = self.rp.record()
+        if self.n_box:
+            assert self.box_bvh is not None
+            self.box_bvh.record_build(rec, self.bufs["box_lo"], self.bufs["box_hi"], self.n_box)
+        if self.n_tris:
+            assert self.mesh is not None
+            self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
+        rec.end()
+        rec.submit()
+        rec.free()
+
     def _recording(self, k: int, h: float):
         """``k`` substeps of ``h`` seconds."""
         rec = self._recs.get((k, h))
@@ -519,10 +613,21 @@ class FlipCore:
 
     def run(self, dt: float) -> int:
         """Advance ``dt`` seconds; returns the substeps taken."""
+        if self.ocean is not None and not self.ocean.begin(dt):  # nothing in the sea: no water to simulate
+            self.last_substeps = self.last_iters = self.spray = 0
+            self.max_speed = 0.0
+            now = (self.n_box, self.n_sheet, self.n_sed)
+            if self._idle != now:  # what the water last did to them is over
+                for name, n in zip(("box_imp", "sheet_out", "sed_dv"), now, strict=True):
+                    if n:
+                        self.bufs[name].copy_from_numpy(np.zeros(self.bufs[name].size, np.uint8))
+                self._clear_table()  # (no blocks: nothing is near the water)
+                self._idle = now
+            self.ocean.end(dt)
+            return 0
         if self.n == 0:
             return 0
-        if self.ocean is not None:
-            self.ocean.begin(dt)
+        self._idle = None
         k = self.substeps_for(dt)
         if self.n_sheet and self.sheet_scale != 1.0 / k:
             self.sheet_scale = 1.0 / k
@@ -542,7 +647,7 @@ class FlipCore:
             self._alloc_pool(2 * self.cap)
             self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)
             self.grows += 1
-        self.max_speed = key_float(c[C_SPEED])
+        self.max_speed = key_float(c[C_SPEED]) if c[C_SPEED] else 0.0  # (0: every particle is out of the water)
         self.last_iters = int(c[C_ITERS])
         self.unconverged = int(c[C_UNCONV])
         self.last_vis_iters = int(c[C_VITERS])
@@ -619,10 +724,13 @@ class FlipCore:
         self.ckpt = {name: self.read(name) for name, _ in STATE}
 
     def after_restore(self) -> None:
+        if 4 * self.n > self.bufs["flag"].size:  # saved by a run whose water had grown
+            self._alloc_particles(self.n)
         for name, _ in STATE:
             self.write(name, self.ckpt[name])
         self._drop_recordings()
         self._mesh_built = False
+        self._idle = None
         self._alloc_pool(self.cap)
         self._clear_table()
 
