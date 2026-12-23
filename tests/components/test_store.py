@@ -86,6 +86,60 @@ def test_deleted_files_mean_not_installed(server, home):
     assert not store.status(c).installed
 
 
+def test_a_program_using_the_old_copy_keeps_it_whole(server, home, monkeypatch):
+    """Windows refuses to move a folder with an open DLL in it: the reinstall fails, the old copy still works."""
+    c = archive_component(server)
+    st = store.install(c)
+    dest, real = Path(st.dest), os.replace
+
+    def in_use(a, b):
+        if Path(a) == dest:
+            raise PermissionError(5, "Access is denied")
+        return real(a, b)
+
+    monkeypatch.setattr(store.os, "replace", in_use)
+    with pytest.raises(PermissionError, match="is in use"):
+        store.install(c)
+    assert store.status(c).installed
+    assert sorted(p.name for p in dest.parent.iterdir()) == ["1.0"]
+
+
+def test_a_failed_swap_puts_the_old_copy_back(tmp_path, monkeypatch):
+    dest, staging, real = tmp_path / "1.0", tmp_path / "1.0.staging", os.replace
+    for d, text in ((dest, "old"), (staging, "new")):
+        (d / "models").mkdir(parents=True)
+        (d / "lib").write_text(text)
+    (dest / "models" / "mine").write_text("mine")
+
+    def fails(a, b):
+        if Path(a) == staging:
+            raise OSError("disk")
+        return real(a, b)
+
+    monkeypatch.setattr(store.os, "replace", fails)
+    with pytest.raises(OSError, match="disk"):
+        store._swap_in(staging, dest, ["models"])
+    assert (dest / "lib").read_text() == "old" and (dest / "models" / "mine").read_text() == "mine"
+    monkeypatch.setattr(store.os, "replace", real)
+    (staging / "models").mkdir(exist_ok=True)
+    store._swap_in(staging, dest, ["models"])
+    assert (dest / "lib").read_text() == "new" and (dest / "models" / "mine").read_text() == "mine"
+    assert not dest.with_name("1.0.old").exists()
+
+
+def test_install_missing_skips_what_is_there(server, home, monkeypatch):
+    from orrunfx.components import cli
+
+    c = archive_component(server)
+    monkeypatch.setattr(cli, "load", lambda: manifest.Manifest((c,), {}))
+    asked = []
+    monkeypatch.setattr(cli, "install_many", lambda comps, *a, **k: asked.append([x.id for x in comps]) or {})
+    assert cli.main(["install", "--missing", c.id]) == 0
+    store.install(c)
+    assert cli.main(["install", "--missing", c.id]) == 0
+    assert asked == [[c.id], []]
+
+
 def test_bundled_copy_counts_and_survives_a_move(server, home, tmp_path, monkeypatch):
     c = archive_component(server)
     build = tmp_path / "build" / "components"

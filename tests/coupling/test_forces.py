@@ -29,17 +29,6 @@ G = 9.81
 RNG = np.random.default_rng(3)
 
 
-@pytest.fixture
-def vulkan():
-    pytest.importorskip("slangpy")
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as e:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {e}")
-
-
 def scene(*forces, gravity=True, **lists) -> Scene:
     s = Scene()
     s.forces = list(forces)

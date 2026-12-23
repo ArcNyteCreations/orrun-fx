@@ -222,17 +222,6 @@ def test_view_freezing_is_not_saved_in_a_checkpoint():
     assert not any(k.startswith("scheduler/activity") for k in [*arrays, *scalars])
 
 
-@pytest.fixture
-def vulkan():
-    pytest.importorskip("slangpy")
-    from orrunfx.simkit import device
-
-    try:
-        device.make_device()
-    except Exception as ex:  # no Vulkan driver at all
-        pytest.skip(f"no Vulkan device: {ex}")
-
-
 def _sand_scene(x_last: float = 0.3, material: str = "sand") -> Scene:
     from orrunfx.scene.scene import MpmBody, MpmDomain
 

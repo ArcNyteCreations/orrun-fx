@@ -100,7 +100,7 @@ def test_core_sees_the_sky():
     from orrunrender.slang import SlangRenderer
 
     s = _scene(field=True)
-    with SlangRenderer(s, "vulkan") as r:
+    with SlangRenderer(s, "vulkan", still=True) as r:
         img = r.render(64, seed=2)
     exp = _expected(s.camera)
     err = np.abs(img - exp) / exp.max(-1, keepdims=True)
