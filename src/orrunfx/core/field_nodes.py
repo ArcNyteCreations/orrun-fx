@@ -1288,7 +1288,9 @@ def view_bricks(f: FieldModel, cells: int, edges: bool):
 
         st = store_of(f)
         if st is not None and getattr(st, "terrain_tile", None) is not None:
-            return st  # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size
+            # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size (one with fine
+            # ground round the camera: its whole tile at the far cell)
+            return getattr(st, "view_store", None) or st
         lo, hi = f.bounds()
         ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
         if not np.isfinite(ext) or ext <= 0:

@@ -3,7 +3,7 @@
 
 Beside the Lens in the Terrain bench. It names the terrain the board shows (the same one the map card draws),
 starts one from a preset when the scene has none, and bakes a tile of it into a field model (Tile size, Near
-detail, Build) or exports tiles (EXR heights, OBJ and USD meshes with splat weights). Every action is a command
+detail, Fine ground, Follow camera, Build) or exports tiles (EXR heights, OBJ and USD meshes with splat weights). Every action is a command
 sent to the worker, so a big build never holds the window.
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
 
 from ..core.terrain_commands import NEAR_DETAIL, TILE_SIZES
@@ -20,6 +20,8 @@ from ..terrain import presets as TP
 
 DEFAULT_TILE = 512.0  # the mockup's Tile size
 DEFAULT_DETAIL = 2.0  # metres per brick cell near the camera: a 512 m tile builds in a few seconds on a laptop
+FINE = [(0.0, "Off"), (0.1, "10 cm"), (0.05, "5 cm"), (0.02, "2 cm"), (0.01, "1 cm")]  # finest cell of the ground round the spot
+DEFAULT_FINE = 0.05
 EXPORT_FORMATS = ["exr", "obj", "usd"]
 
 
@@ -66,10 +68,22 @@ class TerrainBuildPanel(QWidget):
         for v in NEAR_DETAIL:
             self.detail_box.addItem(f"{v:g} m", v)
         self.detail_box.setCurrentIndex(NEAR_DETAIL.index(DEFAULT_DETAIL))
-        self.detail_box.setToolTip("The smallest brick cell, near the camera: finer shows more ravines and rocks "
+        self.detail_box.setToolTip("The brick cell away from the fine ground: finer shows more ravines and rocks "
                                    "and takes longer")
         form.addRow("Tile size", self.tile_box)
-        form.addRow("Near detail", self.detail_box)
+        self.fine_box = QComboBox()
+        for v, label in FINE:
+            self.fine_box.addItem(label, v)
+        self.fine_box.setCurrentIndex([v for v, _ in FINE].index(DEFAULT_FINE))
+        self.fine_box.setToolTip("Stones and soil built as real geometry down to this size, in the middle of the tile or "
+                                 "under the camera; coarser in rings farther out")
+        self.follow_box = QCheckBox("Follow camera")
+        self.follow_box.setToolTip("Keep the finest ground under the shot's camera, along its whole move "
+                                   "(adds a Follow Camera node)")
+        self.fine_box.currentIndexChanged.connect(lambda _i: self.refresh())
+        form.addRow("Far detail", self.detail_box)
+        form.addRow("Fine ground", self.fine_box)
+        form.addRow("", self.follow_box)
         lay.addLayout(form)
         row = QHBoxLayout()
         self.build_btn = QPushButton("Build")
@@ -96,12 +110,16 @@ class TerrainBuildPanel(QWidget):
     def detail(self) -> float:
         return float(self.detail_box.currentData())
 
+    def fine(self) -> float:
+        return float(self.fine_box.currentData())
+
     def refresh(self) -> None:
         pv = self.watch.current()
         t = self.watch.terrain
         has = t is not None
-        for w in (self.build_btn, self.export_btn, self.tile_box, self.detail_box):
+        for w in (self.build_btn, self.export_btn, self.tile_box, self.detail_box, self.fine_box):
             w.setEnabled(has)
+        self.follow_box.setEnabled(has and self.fine() > 0)
         if not has:
             why = f" ({self.watch.error})" if self.watch.error else ""
             self.status.setText("No terrain yet: start from a preset, or add a Terrain Macro node in the Graph" + why)
@@ -131,7 +149,8 @@ class TerrainBuildPanel(QWidget):
     def build(self) -> None:
         if self.watch.terrain is None:
             return
-        self.edit("terrain_build", size=self.tile(), cell=self.detail())
+        self.edit("terrain_build", size=self.tile(), cell=self.detail(), fine=self.fine(),
+                  follow_camera=self.fine() > 0 and self.follow_box.isChecked())
 
     def export_to(self, out_dir: str) -> None:
         if self.watch.terrain is None or not out_dir:

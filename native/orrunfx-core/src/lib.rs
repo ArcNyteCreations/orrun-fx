@@ -21,6 +21,7 @@ mod bc;
 mod bricks;
 mod cache;
 mod chunks;
+mod cliffs;
 mod concat;
 mod edges;
 mod gen;
@@ -28,6 +29,7 @@ mod images;
 mod lodsel;
 mod mesh;
 mod meshq;
+mod noise;
 mod quadfield;
 mod sculpt;
 mod sdf;
@@ -464,6 +466,8 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;
     m.add_function(wrap_pyfunction!(quadfield::quad_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(noise::rock_waves, m)?)?;
+    m.add_function(wrap_pyfunction!(cliffs::cliff_cut, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

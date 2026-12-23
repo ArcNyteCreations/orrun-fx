@@ -331,6 +331,8 @@ class BrickStore:
     # spirals; "creases" {"points": (k, 3) store-local, "depth_mm": (k,), "width_mm": (k,), "start": (c,) first point
     # of each curve} rest-space crease and nail-fold curves
     recipe: dict = field(default_factory=dict)
+    # the scanned layers its ``ground`` voxel channel mixes on the surface (fields/ground.py Surface); None = none
+    ground: object | None = None
     edge_angle: float | None = None  # the threshold the sharp-edge cells were found with (None: no edge data)
 
     # -- building ---------------------------------------------------------------------------------------------------
@@ -2025,6 +2027,8 @@ def save(store: BrickStore, folder: str | Path) -> Path:
             "facings": ["+x", "-x", "+y", "-y", "+z", "-z"], "tile_axes": [[1, 2], [0, 2], [0, 1]],
             "tile_channels": tiles_meta, "voxel_channels": {k: c.meta() for k, c in store.voxel_channels.items()},
             "layers": layers, "refs": refs, "instances": int(len(store.inst_ref)), "hero_instances": heroes}
+    if store.ground is not None:
+        meta["ground"] = store.ground.meta()
     if store.recipe:
         meta["recipe"] = recipe_meta(store.recipe)
     tmp = folder / "meta.json.tmp"
@@ -2090,6 +2094,10 @@ def open_store(folder: str | Path) -> BrickStore:
                     top0=tuple(meta.get("top0", (0, 0, 0))), tile_channels=tch, voxel_channels=vch,
                     name=meta.get("name", ""), folder=folder, recipe=recipe_from_meta(meta.get("recipe")),
                     edge_angle=meta.get("edges", {}).get("angle_deg"))
+    if "ground" in meta:
+        from ..fields.ground import Surface
+
+        st.ground = Surface.from_meta(meta["ground"])
     for m in meta["layers"]:
         if m["op"] not in OPS:
             raise ValueError(f"{folder}: layer op {m['op']!r} is newer than this reader")

@@ -331,6 +331,14 @@ def _triplanar_read():
     return [*_triplanar(img, q, w, (0.7, -0.7)), _triplanar(img, q, w)[0]]
 
 
+def _rock_waves():
+    from orrunfx.rocks import noise
+
+    p = P64 * 9.0
+    p[:3] = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [-2.5, -2.5, 7.0]]  # on the lattice, and where corners tie
+    return [noise.facets(p, 3), noise.smooth(p, 4), noise.rough(p, 5, 2.0, 0.1, 0.7, 0.4)]
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -375,6 +383,7 @@ CALLS = {
     "MeshBvh": lambda t: _mesh_query(),
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
+    "rock_waves": lambda t: _rock_waves(),
     "quad_positions": lambda t: _quad_positions(),
     "triplanar_read": lambda t: _triplanar_read(),
 }

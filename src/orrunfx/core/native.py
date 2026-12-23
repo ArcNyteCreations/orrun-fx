@@ -722,6 +722,8 @@ TWINS: dict[str, tuple[str, str]] = {
     # the same answer for every point that is not on the surface (the sum of angles is rounded differently)
     "winding_inside": ("orrunfx.destruction.fracture.winding_inside", CLOSE),
     "voxel_fill": ("orrunfx.audio.modal.tetmesh.inside_cells", BIT_EXACT),
+    "cliff_cut": ("orrunfx.terrain.cliffs.Cliffs._cut", CLOSE),
+    "rock_waves": ("orrunfx.rocks.noise._waves", BIT_EXACT),
     "quad_positions": ("orrunfx.unified.quadmesh._pos_sweeps", BIT_EXACT),
 }
 # Kernels with no numpy twin: features built on them need the compiled core and say so without it (owner rule

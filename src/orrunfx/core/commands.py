@@ -355,6 +355,7 @@ def _guarded(mutates: bool):
             self.last_broken = None
             try:
                 result = method(self, *args, **kwargs)
+                self._refresh_follow()
                 V.validate_scene(self.scene, self._valid)
                 self._after_change()
                 broken = getattr(self, "last_broken", None)  # set by _edit/_adopt inside the call
@@ -3291,6 +3292,24 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self.resumed_from = frame
         self._checkpoint_frame = frame
         return True
+
+    def _refresh_follow(self) -> None:
+        """Give the Follow Camera nodes the render camera's way when the command changed it: part of the same undo
+        step (core/follow_nodes.py)."""
+        from .follow_nodes import stale
+
+        todo = stale(self.scene)
+        if not todo:
+            return
+        redo = list(self._redo)
+
+        def change(g):
+            for k, way in todo.items():
+                g.set_param(k, "path", way)
+
+        self._edit("follow camera", change)
+        self._undo.pop()  # the command that moved the camera made the step
+        self._redo[:] = redo
 
     def _after_change(self) -> None:
         self.changes += 1  # what the app's play process checks before reusing a built sim (app/worker.py)

@@ -233,6 +233,10 @@ def _solid_cases(scale: float) -> dict:
         return O
 
     from orrunfx.paint.fills import _triplanar
+    from orrunfx.rocks import noise
+
+    rock = np.random.default_rng(1).uniform(-20, 20, (1_000_000, 3)).astype(np.float32)
+    waves = [(2.0**k, 3.0 * k, 0.6**k, k, 0.5**k, k + 9) for k in range(4)]
 
     tex = np.random.default_rng(0).random((2048, 2048, 4))
     at = np.linspace(0.0, 1.0, 1000)
@@ -242,6 +246,7 @@ def _solid_cases(scale: float) -> dict:
         "winding_inside (500 points, 40k triangles)": lambda u: fracture.winding_inside(pts, v, f, use_native=u),
         "voxel_fill (40^3 cells, 40k triangles)": lambda u: tetmesh.inside_cells(v, f, lo, h, grid, use_native=u),
         "quad_positions (20k vertices, 10 sweeps)": sweeps,
+        "rock_waves (1M points, 4 octaves)": lambda u: noise._waves(rock, waves, use_native=u),
         "triplanar_read (1M texels, a 2048 px image)": lambda u: _triplanar(tex, places, mix, use_native=u),
     }
 

@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import slangpy as spy
 
+from .. import ground as GD
 from . import ntc as NTC
 
 HERE = Path(__file__).resolve().parent
@@ -119,11 +120,16 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None, lu
                       compiler_options=opts, **kw)
 
 
+GROUND = 4  # added to the neural tier's mode in a program's link mode: the scene has ground surfaces (ground.slang)
+
+
 def ntc_constants(dev, ntc_mode: int):
-    """The module exporting NTC_MODE for the neural texture tier's programs, or None for mode 0 (texel tiles)."""
+    """The module exporting a link mode: NTC_MODE of the neural texture tier's programs and, past ``GROUND``,
+    FIELD_GROUND. None for mode 0 (texel tiles, no ground)."""
     if not ntc_mode:
         return None
-    return dev.load_module_from_source(f"ntc_mode_{ntc_mode}", f"export static const int NTC_MODE = {ntc_mode};\n")
+    return dev.load_module_from_source(f"ntc_mode_{ntc_mode}", f"export static const int NTC_MODE = {ntc_mode % GROUND};\n"
+                                       + ("export static const bool FIELD_GROUND = true;\n" if ntc_mode & GROUND else ""))
 
 
 def link_program(dev, modules: list, entries: list, ntc_mode: int = 0):
@@ -178,6 +184,23 @@ def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0, switches: di
             prog = load_program(dev, file, list(entries), ntc_mode)
         made[key] = (prog, dev.create_compute_kernel(prog))
     return made[key]
+
+
+def ground_textures(dev, ca: list, nr: list) -> tuple:
+    """(colour + height array, normal + roughness array, sampler) of the materials' mip chains."""
+    out = []
+    for chains, fmt in ((ca, spy.Format.rgba8_unorm_srgb), (nr, spy.Format.rgba8_unorm)):
+        n = chains[0][0].shape[0]
+        t = dev.create_texture(type=spy.TextureType.texture_2d_array, format=fmt, width=n, height=n,
+                               array_length=len(chains), mip_count=len(chains[0]),
+                               usage=spy.TextureUsage.shader_resource | spy.TextureUsage.copy_destination)
+        for layer, mips in enumerate(chains):
+            for m, a in enumerate(mips):
+                t.copy_from_numpy(np.ascontiguousarray(a), layer=layer, mip=m)
+        out.append(t)
+    f = spy.TextureFilteringMode.linear
+    w = spy.TextureAddressingMode.wrap
+    return (*out, dev.create_sampler(min_filter=f, mag_filter=f, mip_filter=f, address_u=w, address_v=w))
 
 
 def _build(device, desc, kind):
@@ -421,7 +444,7 @@ QUICK_R = 8  # side of the tiles a renderer keeps room for beside its own (``roo
 def _same_layout(a, b) -> bool:
     """Two brick stores with the same shape and the same bricks and facings that have tiles."""
     return (all(_same(getattr(a, k), getattr(b, k)) for k in ("cell", "origin", "band", "top_box", "recipe_singular",
-                                                              "recipe_creases"))
+                                                              "recipe_creases", "ground"))
             and len(a.levels) == len(b.levels)
             and all(_same(getattr(x, k), getattr(y, k)) for x, y in zip(a.levels, b.levels, strict=True)
                     for k in ("coord", "sdf", "edge_cell", "edge_planes", "facing", "tile_first")))
@@ -547,12 +570,14 @@ class SlangRenderer:
         # -- neural texture tier (ntc.py): which stores' tiles go neural -------------------------------------------
         t0 = time.perf_counter()
         self.ntc_models, self.ntc_wanted = self._ntc_pick(scene, textures, texture_budget, ntc_settings, log)
-        self.ntc_mode = NTC.mode_for(dev) if self.ntc_models else 0
+        self.ntc_mode = ((NTC.mode_for(dev) if self.ntc_models else 0)
+                         + (GROUND if any(f.bricks.ground is not None for f in scene.fields) else 0))
         self.timings["ntc_s"] = time.perf_counter() - t0
 
         # -- bricks, page tables, tiles (host side: numpy packing, then upload) ----------------------------------
         t0 = time.perf_counter()
         stores: dict[int, int] = {}
+        gd_of: dict[int, object] = {}  # each store's ground surface
         st_child: list = []
         st_rows, apr_all, lo_all, nb_all, bc_all = [], [], [], [], []
         ix_top, ix_child, ix_slot, ix_bits, ix_first = [], [], [], [], []
@@ -568,6 +593,9 @@ class SlangRenderer:
                 continue
             si = len(st_rows)
             stores[id(bs)] = si
+            gd_of[id(bs)] = bs.ground
+            if bs.ground is not None and len(bs.ground.weights) != len(bs.levels[0]):
+                raise ValueError("a store's ground weights don't match its bricks")
             c = bs.cell_at(0)
             lv = bs.levels[0]
             n = len(lv)
@@ -678,6 +706,7 @@ class SlangRenderer:
                     lv_base[si, lvl] = rows
                     rows += n
         self.n_rows = rows  # every row, coarse levels included
+        gd_order = [k for k in stores if gd_of[k] is not None]
         insts = np.zeros(len(scene.fields), INST_DT)
         ntc_order = list(self.ntc_models)
         mats = []
@@ -693,6 +722,8 @@ class SlangRenderer:
             insts[k]["fx"][0] = k
             if id(inst.bricks) in self.ntc_models:
                 insts[k]["fx"][1] = ntc_order.index(id(inst.bricks)) + 1
+            if id(inst.bricks) in gd_order:
+                insts[k]["fx"][3] = gd_order.index(id(inst.bricks)) + 1
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
@@ -742,6 +773,9 @@ class SlangRenderer:
             "g_tex_nrm": np.concatenate([nrm.ravel(), [0.0]]).astype(np.float16),
             **NTC.pack([self.ntc_models[k] for k in ntc_order]),
         }
+        gd = GD.pack([gd_of[k] for k in gd_order], [int(st_rows[stores[k]]["base"]) for k in gd_order])
+        self._ground_textures(gd.pop("textures"), gd.pop("res"))
+        arrays.update(gd)
         # materials
         ms = scene.materials
         alb = np.zeros((len(ms), 4), np.float32)
@@ -1242,6 +1276,19 @@ class SlangRenderer:
         self.fx_tlas, il = _tlas(dev, blases, [np.eye(4)[:3]] * len(blases), masks)
         self.keep.append(il)
 
+    def _ground_textures(self, names: list, res: int) -> None:
+        """The scene's ground materials as two texture arrays with mips (one white texel without any)."""
+        if not names:
+            one = [[np.full((1, 1, 4), 255, np.uint8)]]
+            self.gd_tex = ground_textures(self.dev, one, one)
+            return
+        kept = device_kernels(self.dev)  # a changed shot makes a new renderer: the same materials stay on the card
+        key = "ground textures"
+        want = (tuple(names), res, str(GD.folder()))
+        if key not in kept or kept[key][0] != want:
+            kept[key] = (want, ground_textures(self.dev, *GD.texture_mips(names, res)))
+        self.gd_tex = kept[key][1]
+
     def _fill(self, cur) -> None:
         cur["g_tlas"] = self.tlas
         cur["g_hair_tlas"] = self.hair_tlas
@@ -1253,6 +1300,7 @@ class SlangRenderer:
             cur[k] = v
         for k, v in self.flags.items():
             cur[k] = v
+        cur["g_gd_ca"], cur["g_gd_nr"], cur["g_gd_smp"] = self.gd_tex
         cur["g_accum"] = self.accum
         cur["g_dispatch_w"] = DISPATCH_W
 

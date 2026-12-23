@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export")
 TERRAIN_READS = ("terrain_info", "terrain_preview", "terrain_export")  # change nothing in the scene
+FOLLOW_NODE = "terrain_follow_camera"
 BUILD_NODE = "terrain_build"  # the node terrain_build makes (and then updates)
 TILE_SIZES = (128.0, 256.0, 512.0, 1024.0, 2048.0)  # Build panel choices, metres
 NEAR_DETAIL = (0.5, 1.0, 2.0, 4.0, 8.0)  # Build panel choices: the brick cell near the camera, metres
@@ -82,10 +83,14 @@ class TerrainCommands:
                 "height_range": list(pv.hrange)}
 
     def terrain_build(self, size: float = 512.0, cell: float = 2.0, center: list | None = None,
-                      node: str | None = None, channels: bool = True) -> dict:
+                      node: str | None = None, channels: bool = True, fine: float = 0.0, at: list | None = None,
+                      follow_camera: bool = False) -> dict:
         """Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
         ``cell`` metres (the Build panel's Tile size and Near detail), and display it. Makes a Terrain To Field Model
-        node named terrain_build fed by the terrain, or updates it. One undo step."""
+        node named terrain_build fed by the terrain, or updates it. ``fine`` (metres, 0: off) builds the ground down to that
+        cell round ``at`` (x, y; default the centre), or with ``follow_camera`` along the shot camera's whole way (a Follow
+        Camera node, which then keeps up with the camera by itself). ``channels`` is for scripts that still build the
+        first version of the node. One undo step."""
         from .commands import CommandError
 
         if not 16.0 <= float(size) <= 65536.0:
@@ -96,7 +101,12 @@ class TerrainCommands:
             raise CommandError(f"{size:g} m at {cell:g} m is over 8192 cells across: raise the cell or build less")
         nid, _t = self._terrain(node)
         c = [float(v) for v in (center or (0.0, 0.0))][:2] + [0.0]
-        params = {"size": float(size), "cell": float(cell), "center": c, "channels": bool(channels)}
+        if not (float(fine) == 0.0 or 0.002 <= float(fine) <= 10.0):
+            raise CommandError("fine must be 0 (off) or 0.002..10 m")
+        spot = [float(v) for v in (at or c)][:2] + [0.0]
+        params = {"size": float(size), "cell": float(cell), "center": c, "hero": float(fine) > 0, "at": spot}
+        if fine:
+            params["near"] = float(fine)
 
         def change(g):
             if BUILD_NODE in g.nodes and g.nodes[BUILD_NODE]["type"] != "terrain_to_field":
@@ -105,11 +115,23 @@ class TerrainCommands:
                 pos = g.nodes[nid].get("pos", [0.0, 0.0])
                 g.add_node("terrain_to_field", BUILD_NODE, params, pos=[pos[0] + 220.0, pos[1]])
             else:
-                for k, v in params.items():
-                    g.set_param(BUILD_NODE, k, v)
+                old = dict(params, channels=bool(channels))
+                for k, v in old.items():
+                    if k in g.type_of(BUILD_NODE).params:
+                        g.set_param(BUILD_NODE, k, v)
             for ln in [ln for ln in g.links if ln["to"] == BUILD_NODE and ln["in"] == "terrain"]:
                 g.disconnect(ln["from"], ln["out"], BUILD_NODE, "terrain")
             g.connect(nid, "terrain", BUILD_NODE, "terrain")
+            has_focus = any(s.name == "focus" for s in g.type_of(BUILD_NODE).inputs)
+            for ln in [ln for ln in g.links if ln["to"] == BUILD_NODE and ln["in"] == "focus"]:
+                if not follow_camera and g.nodes[ln["from"]]["type"] == "follow_camera":
+                    g.disconnect(ln["from"], ln["out"], BUILD_NODE, "focus")
+            if follow_camera and has_focus:
+                pos = g.nodes[BUILD_NODE].get("pos", [0.0, 0.0])
+                if FOLLOW_NODE not in g.nodes:
+                    g.add_node("follow_camera", FOLLOW_NODE, {}, pos=[pos[0] - 220.0, pos[1] + 140.0])
+                if not any(ln["to"] == BUILD_NODE and ln["in"] == "focus" for ln in g.links):
+                    g.connect(FOLLOW_NODE, "focus", BUILD_NODE, "focus")
             g.set_flag(BUILD_NODE, "display", True)
 
         self._edit(f"build terrain {size:g} m at {cell:g} m", change)

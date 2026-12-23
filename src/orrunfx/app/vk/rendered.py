@@ -157,7 +157,7 @@ def textured(live) -> list | None:
     def make():
         from ...core.import_nodes import store_instances, textured_parts
 
-        parts = textured_parts(f)
+        parts = textured_parts(f, ground=True)
         if parts is None:
             return None
         return [x for st, m in parts for x in store_instances(st, m)]

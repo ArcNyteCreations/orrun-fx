@@ -6,6 +6,7 @@
 
 import res;
 import field;
+import ground;
 import principled;
 import pt;
 import sampler;
@@ -57,6 +58,7 @@ Site field_site(int inst, int b, int j)
 float3 surface_diffuse(FieldHit h)
 {
     int m = R.g_inst[h.inst].mat;
+    if (FIELD_GROUND) s_gd_foot = GD_SPREAD * h.t;
     FieldShade fs = field_shade(h.inst, h.b, h.p, h.nl, h.normal);
     float3 alb = shade_colour(fs, R.g_mat_albedo[m].xyz);
     int pid = R.g_mat_pidx[m];

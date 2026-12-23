@@ -51,7 +51,7 @@ NODE_TOKENS = {
     "nodecard.slab.ink": "#070a0e", "nodecard.slab.sub": "#1d2530", "nodecard.medal.cut": "#06080c",
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
-    "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
+    "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a", "wire.terrain_focus": "#7ad0d9",
     "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
     # data type stays on the socket shapes and colours at each end
@@ -406,7 +406,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 
 # -- sockets -----------------------------------------------------------------------------------------------
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
-                "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
+                "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon", "terrain_focus": "ring",
                 "layers": "arrow", "mask": "spark", "texture": "star"}
 
 

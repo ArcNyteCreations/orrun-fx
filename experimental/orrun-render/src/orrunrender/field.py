@@ -260,6 +260,8 @@ class BrickSet:
     # C2: crease and nail-fold curves, {"points": (k, 3) local, "depth_mm": (k,), "width_mm": (k,), "start": (c,) first
     # point of each curve} (orrunrender.recipe.h_creases); None = none
     recipe_creases: dict | None = None
+    # ground.Ground: the scanned layers this store's surface mixes, by weights in its level-0 bricks; None = none
+    ground: object | None = None
     _aprons: dict = field(default_factory=dict, init=False, repr=False)
 
     def cell_at(self, level: int) -> float:
@@ -488,7 +490,16 @@ def from_arrays(z) -> BrickSet:
                     band=float(z["band"]), channels=channels,
                     recipe_singular=np.asarray(z["recipe_singular"]) if "recipe_singular" in z else None,
                     recipe_creases={k: np.asarray(z[f"recipe_creases.{k}"]) for k in CREASE_KEYS}
-                    if "recipe_creases.points" in z else None)
+                    if "recipe_creases.points" in z else None, ground=_ground_from(z))
+
+
+def _ground_from(z):
+    if "ground.weights" not in z:
+        return None
+    from . import ground as GD
+
+    layers, cell = GD.layers_from_json(str(z["ground.layers"]))
+    return GD.Ground(layers, z["ground.weights"], cell)
 
 
 def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
@@ -507,6 +518,11 @@ def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
         out[f"{prefix}channels"] = np.array(FT.channels_to_json(bs.channels))
     if bs.recipe_singular is not None:
         out[f"{prefix}recipe_singular"] = np.asarray(bs.recipe_singular, np.float64)
+    if bs.ground is not None:
+        from . import ground as GD
+
+        out[f"{prefix}ground.weights"] = bs.ground.weights
+        out[f"{prefix}ground.layers"] = np.array(GD.layers_json(bs.ground.layers, bs.ground.cell))
     if bs.recipe_creases is not None:
         for k in CREASE_KEYS:
             out[f"{prefix}recipe_creases.{k}"] = np.asarray(bs.recipe_creases[k])
