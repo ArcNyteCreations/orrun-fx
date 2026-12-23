@@ -1385,7 +1385,7 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "value": -130.0, "material": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "value": -130.0, "text": -130.0, "material": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
         if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
             x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
@@ -1593,6 +1593,9 @@ class Graph:
                 st["summary_parts"] = self.summary_parts(k)
             st["summary"] = "".join(text for text, _ in st["summary_parts"])
             vals = run.values.get(k)
+            if vals is not None and self.type_of(k).name == "text_warning" and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
+                st["note"] = str(g.read("detail", "note")[0])  # what a Warn node has to say
+                st["summary_parts"], st["summary"] = [[st["note"], True]], st["note"]
             if vals is not None:
                 st["counts"] = {o: c for o, v in vals.items() if (c := node_story.output_counts(v))}
             key = run.keys.get(k)
@@ -1702,7 +1705,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "material") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "text", "material") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -2079,6 +2082,8 @@ from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/V
 from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
 from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
+from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
+from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)

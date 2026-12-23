@@ -27,10 +27,10 @@ def need(ctx, inputs, name: str = "geometry") -> Geometry:
 
 
 def geo_node(name: str, label: str, sockets: dict | None = None, options: dict | None = None, geos=(GEO,), outs=(GEO,), category="attribute",
-             cls="attribute", summary="", wanted=True, copies=False, **kw):
+             cls="attribute", summary="", wanted=True, copies=False, texts=(), **kw):
     """Register a node with geometry and value inputs: ``fn(G, S, p, ctx)`` with ``G`` its geometry by name, ``S`` its values and
     ``p`` its settings. It gives the first output, or one for each; an output of type ``value`` may be a number. ``copies``: it is
-    given copies as they are, not as real geometry."""
+    given copies as they are, not as real geometry. ``texts``: settings that a text wire can give too."""
     if copies:
         instances.TAKES.add(name)
     sockets, options = sockets or {}, options or {}
@@ -41,6 +41,7 @@ def geo_node(name: str, label: str, sockets: dict | None = None, options: dict |
         def cook(ctx, inputs, p):
             if wanted and geos:
                 need(ctx, inputs, geos[0].name)
+            p = VN.by_wire(p, inputs, texts)
             try:
                 got = fn({s.name: inputs.get(s.name) for s in geos}, VN.read_inputs(ctx, sockets, inputs, p), p, ctx)
             except V.ValueError_ as e:
@@ -49,7 +50,7 @@ def geo_node(name: str, label: str, sockets: dict | None = None, options: dict |
             return {s.name: V.const(v) if s.type == "value" and not V.is_value(v) else v for s, v in zip(outs, got, strict=True)}
 
         cook.__doc__ = fn.__doc__
-        node(name, label, category, cls, inputs=[*geos, *(Socket(k, "value") for k in sockets)], outputs=list(outs), params=params,
+        node(name, label, category, cls, inputs=[*geos, *(VN.wire(k, s) for k, s in sockets.items()), *(Socket(k, "text") for k in texts)], outputs=list(outs), params=params,
              defaults=defaults, summary=summary, **kw)(cook)
         NAMES.append(name)
         return fn
@@ -62,7 +63,7 @@ NAMES: list[str] = []
 
 @geo_node("value_store", "Set Attribute", {"value": VN.free("any"), "where": _WHERE},
           {"name": (NAME, "Cd"), **_ON, "number": (VN.vec3("Value", help="Used when nothing is wired in").spec, (1.0, 1.0, 1.0))},
-          summary="{name} on each {on}", copies=True)  # fmt: skip
+          texts=("name",), summary="{name} on each {on}", copies=True)  # fmt: skip
 def _store(G, S, p, ctx):
     """Works a value out on every point, corner or face and keeps it as an attribute. A matrix becomes four attributes, its rows."""
     v = S["value"] if S["value"] is not None else V.const(p["number"], "vector")
@@ -78,7 +79,7 @@ def _set_position(G, S, p, ctx):
 
 @geo_node("value_group", "Group by Value", {"where": _WHERE}, {"name": (ParamSpec("Group", text=True, max_len=60, help="The group's name"), "picked"),
                                                               "on": (VN.choice("On", ("point", "vertex", "prim")), "point")},
-          summary="{name}: each {on} that fits", copies=True)  # fmt: skip
+          texts=("name",), summary="{name}: each {on} that fits", copies=True)  # fmt: skip
 def _group(G, S, p, ctx):
     """A group of the points or faces where a value is yes. Every node that takes a group can use it: delete, move, colour."""
     g = G["geometry"].copy()

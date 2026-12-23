@@ -32,7 +32,13 @@ PREFIX = "asset."
 FORMAT = "orrun-asset"
 FORMAT_VERSION = 1
 SUFFIX = ".orrunasset"
-INSIDE = ("geometry", "attribute", "modify", "asset", "value", "material")  # node categories an asset may hold
+INSIDE = ("geometry", "attribute", "modify", "asset", "value", "text", "material")  # node categories an asset may hold
+
+
+def may_hold(t) -> bool:
+    """Whether a node type can be inside an asset: it only makes something out of its inputs and settings."""
+    return (t.category in INSIDE or t.name.startswith("volume_")) and not t.makes
+
 MAX_BYTES = 32 * 2**20
 
 
@@ -78,7 +84,7 @@ def collapse(graph: G.Graph, node_ids: list[str], name: str, label: str | None =
     sel = list(dict.fromkeys(node_ids))
     for k in sel:
         t = graph.type_of(k)
-        if t.category not in INSIDE or t.makes:
+        if not may_hold(t):
             raise AssetError(f"node {k!r} ({t.label}) cannot go in an asset: assets hold geometry, attribute, "
                              "modify and asset nodes (objects, solvers and the Output stay in the scene)")
     tname = type_name(name)
@@ -207,7 +213,7 @@ def check(defn: Any) -> dict:
         raise AssetError(f"asset {t}: {e}") from None
     for k in g.nodes:
         tt = g.type_of(k)
-        if tt.category not in INSIDE or tt.makes:
+        if not may_hold(tt):
             raise AssetError(f"asset {t}: {tt.label} nodes cannot be inside an asset")
     names = set()
     for i in defn["inputs"]:

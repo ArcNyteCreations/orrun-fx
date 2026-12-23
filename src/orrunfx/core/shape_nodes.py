@@ -106,7 +106,7 @@ def _sort(G, S, p, ctx):
 
 
 @geo_node("shape_name", "Name It", options={"name": (ParamSpec("Name", text=True, max_len=120, help="Shown in the spreadsheet, and read by Names"), "part")},
-          copies=True, summary="Called {name}")  # fmt: skip
+          copies=True, texts=("name",), summary="Called {name}")  # fmt: skip
 def _name(G, S, p, ctx):
     """Gives a geometry a name, to tell copies and parts apart further down the line."""
     g = G["geometry"].copy()
@@ -496,7 +496,7 @@ def materials_of(g: Geometry) -> tuple[list[str], np.ndarray]:
     return order, np.array([at.get(str(x), -1) for x in names], np.int64)
 
 
-@value_node("material_info", "Has Material", options={"material": (_MATERIAL, "steel")}, outs=("value", "index"), summary="Faces made of {material}")
+@value_node("material_info", "Has Material", options={"material": (_MATERIAL, "steel")}, outs=("value", "index"), texts=("material",), summary="Faces made of {material}")
 def _material_info(S, p, ctx):
     """Yes on faces that have a material, and the number of each face's material in the geometry's list, from 0."""
 

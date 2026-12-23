@@ -77,6 +77,15 @@ def free(kind: str, make: Callable | None = None) -> In:
     return In(kind, free=make)
 
 
+def words(label, d="", help="", most=4096) -> In:
+    """A text: typed into the setting, or from a text wire."""
+    return In("text", ParamSpec(label, text=True, max_len=most, help=help), d)
+
+
+def wire(name: str, s: In) -> Socket:
+    return Socket(name, "text" if s.kind == "text" else "value")
+
+
 def choice(label, options, help="") -> ParamSpec:
     return ParamSpec(label, choices=tuple(options), help=help)
 
@@ -86,7 +95,7 @@ SIZE = {"number": 1, "integer": 1, "yes/no": 1, "vector": 3, "colour": 3, "rotat
 
 def as_kind(v, kind: str):
     """A wire's value as an input of ``kind`` takes it."""
-    if kind == "any":
+    if kind in ("any", "text"):
         return v
     if kind == "matrix":
         if not isinstance(v, Matrix):
@@ -108,7 +117,9 @@ def as_kind(v, kind: str):
 
 
 def setting(spec: In, v):
-    """A setting as a value: changing it compiles nothing."""
+    """A setting as a value: changing it compiles nothing. A text stays a text."""
+    if spec.kind == "text":
+        return v
     if spec.kind == "yes/no":
         return V.const(1.0 if v else 0.0, "yes/no")
     if spec.degrees:
@@ -133,25 +144,33 @@ def read_inputs(ctx, sockets: dict[str, In], inputs: dict, p: dict) -> dict:
     return out
 
 
+def by_wire(p: dict, inputs: dict, texts) -> dict:
+    """The settings, with those in ``texts`` that a wire gives."""
+    got = {k: inputs[k] for k in texts if inputs.get(k) is not None}
+    return {**p, **got} if got else p
+
+
 def value_node(name: str, label: str, sockets: dict[str, In] | None = None, options: dict | None = None, outs=("value",), category="value",
-               summary="", **kw):
+               summary="", texts=(), **kw):
     """Register a node whose function is ``fn(S, p, ctx)``: ``S`` its inputs as values, ``p`` its settings. It gives one value, or
-    one for each of ``outs``."""
+    one for each of ``outs`` (names, or sockets of another type). ``texts``: settings that a text wire can give too."""
     sockets, options = sockets or {}, options or {}
     params = {k: s for k, (s, _d) in options.items()} | {k: s.spec for k, s in sockets.items() if s.spec is not None}
     defaults = {k: d for k, (_s, d) in options.items()} | {k: s.default for k, s in sockets.items() if s.spec is not None}
 
     def register(fn):
         def cook(ctx, inputs, p):
+            p = by_wire(p, inputs, texts)
             try:
                 got = fn(read_inputs(ctx, sockets, inputs, p), p, ctx)
             except V.ValueError_ as e:
                 raise GraphError(f"node {ctx.node_id!r}: {e}") from None
             got = got if isinstance(got, tuple) else (got,)
-            return {k: V.lit(v) if isinstance(v, (int, float)) else v for k, v in zip(outs, got, strict=True)}
+            return {getattr(k, "name", k): V.lit(v) if isinstance(v, (int, float)) else v for k, v in zip(outs, got, strict=True)}
 
         cook.__doc__ = fn.__doc__
-        node(name, label, category, "attribute", inputs=[Socket(k, "value") for k in sockets], outputs=[Socket(k, "value") for k in outs],
+        node(name, label, category, "attribute", inputs=[*(wire(k, s) for k, s in sockets.items()), *(Socket(k, "text") for k in texts)],
+             outputs=[Socket(k, "value") if isinstance(k, str) else k for k in outs],
              params=params, defaults=defaults, summary=summary, **kw)(cook)
         _NAMES.append(name)
         return fn
@@ -192,7 +211,7 @@ def _position(S, p, ctx):
 @value_node("value_attribute", "Attribute", options={
     "name": (ParamSpec("Name", text=True, max_len=64, help="An attribute of the points or faces: Cd, uv, pscale, age, v, or your own"), "Cd"),
     "missing": (vec3("If there is none", help="Used where the geometry has no such attribute").spec, (0.0, 0.0, 0.0))},
-            outs=("colour", "vector", "number", "alpha"), summary="Reads {name}")  # fmt: skip
+            outs=("colour", "vector", "number", "alpha"), texts=("name",), summary="Reads {name}")  # fmt: skip
 def _attribute(S, p, ctx):
     """Reads an attribute of the geometry it is used on: a colour, a direction, a number."""
     n = p["name"].strip().removeprefix("@")
@@ -590,7 +609,7 @@ def _radial(S, p, ctx):
     "image": (ParamSpec("Image", text=True, max_len=4096, help="The picture's file: PNG, JPEG, BMP, WebP or Radiance HDR"), ""),
     "holds": (choice("Holds", ("colour", "data"), help="colour: as a screen shows it; data: numbers such as roughness or height"), "colour"),
     "outside": (choice("Outside", WRAPS), "repeat"), "smooth": (ParamSpec("Smooth", toggle=True), True)},
-            outs=("colour", "alpha"), summary="A picture[ from {image}]")  # fmt: skip
+            outs=("colour", "alpha"), texts=("image",), summary="A picture[ from {image}]")  # fmt: skip
 def _image(S, p, ctx):
     """A picture file, laid out by the geometry's uv, or by any place you wire in (x to the right and y up, 0 to 1)."""
     if not p["image"].strip():

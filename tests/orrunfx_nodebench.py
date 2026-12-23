@@ -8,7 +8,7 @@ from orrunfx.core import values as V
 from orrunfx.core.nodegraph import Ctx, node_type
 
 
-def cook(kind: str, inputs: dict | None = None, frame: float = 0.0, **params):
+def cook(kind: str, inputs: dict | None = None, /, frame: float = 0.0, **params):
     """The outputs of a node by name; inputs that aren't given are unwired and settings are the defaults."""
     t = node_type(kind)
     given = {s.name: [] if s.multi else None for s in t.inputs} | (inputs or {})

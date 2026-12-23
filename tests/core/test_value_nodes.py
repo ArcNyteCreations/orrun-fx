@@ -25,7 +25,7 @@ def run(name, /, _frame=0, **kw):
     p = {**t.defaults, **{k: v for k, v in kw.items() if k not in given}}
     assert set(p) == set(t.params), sorted(set(p) ^ set(t.params))
     ctx = N.Ctx("n", _frame, view=VIEW)
-    out = t.cook(ctx, {s.name: given.get(s.name) for s in t.inputs}, p)
+    out = t.cook(ctx, {s.name: given.get(s.name, [] if s.multi else None) for s in t.inputs}, p)
     return next(iter(out.values())) if len(out) == 1 else out
 
 
@@ -46,7 +46,7 @@ def wired(name):
     kind = name.split("_")[0]
     if name == "value_choose":
         return {"first": V.const(2.0)}
-    ends = [s.name for s in N.NODE_TYPES[name].inputs if s.type == "geometry"]
+    ends = [s.name for s in N.NODE_TYPES[name].inputs if s.type == "geometry" and not s.multi]
     if name == "scene_bone":
         return {"field": run("rig", field=run("field_sphere"))}
     if kind == "volume":
@@ -62,7 +62,8 @@ def wired(name):
 def test_every_value_node_gives_numbers(name):
     t = N.NODE_TYPES[name]
     out = run(name, **wired(name))
-    for v in out.values() if isinstance(out, dict) else [out]:
+    out = out if len(t.outputs) > 1 else {t.outputs[0].name: out}
+    for v in [out[s.name] for s in t.outputs if s.type == "value" and out[s.name] is not None]:
         got = U.Here(quads()).read(v)[0]
         assert len(got) == 25 and np.isfinite(got).all()
     assert t.summary and t.help

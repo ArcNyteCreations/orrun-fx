@@ -239,6 +239,64 @@
    ]
   }
  },
+ "bundle_join@1": {
+  "inputs": [
+   "bundles"
+  ],
+  "outputs": [
+   "bundle"
+  ],
+  "params": {}
+ },
+ "bundle_names@1": {
+  "inputs": [
+   "bundle"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "deep": true,
+   "kind": "anything",
+   "like": ""
+  }
+ },
+ "bundle_put@1": {
+  "inputs": [
+   "bundle",
+   "value",
+   "geometry",
+   "text",
+   "field",
+   "shader",
+   "inner"
+  ],
+  "outputs": [
+   "bundle"
+  ],
+  "params": {
+   "name": "item"
+  }
+ },
+ "bundle_take@1": {
+  "inputs": [
+   "bundle"
+  ],
+  "outputs": [
+   "value",
+   "geometry",
+   "text",
+   "field",
+   "shader",
+   "inner",
+   "exists",
+   "bundle"
+  ],
+  "params": {
+   "name": "item",
+   "remove": false
+  }
+ },
  "character_body@1": {
   "inputs": [],
   "outputs": [
@@ -1936,6 +1994,47 @@
    "style": "auto"
   }
  },
+ "function_input@1": {
+  "inputs": [
+   "unwired"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "kind": "number",
+   "name": "a"
+  }
+ },
+ "function_repeat@1": {
+  "inputs": [
+   "function",
+   "start"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "count": "i",
+   "name": "a",
+   "times": 4
+  }
+ },
+ "function_use@1": {
+  "inputs": [
+   "function",
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "names": "a b c d"
+  }
+ },
  "gas_advect@1": {
   "inputs": [
    "geometry"
@@ -2938,6 +3037,57 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "list_count@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "points",
+   "faces",
+   "curves",
+   "corners",
+   "copies"
+  ],
+  "params": {}
+ },
+ "list_filter@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "kept",
+   "rest"
+  ],
+  "params": {
+   "on": "point"
+  }
+ },
+ "list_make@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "count": 10,
+   "name": "value"
+  }
+ },
+ "list_of@1": {
+  "inputs": [
+   "values",
+   "texts",
+   "lists"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "name": "value"
+  }
  },
  "look_ao@1": {
   "inputs": [
@@ -5700,6 +5850,222 @@
    "octaves": 3,
    "scale": 0.05,
    "seed": 0
+  }
+ },
+ "text_change@1": {
+  "inputs": [
+   "text",
+   "find",
+   "with"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "change": "upper case",
+   "ends": "both",
+   "find": "",
+   "length": 10,
+   "spaces": true,
+   "start": 0,
+   "text": "",
+   "with": ""
+  }
+ },
+ "text_file@1": {
+  "inputs": [
+   "file"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "file": ""
+  }
+ },
+ "text_find@1": {
+  "inputs": [
+   "text",
+   "find"
+  ],
+  "outputs": [
+   "length",
+   "first",
+   "count",
+   "has",
+   "starts",
+   "ends",
+   "same"
+  ],
+  "params": {
+   "find": "",
+   "from": "start",
+   "text": ""
+  }
+ },
+ "text_format@1": {
+  "inputs": [
+   "form",
+   "a",
+   "b",
+   "c",
+   "d",
+   "texts"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "form": "{}"
+  }
+ },
+ "text_from_number@1": {
+  "inputs": [
+   "value"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "base": 10,
+   "decimals": 2,
+   "digits": 0,
+   "value": 0.0,
+   "whole": false
+  }
+ },
+ "text_from_points@1": {
+  "inputs": [
+   "geometry",
+   "index"
+  ],
+  "outputs": [
+   "text",
+   "exists"
+  ],
+  "params": {
+   "index": 0,
+   "name": "text",
+   "on": "point"
+  }
+ },
+ "text_join@1": {
+  "inputs": [
+   "texts",
+   "list"
+  ],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "between": "",
+   "name": "text"
+  }
+ },
+ "text_names@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "list",
+   "count"
+  ],
+  "params": {
+   "of": "attributes",
+   "on": "anything",
+   "type": "anything"
+  }
+ },
+ "text_number@1": {
+  "inputs": [
+   "text"
+  ],
+  "outputs": [
+   "value",
+   "length"
+  ],
+  "params": {
+   "base": 10,
+   "text": "",
+   "whole": false
+  }
+ },
+ "text_shape@1": {
+  "inputs": [
+   "text",
+   "size"
+  ],
+  "outputs": [
+   "geometry",
+   "rest"
+  ],
+  "params": {
+   "across": "left",
+   "deep": 0.1,
+   "font": "",
+   "height": 0.0,
+   "kerning": true,
+   "lines": 1.0,
+   "make": "solid",
+   "over": "overflow",
+   "pivot": "middle",
+   "size": 1.0,
+   "smooth": 8,
+   "spacing": 1.0,
+   "text": "Text",
+   "up": "first line",
+   "width": 0.0,
+   "words": 1.0
+  }
+ },
+ "text_split@1": {
+  "inputs": [
+   "text",
+   "at"
+  ],
+  "outputs": [
+   "list"
+  ],
+  "params": {
+   "at": ",",
+   "text": ""
+  }
+ },
+ "text_tags@1": {
+  "inputs": [
+   "filter",
+   "tags"
+  ],
+  "outputs": [
+   "value"
+  ],
+  "params": {
+   "filter": "",
+   "tags": ""
+  }
+ },
+ "text_text@1": {
+  "inputs": [],
+  "outputs": [
+   "text"
+  ],
+  "params": {
+   "text": ""
+  }
+ },
+ "text_warning@1": {
+  "inputs": [
+   "geometry",
+   "show",
+   "message"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "level": "note",
+   "message": "Check this",
+   "show": false
   }
  },
  "transform@1": {

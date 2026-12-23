@@ -73,7 +73,7 @@ _BONE_OUTS = ("place", "moved", "local", "rest", "head", "tail", "length", "exis
 
 
 @geo_node("scene_bone", "Bone", options={"bone": (ParamSpec("Bone", text=True, max_len=200, help="The bone's or body's name in the rig"), "")},
-          geos=(Socket("field", "field"),), outs=tuple(Socket(k, "value") for k in _BONE_OUTS), category="value", summary="Where a bone is[: {bone}]")  # fmt: skip
+          geos=(Socket("field", "field"),), outs=tuple(Socket(k, "value") for k in _BONE_OUTS), category="value", texts=("bone",), summary="Where a bone is[: {bone}]")  # fmt: skip
 def _bone(G, S, p, ctx):
     """Where a bone of a rig is now. place is its matrix, moved how it moved since rest, local what its own joint does, rest where it
     was modelled. A bone's y runs from its head to its tail. Wire place into Transform Copies to put something in a hand."""
@@ -166,7 +166,7 @@ def loudness(x: np.ndarray, rate: int, at: np.ndarray, low: np.ndarray, high: np
             {"file": _FILE("A .wav file"), "channel": (VN.whole("Channel", 0, 0, 64, (0, 8), help="0 mixes all of them; 1 is the first").spec, 0),
              "size": (choice("Samples", FFT, help="More hears pitches finer, fewer hears beats sooner"), "4096"),
              "window": (choice("Window", WINDOWS), "hann"), "start": (num("Starts at", 0.0, unit="s", help="When in the shot the sound begins").spec, 0.0)},
-            summary="{low} to {high} Hz[ of {file}]", time_dependent=True)  # fmt: skip
+            texts=("file",), summary="{low} to {high} Hz[ of {file}]", time_dependent=True)  # fmt: skip
 def _sound(S, p, ctx):
     """How loud a sound is between two pitches, now or at the seconds you wire in: make things move to music. Wire a different low and
     high into each copy for the bars of an equalizer."""
@@ -192,7 +192,7 @@ def _sound(S, p, ctx):
 
 # -- files --------------------------------------------------------------------------------------------------------------------------
 @value_node("value_image_info", "Image Info", options={"image": _FILE("The picture's file")}, outs=("width", "height", "aspect", "see_through"),
-            summary="How big a picture is[: {image}]")  # fmt: skip
+            texts=("image",), summary="How big a picture is[: {image}]")  # fmt: skip
 def _image_info(S, p, ctx):
     """How many pixels a picture is wide and high, its shape, and whether parts of it can be see-through."""
     from .pictures import source, texels
@@ -207,7 +207,7 @@ def _image_info(S, p, ctx):
 @geo_node("file_table", "Import Table", options={"file": _FILE("A .csv file; #### stands for the frame's number"),
                                                  "between": (choice("Between cells", ("comma", "semicolon", "tab", "space")), "comma"),
                                                  "place": (ParamSpec("Place from", text=True, max_len=200, help="Three columns that say where the points are, like x y z; empty: all at 0"), "x y z")},
-          geos=(), category="source", cls="source", summary="A point for each row[ of {file}]", time_dependent=True)  # fmt: skip
+          geos=(), category="geometry", cls="geometry", texts=("file",), summary="A point for each row[ of {file}]", time_dependent=True)  # fmt: skip
 def _table(G, S, p, ctx):
     """Reads a table: a point for each row, and each column of numbers an attribute named by the table's first row. Make charts, place
     things from a spreadsheet, replay measurements."""
@@ -226,7 +226,7 @@ def _table(G, S, p, ctx):
 @geo_node("file_shape", "Import Shape", options={"file": _FILE("A .ply, .stl or .obj file; #### stands for the frame's number"),
                                                  "up": (choice("Up in the file", ("z", "y"), help="y: turned so that it stands up here"), "z"),
                                                  "scale": (num("Scale", 1.0, 1e-6, 1e6, (0.001, 10.0), help="0.001 for a file in millimetres").spec, 1.0)},
-          geos=(), category="source", cls="source", summary="Reads a shape[, {file}]", time_dependent=True)  # fmt: skip
+          geos=(), category="geometry", cls="geometry", texts=("file",), summary="Reads a shape[, {file}]", time_dependent=True)  # fmt: skip
 def _shape(G, S, p, ctx):
     """Reads points and faces from a PLY, STL or OBJ file, with their colours, uv, normals, materials and the numbers they carry. An
     OBJ's objects are told apart by the piece attribute."""
