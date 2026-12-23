@@ -652,7 +652,7 @@ AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, 
               "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"],
               "combustion": P.SPECS["gas_domain"]["combustion"], "air": P.SPECS["gas_domain"]["air"]},
       defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
-                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "air": "fast", "expansion": 1.0,
+                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "air": "full", "expansion": 1.0,
                 "soot": 0.2, "cooling": 0.2})
 def _gas_domain_v4(ctx, inputs, p):
     """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets

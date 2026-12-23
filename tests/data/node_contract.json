@@ -2391,7 +2391,7 @@
   ],
   "params": {
    "advection": "conservative",
-   "air": "fast",
+   "air": "full",
    "ambient": 293.15,
    "buoyancy": 1.0,
    "burn_rate": 8.0,
