@@ -224,13 +224,13 @@ def _strange() -> dict[str, Species]:
 
     glow = changed(oak, name="Glowvein tree", latin="", measured="", source="invented", tags=("tree", "magical"), age=120.0,
         crown=d(height=15.0, height_rate=20, width=0.62, width_power=0.55, profile=(0.4, 0.85, 1.0, 1.0, 0.8, 0.3)), branching=d(gnarl=0.32, twist=9.0, angle=62, fork=0.3),
-        wood=d(old=(0.055, 0.05, 0.07), young=(0.07, 0.06, 0.10), crack=(0.01, 0.01, 0.02), glow=(0.10, 0.55, 1.0), glow_strength=5.0, bark_depth=0.03, bark_size=0.07),
-        leaf=d(outline="egg", lobes=0, lobe_depth=0.0, wide=0.55, length=0.11, tint=(0.30, 0.75, 2.2), chlorophyll=24, glow=(0.12, 0.65, 1.0), glow_strength=1.2, veins=0.8, vein_pairs=6, area_index=3.4, kept=2.0),
+        wood=d(old=(0.055, 0.05, 0.07), young=(0.07, 0.06, 0.10), crack=(0.01, 0.01, 0.02), glow=(0.10, 0.55, 1.0), glow_strength=3.0, bark_depth=0.03, bark_size=0.07),
+        leaf=d(outline="egg", lobes=0, lobe_depth=0.0, wide=0.55, length=0.11, tint=(0.30, 0.75, 2.2), chlorophyll=24, glow=(0.12, 0.65, 1.0), glow_strength=0.16, veins=0.8, vein_pairs=6, area_index=3.4, kept=2.0),
         flower=d(kind="lantern", size=0.05, petals=6, colour=(0.45, 0.80, 1.0), inner=(0.9, 0.95, 1.0), per_shoot=0.35, at=0.3, lasts=0.6, glow_strength=6.0, fruit="none", fruit_per_shoot=0.0))
     return {
         "glowvein tree": glow,
         "ember willow": changed(willow, name="Ember willow", latin="", source="invented", tags=("tree", "magical"), wood=d(old=(0.05, 0.03, 0.025), young=(0.12, 0.04, 0.02), glow=(1.0, 0.22, 0.03), glow_strength=3.5),
-            leaf=d(chlorophyll=3, carotenoid=9, anthocyanin=14, glow=(1.0, 0.25, 0.04), glow_strength=0.5, veins=0.6)),
+            leaf=d(chlorophyll=3, carotenoid=9, anthocyanin=14, glow=(1.0, 0.25, 0.04), glow_strength=0.10, veins=0.6)),
         "coil tree": changed(oak, name="Coil tree", latin="", measured="", source="invented", tags=("tree", "alien"), age=60.0, crown=d(height=11.0, height_rate=16, width=0.42, clear=0.5, profile=(0.2, 0.5, 0.85, 1.0, 0.95, 0.5)),
             branching=d(twist=34.0, gnarl=0.05, angle=70, turn=90.0, fork=0.5, droop=0.2), wood=d(bark="rings", bark_depth=0.02, bark_size=0.10, bark_long=0.25, old=(0.20, 0.13, 0.22), young=(0.30, 0.20, 0.33), crack=(0.07, 0.035, 0.09)),
             leaf=d(outline="fan", lobes=0, lobe_depth=0.0, wide=1.1, length=0.16, stalk=0.05, tint=(2.0, 0.55, 1.3), chlorophyll=22, thick=2.2, gloss=0.9, area_index=2.6, kept=3.0), flower=d(kind="none", fruit="drop", fruit_size=0.07, fruit_colour=(0.55, 0.20, 0.03), fruit_per_shoot=0.15)),

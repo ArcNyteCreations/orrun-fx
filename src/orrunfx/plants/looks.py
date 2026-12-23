@@ -9,6 +9,7 @@ from __future__ import annotations
 from ..core import looks
 from ..core import values as V
 from ..core.values import attr, f, vec
+from . import bark
 from .leaf import FAN
 from .species import Species
 
@@ -66,29 +67,28 @@ def flower_look(s: Species, name: str = "flower") -> str:
     refl, thr = attr("reflect", 3, "colour"), attr("through", 3, "colour")
     white = V.const((1.0, 1.0, 1.0))
     out = looks.Shader([looks.Lobe(white, {"base": refl, "roughness": V.const(0.6), "ior": V.const(1.4)}), looks.Lobe(thr, {"base": white}, "translucent")])
-    if F.glow_strength > 0:
+    if F.glow_strength > 0 and name != "stem":
         out.emit = V.to(refl * float(F.glow_strength), 3)
     return looks.dump(out, name=f"{s.name} {name}")
 
 
 def bark_look(s: Species, name: str = "bark") -> str:
-    """Bark on tubes: ``wood`` is (metres along, turns round, radius). Bricks carry their own bark (wood.py)."""
+    """Bark on tubes, from ``wood`` (bark.py). Bricks carry theirs in shape and colour (wood.py)."""
     W = s.wood
-    w = attr("wood", 3)
-    r = w.z
-    old = _smooth(0.006, 0.09, r)
-    a = w.y * 6.2831853
-    size = f("clamp", r * 0.9, 0.004, float(max(W.bark_size, 1e-3)))
-    p = vec(f("cos", a) * r / size, f("sin", a) * r / size, w.x / (size * float(max(W.bark_long, 0.05))), attr("obj_random", 1) * 40.0)
-    n = V.noise(p, 4, detail=4.0, rough=0.6)
-    crack = _smooth(0.42, 0.60, n)
-    base = V.mix(V.const(tuple(map(float, W.young))), V.const(tuple(map(float, W.old))), old)
-    grime = 0.75 + 0.5 * V.noise(p * 0.21, 4, detail=2.0)
-    base = V.mix(V.mix(base, V.const(tuple(map(float, W.crack))), old * 0.85), base, crack) * grime
-    if W.moss > 0:
-        up = _smooth(0.0, 0.8, attr("N", 3).z * 0.6 + V.noise(p * 0.12, 4, detail=2.0) * 1.6 - 1.3 + float(W.moss))
-        base = V.mix(base, V.const((0.045, 0.085, 0.018)), up)
-    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": V.to(base, 3), "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
+    h = bark.height(s)
+    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": bark.colour(s, h), "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
     if W.glow_strength > 0:
-        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - crack) ** 2 * old, 3)
+        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(0.05, 0.35, h)) * _smooth(0.006, 0.09, attr("wood", 3).z), 3)
+    return looks.dump(out, name=f"{s.name} {name}")
+
+
+def brick_look(s: Species, name: str = "trunk") -> str:
+    """Bark that was baked onto bricks: their colour, and the glow of deep cracks where that is what the dark tone means."""
+    W = s.wood
+    cd = attr("Cd", 3, "colour")
+    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": cd, "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
+    if W.glow_strength > 0:
+        lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]  # noqa: E731
+        dark, light = lum(W.crack), lum(W.old)
+        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(dark, max(0.45 * light + 0.55 * dark, dark + 1e-3), lum((cd.x, cd.y, cd.z)))), 3)
     return looks.dump(out, name=f"{s.name} {name}")
