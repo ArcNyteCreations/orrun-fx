@@ -134,12 +134,12 @@ Step size, on the 4080 (run 51126049033, woman, 8 mm, 24 frames; "small" muscles
 | Steps a frame | Elbow: skin crossed | Squat: skin crossed | ms a frame |
 | --- | --- | --- | --- |
 | 8 | 0.30 % | 0.67 %, miss | about 1,000 |
-| 16 (Final uses this) | 0.04 % | 0.09 % | 1,406 |
+| 16 (Final until 2026-12-23, now 24) | 0.04 % | 0.09 % | 1,406 |
 
 Keeping volume harder, more solver rounds, and softer fat did not fix the squat.
 
 Final settings (run 51180343382, 4080, volume 3 MPa). At 1 MPa four of ten body and pose pairs missed the 5 % mark for muscles
-(brachialis and biceps heads, 5.3 to 6.4 %). Final quality (8 mm, 16 steps) now passes every mark in all seven poses on both bodies:
+(brachialis and biceps heads, 5.3 to 6.4 %). Final quality (then 8 mm, 16 steps) passed every mark in all seven poses on both bodies:
 
 | Pose | Woman: worst muscle, skin crossed | Heavy: worst muscle, skin crossed |
 | --- | --- | --- |
@@ -160,10 +160,56 @@ The FLESH screen's muscles are drawn, not simulated: they go with the bones deep
 kept 3 mm under the fat. Before that 6 to 10 % of their points showed through; now 0 standing and on the back, about 0.1 %
 of triangles lying on one side, and up to 1.4 % at a bent elbow, inside the crease.
 
-Known gap: small muscles near a strongly bent joint lose volume in the simulation (plantaris 26 to 49 % in the squat,
-pronator teres about 10 % at the elbow). They are one or two pieces thick at 8 mm, and no setting tried helps. The check
-judges muscles of 50 ml and more, which show in the skin, and reports the small ones beside them. This mark was changed after
-those results were seen.
+Small muscles near a strongly bent joint lose or gain volume (they are one or two pieces thick at 8 mm). In the squat the plantaris lost 26 to
+46 % until 2026-12-23: the shin turned about the middle of the thigh bone's lower end and sank 13 mm into it, crushing the hollow of the
+knee. It now turns about the round of the condyles, found from the bone's outline, and keeps 1 to 2 mm of joint space up to 130
+degrees; the plantaris loses 4 to 13 %. Still open: subclavius up to 30 % larger with the arms raised, thin forearm muscles about 14 %
+smaller lying on one side. The check judges muscles of 50 ml and more, which show in the skin, and reports the small ones beside
+them. This mark was changed after the first results were seen.
+
+## A finer, licensed body (CC4, 753,166 triangles, 2026-12-23)
+
+Run on the owner's PC (RTX 4090), numbers only; the mesh is never in the repo. Bones, muscles and breasts found with nothing placed
+by hand; the skins agree within 0.6 mm. 488,553 pieces at 8 mm, set up in 4 min 46 s, 3.4 s a frame. Thin forearm muscles that work
+the thumb and fingers are only 58 to 80 % inside.
+
+It showed four things the free bodies (13,718 points) could not:
+
+- **The skin that is seen was pulled into tiny spikes**, almost all on the chest, where the mesh is a third of a millimetre fine.
+  Each skin point followed the one piece it lay nearest to, and neighbours on two pieces moved apart. Now the pieces round a point
+  share it, by distance, and only those on its own side of a fold (`Bind` in `flesh/skin.py`). `shown_torn` in the check
+  counts edges of the seen skin pulled past three times their length; it had not been looked at before.
+
+  Before, 1,623 edges were over three times their length lying on one side, 636 on the back, 176 with arms forward; after, 51, 11 and 0.
+- **The rest were made by the smoothing of folds** (`Relax`): at the bottom of a sharp fold it laid the skin's detail back on a surface that turns
+  faster than the detail is wide. Edges are now held to 2.5 times their length, and both ends and their neighbours give way. None over 3x is left
+  in any pose on any of the three bodies; at most 184 points move, by up to 2.9 mm on this one.
+- **A shot did not repeat.** A triangle kept its first 16 touching points, and which came first was chance; two runs ended up to 87 mm apart at the
+  worst point. Flesh now keeps 96 (`SolidCore(lists=)`; up to 43 were needed), and two runs are equal bit for bit. Cloth keeps 16.
+- **Lying on one side missed a mark (0.81 % of the skin crossed) because the pose cannot be held by that body.** Fixed turns that suit the
+  free bodies put its shins 0.2 mm apart, bone to bone, and its forearm's bone 19 mm under the floor
+  (`experimental/flesh-body/pose_room.py`). The pose now goes by how the body was made: the arm to 8 degrees past hanging, the thigh inward by
+  at most 10 degrees and until the ankles are 21 cm apart. The free bodies' pose stays the same within 0.6 degrees. The marks did not change.
+
+Smaller steps for Final. The heavy body's bent elbows passed by a hair (0.49 % crossed, mark 0.5 %). Finding contacts again before each
+solver round (`redetect`) brought that to 0.10 %, but on the heavy body lying down it pulled a fold at one wrist into a 350 mm spike that no mark
+caught. So it stays off, and Final takes 24 steps a frame instead of 16. A new mark, `longest`, fails when any edge of the flesh is pulled past
+20 times its length; it was set after the spike (44x) was seen, between it and the worst normal state (15x).
+
+Result (24 steps, 8 mm, all seven poses on each body; skin crossed / worst muscle / longest edge): every mark passes.
+
+| Pose | CC4 | Woman | Heavy |
+| --- | --- | --- | --- |
+| Arms to the side | 0.20 %, 2.9 %, 8.6x | 0.04 %, 2.2 %, 10.4x | 0.03 %, 2.0 %, 11.8x |
+| Arms forward | 0.03 %, 1.2 %, 6.3x | 0.01 %, 1.4 %, 6.3x | 0.01 %, 1.7 %, 5.7x |
+| Arms hanging down | 0.05 %, 0.7 %, 5.3x | 0.02 %, 2.1 %, 6.2x | 0.07 %, 3.1 %, 6.4x |
+| Elbows bent | 0.06 %, 2.5 %, 5.8x | 0.08 %, 3.5 %, 5.9x | 0.14 %, 4.4 %, 5.1x |
+| Squat | 0.20 %, 3.1 %, 15.2x | 0.11 %, 3.9 %, 11.5x | 0.05 %, 3.6 %, 8.6x |
+| Lying on the back | 0.02 %, 0.3 %, 1.8x | 0.00 %, 0.2 %, 1.8x | 0.01 %, 0.3 %, 1.8x |
+| Lying on one side | 0.36 %, 3.5 %, 10.0x | 0.13 %, 3.3 %, 5.6x | 0.09 %, 2.6 %, 7.2x |
+
+A frame takes 3.4 s (CC4), 1.6 s (woman) and 2.0 s (heavy) on the 4090. The 15x edge is in the fat beside the hip bone, inside the body.
+The ulna goes up to 2.6 mm into the upper arm's bone from 70 degrees on; not mended.
 
 ## Cloth on the flesh (step 6)
 
