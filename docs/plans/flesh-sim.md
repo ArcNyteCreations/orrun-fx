@@ -165,6 +165,31 @@ pronator teres about 10 % at the elbow). They are one or two pieces thick at 8 m
 judges muscles of 50 ml and more, which show in the skin, and reports the small ones beside them. This mark was changed after
 those results were seen.
 
+## A finer, licensed body (CC4, 753,166 triangles, 2026-12-23)
+
+Run on the owner's PC (RTX 4090), numbers only; the mesh is never in the repo. Bones, muscles and breasts found with nothing placed
+by hand; the skins agree within 0.6 mm. 488,553 pieces at 8 mm, set up in 4 min 46 s, 3.0 s a frame. Thin forearm muscles that work
+the thumb and fingers are only 58 to 80 % inside.
+
+It showed two things the free bodies (13,718 points) could not:
+
+- **The skin that is seen was pulled into tiny spikes**, almost all on the chest, where the mesh is a third of a millimetre fine.
+  Each skin point followed the one piece it lay nearest to, and neighbours on two pieces moved apart. Now the pieces round a point
+  share it, by distance, and only those on its own side of a fold (`Bind` in `flesh/skin.py`). `shown_torn` in the check
+  counts edges of the seen skin pulled past three times their length; it had not been looked at before.
+
+  | Pose | Edges over 3x before | After |
+  | --- | --- | --- |
+  | Lying on one side | 1,623 | 51 |
+  | Lying on the back | 636 | 11 |
+  | Arms forward | 176 | 0 |
+
+  What is left: about 0.5 mm of growth on the chest, and 9 edges in the crease at one collarbone (11 mm).
+- **Lying on one side missed a mark (0.81 % of the skin crossed) because the pose cannot be held by that body.** Fixed turns that suit the
+  free bodies put its shins 0.2 mm apart, bone to bone, and its forearm's bone 19 mm under the floor
+  (`experimental/flesh-body/pose_room.py`). The pose now goes by how the body was made: the arm to 8 degrees past hanging, the thigh inward by
+  at most 10 degrees and until the ankles are 21 cm apart. The free bodies' pose stays the same within 0.6 degrees. The marks did not change.
+
 ## Cloth on the flesh (step 6)
 
 Cloth meets the skin as it moves through the frame; what it presses comes back to the flesh one frame later, half of the last

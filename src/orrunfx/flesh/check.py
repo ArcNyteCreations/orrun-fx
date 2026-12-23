@@ -15,7 +15,7 @@ import numpy as np
 
 from .pose import rot
 
-# joint, axis (world, at rest; "hinge" = the elbow's own), degrees
+# joint, axis (world, at rest; "hinge" = the elbow's own), degrees or what decides them (``_degrees``)
 MOVES = {
     "side": ("Arms raised to the side", (("l_uparm", (0, -1, 0), 106), ("r_uparm", (0, 1, 0), 106))),
     "front": ("Arms forward", (("l_uparm", (1, 0, 0), -90), ("r_uparm", (1, 0, 0), -90))),
@@ -23,7 +23,7 @@ MOVES = {
     "elbow": ("Elbows bent", (("l_lowarm", "hinge", 110), ("r_lowarm", "hinge", 110))),
     "squat": ("Squat", (("l_upleg", (1, 0, 0), -95), ("r_upleg", (1, 0, 0), -95), ("l_lowleg", (1, 0, 0), 110), ("r_lowleg", (1, 0, 0), 110))),
     "back": ("Lying on the back", (("root", (1, 0, 0), -90),)),
-    "lying": ("Lying on one side", (("l_uparm", (0, 1, 0), 50), ("l_uparm", (1, 0, 0), -90), ("l_upleg", (0, 1, 0), 10), ("root", (0, 1, 0), 90))),
+    "lying": ("Lying on one side", (("l_uparm", (0, 1, 0), "in"), ("l_uparm", (1, 0, 0), -90), ("l_upleg", (0, 1, 0), "beside"), ("root", (0, 1, 0), 90))),
 }
 FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
         "front": ("clavicular_part_of_deltoid", "coracobrachialis"),
@@ -50,11 +50,30 @@ def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
     return out
 
 
+def _degrees(skeleton, joint: str, how) -> float:
+    """How far a joint turns when the move goes by the body: bodies are made with their arms and legs at different angles, and
+    one fixed turn can put a forearm's bone through the floor and the shins into each other, which no flesh can do.
+    "in": the arm from where it was made to 8 degrees past hanging straight down. "beside": the thigh toward the other leg, by at
+    most 10 degrees and only until the ankles are 21 cm apart."""
+    if not isinstance(how, str):
+        return how
+    at = lambda j: np.asarray(skeleton.bind, float)[list(skeleton.joints).index(j), :3, 3]  # noqa: E731
+    if how == "in":
+        d = at(joint.replace("uparm", "wrist")) - at(joint)
+        return float(np.degrees(np.arctan2(abs(d[0]), -d[2]))) + 8.0
+    side, other = joint[:2], {"l_": "r_", "r_": "l_"}[joint[:2]]
+    foot, hip = at(side + "foot"), at(joint)
+    sign = np.sign(foot[0] - at(other + "foot")[0])
+    out, down = (foot[0] - hip[0]) * sign, hip[2] - foot[2]
+    leg, room = np.hypot(out, down), abs(foot[0] - at(other + "foot")[0]) - 0.21
+    return float(np.clip(np.degrees(np.arctan2(out, down) - np.arcsin(np.clip((out - room) / leg, -1, 1))), 0.0, 10.0))
+
+
 def pose(skeleton, move: str, amount: float) -> np.ndarray:
     """Joint matrices of a test move, ``amount`` 0..1 of the way."""
     names, W = list(skeleton.joints), np.asarray(skeleton.bind, float).copy()
     for joint, axis, degrees in MOVES[move][1]:
-        j = names.index(joint)
+        j, degrees = names.index(joint), _degrees(skeleton, joint, degrees)
         if axis == "hinge":
             axis = np.cross(W[j, :3, 3] - W[names.index(joint.replace("lowarm", "uparm")), :3, 3], (0, -1, 0))
         W = turned(W, skeleton.parents, j, axis, np.radians(degrees) * amount)

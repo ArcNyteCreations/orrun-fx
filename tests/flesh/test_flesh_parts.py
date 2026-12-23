@@ -203,3 +203,24 @@ def test_skin_follows_its_own_side_where_two_bodies_touch():
     inward = np.array([[-1.0, 0, 0], [1, 0, 0], [-1, 0, 0], [1, 0, 0]])  # the last two are pressed a little into the other side
     moved = x + np.where(np.arange(len(x)) < len(a), 0.0, 0.03)[:, None] * [0, 0, 1]
     assert np.allclose(Bind(p, x, tet, inward)(moved)[:, 2] - p[:, 2], [0, 0.03, 0, 0.03], atol=1e-9)
+
+
+def test_lying_on_one_side_goes_by_how_the_body_was_made():
+    """A body made with its arms nearly level and its legs close together: the arm still comes off the floor, the shins stay apart."""
+    from types import SimpleNamespace
+
+    from orrunfx.flesh.check import _degrees
+
+    def made(arm, ankles):
+        joints = {"l_uparm": (0.18, 0, 1.4), "l_wrist": (0.18 + 0.5 * np.sin(arm), 0, 1.4 - 0.5 * np.cos(arm)),
+                  "l_upleg": (0.08, 0, 0.9), "l_foot": (ankles / 2, 0, 0.1), "r_foot": (-ankles / 2, 0, 0.1)}  # fmt: skip
+        bind = np.tile(np.eye(4), (len(joints), 1, 1))
+        bind[:, :3, 3] = list(joints.values())
+        return SimpleNamespace(joints=list(joints), bind=bind)
+
+    for arm in (0.3, 0.75, 1.4):
+        assert _degrees(made(arm, 0.3), "l_uparm", "in") == pytest.approx(np.degrees(arm) + 8)
+    turn = [_degrees(made(1.0, a), "l_upleg", "beside") for a in (0.18, 0.21, 0.28, 0.40)]
+    assert turn[:2] == pytest.approx([0, 0], abs=1e-6) and 0 < turn[2] < 10 and turn[3] == 10
+    a, leg = 0.28 / 2 - 0.08, np.hypot(0.28 / 2 - 0.08, 0.8)
+    assert 0.08 + leg * np.sin(np.arctan2(a, 0.8) - np.radians(turn[2])) + 0.14 == pytest.approx(0.21)

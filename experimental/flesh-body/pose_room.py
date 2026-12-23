@@ -27,7 +27,7 @@ def room(model, skeleton, move: str = "lying") -> None:
             continue
         near, j = KDTree(x[b]).query(x[a])
         flesh = [KDTree(rest[skin[main == PARTS.index(f"{s} {part}")]]).query(rest[k])[0] for s, k in (("left", a), ("right", b))]
-        need = flesh[0] + flesh[1][j]
+        need = np.maximum(flesh[0] + flesh[1][j], 1e-3)
         k = np.argsort(near / need)[: max(1, len(near) // 100)]
         print(f"ROOM {move} {part}s: bones {1e3 * near.min():.1f} mm apart at the least; where it is tightest (1 % of the bone) the flesh, "
               f"{1e3 * np.median(need[k]):.1f} mm at its thinnest, gets {1e3 * np.median(near[k]):.1f} mm ({100 * np.median(near[k] / need[k]):.0f} %)")
