@@ -84,6 +84,8 @@ def ours(name: str):
         return O.radial_tiling(a, sides, rnd, norm)[out]
     if kind == "rotate":
         return O.vector_rotate(a, b, c, d.x) if rest == "axis" else O.vector_rotate(a, b, euler=c, invert_=True)
+    if kind == "ramp":
+        return O.ramp([(0.1, (0.9, 0.1, 0.0)), (0.4, (0.0, 0.8, 0.3)), (0.55, (0.2, 0.2, 1.0)), (0.9, (1.0, 0.9, 0.7))], d.x, rest)
     if kind == "curve":
         return O.curve([(0, 0), (0.3, 0.8), (0.6, 0.2), (1, 1)], d.x)
     if kind == "turn":
@@ -146,3 +148,34 @@ def test_card_like_blender(family, card):  # noqa: F811
         if not off.max() < near:
             wrong.append(f"{name}: {(~(off < near)).sum()} of {N}, {off.max():.3g} at {int(off.argmax())}")
     assert not wrong, "\n".join(wrong)
+
+
+CYCLES = json.loads((Path(__file__).parents[1] / "data" / "values" / "cycles_values.json").read_text())
+
+
+def _cycles(name):
+    c, x = V.attr("in_a", 3).as_("colour"), V.attr("in_a", 3).x
+    return {"blackbody": lambda: O.blackbody(x * 13000.0 + 500.0), "wavelength": lambda: O.wavelength(x * 440.0 + 360.0),
+            "hue": lambda: O.hue_saturation(c, 0.8, 1.4, 0.7, 0.6), "bright": lambda: O.brightness_contrast(c, 0.15, 0.6),
+            "gamma": lambda: O.gamma(c, 2.3), "invert": lambda: O.invert(c, 0.7)}[name]()  # fmt: skip
+
+
+@pytest.mark.parametrize("name", list(CYCLES["results"]))
+def test_colour_nodes_like_cycles(name):
+    """The colour nodes Blender has only in materials."""
+    at = np.array(CYCLES["in"], np.float32).reshape(-1, 3)
+    got = np.asarray(V.evaluate([_cycles(name)], len(at), {"in_a": at})[0], float)
+    want = np.array(CYCLES["results"][name]).reshape(-1, 3)
+    off = np.abs(got - want) / np.maximum(1.0, np.abs(want))
+    # (Blender works its XYZ matrix out from the colour config, ours is the published one)
+    assert off.max() < (3e-4 if name == "wavelength" else 1e-4), f"at {int(off.max(1).argmax())}: {off.max():.3g}"
+
+
+def test_the_parts_of_a_matrix_make_it_again():
+    """U and V are only fixed up to a sign, so they are held to what they mean."""
+    u, s, v = V.svd(M)
+    get = lambda m: np.stack([V.evaluate([V.to(r, 4) if r.size == 4 else r], N, ENV)[0] for r in m.rows[:3]], 1)[..., :3]  # noqa: E731
+    U_, V_, S_, M_ = get(u), get(v), V.evaluate([s], N, ENV)[0], get(M)
+    assert np.abs(np.einsum("nij,nj,nkj->nik", U_, S_, V_) - M_).max() < 1e-4
+    for R in (U_, V_):
+        assert np.abs(np.einsum("nji,njk->nik", R, R) - np.eye(3)).max() < 1e-4

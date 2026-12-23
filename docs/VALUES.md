@@ -5,7 +5,8 @@ wire can colour a material, move points, fill a volume or place copies, and it i
 are Geometry Nodes fields and shader nodes; here they are one thing.
 
 Every Blender 5.3.1 node that was missing on 22 December 2026 is listed in `tests/data/blender_nodes.txt` with the node that does
-its job here. A test keeps that list true. Compositor nodes are left out on purpose. The plan and its checks are in
+its job here. A test checks that every node named there exists, with that setting and that output; how close the numbers are is
+checked by the tests named in the plan. "Where it differs from Blender" below lists what is not the same. Compositor nodes are left out on purpose. The plan and its checks are in
 [plans/blender-nodes.md](plans/blender-nodes.md).
 
 ## Values
@@ -21,7 +22,10 @@ its job here. A test keeps that list true. Compositor nodes are left out on purp
 An input without a wire is a slider. A wire of another kind is turned into what the input takes, as Blender does it: a number
 fills a vector, a vector becomes its average, a colour becomes its brightness.
 
-Moving a slider changes numbers, never the program, so nothing compiles again.
+Moving a slider changes numbers, not the program, so nothing compiles again. There is one exception, the same as for the app's other
+materials: Metallic, Coat, Sheen, Transmission, Subsurface, Anisotropy, Film thickness and Diffuse roughness on Surface, Anisotropy
+and Diffuse roughness on Lobe, and Opacity bring in code of their own when they leave "off". The first move away from off (or back to
+it) makes a new program; every move after that does not.
 
 ## Code
 
@@ -29,11 +33,11 @@ The **Code** node is your own small program as a value, with the language of Poi
 
 ```
 n = noise(@P * $a)
+out = vec(0.02)
 if n > $b: out = vec(1, 0.3, 0)
-else: out = vec(0.02)
 ```
 
-`out` is the result; `out2` and `out3` are two more if you set them. `$a` to `$d` are the inputs, which take sliders or wires of
+`out` is the result, and it needs a value before the first `if`; `out2` and `out3` are two more if you set them. `$a` to `$d` are the inputs, which take sliders or wires of
 any size. It can't change attributes and has no `time`: wire Time into an input. It takes the place of Blender's Script node,
 and it runs on the graphics card.
 
@@ -44,7 +48,10 @@ takes the look, simulated objects too.
 
 - **Surface** is the full material (Blender's Principled BSDF). **Lobe** is one part of it: matt, glossy, glass, metal,
   see-through, sheen, skin, toon, glow or holdout. **Mix Looks** mixes or adds, up to 24 lobes.
-- **Filling** is smoke and gas inside; **Bump** and **Displacement** shape the surface; **Extra Pass** writes a value into the EXR.
+- **Filling** is what is inside gas or a closed mesh. Alone it shows no surface; add a glass surface with Mix Looks for a jar of
+  it. A filled shape is 96 voxels long and counts as one of the six volumes a shot can hold.
+- **Holdout**, a Lobe, cuts a hole in the alpha of the EXR. The PNG has no alpha, so it is black there.
+- **Bump** and **Displacement** shape the surface; **Extra Pass** writes a value into the EXR.
 - **What the surface knows:** Coordinates, Camera View, Surface Info, Object Info, Ray Info, Wireframe, Edge Fade, Corners
   (ambient occlusion), Round Edges (bevel), Ray, Light Here, Lamp Info, Light Falloff, Gas Info, Change Space.
 
@@ -115,8 +122,20 @@ reads one back. **Text to Shape** makes solid letters, flat ones or curves, with
 - Our render camera is never orthographic, and our bones have no envelope, so those outputs don't exist.
 - Lamp Info's lamp number is a setting. A wire can't change it from place to place.
 
+- Numbers are 32-bit, whole numbers too, so a whole number above 16,777,216 loses its last digits.
+- Wavelength can differ by 0.0002: Blender works its colour matrix out from its colour settings.
+- The Set and Get Geometry Bundle nodes carry whole bundles in Blender. Here an attribute on the whole geometry carries one value.
+- Shader to RGB takes any shader in Blender. Here Light Here gives the light and you colour it.
+- Blender's Switch, Index Switch and Menu Switch also switch shaders. Here Mix Looks does that, with 0 or 1 as its factor.
+- Object Info's colour is the object's material colour and its number is its place in the scene; neither can be set by hand.
+- The app has no object groups. In place of Collection Info, wire the objects into Make a Copy.
+- Curves Info can't be read inside a material: store what Place on Curve gives with Set Attribute first. It has no thickness.
+- List Of makes lists of numbers, vectors and texts, not of matrices.
+- Image Info gives width, height, shape and whether the picture is see-through, not a movie's length and speed.
+
 ## For contributors
 
 `core/values.py` holds the formula type; `core/value_ops.py`, `texture_math.py` and `radial_tiling.py` the functions; `value_node`
 in `core/value_nodes.py` and `geo_node` in `core/value_geo_nodes.py` register nodes. `render/look_code.py` writes a look as Slang for
-`experimental/orrun-render/src/orrunrender/slang/matgraph.slang`. Scenes without a node material keep the program they had.
+`experimental/orrun-render/src/orrunrender/slang/matgraph.slang`. Scenes without a node material and without glowing gas keep the
+program they had, bit for bit.

@@ -10,9 +10,9 @@ import numpy as np
 from . import value_nodes as VN
 from . import value_use as U
 from . import values as V
+from . import gas_nodes as gas
 from . import volume_grid as G
 from .copy_nodes import turns
-from .gas_nodes import Volume, channel_names, gas_mask
 from .geometry import Geometry, GeometryError
 from .lookup_nodes import TARGET, across, outs
 from .nodegraph import Socket
@@ -27,7 +27,7 @@ _VOLUME = Socket("volume", "geometry")
 
 
 def one_name(text: str) -> str:
-    got = channel_names(text)
+    got = gas.channel_names(text)
     if len(got) != 1:
         raise GeometryError("name one channel, like density")
     return got[0]
@@ -87,7 +87,7 @@ def _from_value(G_, S, p, ctx):
         keep = keep if m is None else keep & m
         ids.append(ijk[keep])
         vals.append(a[keep])
-        if sum(map(len, ids)) > G.MAX_GAS_VOXELS:
+        if sum(map(len, ids)) > gas.MAX_GAS_VOXELS:
             break
     return G.build(lo, dx, np.concatenate(ids), {name: np.concatenate(vals)})
 
@@ -198,8 +198,8 @@ def _info(G_, S, p, ctx):
 
 def _kept(g: Geometry, keep: np.ndarray, who: str) -> Geometry:
     """``g`` with only some of its voxels (one yes or no a point)."""
-    vol = Volume.of(g, who)
-    out = g.delete("point", gas_mask(g) & ~keep)
+    vol = gas.Volume.of(g, who)
+    out = g.delete("point", gas.gas_mask(g) & ~keep)
     vol.stamp(out)
     return out
 
@@ -241,7 +241,7 @@ def _combine(G_, S, p, ctx):
     else:  # voxels of the first grid that touch the second's
         k = int(np.ceil(b.dx / a.dx))
         fine = np.stack(np.meshgrid(*[np.arange(k)] * 3, indexing="ij"), -1).reshape(-1, 3)
-        if len(b.ijk) * len(fine) > 4 * G.MAX_GAS_VOXELS:
+        if len(b.ijk) * len(fine) > 4 * gas.MAX_GAS_VOXELS:
             raise GeometryError("the second volume is much coarser than the first; make it again with voxels nearer in size")
         low = (b.first + (b.ijk - 0.5) * b.dx - a.first) / a.dx
         there = np.unique((np.ceil(low - 1e-6).astype(np.int64)[:, None] + fine[None]).reshape(-1, 3), axis=0)
@@ -298,12 +298,12 @@ def _place(G_, S, p, ctx):
     plain = np.abs(A - np.eye(3) * A[0, 0]).max() < 1e-6 * abs(A[0, 0]) and A[0, 0] > 0
     if plain and not p["voxel"]:
         out = g.copy()
-        m = gas_mask(g)
+        m = gas.gas_mask(g)
         origin = grid.vol.origin * A[0, 0] + M[:3, 3]
         P = np.array(g.P)
         P[m] = origin + (np.asarray(g.read("point", "voxel"))[m] + 0.5) * dx
         out.attribs["point"]["P"] = P
-        Volume(origin, dx, grid.vol.size, grid.vol.closed, grid.vol.channels).stamp(out)
+        gas.Volume(origin, dx, grid.vol.size, grid.vol.closed, grid.vol.channels).stamp(out)
     else:
         out = _into(g, grid, M, dx)
     if s != 1.0:  # a distance grows with the shape
@@ -320,7 +320,7 @@ def _into(g: Geometry, grid, M: np.ndarray, dx: float) -> Geometry:
     half = np.abs(A).sum(1) * grid.dx / 2
     lo = np.floor((mid - half) / dx + 0.5).astype(np.int64)
     k = int(np.ceil((2 * half / dx).max())) + 1
-    if len(lo) * k**3 > 6 * G.MAX_GAS_VOXELS:
+    if len(lo) * k**3 > 6 * gas.MAX_GAS_VOXELS:
         raise GeometryError("the new voxels are too small for a volume of this size; use bigger ones")
     a = np.stack(np.meshgrid(*[np.arange(k)] * 3, indexing="ij"), -1).reshape(-1, 3)
     ijk = np.unique((lo[:, None] + a[None]).reshape(-1, 3), axis=0)
@@ -408,7 +408,7 @@ def _import(G_, S, p, ctx):
     local = np.stack(np.meshgrid(*[np.arange(8)] * 3, indexing="ij"), -1).reshape(-1, 3)
     for name, v in grids.items():
         name = {"flames": "flame", "color": "Cd", "velocity": "v", "vel": "v"}.get(name, "".join(c if c.isalnum() else "_" for c in name))
-        name = f"{name}_vdb" if name in G.RESERVED else name
+        name = f"{name}_vdb" if name in gas.RESERVED else name
         on = v["active"].reshape(-1)
         ijk = (v["tiles"][:, None] * 8 + local[None]).reshape(-1, 3)[on]
         x = v["blocks"].reshape(len(on), -1)[on].astype(float)

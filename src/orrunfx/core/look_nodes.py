@@ -162,7 +162,7 @@ def _lobe(I, S, p, ctx):
     off = {"spec_level": V.lit(0.0), "ior": V.const(1.0)}
     black = V.const((0.0, 0.0, 0.0), "colour")
     if k == "holdout":
-        return L.Shader()
+        return L.Shader(hole=V.const(1.0))
     if k == "transparent":
         return L.Shader(through=w)
     if k == "glow":
@@ -200,7 +200,8 @@ def _mix(I, S, p, ctx):
     "anisotropy": num("Forward", 0.0, -0.99, 0.99, (-0.9, 0.9), help="Above 0 light keeps its way, as in smoke; below 0 it turns back"),
     "glow_colour": colour("Glow colour", (1.0, 1.0, 1.0)), "glow": num("Glow", 0.0, 0.0, soft=(0.0, 10.0))}, summary="Density {density}")  # fmt: skip
 def _volume(I, S, p, ctx):
-    """What fills gas or a see-through solid: smoke, murky water, glowing mist. On gas, density and glow take any wire."""
+    """What fills gas or a closed shape: smoke, murky water, glowing mist. Alone it shows no surface; mix it with a glass surface
+    for a jar of it. Every input takes a wire, worked out at each voxel."""
     return L.Shader(volume={"density": S["density"], "colour": S["colour"], "absorb": S["absorb"], "anisotropy": S["anisotropy"],
                             "glow": S["glow_colour"] * S["glow"]})  # fmt: skip
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 
+from ..core import nodegraph  # noqa: F401  (first: it loads the node modules in the order they need)
 from ..core import zones as Z
 from ..render import node_look as L
 

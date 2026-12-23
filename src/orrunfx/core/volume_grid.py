@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .gas_nodes import MAX_GAS_VOXELS, RESERVED, Volume, gas_mask, has_gas
+from . import gas_nodes as gas  # (the module: it may still be loading)
 from .geometry import Geometry, GeometryError
 from .lookup import Surface, tree
 
@@ -26,8 +26,8 @@ class Grid:
     """The voxels of a geometry's volume, found by their numbers."""
 
     def __init__(self, g: Geometry, who: str = "volume"):
-        self.g, self.vol = g, Volume.of(g, who)
-        self.rows = np.flatnonzero(gas_mask(g))
+        self.g, self.vol = g, gas.Volume.of(g, who)
+        self.rows = np.flatnonzero(gas.gas_mask(g))
         self.ijk = np.asarray(g.read("point", "voxel"), np.int64)[self.rows] if len(self.rows) else np.zeros((0, 3), np.int64)
         k = _keys(self.ijk)
         self.order = np.argsort(k, kind="stable")
@@ -98,10 +98,10 @@ class Grid:
 
 def build(origin, dx: float, ijk: np.ndarray, channels: dict[str, np.ndarray], keep: Geometry | None = None, outside: dict | None = None) -> Geometry:
     """A volume with voxels ``ijk`` and their channels; ``origin``: the low corner of voxel 0, 0, 0."""
-    if len(ijk) > MAX_GAS_VOXELS:
-        raise GeometryError(f"the volume would have {len(ijk):,} voxels; the most is {MAX_GAS_VOXELS:,}. Use bigger voxels")
+    if len(ijk) > gas.MAX_GAS_VOXELS:
+        raise GeometryError(f"the volume would have {len(ijk):,} voxels; the most is {gas.MAX_GAS_VOXELS:,}. Use bigger voxels")
     for c in channels:
-        if c in RESERVED:
+        if c in gas.RESERVED:
             raise GeometryError(f"{c!r} is kept for the volume itself; pick another name")
     low = ijk.min(0) // 8 * 8 if len(ijk) else np.zeros(3, np.int64)
     ijk = ijk - low
@@ -112,7 +112,7 @@ def build(origin, dx: float, ijk: np.ndarray, channels: dict[str, np.ndarray], k
         out.set_attrib("point", c, np.asarray(a, float), type="float")
     out.set_group("point", "gas", np.ones(len(ijk), bool))
     size = ijk.max(0) + 1 if len(ijk) else np.ones(3, np.int64)
-    vol = Volume(origin, dx, size, 0, [c for c, a in channels.items() if np.ndim(a) == 1])
+    vol = gas.Volume(origin, dx, size, 0, [c for c, a in channels.items() if np.ndim(a) == 1])
     got = vol.replace(keep if keep is not None else Geometry(), out)
     for c, v in (outside or {}).items():
         got.set_detail(OUTSIDE + c, float(v) if np.ndim(v) == 0 else [float(x) for x in v])
@@ -141,8 +141,8 @@ def shape_distance(g: Geometry, dx: float, out_band: float, in_band: float, all_
     r = 3.5 * dx * np.sqrt(3.0)
     near = (d > -in_band - r) & (d < out_band + r) if not all_inside else d < out_band + r
     cells = cells[near]
-    if len(cells) * 512 > 4 * MAX_GAS_VOXELS:
-        raise GeometryError(f"the volume would have about {len(cells) * 512:,} voxels; the most is {MAX_GAS_VOXELS:,}. Use bigger voxels")
+    if len(cells) * 512 > 4 * gas.MAX_GAS_VOXELS:
+        raise GeometryError(f"the volume would have about {len(cells) * 512:,} voxels; the most is {gas.MAX_GAS_VOXELS:,}. Use bigger voxels")
     local = np.stack(np.meshgrid(*[np.arange(8)] * 3, indexing="ij"), -1).reshape(-1, 3)
     base = np.round(lo / dx).astype(np.int64)
     ijk = (base + cells[:, None] * 8 + local[None]).reshape(-1, 3)
@@ -169,8 +169,8 @@ def ball_distance(P: np.ndarray, radius: np.ndarray, dx: float, band: float) -> 
             parts.append(np.unique(_keys((c[:, None] + a[None]).reshape(-1, 3))))
     k = np.unique(np.concatenate(parts))
     ijk = np.column_stack([k >> 42, (k >> 21) & (_BIG - 1), k & (_BIG - 1)]) - (_BIG >> 1)
-    if len(ijk) > 4 * MAX_GAS_VOXELS:
-        raise GeometryError(f"the volume would have about {len(ijk):,} voxels; the most is {MAX_GAS_VOXELS:,}. Use bigger voxels")
+    if len(ijk) > 4 * gas.MAX_GAS_VOXELS:
+        raise GeometryError(f"the volume would have about {len(ijk):,} voxels; the most is {gas.MAX_GAS_VOXELS:,}. Use bigger voxels")
     x = ijk * dx
     d = np.full(len(x), np.inf)
     sizes, which = np.unique(radius, return_inverse=True)
@@ -192,4 +192,4 @@ def ball_distance(P: np.ndarray, radius: np.ndarray, dx: float, band: float) -> 
     return ijk[keep], d[keep]
 
 
-__all__ = ["Grid", "MAX_GAS_VOXELS", "OUTSIDE", "ball_distance", "build", "gas_mask", "has_gas", "shape_distance"]
+__all__ = ["Grid", "OUTSIDE", "ball_distance", "build", "shape_distance"]

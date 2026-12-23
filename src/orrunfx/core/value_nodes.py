@@ -438,7 +438,7 @@ def stops(text: str) -> list:
 
 @value_node("value_ramp", "Colour Ramp", {"factor": num("Factor", 0.5)},
             {"ramp": (ParamSpec("Ramp", text=True, max_len=4000, help="Stops with commas: place: red green blue"), "0: 0 0 0, 1: 1 1 1"),
-             "how": (choice("Between stops", ("linear", "ease", "constant", "smooth")), "linear")}, outs=("colour", "number"),
+             "how": (choice("Between stops", O.RAMPS, help="spline is soft and passes near the stops, cardinal goes through them"), "linear")}, outs=("colour", "number"),
             summary="{ramp}")  # fmt: skip
 def _ramp(S, p, ctx):
     """Colours along a line: the factor picks a place on it."""

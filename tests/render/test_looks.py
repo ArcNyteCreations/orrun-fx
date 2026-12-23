@@ -65,6 +65,35 @@ def test_a_slider_changes_numbers_only(engine):
     assert a.key == b.key and np.any(a.uniforms != b.uniforms)
 
 
+# leaving 0 (or 1 for opacity) brings a part's code in, as it does for the renderer's other materials; from there on it is numbers
+PARTS = {"metallic", "coat", "sheen", "transmission", "subsurface", "anisotropy", "film_thickness", "diffuse_roughness", "opacity"}
+
+
+def test_every_slider_of_a_surface_changes_numbers_only(engine):
+    ball_with_look(engine)
+    key = lambda: graph_of(scene_of(engine)[0]).graph.key  # noqa: E731
+    spec = N.NODE_TYPES["look_surface"]
+    sliders = [k for k, s in spec.params.items() if not (s.choices or s.toggle or s.text)]
+    assert len(sliders) > 20 and set(sliders) >= PARTS
+    for k in sliders:
+        s, at = spec.params[k], []
+        for x in (0.31, 0.62):
+            v = float(np.clip(x, s.min, s.max)) if x < s.max else s.max * x
+            if k == "ior" or k.endswith("_ior"):
+                v = 1.2 + x
+            engine.set_node_param("paint", k, [v, v * 0.9, v * 0.8] if s.vector else v)
+            at.append(key())
+        assert at[0] == at[1], k
+        plain = spec.defaults[k]
+        if k in PARTS:
+            engine.set_node_param("paint", k, 1.0 if k == "opacity" else 0.0)
+            off = key()
+            assert off != at[0], k
+        engine.set_node_param("paint", k, list(plain) if s.vector else plain)
+        if k not in PARTS:
+            assert key() == at[0], k
+
+
 def test_a_named_look_dresses_what_uses_that_material(engine):
     engine.create_node("look_lobe", "glow", {"kind": "glow", "colour": [1.0, 0.5, 0.0], "strength": 3.0})
     engine.create_node("look_output", "out", {"name": O.BOX_MATERIAL})

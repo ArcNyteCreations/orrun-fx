@@ -453,25 +453,45 @@ def table(numbers, t) -> Value:
     return Value("table", 1, (a, _n(t)))
 
 
+RAMPS = ("linear", "ease", "constant", "spline", "cardinal")
+
+
+def _ramp_weights(u: Value, how: str) -> tuple[Value, ...]:
+    """How much of four stops in a row a place ``u`` between the middle two takes."""
+    v = 1.0 - u
+    if how == "spline":  # a B-spline: soft, near the stops and not through them
+        side = lambda x: x * x * x * (1.0 / 6.0)  # noqa: E731
+        mid = lambda x: 0.5 * x * x * x - x * x + 2.0 / 3.0  # noqa: E731
+        return side(v), mid(u), mid(v), side(u)
+    c = 0.71  # Blender's cardinal curve: through the stops
+    side = lambda x: c * x * x * (x - 1.0)  # noqa: E731
+    mid = lambda x: (2.0 - c) * x * x * x + (c - 3.0) * x * x + 1.0  # noqa: E731
+    return side(v), mid(u), mid(v), side(u)
+
+
 def ramp(stops, t, how: str = "linear") -> Value:
     """A colour ramp: ``stops`` are (place, colour) in order; colours may have 1, 3 or 4 numbers."""
     t = _n(t)
-    pos = [V.const(p) for p, _c in stops]
+    pos = [p for p, _c in stops]
     col = [V.const(c, "colour" if len(np.atleast_1d(c)) == 3 else "") for _p, c in stops]
+    curved = how in ("spline", "cardinal") and len(stops) > 1
+    if curved:  # the curve goes on to both ends
+        pos, col = [min(0.0, pos[0]), *pos, max(1.0, pos[-1])], [col[0], *col, col[-1]]
     out = col[0]
-    for k in range(1, len(stops)):
+    for k in range(1, len(col)):
         if how == "constant":
-            out = where(t >= pos[k], col[k], out)
+            out = where(t >= V.const(pos[k]), col[k], out)
             continue
-        u = clamp((t - pos[k - 1]) / (pos[k] - pos[k - 1]))
+        u = clamp((t - V.const(pos[k - 1])) / V.const(max(pos[k] - pos[k - 1], 1e-9)))
         if how == "ease":
             u = u * u * (3.0 - 2.0 * u)
-        if how == "smooth":  # a B-spline / Catmull-Rom look through the stops
-            a, b, c, d = col[max(k - 2, 0)], col[k - 1], col[k], col[min(k + 1, len(col) - 1)]
-            seg = 0.5 * (2.0 * b + (c - a) * u + (2.0 * a - 5.0 * b + 4.0 * c - d) * (u * u) + (3.0 * b - a - 3.0 * c + d) * (u * u * u))
+        if curved:
+            four = [col[min(max(j, 0), len(col) - 1)] for j in (k - 2, k - 1, k, k + 1)]
+            w = _ramp_weights(u, how)
+            seg = clamp(w[0] * four[0] + w[1] * four[1] + w[2] * four[2] + w[3] * four[3])
         else:
             seg = V.mix(col[k - 1], col[k], u)
-        out = where(t >= pos[k - 1], seg, out)
+        out = seg if curved and k == 1 else where(t >= V.const(pos[k - 1]), seg, out)
     return out
 
 

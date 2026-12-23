@@ -149,6 +149,11 @@ case("rotate.axis", "ShaderNodeVectorRotate", 0, {"rotation_type": "AXIS_ANGLE"}
 case("rotate.euler", "ShaderNodeVectorRotate", 0, {"rotation_type": "EULER_XYZ", "invert": True}, Vector="a", Center="b", Rotation="c")
 case("curve", "ShaderNodeFloatCurve", 0, {"@curve": [(0, 0), (0.3, 0.8), (0.6, 0.2), (1, 1)]}, Factor=1.0, Value="d.x")
 
+STOPS = [(0.1, (0.9, 0.1, 0.0)), (0.4, (0.0, 0.8, 0.3)), (0.55, (0.2, 0.2, 1.0)), (0.9, (1.0, 0.9, 0.7))]
+for k in ("LINEAR", "EASE", "CONSTANT", "B_SPLINE", "CARDINAL"):
+    n = {"B_SPLINE": "spline"}.get(k, k.lower())
+    case(f"ramp.{n}", "ShaderNodeValToRGB", 0, {"@ramp": (k, STOPS)}, i0="d.x")
+
 
 class Build:
     def __init__(self):
@@ -249,6 +254,12 @@ def main():
                 for p, xy in zip(c.points, pts):
                     p.location = xy
                 n.mapping.update()
+            if "@ramp" in props:
+                n.color_ramp.interpolation, stops = props["@ramp"]
+                while len(n.color_ramp.elements) < len(stops):
+                    n.color_ramp.elements.new(0.5)
+                for e, (at, c) in zip(n.color_ramp.elements, stops):
+                    e.position, e.color = at, (*c, 1.0)
             for k, v in inputs.items():
                 s = pick(n.inputs, k)
                 if s is None:

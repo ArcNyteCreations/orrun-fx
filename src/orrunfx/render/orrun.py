@@ -247,9 +247,27 @@ class _Builder:
         text = look or (self.named(mat) if mat not in self.looks else "")
         if text:
             attrs = attrs or {}
+            if self.fill(text, name, pts, tris):
+                self._grow(used)
+                return
             mat = self.look(text, name, used.min(0), used.max(0), {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in attrs.items()}, like=mat)
         self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat).attrs = attrs or None
         self._grow(used)
+
+    def fill(self, text: str, name: str, pts, tris) -> bool:
+        """Puts what a look's Filling node says inside a closed shape. True if the look is nothing else, so no surface shows."""
+        from ..core import looks
+        from .look_scene import fill_shape
+
+        s, _more = looks.load(text)
+        if s.volume is None:
+            return False
+        vol = fill_shape(text, name, pts, tris)
+        if vol is None:
+            self.notes.append(f"{name}: a filling needs a closed shape, and this one has open edges; it was left out")
+        elif self.room():
+            self.sc.add_volume(vol)
+        return not s.lobes and s.emit is None and s.through is None and s.hole is None and not s.outs
 
     def room(self) -> bool:
         """Whether the scene can hold one more volume; if not, a note says that one is missing."""
@@ -304,6 +322,8 @@ class _Builder:
         text = look or self.named(mat)
         if text:
             inst.material = self.look(text, name, corners.min(0), corners.max(0), field=True, matrix=inst.matrix, like=mat)
+            if '"volume":null' not in text:
+                self.notes.append(f"{name}: a filling needs a mesh; put Field to Mesh before the Material Output")
 
 
 def _as_dict(m) -> dict:
@@ -1072,7 +1092,14 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                                              .astype(np.float32), "RGBA")
             if lens is not None:  # what glare changed: Combined less this pass is the picture without it
                 layers.passes["Glare"] = ((img - clean).astype(np.float32), "RGB")
-            for name, extra_img in extra_passes(scene, spp, int(settings.seed), device).items():
+            from .look_scene import HOLE
+
+            more = extra_passes(scene, spp, int(settings.seed), device)
+            if HOLE in more:  # Holdout: the picture's alpha is 0 there
+                rgba = layers.passes["Combined"][0].copy()
+                rgba[..., 3] *= 1.0 - np.clip(more.pop(HOLE).mean(-1), 0.0, 1.0)
+                layers.passes["Combined"] = (rgba, "RGBA")
+            for name, extra_img in more.items():
                 layers.passes[name] = (extra_img.astype(np.float32), "RGB")
             if denoised:
                 layers.passes["Noisy Image"] = (raw.astype(np.float32), "RGB")
@@ -1094,11 +1121,13 @@ def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.nd
     from orrunrender.scene import Material
     from orrunrender.slang import FilmRenderer
 
+    from .look_scene import HOLE
+
     out = {}
     dark = Material(name="dark", albedo=(0.0, 0.0, 0.0))
     for name, mats in sorted(getattr(scene, "look_passes", {}).items()):
         img: Any = 0.0
-        for k, sign in enumerate((1.0, -1.0)):
+        for k, sign in enumerate((1.0,) if name == HOLE else (1.0, -1.0)):
             sc = copy.copy(scene)
             sc.materials = [replace(dark, name=m.name, graph=mats[i][k]) if i in mats else replace(dark, name=m.name, opacity=m.opacity)
                             for i, m in enumerate(scene.materials)]

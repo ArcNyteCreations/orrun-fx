@@ -17,11 +17,13 @@ from ..core.values import Value
 from . import look_code
 
 LOOK = L.ATTR
+HOLE = "__hole__"  # the extra picture that says where Holdout cuts the alpha (orrun.extra_passes)
+VOXELS = 96  # a filled shape is this many voxels long
 MADE = ("sh_pointiness", "sh_island", "sh_tangent", "sh_tangent_sign")  # worked out here, from the mesh
 
 
 def wanted(s: L.Shader) -> set[str]:
-    vals = [x.weight for x in s.lobes] + [v for x in s.lobes for v in x.has.values()] + [v for v in (s.emit, s.through) if v is not None]
+    vals = [x.weight for x in s.lobes] + [v for x in s.lobes for v in x.has.values()] + [v for v in (s.emit, s.through, s.hole) if v is not None]
     vals += list(s.outs.values())
     return {k[:-4] if k.endswith(("__du", "__dv")) else k for k in V.attrs_of(vals)}
 
@@ -229,9 +231,10 @@ GAS = {"density": 1, "temperature": 1, "flame": 1, "glow": 1, "Cd": 3}
 _LEAVES = 1024  # leaves (512 voxels each) worked out at a time
 
 
-def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict | None = None) -> None:
+def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict | None = None, inside: np.ndarray | None = None) -> None:
     """A look's filling (Filling node) on gas: ``vol`` (orrunrender.volume.Volume) takes its density, colours and glow from it,
-    worked out at every voxel. ``extra``: more channels, {name: blocks} on the density's leaves."""
+    worked out at every voxel. ``extra``: more channels, {name: blocks} on the density's leaves. ``inside``: how much of each voxel
+    is in the shape, blocks as well."""
     from orrunrender.volume import Grid
 
     s, _more = L.load(text)
@@ -261,10 +264,11 @@ def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict 
             else:
                 env[k] = np.zeros(m if size == 1 else (m, size))
         got = [np.nan_to_num(np.asarray(x, float)) for x in V.evaluate(outs, m, env)]
-        w = np.maximum(np.broadcast_to(got[0].reshape(-1), m), 0.0)
+        part = np.ones(m) if inside is None else np.asarray(inside[a:a + _LEAVES], float).reshape(m)
+        w = np.maximum(np.broadcast_to(got[0].reshape(-1), m), 0.0) * part
         rho[a:a + _LEAVES] = w.reshape(-1, 512)
         col[a:a + _LEAVES] = np.clip(np.broadcast_to(got[1], (m, 3)), 0.0, 1.0).reshape(-1, 512, 3)
-        glow[a:a + _LEAVES] = np.maximum(np.broadcast_to(got[2], (m, 3)), 0.0).reshape(-1, 512, 3)
+        glow[a:a + _LEAVES] = (np.maximum(np.broadcast_to(got[2], (m, 3)), 0.0) * part[:, None]).reshape(-1, 512, 3)
         rest += [*(np.broadcast_to(got[3], (m, 3)) * w[:, None]).sum(0), float((np.broadcast_to(got[4].reshape(-1), m) * w).sum()), w.sum()]
     grid = lambda x, *more: Grid(d.tiles, x.reshape(n, 8, 8, 8, *more), d.voxel_size, d.translation, d.copies)  # noqa: E731
     vol.density, vol.density_scale, vol.look, vol.blackbody, vol.glow = grid(rho), 1.0, "nodes", 0.0, 0.0
@@ -278,12 +282,46 @@ def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict 
     vol.absorption_color, vol.anisotropy = tuple(np.clip(rest[:3], 0.0, 1.0)), float(np.clip(rest[3], -0.99, 0.99))
 
 
+def closed(pts: np.ndarray, tris: np.ndarray) -> bool:
+    """Whether every edge has a face on each side, with corners at one place taken as one."""
+    _, same = np.unique(np.round(pts / max(float(np.ptp(pts, axis=0).max()), 1e-30), 7), axis=0, return_inverse=True)
+    t = same.reshape(-1)[tris]
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
+    e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
+    return len(e) > 0 and bool((np.unique(e, axis=0, return_counts=True)[1] % 2 == 0).all())
+
+
+def fill_shape(text: str, name: str, pts: np.ndarray, tris: np.ndarray):
+    """The filling of a closed shape as an orrunrender Volume, or None if the shape is open."""
+    from orrunrender.volume import Grid, Volume
+
+    from ..core.geometry import Geometry
+    from ..core.volume_grid import shape_distance
+
+    used, t = np.unique(tris, return_inverse=True)
+    P, t = np.asarray(pts, float)[used], t.reshape(-1, 3)
+    if not closed(P, t):
+        return None
+    lo, hi = P.min(0), P.max(0)
+    dx = float((hi - lo).max()) / VOXELS
+    ijk, d = shape_distance(Geometry.from_polys(P, t), dx, 0.5 * dx, 0.0, True)
+    leaf = ijk >> 3
+    tiles, at = np.unique(leaf, axis=0, return_inverse=True)
+    part = np.zeros((len(tiles), 8, 8, 8), np.float32)
+    part[(at.reshape(-1), *(ijk - leaf * 8).T)] = np.clip(0.5 - d / dx, 0.0, 1.0)
+    vol = Volume(Grid(tiles, part, dx, (0.0, 0.0, 0.0)))
+    fill(vol, text, 293.15, None, object_values(name, lo, hi, 0), inside=part)
+    return vol
+
+
 def pass_graphs(s: L.Shader, sizes: dict, rows: list, field: bool, given: dict) -> dict[str, tuple]:
     """{name: (graph that glows with the value, one that glows with what is below 0)} of a look's extra passes."""
     out = {}
     for name, v in s.outs.items():
         v = V.to(v, 3)
         out[name] = tuple(look_code.matgraph(L.Shader(emit=e, through=s.through), sizes, rows, field, given) for e in (v, -v))
+    if s.hole is not None:
+        out[HOLE] = (look_code.matgraph(L.Shader(emit=V.to(s.hole, 3), through=s.through), sizes, rows, field, given), None)
     return out
 
 
