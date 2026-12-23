@@ -31,6 +31,9 @@ def _number(label, unit="", lo=0.0, hi=1e6, soft=(0.0, 1.0), step=0.01, dec=3, h
     return ParamSpec(label, unit, lo, hi, soft[0], soft[1], step, dec, help=help)
 
 
+_STEADY = ParamSpec("Same at any exposure", toggle=True, help="The picture shows the colours you picked in sunshine and at night; off, the scene's exposure changes them")
+
+
 # -- two-tone shading -----------------------------------------------------------------------------------------------------------
 @look_node("look_cel", "Cel Shading", {
     "colour": colour("Lit colour", (0.9, 0.7, 0.6)), "shade": colour("Shadow colour", (0.55, 0.32, 0.38), "Its own colour, not a darker lit one: that is what keeps drawn skin alive"),
@@ -48,7 +51,8 @@ def _number(label, unit="", lo=0.0, hi=1e6, soft=(0.0, 1.0), step=0.01, dec=3, h
     "middle": num("Middle light", 0.5, 1e-6, soft=(0.05, 5.0), help="How bright counts as half lit, when all lamps count together")},
     {"light": (choice("Light from", ("one lamp", "a direction", "all lamps"), "One lamp keeps the shape of the shadow steady; a direction is this character's own light"), "one lamp"),
      "way": (ParamSpec("Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="Towards the light"), (0.4, -0.6, 0.7)),
-     "strength": (_number("Strength", soft=(0.0, 2.0), help="Times the colours"), 1.0)}, summary="Two tones, edge at {edge}")  # fmt: skip
+     "strength": (_number("Strength", soft=(0.0, 2.0), help="Times the colours"), 1.0),
+     "steady": (_STEADY, True)}, summary="Two tones, edge at {edge}")  # fmt: skip
 def _cel(I, S, p, ctx):
     """Light and shadow as flat colours with a hard edge between them, as in drawn film. The camera sees exactly the colours you
     pick (use the Standard view in Render Settings); to mirrors it looks the same, and to its surroundings it is a matt surface."""
@@ -93,7 +97,7 @@ def _cel(I, S, p, ctx):
         c = V.mix(c, S["rim"], V.where(f("abs", f("dot", n, e)) < S["rim_width"], 1.0, 0.0) * lit)
     drawn = V.where(seen("sh_diffuse", 1, 0.0, "yes/no") > 0.5, 0.0, 1.0)  # what a matt neighbour gets is real light from a matt surface
     return L.Shader([L.Lobe(to(1.0 - drawn, 3), {"base": S["colour"], "roughness": V.const(1.0), "spec_level": V.const(0.0), "n": n})],
-                    emit=(c * (drawn * float(p["strength"]))).as_("colour"))
+                    emit=(c * (drawn * float(p["strength"]) * (seen("film_gain", 1, 1.0) if p["steady"] else 1.0))).as_("colour"))
 
 
 # -- drawn lines ---------------------------------------------------------------------------------------------------------------
@@ -107,16 +111,15 @@ TOGETHER = ("each object", "each look", "same number")
     "inner": (_number("Folds deeper than", "m", soft=(0.0, 0.5), help="Where one part stands this far in front of another, as an arm over a body; 0 draws none"), 0.05),
     "crease": (_number("Edges sharper than", "°", hi=180.0, soft=(0.0, 180.0), step=1.0, dec=1, help="The angle between two faces that draws a line; 180 draws none"), 60.0),
     "together": (choice("Draws round", TOGETHER, "What counts as one thing: lines are drawn where it ends"), "each object"),
-    "number": (ParamSpec("Number", "", 0, 100_000, 0, 20, 1, 0, integer=True, help="For Same Number: everything with it counts as one thing"), 0)},
+    "number": (ParamSpec("Number", "", 0, 100_000, 0, 20, 1, 0, integer=True, help="For Same Number: everything with it counts as one thing"), 0),
+    "steady": (_STEADY, True)},
     shaders=("shader",), summary="{width} px[, round {together}|together]")  # fmt: skip
 def _lines(I, S, p, ctx):
     """Ink lines on whatever has this look: round it, along its folds and its sharp edges. They stay the same width near and far,
     and blur with the focus and with movement like everything else."""
     from dataclasses import replace
 
-    if I["shader"] is None:
-        raise V.ValueError_("nothing is wired into 'shader'")
-    return replace(I["shader"], lines={k: list(map(float, p[k])) if k == "colour" else p[k] for k in ("colour", "width", "outline", "inner", "crease", "together", "number")})
+    return replace(I["shader"] or L.Shader(), lines={k: list(map(float, p[k])) if k == "colour" else p[k] for k in ("colour", "width", "outline", "inner", "crease", "together", "number", "steady")})
 
 
 # -- which rays see it ---------------------------------------------------------------------------------------------------------------
@@ -131,19 +134,17 @@ _RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse":
     "shadow_catcher": (ParamSpec("Shadow catcher", toggle=True, help="Only the shadow on it shows, for putting the picture over film"), False),
     "lit_by": (ParamSpec("Lit by", text=True, help="Names of lamps, with commas; empty is all of them, 'not rim' all but that one"), ""),
     "shadows_from": (ParamSpec("Shadows from", text=True, help="The lamps it throws a shadow from, written the same way"), "")},
-    shaders=("shader",), summary="")  # fmt: skip
+    shaders=("shader",), summary="[Holdout |holdout][Shadow catcher |shadow_catcher][Lit by {lit_by}|lit_by]")  # fmt: skip
 def _seen_by(I, S, p, ctx):
     """Which rays see whatever has this look. A simulated object has the same settings in the Lens, under Visibility."""
     from dataclasses import replace
 
-    if I["shader"] is None:
-        raise V.ValueError_("nothing is wired into 'shader'")
     keep = {k: bool(p[k]) for k in _RAYS if not p[k]} | {k: True for k in ("holdout", "shadow_catcher") if p[k]} | {k: str(p[k]) for k in ("lit_by", "shadows_from") if p[k]}
-    return replace(I["shader"], seen=keep or None)
+    return replace(I["shader"] or L.Shader(), seen=keep or None)
 
 
 # -- normals for drawn shading ---------------------------------------------------------------------------------------------------
-@node("shading_normals", "Shading Normals", "material", "attribute",
+@node("shading_normals", "Shading Normals", "attribute", "attribute",
       inputs=[Socket("geometry", "geometry"), Socket("from", "geometry"), Socket("where", "value")], outputs=[Socket("geometry", "geometry")],
       params={"how": choice("How", ("round", "smooth", "copy", "flat"), "Round: as if it were a ball or an egg. Smooth: evens out small shapes. Copy: from the nearest place on "
                                                                         "the other geometry. Flat: one direction"),
@@ -224,7 +225,7 @@ def held(frame: float, step: float, start: float = 0.0) -> float:
     return start + math.floor((frame - start) / step + 1e-9) * step if step > 0 else frame
 
 
-@node("hold_frames", "Held Frames", "material", "modify", inputs=[Socket("geometry", "geometry")], outputs=[Socket("geometry", "geometry")],
+@node("hold_frames", "Held Frames", "modify", "modify", inputs=[Socket("geometry", "geometry")], outputs=[Socket("geometry", "geometry")],
       params={"step": ParamSpec("New drawing every", "frames", 0.0, 1000.0, 1.0, 6.0, 1.0, 2, help="2 is 'on twos', as most drawn film; 3 on threes; 1 changes nothing"),
               "start": ParamSpec("Counted from frame", "", -1e6, 1e6, 0.0, 100.0, 1.0, 1)},
       defaults={"step": 2.0, "start": 0.0}, time_dependent=True, summary="A new drawing every {step} frames")  # fmt: skip

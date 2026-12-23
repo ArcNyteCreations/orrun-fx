@@ -116,3 +116,34 @@ def test_a_held_node_steps(engine):
 
 def test_held():
     assert [A.held(f, 2) for f in range(5)] == [0, 0, 2, 2, 4] and A.held(7, 3, 1) == 7 and A.held(6, 3, 1) == 4
+
+
+def test_drawn_colours_stay_as_picked_at_any_exposure(engine):
+    from dataclasses import replace
+
+    from orrunfx.render import orrun as R
+
+    engine.create_node("sphere_mesh", "ball", {})
+    engine.create_node("look_cel", "cel", {})
+    engine.create_node("look_lines", "ink", {"colour": [0.1, 0.2, 0.4], "width": 10.8})
+    engine.create_node("look_output", "look", {})
+    for a, i, b, j in (("cel", "shader", "ink", "shader"), ("ink", "shader", "look", "shader"), ("ball", "geometry", "look", "geometry")):
+        engine.connect(a, i, b, j)
+    engine.set_node_flag("look", "display", True)
+    shot = R.shot_from_engine(engine)
+
+    def drawn(stops):
+        sc, _notes = R.build_scene(replace(shot, look=replace(shot.look, exposure=stops)), 192, 108)
+        return next(m for m in sc.materials if m.line)
+
+    plain, bright = drawn(0.0), drawn(2.0)
+    assert plain.line.colour == pytest.approx((0.1, 0.2, 0.4)) and bright.line.colour == pytest.approx((0.025, 0.05, 0.1))
+    assert not np.array_equal(plain.graph.uniforms, bright.graph.uniforms)  # its light too
+    engine.set_node_param("cel", "steady", False)
+    engine.set_node_param("ink", "steady", False)
+    shot = R.shot_from_engine(engine)
+    assert drawn(0.0).line == drawn(2.0).line and np.array_equal(drawn(0.0).graph.uniforms, drawn(2.0).graph.uniforms)
+    part = {"region": True, "region_x1": 0.5, "region_y1": 0.5}
+    engine.set_render_settings(**part)
+    shot = R.shot_from_engine(engine)
+    assert drawn(0.0).line.width == plain.line.width  # a region is part of the same picture

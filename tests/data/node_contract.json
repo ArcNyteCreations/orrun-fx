@@ -3536,6 +3536,7 @@
    ],
    "shine_size": 0.0,
    "soft": 0.01,
+   "steady": true,
    "strength": 1.0,
    "way": [
     0.4,
@@ -3678,6 +3679,7 @@
    "inner": 0.05,
    "number": 0,
    "outline": true,
+   "steady": true,
    "together": "each object",
    "width": 2.5
   }
