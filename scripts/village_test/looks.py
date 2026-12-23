@@ -103,7 +103,7 @@ def own(k=1.0):
     return at() * rgb(d) * k + vec(j, j * 1.7, j * 2.9)
 
 
-def grown(c, much, up, p, scale=1.0):
+def grown(c, much, up, p, scale=1.0, lichen=0.65):
     """Moss and lichen: moss where it is damp or faces up, pale and ochre lichen in rings on open faces."""
     n = noise(p * (9.0 * scale), 5.0, 0.62)
     m = smooth(0.62, 0.80, n + much * 0.42 + f("max", up, 0.0) * 0.10 * much)
@@ -111,7 +111,7 @@ def grown(c, much, up, p, scale=1.0):
     spots = V.native("voronoi", 4, (3, 0, 0, 0, 0), vec(p.x * 17.0, p.y * 17.0, p.z * 17.0, 0.0), V.const(1.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(0.0), V.const(0.5), V.const(1.0)).x
     ring = (1.0 - smooth(0.16, 0.27, spots + 0.16 * (noise(p * 60.0, 3.0) - 0.5))) * smooth(0.50, 0.60, noise(p * 2.3 + 7.0, 2.0) + 0.12 * much)
     pale = V.mix(vec(0.36, 0.35, 0.29), vec(0.38, 0.24, 0.06), smooth(0.60, 0.66, noise(p * 3.1 + 31.0, 1.0)))
-    return V.mix(V.mix(c, pale, ring * 0.65), green, m), m
+    return V.mix(V.mix(c, pale, ring * lichen), green, m), m
 
 
 def stone(kind="wall"):
@@ -141,7 +141,7 @@ def mortar(inside=False):
     c = vec(0.50, 0.435, 0.32) * (0.62 + 0.45 * lumps + 0.30 * g)
     low = 1.0 - smooth(0.0, 0.7, p.z + 0.35 * (noise(p * 1.7, 3.0) - 0.5))
     c, _ = grown(c * (1.0 - 0.42 * low), low * 0.7, n.z, p)
-    return surface("lime mortar", c, 0.95, bumped(lumps * 0.7 + g * 0.3, V.const(1.0), V.const(0.006), n), 0.2)
+    return surface("lime mortar", c, 0.95, bumped(lumps * 0.7 + g * 0.3, V.const(0.9), V.const(0.0028), n), 0.2)
 
 
 def limewash(where="inside"):
@@ -164,11 +164,11 @@ def limewash(where="inside"):
         soot = f("clamp", smooth(0.30, 0.95, tongue * 1.05 + (ragged - 0.5) * 0.85) * 0.93, 0.0, 1.0)
         c = V.mix(c, vec(0.012, 0.011, 0.010), soot)
         c = c * V.mix(V.const((1.0, 1.0, 1.0)), vec(0.62, 0.50, 0.36), smooth(1.6, 4.6, p.z))
-        return surface("limewash inside", c, 0.90, bumped(h, V.const(0.9), V.const(0.010), n), 0.25)
+        return surface("limewash inside", c, 0.90, bumped(h, V.const(0.8), V.const(0.005), n), 0.25)
     # outside: rain streaks and dirt creeping in from the timbers
     streak = noise(vec(p.x * 8.0, p.y * 14.0, p.z * 0.9), 4.0, 0.6)
     c = c * vec(1.05, 1.03, 0.99) * V.mix(vec(0.52, 0.50, 0.43), V.const((1.0, 1.0, 1.0)), smooth(0.30, 0.62, streak))
-    return surface("limewash outside", c, 0.92, bumped(h, V.const(0.9), V.const(0.010), n), 0.25)
+    return surface("limewash outside", c, 0.92, bumped(h, V.const(0.8), V.const(0.005), n), 0.25)
 
 
 def wood(kind="beam"):
@@ -192,7 +192,7 @@ def wood(kind="beam"):
         h = V.mix(h, ringed * 0.4 + fib * 0.1, end)
     low = 1.0 - smooth(0.0, 0.45, p.z + 0.2 * (noise(p * 4.0, 2.0) - 0.5))
     out = smooth(0.0, 0.01, t.w)
-    c, _ = grown(c, (t.w - 0.05) * 1.2 + low * 0.5 * out, n.z, p, 1.4)
+    c, _ = grown(c, (t.w - 0.05) * 1.2 + low * 0.5 * out, n.z, p, 1.4, 0.0)
     c = c * (1.0 - 0.35 * low)
     return surface(f"oak {kind}", c, 0.80 - 0.12 * fib, bumped(h, V.const(0.85), V.const(0.0035), n), 0.35)
 
@@ -266,6 +266,8 @@ def ground():
     tex = _pic("soil", vec(p.x / 1.9, p.y / 1.9))
     d = noise(p * 0.8, 4.0)
     c = V.mix(vec(0.085, 0.068, 0.042), vec(0.055, 0.062, 0.022), smooth(0.35, 0.6, d)) * (0.5 + 0.5 * rgb(tex) / GREY)
+    far = smooth(9.0, 15.0, f("sqrt", p.x * p.x + p.y * p.y)) * smooth(0.30, 0.50, d + 0.2)  # past the real grass: its colour alone
+    c = V.mix(c, vec(0.062, 0.100, 0.026) * (0.65 + 0.7 * noise(p * 0.35, 4.0)) * (0.8 + 0.4 * noise(p * 9.0, 3.0)), far)
     return surface("ground", c, 0.95, bumped(tex.w, V.const(1.0), V.const(0.02), n), 0.2)
 
 

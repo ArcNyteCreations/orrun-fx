@@ -114,6 +114,8 @@ def make_shapes(k: Kit, fine: float = 1.0) -> None:
     for i, (n, (w, d, h, many)) in enumerate(STONES.items()):
         for j in range(many):
             k.shape(f"stone_{n}{j}", S.stone((w, d, h), 10 * i + j + 1, cell, rounding=0.008 if n in ("thin", "quoin") else 0.012), wall)
+    for j in range(2):
+        k.shape(f"kerb{j}", S.stone(STONES["mid"][:3], 60 + j, cell, rounding=0.012), flag)  # by the fire: no moss
     for j in range(3):
         k.shape(f"flag{j}", S.stone((0.62, 0.46, 0.10), 90 + j, cell * 1.6, rounding=0.007, rough=0.35, chips=4), flag)
     al, ar = int(260 * fine), int(184 * fine)
@@ -199,7 +201,7 @@ def build_wall(k: Kit, z, start, along, length, holes=(), corner=(None, None), l
         flip = [np.eye(3), rot(1, np.pi), rot(2, np.pi), rot(0, np.pi)][rng.integers(4)]
         tilt = rot(1, rng.normal(0, 0.012)) @ rot(2, rng.normal(0, 0.018)) @ rot(0, rng.normal(0, 0.03))
         deep = sy * (1.0 if quoin else rng.uniform(0.9, 1.05))
-        c = start + u * (0.5 * (a + b)) + np.array([0, 0, 0.5 * (lo + hi)]) - out * (0.5 * deep - rng.normal(0.004, 0.006))
+        c = start + u * (0.5 * (a + b)) + np.array([0, 0, 0.5 * (lo + hi)]) - out * (0.5 * deep - rng.normal(0.009, 0.004))
         k.add(f"stone_{n}{rng.integers(many)}", c, turn @ tilt @ flip, (w / sx, deep / sy, h / sz), stone_tone(rng) * tint * (1.05 if quoin else 1), rng.uniform(0, 0.55) ** 1.5 * lean,
               dims=(w, deep, h))
 
@@ -289,7 +291,7 @@ def stones_and_walls(k: Kit, fine):
     build_wall(k, z, np.array([X0, Y1, 0]), (0, -1, 0), Y1 - Y0, (), (1, 1))
     c = 0.011 / fine
     lime = K.mortar()
-    rough = lambda P: S.noise(P, 6.0, 4, 5) * 0.006 + S.noise(P, 30.0, 2, 8) * 0.0022 - 0.0075  # noqa: E731
+    rough = lambda P: S.noise(P, 6.0, 4, 5) * 0.006 + S.noise(P, 30.0, 2, 8) * 0.0015 - 0.0090  # noqa: E731
     for corner, u, holes in (((X0, Y0, -0.12), (X1 - X0, 0, 0), front), ((X1, Y0, -0.12), (0, Y1 - Y0, 0), ()), ((X1, Y1, -0.12), (X0 - X1, 0, 0), ()), ((X0, Y1, -0.12), (0, Y0 - Y1, 0), ())):
         L = np.linalg.norm(u)
         k.sheet(lime, corner, u, (0, 0, WALL + 0.12), int(L / c), int(WALL / c), rough, [(a, b, lo + 0.12, hi + 0.12) for a, b, lo, hi in holes])
@@ -428,15 +430,15 @@ def thatch(k: Kit, fine):
         low = np.array([0, s * Y1, WALL]) - up * ov
         turn = np.column_stack([np.cross(up, n), up, n])
         # the straw bed: top and underside
-        o = low + n * (COAT - 0.045)
+        o = low + n * (COAT - 0.045) + up * 0.09  # behind the trimmed edge
         lift = lambda P, low=low, up=up: sag(P[:, 0], (P - low) @ up)  # noqa: E731
         if s < 0:
-            k.sheet(bed, (a + 0.04, *o[1:]), (b - a - 0.08, 0, 0), up * slope, 150, 90, lift)
+            k.sheet(bed, (a + 0.04, *o[1:]), (b - a - 0.08, 0, 0), up * (slope - 0.09), 150, 90, lift)
             k.sheet(bed, (b, *(low + n * 0.01)[1:]), (a - b, 0, 0), up * slope, 150, 90)
         else:
-            k.sheet(bed, (b - 0.04, *o[1:]), (a - b + 0.08, 0, 0), up * slope, 150, 90, lift)
+            k.sheet(bed, (b - 0.04, *o[1:]), (a - b + 0.08, 0, 0), up * (slope - 0.09), 150, 90, lift)
             k.sheet(bed, (a, *(low + n * 0.01)[1:]), (b - a, 0, 0), up * slope, 150, 90)
-        rows = np.arange(0.06, slope - 0.12, 0.115)
+        rows = np.arange(0.235, slope - 0.12, 0.115)
         for i, d in enumerate(rows):
             for x in np.arange(a + 0.16 + 0.15 * (i % 2), b - 0.10, 0.31):
                 x_ = np.clip(x + rng.normal(0, 0.03), a + 0.2, b - 0.2)
@@ -445,10 +447,10 @@ def thatch(k: Kit, fine):
                 k.add(f"thatch{rng.integers(6)}", low + up * (d + rng.normal(0, 0.02)) + n * h + [x_, 0, 0], t, (1.02, rng.uniform(0.9, 1.1), 1), straw_tone(rng), rng.random())
         for x in np.arange(a + 0.13, b, 0.25):
             h = float(sag(x, 0.0)[0])
-            k.add(f"eave{rng.integers(3)}", low + [min(x, b - 0.12), 0, 0] + up * rng.normal(0, 0.004), turn @ np.diag([rng.choice([-1, 1]), 1, 1]), (1.0, 1, (COAT + h + 0.01) / 0.30), straw_tone(rng) * 1.15, 0.0)
+            k.add(f"eave{rng.integers(3)}", low + [min(x, b - 0.12), 0, 0] + up * rng.normal(0, 0.004), turn @ np.diag([rng.choice([-1, 1]), 1, 1]), (1.0, 1, (COAT + h - 0.018) / 0.30), straw_tone(rng), 0.0)
         # the gable edges: straw laid along the slope, turned over the corner
         for e, out in ((a, -1), (b, 1)):
-            for d in np.arange(0.05, slope - 0.05, 0.12):
+            for d in np.arange(0.19, slope - 0.05, 0.12):
                 for depth, roll in ((0.29, 0.45), (0.21, 1.2), (0.10, 1.57), (0.02, 1.75)):
                     nn = np.cos(roll) * n + np.sin(roll) * np.array([out, 0, 0.0])
                     t = np.column_stack([np.cross(up, nn), up, nn])
@@ -556,8 +558,8 @@ def inside(k: Kit, fine):
     top = WALL + 0.5
     k.sheet(lime, (xi1, yi0, 0), (xi0 - xi1, 0, 0), (0, 0, WALL + 0.1), int((xi1 - xi0) / e), int(WALL / e), lambda P: rough(P), holes)
     k.sheet(lime, (xi0, yi1, 0), (xi1 - xi0, 0, 0), (0, 0, WALL + 0.1), int((xi1 - xi0) / e), int(WALL / e), rough)
-    k.sheet(lime, (xi1, yi1, 0), (0, yi0 - yi1, 0), (0, 0, top), int((yi1 - yi0) / e), int(top / e), rough)
-    k.sheet(lime, (xi0, yi0, 0), (0, yi1 - yi0, 0), (0, 0, top), int((yi1 - yi0) / e), int(top / e), rough)
+    k.sheet(lime, (xi1, yi1 + 0.06, 0), (0, yi0 - yi1 - 0.12, 0), (0, 0, top), int((yi1 - yi0) / e), int(top / e), rough)
+    k.sheet(lime, (xi0, yi0 - 0.06, 0), (0, yi1 - yi0 + 0.12, 0), (0, 0, top), int((yi1 - yi0) / e), int(top / e), rough)
     # flagstones over trodden earth
     k.sheet(K.ground(), (X0 + 0.1, Y0 + 0.1, -0.012), (X1 - X0 - 0.2, 0, 0), (0, Y1 - Y0 - 0.2, 0), 260, 180, lambda P: S.noise(P, 7.0, 3, 1) * 0.005)
     y = yi0 - 0.05
@@ -589,7 +591,7 @@ def inside(k: Kit, fine):
     hx = 2.72
     kerb = [((hx - 0.36, -0.50 + 0.2 * i), 0.0) for i in range(6)] + [((hx - 0.24 + 0.2 * i, s * 0.60), np.pi / 2) for i in range(3) for s in (-1, 1)]
     for (x, y), a in kerb:
-        k.add(f"stone_mid{rng.integers(4)}", (x, y, 0.055), rot(2, np.pi / 2 + a + rng.normal(0, 0.05)) @ rot(0, rng.normal(0, 0.05)), (0.92, 0.62, 0.95), np.array([0.26, 0.155, 0.095]) * rng.uniform(0.6, 1.1), 0, dims=(0.19, 0.12, 0.12))
+        k.add(f"kerb{rng.integers(2)}", (x, y, 0.055), rot(2, np.pi / 2 + a + rng.normal(0, 0.05)) @ rot(0, rng.normal(0, 0.05)), (0.92, 0.62, 0.95), np.array([0.26, 0.155, 0.095]) * rng.uniform(0.6, 1.1), 0, dims=(0.19, 0.12, 0.12))
     k.sheet(K.embers(), (hx - 0.27, -0.42, 0.03), (0.52, 0, 0), (0, 0.84, 0), 90, 130, lambda P: 0.05 * np.exp(-((P[:, 1] / 0.25) ** 2) - ((P[:, 0] - hx) / 0.18) ** 2) + 0.010 * S.noise(P, 40.0, 3, 1))
     for i, (y, a, zz) in enumerate(((-0.10, 0.35, 0.115), (0.09, -0.5, 0.125), (0.0, 1.35, 0.195), (0.16, 2.2, 0.18))):
         k.add(f"log{i % 6}", (hx + 0.02, y, zz), rot(2, a + np.pi / 2) @ rot(1, 0.10 * (-1) ** i), (0.95, 0.62, 0.62), (0.045, 0.036, 0.030), 0, dims=(1, 1, 1))
@@ -727,7 +729,7 @@ def props(k: Kit, folder: str | None) -> dict:
     stones = [f for f in files if "stone" in f.name.lower()]
     got = {}
     for n, h in tall.items():
-        pick = stones[int(n[-1]) - 1:int(n[-1])] if n.startswith("stone") else [f for f in files if n in f.name.lower()][-1:]
+        pick = stones[int(n[-1]) - 1:int(n[-1])] if n.startswith("stone") else sorted((f for f in files if n in f.name.lower()), key=lambda f: "noglass" in f.name.lower())[-1:]
         g = glb(pick[0], n) if pick else stand_in(n)
         s = h / float(np.ptp(np.asarray(g.P)[:, 2]))
         k.shapes[f"prop_{n}"], k.rows[f"prop_{n}"] = g, []

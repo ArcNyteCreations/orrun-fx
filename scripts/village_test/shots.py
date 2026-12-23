@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -69,13 +70,22 @@ def main(argv):
         e.set_lighting(no_floor=True, world={"rotation": SKY})  # one sun for every shot; the preset turns it with the camera
         e.set_lighting(exposure=EXPOSURE + lift)
         t = time.perf_counter()
-        r = e.render_final(output=str(out / f"{name}.png"), width=W, height=HH, spp=spp)
-        print("SHOT " + json.dumps({"name": name, "s": round(time.perf_counter() - t, 1), "notes": r.get("notes"), "gpu": gpu()}, default=str), flush=True)
+        most, stop = [0], threading.Event()
+        threading.Thread(target=watch, args=(most, stop), daemon=True).start()
+        r = e.render_final(output=str(out / f"{name}.png"), width=W, height=HH, spp=spp if lift < 2 else spp * 4)  # a room lit by one door and a fire needs more
+        stop.set()
+        print("SHOT " + json.dumps({"name": name, "s": round(time.perf_counter() - t, 1), "notes": r.get("notes"), "gpu": gpu(), "most_mib": most[0]}, default=str), flush=True)
         if os.environ.get("GITHUB_ACTIONS"):
             from PySide6.QtGui import QImage
 
             _log_shot(name, QImage(str(out / f"{name}.png")))
     return 0
+
+
+def watch(most, stop):
+    """The most the whole card held while a picture was made, MiB."""
+    while gpu() and not stop.wait(0.5):
+        most[0] = max(most[0], int(gpu().split()[0]))
 
 
 def gpu():
