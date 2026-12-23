@@ -579,6 +579,10 @@ class MainWindow(QMainWindow):
         self._live_timer.timeout.connect(self._flush_live)
 
         self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
+        self._paint_idle = QTimer(self)
+        self._paint_idle.setSingleShot(True)
+        self._paint_idle.setInterval(1000)
+        self._paint_idle.timeout.connect(self._ready_quick_paint)
         # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
         # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
         self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False, parent=self)
@@ -6179,9 +6183,23 @@ class MainWindow(QMainWindow):
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
 
+        jobs = self.geo_jobs
+
+        def wanted(node):
+            """Whether a node's result in this job is still what the scene asks for."""
+            now = engine.scene.graph
+            return now is g or engine.node_key(node, frame, now) == engine.node_key(node, frame, g)
+
         def work():
+            from ..paint import quick
+
+            # a fine paint cook lets a newer change's quick picture through
+            with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
+                return looked_up()
+
+        def looked_up():
             try:
-                status = engine.node_status(frame)
+                status = engine.node_status(frame, g)
             except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
                 return f"node status: {e}"
 
@@ -6190,7 +6208,7 @@ class MainWindow(QMainWindow):
                 if st.get("error") or st.get("upstream_error"):
                     return None
                 try:
-                    return O.build(engine.geometry(node, frame=frame), node)
+                    return O.build(engine.geometry(node, frame=frame, graph=g), node)
                 except CommandError:
                     return None
                 except GeometryError as e:  # found out only when its points were read back: its badge says so
@@ -6202,7 +6220,7 @@ class MainWindow(QMainWindow):
                 st = status["nodes"].get(node, {})
                 if st.get("error") or st.get("upstream_error"):
                     return None, None, None
-                live, err, is_field = self._live_field_of(engine, node, frame, None, view)
+                live, err, is_field = self._live_field_of(engine, node, frame, g, view)
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
@@ -6218,7 +6236,44 @@ class MainWindow(QMainWindow):
             effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
             return status, display, live, err, templates, template_fields, effects
 
-        self.geo_jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._show_quick_paint(g, frame, field_view)
+        jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._paint_idle.start()
+
+    def _ready_quick_paint(self) -> None:
+        """With nothing else to do: be ready for the next change to all of a painted object."""
+        engine, g, frame = self.engine, self.engine.scene.graph, float(self.slider.value())
+        if not self.geo_jobs.idle:
+            self._paint_idle.start()
+        elif g.get("display") in g["nodes"] and engine.paints(g["display"], g):
+            self.geo_jobs.submit("paint-ready", lambda: engine.quick_field(g["display"], frame, g, ready=True), lambda _r: None)
+
+    def _show_quick_paint(self, g: dict, frame: float, field_view: dict) -> None:
+        """A change to all of a finely painted object (a fill, a filter) shows at once at fewer texels, while the fine
+        paint cooks (paint/quick.py)."""
+        engine, node = self.engine, g.get("display")
+        if node not in g["nodes"] or not engine.paints(node, g) or self.viewport.overlay_field is None or any(field_view.get(node, ())):
+            return
+
+        def work():
+            from .field_store import shown_live
+
+            f = engine.quick_field(node, frame, g)
+            live = shown_live(f, node) if f is not None else None
+            if live is not None:
+                live.finer = lambda: shown_live(engine.field(node, frame, g), node)
+            return live
+
+        def apply(live):
+            self.viewport.rest_view(0.0)
+            if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
+                self.viewport.overlay_field = live
+            self.viewport.update()
+
+        self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
+        self.geo_jobs.submit("paint-quick", work, apply)
 
     def _apply_flags(self, result) -> None:
         if isinstance(result, str):

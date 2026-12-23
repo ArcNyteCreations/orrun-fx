@@ -147,6 +147,9 @@ class ViewportControls:
         camera: Any
         update: Any
 
+    def rest_view(self, seconds: float) -> None:
+        """Rendered's still view stops refining for so long (the Vulkan view)."""
+
     def render_look(self):
         """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
