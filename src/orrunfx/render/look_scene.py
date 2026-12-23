@@ -187,7 +187,7 @@ def camera_values(cam) -> dict:
 
 def object_values(name: str, lo, hi, index: int, matrix=None, colour=(1.0, 1.0, 1.0)) -> dict:
     m = np.eye(4) if matrix is None else np.vstack([np.asarray(matrix, float)[:3], [0, 0, 0, 1]])
-    back = np.linalg.inv(m)
+    back = np.linalg.pinv(m)  # (an object scaled flat has no inverse)
     out = {"obj_low": lo, "obj_size": np.maximum(np.asarray(hi, float) - lo, 1e-9), "obj_index": float(index), "obj_colour": colour,
            "obj_random": zlib.crc32(name.encode()) / 0xFFFFFFFF, "obj_place": m[:3, 3]}  # fmt: skip
     for k, c in enumerate("xyz"):

@@ -2,6 +2,7 @@
 """Cook one node by itself on geometry and values, for tests that hold it against Blender's answers."""
 
 import numpy as np
+import pytest
 
 from orrunfx.core import value_use as U
 from orrunfx.core import values as V
@@ -29,3 +30,21 @@ def close(a, b, tol=1e-4, what=""):
 
 num = lambda name: V.attr(name, 1)  # noqa: E731
 vec = lambda name: V.attr(name, 3, "vector")  # noqa: E731
+
+
+@pytest.fixture(scope="module")
+def card():
+    import os
+
+    old = os.environ.get("ORRUNFX_POINTS")
+    os.environ["ORRUNFX_POINTS"] = "gpu"
+    from orrunfx.core import gpupoints
+
+    dev = gpupoints.gpu()
+    if old is None:
+        del os.environ["ORRUNFX_POINTS"]
+    else:
+        os.environ["ORRUNFX_POINTS"] = old
+    if dev is None:
+        pytest.skip("no Vulkan device")
+    return dev

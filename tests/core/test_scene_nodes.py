@@ -13,6 +13,7 @@ from orrunfx.core import values as V
 from orrunfx.core.commands import Engine
 from orrunfx.core.geometry import Geometry, GeometryError
 from orrunfx.core.nodegraph import Ctx, GraphError, node_type
+from orrunfx.core.pictures import to_linear
 
 DATA = Path(__file__).parents[1] / "data" / "geometry"
 FILES = DATA / "files"
@@ -145,7 +146,7 @@ def test_shapes_from_files(name):
     np.testing.assert_array_equal(g.vertex_point, B[f"{k}.loops"])
     np.testing.assert_array_equal(np.diff(g.prim_start), B[f"{k}.sizes"])
     if name == "shape.ply":
-        close(np.c_[g.read("point", "Cd"), g.read("point", "Alpha")], B[f"{k}.Col"], 1e-5)
+        close(np.c_[to_linear(g.read("point", "Cd")), g.read("point", "Alpha")], B[f"{k}.Col"], 1e-5)  # (Cd is as a screen shows it)
         close(g.read("point", "weight"), B[f"{k}.weight"], 1e-6)
     if name == "points.ply":
         close(g.read("point", "N"), B[f"{k}.normal"])

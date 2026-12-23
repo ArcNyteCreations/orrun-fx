@@ -37,7 +37,7 @@ def _like(v, cells: list):
 
 def given(v, things: dict[str, V.Value]):
     """The function ``v`` with its inputs ``things`` filled in."""
-    return _like(v, V.with_attrs(_cells(v), {SLOT + k: x for k, x in things.items()}))
+    return _like(v, V.fill(_cells(v), {SLOT + k: x for k, x in things.items()}))
 
 
 def names_in(text: str, n: int) -> list[str]:

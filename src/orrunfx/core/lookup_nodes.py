@@ -393,6 +393,7 @@ def _transfer(G, S, p, ctx):
     if by in ("nearest place", "nearest element"):
         at = here.read(V.attr("P", 3))[0].astype(float)
     n = src.count(cls)
+    i = np.full(here.n, -1, np.int64)
     if by == "order":
         i = np.arange(here.n)
     elif by == "number":

@@ -91,6 +91,7 @@ class Here:
 
     def once(self, key, make):
         """What ``make()`` gave the first time it was asked for under ``key`` (outputs of one node share their work)."""
+        key = (key, *map(id, V.FILLED.get()))  # (a function gives its lookups other inputs at each use)
         if key not in self._once:
             self._once[key] = make()
         return self._once[key]
@@ -124,6 +125,14 @@ class Here:
 
     def read(self, *values) -> list[np.ndarray]:
         """The numbers of values here: (n,) or (n, size) each; a matrix as (n, 4, 4)."""
+        filled = V.FILLED.get()
+        if filled:  # inside a function: what its inputs are here
+            values = tuple(V.fill_all(v, filled) for v in values)
+            inside = V.FILLED.set(())
+            try:
+                return self.read(*values)
+            finally:
+                V.FILLED.reset(inside)
         flat, back = [], []
         for v in values:
             back.append((len(flat), isinstance(v, Matrix)))

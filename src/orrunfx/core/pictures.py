@@ -58,6 +58,12 @@ def texels(src: tuple) -> np.ndarray:
     return a
 
 
+def to_screen(c: np.ndarray) -> np.ndarray:
+    """Linear light as a screen's numbers: what the attribute Cd holds."""
+    c = np.maximum(np.asarray(c, float), 0.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+
+
 def to_linear(c: np.ndarray) -> np.ndarray:
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 

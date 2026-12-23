@@ -304,8 +304,18 @@ def _place(G_, S, p, ctx):
         P[m] = origin + (np.asarray(g.read("point", "voxel"))[m] + 0.5) * dx
         out.attribs["point"]["P"] = P
         Volume(origin, dx, grid.vol.size, grid.vol.closed, grid.vol.channels).stamp(out)
-        return out
-    back = np.linalg.inv(M)
+    else:
+        out = _into(g, grid, M, dx)
+    if s != 1.0:  # a distance grows with the shape
+        for cls, n in (("point", "distance"), ("detail", G.OUTSIDE + "distance")):
+            if out.has_attrib(cls, n):
+                out.set_attrib(cls, n, np.asarray(out.read(cls, n), float) * s)
+    return out
+
+
+def _into(g: Geometry, grid, M: np.ndarray, dx: float) -> Geometry:
+    """The volume moved by ``M`` and read into plain voxels of size ``dx``; its numbers stay as they are."""
+    A, back = M[:3, :3], np.linalg.inv(M)
     mid = (np.concatenate([grid.first + grid.ijk * grid.dx, np.ones((len(grid.ijk), 1))], 1) @ M.T)[:, :3]
     half = np.abs(A).sum(1) * grid.dx / 2
     lo = np.floor((mid - half) / dx + 0.5).astype(np.int64)
@@ -323,7 +333,6 @@ def _place(G_, S, p, ctx):
         x = np.asarray(x, float)[grid.rows]
         size = 1 if x.ndim == 1 else x.shape[1]
         y = grid.mixed(x, at, grid.outside(n, size))
-        y = y * s if n == "distance" else y  # a distance grows with the shape
         got[n] = y[:, 0] if size == 1 else y
     return G.build((-0.5 * dx,) * 3, dx, ijk, got, keep=g)
 
@@ -371,15 +380,6 @@ def _points(G_, S, p, ctx):
     return Geometry.from_points(P[grid.mixed(a, P, grid.outside(v.args[0], 1))[:, 0] > p["least"]])
 
 
-def _file_key(run, node_id: str) -> str:
-    """The file's time and size, so a changed file is read again."""
-    try:
-        s = os.stat(frame_file(run.params_of(node_id)["file"], run))
-        return f"{s.st_mtime_ns}:{s.st_size}"
-    except (OSError, KeyError, ValueError):
-        return "none"
-
-
 @geo_node("volume_import", "Import VDB", options={"file": (ParamSpec("File", text=True, max_len=1024, help="A .vdb file; #### stands for the frame's number"), ""),
                                                   "grids": (ParamSpec("Channels", text=True, max_len=256, help="Which of the file's grids; empty for all"), "")},
           geos=(), category="gas", texts=("file",), summary="Reads a VDB file[, {file}]", time_dependent=True)  # fmt: skip
@@ -407,7 +407,8 @@ def _import(G_, S, p, ctx):
     parts = []
     local = np.stack(np.meshgrid(*[np.arange(8)] * 3, indexing="ij"), -1).reshape(-1, 3)
     for name, v in grids.items():
-        name = {"flames": "flame", "color": "Cd", "velocity": "v"}.get(name, "".join(c if c.isalnum() else "_" for c in name))
+        name = {"flames": "flame", "color": "Cd", "velocity": "v", "vel": "v"}.get(name, "".join(c if c.isalnum() else "_" for c in name))
+        name = f"{name}_vdb" if name in G.RESERVED else name
         on = v["active"].reshape(-1)
         ijk = (v["tiles"][:, None] * 8 + local[None]).reshape(-1, 3)[on]
         x = v["blocks"].reshape(len(on), -1)[on].astype(float)
@@ -417,10 +418,10 @@ def _import(G_, S, p, ctx):
             parts.append(G.build(first, dx, ijk, {name: x}, outside={name: v["background"]}))
             continue
         # turned or uneven voxels, or another size than the first grid's: read into plain ones
+        if abs(np.linalg.det(v["matrix"][:3, :3])) < 1e-30:
+            raise GeometryError(f"{path!r}: the voxels of {name!r} are flat")
         g = G.build((-0.5,) * 3, 1.0, ijk, {name: x}, outside={name: v["background"]})
-        fake = type(ctx)(ctx.node_id, ctx.frame, ctx.fps, ctx.dt, ctx.iteration)
-        parts.append(_place({"geometry": g}, {"matrix": Matrix([V.const(r) for r in v["matrix"]])},
-                            {"move": (0, 0, 0), "turn": (0, 0, 0), "scale": 1.0, "voxel": size}, fake))
+        parts.append(_into(g, _grid(g, ctx), np.asarray(v["matrix"], float), size))
     out = parts[0]
     for g in parts[1:]:
         out = _combine({"geometry": out, "volume": g}, {}, {"how": "either", "mix": "first"}, ctx)
@@ -433,19 +434,10 @@ def _import(G_, S, p, ctx):
 
 def frame_file(text: str, ctx) -> str:
     """A file's name with its #### filled in with the frame."""
-    path = str(text).strip()
+    path = os.path.expanduser(str(text).strip().strip('"'))
     if not path:
         raise GeometryError("choose a file")
     n = path.count("#")
     if n and "#" * n in path:
         path = path.replace("#" * n, f"{int(np.floor(ctx.frame + 1e-6)):0{n}d}")
     return path
-
-
-def _register() -> None:
-    from . import nodegraph
-
-    nodegraph.KEY_EXTRA["volume_import"] = _file_key
-
-
-_register()

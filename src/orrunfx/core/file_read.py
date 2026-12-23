@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .geometry import Geometry, GeometryError
-from .pictures import to_linear
+from .pictures import to_screen
 
 MOST = 1 << 31  # bytes of one file
 _PLY = {"char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "i2", "int16": "i2", "ushort": "u2", "uint16": "u2", "int": "i4",
@@ -40,7 +40,10 @@ def plain_name(text: str) -> str:
 def table(raw: bytes, between: str = ",") -> tuple[int, dict[str, np.ndarray]]:
     """The rows of a table and its columns by the names in its first row. A column where some cell is no number is left out; whole
     numbers stay whole."""
-    rows = [r for r in csv.reader(io.StringIO(raw.decode("utf-8-sig", "replace"), newline=""), delimiter=between) if r]
+    try:
+        rows = [r for r in csv.reader(io.StringIO(raw.decode("utf-8-sig", "replace"), newline=""), delimiter=between) if r]
+    except csv.Error as e:
+        raise GeometryError(f"the table can't be read: {e}") from None
     if not rows:
         return 0, {}
     names, rows = rows[0], rows[1:]
@@ -139,7 +142,7 @@ def ply(raw: bytes) -> Geometry:
         rgb = [np.asarray(v.pop(a)) for a in ("red", "green", "blue")]
         whole = rgb[0].dtype.kind == "u"
         c = np.stack(rgb, 1) / (np.iinfo(rgb[0].dtype).max if whole else 1.0)
-        g.set_attrib("point", "Cd", to_linear(c) if whole else c)
+        g.set_attrib("point", "Cd", c if whole else to_screen(c))
         if "alpha" in v:
             a = np.asarray(v.pop("alpha"))
             g.set_attrib("point", "Alpha", a / (np.iinfo(a.dtype).max if a.dtype.kind == "u" else 1.0))
@@ -220,7 +223,7 @@ def obj(raw: bytes) -> Geometry:
     if C:
         rgb = np.ones((len(P), 3))
         rgb[list(C)] = list(C.values())
-        g.set_attrib("point", "Cd", to_linear(rgb))
+        g.set_attrib("point", "Cd", rgb)
     if any(piece):
         g.set_attrib("prim", "piece", np.array(piece, object))
     if any(made):

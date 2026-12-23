@@ -247,9 +247,12 @@ def stamp(param: str):
 
     def key(run, node_id: str) -> str:
         try:
-            s = os.stat(frame_file(run.params_of(node_id)[param], run))
+            text = run.params_of(node_id)[param]
+            for e in run.incoming(node_id, param):  # a wired name
+                text = run.value(e["from"])[e["out"]]
+            s = os.stat(frame_file(text, run))
             return f"{s.st_mtime_ns}:{s.st_size}"
-        except (OSError, KeyError, ValueError):
+        except Exception:  # noqa: BLE001 - no such file, or a broken node in front: the cook says so
             return "none"
 
     return key
@@ -258,7 +261,7 @@ def stamp(param: str):
 def _register() -> None:
     from . import nodegraph
 
-    for k, param in {"value_sound": "file", "value_image_info": "image", "value_image": "image", "value_ies": "file", "file_table": "file", "file_shape": "file"}.items():
+    for k, param in {"value_sound": "file", "value_image_info": "image", "value_image": "image", "value_ies": "file", "file_table": "file", "file_shape": "file", "volume_import": "file"}.items():
         nodegraph.KEY_EXTRA[k] = stamp(param)
 
 

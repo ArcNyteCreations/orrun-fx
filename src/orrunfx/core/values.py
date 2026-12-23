@@ -12,6 +12,7 @@ renderer all run. Constants become parameters, so moving a slider changes no pro
 from __future__ import annotations
 
 import math
+from contextvars import ContextVar
 from typing import Any
 
 import numpy as np
@@ -253,6 +254,40 @@ def with_attrs(roots: list, given: dict) -> list:
     return rebuilt(roots, lambda v: to(given[v.args[0]], v.size) if v.op == "attr" and v.args[0] in given else None)
 
 
+FILLED: ContextVar[tuple] = ContextVar("FILLED", default=())  # the inputs of the functions we are inside, outermost first
+
+
+def fill(roots: list, given: dict) -> list:
+    """``roots`` with the inputs ``given`` of a function filled in, also those that a :func:`host` step reads when it runs."""
+
+    def change(v: Value) -> Value | None:
+        if v.op == "attr" and v.args[0] in given:
+            return to(given[v.args[0]], v.size)
+        if v.op != "host":
+            return None
+
+        def inside(here, fn=v.args[0]):
+            was = FILLED.set((*FILLED.get(), given))
+            try:
+                return fn(here)
+            finally:
+                FILLED.reset(was)
+
+        return Value("host", v.size, (inside,), v.kind)
+
+    return rebuilt(roots, change)
+
+
+def fill_all(v, filled: tuple):
+    """A value or matrix with the inputs of every function in ``filled``, the innermost first."""
+    if not is_value(v):
+        return v
+    cells = list(v.rows) if isinstance(v, Matrix) else [v]
+    for given in reversed(filled):
+        cells = fill(cells, given)
+    return Matrix(cells) if isinstance(v, Matrix) else cells[0]
+
+
 def attrs_of(roots) -> dict[str, int]:
     out: dict[str, int] = {}
     for v in order(roots):
@@ -357,7 +392,7 @@ def evaluate(values, n: int, env: dict | None = None, time: float = 0.0, frame: 
 def constant(v) -> tuple | None:
     """The numbers of a value that is the same everywhere, or None."""
     steps = order([v])
-    if any(s.op in ("attr", "global") for s in steps):
+    if any(s.op in ("attr", "global", "host") for s in steps):
         return None
     return tuple(float(x) for x in np.atleast_1d(evaluate([v], 1)[0][0]))
 

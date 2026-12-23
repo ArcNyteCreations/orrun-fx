@@ -3,12 +3,11 @@
 
 import numpy as np
 import pytest
+from orrunfx_nodebench import card, close, cook, read  # noqa: F401  (card: a fixture)
 
 from orrunfx.core import pointprog as PP
 from orrunfx.core import values as V
 from orrunfx.core.geometry import Geometry
-from tests.core.test_values_reference import card  # noqa: F401  (a fixture)
-from tests.orrunfx_nodebench import close, cook, read
 
 TEXTS = (
     "out = noise(@P * $a) * 0.5 + 0.5",

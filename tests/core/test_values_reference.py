@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from orrunfx_nodebench import card  # noqa: F401  (a fixture)
 
 from orrunfx.core import value_ops as O
 from orrunfx.core import values as V
@@ -129,26 +130,8 @@ def test_like_blender(name):
 FAMILIES = sorted({n.partition(".")[0] for n in DATA["results"]})
 
 
-@pytest.fixture(scope="module")
-def card():
-    import os
-
-    old = os.environ.get("ORRUNFX_POINTS")
-    os.environ["ORRUNFX_POINTS"] = "gpu"
-    from orrunfx.core import gpupoints
-
-    dev = gpupoints.gpu()
-    if old is None:
-        del os.environ["ORRUNFX_POINTS"]
-    else:
-        os.environ["ORRUNFX_POINTS"] = old
-    if dev is None:
-        pytest.skip("no Vulkan device")
-    return dev
-
-
 @pytest.mark.parametrize("family", FAMILIES)
-def test_card_like_blender(family, card):
+def test_card_like_blender(family, card):  # noqa: F811
     """The same formulas on the graphics card."""
     at_pole = ("radial.2.0.0.35.0.2", "radial.2.0.0.35.1.2")  # tan(90 degrees): Blender's number is a rounding error
     names = [n for n in DATA["results"] if n.partition(".")[0] == family and n not in at_pole]

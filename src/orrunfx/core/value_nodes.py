@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -110,7 +110,7 @@ def as_kind(v, kind: str):
     if v.kind == "rotation" and v.size == 4 and kind != "any":
         v = V.euler_of(V.q3x3(v))
     if kind == "integer" and v.kind not in ("integer", "yes/no"):
-        return O.whole(v, "truncate")
+        return O.whole(to(v, 1), "truncate").as_("integer")
     if kind == "yes/no":
         return v if v.kind == "yes/no" else to(v, 1) > 0.0
     return to(v, SIZE[kind]).as_(kind)
@@ -659,7 +659,7 @@ _WAYS = ("euler", "axis_angle", "quaternion", "align", "two_axes")
 
 
 @value_node("value_rotation", "Rotation", {
-    "euler": vec3("Angles", soft=(-180.0, 180.0), unit="°", help="About x, then y, then z"),
+    "euler": replace(vec3("Angles", soft=(-180.0, 180.0), unit="°", help="About x, then y, then z"), degrees=True),
     "axis": vec3("Axis / direction", (0.0, 0.0, 1.0), help="The axis to turn about, or the way to point"), "angle": angle("Angle"),
     "w": num("W", 1.0, soft=(-1.0, 1.0), help="For quaternion, with Axis as x, y, z"), "start": free("rotation", lambda: V.const((1.0, 0.0, 0.0, 0.0), "rotation")),
     "second": vec3("Second direction", (1.0, 0.0, 0.0), help="For two_axes"), "factor": num("Factor", 1.0, 0.0, 1.0, help="How far align turns")},
@@ -670,8 +670,7 @@ def _rotation(S, p, ctx):
     """A rotation from three angles, an axis and an angle, a quaternion, or by pointing an axis along a direction."""
     how = p["from"]
     if how == "euler":
-        e = S["euler"]
-        return V.from_euler(e * (math.pi / 180.0) if e.op == "const" else e)
+        return V.from_euler(S["euler"])
     if how == "axis_angle":
         return V.axis_angle(S["axis"], S["angle"])
     if how == "quaternion":

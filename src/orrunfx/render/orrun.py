@@ -1259,6 +1259,7 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
 def named_looks(engine, shot: Shot) -> dict[str, str]:
     """{material name: look} of the scene's Material Output nodes that have a name."""
     from ..core.look_nodes import looks_on
+    from ..core.scene_view import final
 
     out = {}
     for k, n in ((engine.scene.graph or {}).get("nodes") or {}).items():
@@ -1268,7 +1269,9 @@ def named_looks(engine, shot: Shot) -> dict[str, str]:
         try:
             import json
 
-            for text in looks_on(engine.geometry(k, frame=shot.frame)).values():
+            with final():
+                geo = engine.geometry(k, frame=shot.frame)
+            for text in looks_on(geo).values():
                 if json.loads(text).get("name") == name:
                     out[name] = text
         except Exception as e:  # noqa: BLE001 - a broken look: the material shows without it

@@ -78,8 +78,17 @@ _OPS = {"num", "const", "attr", "global", "table", "image", "comp", "native", "c
         "==", "!=", "and", "or", *PP.FUNCS}  # fmt: skip
 
 
+def _stand_in(v: Value) -> Value | None:
+    if v.op != "attr" or v.args[0].isidentifier():
+        return None
+    d = v.args[1]
+    return V.to(d, v.size).as_(v.kind) if isinstance(d, Value) else V.const(d, v.kind)
+
+
 def dump_values(roots: dict[str, Value]) -> dict:
     roots = dict(sorted(roots.items()))  # the same values in the same order, however the caller made them
+    if not all(n.isidentifier() for n in V.attrs_of(list(roots.values()))):  # inputs of a function that nobody filled in are what they stand for
+        roots = dict(zip(roots, V.rebuilt(list(roots.values()), _stand_in), strict=True))
     steps = V.order(list(roots.values()))
     at = {id(v): k for k, v in enumerate(steps)}
     rows = []
