@@ -2,7 +2,8 @@
 """Close-ups of rocks and textured terrain in the real app on a hardware GPU (slang-render.yml: target=moonhome, app=true,
 cmd=src/orrunfx/app/ground_shot_gpu.py). Docs: docs/plans/rocks-and-ground.md, acceptance 13 and 14.
 
-Each shot is the window with its Rendered view, and the final render of the same view. ``clip`` renders a camera
+Each shot is the window with its Rendered view, and the final render of the same view. Two slower parts have their own script,
+ground_clip_gpu.py: ``clip`` renders a camera
 flying low over the ground with a Follow Camera node; ``catch_up`` times how long the fine ground takes after the view stops.
 Pictures go to the log as base64 JPEG lines ("GROUND_SHOT <name> <part>/<parts> <data>"). ``--part NAME`` runs one;
 ``ORRUNFX_SHOT_DIR`` also writes files, ``ORRUNFX_SHOT_SIZE`` and ``ORRUNFX_SHOT_SPP`` set the final render,
@@ -287,7 +288,7 @@ def catch_up() -> int:
     return close(w)
 
 
-def main() -> int:
+def main(parts: tuple = tuple(SHOTS)) -> int:
     if "--part" in sys.argv:
         part = sys.argv[sys.argv.index("--part") + 1]
         return {"clip": clip, "catch_up": catch_up}.get(part, lambda: shot(part))()
@@ -305,9 +306,9 @@ def main() -> int:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     if sys.platform == "win32":  # that platform finds no fonts by itself
         env.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
-    parts = os.environ.get("ORRUNFX_SHOT_PARTS")
+    chosen = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}
-    for part in parts.split(",") if parts else (*SHOTS, "catch_up", "clip"):
+    for part in chosen.split(",") if chosen else parts:
         t = time.time()
         codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)
