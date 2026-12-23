@@ -88,11 +88,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
-             "skel_export"),
+             "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
+             "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
+    "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "history": ("undo", "redo", "get_history"),
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),

@@ -3,11 +3,13 @@
 
 SlangPy's ``Buffer.to_numpy`` maps memory the CPU does not cache, which it reads at some 100 MB/s on a PC with a
 graphics card. ``fetch`` copies the buffer into cached host memory on the GPU and reads that. It uses the queue the
-recorded kernels run on (``vkreplay``), so it sees everything submitted before it."""
+recorded kernels run on (``vkreplay``), so it sees everything submitted before it. Any thread may read: one at a time
+uses the shared memory (the app reads a sim's stats while the sim steps on another thread)."""
 
 from __future__ import annotations
 
 import ctypes as C
+import threading
 
 import numpy as np
 
@@ -76,30 +78,48 @@ class _Reader:
         _ok("vkMapMemory", self.map(a.dev, mem.value, 0, _U64(-1).value, 0, C.byref(at)))
         self.size, self.buf, self.mem, self.at = size, buf.value, mem.value, at.value or 0
 
-    def fetch(self, handle: int, size: int, offset: int) -> np.ndarray:
+    def fetch(self, parts: list[tuple[int, int, int]]) -> list[np.ndarray]:
+        """The bytes of each (buffer handle, size, offset), in one submit."""
         a = self.a
+        size = sum(n for _h, n, _o in parts)
         if size > self.size:
             self._grow(size)
         _ok("vkBeginCommandBuffer", a.BeginCommandBuffer(self.cb, C.byref(_CbBI(42, None, 1, None))))
         before, after = _MemBar(46, None, 0x10000, 0x800), _MemBar(46, None, 0x1000, 0x2000)
         a.CmdPipelineBarrier(self.cb, _ALL, _TRANSFER, 0, 1, C.byref(before), 0, None, 0, None)
-        self.copy(self.cb, handle, self.buf, 1, C.byref(_Copy(offset, 0, size)))
+        at = 0
+        for handle, n, offset in parts:
+            self.copy(self.cb, handle, self.buf, 1, C.byref(_Copy(offset, at, n)))
+            at += n
         a.CmdPipelineBarrier(self.cb, _TRANSFER, _HOST, 0, 1, C.byref(after), 0, None, 0, None)
         _ok("vkEndCommandBuffer", a.EndCommandBuffer(self.cb))
         cbs = (_VP * 1)(self.cb)
         _ok("vkQueueSubmit", a.QueueSubmit(a.queue, 1, C.byref(_SubmitI(4, None, 0, None, None, 1, cbs, 0, None)), self.fence.value))
         _ok("vkWaitForFences", a.WaitForFences(a.dev, 1, C.byref(self.fence), 1, 2**63 - 1))
         _ok("vkResetFences", a.ResetFences(a.dev, 1, C.byref(self.fence)))
-        return np.ctypeslib.as_array(C.cast(self.at, C.POINTER(C.c_uint8)), (size,)).copy()
+        got = np.ctypeslib.as_array(C.cast(self.at, C.POINTER(C.c_uint8)), (size,))
+        out, at = [], 0
+        for _h, n, _o in parts:
+            out.append(got[at:at + n].copy())
+            at += n
+        return out
 
 
 _readers: dict[int, _Reader] = {}  # by device (each holds its device, so an id is not reused)
+_one = threading.Lock()  # a reader has one staging buffer, one command buffer and one fence
 
 
 def fetch(device, buf, nbytes: int | None = None, offset: int = 0) -> np.ndarray:
     """``nbytes`` bytes of ``buf`` from ``offset`` on (all of it by default), as a uint8 array of their own."""
-    r = _readers.get(id(device))
-    if r is None:
-        r = _readers[id(device)] = _Reader(device)
     n = int(buf.size) - offset if nbytes is None else int(nbytes)
-    return r.fetch(int(buf.native_handle.value), n, offset) if n > 0 else np.zeros(0, np.uint8)
+    return fetch_all(device, [(buf, n, offset)])[0] if n > 0 else np.zeros(0, np.uint8)
+
+
+def fetch_all(device, parts: list) -> list[np.ndarray]:
+    """``fetch`` for several (buffer, bytes, offset) at once, with one wait for the GPU. None may be empty."""
+    want = [(int(b.native_handle.value), int(n), int(o)) for b, n, o in parts]
+    with _one:
+        r = _readers.get(id(device))
+        if r is None:
+            r = _readers[id(device)] = _Reader(device)
+        return r.fetch(want)

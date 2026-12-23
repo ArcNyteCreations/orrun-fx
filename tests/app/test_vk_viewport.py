@@ -507,3 +507,66 @@ def test_character_shows_its_files_colours(vk_app):
     assert min(reds["solid"], reds["lit"]) > 2000 and min(blues["solid"], blues["lit"]) > 300
     assert reds["color"] < 500
     vp.close()
+
+
+def _overlay(what: str):
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    a = np.float32([[-1, 0, 0.5], [1, 0, 0.5]])
+    white = np.ones((1, 3), np.float32)
+    return OverlayMesh(points=a, label="fx", **{"lines": {"lines": a, "line_rgb": white}, "fibres": {"fibres": a, "fibre_rgb": white},
+                                                "boxes": {"boxes": a}, "crosses": {"crosses": a, "cross_rgb": white}}[what])
+
+
+@pytest.mark.parametrize("what", ["lines", "fibres", "boxes", "crosses"])
+@pytest.mark.parametrize("vulkan", [True, False])
+def test_every_part_of_an_effect_is_drawn_and_framed(vk_app, monkeypatch, vulkan, what):
+    """Hair, boxes and coloured points of an Effect Output, and the coloured lines of a template node, on both viewports."""
+    from orrunfx.scene.scene import Scene
+
+    from orrunfx.app.viewport import Viewport
+    from orrunfx.app.vk.viewport import VulkanViewport
+
+    cls = VulkanViewport if vulkan else Viewport
+    vp = cls()
+    vp.scene = Scene()
+    try:
+        drawn = []
+        if vulkan:
+            monkeypatch.setattr(vp, "_thick", lambda pts, *a, **k: drawn.append(len(pts)))
+        else:
+            monkeypatch.setattr(vp, "_segments", lambda p, pts, *a, **k: drawn.append(len(pts)))
+            monkeypatch.setattr(vp, "_draw_handles", lambda *a: None)
+
+        def count():
+            drawn.clear()
+            vp._draw_overlay_lines() if vulkan else vp._draw_overlay(None, 400, 300)
+            return sum(drawn)
+
+        none = count()
+        vp.overlay_effects = (_overlay(what),)
+        assert count() > none
+        lo, hi = vp.scene_bounds()
+        assert lo[0] <= -1 and hi[0] >= 1
+        vp.overlay_effects = ()
+        vp.overlay_templates = [_overlay(what)]
+        if what != "fibres":
+            assert count() > none
+    finally:
+        vp.close()
+
+
+def test_effect_faces_are_drawn_beside_a_displayed_field(vk_app, monkeypatch):
+    from orrunfx.app.vk.viewport import VulkanViewport
+
+    vp = VulkanViewport()
+    try:
+        monkeypatch.setattr(vp, "_draw_field", lambda: True)
+        seen = []
+        monkeypatch.setattr(vp, "_overlay_mesh_faces", lambda m, tag: seen.append(m))
+        fx, shown = _overlay("lines"), _overlay("boxes")
+        vp.overlay_display, vp.overlay_effects = shown, (fx,)
+        vp._draw_overlay_faces()
+        assert any(m is fx for m in seen) and not any(m is shown for m in seen)
+    finally:
+        vp.close()

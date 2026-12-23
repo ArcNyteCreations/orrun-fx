@@ -45,6 +45,9 @@ class Settings:
     # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
     # False in files saved before format 20: those groups stay on VBD, as saved.
     cloth_unified: bool = True
+    # with it: also groups where a free piece of hardware hangs on the cloth (a buckle at a strap's end). False in
+    # files saved before format 29: those stay on VBD, as saved.
+    cloth_unified_hung: bool = True
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 24: there they pass through each other, as saved.
     sims_together: bool = True
@@ -68,7 +71,7 @@ class RenderSettings:
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
     viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14),
-    adaptive sampling, a time limit and clamping (format 16). Never part of the simulation (format 12)."""
+    adaptive sampling, a time limit and clamping (format 16), glare (format 27). Never part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -92,6 +95,12 @@ class RenderSettings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
+    # format 27 (orrunrender.glare): the share of the light a lens spreads round bright things (0 = off), the radius
+    # that holds half of it as a share of the picture's longer side, the points of the star (0 = none) and its turn
+    glare: float = 0.0
+    glare_size: float = 0.03
+    glare_streaks: int = 0
+    glare_angle: float = 0.0
 
 
 @dataclass
@@ -641,6 +650,13 @@ class Character:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
+    # format 28 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
+    # ``layers`` [{name, mode, weight, mute, channels}] as the store's, channel names without the character's;
+    # ``contacts`` [{joint, start, end, state "hold" | "free"}] what the animator says is planted or not;
+    # ``live`` [{start, end}] spans whose in-betweens are worked out from the keys (feet held, inside the limits)
+    layers: list[dict] = field(default_factory=list)
+    contacts: list[dict] = field(default_factory=list)
+    live: list[dict] = field(default_factory=list)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -664,12 +680,27 @@ class Character:
             if old != float(value) and self.channels:
                 st = AS.rescale_fps({"channels": {f"c/{p}": c for p, c in self.channels.items()}}, old, float(value))
                 object.__setattr__(self, "channels", {p[2:]: c for p, c in st["channels"].items()})
+            if old != float(value):
+                from ..anim import layers as AL
+
+                f = float(value) / old
+                object.__setattr__(self, "layers", AL.rescale(self.layers, f))
+                for n in ("contacts", "live"):
+                    object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
+                                                 for x in getattr(self, n)])  # fmt: skip
             return
+        was = [k.time * self.fps for k in self.keys] if (self.live or self.contacts) and name in ("keys", "channels") else None
         object.__setattr__(self, name, value)
         if name in ("keys", "muscles"):
             self._channels_from_view()
         elif name == "channels":
             self._view_from_channels()
+        if was is not None:  # live in-betweens stay between the keys they were made for
+            from ..anim import layers as AL
+
+            now = sorted(k.time * self.fps for k in self.keys)
+            object.__setattr__(self, "live", AL.follow(self.live, sorted(was), now))
+            object.__setattr__(self, "contacts", AL.follow_contacts(self.contacts, sorted(was), now))
 
     def _channels_from_view(self) -> None:
         from ..anim import character as AC
@@ -744,6 +775,8 @@ class GasDomain:
     # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
     # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
     advection: str = "conservative"
+    # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
+    glow: dict = field(default_factory=dict)
     # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
     # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
     engine: str = "simkit"
@@ -754,6 +787,9 @@ class GasDomain:
     # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
     # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
     look: str = "soot"
+    # how brightly flames glow, times the look's own. A flame's glow adds up through its depth, so one a centimetre
+    # thick is far dimmer than a bonfire at the same heat; real small flames are not (docs/PYRO.md "Small flames")
+    flame_brightness: float = 1.0
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
     # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.
@@ -1461,6 +1497,11 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         from ..anim.curve import check_channel
 
         d["channels"] = {str(p): check_channel(c) for p, c in dict(d["channels"]).items()}
+    from ..anim import layers as AL
+
+    d["layers"] = AL.check(d.get("layers") or [])
+    d["contacts"] = AL.check_spans(d.get("contacts") or [], contact=True)
+    d["live"] = AL.check_spans(d.get("live") or [])
     if "fps" in d:
         d["fps"] = float(d["fps"])
         if not (0 < d["fps"] < 1e6):

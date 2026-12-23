@@ -95,7 +95,7 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
         weights[h.name] = cloth.hardware_mass(h.name) * 9.81
     tr, tl_ = float(last[:, 4].mean()), float(last[:, 5].mean())
     wr, wl = weights["buckle_right"], weights["buckle_left"]
-    # VBD does not fully converge on stiff leather at 48 substeps, so the strain-based tension
+    # On VBD (old files, no Vulkan) stiff leather is under-converged, so the strain-based tension
     # over-reads the absolute load (see docs/CLOTH.md); the gate checks the two-way effect:
     # the heavy buckle loads its strap clearly more than the light one.
     out.append(("heavy brass buckle loads its strap more than the light plastic one", tr > tl_ + 0.5 * (wr - wl),
@@ -105,7 +105,7 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
     # The body stops at 2.3 s; the gate runs 5 s so the last second is measured once the swing has died
     # down (at 3.5 s the brass buckle was still swinging, and read 0.79 to 0.93 m between GPU runs).
     # The heavy brass buckle must settle well below its strap root. The light plastic one
-    # keeps whipping around after the body stops (stiff leather is under-converged, see
+    # keeps whipping around after the body stops on VBD (stiff leather is under-converged, see
     # docs/CLOTH.md), and where it is at a given moment differs between machines, so it
     # only has to swing down past its root during the last second.
     zl_min = float(last[:, 3].min())

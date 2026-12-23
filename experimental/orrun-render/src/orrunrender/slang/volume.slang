@@ -5,6 +5,16 @@
 
 import res;
 import sampler;
+import spectral;
+
+// Link-time switches (film.py scene_constants): how many volumes the scene has, and whether one glows in a colour of its
+// own. With several, g_vol_i says which one the reads below mean: vol_run leaves it at the one a path scattered in
+extern static const int VOL_COUNT = 1;
+extern static const bool VOL_GLOW = false;
+static int g_vol_i = 0;
+static float4 g_vol_lam = float4(0.0);  // the path's wavelengths, for the volumes' own colours (set by vol_col4)
+static int g_vol_spec = 0;
+int vol_cell0() { return VOL_COUNT > 1 ? int(R.g_vol_fx[4 * g_vol_i + 2].x) : 0; }  // its first leaf cell
 
 static const float SIGMA_SB = 5.670373e-8 * 1.0e-6 / 3.14159265358979;
 static const float BB_STEP = 20.0;
@@ -32,7 +42,7 @@ int vox(VolInfo v, int i, int j, int k)
     int cj = tj - v.lo.y;
     int ck = tk - v.lo.z;
     if (ci < 0 || cj < 0 || ck < 0 || ci >= v.dim.x || cj >= v.dim.y || ck >= v.dim.z) return -1;
-    int row = R.g_vol_leaf[(ck * v.dim.y + cj) * v.dim.x + ci];
+    int row = R.g_vol_leaf[vol_cell0() + (ck * v.dim.y + cj) * v.dim.x + ci];
     if (row < 0) return -1;
     return row * 512 + (i - ti * 8) * 64 + (j - tj * 8) * 8 + (k - tk * 8);
 }
@@ -122,14 +132,16 @@ float4 spec4(float3 c, float4 lam)
 // The scattering colour at the path's wavelengths (spectral) or as (r, g, b, g) (RGB)
 float4 vol_col4(float4 lam, int spec)
 {
-    VolInfo v = R.g_vol[0];
+    g_vol_lam = lam;
+    g_vol_spec = spec;
+    VolInfo v = R.g_vol[g_vol_i];
     if (spec == 1) return spec4(v.col_c.xyz, lam);
     return float4(v.col.x, v.col.y, v.col.z, v.col.y);
 }
 
 float4 vol_k4(float4 lam, int spec)
 {
-    VolInfo v = R.g_vol[0];
+    VolInfo v = R.g_vol[g_vol_i];
     if (spec == 1) return max(float4(1.0) - spec4(v.sac_c.xyz, lam), float4(0.0));
     return float4(v.kab.x, v.kab.y, v.kab.z, v.kab.y);
 }
@@ -168,19 +180,176 @@ float4 vol_emit(VolInfo v, Corners c, float4 lam, int spec)
     return float4(rgb.x, rgb.y, rgb.z, rgb.y);
 }
 
+// The free glow (volume.py Volume.glow): a colour that goes over to a second one as the channel rises to 1
+float4 vol_glow(Corners c, float4 lam, int spec)
+{
+    float g = 0.0;
+    for (int n = 0; n < 8; n++)
+        if (c.i[n] >= 0) g += R.g_vol_glow[c.i[n]] * c.w[n];
+    if (g <= 0.0) return float4(0.0);
+    float4 a = R.g_vol_fx[4 * g_vol_i], b = R.g_vol_fx[4 * g_vol_i + 1];
+    float3 rgb = lerp(a.xyz, b.xyz, saturate(g)) * (a.w * g);
+    if (spec == 1) return rgb_emit4(rgb, lam);
+    return float4(rgb, rgb.y);
+}
+
 float avg4v(float4 a) { return 0.25 * (a.x + a.y + a.z + a.w); }
 float max4v(float4 a) { return max(max(a.x, a.y), max(a.z, a.w)); }
 
-// Delta tracking (shadow = 0) or ratio tracking (shadow = 1) along o + t d over [t0, t1)
-VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4, float4 lam, int spec, int shadow,
-                 int seed, float4 beta)
+// One volume's walk along a ray over its leaves, and the next place in it where something may happen (vol_run_many)
+struct VolWalk
+{
+    int3 cell, stp;
+    float3 tnext, tdel;
+    float t, tb;  // where it is; t >= tb: through
+    float m;      // the majorant there
+};
+
+void walk_on(inout VolWalk w, inout uint r)
+{
+    VolInfo v = R.g_vol[g_vol_i];
+    for (int guard = 0; guard < 100000 && w.t < w.tb; guard++)
+    {
+        float te = min(min(w.tnext.x, w.tnext.y), min(w.tnext.z, w.tb));
+        w.m = R.g_vol_maj[vol_cell0() + (w.cell.z * v.dim.y + w.cell.y) * v.dim.x + w.cell.x];
+        if (w.m > 0.0)
+        {
+            float tt = w.t - log(1.0 - randf(r)) / w.m;
+            if (tt < te)
+            {
+                w.t = tt;
+                return;
+            }
+        }
+        w.t = te;
+        if (te >= w.tb) break;
+        int ax = 0;
+        if (w.tnext.y < w.tnext[ax]) ax = 1;
+        if (w.tnext.z < w.tnext[ax]) ax = 2;
+        w.cell[ax] = w.cell[ax] + w.stp[ax];
+        if (w.cell[ax] < 0 || w.cell[ax] >= v.dim[ax]) break;
+        w.tnext[ax] = w.tnext[ax] + w.tdel[ax];
+    }
+    w.t = 1.0e30;
+}
+
+VolWalk walk_start(float3 o, float3 d, float t0, float t1, inout uint r)
+{
+    VolWalk w = (VolWalk)0;
+    w.t = 1.0e30;
+    float2 sp = vol_span(o, d, t0, t1);
+    if (!(sp.x < sp.y)) return w;
+    VolInfo v = R.g_vol[g_vol_i];
+    float3 og = (o - v.org.xyz) * v.org.w + float3(0.5);
+    float3 dg = d * v.org.w;
+    w.t = sp.x;
+    w.tb = sp.y;
+    w.tnext = float3(1.0e30);
+    w.tdel = float3(1.0e30);
+    float3 p = og + dg * (0.5 * (sp.x + min(sp.y, sp.x + 1.0e-4 / v.org.w)));
+    for (int a = 0; a < 3; a++)
+    {
+        int c = clamp(int(floor(p[a] / 8.0)) - v.lo[a], 0, v.dim[a] - 1);
+        w.cell[a] = c;
+        if (abs(dg[a]) <= 1.0e-20) continue;
+        w.stp[a] = dg[a] > 0.0 ? 1 : -1;
+        w.tnext[a] = (float((v.lo[a] + c + (dg[a] > 0.0 ? 1 : 0)) * 8) - og[a]) / dg[a];
+        w.tdel[a] = 8.0 / abs(dg[a]);
+    }
+    walk_on(w, r);
+    return w;
+}
+
+// vol_run through several volumes at once, which may overlap. Each has its own chain of tentative collisions; taken in
+// the order they come along the ray they are those of the media together
+VolEvent vol_run_many(float3 o, float3 d, float t0, float t1, float4 lam, int spec, int shadow, int seed, float4 beta)
 {
     VolEvent ev;
     ev.kind = 0;
     ev.t = t1;
     ev.beta = beta;
     ev.le = float4(0.0);
-    VolInfo v = R.g_vol[0];
+    int was = g_vol_i;
+    uint r = rand_init(uint(seed), 0x2545F491u);
+    VolWalk w[VOL_COUNT];
+    for (int i = 0; i < VOL_COUNT; i++)
+    {
+        g_vol_i = i;
+        w[i] = walk_start(o, d, t0, t1, r);
+    }
+    for (int count = 0; count < MAX_COLLISIONS; count++)
+    {
+        int at = 0;
+        for (int i = 1; i < VOL_COUNT; i++)
+            if (w[i].t < w[at].t) at = i;
+        float tt = w[at].t;
+        if (tt >= t1) break;
+        g_vol_i = at;
+        VolInfo v = R.g_vol[at];
+        float m = w[at].m;
+        Corners c8 = corners(v, (o + d * tt - v.org.xyz) * v.org.w + float3(0.5));
+        float rho = read_dens(c8) * v.col_c.w;
+        float4 col = spec == 1 ? spec4(v.col_c.xyz, lam) : float4(v.col.xyz, v.col.y);
+        float4 k4 = spec == 1 ? max(float4(1.0) - spec4(v.sac_c.xyz, lam), float4(0.0)) : float4(v.kab.xyz, v.kab.y);
+        float4 ss = col * rho;
+        float4 sa = max(float4(1.0) - col, float4(0.0)) * k4 * rho;
+        float4 sn = max(float4(m) - ss - sa, float4(0.0));
+        if (shadow == 1)
+        {
+            ev.beta *= sn / m;
+            float mb = max4v(ev.beta);
+            if (mb < 0.05)
+            {
+                if (mb <= 0.0 || randf(r) >= mb * 10.0)
+                {
+                    ev.kind = 2;
+                    ev.beta = float4(0.0);
+                    break;
+                }
+                ev.beta /= mb * 10.0;
+            }
+        }
+        else
+        {
+            if (v.kab.w > 0.0) ev.le += ev.beta * vol_emit(v, c8, lam, spec) / m;
+            if (VOL_GLOW) ev.le += ev.beta * vol_glow(c8, lam, spec) / m;
+            float pa = avg4v(sa) / m;
+            float ps = avg4v(ss) / m;
+            float u = randf(r);
+            if (u < pa)
+            {
+                ev.kind = 2;
+                ev.t = tt;
+                ev.beta = float4(0.0);
+                break;
+            }
+            if (u < pa + ps)
+            {
+                ev.kind = 1;
+                ev.t = tt;
+                ev.beta *= ss / (m * ps);
+                return ev;  // (g_vol_i stays at the volume it scattered in)
+            }
+            float pn = 1.0 - pa - ps;
+            if (pn > 0.0) ev.beta *= sn / (m * pn);
+        }
+        walk_on(w[at], r);
+    }
+    g_vol_i = was;
+    return ev;
+}
+
+// Delta tracking (shadow = 0) or ratio tracking (shadow = 1) along o + t d over [t0, t1)
+VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4, float4 lam, int spec, int shadow,
+                 int seed, float4 beta)
+{
+    if (VOL_COUNT > 1) return vol_run_many(o, d, t0, t1, g_vol_lam, g_vol_spec, shadow, seed, beta);
+    VolEvent ev;
+    ev.kind = 0;
+    ev.t = t1;
+    ev.beta = beta;
+    ev.le = float4(0.0);
+    VolInfo v = R.g_vol[g_vol_i];
     if (v.lo.w == 0) return ev;
     float inv_vs = v.org.w;
     float3 og = (o - v.org.xyz) * inv_vs + float3(0.5);
@@ -236,7 +405,7 @@ VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4,
     while (t < tb)
     {
         float te = min(min(tnext.x, tnext.y), min(tnext.z, tb));
-        float m = R.g_vol_maj[(cell.z * v.dim.y + cell.y) * v.dim.x + cell.x];
+        float m = R.g_vol_maj[vol_cell0() + (cell.z * v.dim.y + cell.y) * v.dim.x + cell.x];
         if (m > 0.0)
         {
             float tt = t;
@@ -274,6 +443,7 @@ VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4,
                 else
                 {
                     if (v.kab.w > 0.0) ev.le = ev.le + ev.beta * vol_emit(v, c8, lam, spec) * (1.0 / m);
+                    if (VOL_GLOW) ev.le = ev.le + ev.beta * vol_glow(c8, lam, spec) * (1.0 / m);
                     float pa = avg4v(sa) / m;
                     float ps = avg4v(ss) / m;
                     float u = randf(r);
@@ -331,7 +501,7 @@ float3 hg_sample(float g, float3 d, float u1, float u2)
     return normalize(t * (sin_t * cos(phi)) + b * (sin_t * sin(phi)) + d * cos_t);
 }
 
-float vol_g() { return R.g_vol[0].col.w; }
+float vol_g() { return R.g_vol[g_vol_i].col.w; }
 
 // Ratio-tracking transmittance at the path's four channels
 float4 vol_shadow(float3 o, float3 d, float dist, float4 col4, float4 k4, int seed)
@@ -342,7 +512,7 @@ float4 vol_shadow(float3 o, float3 d, float dist, float4 col4, float4 k4, int se
 // The part t0..t1 of the ray o + t d inside the volume's leaf grid box (x >= y: none). Equiangular sampling (film.slang)
 float2 vol_span(float3 o, float3 d, float t0, float t1)
 {
-    VolInfo v = R.g_vol[0];
+    VolInfo v = R.g_vol[g_vol_i];
     if (v.lo.w == 0) return float2(1.0, 0.0);
     float inv_vs = v.org.w;
     float3 og = (o - v.org.xyz) * inv_vs + float3(0.5);
@@ -371,7 +541,7 @@ float2 vol_span(float3 o, float3 d, float t0, float t1)
 // Density (times the density scale) at world point x: sigma_s = colour x this, as vol_run's collisions read it
 float vol_rho(float3 x)
 {
-    VolInfo v = R.g_vol[0];
+    VolInfo v = R.g_vol[g_vol_i];
     if (v.lo.w == 0) return 0.0;
     return read_dens(corners(v, (x - v.org.xyz) * v.org.w + float3(0.5))) * v.col_c.w;
 }
@@ -406,7 +576,24 @@ float2 eq_theta(float g, float ta, float tb, float u)
 // estimate; for trilinear fog at half-voxel steps it is far below the noise.
 float4 vol_tr_march(float3 o, float3 d, float dist, float4 col4, float4 k4, float u)
 {
-    VolInfo v = R.g_vol[0];
+    if (VOL_COUNT > 1)
+    {
+        int was = g_vol_i;
+        float4 tr = float4(1.0);
+        for (int i = 0; i < VOL_COUNT; i++)
+        {
+            g_vol_i = i;
+            tr *= vol_tr_one(o, d, dist, vol_col4(g_vol_lam, g_vol_spec), vol_k4(g_vol_lam, g_vol_spec), u);
+        }
+        g_vol_i = was;
+        return tr;
+    }
+    return vol_tr_one(o, d, dist, col4, k4, u);
+}
+
+float4 vol_tr_one(float3 o, float3 d, float dist, float4 col4, float4 k4, float u)
+{
+    VolInfo v = R.g_vol[g_vol_i];
     float2 sp = vol_span(o, d, 0.0, dist);
     if (!(sp.x < sp.y)) return float4(1.0);
     float len = sp.y - sp.x;

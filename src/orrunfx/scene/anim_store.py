@@ -29,17 +29,22 @@ def scene_store(scene, owners: set[str] | None = None) -> dict:
     fps = float(scene.settings.fps)
     out = AS.empty()
     chans = out["channels"]
+    played: list[dict] = []  # the characters' own layers
 
     def want(o):
         return owners is None or o in owners
 
     for c in getattr(scene, "characters", []) or []:
-        if not want(c.name) or not c.channels:
+        layers = getattr(c, "layers", None) or []
+        if not want(c.name) or not (c.channels or layers):
             continue
-        st = {"channels": {f"{c.name}/{p}": ch for p, ch in c.channels.items()}}
+        st: dict = {"channels": {f"{c.name}/{p}": ch for p, ch in c.channels.items()},
+              "layers": [dict(ly, name=f"{c.name}: {ly['name']}",
+                              channels={f"{c.name}/{p}": ch for p, ch in ly["channels"].items()}) for ly in layers]}
         if float(c.fps) != fps:  # channels are frames at the character's own fps: rescale, seconds kept
             st = AS.rescale_fps(st, float(c.fps), fps)
         chans.update(st["channels"])
+        played += st["layers"]
     g = getattr(scene, "graph", None) or {}
     for nid, n in (g.get("nodes") or {}).items():
         if not want(nid):
@@ -54,11 +59,25 @@ def scene_store(scene, owners: set[str] | None = None) -> dict:
     for p, ch in (own.get("channels") or {}).items():
         if want(p.split("/", 1)[0]):
             chans.setdefault(p, ch)
-    out["layers"] = [dict(ly, channels={p: c for p, c in (ly.get("channels") or {}).items() if want(p.split("/", 1)[0])})
+    out["layers"] = played + [dict(ly, channels={p: c for p, c in (ly.get("channels") or {}).items() if want(p.split("/", 1)[0])})
                      for ly in own.get("layers") or []]  # fmt: skip
     return out
 
 
 def scene_dirty_range(before, after) -> tuple[float, float] | None:
     """Frames that can differ between two versions of a scene's animation (the sim cache re-runs from the first)."""
-    return AS.dirty_range(scene_store(before), scene_store(after))
+    r = AS.dirty_range(scene_store(before), scene_store(after))
+    ranges = [] if r is None else [r]
+    old = {c.name: c for c in getattr(before, "characters", []) or []}
+    for c in getattr(after, "characters", []) or []:
+        b, s = old.get(c.name), float(after.settings.fps) / float(c.fps)
+        if b is None:
+            continue
+        spans, was = getattr(c, "live", None) or [], getattr(b, "live", None) or []
+        held = (getattr(c, "contacts", None) or []) != (getattr(b, "contacts", None) or [])
+        for x in [*spans, *was]:
+            lo, hi = x["start"] * s, x["end"] * s
+            # a live span is worked out as a whole: any change inside it, to its feet or to the span itself redoes it
+            if held or (x in spans) != (x in was) or any(a <= hi and z >= lo for a, z in ranges[:1]):
+                ranges.append((lo, hi))
+    return (min(a for a, _ in ranges), max(z for _, z in ranges)) if ranges else None

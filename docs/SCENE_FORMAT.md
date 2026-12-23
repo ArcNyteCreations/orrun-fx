@@ -49,6 +49,9 @@ Every `.orrun` file starts with its format:
 | 24 | `settings.sims_together`: sand, snow, mud, jelly, water, smoke, bodies and cloth act on each other both ways; `sim_scene` holds a Sim Scene node's switches ([COUPLING_SIMS.md](COUPLING_SIMS.md)). Older files get it off: there they pass through each other, as saved. `settings.rigid_engine`: `slang` (the default) or `newton`, the solver older files were made with and keep ([DESTRUCTION.md](DESTRUCTION.md)). `settings.hair_engine`: `slang` or `warp`, likewise. Sand in a tank lies on sealed walls in new scenes only |
 | 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
 | 26 | `characters[].tier` may be `"tissue"`: simulated muscle, fat and skin, with its settings in `flesh` ([FLESH.md](FLESH.md)). Older files have no such character: their tiers play as saved |
+| 27 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
+| 28 | Characters get `layers` (over their own channels), `contacts` (spans a joint is held or free) and `live` (spans between keys worked out as they play), all in the character's frames; a key can carry a breakdown mark ([ANIMATION.md](ANIMATION.md)). Older files have none and play the same; a scene-level layer aimed at a character stays unused, as before |
+| 29 | `settings.cloth_unified_hung`: the unified cloth solver also takes groups where a free piece of hardware hangs on the cloth ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved. A file that names the unified solver itself (`cloth_backend` or `pin`) gets the corrected motion: there the buckles bounced (a bug fix, no switch) |
 
 ## Node versions
 
@@ -73,6 +76,8 @@ version's code even after a newer one ships, so an old shot looks the same when 
 - Node version changes that are not format steps: **MPM Body 2** (Dec 2026) offers `powder_snow` and
   `packed_snow` (cohesive Cam-Clay, docs/MPM.md "Snow") in place of `snow`. Version 1 keeps cooking Stomakhin's
   snow; upgrading turns `snow` into `packed_snow` and resets Hardening to the preset (its meaning changed).
+- **Pyro Preset 4** (Dec 2026) makes small flames (candle, torch, any fire scaled down) bright enough to see, through
+  Gas Domain's new `flame_brightness` (in `ADDED_PARAMS`, default 1). Version 3 keeps its dim ones; the sim is the same.
 - **Gas Domain and MPM Domain without a box** (Dec 2026, owner decision before any user scenes existed): both
   domains changed in place, not as a new version. Their `lo`/`hi` now mark where the sim starts, and only sides
   set closed are walls; smoke, sand, mud and snow spread past the rest. New parameters `pad` and `max_tiles` (gas),

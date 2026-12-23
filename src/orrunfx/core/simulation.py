@@ -37,19 +37,22 @@ def _count_bad(x: wp.array[float], bad: wp.array[wp.int32]):
         wp.atomic_add(bad, 0, 1)
 
 
-def nonfinite_count(arrays, device) -> int:
-    """How many NaN/inf numbers the Warp arrays hold, counted on the device (one int copied back)."""
-    bad = wp.zeros(1, dtype=wp.int32, device=device)
+def nonfinite_count(arrays) -> int:
+    """How many NaN/inf numbers the arrays hold. Warp arrays on a GPU are counted there (one int copied back per
+    GPU). Host arrays are counted on the host, also when the scene runs on a GPU: the unified cloth solver keeps its
+    state there, and a CUDA kernel that reads host memory loses the whole device."""
+    bad: dict[str, wp.array] = {}
     host = 0
     for a in arrays:
         if a is None or a.size == 0:
             continue
-        if isinstance(a, np.ndarray):  # solvers that keep their state on the host (ZOZO)
-            host += int(np.count_nonzero(~np.isfinite(a)))
+        if not isinstance(a, np.ndarray) and a.device.is_cuda:
+            flat = a.view(dtype=float).flatten()
+            count = bad.setdefault(str(a.device), wp.zeros(1, dtype=wp.int32, device=a.device))
+            wp.launch(_count_bad, flat.size, [flat, count], device=a.device)
             continue
-        flat = a.view(dtype=float).flatten()
-        wp.launch(_count_bad, flat.size, [flat, bad], device=device)
-    return int(bad.numpy()[0]) + host
+        host += int(np.count_nonzero(~np.isfinite(a if isinstance(a, np.ndarray) else a.numpy())))
+    return host + sum(int(b.numpy()[0]) for b in bad.values())
 
 
 def resolve_cloth_backend(scene: Scene, requested: str | None = None, preview: bool = False) -> str:
@@ -289,6 +292,12 @@ class Simulation:
             from ..solvers.liquid import default_rules as liquid_rules
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
+        if not solvers and any(n["type"] == "effect_output" for n in (scene.graph or {}).get("nodes", {}).values()):
+            from ..solvers.animated import AnimatedSolver
+
+            # effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
+            solvers["anim"] = AnimatedSolver()
+            solvers["anim"].build(scene, self.device)
         self.solvers = solvers
         if "gas" in solvers:
             from ..solvers.gas import default_rules as gas_rules
@@ -346,7 +355,7 @@ class Simulation:
         out = []
         for name, s in self.solvers.items():
             arrays = s.state_arrays() if hasattr(s, "state_arrays") else []
-            if arrays and nonfinite_count(arrays, self.device):
+            if arrays and nonfinite_count(arrays):
                 out.append(name)
             else:
                 count = getattr(s, "nonfinite", None)  # a solver on another GPU API counts its own

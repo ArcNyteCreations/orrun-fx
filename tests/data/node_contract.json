@@ -103,6 +103,43 @@
    "start": 1
   }
  },
+ "black_hole@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.25,
+    0.0,
+    1.0
+   ],
+   "brightness": 8.0,
+   "detail": 1.0,
+   "disk": true,
+   "inner": 3.0,
+   "opacity": 1.0,
+   "outer": 13.0,
+   "position": [
+    0.0,
+    0.0,
+    2.0
+   ],
+   "radius": 0.5,
+   "reach": 100.0,
+   "seed": 0,
+   "shift": 0.0,
+   "speed": 0.05,
+   "streaks": 0.75,
+   "temperature": 4500.0,
+   "thickness": 0.03,
+   "tint": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
  "blast@1": {
   "inputs": [
    "geometry"
@@ -214,6 +251,142 @@
     0.05
    ],
    "sound_material": "auto"
+  }
+ },
+ "curve_resample@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "count",
+   "count": 50,
+   "spacing": 0.05
+  }
+ },
+ "curve_shape@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "height": 1.0,
+   "inner": 0.5,
+   "points": 97,
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "radius": 1.0,
+   "shape": "circle",
+   "start": 0.0,
+   "turns": 5.0
+  }
+ },
+ "curve_to_points@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "curve_trim@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "end": 1.0,
+   "start": 0.0
+  }
+ },
+ "curve_tube@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "radius": 0.02,
+   "sides": 12,
+   "twist": 0.0
+  }
+ },
+ "effect_output@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "effect_timing@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "duration": 0.8,
+   "size": 3.0,
+   "start": 10.0,
+   "strength": 1.0
+  }
+ },
+ "energy_surface@1": {
+  "inputs": [
+   "geometry",
+   "hits"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 0.9,
+   "brightness": 0.5,
+   "change": 0.3,
+   "colour": [
+    0.15,
+    0.45,
+    1.0
+   ],
+   "colour2": [
+    0.7,
+    0.9,
+    1.0
+   ],
+   "contact": 0.0,
+   "distortion": 0.0,
+   "flow": [
+    0.0,
+    0.0,
+    0.1
+   ],
+   "lens": 0.0,
+   "opacity": 0.0,
+   "pattern": "plasma",
+   "rim": 3.0,
+   "rim_width": 3.0,
+   "ring_life": 1.0,
+   "ring_speed": 1.5,
+   "ring_strength": 4.0,
+   "ring_width": 0.05,
+   "scale": 0.5,
+   "seed": 0,
+   "sharpness": 4.0
   }
  },
  "field_array@1": {
@@ -1269,7 +1442,43 @@
   ],
   "params": {}
  },
+ "force_curve@1": {
+  "inputs": [
+   "geometry",
+   "curve"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "distance": 0.1,
+   "grip": 8.0,
+   "group": "",
+   "pull": 4.0,
+   "radius": 0.0,
+   "speed": 2.0,
+   "swirl": 1.5
+  }
+ },
  "force_drag@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "air": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "gas": false,
+   "group": "",
+   "rate": 0.5
+  }
+ },
+ "force_drag@2": {
   "inputs": [
    "geometry"
   ],
@@ -1332,7 +1541,75 @@
    "strength": 10.0
   }
  },
+ "force_point@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "gas": true,
+   "group": "",
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "radius": 0.0,
+   "strength": 10.0
+  }
+ },
+ "force_turbulence@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drift": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "grip": 3.0,
+   "group": "",
+   "octaves": 3,
+   "seed": 0,
+   "size": 0.6,
+   "speed": 0.5,
+   "strength": 1.5
+  }
+ },
  "force_vortex@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "drag": 2.0,
+   "gas": true,
+   "group": "",
+   "lift": 0.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pull": 2.0,
+   "radius": 2.0,
+   "swirl": 4.0
+  }
+ },
+ "force_vortex@2": {
   "inputs": [
    "geometry"
   ],
@@ -1497,6 +1774,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -1543,6 +1821,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -1589,6 +1868,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -1652,6 +1932,50 @@
     0.0,
     0.0
    ]
+  }
+ },
+ "gas_glow@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "colour": [
+    0.1,
+    0.4,
+    1.0
+   ],
+   "colour2": [
+    0.6,
+    0.85,
+    1.0
+   ],
+   "source": "density",
+   "strength": 5.0
+  }
+ },
+ "gas_node_glow@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": [
+    0.1,
+    0.4,
+    1.0
+   ],
+   "colour2": [
+    0.6,
+    0.85,
+    1.0
+   ],
+   "source": "density",
+   "strength": 5.0
   }
  },
  "gas_project@1": {
@@ -1745,6 +2069,36 @@
   "params": {
    "everywhere": false,
    "strength": 0.3
+  }
+ },
+ "glow_look@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "body": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colour": [
+    1.0,
+    0.45,
+    0.12
+   ],
+   "end_colour": [
+    1.0,
+    0.1,
+    0.02
+   ],
+   "group": "",
+   "life": 0.0,
+   "radius": 0.005,
+   "shrink": 0.5,
+   "strength": 20.0
   }
  },
  "glue@1": {
@@ -2114,6 +2468,34 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "lightning@1": {
+  "inputs": [
+   "path"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "branch_length": 0.35,
+   "branches": 8,
+   "crawl": 1.0,
+   "detail": 7,
+   "end": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "jagged": 0.12,
+   "radius": 0.012,
+   "seed": 0,
+   "start": [
+    0.0,
+    0.0,
+    3.0
+   ],
+   "strikes": 8.0
+  }
  },
  "line@1": {
   "inputs": [],
@@ -3058,7 +3440,62 @@
    ]
   }
  },
+ "particle_kill@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "chance": 0.0,
+   "group": "",
+   "old": true,
+   "on_hit": false,
+   "outside": false,
+   "seed": 0,
+   "size": [
+    20.0,
+    20.0,
+    20.0
+   ]
+  }
+ },
  "particle_source@1": {
+  "inputs": [
+   "geometry",
+   "emitter"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "life": 2.0,
+   "life_spread": 0.5,
+   "normal_speed": 0.0,
+   "radius": 0.1,
+   "rate": 200.0,
+   "seed": 0,
+   "size": 0.01,
+   "spread": 0.5,
+   "velocity": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "particle_source@2": {
   "inputs": [
    "geometry",
    "emitter"
@@ -3103,6 +3540,157 @@
    ]
   }
  },
+ "particle_step@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drag": 0.0,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ]
+  }
+ },
+ "particle_streaks@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bend": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "group": "",
+   "length": 0.05,
+   "points": 4,
+   "taper": 1.0
+  }
+ },
+ "point_code@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "a": 0.1,
+   "b": 0.0,
+   "c": 0.0,
+   "code": "@P.z += $a * sin(@P.x * 6 + time * 2)",
+   "d": 0.0,
+   "group": ""
+  }
+ },
+ "point_math@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "attribute": "pscale",
+   "group": "",
+   "operation": "multiply",
+   "other": "",
+   "result": "",
+   "value": 1.0
+  }
+ },
+ "point_noise@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "attribute": "P",
+   "group": "",
+   "how": "add",
+   "kind": "vector",
+   "octaves": 2,
+   "seed": 0,
+   "size": 0.5,
+   "speed": 0.0,
+   "strength": 0.1
+  }
+ },
+ "point_remap@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "first": [
+    1.0,
+    0.9,
+    0.6
+   ],
+   "group": "",
+   "high": 1.0,
+   "last": [
+    0.2,
+    0.02,
+    0.0
+   ],
+   "low": 0.0,
+   "middle": [
+    1.0,
+    0.35,
+    0.05
+   ],
+   "result": "Cd",
+   "source": "age",
+   "strength": 1.0
+  }
+ },
+ "portal@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry",
+   "edge",
+   "surface"
+  ],
+  "params": {
+   "both_ways": false,
+   "direction": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "size": 0.9,
+   "to_direction": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "to_position": [
+    10.0,
+    0.0,
+    1.0
+   ],
+   "to_size": 0.0,
+   "turn": 0.0
+  }
+ },
  "pyro_preset@1": {
   "inputs": [],
   "outputs": [
@@ -3138,6 +3726,23 @@
   }
  },
  "pyro_preset@3": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "detail": 1.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "preset": "campfire",
+   "scale": 1.0
+  }
+ },
+ "pyro_preset@4": {
   "inputs": [],
   "outputs": [
    "objects"
@@ -3341,6 +3946,19 @@
    "density": 1000.0
   }
  },
+ "shell@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "detail": 12,
+   "distance": 0.1,
+   "fade": true
+  }
+ },
  "sim_begin@1": {
   "inputs": [
    "geometry",
@@ -3431,6 +4049,20 @@
    "columns": 24,
    "radius": 0.5,
    "rows": 12
+  }
+ },
+ "star_sky@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "band": 0.5,
+   "brightness": 1.0,
+   "colour": 0.6,
+   "density": 1.0,
+   "seed": 0,
+   "size": 0.05
   }
  },
  "tank@1": {

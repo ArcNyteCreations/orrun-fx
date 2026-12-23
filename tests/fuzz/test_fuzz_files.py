@@ -127,7 +127,7 @@ def test_every_setting_refuses_what_it_is_not():
             d["settings"][key] = bad
             _load_bytes(json.dumps(d).encode())
     e = Engine()
-    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("rigid_engine", "warp"), ("hair_engine", 0)):
+    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("cloth_unified_hung", 1), ("rigid_engine", "warp"), ("hair_engine", 0)):
         with pytest.raises(CommandError):
             e.set_settings(**{key: bad})
 

@@ -1,5 +1,5 @@
 {
- "api": "1.9",
+ "api": "1.10",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1165,6 +1165,12 @@
    "spacing": "optional",
    "tier": "optional"
   },
+  "create_effect": {
+   "kind": "required",
+   "name": "optional",
+   "position": "optional",
+   "size": "optional"
+  },
   "create_node": {
    "name": "optional",
    "params": "optional",
@@ -1785,6 +1791,32 @@
    "net": "required",
    "save": "optional"
   },
+  "flesh_info": {
+   "name": "required"
+  },
+  "flesh_part": {
+   "both": "optional",
+   "name": "required",
+   "part": "required",
+   "values": "optional"
+  },
+  "flesh_remove": {
+   "name": "required"
+  },
+  "flesh_set": {
+   "name": "required",
+   "settings": "optional",
+   "sliders": "optional"
+  },
+  "flesh_setup": {
+   "name": "required",
+   "quality": "optional"
+  },
+  "flesh_test": {
+   "frames": "optional",
+   "moves": "optional",
+   "name": "required"
+  },
   "flip_seam": {
    "garment": "required",
    "index": "required"
@@ -1983,6 +2015,7 @@
   },
   "list_assets": {},
   "list_bricks": {},
+  "list_effects": {},
   "list_fastener_styles": {},
   "list_joints": {},
   "list_light_presets": {

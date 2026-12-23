@@ -25,6 +25,8 @@ REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint 
 ENTRIES = ("sd_begin", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
            "nt_trial", "nt_energy", "nt_tri")
+RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
+                "nt_ride_place", "nt_ride_energy", "sd_advance")  # built only for cloth that carries rigid pieces
 
 # The Solid struct of solid.slang, in order (a test compares the two). "p" = device address, "i" int, "f" float.
 FIELDS = (
@@ -38,9 +40,10 @@ FIELDS = (
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
     ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
-    ("react_v", "p"), ("part", "p"), ("bricks", "p"),
+    ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
     ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"), ("lists", "i"),
+    ("n_ride", "i"), ("n_rpt", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
@@ -48,6 +51,7 @@ FIELDS = (
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
+RIDE, RB = 20, 128  # floats per rider and per rigid piece (solid.slang)
 FX_SCALE = float(2**32)  # reactions: impulses up to ~2e9 N s at 2^-32 resolution
 GX_SCALE = float(2**32)
 
@@ -105,6 +109,7 @@ class SolidCore:
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
         self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
+        self.advance = 2  # with rigid pieces: times the first guess is carried on past its bound (sd_advance)
         self._recs: dict = {}
         self._dirty = True
         self.ckpt = np.zeros(0, np.uint8)  # the GPU buffers at the last checkpoint (before_checkpoint)
@@ -199,6 +204,9 @@ class SolidCore:
         self._buf("part", np.zeros(SHAPE), np.float32)
         self.bricks = None
         self.n_part = 0
+        self._buf("ride", np.zeros(RIDE), np.float32)
+        self._buf("rb", np.zeros(RB), np.float32)
+        self.n_ride = self.n_rpt = 0
         self.n_cmesh_pts = 0
         self.grid: dict[str, Any] | None = None
         self.info = buffer(self.dev, 8 * 64 + 4 * 64)
@@ -224,7 +232,7 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "n_rpt": self.n_rpt, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
@@ -316,6 +324,26 @@ class SolidCore:
         if len(self.pin_p):
             self.b["pin_p"].copy_from_numpy(self.pin_p.ravel())
 
+    def set_riders(self, counts, body: np.ndarray, vertex: np.ndarray, local: np.ndarray) -> None:
+        """Rigid pieces solved together with the cloth (solid.slang "Rigid pieces"): rider ``i`` is the point ``local[i]``
+        (from the centre of mass, in the piece's frame) of piece ``body[i]`` (sorted), and holds cloth vertex
+        ``vertex[i]`` there; -1 is a point of the piece's surface that meets the colliders. ``counts``: riders per
+        piece. A held vertex loses its pin."""
+        if self.mode != "newton":
+            raise ValueError("rigid pieces need the solver's newton mode")
+        Kernels.get(self.rp, "solid.slang", RIDE_ENTRIES)
+        rows = np.zeros((max(len(body), 1), RIDE), np.float32)
+        rows[:len(body), 0], rows[:len(body), 1], rows[:len(body), 2:5] = body, vertex, local
+        self._buf("ride", rows, np.float32)
+        self._buf("rb", np.zeros((max(len(counts), 1), RB)), np.float32)
+        self.n_ride, self.n_rpt = len(counts), len(body)
+        pin_of = self.b["pin_of"].to_numpy().view(np.int32)[: self.m.n].copy()
+        held = np.asarray(vertex) >= 0
+        pin_of[np.asarray(vertex)[held]] = -2 - np.asarray(body)[held]
+        self.b["pin_of"].copy_from_numpy(pin_of)
+        self._drop_recordings()
+        self._dirty = True
+
     def set_grid(self, origin, dx: float, dims, velocity: np.ndarray, drag: float) -> None:
         """A coupled fluid's node velocities (dims x, y, z; x fastest): drag towards them, the opposite impulse
         collects in ``grid_impulse()``."""
@@ -369,7 +397,7 @@ class SolidCore:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
 
     def _recording(self, substeps: int, h: float):
-        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, bool(self.cmesh is not None and not self._cmesh_built),
+        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, self.n_ride, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
         if rec is not None:
@@ -388,18 +416,26 @@ class SolidCore:
             if nsp + npin:
                 rec.dispatch(self.k["sd_duals_begin"], nsp + npin, self._push(h, s, nsp, nsp + npin))
             rec.dispatch(self.k["sd_begin"], n, self._push(h, s, 0, n))
+            if self.n_ride:
+                rec.dispatch(self.k["sd_advance"], n, self._push(h, s, 0, n, 0))
+                rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n, 1))
             if self.smesh is not None:
                 if self._smesh_built or s > 0:
                     self.smesh.record_refit(rec)
                 else:
-                    self.smesh.record_build(rec, self.b["xd" if self.carry else "xs"], self.b["smesh_tri"], nt)
+                    self.smesh.record_build(rec, self.b["xd" if self.carry or self.n_ride else "xs"], self.b["smesh_tri"], nt)
             self._record_detect(rec, h, s, n, nt, ne)
+            if self.n_ride:
+                for a in range(1 + (self.advance if self.smesh is not None else 0)):
+                    if a:
+                        self._record_redetect(rec, h, s, n, nt, ne)
+                    rec.dispatch(self.k["sd_advance"], n, self._push(h, s, 0, n, 1))
+                    rec.dispatch(self.k["nt_ride_move"], 64 * self.n_ride, self._push(h, s, 0, self.n_ride, -1))
+                    rec.dispatch(self.k["nt_ride_place"], self.n_rpt, self._push(h, s, 0, self.n_rpt))
             if self.mode == "newton":
                 for it in range(self.newton_steps):
-                    if it and self.redetect and self.carry and self.smesh is not None:
-                        rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n))
-                        self.smesh.record_refit(rec)
-                        self._record_detect(rec, h, s, n, nt, ne)
+                    if (it and self.redetect and self.carry or self.n_ride) and self.smesh is not None:
+                        self._record_redetect(rec, h, s, n, nt, ne)
                     self._record_newton(rec, h, s, n)
                     if nsp + npin:
                         rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
@@ -417,9 +453,16 @@ class SolidCore:
         self._recs[key] = rec
         return rec, key
 
-    def _record_detect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
+    def _record_redetect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
+        """Contacts and bounds again, round where the solve has got to."""
+        rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n))
+        if self.smesh is not None:
+            self.smesh.record_refit(rec)
+        self._record_detect(rec, h, s, n, nt, ne, 1)
+
+    def _record_detect(self, rec, h: float, s: int, n: int, nt: int, ne: int, again: int = 0) -> None:
         big = max(n, nt, ne, 1)
-        rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
+        rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big, again))
         rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
         if self.smesh is not None and ne:
             rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
@@ -428,21 +471,38 @@ class SolidCore:
     def _record_newton(self, rec, h: float, s: int, n: int) -> None:
         """One Gauss-Newton step: gradient + block preconditioner, ``cg_iterations`` of PCG, truncated update."""
         k = self.k
+        nb, nr = self.n_ride, self.n_rpt  # rigid pieces in the same solve, and the points on them
+
+        def ride(name, threads, count, it=0, omega=1.0):
+            if nb:
+                rec.dispatch(k[name], threads, self._push(h, s, 0, count, it, omega))
+
         rec.dispatch(k["nt_grad"], n, self._push(h, s, 0, n))
         if len(self.m.tri):
             rec.dispatch(k["nt_tri"], len(self.m.tri), self._push(h, s, 0, len(self.m.tri)))
+        ride("nt_ride_points", nr, nr)
+        ride("nt_ride_grad", 64 * nb, nb)
+        ride("nt_ride_spread", nr, nr)
         rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 0))
         for _ in range(self.cg_iterations):
             rec.dispatch(k["nt_matvec"], n, self._push(h, s, 0, n))
+            ride("nt_ride_points", nr, nr, 1)
+            ride("nt_ride_matvec", 64 * nb, nb)
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 1))
-            rec.dispatch(k["nt_update"], n, self._push(h, s, 0, n))
+            rec.dispatch(k["nt_update"], n, self._push(h, s, 0, n), barrier=not nb)
+            ride("nt_ride_update", nb, nb)
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 2))
-            rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n))
+            rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n), barrier=not nb)
+            ride("nt_ride_update", nb, nb, 1)
+            ride("nt_ride_spread", nr, nr)
         # backtracking line search on the incremental potential (first trial that does not raise it; 0 = stay)
         rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 3))
         for j, a in enumerate(self.LINE_SEARCH):
             rec.dispatch(k["nt_trial"], n, self._push(h, s, 0, n, j, a))
-            rec.dispatch(k["nt_energy"], n, self._push(h, s, 0, n, 1))
+            ride("nt_ride_move", 64 * nb, nb, j, a)
+            ride("nt_ride_place", nr, nr, j)
+            rec.dispatch(k["nt_energy"], n, self._push(h, s, 0, n, 1), barrier=not nb)
+            ride("nt_ride_energy", 64 * nb, nb)
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 4))
 
     def step(self, dt: float, substeps: int = 1) -> None:

@@ -45,6 +45,7 @@ from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS, RetopoComman
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
+from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS, AnimTools
 from ..rig.anim_commands import ANIM_COMMANDS, ANIM_READS, SKEL_COMMANDS, AnimCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
@@ -100,6 +101,7 @@ from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
+from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
@@ -501,8 +503,8 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands,
+class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
@@ -984,7 +986,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
         top,bottom, weld_strength in N per metre of seam (0 = never lets go), velocity; rigid boxes hit it).
         gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
-        combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; see describe_params);
+        combustion: ignition, burn_rate, heat, soot, flame_lifetime, flame_brightness, expansion, turbulence; see describe_params);
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
@@ -1183,7 +1185,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             elif isinstance(obj, Character) and param == "blend":
                 if value not in POSE_BLENDS:
                     raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
-            elif isinstance(obj, Character) and param in ("muscles", "activation"):
+            elif isinstance(obj, Character) and param in ("muscles", "activation", "layers", "contacts", "live"):
                 try:
                     value = getattr(character_from_dict({"name": name, "package": obj.package, param: value}), param)
                 except (TypeError, KeyError, ValueError, AttributeError) as e:
@@ -1886,6 +1888,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
+                        "flame_brightness": d.flame_brightness,
                         "fps": self.scene.settings.fps,
                         "burns": "flame" in sim.solvers["gas"].gas.channels, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -2600,6 +2603,14 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             return Geometry()
         return bundle_to_geometry(value)
 
+    def effect_outputs(self) -> list[str]:
+        """The Effect Output nodes that have something wired in: what they carry is drawn in the viewport and in
+        renders whatever node is displayed (docs/EFFECTS.md)."""
+        g = self.scene.graph
+        wired = {e["to"] for e in g.get("links", ())}
+        return [k for k, n in g["nodes"].items()
+                if n["type"] == "effect_output" and k in wired and not n.get("flags", {}).get("bypass")]
+
     def field(self, node: str, frame: float = 0.0, graph: dict | None = None):
         """The FieldModel a field node outputs (its ``field`` wire), or None for any other node or an error. For
         the UI's live field view; safe from another thread, like ``geometry``."""
@@ -3172,6 +3183,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
+                        "flame_brightness": d.flame_brightness,
                         "fps": self.scene.settings.fps,
                         "burns": _burns(baked[picked[-1]]), "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -3354,7 +3366,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:
-            if not self.scene.object_names():
+            if not self.scene.object_names() and not self.effect_outputs():  # (effects alone play too)
                 raise CommandError("scene is empty")
             try:
                 self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
@@ -3590,6 +3602,8 @@ for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node network
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
 for _name in TERRAIN_COMMANDS:  # the terrain generator: building a tile is one undo step, the rest only read
     setattr(Engine, _name, _guarded(mutates=_name not in TERRAIN_READS)(getattr(Engine, _name)))
+for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in EFFECT_READS)(getattr(Engine, _name)))
 for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
@@ -3630,6 +3644,8 @@ for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; sea
     setattr(Engine, _name, _guarded(mutates=_name not in SCRIPT_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
+for _name in TOOL_COMMANDS:  # drag to pose, live in-betweens, layers, the physics ghost, motion scores
+    setattr(Engine, _name, _guarded(mutates=_name not in TOOL_READS)(getattr(Engine, _name)))
 for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/channel edit is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
@@ -3644,12 +3660,12 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
