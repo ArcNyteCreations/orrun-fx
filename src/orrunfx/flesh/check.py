@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from .pose import rot
+from .tissue import EDGE
 
 # joint, axis (world, at rest; "hinge" = the elbow's own), degrees or what decides them (``_degrees``)
 MOVES = {
@@ -29,6 +30,7 @@ FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
         "front": ("clavicular_part_of_deltoid", "coracobrachialis"),
         "elbow": ("long_head_of_biceps_brachii", "short_head_of_biceps_brachii", "brachialis__s1", "brachialis__s2", "brachioradialis"),
         "squat": ("rectus_femoris", "vastus_lateralis", "vastus_medialis", "vastus_intermedius")}  # fmt: skip
+THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "volume_pct": 2.0, "muscle_pct": 5.0}
@@ -117,7 +119,9 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
         first = pose(sk, move, 1.0)
         root = solver._follow(first)
         x = solver.model.pose(np.linalg.inv(root) @ first)[0] @ root[2, :3] + root[2, 3]
-        solver.floor = float(x.min()) + LIES[move]
+        bone = np.unique(solver.model.tet)
+        bone = bone[(solver.model.hold[bone] > 0) & (solver.model.hold[bone] != EDGE)]
+        solver.floor = float(min(x.min() + LIES[move], x[bone].min() - THIN))  # flesh thinner than that gives what it can
     solver.set_pose(first)
     solver.step_frame()
     worst, ms = 0.0, []
