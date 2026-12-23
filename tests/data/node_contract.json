@@ -5111,6 +5111,21 @@
    "size": 0.0
   }
  },
+ "plant_react@1": {
+  "inputs": [
+   "geometry",
+   "by"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "how": "away",
+   "most": 40.0,
+   "reach": 1.5,
+   "soft": 0.6
+  }
+ },
  "plant_season@1": {
   "inputs": [
    "plant",
@@ -5157,6 +5172,26 @@
    "plant"
   ],
   "params": {}
+ },
+ "plant_wind@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bend": 1.0,
+   "branches": 1.0,
+   "gust_size": 30.0,
+   "gusts": 0.5,
+   "leaves": 1.0,
+   "most_own": 60,
+   "own_within": 8.0,
+   "poses": 4,
+   "speed": 5.0,
+   "way": 0.0
+  }
  },
  "point_code@1": {
   "inputs": [

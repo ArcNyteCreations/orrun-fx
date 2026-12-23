@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 READS = {"scene_camera"}
-MAY_READ = {"scatter_things": ("cull", "fade_to"), "grow_plants": ("by_camera",), "plant_community": ("by_camera",)}  # only with one of these settings on
+MAY_READ = {"scatter_things": ("cull", "fade_to"), "grow_plants": ("by_camera",), "plant_community": ("by_camera",), "plant_wind": ("own_within",)}  # only with one of these settings on
 FINAL = "scene_final"
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
 

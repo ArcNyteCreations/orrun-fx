@@ -657,5 +657,40 @@ class _OnLine:
         return np.stack([x, y, self.P[i, 2]], 1), np.tile([0.0, 0.0, 1.0], (len(x), 1)), {}
 
 
+# -- motion ----------------------------------------------------------------------------------------------------------
+@geo_node("plant_wind", "Wind in Plants", options={"speed": num("Wind", 5.0, 0.0, 100.0, (0.0, 25.0), "m/s", "2 a light breeze, 5 leaves and twigs move, 10 whole branches, 20 a storm", 0.5, 1), "way": num("Blows towards", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
+          "gusts": num("Gusts", 0.5, 0.0, 1.0, (0.0, 1.0)), "gust_size": num("Between gusts", 30.0, 0.1, 1e5, (2.0, 200.0), "m", step=1.0, dec=1), "bend": num("Bend", 1.0, 0.0, 10.0, (0.0, 3.0), help="How much whole plants give"), "branches": num("Branches", 1.0, 0.0, 10.0, (0.0, 3.0)),
+          "leaves": num("Leaves", 1.0, 0.0, 10.0, (0.0, 3.0), help="Flutter"), "poses": whole("Shared poses", 4, 1, 64, (1, 12), "How many moments of its sway each shape has at once. More looks livelier and takes longer"),
+          "own_within": num("Own pose within", 8.0, 0.0, 1e4, (0.0, 50.0), "m", "Plants this near the camera each move on their own"), "most_own": whole("Own poses at most", 60, 0, 100_000, (0, 500))},
+          geos=(GEO,), category="plants", copies=True, timed=lambda p: p.get("speed", 1) > 0, summary="{speed} towards {way}")  # fmt: skip
+def _wind(G, S, p, ctx):
+    """Wind through plants: trunks bend from the foot, branches sway, leaves flutter, and gusts run over the land. Works on
+    anything scattered, and on a single plant standing on its foot."""
+    from ..plants.motion import Wind, blow
+
+    g = G["geometry"]
+    if not g.count("point") or p["speed"] <= 0:
+        return g
+    w = Wind(p["speed"], p["way"], p["gusts"], p["gust_size"], p["bend"], p["branches"], p["leaves"])
+    return blow(g, w, ctx.frame / max(ctx.fps, 1e-6), p["poses"], tuple(ctx.view["eye"]) if ctx.view else None, p["own_within"], p["most_own"])
+
+
+@geo_node("plant_react", "Plants React", options={"reach": num("Within", 1.5, 0.0, 1e5, (0.1, 20.0), "m"), "how": pick("They lean", ("away", "towards", "not at all"), "away"), "most": num("At most", 40.0, 0.0, 90.0, (0.0, 90.0), "°", step=1.0, dec=0),
+          "soft": num("Soft edge", 0.6, 0.0, 1.0, (0.0, 1.0))}, geos=(GEO, Socket("by", "geometry")), category="plants", copies=True, summary="{how} within {reach}")  # fmt: skip
+def _react(G, S, p, ctx):
+    """Plants that notice someone: they lean away from (or towards) whatever is wired into 'by', a character, an animal, a light,
+    and each one's ``near`` (0 to 1) can drive its look, so leaves can glow or change colour as someone comes."""
+    from ..plants.motion import react
+
+    g, by = G["geometry"], G.get("by")
+    I.need_copies(g, "Plants React")
+    if by is None or not g.count("point"):
+        return g
+    B = np.asarray(I.real(by).P, float)
+    if len(B) > 20_000:
+        B = B[:: len(B) // 20_000 + 1]
+    return react(g, B, p["reach"], 0.0 if p["how"] == "not at all" else p["most"], "towards" if p["how"] == "towards" else "away", p["soft"])[0]
+
+
 NODES = ("plant", "plant_change", "plant_blend", "plant_trim", "plant_season", "grow_plant", "plant_vine", "climate", "climate_area", "climate_ground", "grow_plants", "plant_community",
-         "dead_wood", "life_sign", "footprints")  # fmt: skip
+         "dead_wood", "life_sign", "footprints", "plant_wind", "plant_react")  # fmt: skip
