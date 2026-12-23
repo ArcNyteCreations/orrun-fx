@@ -21,13 +21,13 @@ public struct Air
 float sq(float a) { return a * a; }
 float fade(float t) { return t >= 1.0 ? 0.0 : sq(1.0 - t * t); }  // 1 at 0, 0 from 1 on, smooth at both
 
-float3 gusts(float* f, float3 q, float rate)
+float3 gusts(float* f, float3 q, float phase)
 {
     float3 s = float3(0.0);
     for (int m = 0; m < WAVES; m++)
     {
         float* w = f + HEAD + WAVE * m;
-        float c = cos(w[0] * q.x + w[1] * q.y + w[2] * q.z + w[3] + w[7] * rate);
+        float c = cos(w[0] * q.x + w[1] * q.y + w[2] * q.z + w[3] + w[7] * phase);
         s += c * float3(w[4], w[5], w[6]);
     }
     return s;
@@ -62,7 +62,6 @@ public Air force_air(float* f, float3 p, int who, int row, int less, int only)
     Air a;
     a.u = float3(0.0); a.w = 0.0; a.stir = 0.0;
     int n = int(f[0]);
-    float t = f[1];
     for (int k = 0; k < n; k++)
     {
         float* r = f + HEAD + WAVE * WAVES + REC * k;
@@ -92,9 +91,9 @@ public Air force_air(float* f, float3 p, int who, int row, int less, int only)
             else if (shape == 2) edge = fade(length(d) / radius);
             u = speed * axis;
             if (r[16] > 0.0)
-                u += abs(speed) * r[16] * gusts(f, (around - axis * (r[12] * t)) * r[17] + r[18], r[19] * t);
+                u += abs(speed) * r[16] * gusts(f, around * r[17] - axis * r[49] + r[18], r[19]);
         }
-        else if (kind == 4) u = r[12] * gusts(f, around * r[17] + r[18], r[19] * t);
+        else if (kind == 4) u = r[12] * gusts(f, around * r[17] + r[18], r[19]);
         else
         {
             float x = s / radius, b = 1.0 + x * x;
@@ -104,15 +103,14 @@ public Air force_air(float* f, float3 p, int who, int row, int less, int only)
             if (reach > 0.0) edge = fade(s / reach);
             float tall = r[15];
             if (tall > 0.0) edge *= smoothstep(-0.1, 0.0, h / tall) * (1.0 - smoothstep(0.8, 1.0, h / tall));
-            if (r[16] > 0.0) u += abs(r[12]) * swirl * r[16] * gusts(f, around * r[17] + r[18], r[19] * t);
+            if (r[16] > 0.0) u += abs(r[12]) * swirl * r[16] * gusts(f, around * r[17] + r[18], r[19]);
         }
         edge *= share_of(r, h, s, length(d));
         if (edge <= 0.0) continue;
         a.u += edge * wt * u;
-        float firm = min(abs(wt), 1.0);
-        float hold = firm * (1.0 - sq(sq(1.0 - edge)));  // full drag through most of the force, none at its edge
+        float hold = 1.0 - sq(sq(1.0 - edge));  // full drag through most of the force, none at its edge
         a.w = max(a.w, hold * r[3]);
-        a.stir = max(a.stir, firm * edge * r[20]);
+        a.stir = max(a.stir, edge * r[20]);
     }
     return a;
 }
@@ -152,7 +150,6 @@ public Act force_act(float* f, float3 p, float3 v, int who, int row)
     Act o;
     o.a = float3(0.0); o.c = 0.0; o.spin = float3(0.0);
     int n = int(f[0]);
-    float t = f[1];
     for (int k = 0; k < n; k++)
     {
         float* r = f + HEAD + WAVE * WAVES + REC * k;
@@ -172,7 +169,7 @@ public Act force_act(float* f, float3 p, float3 v, int who, int row)
         else if (kind == 3)
         {
             a = r[38] * (from == 3 ? axis : src / max(far, r[11]));
-            if (r[16] > 0.0) a += abs(r[38]) * r[16] * gusts(f, (r[44] != 0.0 ? p : d) * r[17] + r[18], r[19] * t);
+            if (r[16] > 0.0) a += abs(r[38]) * r[16] * gusts(f, (r[44] != 0.0 ? p : d) * r[17] + r[18], r[19]);
         }
         else if (kind == 6) a = -r[39] * (1.0 - r[40] / max(far, max(r[40], 1.0e-6) * 1.0e-3)) * src;
         else if (kind == 7) o.spin += share * r[43] * axis;

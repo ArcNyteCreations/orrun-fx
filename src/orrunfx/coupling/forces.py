@@ -33,11 +33,12 @@ SHAPE = {"everywhere": 0, "beam": 1, "ball": 2}
 # floats of the buffer: a head (count, time, waves, where the weights start, weights per row), the gust waves, REC floats per
 # force, then the weights, a row per object:
 # 0 kind, 1 who feels it, 2 shape, 3 grip, 4-6 position, 7 reach (0: none), 8-10 axis, 11 radius, 12 speed, 13 inflow,
-# 14 lift, 15 height, 16 gusts, 17 1 / gust size, 18 gust seed offset, 19 gust rate, 20 stir, 21 tan(spread),
+# 14 lift, 15 height, 16 gusts, 17 1 / gust size, 18 gust seed offset, 19 gust phase, 20 stir, 21 tan(spread),
 # 24 pole strength [T m^2], 25 half length, 26 pole softening^2, 27 boost (negative: repels), 28 largest acceleration,
 # 29 its place in the rows of weights, 30 zone, 31 side, 32 falloff, 33 near, 34 far, 35 across near, 36 across far,
 # 37 across falloff, 38 push, 39 stiffness, 40 rest length, 41 damping [1/s], 42 drag [1/m], 43 bend [1/s], 44 gusts keep
-# still in the world, 45 what it acts from, 46 moves bodies, 47 turns them, 48 slip
+# still in the world, 45 what it acts from, 46 moves bodies, 47 turns them, 48 slip,
+# 49 how many gust sizes the wind has carried its gusts
 HEAD, WAVE, WAVES, REC = 8, 8, 8, 52
 MU0 = 4.0e-7 * math.pi
 SATURATION = 1.71e6  # A/m, magnetisation of saturated iron
@@ -111,7 +112,43 @@ def pose(p: dict, frames: dict | None = None) -> tuple[np.ndarray, np.ndarray]:
     return x, R
 
 
-def record(p: dict, x: np.ndarray, R: np.ndarray, place: int = 0) -> np.ndarray:
+def gust_rates(p: dict) -> np.ndarray:
+    """How fast a force's gusts are carried along [gust sizes / s] and change by themselves [1/s]."""
+    size = max(float(p["gust_size"]), 1e-3)
+    own = 2.0 * abs(float(p["speed"])) / size if p["type"] in ("vortex", "turbulence") else 0.0
+    return np.array([float(p["speed"]) / size if p["type"] == "wind" else 0.0, float(p["churn"]) + own])
+
+
+class GustClock:
+    """What ``gust_rates`` add up to since the shot began. With a keyframed speed the rates change, and rate times time would
+    race through the gusts; the sum is over a fixed grid of times, so it is the same however the run got there."""
+
+    PER_FRAME = 4
+
+    def __init__(self, f: ForceObject, fps: float):
+        from ..core.animation import split_channel
+
+        self.f, self.step = f, 1.0 / (self.PER_FRAME * fps)
+        self.keyed = any(keys and split_channel(c)[0] in ("speed", "gust_size", "churn") for c, keys in (f.anim or {}).items())
+        self.rates = [self._rate(0)]
+        self.sums = [np.zeros(2)]
+
+    def _rate(self, k: int) -> np.ndarray:
+        return gust_rates(at_frame(self.f, k / self.PER_FRAME))
+
+    def at(self, t: float) -> np.ndarray:
+        if not self.keyed or t <= 0.0:
+            return self.rates[0] * t
+        k = int(t / self.step + 1e-6)
+        while len(self.sums) < k + 2:
+            self.rates.append(self._rate(len(self.rates)))
+            self.sums.append(self.sums[-1] + 0.5 * self.step * (self.rates[-2] + self.rates[-1]))
+        part = t / self.step - k
+        return self.sums[k] + part * (self.sums[k + 1] - self.sums[k])
+
+
+def record(p: dict, x: np.ndarray, R: np.ndarray, place: int = 0, drift=(0.0, 0.0)) -> np.ndarray:
+    """``drift``: a ``GustClock``'s sums now."""
     r = np.zeros(REC)
     radius = max(float(p["radius"]), 1e-4)
     size = max(float(p["gust_size"]), 1e-3)
@@ -120,7 +157,7 @@ def record(p: dict, x: np.ndarray, R: np.ndarray, place: int = 0) -> np.ndarray:
     r[4:7], r[7], r[8:11], r[11] = x, p["reach"], R[:, 2], radius
     r[12], r[13], r[14], r[15] = p["speed"], p["inflow"], p["lift"], p["height"]
     r[16], r[17], r[18] = p["gusts"], 1.0 / size, 7.31 * (int(p["seed"]) % 997)
-    r[19] = p["churn"] + (2.0 * abs(float(p["speed"])) / size if p["type"] in ("vortex", "turbulence") else 0.0)
+    r[49], r[19] = drift
     r[20], r[21] = p["stir"], math.tan(math.radians(p["spread"]))
     r[28], r[29] = MAX_PULL, place
     r[30], r[31] = ZONE[p["zone"]], SIDE[p["side"]]
@@ -176,7 +213,7 @@ def _weight(wt, r: np.ndarray):
     return 1.0 if wt is None else wt[..., int(r[29])]
 
 
-def air_at(recs: np.ndarray, t: float, x: np.ndarray, who: int, wt=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def air_at(recs: np.ndarray, x: np.ndarray, who: int, wt=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Air of the forces ``who`` feels at points ``x``: velocity (n, 3), drag weight (n,), stirring rate (n,). ``wt``: the
     points' weights (``ForceField.weights``)."""
     x = np.asarray(x, float).reshape(-1, 3)
@@ -200,9 +237,9 @@ def air_at(recs: np.ndarray, t: float, x: np.ndarray, who: int, wt=None) -> tupl
                 edge = _fade(np.linalg.norm(d, axis=1) / r[11])
             u = speed[:, None] * axis
             if r[16] > 0.0:
-                u = u + (np.abs(speed) * r[16])[:, None] * gusts(((x if r[44] else d) - axis * (r[12] * t)) * r[17] + r[18], r[19] * t)
+                u = u + (np.abs(speed) * r[16])[:, None] * gusts((x if r[44] else d) * r[17] - axis * r[49] + r[18], r[19])
         elif r[0] == 4:
-            u = r[12] * gusts((x if r[44] else d) * r[17] + r[18], r[19] * t)
+            u = r[12] * gusts((x if r[44] else d) * r[17] + r[18], r[19])
         else:
             q = s / r[11]
             b = 1.0 + q * q
@@ -214,10 +251,10 @@ def air_at(recs: np.ndarray, t: float, x: np.ndarray, who: int, wt=None) -> tupl
             if r[15] > 0.0:
                 edge = edge * _smooth(-0.1, 0.0, h / r[15]) * (1.0 - _smooth(0.8, 1.0, h / r[15]))
             if r[16] > 0.0:
-                u = u + (abs(r[12]) * swirl * r[16])[:, None] * gusts((x if r[44] else d) * r[17] + r[18], r[19] * t)
+                u = u + (abs(r[12]) * swirl * r[16])[:, None] * gusts((x if r[44] else d) * r[17] + r[18], r[19])
         edge = edge * _share(r, d, h, s, np.linalg.norm(d, axis=1))
         w = np.broadcast_to(np.asarray(_weight(wt, r), float), len(x))
-        hold = np.minimum(np.abs(w), 1.0)
+        hold = w != 0.0  # a weight is a share of the air's speed; what is left out feels no air at all
         U += (edge * w)[:, None] * u
         W = np.maximum(W, (1.0 - (1.0 - edge) ** 4) * r[3] * hold)
         S = np.maximum(S, edge * r[20] * hold)
@@ -229,7 +266,7 @@ def slip_at(recs: np.ndarray, x: np.ndarray, who: int, wt=None) -> np.ndarray:
     out = np.zeros(len(x))
     for r in recs:
         if r[48] > 0.0:
-            out = np.maximum(out, r[48] * np.minimum(air_at(r[None], 0.0, x, who, wt)[1] / max(r[3], 1e-9), 1.0))
+            out = np.maximum(out, r[48] * np.minimum(air_at(r[None], x, who, wt)[1] / max(r[3], 1e-9), 1.0))
     return out
 
 
@@ -248,7 +285,7 @@ def _magnet(r: np.ndarray, d: np.ndarray, axis: np.ndarray) -> np.ndarray:
     return np.where(size > 1e-12, r[27] * edge * m / (1.0 + m / SATURATION) / IRON, 0.0)[:, None] * grad
 
 
-def act_at(recs: np.ndarray, t: float, x: np.ndarray, v: np.ndarray, who: int, wt=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def act_at(recs: np.ndarray, x: np.ndarray, v: np.ndarray, who: int, wt=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """What the forces that act on mass do to it at points ``x`` with velocities ``v``: acceleration (n, 3) [m/s^2], damping
     (n,) [1/s] and the turning rate of its path (n, 3) [1/s]. ``kick`` applies them."""
     x = np.asarray(x, float).reshape(-1, 3)
@@ -268,7 +305,7 @@ def act_at(recs: np.ndarray, t: float, x: np.ndarray, v: np.ndarray, who: int, w
         elif r[0] == 3:
             a = r[38] * (np.broadcast_to(axis, d.shape) if r[45] == 3 else src / np.maximum(far, r[11])[:, None])
             if r[16] > 0.0:
-                a = a + abs(r[38]) * r[16] * gusts((x if r[44] else d) * r[17] + r[18], r[19] * t)
+                a = a + abs(r[38]) * r[16] * gusts((x if r[44] else d) * r[17] + r[18], r[19])
         elif r[0] == 6:
             a = -r[39] * (1.0 - r[40] / np.maximum(far, max(r[40], 1e-6) * 1e-3))[:, None] * src
         else:
@@ -305,7 +342,7 @@ class ForceField:
         self.time = 0.0
         self.recs = np.zeros((0, REC))
         # not walked by checkpoints: made from the scene
-        self._in = SimpleNamespace(forces=list(forces), bufs={}, gas=None, gas_who=0, water=None,
+        self._in = SimpleNamespace(forces=list(forces), clocks=[GustClock(f, self.fps) for f in forces], bufs={}, gas=None, gas_who=0, water=None,
                                    rows={o.name: i + 2 for i, o in enumerate(things)}, table=weight_table(forces, things))
         self.advance(0.0)
 
@@ -316,7 +353,7 @@ class ForceField:
         for k, f in enumerate(self._in.forces):
             p = at_frame(f, self.time * self.fps)
             if p["on"]:
-                rows.append(record(p, *pose(p, frames), k))
+                rows.append(record(p, *pose(p, frames), k, self._in.clocks[k].at(self.time)))
         self.recs = np.array(rows).reshape(-1, REC)
         self._upload()
 
@@ -407,7 +444,7 @@ class ForceField:
             if q[0] == 2:
                 a = q[11] / 2.0  # the softened pole's field peaks within half a radius of it
                 near = np.array([q[4:7] + s * (q[25] + k * a) * q[8:11] for s in (-1, 1) for k in (0.25, 0.5, 1.0, 1.5)])
-                most = 2.0 * np.linalg.norm(act_at(q[None], self.time, near, 0 * near, who)[0], axis=1).max()
+                most = 2.0 * np.linalg.norm(act_at(q[None], near, 0 * near, who)[0], axis=1).max()
             elif q[0] == 3:
                 most = abs(q[38]) * (1.0 + 3.0 * q[16])
             elif q[0] == 6:
@@ -419,11 +456,11 @@ class ForceField:
         return float(top)
 
     def air(self, x: np.ndarray, who: int, rows=PLAIN) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return air_at(self.recs, self.time, x, who, self.weights(rows))
+        return air_at(self.recs, x, who, self.weights(rows))
 
     def act(self, x: np.ndarray, v: np.ndarray, who: int, rows=PLAIN) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``act_at`` for points of these rows; ``kick`` applies it."""
-        return act_at(self.recs, self.time, x, v, who, self.weights(rows))
+        return act_at(self.recs, x, v, who, self.weights(rows))
 
     def pull(self, x: np.ndarray, who: int, rows=IRON_ROW) -> np.ndarray:
         """The acceleration alone, of what is at rest."""
@@ -465,11 +502,11 @@ class ForceField:
         of the records that must not be 0."""
         x, wt = np.asarray(x, float).reshape(-1, 3), self.weights(rows)
         recs = self.recs if only is None else self.recs[self.recs[:, only] != 0.0]
-        u, w, _ = air_at(recs, self.time, x, who, wt) if points is None or np.ndim(rows) or only is not None else points.air(x, rows)
+        u, w, _ = air_at(recs, x, who, wt) if points is None or np.ndim(rows) or only is not None else points.air(x, rows)
         inside = ~self.outside_gas(x, who)
         if inside.any():
             rest = recs[(recs[:, 1].astype(int) & FEELS["smoke"]) == 0]
-            u[inside], w[inside], _ = air_at(rest, self.time, x[inside], who, wt[inside] if np.ndim(rows) else wt)
+            u[inside], w[inside], _ = air_at(rest, x[inside], who, wt[inside] if np.ndim(rows) else wt)
         return u, w
 
 
@@ -510,6 +547,12 @@ def weight_table(forces, things) -> np.ndarray:
             names = pulled(f)  # a solid by its material; loose material, water, cloth and hair only when named
             out[:, k] *= [0.0, 1.0, *(float(o.name in names or (hasattr(o, "sound_material") and is_iron(o))) for o in things)]
     return out
+
+
+def feels(f: ForceObject, objects) -> bool:
+    """Whether cloth, hair or loose material of ``objects`` can feel a force at all: weighed at 0, or not named by a magnet,
+    it does not."""
+    return bool(f.on and len(objects) and weight_table([f], objects)[2:].any())
 
 
 def lengths(f: ForceObject) -> tuple[str, ...]:

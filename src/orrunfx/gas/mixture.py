@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from ..coupling.forces import FEELS
 from ..coupling.sediment import GRAIN, ICE, QUARTZ
 from .tiles import TILE_VOXELS
 
@@ -80,21 +81,29 @@ class Mixture:
     def _args(self, solver, src, dt: float, share: float):
         g, b = solver.grid, self._in.bufs
         core = src.solver.c
+        who = FEELS["water" if src.kind == 1 else "sand"]
+        blown = self.wind is not None and self.wind.has_air(who)
         side = src.side * (FILL if g.dx < 2.0 * src.side else 1.0)
         p = (core.bufs["x"], core.bufs["v"], core.bufs[src.tag], src.buf, b.pmap, b.acc, b.tiles, g["u"], g["v"], g["w"],
              g["solid"], g["su"], g["sv"], g["sw"], b.dv, b.stats)
         # a larger cube holds more, at the material's density: only then is it as full as what it stands for
         s = (side, side**3, dt, share, self.density, AIR_VISCOSITY, 2.0**40 / g.dx**3,
              2.0**34 / (self.density * g.dx**3))
-        from ..coupling.forces import FEELS
+        return p, s, (core.n, src.kind, b.n, src.place, who if blown else 0, len(src.rec) - 1)
 
-        who = FEELS["water" if src.kind == 1 else "sand"]
-        blown = self.wind is not None and self.wind.has_air(who)
-        if blown and src.kind == 0 and src.solver.bodies:  # water's bodies share one record: its spray has weight 1
-            rows = np.array([self.wind.row(b) for b in src.solver.bodies], np.float32)
-            if not np.array_equal(src.rec[:, 3], rows):
-                src.rec[:, 3], src.buf = rows, None
-        return p, s, (core.n, src.kind, b.n, src.place, who if blown else 0)
+    def _weigh(self, src) -> None:
+        """Write whose weights the forces take for a source's particles into its records."""
+        if self.wind is None:
+            return
+        if src.kind == 1:  # water's bodies share one record; after it, which particles are whose: first, end, row
+            rows = [(a, b, self.wind.row(n), 0.0) for n, (a, b) in src.solver.ranges.items()]
+            rec = np.array([src.rec[0], *rows], np.float32)
+        else:
+            rec = src.rec.copy()
+            if src.solver.bodies:
+                rec[:, 3] = [self.wind.row(b) for b in src.solver.bodies]
+        if not np.array_equal(rec, src.rec):
+            src.rec, src.buf = rec, None
 
     def force(self, solver, pl, dt: float) -> None:
         """Drag between the air and loose material, and the sums ``walls`` reads. ``dt`` is how long the velocity
@@ -112,6 +121,7 @@ class Mixture:
         r.k.update(Kernels.get(r.rp, "gas_mix.slang", ENTRIES))
         for k, s in enumerate(srcs):
             s.place = k
+            self._weigh(s)
             if s.buf is None:
                 s.buf = r.buffer(0, s.rec)
         marks = r.buffer(0, np.zeros(g.capacity, np.uint32))

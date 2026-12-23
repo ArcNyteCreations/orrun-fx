@@ -31,7 +31,7 @@ nodes through **Feel Forces** (there a force that rides on a box stands where it
 | Near, Falloff, Far | Whole up to Near, then `1 / (1 + metres past Near) ^ Falloff`, nothing past Far (0: no end) |
 | Near, Falloff, Far across | The same across a tube [m] or cone [degrees] |
 | Side | Both sides of it, only in front, or only behind |
-| Weights | How strongly named objects feel it: `flag 0.5, crate 0, * 2`. `*` is everything else; below 0 turns it round |
+| Weights | How strongly named objects feel it: `flag 0.5, crate 0, * 2`. `*` is everything else; below 0 turns it round. For moving air it is a share of its speed |
 | Moves, Turns | Whether solid bodies are pushed along, and whether they are spun |
 | Seed | Another pattern of the same noise |
 | Felt by | One switch per kind of simulation |

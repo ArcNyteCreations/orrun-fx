@@ -1718,6 +1718,8 @@ class Graph:
             res.warnings.append(f"{maker}: expressions of a force are read once, at the first frame; keyframe it to change it "
                                 "during the shot")
         keys = {}
+        starts = {name: float(self._start(n, name)[0]) for name in lengths(f)}
+        grown = {name: getattr(f, name) / at for name, at in starts.items() if at}  # by a later node that scaled the force
         for chan, k in n.get("anim", {}).items():
             name = A.split_channel(chan)[0]
             if chan in n.get("expr", {}):
@@ -1726,10 +1728,10 @@ class Graph:
                 res.warnings.append(f"{maker}: its position is keyframed and moved by a later node; the keyframes are left out")
                 continue
             keys[chan] = copy.deepcopy(k)
-            if name in lengths(f):  # a later node may have scaled the force
-                start = float(self._start(n, name)[0])
-                if start and abs(getattr(f, name) / start - 1.0) > 1e-9:
-                    self._scale_keys(keys[chan], getattr(f, name) / start)
+            if name in starts:  # one that starts at 0 says nothing of the scale: the others do
+                by = grown.get(name, next(iter(grown.values()), 1.0))
+                if abs(by - 1.0) > 1e-9:
+                    self._scale_keys(keys[chan], by)
         return replace(f, anim=keys) if keys else f
 
     @staticmethod

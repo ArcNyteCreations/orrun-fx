@@ -77,7 +77,9 @@ def resolve_cloth_backend(scene: Scene, requested: str | None = None, preview: b
     if any(r["source"] == "cloth" and r["target"] == "hair" and r.get("mode", "lagged") == "lagged"
            for r in scene.coupling):
         return "vbd"  # hair pushing back on cloth (a hood resting on the hair): ZOZO would keep it one way (#365)
-    if any(f.on and f.cloth and (f.type != "magnet" or f.pulls) for f in getattr(scene, "forces", ())):
+    from ..coupling.forces import feels
+
+    if any(f.cloth and feels(f, [*scene.garments, *scene.straps]) for f in getattr(scene, "forces", ())):
         return "vbd"  # wind from force objects (docs/FORCES.md), which ZOZO does not take
     sources = {r["source"] for r in scene.coupling if r["target"] == "cloth"}
     two_way = any(o.solver in sources and not isinstance(o, AnimatedBox) for o in scene.colliders())

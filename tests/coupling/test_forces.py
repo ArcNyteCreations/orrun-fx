@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -652,3 +653,80 @@ def test_a_resumed_run_equals_a_straight_one(vulkan):
         sim.step()
     for p, q in zip(state(a), state(b), strict=True):
         assert np.array_equal(p, q)
+
+
+def test_a_weight_on_wind_is_a_share_of_its_speed():
+    flag, box = MpmBody("flag"), MpmBody("box")
+    field = F.ForceField([wind(8.0, weights="flag 0.5, box 0")], things=[flag, box])
+    x = np.zeros((1, 3))
+    (u, w, _), (_, none, _) = (field.air(x, F.FEELS["cloth"], field.row(o)) for o in (flag, box))
+    assert np.allclose(u, (4.0, 0, 0)) and w[0] == 1.0 and none[0] == 0.0
+
+
+def test_keyframed_speed_does_not_race_through_the_gusts(monkeypatch):
+    """The gusts' phase is the sum of the rate over time (here 8 to 16 a second in the 11th second), however the run got there."""
+    def make():
+        return F.ForceField([ForceObject("t", type="turbulence", speed=2.0, gust_size=0.5, anim={"speed": [[240, 2.0, "linear"], [264, 4.0, "linear"]]})])
+
+    a, b = make(), make()
+    phases = []
+    for t in np.arange(0, 12.0, 0.11):
+        a.advance(t)
+        phases.append(a.recs[0, 19])
+    b.advance(t)
+    assert b.recs[0, 19] == a.recs[0, 19]
+    steps = np.diff(phases) / 0.11
+    assert steps.min() > 7.9 and steps.max() < 16.1
+    b.advance(11.0)
+    assert abs(b.recs[0, 19] - 92.0) < 0.1  # 80, then 12 on average
+
+
+def test_only_forces_that_reach_the_cloth_choose_its_solver():
+    s = scene()
+    s.garments = [Garment("cape", [Panel("p", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)])], resolution=0.1)]
+    s.mpm_bodies = [MpmBody("sand")]
+    magnet = lambda p: ForceObject("m", type="magnet", pulls=p)  # noqa: E731
+    for f, want in ((magnet(""), False), (magnet("sand"), False), (magnet("sand, cape"), True), (wind(5.0), True),
+                    (wind(5.0, weights="cape 0"), False), (wind(5.0, cloth=False), False)):
+        assert (f.cloth and F.feels(f, s.garments)) is want, f
+
+
+@pytest.mark.parametrize("weights,blown", [("pool 0", False), ("* 0, pool 1", True), ("pool 1", True)])
+def test_spray_and_sand_in_a_gas_have_their_own_weights(weights, blown, vulkan):
+    """From the first step on: the gas's own records of whose particles are whose."""
+    from orrunfx.gas.mixture import Mixture
+
+    f = F.ForceField([wind(5.0, weights=weights)], things=[MpmBody("other"), LiquidBody("pool")])
+    water = SimpleNamespace(kind=1, rec=np.array([(1000.0, 10.0, 1.0, 0.0)], np.float32), buf="old",
+                            solver=SimpleNamespace(ranges={"other": (0, 5), "pool": (5, 9)}))
+    m = Mixture()
+    m.wind = f
+    m._weigh(water)
+    first, end, row, _ = water.rec[2]
+    assert (first, end) == (5, 9) and water.buf is None
+    assert bool(f.weights(int(row))[0] > 0.0) is blown
+
+
+def test_drag_on_smoke_is_the_same_in_every_direction_and_on_both_gas_solvers(vulkan):
+    from orrunfx.gas.blow import Blow
+    from orrunfx.gas.settings import Channel, GasSettings
+    from orrunfx.gas.solver import GasSolver
+    from orrunfx.gas.vk import VkGasSolver
+
+    field = F.ForceField([ForceObject("d", type="drag", damping=0.0, drag=1.0), ForceObject("p", type="push", push=3.0, acts_from="direction")])
+    ends = {}
+    for Solver in (VkGasSolver, GasSolver):
+        for v in ((4.0, 0.0, 0.0), (4.0 / math.sqrt(2), 4.0 / math.sqrt(2), 0.0)):
+            g = Solver(GasSettings(lo=(0, 0, 0), hi=(1.6, 1.6, 1.6), dx=0.1), [Channel("density")])
+            g.grid.set_tiles(np.argwhere(np.ones((2, 2, 2), bool)))
+            for c, value in zip(("u", "v", "w", "density"), (*v, 1.0), strict=True):
+                g.grid.set_dense(c, np.full((16, 16, 16), value, np.float32))
+            if Solver is VkGasSolver:
+                pl = g.r.plan()
+                Blow(field)(g, pl, 0.1)
+                pl.run()
+            else:
+                Blow(field)(g, 0.1)
+            ends[Solver, v[1] > 0.0] = [g.grid.dense(c)[8, 8, 8] for c in "uvw"]
+            want = np.array([v[0], v[1], 0.3]) / 1.4  # the drag at the end of the step: 1 + 0.1 s * 1 / m * 4 m/s
+            assert np.allclose(ends[Solver, v[1] > 0.0], want, atol=1e-4), (Solver, v, ends)

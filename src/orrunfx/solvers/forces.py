@@ -167,7 +167,7 @@ class ForceSolver:
             for moves, turns, only in self._effects(who):
                 recs = self.field.recs if only is None else self.field.recs[self.field.recs[:, only] != 0.0]
                 wt = self.field.weights(eight.reshape(n, 8)[live].ravel())
-                a, c, s = act_at(recs, self.field.time, x.reshape(n, 8, 3)[live].reshape(-1, 3), slipping[live].reshape(-1, 3), who, wt)
+                a, c, s = act_at(recs, x.reshape(n, 8, 3)[live].reshape(-1, 3), slipping[live].reshape(-1, 3), who, wt)
                 a, c, s = a.reshape(-1, 8, 3), c.reshape(-1, 8), s.reshape(-1, 8, 3)
                 if moves:
                     v = vel[live, :3]
@@ -234,7 +234,7 @@ class ForceSolver:
         h, dt = 0.002, self._dt
         steps = h * np.eye(3)
         wt = self.field.weights(rows)
-        at = lambda y: act_at(recs, self.field.time, y, 0.0 * y, who, wt)[0]  # noqa: E731
+        at = lambda y: act_at(recs, y, 0.0 * y, who, wt)[0]  # noqa: E731
         J = np.stack([(at(x + e) - at(x - e)) / (2 * h) for e in steps], 2)
         w, V = np.linalg.eigh(0.5 * (J + J.transpose(0, 2, 1)))
         w = np.minimum(w, 0.0)  # only directions that pull back: they are the ones that overshoot
