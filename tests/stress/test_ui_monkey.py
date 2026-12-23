@@ -2208,20 +2208,18 @@ def a_scene_map(r, w):
     mp.minimap_btn.isVisible() and r.random() < 0.1 and mp.minimap_btn.click()
 
 
-_BODIES: dict[str, tuple[str, str]] = {}
+_BODIES: list[tuple[str, str]] = []
 
 
-def _test_bodies(kind: str = "chest") -> tuple[str, str]:
-    """Two small made-up torsos, or faces for a lips match (orrunfx_match_bodies), written once per run."""
+def _test_bodies() -> tuple[str, str]:
+    """Two small made-up torsos (orrunfx_match_bodies), written once per run."""
     if not _BODIES:
         import orrunfx_match_bodies as B
 
         d = Path(tempfile.mkdtemp(prefix="monkey-match-"))
-        _BODIES["chest"] = (str(B.write(d / "keep.obj", *B.torso(0.03, **B.KEEP))),
-                            str(B.write(d / "take.obj", *B.torso(0.025, **B.TAKE))))
-        _BODIES["mouth"] = (str(B.write(d / "face_keep.obj", *B.face(0.006, **B.FACE_KEEP))),
-                            str(B.write(d / "face_take.obj", *B.face(0.005, **B.FACE_TAKE))))
-    return _BODIES[kind]
+        _BODIES.append((str(B.write(d / "keep.obj", *B.torso(0.03, **B.KEEP))),
+                        str(B.write(d / "take.obj", *B.torso(0.025, **B.TAKE)))))
+    return _BODIES[0]
 
 
 def a_match_points(r, w):
@@ -2230,9 +2228,8 @@ def a_match_points(r, w):
     if w.match_window is None or not w.match_window.isVisible():
         w.act_match_points.trigger()
     mw = w.match_window
-    if mw.match() is None or r.random() < 0.05:  # another one beside the first, now and then
-        mw.kind.setCurrentIndex(r.randrange(mw.kind.count()))
-        mw.new_match(*_test_bodies(mw.kind.currentData()))
+    if mw.match() is None:
+        mw.new_match(*_test_bodies())
         return
     v = mw.views[r.choice("ab")]
     op = r.choice(["click", "click", "drag", "remove", "wheel", "view", "pick", "undo", "redo", "colour", "height",
@@ -2266,10 +2263,8 @@ def a_match_points(r, w):
     elif op == "all":  # every point where it belongs, so Check can run
         import orrunfx_match_bodies as B
 
-        face = mw.match()["list"] == "mouth"
-        places, shapes = (B.face_places, (B.FACE_KEEP, B.FACE_TAKE)) if face else (B.places, (B.KEEP, B.TAKE))
-        for side, shape in zip("ab", shapes, strict=True):
-            for k, p in places(**shape).items():
+        for side, shape in (("a", B.KEEP), ("b", B.TAKE)):
+            for k, p in B.places(**shape).items():
                 w.send("match_set_point", match=mw.name, point=k, side=side, position=p.tolist())
     elif op == "check":
         mw.check_btn.click()

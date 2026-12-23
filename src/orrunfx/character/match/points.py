@@ -44,17 +44,8 @@ CHEST = [
     *_both("collarbone", "collarbone, middle", SPARE, ""),
     Spot("breastbone", "Bottom of the breastbone", SPARE, ""),
 ]  # fmt: skip
-# The mouth list. The line between the lips is found (mouth.py) from the corners and the two lip edges.
-MOUTH = [
-    *_both("corner", "corner of the mouth", ANCHOR, "Where the upper and lower lip meet at the side"),
-    Spot("upper_lip", "Upper lip, top edge", ANCHOR, "The middle of the upper lip's edge, in the small dip under the nose"),
-    Spot("lower_lip", "Lower lip, bottom edge", ANCHOR, "The middle of the lower lip's edge, straight below"),
-    Spot("under_nose", "Under the nose", ANCHOR, "Where the nose meets the upper lip's skin, in the middle"),
-    Spot("nose_tip", "Tip of the nose", ANCHOR, "The point that stands out furthest"),
-    Spot("chin", "Chin", ANCHOR, "The point of the chin that stands out furthest, in the middle"),
-]
-LISTS = {"chest": CHEST, "mouth": MOUTH}
-LIST_LABELS = {"chest": "Breasts", "mouth": "Lips"}
+LISTS = {"chest": CHEST}
+LIST_LABELS = {"chest": "Chest"}
 MIN_ANCHORS = 6  # fewer cannot hold the smooth warp
 
 
@@ -101,8 +92,6 @@ def doubts(match: dict) -> list[dict]:
     """Points that look misplaced on their own body: left and right do not mirror each other, a midline point is off
     the middle, or left and right are swapped. The fold check alone misses some of these, and a real body is not
     perfectly even, so this asks for a look and decides nothing."""
-    if match["list"] == "mouth":
-        return _mouth_doubts(match)
     out: list[dict] = []
     keys = [s.key for s in spots(match["list"])]
     label = {s.key: s.label for s in spots(match["list"])}
@@ -140,33 +129,6 @@ def doubts(match: dict) -> list[dict]:
             if off > MIRROR_MM:
                 out.append({"side": side, "point": k, "off_mm": round(off, 1),
                             "why": f"{label[k]} is {off:.0f} mm off the middle"})
-    return out
-
-
-LIPS_OFF = 0.12  # of the mouth's width: a middle point further to the side gets a second look
-
-
-def _mouth_doubts(match: dict) -> list[dict]:
-    """``doubts`` for a mouth: corners the wrong way round, and points of the middle that are not in the middle."""
-    out: list[dict] = []
-    label = {s.key: s.label for s in spots("mouth")}
-    for side in SIDES:
-        at = {k: np.array(p[side], np.float64) * match[side]["scale"] for k, p in match["points"].items() if side in p}
-        if not {"left_corner", "right_corner", "nose_tip", "chin"} <= set(at):
-            continue
-        middle, across = (at["left_corner"] + at["right_corner"]) / 2, at["left_corner"] - at["right_corner"]
-        wide = max(float(np.linalg.norm(across)), 1e-9)
-        # which way is front: on any face, also one with a weak chin, the nose's tip stands before the line from the chin
-        # up to just under the nose
-        under = at.get("under_nose")
-        if under is not None and float(np.cross(across, under - at["chin"]) @ (at["nose_tip"] - under)) < 0:
-            out.append({"side": side, "point": "", "off_mm": None,
-                        "why": "Left and right look swapped: left is the body's own left"})
-        for k, p in at.items():
-            off = abs(float((p - middle) @ across)) / wide
-            if not k.endswith("_corner") and off > LIPS_OFF * wide:
-                out.append({"side": side, "point": k, "off_mm": round(1e3 * off, 1),
-                            "why": f"{label[k]} is {1e3 * off:.0f} mm off the middle"})
     return out
 
 

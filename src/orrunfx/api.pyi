@@ -4847,8 +4847,7 @@ def remove_light(name: str) -> dict:
 def match_start(name: str, keep: str, take: str, points: str = 'chest') -> dict:
     """
     Start matching two body files (OBJ, glTF, GLB): ``keep`` is the body whose mesh stays, ``take`` the one a
-    shape comes from. ``points`` picks what is matched, and so the
-    list of spots to place: "chest" or "mouth" (the lips). Nothing is copied into the scene.
+    shape comes from. ``points`` picks the list of spots to place. Nothing is copied into the scene.
 
     [group: match; changes the scene (undoable)]
     """
@@ -4895,7 +4894,7 @@ def match_check(match: str) -> dict:
     Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
     from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
     of the body that stays). Over 5 mm at any of them fails, and so does a breast with no clear fold, where nothing
-    can be checked (``unchecked``). Lips are checked the same way on the line between them, within 3 mm. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+    can be checked (``unchecked``). ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
     smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles.
 
     [group: match; reads only]
@@ -4908,7 +4907,6 @@ def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 
     exactly the same, and its polygons beyond a ring of finer triangles round it; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
     ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
     (0.4 to 1.25) makes them smaller or larger.
-    A "mouth" match moves the lips and leaves both options alone; the skin inside the mouth stays the body's own.
     ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
     skin matches the finer patch; fingers, toes and ears keep their triangles. Then every point has a new number. Refused when the check fails, unless ``even_if_off``.
 

@@ -188,27 +188,3 @@ def test_a_script_that_moves_a_point_drops_the_old_check(app, win):
     win.send("run_script", code="match_set_point(match='match1', point='navel', side='a', position=[0, 1, 0.1])")
     until(app, lambda: not win.pending)
     assert mw.answer is None and "navel" in mw.views["a"].dots
-
-
-def test_a_lips_match_asks_for_the_mouth(app, win, tmp_path):
-    keep = B.write(tmp_path / "keep.obj", *B.face(0.005, **B.FACE_KEEP))
-    take = B.write(tmp_path / "take.obj", *B.face(0.004, **B.FACE_TAKE))
-    mw = win.match_window
-    mw.kind.setCurrentIndex(mw.kind.findData("mouth"))
-    mw.new_match(str(keep), str(take))
-    until(app, lambda: mw.match() is not None and mw.match()["list"] == "mouth" and not win.pending
-          and all(v.body is not None for v in mw.views.values()))
-    assert mw.spots.count() == 7 and "corner" in mw.prompt.text().lower()
-    assert not mw.part.isVisible() and all(v.centre @ v.body.up > 1.45 for v in mw.views.values())  # at the face
-    for k in B.face_places():
-        for side, shape in (("a", B.FACE_KEEP), ("b", B.FACE_TAKE)):
-            win.send("match_set_point", match=mw.name, point=k, side=side, position=B.face_places(**shape)[k].tolist())
-    until(app, lambda: not win.pending)
-    mw.check_btn.click()
-    until(app, lambda: not win.pending)
-    assert "between the lips" in mw.said.text() and "passed" in mw.said.text()
-    mw.move_shape(str(tmp_path / "lips.obj"))
-    until(app, lambda: not win.pending)
-    assert (tmp_path / "lips.obj").is_file()
-    mw.show_match("match1")
-    assert mw.part.isVisible()

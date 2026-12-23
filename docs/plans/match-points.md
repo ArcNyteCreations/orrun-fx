@@ -131,31 +131,10 @@ degrees. **The owner's verdict on the look (2026-12-22): "really good"**, so thi
 passes. That run used the first version of the finder. Reading, fitting and moving took 6 minutes and 28 GB with a source of 33 M
 triangles.
 
-## Lips (2026-12-22)
+## Nipples centred; lips dropped (2026-12-23)
 
-Arc asked for "only the nipples and lips". A "Lips" match (`points="mouth"`, `character/match/mouth.py`) asks for 7 points:
-the two corners, the middle of the upper and lower lip's edge, under the nose, the nose's tip and the chin.
+The nipple patch now sits evenly round the body's own tip (it had landed up to 11 mm beside it on Arc's bodies).
+`scripts/match_nipples.py` runs it without a window. Arc approved the result on CC4.
 
-- **The line between the lips** is found on both faces from the front: at 17 places between the corners, the deepest
-  groove between the two lip edges, as one even line. Every other place holds the map; the 8 between only check it
-  (over 3 mm fails, and so does a mouth without a clear groove).
-- **Upper and lower lip never mix**: skin above the line only takes the source's skin from above its line. The change is
-  one smooth field for both lips.
-- **The mouth still opens**: the skin inside stays the body's own and follows the lips, fading out 18 mm in.
-- The nose stays as it is; the change fades to nothing over the outer 30 % of the patch.
-
-**First CC4 result (Arc, 2026-12-23): "the lips though are a mess". Two faults, both fixed:**
-
-- *Wrong line.* FemFatal's mesh has an edge right down the middle of the face. Rays along it slipped through and saw the
-  back of the head, so the point finder took the crease under the lower lip (0.5 mm deep) for the mouth (3.1 mm deep,
-  18 mm higher). The lower lip landed under CC4's nose. The line check passed at 0.6 mm because the wrong crease is a
-  tidy line too. Now three close rays count as one, seven columns decide together, and the check also fails
-  when a deeper groove than the line runs across the face.
-- *Creases.* Every small triangle was pulled to the nearest place on the source by itself. Now the faces are compared at
-  places 2 mm apart and one smooth field moves both lips; the face's own triangles round the mouth are rounded first.
-  Fuller lips than the face has room for are made less tall instead of being pushed into the nose.
-
-`mouth.look` judges the result by numbers: creased skin, skin that faces backwards, the depth of the line, teeth that show.
-`match_transfer` writes nothing when it fails. On 8 pairs of free faces (seeds 20 to 23 and 40 to 43): no turned-over
-triangles (the old way: up to 138) and under 0.5 % of the edges bent sharply. Points put on the crease under the
-lower lip on purpose pass the old line check (0.5 to 3 mm) and fail the new one on 6 of 6. Fine wrinkles of the source's lips are not carried over.
+Lips were tried twice and dropped by Arc: copying the source's surface creased CC4's coarse mouth, and one smooth change
+of shape was clean but carried no detail. The code is in this branch's history (commit 3b70e9b), not in the app.
