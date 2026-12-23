@@ -259,6 +259,14 @@ class Simulation:
             else:
                 s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
+        if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
+            cloth = solvers["cloth"]
+            for part in getattr(cloth, "parts", {"": cloth}).values():
+                if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
+                    part.press_on(solvers["character"])
+        if any(c.tier == "tissue" for c in scene.characters):
+            flesh: Any = solvers["character"]
+            flesh.touch([solvers[k] for k in ("rigid", "anim") if k in solvers])
         gas_named = any(r.target == "gas" and r.mode.value != "mixture" for r in rules)  # the scene's own say
         if "metal" in solvers and not any(r.target == "metal" for r in rules):
             # metal sheets are hit by whatever moves unless the scene says otherwise

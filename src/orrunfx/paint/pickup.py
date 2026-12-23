@@ -18,10 +18,23 @@ from __future__ import annotations
 
 import numpy as np
 
+from .quick import breathe
+
+MANY = 1 << 18  # samples looked up at a time
 OPS = ("smudge", "soften", "clone")
 TOUCH = ("albedo", "roughness", "metal")  # what they move when a stroke names no channels
 SPREAD = 0.35  # soften: how far paint spreads at full strength, in brush radii
 WALL = -0.2  # two samples whose normals disagree more than this are two sides of a thin wall
+
+
+def _query(tree, points: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+    """``tree.query`` as (n, k) arrays, some at a time: a whole object's takes seconds, and a newer change may wait."""
+    d, i = np.empty((len(points), k)), np.empty((len(points), k), np.int64)
+    for a in range(0, len(points), MANY):
+        x, j = tree.query(points[a:a + MANY], k=k, workers=-1)
+        d[a:a + MANY], i[a:a + MANY] = x.reshape(-1, k), j.reshape(-1, k)
+        breathe()
+    return d, i
 
 
 class Near:
@@ -37,8 +50,7 @@ class Near:
 
     def at(self, points: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         k = min(self.K, len(self.p))
-        d, i = self.tree.query(points, k=k, workers=-1)
-        d, i = d.reshape(len(points), k), i.reshape(len(points), k)
+        d, i = _query(self.tree, points, k)
         w = np.exp(-0.5 * (d / (0.5 * self.h)) ** 2 + 0.5 * (d[:, :1] / (0.5 * self.h)) ** 2)  # the nearest always counts
         side = (self.n[i] * normals[:, None]).sum(2) > WALL
         w = np.where(side | ~side.any(1, keepdims=True), w, 0.0)
@@ -57,8 +69,7 @@ class Spread:
 
         k = min(self.K, len(positions))
         h = max(float(spacing), 1e-12)
-        d, i = cKDTree(positions).query(positions, k=k, workers=-1)
-        d, i = d.reshape(len(positions), k), i.reshape(len(positions), k)
+        d, i = _query(cKDTree(positions), positions, k)
         w = np.exp(-0.5 * (d / (0.8 * h)) ** 2)
         w[(normals[i] * normals[:, None]).sum(2) <= WALL] = 0.0
         if count is not None:
@@ -73,7 +84,11 @@ class Spread:
 
     def run(self, v: np.ndarray, steps: int) -> np.ndarray:
         for _ in range(steps):
-            v = np.einsum("nk,nkc->nc", self.w, v[self.i])
+            parts = []
+            for a in range(0, max(len(v), 1), MANY):
+                breathe()
+                parts.append(np.einsum("nk,nkc->nc", self.w[a:a + MANY], v[self.i[a:a + MANY]]))
+            v = np.concatenate(parts)
         return v
 
 

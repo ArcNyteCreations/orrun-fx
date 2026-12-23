@@ -18,10 +18,11 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 
 from .. import character_view as CV
@@ -591,6 +592,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
+        if self.flesh_layers:  # the Flesh verb: under the skin
+            if meshes:
+                self._draw_flesh()
+            chars = {n: c for n, c in chars.items() if self.flesh_layers.get(n, {}).get("skin", True)}
         ghosts = {n for n, c in chars.items() if "surfels" in what and not c.get("surfels") and c.get("mesh")}
         if meshes and ("mesh" in what or ghosts):
             for name, c in chars.items():
@@ -622,6 +627,22 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 for block in store.blocks() if store else ():
                     self.raster.surfels(block, override=flat, alpha=VM.XRAY_ALPHA if mode == "xray" else 1.0,
                                          shrink=VM.WIRE_POINT if mode == "wire" else 1.0)
+
+    def _draw_flesh(self) -> None:
+        """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
+        for name, layers in self.flesh_layers.items():
+            lit = layers.get("part", (None, None, None))
+            for k in ("bones", "muscles", "breasts", "fat"):
+                if name in self.hidden or k not in layers:
+                    continue
+                pts, tris = layers[k]
+                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb(f"flesh.{k}")
+                if k == lit[0]:
+                    self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
+                               **self._film_material("clay"))
+                    tris = lit[2]
+                if len(tris):
+                    self._mesh(pts, nrm, tris, base=base, **self._film_material("clay"))
 
     def _draw_ghosts(self) -> None:
         ghosts = getattr(self, "live_ghosts", None)
@@ -991,9 +1012,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.set_shading("solid")
         return True
 
+    def rest_view(self, seconds: float) -> None:
+        """Rendered draws no more of its still view for so long, unless something moves: what is coming needs the GPU."""
+        if self._rendered is not None:
+            self._rendered.rest_until = time.monotonic() + seconds
+            if seconds > 0:
+                QTimer.singleShot(int(seconds * 1000) + 20, self, self.update)  # it goes on, whatever became of it
+
     def wants_frames(self) -> bool:
         r = self._rendered
-        return self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+        return (self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+                and time.monotonic() >= r.rest_until)
 
     def _paint_rendered(self, enc, width: int, height: int) -> bool:
         """Rendered: the path-traced frame (rendered.py) under the wires and handles. False when the renderer
