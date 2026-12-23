@@ -258,7 +258,7 @@ def _opaque_share(ppm: float) -> float:
 def test_soot_glows_by_plancks_law_and_hides_what_is_behind_it(kelvin):
     """A fire that burned with oxygen: a sheet of soot shines its opacity times a black body's visible light (its
     luminance from the CIE curve), and takes the same share off the background."""
-    from orrunrender import spectral as sp
+    sp = pytest.importorskip("orrunrender.spectral")  # (the renderer is not in every test job)
     from orrunrender.volume import FIRE_EXPOSURE
 
     spy, dev = _device()
