@@ -169,6 +169,7 @@ DEFAULT_BENCHES: dict[str, Bench] = {
     "Layout": Bench("right", 0.26, [["Find", "Lens", "Render"]], ["Find"], []),
     "Render": Bench("right", 0.26, [["Render", "Lens"]], ["Render"], [], ["Timeline"]),
     "Light": Bench("right", 0.26, [["Lighting", "Lens", "Render"]], ["Lighting"], []),
+    "Flesh": Bench("right", 0.26, [["Flesh", "Lens", "Render"]], ["Flesh"], []),
 }
 
 

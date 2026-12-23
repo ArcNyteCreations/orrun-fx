@@ -569,6 +569,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
+        if self.flesh_layers:  # the Flesh verb: under the skin
+            if meshes:
+                self._draw_flesh()
+            chars = {n: c for n, c in chars.items() if self.flesh_layers.get(n, {}).get("skin", True)}
         ghosts = {n for n, c in chars.items() if "surfels" in what and not c.get("surfels") and c.get("mesh")}
         if meshes and ("mesh" in what or ghosts):
             for name, c in chars.items():
@@ -600,6 +604,22 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 for block in store.blocks() if store else ():
                     self.raster.surfels(block, override=flat, alpha=VM.XRAY_ALPHA if mode == "xray" else 1.0,
                                          shrink=VM.WIRE_POINT if mode == "wire" else 1.0)
+
+    def _draw_flesh(self) -> None:
+        """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
+        for name, layers in self.flesh_layers.items():
+            lit = layers.get("part", (None, None, None))
+            for k in ("bones", "muscles", "breasts", "fat"):
+                if name in self.hidden or k not in layers:
+                    continue
+                pts, tris = layers[k]
+                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb(f"flesh.{k}")
+                if k == lit[0]:
+                    self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
+                               **self._film_material("clay"))
+                    tris = lit[2]
+                if len(tris):
+                    self._mesh(pts, nrm, tris, base=base, **self._film_material("clay"))
 
     def _draw_ghosts(self) -> None:
         ghosts = getattr(self, "live_ghosts", None)

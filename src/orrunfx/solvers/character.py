@@ -78,6 +78,23 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def first_boxes(scene: Scene, origin) -> np.ndarray:
+    """(n, 10) centre, turn (xyzw) and half size of the scene's boxes when the shot starts, seen from ``origin``: the
+    MOST_BOXES nearest."""
+    from scipy.spatial.transform import Rotation
+
+    out = [[*b.position, 0, 0, 0, 1, *b.half_extents] for b in scene.rigid_boxes]
+    out += [[*b.keys[0].position, *Rotation.from_euler("xyz", b.keys[0].rotation, degrees=True).as_quat(), *b.half_extents] for b in scene.animated_boxes if b.keys]
+    q = np.array(out, float).reshape(-1, 10)
+    q[:, :3] -= origin
+    return q[np.sort(np.argsort(np.linalg.norm(q[:, :3], axis=1), kind="stable")[:MOST_BOXES])]
+
+
+def rig_flesh(tier: str, flesh: dict) -> dict:
+    """The settings the Pose tool's quick skin takes from a character: none from simulated flesh, whose names it does not know."""
+    return {} if tier == "tissue" else dict(flesh)
+
+
 def character_store(c: Character) -> dict:
     """The character's channels as an animation store (owner = its name, frames at ``c.fps``)."""
     return {"channels": {f"{c.name}/{p}": ch for p, ch in (c.channels or {}).items()}, "layers": []}
@@ -438,7 +455,16 @@ def check_character(c: Character) -> dict:
     from splatchar.flesh.solver import FleshSettings
 
     try:
-        FleshSettings.preset(c.tier, **c.flesh)
+        if c.tier == "tissue":
+            from ..flesh.model import TissueSettings
+            from ..flesh.setup import refusal
+
+            TissueSettings.of(c.flesh)
+            why = refusal(ch)
+            if why:
+                raise ValueError(f"character {c.name!r} can't have simulated muscle and skin: {why}")
+        else:
+            FleshSettings.preset(c.tier, **c.flesh)
     except TypeError as e:
         raise ValueError(f"character {c.name!r}: unknown flesh setting ({e})") from None
     return {"character": ch.name, "joints": len(joints), "skin_points": _skin_count(ch),
@@ -493,6 +519,7 @@ BOX_SAMPLES = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z 
                         if (x, y, z) != (0, 0, 0)], np.float32)  # fmt: skip
 CONTACT_HZ = 25.0  # a resting box bobs on the skin at about this rate
 CONTACT_DAMPING = 0.7  # of critical
+MOST_BOXES = 16  # boxes that can touch one character's simulated flesh at a time
 SKIN_THICKNESS = 0.002  # metres of contact skin around the surface
 SKIN_FRICTION = 0.6
 
@@ -571,14 +598,25 @@ class CharacterSolver:
         from splatchar.flesh.solver import FleshSettings, FleshSolver
 
         self.fps = float(scene.settings.fps)
+        self._solid: list = []
         self.device = device
         self.runs = []
         self.pressed = {}
         for c in scene.characters:
             ch = load_character(c)
-            settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
-            sol = FleshSolver(settings)
-            sol.build(ch, device, sheet=getattr(ch, "sheet", None))
+            if c.tier == "tissue":  # real muscle, fat and skin (docs/plans/flesh-sim.md)
+                from ..flesh.model import TissueSettings
+                from ..flesh.setup import prepare
+                from ..flesh.solver import TissueSolver
+
+                own = TissueSettings.of(c.flesh)
+                at = np.asarray(c.position, float)
+                sol = TissueSolver(prepare(ch, c.package, own), ch, self.fps, -float(at[2]) if own.floor else None,
+                                   first_boxes(scene, at), scene.settings.gravity)
+            else:
+                settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
+                sol = FleshSolver(settings)
+                sol.build(ch, device, sheet=getattr(ch, "sheet", None))
             run = _Run(c, ch, sol, offset=np.asarray(c.position, float))
             from ..scene.usd_character import triangulate
 
@@ -656,6 +694,49 @@ class CharacterSolver:
                    CONTACT_DAMPING, SKIN_FRICTION, out.force, out.torque], device=dev)  # fmt: skip
         return out
 
+    # -- cloth on simulated flesh (coupling/body.py) -----------------------------------------------------------------
+    def flesh_ahead(self, t: float) -> dict:
+        """name -> (skin at time ``t``, skin one frame later, triangles) of every tissue character. The later frame is run
+        now, so cloth can follow the skin through the frame; everyone else sees it when the frame ends (advance_to)."""
+        at = math.floor(t * self.fps + FPS_TOLERANCE)
+        out = {}
+        for run in self.runs:
+            if run.obj.tier != "tissue":
+                continue
+            name, now = run.obj.name, self.skin_mesh(run.obj.name)[0].copy()
+            if run.frame <= at and name not in self.frozen and name not in self._behind:
+                while run.frame < at + 1:
+                    run.frame += 1
+                    self._pose(run, run.frame / self.fps)
+                    run.flesh.step_frame()
+                self._ran_ahead = True
+            elif run.frame > at and name in self._skin_was:  # asked again for the same frame
+                now = self._skin_was[name]
+            self._skin_was[name] = now
+            out[name] = (now, self.skin_mesh(name)[0], run.triangles)
+        return out
+
+    def touch(self, sources: list) -> None:
+        """Solvers whose boxes dent simulated flesh (rigid boxes and animated ones)."""
+        self._solid = sources
+
+    def _boxes_now(self, run: _Run) -> None:
+        """Tell the run where the boxes nearest to it are."""
+        n = len(run.flesh.first_boxes)
+        cols = [b for s in self._solid if (b := s.colliders()) is not None and b.count] if n else []
+        if not cols:
+            return
+        q, half = (np.concatenate([getattr(b, k).numpy() for b in cols]).astype(float) for k in ("transform", "half_extents"))
+        q[:, :3] -= run.offset
+        far = np.linalg.norm(q[:, :3] - run.world[0, :3, 3], axis=1) - np.linalg.norm(half, axis=1)
+        near = np.sort(np.argsort(far, kind="stable")[:n])
+        if len(near) == n:
+            run.flesh.set_boxes(np.concatenate([q, half], 1)[near], near)
+
+    def press_flesh(self, contact) -> None:
+        """What cloth pressed on a character's skin (coupling.body.BodyContact): felt from its next frame on."""
+        self._run(contact.name).flesh.press(contact)
+
     def _pose(self, run: _Run, t: float) -> None:
         from splatchar.flesh.pose import world_from_spec
 
@@ -664,12 +745,14 @@ class CharacterSolver:
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
+        if run.obj.tier == "tissue":
+            self._boxes_now(run)
 
     def advance_to(self, t: float) -> None:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""
         target = math.floor(t * self.fps + FPS_TOLERANCE)
         self._target = target
-        moved = False
+        moved, self._ran_ahead = self._ran_ahead, False
         for run in self.runs:
             if run.obj.name in self.frozen or run.obj.name in self._behind:
                 continue  # dormant off screen, or catching up between frames (catch_up)
@@ -697,7 +780,7 @@ class CharacterSolver:
         from ..coupling.flesh import SkinFlesh
 
         for run in self.runs:
-            if run.obj.name in self.pressed or run.flesh.settings.mode != "sim":
+            if run.obj.tier == "tissue" or run.obj.name in self.pressed or run.flesh.settings.mode != "sim":
                 continue
             self.pressed[run.obj.name] = SkinFlesh(
                 run.obj.name, run.flesh, lambda t, r=run: (self._skin_between(r, t), r.triangles),
@@ -732,6 +815,8 @@ class CharacterSolver:
     # -- activity regions (core/activity.py) ------------------------------------------------------------
     def _activity_reset(self) -> None:
         self.frozen: set[str] = set()  # characters dormant off screen: their flesh is not run, its frame waits
+        self._ran_ahead = False  # flesh_ahead has run a frame the others have not seen yet
+        self._skin_was: dict[str, np.ndarray] = {}
         self._behind: set[str] = set()  # relevant again under catch_up, still running the frames they missed
         self._policy = "freeze"
         self._target = 0
@@ -754,7 +839,7 @@ class CharacterSolver:
             p = r.flesh.points() + r.offset
             lo.append(p.min(0))
             hi.append(p.max(0))
-            sp.append(float(np.linalg.norm(r.flesh.v.numpy(), axis=1).max(initial=0.0)))
+            sp.append(float(np.linalg.norm(r.flesh.velocities(), axis=1).max(initial=0.0)))
         return Regions(np.array(lo), np.array(hi), np.array(sp))
 
     def set_relevance(self, levels, policy: str = "freeze") -> bool:
@@ -774,6 +859,8 @@ class CharacterSolver:
         for run in self.runs:
             if run.obj.name in thawed and run.frame < self._target:
                 run.frame = self._target
+                if run.obj.tier == "tissue":
+                    run.flesh.reset()  # simulated flesh feels the jump as motion: start it again in the pose of now
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
                 self._press_again(run)
@@ -921,7 +1008,14 @@ class CharacterSolver:
         return run
 
     def state_arrays(self) -> list:
-        return [r.flesh.x for r in self.runs] + [r.flesh.v for r in self.runs]
+        """Tissue runs keep their state on the sims' Vulkan device and check it themselves (TissueSolver._read)."""
+        runs = [r for r in self.runs if r.obj.tier != "tissue"]
+        return [r.flesh.x for r in runs] + [r.flesh.v for r in runs]
+
+    def close(self) -> None:
+        for r in self.runs:
+            if hasattr(r.flesh, "close"):
+                r.flesh.close()
 
     def stats(self) -> dict:
         out = {}
@@ -952,12 +1046,15 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     one = copy.deepcopy(c)
     scene.characters = [one]
     solver = CharacterSolver()
-    solver.build(scene, device)
-    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
-    n = int(math.ceil((last + after) * fps)) if last > 0 else 0
-    frames = [solver.skin_mesh(c.name)[0]]
-    for f in range(1, n + 1):
-        solver.advance_to(f / fps)
-        frames.append(solver.skin_mesh(c.name)[0])
-    tris = solver.runs[0].triangles
+    try:
+        solver.build(scene, device)
+        last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+        n = int(math.ceil((last + after) * fps)) if last > 0 else 0
+        frames = [solver.skin_mesh(c.name)[0]]
+        for f in range(1, n + 1):
+            solver.advance_to(f / fps)
+            frames.append(solver.skin_mesh(c.name)[0])
+        tris = solver.runs[0].triangles
+    finally:
+        solver.close()  # simulated flesh holds a whole solver on the graphics card
     return np.arange(len(frames)) / fps, np.stack(frames), np.asarray(tris), SKIN_FRICTION
