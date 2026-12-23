@@ -6059,6 +6059,8 @@ class MainWindow(QMainWindow):
                 field = (self._choice if spec.choices else self._line if spec.text else self._toggle)(
                     owner, key, values[key], spec)
                 grid.addWidget(field, row, 1)
+                if spec.toggle and (kind, key) in G.SWITCHES:
+                    self._switch_decor(grid, row, field, owner, key)
                 row += 1
             elif spec.vector:
                 for i, (axis, v) in enumerate(zip("XYZ", values[key], strict=False)):
@@ -7372,6 +7374,18 @@ class MainWindow(QMainWindow):
         except G.GraphError:
             return plain
 
+    def _switch_decor(self, grid, row: int, box: QCheckBox, owner: str, key: str) -> None:
+        """The keyframe diamond beside an on/off setting that can be keyed (a tap's On)."""
+        node = self._anim_node_of(owner)
+        if node is None:
+            return
+        state, frame = self._chan_state(node, key), self.slider.value()
+        btn = KeyButton(state, {"keyed": "#ffbe33", "animated": "#7bd88f"}.get(state, TOKENS["text.faint"]))
+        btn.setToolTip(f"Delete the key on frame {frame}" if state == "keyed" else f"Key {key} on frame {frame}")
+        btn.clicked.connect(lambda: self._anim_edit("delete_keyframe", node, key, frame=float(frame)) if state == "keyed"
+                            else self._anim_edit("set_keyframe", node, key, frame=float(frame), value=float(box.isChecked())))
+        grid.addWidget(btn, row, 2)
+
     def _anim_decor(self, grid, row: int, spin, owner: str, key: str, axis) -> None:
         """A keyframe diamond beside a number field, a colour edge for keyed or expression fields, and a
         right-click menu: set or delete a key, add or edit an expression, clear the animation."""
@@ -7806,10 +7820,11 @@ class MainWindow(QMainWindow):
             new["xyz".index(axis)] = value
         else:
             new = value
-        if (list(new) if axis else new) == (list(current) if axis and current is not None else current):
-            return
         anim_node = node or (name if not settings and self._anim_node_of(name) else None)
-        if anim_node and not isinstance(value, (str, bool)):
+        switch = isinstance(value, bool) and bool(anim_node) and self._chan_state(anim_node, key) != "none"  # keyed on and off
+        if not switch and (list(new) if axis else new) == (list(current) if axis and current is not None else current):
+            return
+        if anim_node and (switch or not isinstance(value, (str, bool))):
             chan = A.channel_name(key, axis)
             state = self._chan_state(anim_node, chan)
             if state == "expression":
@@ -7817,7 +7832,7 @@ class MainWindow(QMainWindow):
                 self._fill_props()
                 return
             if state in ("keyed", "animated"):  # animated: an edit keys the current frame (Blender's autokey)
-                self._anim_edit("set_keyframe", anim_node, chan, frame=float(self.slider.value()), value=value)
+                self._anim_edit("set_keyframe", anim_node, chan, frame=float(self.slider.value()), value=float(value) if switch else value)
                 return
         target = self.slider.value()
         self.cancel_cook()

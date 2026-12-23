@@ -474,6 +474,10 @@ def test_taps_from_the_window(app, window, monkeypatch):
     wait(app, lambda: not window.busy)
     window.viewport.scene = window.engine.scene
     assert min(s for _pts, (_t, s) in window.viewport.force_lines()) < 1.0  # shut: faint
+    window.engine.set_keyframe(names[0], "on", 0, 1)
+    window._edit(names[0], "on", None, False)  # keyed: the edit is a key on this frame, as for a number
+    wait(app, lambda: not window.busy)
+    assert window.engine.get_animation(names[0])["channels"]["on"]["keys"] == [[0, 0.0, "constant"]]
     window.add_river()  # says why not
     wait(app, lambda: not window.busy)
     assert len(window.engine.scene.liquid_bodies) == 2

@@ -68,6 +68,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
+SWITCHES = (("liquid_body", "on"), ("force", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
 
@@ -1185,7 +1186,7 @@ class Graph:
         if param not in t.params:
             raise GraphError(f"{t.label} has no parameter {param!r}; it has {sorted(t.params)}")
         spec = t.params[param]
-        if spec.choices or spec.text or spec.toggle:
+        if spec.choices or spec.text or spec.toggle and (t.name, param) not in SWITCHES:
             raise GraphError(f"{node_id}.{param} is not a number, so it cannot be animated")
         if spec.vector and comp is None:
             raise GraphError(f"{node_id}.{param} is a vector: animate one component, {param}.x, {param}.y or {param}.z")
@@ -1195,6 +1196,10 @@ class Graph:
 
     def _check_value(self, node_id: str, channel: str, spec: ParamSpec, value: float, frame=None) -> float:
         at = f" at frame {frame:g}" if frame is not None else ""
+        if spec.toggle:
+            if value not in (0, 1):
+                raise GraphError(f"{node_id}.{channel}{at}: {value!r} is neither on (1) nor off (0)")
+            return float(value)
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
             raise GraphError(f"{node_id}.{channel}{at}: {value!r} is not a finite number")
         if not spec.min <= value <= spec.max:
@@ -1205,6 +1210,8 @@ class Graph:
     def set_keyframe(self, node_id: str, channel: str, frame: float, value: float, interp: str = "smooth") -> list:
         spec, _ = self._channel(node_id, channel)
         self._check_value(node_id, channel, spec, value, frame)
+        if spec.toggle:
+            value, interp = float(value), "constant"
         n = self._mut(node_id)
         try:
             keys = A.set_key(n.get("anim", {}).get(channel, []), frame, value, interp)
@@ -1233,6 +1240,8 @@ class Graph:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
         for k in keys:
             self._check_value(node_id, channel, spec, _K.value(k), _K.frame(k))
+        if spec.toggle:
+            keys = [[_K.frame(k), float(_K.value(k)), "constant"] for k in keys]
         self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
@@ -1370,7 +1379,7 @@ class Graph:
             param, comp = A.split_channel(chan)
             v = self.channel_value(node_id, chan, frame, fps, it=it)
             if comp is None:
-                out[param] = v
+                out[param] = bool(v) if isinstance(out[param], bool) else v
             else:
                 vec = list(out[param])
                 vec[comp] = v
@@ -1745,7 +1754,7 @@ class Graph:
     def _play_keys(self, f, res: Cooked):
         """A force, tap or drain with its node's keyframes on it, which it plays while the simulation runs."""
         kind, what, places, sizes = ("force", "a force", ("position",), lengths(f)) if isinstance(f, ForceObject) else (
-            "liquid_body", "a tap or drain", ("lo", "hi", "velocity"), ("speed", "push_out", "grow", "litres"))
+            "liquid_body", "a tap or drain", ("lo", "hi", "velocity", "rotation"), ("speed", "push_out", "grow", "litres"))
         maker = res.makers[f.name]
         n = self.nodes.get(maker, {})
         root = f.name
@@ -1772,6 +1781,8 @@ class Graph:
             keys[chan] = copy.deepcopy(k)
             if name in starts:  # one that starts at 0 says nothing of the scale: the others do
                 by = grown.get(name, next(iter(grown.values()), 1.0))
+                if kind == "liquid_body":  # its cell is never keyed, so it says how much bigger the tap was made
+                    by = (f.cell / float(n["params"]["cell"])) ** (3 if name == "litres" else 1)
                 if abs(by - 1.0) > 1e-9:
                     self._scale_keys(keys[chan], by)
         return replace(f, anim=keys) if keys else f
@@ -2106,6 +2117,8 @@ def graph_from_scene(scene: Scene) -> dict:
             g.add_node("mpm_body", b.name, vals, [0.0, 0.0])
     for b in getattr(scene, "liquid_bodies", []):
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
+        if b.anim:
+            g.nodes[b.name]["anim"] = copy.deepcopy(b.anim)
     for w in getattr(scene, "weathers", []):
         g.add_node("weather", w.name, {f: getattr(w, f) for f in P.SPECS["weather"]}, [0.0, 0.0])
     for f in getattr(scene, "forces", []):

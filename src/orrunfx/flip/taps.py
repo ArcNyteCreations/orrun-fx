@@ -26,7 +26,8 @@ ENTRIES = ("ft_tick", "ft_next", "ft_empty", "ft_spare", "ft_short", "ft_want", 
 TAP = 40  # flip.slang: floats per flow and substep
 GOLDEN = 0.5 * (math.sqrt(5.0) - 1.0)
 JUMP = 200.0  # m/s: a shape that moves faster was put somewhere else, not swung
-STATE = 11  # numbers kept per flow: its particles so far, the share of the next one, up to when it has given, set: 1, middle 3, turn 4
+STATE = 15  # numbers kept per flow: its particles so far, the share of the next one, up to when it has given, set: 1, middle 3, turn 4,
+# half size 3, rate
 OFF, FULL, TAKES_ALL, TAKES = 0, 1, 2, 3
 
 
@@ -82,7 +83,8 @@ class Taps:
         self.reset()
 
     def reset(self) -> None:
-        self.time, self.calls, self.free = 0.0, 0, 0
+        self.time, self.calls = 0.0, 0
+        self.free = max(self.core.n - len(self.core._x0[0]), 0)  # (the core keeps what it has grown to)
         self.speed = 0.0  # the fastest water about to come in, or shape about to move
         self.state = np.zeros((len(self.flows), STATE))
         self.given = self.taken = self.missing = 0  # particles so far; those there was no room for
@@ -140,7 +142,8 @@ class Taps:
             q = {**q, "on": now_["on"], "rate": q["rate"] if q["rate"] is None else 0.5 * (q["rate"] + now_["rate"])}
             mid, half = np.asarray(q["middle"], np.float64), np.asarray(q["half"], np.float64)
             rot = np.asarray(q["turn"], np.float64)
-            was, was_rot = (s[4:7].copy(), s[7:11].copy()) if s[3] else (mid, rot)
+            was, was_rot = (s[4:7].copy(), s[7:11].copy()) if s[3] else (
+                np.asarray(now_["middle"], np.float64), np.asarray(now_["turn"], np.float64))
             if float(was_rot @ rot) < 0.0:
                 was_rot = -was_rot
             v = (mid - was) / dt
@@ -172,6 +175,8 @@ class Taps:
             raise ValueError(f"water: {need:,.0f} particles would come in at once; use a bigger cell or fewer litres a second")
         if need > self.free:
             self._grow(int(need) - self.free)
+            if getattr(getattr(c.ocean, "_now", None), "written", False):  # its list of the spare ones is as long as there are particles
+                c.ocean.refit()
 
     def _grow(self, short: int) -> None:
         c = self.core
@@ -409,7 +414,7 @@ class Taps:
             else:
                 s[1] = (s[1] + r.rate * 8.0 / self.core.dx**3 * dt) % 1.0 if r.kind == TAKES else 0.0
                 s[2] = self.time + dt - h
-            s[3], s[4:7], s[7:11] = 1.0, r.mid, r.rot
+            s[3], s[4:7], s[7:11], s[11:14], s[14] = 1.0, r.mid, r.rot, r.half, r.rate if r.kind == TAKES else 0.0
         self._last_step = h
         self.time += dt
         self.calls += 1
@@ -420,17 +425,20 @@ class Taps:
             q, s = f.at(t), self.state[i]
             if not q["on"]:
                 continue
-            still = bool(s[3]) and np.allclose(q["middle"], s[4:7], atol=1e-9) and abs(float(np.dot(q["turn"], s[7:11]))) > 1.0 - 1e-12
+            still = bool(s[3]) and np.allclose(q["middle"], s[4:7], atol=1e-9) and abs(float(np.dot(q["turn"], s[7:11]))) > 1.0 - 1e-12 \
+                and np.allclose(q["half"], s[11:14], atol=1e-9)
             if not still or not self.was_on[i]:
                 return True
             pours = q["rate"] > 0 if q["rate"] is not None else (
                 bool(np.any(np.asarray(q["velocity"]))) or q["speed"] != 0 or q["push"] != 0)
-            if not f.out and pours:
+            if pours and (not f.out or q["rate"] is not None and q["rate"] > s[14] * (1.0 + 1e-9)):  # (a pump that turned up)
                 return True
         return False
 
     def pause(self, t: float) -> None:
         """The water slept until ``t``: go on from there."""
+        if abs(float(t) - self.time) > 1e-6:
+            self.state[:, 3] = 0.0  # (where a shape was when it fell asleep says nothing of its speed now)
         self.time = float(t)
 
     # -- the substep ------------------------------------------------------------------------------------------------

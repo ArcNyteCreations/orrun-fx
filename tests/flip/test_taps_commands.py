@@ -95,3 +95,63 @@ def test_what_a_water_node_says():
     said = {k: "".join(t for t, _v in g.summary_parts(k)) for k in ("tap", "drain", "pool")}
     assert "comes in" in said["tap"] and "goes out" in said["drain"] and said["pool"].startswith("A box of water")
     assert not any("goes out" in said[k] for k in ("tap", "pool"))
+
+
+def test_a_tap_is_keyed_shut_through_the_commands():
+    e = _engine()
+    e.create_tap("tap", name="tap")
+    e.set_keyframe("tap", "on", 0)  # as it is: on
+    e.set_keyframe("tap", "on", 48, 0)
+    keys = _water(e, "tap").anim["on"]
+    assert [k[:3] for k in keys] == [[0, 1.0, "constant"], [48, 0.0, "constant"]]
+    assert e.evaluate_param("tap", "on", 47) == 1 and e.evaluate_param("tap", "on", 48) == 0
+    for bad in (0.5, 2, "shut"):
+        with pytest.raises(CommandError):
+            e.set_keyframe("tap", "on", 10, bad)
+    with pytest.raises(CommandError):
+        e.set_keyframe("tap", "ground", 10, 1)  # not one that plays
+
+
+def test_a_scaled_tap_scales_its_keys():
+    e = _engine()
+    e.create_tap("tap", name="tap", litres=0.0, speed=1.0)
+    e.set_keyframe("tap", "litres", 0, 0.0, "linear")
+    e.set_keyframe("tap", "litres", 24, 5.0, "linear")
+    solver = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "liquid_solver")
+    e.create_node("transform", "big", {"scale": 2.0})
+    e.disconnect("tap", "objects", solver, "objects")
+    e.connect("tap", "objects", "big", "objects")
+    e.connect("big", "objects", solver, "objects")
+    b = _water(e, "tap")
+    assert b.speed == pytest.approx(2.0)
+    assert b.anim["litres"][-1][1] == pytest.approx(40.0)
+
+
+def test_a_tap_brings_no_floor_and_a_lost_model_still_opens(tmp_path):
+    e = _engine()
+    e.create_object("liquid_body", "falls", lo=[0, 0, 1], hi=[1, 1, 2], cell=0.1, ground=False)
+    e.create_tap("drain", name="drain")
+    assert not any(b.ground for b in e.scene.liquid_bodies)
+    e.create_node("field_sphere", "ball", {"radius": 0.2, "center": [0, 0, 0.5]})
+    e.water_from_model("ball", name="blob")
+    path = tmp_path / "jug.orrun"
+    e.save_scene(str(path))
+    import json
+
+    d = json.loads(path.read_text())
+    n = d["graph"]["nodes"]
+    n["ball"] = {**n["ball"], "type": "field_import", "params": {"path": str(tmp_path / "gone.glb"), "detail": 1.0, "scale": 1.0}}
+    n["ball"].pop("version", None)
+    path.write_text(json.dumps(d))
+    e.load_scene(str(path))
+    assert _water(e, "blob").model == "ball"
+
+
+def test_keys_live_in_a_scene_without_a_graph():
+    from orrunfx.core.nodegraph import graph_from_scene
+    from orrunfx.scene.scene import LiquidBody, Scene
+
+    keys = {"litres": [[0, 0.0, "linear"], [24, 5.0, "linear"]]}
+    g = graph_from_scene(Scene(liquid_bodies=[LiquidBody("tap", flow="inflow", litres=2.0, anim=keys)]))
+    data = g.data if hasattr(g, "data") else g
+    assert data["nodes"]["tap"]["anim"] == keys

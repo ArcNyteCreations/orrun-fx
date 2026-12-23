@@ -96,7 +96,7 @@ class Mixture:
         if self.wind is None:
             return
         if src.kind == 1:  # water's bodies share one record; after it, which particles are whose: first, end, row
-            rows = [(a, b, self.wind.row(n), 0.0) for n, (a, b) in src.solver.ranges.items()]
+            rows = [(a, 1 << 30 if b is None else b, self.wind.row(n), 0.0) for n, (a, b) in src.solver.ranges.items()]
             rec = np.array([src.rec[0], *rows], np.float32)
         else:
             rec = src.rec.copy()

@@ -53,9 +53,10 @@ ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam",
 
 
 def shared_water(scene: Scene) -> dict:
-    """The settings more water has to have to join the scene's (empty: there is none yet)."""
+    """The settings more water needs to join the scene's (empty: there is none yet). Its floor too: one water that has the
+    ground plane gives it to all."""
     first = next((b for kinds in (("body",), ("inflow",)) for b in scene.liquid_bodies if b.flow in kinds), None)
-    return {k: getattr(first, k) for k in ONE_WATER} if first is not None else {}
+    return {k: getattr(first, k) for k in (*ONE_WATER, "ground", "kill_height")} if first is not None else {}
 
 
 def body_of(name: str) -> str:
@@ -140,19 +141,28 @@ def _box_sdf(half, planes=()):
     return sdf
 
 
-def model_field(scene: Scene, b: LiquidBody):
-    """The field model a water takes its shape from (None: it has a plain shape)."""
-    if b.shape != "model":
-        return None
+def _model_node(scene: Scene, b: LiquidBody):
+    """The graph, and the output a water takes its shape from."""
     from ..core import nodegraph as G
-    from ..fields.model import FieldModel
 
     graph = scene.graph or {"nodes": {}}
     if not b.model or b.model not in graph["nodes"]:
         raise ValueError(f"water {b.name!r}: no node {b.model!r} to take its shape from (set Model to a field model's node)")
     g = G.Graph(graph)
-    outs = [s for s in g.type_of(b.model).outputs if s.type == "field"]
-    f = g.evaluate(b.model, {}, 0.0, float(scene.settings.fps))[outs[0].name] if outs else None
+    out = next((s.name for s in g.type_of(b.model).outputs if s.type == "field"), None)
+    if out is None:
+        raise ValueError(f"water {b.name!r}: node {b.model!r} is not a field model")
+    return g, out
+
+
+def model_field(scene: Scene, b: LiquidBody):
+    """The field model a water takes its shape from (None: it has a plain shape)."""
+    if b.shape != "model":
+        return None
+    from ..fields.model import FieldModel
+
+    g, out = _model_node(scene, b)
+    f = g.evaluate(b.model, {}, 0.0, float(scene.settings.fps))[out]
     if not isinstance(f, FieldModel):
         raise ValueError(f"water {b.name!r}: node {b.model!r} is not a field model")
     lo, hi = f.bounds()
@@ -236,6 +246,7 @@ class LiquidSolver:
         self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
+        self.bodies.sort(key=lambda b: TAP_FLOWS.index(b.flow) + 1 if b.flow in TAP_FLOWS else 0)  # (the first names the water)
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
         if not dx > 0:
             raise ValueError("water: cell must be more than 0")
@@ -248,7 +259,6 @@ class LiquidSolver:
         wet = 0
         river = any(b.flow in RIVER_FLOWS for b in self.bodies)
         self.flows = [b for b in self.bodies if b.flow in TAP_FLOWS]
-        self.bodies.sort(key=lambda b: TAP_FLOWS.index(b.flow) + 1 if b.flow in TAP_FLOWS else 0)  # (the first names the water)
         # patches of full water place themselves
         self.open = river or sea is not None and bool(getattr(scene.settings, "open_water", False))
         self.river = None  # (flip.river.River) when the water runs over the ground
@@ -1147,7 +1157,7 @@ def check_scene(scene: Scene) -> None:
         if b.most_steps and b.least_steps > b.most_steps:
             raise ValueError(f"water {b.name!r}: the fewest steps a frame are more than the most")
         if b.shape == "model":
-            model_field(scene, b)
+            _model_node(scene, b)  # (not cooked here: a file whose model is lost still has to open)
         same = [o for o in scene.liquid_bodies if o.solver == b.solver]
         if any(o.flow in RIVER_FLOWS for o in same):
             if any(o.flow not in RIVER_FLOWS for o in same) or b.ocean_wind > 0 or scene.tank is not None:

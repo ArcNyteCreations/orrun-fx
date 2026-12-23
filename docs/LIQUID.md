@@ -188,7 +188,7 @@ Checked 2026-12-23 against the manual's pages for the Ocean modifier and the liq
 | Liquid: FLIP ratio, viscosity, surface tension | Splash, Thickness, Surface tension, Contact angle |
 | Liquid flow: inflow, outflow, geometry | Water is a: inflow, outflow, body. Also a rate in litres a second, both ways |
 | Liquid flow: any mesh as the source or the starting water | Box, ball, cylinder, or any field model (an imported mesh is one) |
-| Liquid flow: use flow | On, with keyframes |
+| Liquid flow: use flow | On, with keyframes (held until the next key) |
 | Liquid flow: initial velocity (source, normal, X Y Z) | Takes on its motion, Push out, Velocity; and Speed along its own axis, and Spread |
 | Liquid flow: surface emission, is planar | Grow shape by, Only its skin |
 | Liquid flow: sampling substeps | Not needed: water comes in at every substep, from where the shape is then |

@@ -106,7 +106,7 @@ def test_a_tap_and_a_pump_hold_the_level_and_a_jet_raises_it(vulkan):
     s.step()
     full = _level(liq)
     _run(s, FPS)
-    assert _level(liq) - full == pytest.approx(0.040, rel=0.12), _level(liq) - full
+    assert _level(liq) - full == pytest.approx(0.040, rel=0.05), _level(liq) - full
 
 
 def test_any_shape_of_starting_water():
@@ -124,6 +124,16 @@ def test_any_shape_of_starting_water():
                for r in ((0, 0, 0), (20, 50, 70))]
         assert len(lay[0]) == len(lay[1]) and len(lay[0]) * 0.02**3 == pytest.approx(volume, rel=0.02)
         assert np.allclose([x.mean(0) for x in lay], (1.2, 1.3, 1.25), atol=0.01)
+    from orrunfx.core.commands import Engine
+    from orrunfx.solvers.liquid import model_field
+
+    e = Engine()
+    e.create_node("field_sphere", "ball", {"radius": 0.3, "center": [0.0, 0.0, 0.5]})
+    e.water_from_model("ball", name="blob", cell=0.04)
+    b = next(b for b in e.scene.liquid_bodies if b.name == "blob")
+    got = seed_shape(b, 0.04, model_field(e.scene, b))
+    assert len(got) * 0.02**3 == pytest.approx(4 / 3 * math.pi * 0.3**3, rel=0.05)
+    assert np.allclose(got.mean(0), (0.0, 0.0, 0.5), atol=0.01)
 
 
 def test_the_surface_of_every_shape():
@@ -194,8 +204,47 @@ def test_a_tap_over_the_open_sea(vulkan):
     s, liq = _sim(sea, _tap(at=(0.0, 0.0, 2.0), half=(0.4, 0.4, 0.2), cell=0.25, litres=800.0, speed=1.0))
     _run(s, 16)
     assert liq.c.ocean.active
-    # (its first frame the sea has no full water yet for the tap to pour into)
-    assert liq.stats()["came_in"] == pytest.approx(0.8 * 15 / 24 / 0.25**3 * 8, abs=1.5)
+    # (what a substep gives is born in the next one, so the count is at most a substep behind)
+    frames = 16 - 1 / liq.c.last_substeps
+    assert liq.stats()["came_in"] == pytest.approx(0.8 * frames / 24 / 0.25**3 * 8, abs=1.5)
     x = liq.c.read("x")[liq.c.read("flag") < 2]
     under = (np.abs(x[:, :2]) < 0.4).all(1)
     assert x[under, 2].min() < -0.5 and x[under, 2].max() > 1.0
+
+
+def test_order_and_resets(vulkan):
+    """A tap written before the sea leaves it a sea; a reset gives back the room it had made."""
+    sea = LiquidBody("sea", lo=(-4.0, -4.0, -2.0), hi=(4.0, 4.0, 0.0), cell=0.25, ground=False, ocean_wind=4.0, ocean_fetch=2.0)
+    _s, liq = _sim(_tap(at=(0.0, 0.0, 2.0), half=(0.4, 0.4, 0.2), cell=0.25, speed=1.0), sea)
+    assert liq.open and liq.bodies[0].name == "sea"
+    s, liq = _sim(_tap(litres=20.0, speed=2.0))
+    sizes = []
+    for _ in range(3):
+        _run(s, 6)
+        sizes.append(liq.c.n)
+        s.reset()
+    assert sizes[0] == sizes[1] == sizes[2]
+
+
+def test_what_wakes_sleeping_water(vulkan):
+    """A pump keyed to start, a hole that opens; and a tap that moved while nothing ran does not fling its water."""
+    at = dict(at=(0.0, 0.0, 0.1), half=(0.1, 0.1, 0.1), cell=0.04, flow="outflow")
+    _s, liq = _sim(_pool(), _tap("pump", **at, anim={"litres": [[0, 0.0, "constant"], [50, 5.0, "constant"]]}),
+                   _tap("hole", **{**at, "at": (0.0, 0.0, 3.0)}, anim={"hi.z": [[50, 3.1, "linear"], [60, 4.0, "linear"]],
+                                                                    "lo.z": [[50, 2.9, "linear"], [60, 2.0, "linear"]]}), tank=TANK)
+    taps = liq.c.taps
+    liq.c.run(1 / 24)
+    assert not taps.stirs(40 / 24)
+    assert taps.stirs(50 / 24)
+    only = type(taps).stirs
+    flows, state, was = taps.flows, taps.state, taps.was_on
+    taps.flows, taps.state, taps.was_on = flows[1:], state[1:], was[1:]
+    assert not only(taps, 50 / 24) and only(taps, 55 / 24)
+    hose = _tap("hose", litres=1.0, speed=1.0, rotation=(0.0, 0.0, 0.0), anim={"lo.x": [[0, -0.05, "linear"], [24, 1.95, "linear"]],
+                                                                         "hi.x": [[0, 0.05, "linear"], [24, 2.05, "linear"]]})
+    _s, liq = _sim(hose, gravity=(0.0, 0.0, 0.0))
+    liq.c.run(1 / 24)
+    liq.c.taps.pause(0.75)
+    liq.c.run(1 / 24)
+    v = liq.c.read("v")[liq.c.read("flag") < 2]
+    assert v[:, 0].max() < 2.2  # the hose's own 2 m/s, not all its way in one step
