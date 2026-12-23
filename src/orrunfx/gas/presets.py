@@ -120,7 +120,7 @@ PYRO_PRESETS: dict[str, Preset] = {
 
 def _real(**kw) -> dict:
     return {"combustion": "oxygen", "air": "fast", "turbulence": 0.0, "expansion": 1.0, "cooling": 0.2, "vorticity": 0.2,
-            "soot": 0.05, **kw}  # thinned for looks (owner 2026-12-23): 0.2 is about what dry wood gives off
+            "soot": 0.05, **kw}  # thinned for looks (owner 2026-12-23): dry wood gives off about 0.35
 
 
 # Fires that burn with oxygen (Pyro Preset v5): the domain's changes, and each source's. ``fire_power`` is what such a
