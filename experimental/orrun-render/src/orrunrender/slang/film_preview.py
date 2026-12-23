@@ -8,10 +8,12 @@ thread of the app stalls the window for as long as each wait (the film program's
 worker has its own GPU device and shares nothing with the window but two pipes. ``command`` starts it (default:
 this module under the same Python; the app passes its own entry so a frozen build works).
 
-Protocol: pickled messages, each after MAGIC, its byte length and CRC-32 (so text that native code writes to the
-worker's stdout, which Windows can't redirect for it, is skipped). To the worker:
+Protocol: pickled messages, each after MAGIC, its byte length, how many arrays follow it and CRC-32 (so text that
+native code writes to the worker's stdout, which Windows can't redirect for it, is skipped). A scene's arrays follow
+its message as they are: pickled into it, a painted object's gigabytes kept Python's lock, and so the app's window,
+while they were copied. To the worker:
 ("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera), ("stop", gen), ("quit",). From
-it: ("status", text), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
+it: ("status", text[, gen]), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
 
 from __future__ import annotations
 
@@ -52,9 +54,27 @@ MAGIC = b"\x00OFXFP1\x00"  # starts every message: bytes before it (native code 
 MAX_MSG = 1 << 28  # a 4K float16 picture is ~50 MB
 
 
-def _send(f, msg) -> None:
-    data = pickle.dumps(msg, protocol=pickle.HIGHEST_PROTOCOL)
-    f.write(MAGIC + struct.pack("<QI", len(data), zlib.crc32(data)) + data)
+HEAD = "<QII"  # after MAGIC: bytes of the message, arrays after it, CRC-32 of the message
+APART = 1 << 16  # a scene's arrays of at least this many bytes go apart
+
+
+def _send(f, msg, apart: bool = False) -> None:
+    """``apart``: big arrays follow the message uncopied and without a checksum, for a pipe that carries nothing but
+    these messages (the one to the worker)."""
+    bufs: list = []
+
+    def keep_in(b) -> bool:  # pickle's rule: False = left out, the caller sends it
+        raw = b.raw()
+        if raw.nbytes < APART:
+            return True
+        bufs.append(raw)
+        return False
+
+    data = pickle.dumps(msg, protocol=pickle.HIGHEST_PROTOCOL, buffer_callback=keep_in if apart else None)
+    data = struct.pack(f"<{len(bufs)}Q", *(b.nbytes for b in bufs)) + data
+    f.write(MAGIC + struct.pack(HEAD, len(data), len(bufs), zlib.crc32(data)) + data)
+    for b in bufs:
+        f.write(b)  # lets go of Python's lock
     f.flush()
 
 
@@ -73,6 +93,20 @@ class _Reader:
                 raise EOFError
             self.buf += b
 
+    def _array(self, n: int) -> bytearray:
+        """The next ``n`` bytes of the stream, read straight into place."""
+        out = bytearray(n)
+        have = min(n, len(self.buf))
+        out[:have] = self.buf[:have]
+        del self.buf[:have]
+        view = memoryview(out)
+        while have < n:
+            k = self.f.readinto(view[have:])
+            if not k:
+                raise EOFError
+            have += k
+        return out
+
     def recv(self):
         while True:
             i = self.buf.find(MAGIC)
@@ -81,15 +115,17 @@ class _Reader:
                 self._fill(len(self.buf) + 1)
                 i = self.buf.find(MAGIC)
             del self.buf[:i]
-            head = len(MAGIC) + 12
+            head = len(MAGIC) + struct.calcsize(HEAD)
             self._fill(head)
-            n, crc = struct.unpack("<QI", bytes(self.buf[len(MAGIC): head]))
+            n, apart, crc = struct.unpack(HEAD, bytes(self.buf[len(MAGIC): head]))
             if n <= MAX_MSG:
                 self._fill(head + n)
                 data = bytes(self.buf[head: head + n])
                 if zlib.crc32(data) == crc:
                     del self.buf[: head + n]
-                    return pickle.loads(data)  # noqa: S301 - our own child / parent on a private pipe
+                    sizes = struct.unpack_from(f"<{apart}Q", data)
+                    arrays = [self._array(k) for k in sizes]
+                    return pickle.loads(memoryview(data)[8 * apart:], buffers=arrays)  # noqa: S301 - our own child / parent on a private pipe
             del self.buf[:1]  # a false MAGIC: look again from the next byte
 
 
@@ -123,6 +159,7 @@ class FilmPreview:
         self._key_of: dict[int, tuple] = {}  # job gen -> camera key
         self._gen = 0
         self._want_key = None
+        self._next_scene = None  # set_scene's, until a want needs it
         self._latest: PreviewFrame | None = None
         self._lock = threading.Lock()
         # messages go out on a writer thread: a big scene into a pipe the worker isn't reading yet (it is still
@@ -153,15 +190,22 @@ class FilmPreview:
         self._want_key = key
         self._gen += 1
         self._key_of[self._gen] = key
+        if not self.status.startswith("no "):
+            self.status = "starting"  # not the last camera's "done"
+        if self._next_scene is not None:
+            self._post(("scene", self._gen, self._next_scene))
+            self._next_scene = None
         self._post(("want", self._gen, copy.copy(camera)))
 
     def set_scene(self, scene) -> None:
         """Preview another scene from now on (the worker keeps its device, shader cache and denoiser): pictures of
-        the old scene are dropped and the next ``want`` renders the new one."""
+        the old scene are dropped and the next ``want`` renders the new one. It is sent only then: a brush stroke is a
+        new scene, and most are painted over before the view is still."""
         self._want_key = None
         self._latest = None
         self._gen += 1
-        self._post(("scene", self._gen, copy.copy(scene)))
+        self._next_scene = copy.copy(scene)
+        self._post(("stop", self._gen))
 
     def stop(self) -> None:
         """The view moved or left Rendered: stop rendering (the last picture is kept for its camera)."""
@@ -174,6 +218,12 @@ class FilmPreview:
         """The newest picture of ``camera``, or None while there is none for it yet."""
         f = self._latest
         return f if f is not None and f.key == camera_key(camera) else None
+
+    @property
+    def alive(self) -> bool:
+        """The worker still takes scenes and cameras."""
+        p = self.__dict__.get("_proc")
+        return p is not None and p.poll() is None and not self.status.startswith("no ")
 
     @property
     def busy(self) -> bool:
@@ -221,7 +271,7 @@ class FilmPreview:
                     p.stdin.close()
                     return
                 with self._lock:
-                    _send(p.stdin, msg)
+                    _send(p.stdin, msg, apart=msg[0] == "scene")
             except (OSError, ValueError):
                 self.status = "no film preview: the worker stopped"
                 return
@@ -232,7 +282,8 @@ class FilmPreview:
             while True:
                 msg = rd.recv()
                 if msg[0] == "status":
-                    self.status = msg[1]
+                    if len(msg) < 3 or msg[2] == self._gen:  # not an older camera's
+                        self.status = msg[1]
                 elif msg[0] == "timing":
                     self.timings.update(msg[1])
                 elif msg[0] == "frame":
@@ -294,6 +345,7 @@ def serve(fin=None, fout=None) -> int:
                 cv.notify_all()
 
     threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
+    from .. import glare as lens_glare
     from .. import oidn
     from .film import FilmRenderer, RenderAborted
     from .renderer import make_device, shader_cache_dir
@@ -377,7 +429,7 @@ def serve(fin=None, fout=None) -> int:
             r.scene.camera = copy.copy(cam)
             r.reset()
             den_ok = denoise and oidn.available()
-            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw"))
+            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw", gen))
             t0, n_done = time.perf_counter(), 0
             try:
                 for n in STEPS:
@@ -386,6 +438,8 @@ def serve(fin=None, fout=None) -> int:
                     r.render(n - n_done, seed=0, _image=False)
                     n_done = n
                     rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok else r.image("srgb")
+                    if getattr(r.scene, "glare", None) is not None:  # the final's glare, on every picture
+                        rgb = lens_glare.apply(rgb, r.scene.glare)
                     if state["gen"] != gen:
                         break
                     if "first_frame_s" not in timing:
@@ -396,7 +450,7 @@ def serve(fin=None, fout=None) -> int:
                 continue
             if state["gen"] == gen:
                 done_gen = gen
-                _send(fout, ("status", "done"))
+                _send(fout, ("status", "done", gen))
     except OSError:
         return 0
     finally:

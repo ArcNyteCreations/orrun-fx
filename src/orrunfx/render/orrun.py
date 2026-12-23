@@ -32,10 +32,13 @@ from typing import Any
 import numpy as np
 
 FLOOR_REACH = 50.0  # the floor's half size, metres past the scene's middle (it reads as endless)
+FLASH_CLAMP = 8.0  # times white: the most one path brings by a detour while lightning is alight
+SKY_REACH = 400_000.0  # and under clouds, which go on to the horizon
 BOX_MATERIAL = "plastic"
 TANK_MATERIAL = "glass"
 CHARACTER_MATERIAL = "skin"
 WATER = "water"
+DEEP_WATER = "deep_water"
 NAME_LIMIT = 63  # Cryptomatte object names
 
 
@@ -86,10 +89,16 @@ class Shot:
     gas_grids: dict | None = None  # or the same grids in memory (read_vdb's layout)
     # or the solver's gas as it is now (solvers.gas.GasDomainSolver.volume, also Snapshot.gas_volume)
     gas_volume: dict | None = None
+    cloud_volume: dict | None = None  # simulated clouds, in the same layout (Snapshot.cloud_volume)
+    falling: bool = True  # draw the rain and snow in the air
     ground: float | None = 0.0  # the floor's height (None: no floor even when the Look has one)
     frame: int = 0
     strands: list = field(default_factory=list)  # orrunrender Strands of displayed hair (a groom node)
+    # what is displayed or wired into an Effect Output: [(name, core.geometry.Geometry)]. Drawn from here are its points,
+    # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
+    effects: list = field(default_factory=list)
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
+    notes: list = field(default_factory=list)  # what could not be read, for the artist (build_scene hands them on)
 
 
 # -- camera ---------------------------------------------------------------------------------------------------------
@@ -166,10 +175,12 @@ class _Builder:
 
         self.shot = shot
         self.sc = Scene()
-        self.notes: list[str] = []
+        self.notes: list[str] = list(shot.notes)
+        self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
+        self.aspect = self.width / max(self.height, 1)
         self.lo = np.full(3, np.inf)
         self.hi = np.full(3, -np.inf)
 
@@ -208,6 +219,35 @@ class _Builder:
         pts = np.asarray(pts, np.float64).reshape(-1, 3)
         self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat)
         self._grow(pts[np.unique(tris)])
+
+    def room(self) -> bool:
+        """Whether the scene can hold one more volume; if not, a note says that one is missing."""
+        from orrunrender.scene import MAX_VOLUMES
+
+        if len(self.sc.volumes) < MAX_VOLUMES:
+            return True
+        self.notes.append(f"at most {MAX_VOLUMES} volumes a scene: one was left out")
+        return False
+
+    def volume(self, vol: dict, grids: dict | None = None, look: str | None = None, ambient: float | None = None) -> None:
+        """Gas (``solvers.gas.GasDomainSolver.volume``'s layout) as one more volume of the scene."""
+        from orrunrender.volume import Grid, pyro_volume
+
+        if not self.room():
+            return
+        grids = volume_grids(vol) if grids is None else grids
+        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"))
+        g = vol.get("glow") or {}
+        if float(g.get("strength", 0.0)) > 0.0:
+            v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
+            v.glow_color, v.glow_color2 = tuple(g.get("colour", v.glow_color)), tuple(g.get("colour2", v.glow_color2))
+            if vol.get("glow_grid") is not None:
+                v.glow_grid = Grid(np.asarray(vol["tiles"], np.int64), np.asarray(vol["glow_grid"], np.float32),
+                                   float(vol["voxel_size"]), tuple(vol["translation"]))
+            if {"temperature": v.temperature_grid, "flame": v.flame, "glow": v.glow_grid}.get(v.glow_from, True) is None:
+                self.notes.append(f"the gas has no {v.glow_from} to glow by: it glows by its smoke")
+                v.glow_from = "density"
+        self.sc.add_volume(v)
 
     def field(self, name: str, store, mat: int, matrix=None, tiles: bool = False) -> None:
         key = (id(store), tiles)
@@ -478,32 +518,57 @@ def _geometry(b: _Builder) -> None:
         b.sc.strands.extend(b.shot.strands)
 
 
+def _effects(b: _Builder) -> None:
+    from .effects import add_effects
+
+    for name, geo in b.shot.effects:
+        try:
+            add_effects(b, name, geo)
+        except ValueError as e:
+            b.notes.append(f"{name}: not drawn ({e})")
+
+
 def _linear(srgb) -> tuple:
     return tuple(float(c) ** 2.2 for c in srgb)
 
 
 def _mpm(b: _Builder) -> None:
+    from ..solvers.weather import owner
+
     snap = b.shot.snap
     surf = getattr(snap, "mpm_surfaces", None) or {}
     looks = getattr(snap, "mpm", None) or {}
     for name, store in surf.items():
-        if name in b.shot.hidden or store is None:
+        if name in b.shot.hidden or store is None or owner(name) in b.shot.hidden:
             continue
         rec = looks.get(name)
         rgb, rough = ((0.7, 0.6, 0.45), 0.5) if rec is None or len(rec) < 5 else (tuple(rec[2]), float(rec[4]))
         b.field(name, store, b.material("stone", colour=rgb, roughness=rough))
-    grains = getattr(snap, "mpm_grains", None) or {}
-    if any(len(g[0]) for n, g in grains.items() if n not in b.shot.hidden):
-        b.notes.append("sand grains: drawn as the sand's surface (the grain primitive is the next renderer item)")
+    for name, (pos, shade, radius) in (getattr(snap, "mpm_grains", None) or {}).items():
+        if name in b.shot.hidden or owner(name) in b.shot.hidden or not len(pos):
+            continue
+        rec = looks.get(name)  # each grain between the material's two colours, as the viewport draws them
+        one, two = ((0.7, 0.6, 0.45), (0.5, 0.4, 0.3)) if rec is None or len(rec) < 5 else (rec[2], rec[3])
+        s = np.asarray(shade, np.float32).reshape(-1, 1)
+        b.sc.add_points(pos, float(radius), colour=np.asarray(one, np.float32) * (1.0 - s) + np.asarray(two, np.float32) * s,
+                        name=f"{name}.grains")
+        b._grow(pos)
 
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
-    from ..solvers.liquid import SPRAY
+    from ..solvers.liquid import FOAM, FOAM_COLOUR, SEA, body_of
+    from ..solvers.weather import owner
 
+    seas = getattr(snap, "seas", None) or {}
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
-        if name.removesuffix(SPRAY) not in b.shot.hidden and store is not None:  # (a body's spray goes with it)
-            b.field(name, store, b.material(WATER))
+        if owner(body_of(name)) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
+            white = name.endswith(FOAM)
+            look = DEEP_WATER if name + SEA in seas else WATER  # (seen through, a tank in the sea is a block of glass)
+            b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(look))
+    for name, (pts, tris) in seas.items():
+        if body_of(name) not in b.shot.hidden:
+            b.mesh(name, pts, tris, b.material(DEEP_WATER))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
@@ -533,7 +598,7 @@ def volume_grids(vol: dict) -> dict:
         if vol.get(name) is not None:
             blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
             out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
-                             tuple(vol["translation"]))
+                             tuple(vol["translation"]), vol.get("copies"))
     return out
 
 
@@ -556,18 +621,144 @@ def _gas(b: _Builder) -> None:
         return
     if "density" not in grids:
         return
-    from orrunrender.volume import pyro_volume
-
     meta = grids["density"].get("metadata", {}) if isinstance(grids["density"], dict) else {}
     ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
     look = getattr(domains[0], "look", look) or look
     g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
-    if b.sc.volumes:  # one volume a scene: the simulated smoke wins over the shot's fog
-        b.sc.volumes.clear()
-        b.notes.append("fog left out: the smoke is the scene's one volume")
-    b.sc.add_volume(pyro_volume(g, ambient, look=look))
+    glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
+    if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
+        b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
+    b.volume({"glow": glows[0] if glows else None}, g, look, ambient)
     for d in domains:
         b._grow([d.lo, d.hi])
+
+
+DROP_SHUTTER = 1.0 / 250.0  # [s] snowflakes smear over this when motion blur is off
+RAIN_STREAK = 1.0 / 100.0  # [s] a raindrop is drawn as the streak it falls in this time (or the shot's shutter)
+HAZE_REACH = 600.0  # [m] the falling drops' haze is drawn this far round the camera
+FLAKE = (0.93, 0.94, 0.96)
+
+
+def _camera_of(b: _Builder) -> ShotCamera:
+    if b.shot.camera is not None:
+        return b.shot.camera
+    lo, hi = (b.lo, b.hi) if np.isfinite(b.lo).all() else (np.full(3, -1.0), np.full(3, 1.0))
+    return frame_camera(lo, hi, b.aspect)
+
+
+def _floor_reach(b: _Builder) -> float:
+    return SKY_REACH if b.shot.cloud_volume is not None else FLOOR_REACH
+
+
+def _round_a_square(x0, y0, x1, y1, r: float, z: float):
+    """(vertices, triangles) of level ground at least ``r`` wide on every side of a square, which itself stays open. It is
+    laid in rings of squares half as wide as what they go round: on one triangle from here to the horizon a hit is known only to
+    centimetres, and the ground would shade itself."""
+    v: list = []
+    done = 0.0
+    while done < r:
+        w = 0.5 * max(x1 - x0, y1 - y0)
+        x, y = ([lo - w, *np.linspace(lo, hi, 3), hi + w] for lo, hi in ((x0, x1), (y0, y1)))
+        for i in range(4):
+            for j in range(4):
+                if i in (0, 3) or j in (0, 3):
+                    v += [[x[i], y[j], z], [x[i + 1], y[j], z], [x[i + 1], y[j + 1], z], [x[i], y[j + 1], z]]
+        x0, y0, x1, y1, done = x[0], y[0], x[-1], y[-1], done + w
+    return np.array(v), np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(len(v) // 4)])
+
+
+def _weather(b: _Builder) -> None:
+    """Weather (docs/WEATHER.md): clouds as the scene's volume (else the haze of the falling drops), the drops and
+    flakes round the camera as shapes that carry their speed for motion blur, wet surfaces, and the snow that goes on
+    past the simulated patch of a flat floor."""
+    w = getattr(b.shot.snap, "weather", None)
+    if w is None or w["name"] in b.shot.hidden:
+        return
+    from orrunrender.scene import WetMap
+    from orrunrender.volume import pyro_volume
+
+    from ..weather import falling as FL
+    from ..weather.ground import wet_outside
+
+    if "wet" in w and float(w["wet"].max()) > 0.0:
+        b.sc.wet = WetMap(w["height"], w["wet"], tuple(w["lo_xy"]), w["cell"], wet_outside(w), w["time"], w["rain"])
+    if w.get("snow_out", 0.0) > 0.0 and b.shot.ground is not None:
+        c1, _, rough, _ = w["snow_look"]
+        n = w["height"].shape[0] * w["cell"]
+        (x0, y0), r, z = w["lo_xy"], _floor_reach(b), float(w["height"][0, 0]) + 0.98 * w["snow_out"]
+        k = 2.0 * w["cell"]  # tucked in under the rim of the simulated snow: no crack between them
+        x1, y1, x0, y0 = x0 + n - k, y0 + n - k, x0 + k, y0 + k
+        v, t = _round_a_square(x0, y0, x1, y1, r, z)
+        b.sc.add_mesh(f"{w['name']}.snow beyond"[:NAME_LIMIT], v, t,
+                      b.material("stone", colour=tuple(c1), roughness=float(rough)))  # (not part of the framing)
+    if b.shot.cloud_volume is not None:
+        clouds = b.room() and pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud")
+        if clouds:
+            clouds.color = (1.0 - float(b.shot.cloud_volume.get("dark", 0.0)),) * 3
+            b.sc.add_volume(clouds)
+    _lightning(b, w)
+    if not b.shot.falling or w["rain"] + w["snow"] <= 0.0:
+        return
+    cam = _camera_of(b)
+    eye = np.asarray(cam.eye, float)
+    if b.shot.cloud_volume is None and not b.look_fog and b.room():
+        from orrunrender.fog import KOSCHMIEDER, fog_volume
+
+        thick = FL.haze(w)
+        far = np.full(3, min(HAZE_REACH, 6.0 / thick))
+        fog = fog_volume(eye - far, eye + far, KOSCHMIEDER / thick, color=(1.0, 1.0, 1.0), anisotropy=0.6)
+        fog.look = "haze"
+        b.sc.add_volume(fog)
+    fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+    for d in FL.in_sight(w, eye, np.asarray(cam.target, float) - eye, FL.view_cone(cam.fov, b.aspect),
+                         bold=w.get("streaks", 1.0)):
+        rain = d.kind == "rain"
+        pts, tris, vel = FL.mesh(d, w["seed"], max(RAIN_STREAK, b.sc.shutter / fps) if rain else 0.0)
+        if not len(tris):
+            continue
+        mat = b.material(WATER) if rain else b.material("stone", colour=FLAKE, roughness=0.9)
+        # (the frame in its name: its motion is its own, never paired with another frame's drops)
+        m = b.sc.add_mesh(f"{w['name']}.{d.kind} {b.shot.frame}"[:NAME_LIMIT], pts, tris, mat)
+        m.vertices_prev, m.vertices_next = pts - vel / fps, pts + vel / fps
+        if b.sc.shutter <= 0.0 and not rain:  # motion blur is off: only the drops smear, a frozen drop is a speck nobody sees
+            b.sc.shutter = DROP_SHUTTER * fps
+
+
+def _lightning(b: _Builder, w: dict) -> None:
+    """The flashes alight in this frame: the channel under the cloud as a glowing tube, and lamps along the part of it
+    inside the cloud, which light the cloud from within."""
+    from orrunrender.scene import Lamp
+
+    from ..weather import lightning as LG
+
+    fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+    eye = np.asarray(_camera_of(b).eye, float)
+    for k, (f, bright) in enumerate(LG.now(w, 0.5 / fps)):
+        q = w["lightning"]
+        power = LG.POWER * q["power"] * bright
+        inside = LG.glow_points(f, q["base"], q["ground"])
+        cloudy = b.shot.cloud_volume is not None
+        if cloudy:
+            share = LG.WATTS_IN_CLOUD if f.ground else 1.0
+            for j, p in enumerate(inside):
+                b.sc.lamps.append(Lamp("point", power * share / len(inside), LG.COLOUR, tuple(map(float, p)), radius=25.0,
+                                       name=f"{w['name']}.flash {k} {j}"))
+        if not f.ground:
+            continue
+        # what the clouds hide is left out: black tubes in a glowing cloud leave dark lines
+        top = LG.seen_up_to(f, b.shot.cloud_volume, eye) if cloudy else math.inf
+        parts = [(LG.under(p, top), s, taper) for p, s, taper in [(f.path, 1.0, 0.0), *((p, s, 0.8) for p, s in f.branches)]]
+        parts = [q for q in parts if len(q[0]) > 1]
+        wide = max(LG.CHANNEL, LG.GLARE * float(np.linalg.norm(f.path - eye, axis=1).min()))
+        tubes = [LG.tube(p, wide * (1.0 if s == 1.0 else 0.6), taper) for p, s, taper in parts]
+        # one radiance for the channel, less for the branches
+        length = float(np.linalg.norm(np.diff(f.path, axis=0), axis=1).sum())
+        area = 2.0 * math.pi * wide * length
+        radiance = power * (1.0 - LG.WATTS_IN_CLOUD) / (math.pi * area)
+        for j, ((v, t), (_, s, _)) in enumerate(zip(tubes, parts, strict=True)):
+            m = b.material("stone", colour=(0.0, 0.0, 0.0), roughness=1.0, emission_color=LG.COLOUR,
+                           emission_strength=round(radiance * s, 3))
+            b.sc.add_mesh(f"{w['name']}.bolt {b.shot.frame} {k} {j}"[:NAME_LIMIT], v, t, m)
 
 
 def _floor(b: _Builder) -> None:
@@ -575,6 +766,10 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
+    from ..solvers.liquid import body_of
+
+    if any(body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
+        return  # (open sea: a floor at its still level would cut through the waves)
     from orrunrender.look import material_from_look
 
     b.sc.materials.append(material_from_look({**_as_dict(fl), "name": "floor"},
@@ -583,6 +778,8 @@ def _floor(b: _Builder) -> None:
     z, r = float(b.shot.ground), FLOOR_REACH
     v = np.array([[c[0] - r, c[1] - r, z], [c[0] + r, c[1] - r, z], [c[0] + r, c[1] + r, z], [c[0] - r, c[1] + r, z]])
     b.sc.add_mesh("floor", v, np.array([[0, 1, 2], [0, 2, 3]]), len(b.sc.materials) - 1)
+    if _floor_reach(b) > r:
+        b.sc.add_mesh("floor beyond", *_round_a_square(*v[0, :2], *v[2, :2], _floor_reach(b), z), len(b.sc.materials) - 1)
 
 
 def _look(b: _Builder) -> None:
@@ -591,6 +788,7 @@ def _look(b: _Builder) -> None:
     look = b.shot.look
     if look is None:
         return
+    before = len(b.sc.volumes)
     if hasattr(look, "to_dict") and hasattr(look, "backdrop"):  # an orrunfx Look: sky bake, HDRI path, one sun
         from ..look.lighting import render_dict
 
@@ -599,6 +797,7 @@ def _look(b: _Builder) -> None:
         _, notes = apply_look(b.sc, look_d, names=[])
     else:
         _, notes = apply_look(b.sc, look, names=[])
+    b.look_fog = len(b.sc.volumes) > before
     b.notes += [n for n in notes if "exposure" not in n]
 
 
@@ -607,16 +806,13 @@ def build_scene(shot: Shot, width: int, height: int):
     left out or approximated, in words for the artist."""
     b = _Builder(shot, width, height)
     b.sc.materials = []
-    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _gas):
+    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _effects,
+                 _weather, _gas):
         step(b)
     _floor(b)
     if not b.sc.materials:
         b.sc.add_material()
-    cam = shot.camera
-    if cam is None:
-        lo, hi = (b.lo, b.hi) if np.isfinite(b.lo).all() else (np.full(3, -1.0), np.full(3, 1.0))
-        cam = frame_camera(lo, hi, width / max(height, 1))
-    b.sc.camera = render_camera(cam, width, height)
+    b.sc.camera = render_camera(_camera_of(b), width, height)
     b.sc.unit_scale = 1.0
     return b.sc, b.notes
 
@@ -677,6 +873,8 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
     each thing's motion over a centred shutter of ``shutter`` frames. Returns (scene, notes)."""
     scene, notes = build_scene(shot, width, height)
+    if shutter > 0.0 and scene.glows:  # (particles and curves carry their own speed)
+        scene.shutter = float(shutter)
     if shutter <= 0.0 or (prev_snap is None and next_snap is None):
         return scene, notes
     sides = []
@@ -685,13 +883,14 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             sides.append(None)
             continue
         other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None)
+                                    gas_volume=None, cloud_volume=None, falling=False, effects=[])
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
 
 
 def has_content(scene) -> bool:
-    return bool(scene.fields or scene.meshes or scene.volumes or scene.strands)
+    return bool(scene.fields or scene.meshes or scene.volumes or scene.strands or scene.glows or scene.energy
+                or scene.portals or scene.hole or scene.stars)
 
 
 # -- rendering ------------------------------------------------------------------------------------------------------
@@ -720,6 +919,11 @@ class Settings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
+    # format 27: glare on the finished picture (orrunrender.glare)
+    glare: float = 0.0
+    glare_size: float = 0.03
+    glare_streaks: int = 0
+    glare_angle: float = 0.0
 
     @staticmethod
     def of(d) -> Settings:
@@ -730,11 +934,21 @@ class Settings:
         return Settings(**known)
 
 
+def glare_of(settings):
+    """The settings' orrunrender Glare, or None when it is off."""
+    if float(getattr(settings, "glare", 0.0) or 0.0) <= 0.0:
+        return None
+    from orrunrender.glare import Glare
+
+    return Glare(strength=float(settings.glare), size=float(settings.glare_size), streaks=int(settings.glare_streaks),
+                 angle=float(settings.glare_angle))
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
                  display: str | None = None) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
-    groups, Depth, Normal, Albedo, Cryptomatte) to ``exr`` and the display picture (the Look's OCIO view, display and
+    groups, Depth, Normal, Albedo, Cryptomatte; with glare a Glare pass, what it changed) to ``exr`` and the display picture (the Look's OCIO view, display and
     exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
     ``cancelled()`` True stops the render (raises ``Cancelled``). Returns {exr, png, seconds, spp, denoised, notes}."""
@@ -747,6 +961,10 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     view = settings.view if view is None else view  # the scene's colour management (format 14)
     display = settings.display if display is None else display
     scene.max_bounces = int(settings.max_bounces)
+    from orrunrender.volume import CLOUD_BOUNCES, WHITE_LOOKS
+
+    if any(getattr(v, "look", "") in WHITE_LOOKS for v in scene.volumes):
+        scene.max_bounces = max(scene.max_bounces, CLOUD_BOUNCES)
     spectral = bool(settings.spectral)
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
@@ -757,6 +975,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
     r.clamp_direct = max(float(settings.clamp_direct), 0.0)
     r.clamp_indirect = max(float(settings.clamp_indirect), 0.0)
+    if r.clamp_indirect == 0.0 and any(".flash " in lamp.name for lamp in scene.lamps):
+        # lightning caught in the odd raindrop is thousands of times white: a few such paths never average out
+        r.clamp_indirect = FLASH_CLAMP * 2.0 ** -float(exposure)
     out: dict = {"spp": int(settings.spp)}
     try:
         spp, done = int(settings.spp), 0
@@ -784,6 +1005,12 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 denoised = True
             except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
                 notes.append(f"not denoised: {e}")
+        clean = img
+        lens = glare_of(settings)
+        if lens is not None:
+            from orrunrender import glare as lens_glare
+
+            img = lens_glare.apply(img, lens).astype(np.float64)
         if exr is not None:
             from orrunrender.aov import Layers, write_blender_exr
 
@@ -795,6 +1022,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 layers = Layers(r.width, r.height, "srgb")
                 layers.passes["Combined"] = (np.concatenate([img, np.ones_like(img[..., :1])], -1)
                                              .astype(np.float32), "RGBA")
+            if lens is not None:  # what glare changed: Combined less this pass is the picture without it
+                layers.passes["Glare"] = ((img - clean).astype(np.float32), "RGB")
             if denoised:
                 layers.passes["Noisy Image"] = (raw.astype(np.float32), "RGB")
             Path(exr).parent.mkdir(parents=True, exist_ok=True)
@@ -871,28 +1100,38 @@ def strands_from_segments(segs, width: float = 7.0e-5, name: str = "hair"):
 
 
 # -- headless: the engine's own state ---------------------------------------------------------------------------------
-def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256) -> Shot:
+def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256,
+                     frame: int | None = None) -> Shot:
     """What the engine holds now (built and stepped, or the start state), as a Shot: every particle of the fluid,
     the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the scene's lighting by
-    default (its viewport studio when it has none; docs/plans/lighting.md)."""
+    default (its viewport studio when it has none; docs/plans/lighting.md). ``frame``: the time of the node geometry when
+    it isn't the simulation's (nothing is simulated)."""
     from ..core.lighting_commands import scene_look
+    from ..weather.cover import adapted
     from ..core.snapshot import snapshot
+    from ..paint.export import whole_picture
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
-    shot = Shot(scene=engine.scene, snap=snap, look=look if look is not None else scene_look(engine.scene), camera=camera,
-                frame=int(getattr(sim, "frame", 0) or 0))
+    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
+                frame=int(getattr(sim, "frame", 0) or 0) if frame is None else int(frame))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()
+    shot.cloud_volume = snap.cloud_volume
     try:
         disp = engine.node_status(shot.frame).get("display")
     except Exception:  # noqa: BLE001 - no graph: nothing displayed
         disp = None
+    for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():  # simulated hair
+        st = strands_from_segments(segs, name=name)
+        if st is not None:
+            shot.strands.append(st)
+    shot_outputs(shot, engine)
     if disp:
         f = None
         try:
-            f = engine.field(disp, frame=shot.frame)
+            f = engine.field(disp, frame=shot.frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
         except Exception:  # noqa: BLE001 - not a field node
             f = None
         if f is not None:
@@ -907,13 +1146,55 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
                 shot.fields.append(FieldItem(disp, store=view_bricks(f, field_cells, True)))
         else:
             try:
-                geo = engine.geometry(disp, frame=shot.frame)
-                tris, _ = geo.triangles()
-                if len(tris):
-                    shot.meshes.append(MeshItem(disp, np.asarray(geo.P, float), tris, material="plastic"))
+                displayed_items(shot, disp, engine)
             except Exception:  # noqa: BLE001 - nothing to draw
                 pass
     return shot
+
+
+def geometry_items(shot: Shot, name: str, geo) -> None:
+    """A node's geometry into ``shot``: its surfaces by material, its hair, and its particles, curves and effects."""
+    from ..core.effects import fibre_segments, surface_triangles
+
+    if geo is None or not geo.count("point"):
+        return
+    if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
+        st = strands_from_segments(fibre_segments(geo, geo.count("point"))[0], name=name)
+        if st is not None:
+            shot.strands.append(st)
+    elif geo.count("prim"):
+        tris, prim = surface_triangles(geo)
+        P = np.asarray(geo.P, float)
+        mats = np.asarray([str(x) for x in geo.read("prim", "material")]) if geo.has_attrib("prim", "material") else None
+        for m in ([""] if mats is None else sorted(set(mats))) if len(tris) else ():
+            t = tris if mats is None else tris[mats[prim] == m]
+            if len(t):
+                shot.meshes.append(MeshItem(f"{name}.{m}" if m else name, P, t, m or "plastic"))
+    shot.effects.append((name, geo))
+
+
+def shot_outputs(shot: Shot, engine) -> None:
+    """What the scene's Effect Output nodes carry at the shot's frame, into ``shot``."""
+    for k in engine.effect_outputs():
+        try:
+            geometry_items(shot, k, engine.geometry(k, frame=shot.frame))
+        except Exception as e:  # noqa: BLE001 - a broken effect: the rest still renders
+            shot.notes.append(f"{k}: this effect is missing from the picture ({e})")
+
+
+def displayed_items(shot: Shot, node: str, engine) -> None:
+    """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
+    from ..core.effects import carried
+
+    if any(k == node for k, _g in shot.effects):
+        return
+    bad = engine.node_status(shot.frame)["nodes"].get(node, {})
+    if bad.get("error") or bad.get("upstream_error"):
+        shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
+        return
+    geo = engine.geometry(node, frame=shot.frame)
+    if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
+        geometry_items(shot, node, geo)
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------

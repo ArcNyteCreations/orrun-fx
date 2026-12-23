@@ -134,7 +134,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Mesh: colour attributes | Different | Paint layers on bricks. |
 | Mesh: attributes, face maps, normals | Partial | Geometry attributes and Spreadsheet exist. Custom normals: Not needed (a polygon shading repair; field normals are exact). |
 | Mesh: remesh, texture space | Different / Field needed | Field to Mesh and Quad Remesh. Texture space: Field needed (see Viewport Display). |
-| Curve and surface (NURBS, Bezier, poly) | Partial | Field Spline (Bezier and poly, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode (docs/CURVES.md). NURBS and surfaces Missing. |
+| Curve and surface (NURBS, Bezier, poly) | Partial | Field Spline (Bezier, poly and NURBS with weights, order and knots, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode; Field NURBS Surface (sheet, tube, sphere, torus or your own net, exact distance), its points edited in Curve mode (docs/CURVES.md). Trimmed surfaces and NURBS file exchange Missing. |
 | Curve geometry (extrude, bevel, taper, fill) | Partial | Field Profile extrudes or revolves an outline. |
 | Text object | Missing | No 3D text. Undecided whether needed. |
 | Metaball | Different | Fields blend shapes with smooth Boolean. Not a gap. |
@@ -166,8 +166,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
 | Array | Have | Field Array, Array node. |
-| Bevel | Have | `field_bevel`, Bevel edit tool. |
-| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush. |
+| Bevel | Have | `field_bevel`, Bevel edit tool; `field_bevel_all` for every edge, round or flat; Edit Bevel changes any of them later. |
+| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
 | Cast | Missing | |
 | Cloth | Have | Garments, ZOZO solver (`CLOTH.md`). |
@@ -194,7 +194,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
-| Ocean | Missing | Oceans are listed in `FEATURE_PARITY.md` section 6. Home: Terrain bench. |
+| Ocean | Partial | Add > Ocean: a simulated piece of open sea with the sea drawn round it (`LIQUID.md`). Missing: a sea surface alone, chop. |
 | Particle Instance | Partial | Copy to Points. |
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
 | Remesh | Have | Field Quad Remesh (F6). |
@@ -297,7 +297,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Hair BSDF, toon, glass, translucent, refraction as separate BSDFs | Partial | Principled covers glass and translucency. Hair BSDF in the renderer is "next" (`FEATURE_PARITY.md`). |
 | Material settings (blend mode, backface culling, shadow mode, pass index, viewport display) | Missing | Home: Materials tray. |
 | Texture painting | Have | Paint on bricks (`PAINT_ON_BRICKS.md`), layers, masks, smart materials. Paint verb "not ready yet" in Stage. |
-| Material preview, asset thumbnails | Unverified | |
+| Material preview, asset thumbnails | Partial | The Library's pictures (`LIBRARY.md`); saved things keep the view at saving. |
 
 ### 3.6 World, render, output, view layer and scene
 
@@ -402,7 +402,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Face sets | Have | Face sets by gesture or expand; hide/show by set; mask from a set (docs/SCULPT_MODE.md). |
 | Trim, Lasso Trim, Line Project, Project, Gestures | Have | Box/Lasso Trim (cut), Line Project, box/lasso mask and hide; Extract, Slice. |
 | Mask by colour, auto-masking (topology, face set, cavity, angle) | Unverified | |
-| Symmetry (mirror, radial, tiling) | Partial | Mirror and tiling Have. Radial Missing. |
+| Symmetry (mirror, radial, tiling) | Have | Mirror, radial (2 to 64 copies round X, Y or Z) and tiling. |
 | Falloff curve, stamps (texture) | Have | |
 | Stroke methods (dots, space, airbrush, drag), stabilize, smooth stroke | Partial | Space stroke, stabilizer (lazy rope) and jitter Have. Dots, airbrush Missing. |
 | Brush radius, strength, invert, smooth hold | Have | F, Shift+F, Ctrl, Shift. |
@@ -434,7 +434,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Text editor | Not planned | Script and edit through MCP and the agent panel. Python console: Unverified. |
 | Video sequencer | Undecided | |
 | File browser | Partial | File dialogs. |
-| Asset browser and asset libraries | Partial | Assets (`ASSETS.md`), presets, `install_asset`. Shared browser panel planned (`docs/plans/asset-browser.md`). |
+| Asset browser and asset libraries | Have | The Library (`LIBRARY.md`): drag in, save with versions, tags, bundles, shared folders. Node assets: `ASSETS.md`. |
 | Preferences | Have | `prefs.py`, `PREFERENCES.md`, remappable keymap. |
 | Info log, status bar, statistics | Partial | Activity and agent panels, cook state in the bottom arm. |
 | Undo history | Have | `get_history`, undo, redo. |
@@ -517,7 +517,7 @@ Rules for trays:
 | Paint | Layers, Brush, Masks | Material settings, texture painting tools |
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |
-| Terrain | Terrain tools, Ocean | Ocean, landscape (Missing today) |
+| Terrain | Terrain tools, Ocean | Ocean (as water, Add > Ocean), landscape (Missing today) |
 | Layout | Collections, Camera, Scene map | Collections, camera objects, annotate, quad view (Undecided) |
 
 Two verbs are in the list of twelve but not yet in the verb bar: Terrain and Layout (the bar has ten verbs, with Model

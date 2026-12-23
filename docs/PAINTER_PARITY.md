@@ -1,7 +1,7 @@
 # Paint feature checklist: Substance 3D Painter, with Blender as the floor (fields era)
 
 This maps what Substance 3D Painter does to **Paint**, Orrun FX's texture painter, as built on unified fields
-(updated 2026-12-21 with the field painter, `docs/plans/field-painter.md`). Paint has no product name of its own:
+(updated 2026-12-22 with painter phase 2, `docs/plans/painter-2.md`). Paint has no product name of its own:
 it is Paint mode on the Stage (the Paint verb, the mode row's Paint, the glass Paint box) and the `paint_*`
 commands. It was written from Substance 3D Painter's **public user guide and release notes only** (links at the
 end) and the public Blender docs. Every feature is our own code, UI and presets; nothing needs a Substance licence.
@@ -37,19 +37,22 @@ export, where the field is remeshed and baked.
 | Fill layers | **Built**: per-channel sources: constant, noise, grooves (machined marks), projection, triplanar / planar / cylindrical images, text |
 | Folders with their own masks | **Built**: `kind: "folder"`, up to 4 deep; the children composite, then the folder blends by its opacity x its masks (shader ops 6/7) |
 | Blend modes per channel, opacity | **Built**: normal, multiply, add, subtract, screen, overlay, detail per channel; layer and folder opacity |
-| Instance layers, anchor points | **Later** |
+| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Field Paint; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). `paint_to_nodes` turns an older scene's layers into nodes with the same look |
+| Duplicate layer | **Built**: `paint_duplicate_layer` |
+| Filter layers | **Built**: blur, sharpen, warp, levels, hue on everything below, kept editable (`paint/filters.py`) |
+| Instance layers, anchor points | In part: one mask or texture node can feed several layers. **Later**: a layer read by layers above it |
 | Undo | **Built**: every paint command is one step of the app's undo stack |
-| Layer thumbnails, solo | **Built** in part: each row in the Paint box says its name, kind, opacity, strokes and shows a colour chip. **Later**: solo, mask view |
+| Layer thumbnails, solo | **Built** in part: each row in the Paint box says its name, kind, opacity, strokes and shows a colour chip; `paint_show` shows one layer alone or its mask, with a way back always in the box |
 
 ## 2. Masks and generators
 
 | Substance feature | Paint on fields |
 | --- | --- |
 | Curvature, AO, cavity, thickness, position, world normal | **Built**: from the SDF bakes (`ps_bakes`), plus height, facing, region, noise, feature (named faces, edges, corners, parts), projection and strokes masks |
-| Generators with settings (dirt, edge wear, dust, ...) | **Built**: `generator` masks with settings kept editable: edge_wear, dirt, dust, cavity_grime, position, world_normal, id, thickness (`paint/generators.py`) |
+| Generators with settings (dirt, edge wear, dust, ...) | **Built**: `generator` masks with settings kept editable: edge_wear, dirt, dust, cavity_grime, drips, position, world_normal, id, thickness (`paint/generators.py`) |
 | Smart masks | **Built**: `paint_save_smart(mask_of=...)` saves a mask stack to the shelf |
 | Levels | **Built**: lo, hi, contrast, invert, opacity and combine ops (multiply, add, subtract, max, min, replace) on every mask |
-| Filters (blur, warp, sharpen, HSL, slope blur) | **Later** (out of the field painter's scope) |
+| Filters (blur, warp, sharpen, HSL, slope blur) | **Built**: blur, sharpen, warp and levels on a mask, those and hue on layers. **Later**: slope blur |
 | ID mask | **Built**: the `id` generator and feature masks use Edit mode's names |
 
 ## 3. Smart materials and libraries
@@ -59,6 +62,7 @@ export, where the field is remeshed and baked.
 | Smart materials | **Built**: 20 built-ins (splatchar's 10 plus gold, copper patina, chrome, painted plastic, rubber, leather, varnished wood, concrete, chipped paint, glazed ceramic) |
 | User shelf | **Built**: `paint_save_smart` writes JSON to `~/.orrunfx/paint/shelf` (`ORRUNFX_PAINT_SHELF`); the Add menu lists them |
 | Import PBR texture sets (ambientCG, Poly Haven) | **Built**: `paint_material_folder` reads a folder of maps (colour, roughness, metal, normal, height) as a triplanar fill |
+| Asset library | **Built**: search Poly Haven and ambientCG (CC0) and add a material in one step (`paint_library_search`, `paint_library_add`, Add > Free Materials, which opens the [Library](LIBRARY.md)); each lands as a fill layer node with an image node a map. Downloaded only when added, then kept |
 | .sbsar, Substance Source | **Skip** (paid, closed formats) |
 
 ## 4. Brushes and tools
@@ -73,7 +77,11 @@ export, where the field is remeshed and baked.
 | Colour picker | **Built**: I picks the painted colour under the cursor |
 | Projection / stencil, decals | **Built**: `paint_project_image` (SDF visibility); AI views project the same way |
 | Text tool | **Built**: `paint_text` (a planar text decal, kept editable) |
-| Smudge, clone, polygon fill, path and ribbon tools, lazy mouse | **Later** |
+| Smudge, soften, clone | **Built**: `paint_stroke(brush=...)`; replayed on the paint below, so they stay editable |
+| Polygon fill | **Built** as region fill: a face, a smooth region or a whole piece under a click, or a named face or part (`paint_fill_region`) |
+| Paths | **Built**: `paint_path` stays a path: drag its points, change its brush. Wide spacing gives rivets and stitches. **Later**: ribbons |
+| Lazy mouse, straight lines | **Built**: Steady (the brush trails the cursor), Shift-click |
+| Radial symmetry | **Built**: up to 64 copies round an axis |
 | Particle brushes | **Later** (physics-driven weathering from our own solvers) |
 
 ## 5. Projections for fills
@@ -126,7 +134,7 @@ export, where the field is remeshed and baked.
 
 | Substance feature | Paint on fields |
 | --- | --- |
-| Python API | **Built**: 23 `paint_*` commands, typed in `api.pyi`; `paint_describe` reads a stack as text for an agent |
+| Python API | **Built**: 32 `paint_*` commands, typed in `api.pyi`; `paint_describe` reads a stack as text for an agent |
 | Batch | **Built**: any script or agent can apply smart materials over many objects |
 | AI texturing | **Better**, opt-in tiers: (1) code mode, an agent (Claude or a local LLM) writes layers; (2) an image-model adapter (`paint/ai.py`) sends depth and normal views to a ComfyUI server, an HTTP endpoint with the person's own key, or the local model, and projects the pictures back as one editable folder (`meta.made_by = "ai"` with its recipe); a service on another machine needs the person's consent tick; (3) the optional component `paint-ai-sdxl` (SDXL + depth ControlNet, about 13 GB, licence accepted in setup). Nothing downloads unless the person asks |
 
@@ -134,7 +142,7 @@ export, where the field is remeshed and baked.
 
 | Blender texture paint | Paint on fields |
 | --- | --- |
-| Draw, soften, smear, clone, fill, mask brushes | Draw, erase, fill layers, masks **Built**; soften, smear, clone **Later** |
+| Draw, soften, smear, clone, fill, mask brushes | **Built**: draw, erase, soften, smudge (smear), clone, fill, masks |
 | Brush falloff, strength, spacing, pressure | **Built** |
 | Symmetry X/Y/Z | **Built** |
 | Stencil and image projection | **Built** |

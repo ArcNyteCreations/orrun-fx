@@ -45,20 +45,26 @@ float4 rec(int i, int k) {
     return V.recs.Load(int3(j % ES, j / ES, 0));
 }
 
-float edge_dist(int slot, int3 c, float3 rel, out float gap) {
-    gap = 1e30;
-    if (V.has_edges == 0) return 1e30;
+// the sharp edge's record in cell c of a level-0 brick, or -1
+int edge_find(int slot, int3 c) {
     float4 r = V.ranges.Load(int3(slot % ES, slot / ES, 0));
     int a = int(r.x), n = int(r.y);
-    if (n == 0) return 1e30;
+    if (n == 0) return -1;
     int want = c.z * 64 + c.y * 8 + c.x, b = a + n;
     while (a < b) {
         int m = (a + b) / 2;
         if (int(rec(m, 3).x) < want) a = m + 1; else b = m;
     }
-    if (a >= int(r.x) + n) return 1e30;
+    if (a >= int(r.x) + n) return -1;
+    return int(rec(a, 3).x) == want ? a : -1;
+}
+
+float edge_dist(int slot, int3 c, float3 rel, out float gap) {
+    gap = 1e30;
+    if (V.has_edges == 0) return 1e30;
+    int a = edge_find(slot, c);
+    if (a < 0) return 1e30;
     float4 h = rec(a, 3);
-    if (int(h.x) != want) return 1e30;
     int cnt = int(h.y);
     bool use_min = h.z > 0.5;
     float d = 0.0;
@@ -132,6 +138,94 @@ float3 normal_at(float3 x, float e) {
                    + float3(1, 1, 1) * sdf_exact(x + e * float3(1, 1, 1)));
 }
 
+// The stored distances are 8 bits, so a normal read over half a cell has a grain of a few degrees. Where the surface is
+// smooth it is read over a cell and a half. The mean of those four reads is 0 on a plane and grows as soon as one of
+// them passes a crease or the surface bends: there the short read stays, so edges keep their width.
+float3 smooth_normal(float3 x, float e) {
+    float3 N = normal_at(x, e);
+    float w = 3.0 * e;
+    float a = sdf_exact(x + w * float3(1, -1, -1)), b = sdf_exact(x + w * float3(-1, -1, 1));
+    float c = sdf_exact(x + w * float3(-1, 1, -1)), g = sdf_exact(x + w * float3(1, 1, 1));
+    float bend = abs(a + b + c + g) / (4.0 * w);
+    if (bend > 0.025) return N;
+    float3 W = normalize(float3(1, -1, -1) * a + float3(-1, -1, 1) * b + float3(-1, 1, -1) * c + float3(1, 1, 1) * g);
+    return normalize(lerp(W, N, smoothstep(0.007, 0.025, bend)));
+}
+
+// The record of the sharp edge in the level-0 cell that holds p, or -1.
+int edge_record(float3 p, out float3 centre) {
+    float c = V.origin.w;
+    float3 g = (p - V.origin.xyz) / c;
+    int3 b = int3(floor(g / 8.0));
+    int3 ib = b - V.lev_lo[0].xyz;
+    centre = float3(0.0);
+    if (any(ib < int3(0)) || any(ib >= V.lev_dim[0].xyz)) return -1;
+    int slot = V.index.Load(int4(ib + int3(0, 0, V.lev_lo[0].w), 0));
+    if (slot < 0) return -1;
+    int3 ci = clamp(int3(floor(g - float3(b) * 8.0)), int3(0), int3(7));
+    centre = V.origin.xyz + (float3(b * 8 + ci) + 0.5) * c;
+    return edge_find(slot, ci);
+}
+
+// Beside a sharp edge the reads above reach over it and round its shading off by a cell to each side, which on a narrow
+// bevel is all of it. The edge's cells know the true planes that meet there: x takes the plane it lies on, mixed over the
+// eight cells round it (so a face that curves away from its edge stays smooth), and with the plane across the edge over
+// one pixel (px) only.
+float3 crease_normal(float3 x, float3 N, float px) {
+    if (V.has_edges == 0) return N;
+    float cell = V.origin.w, most = 0.0;
+    int a[8];
+    float w[8];
+    float3 at[8];
+    int first = -1;
+    float3 f = frac((x - V.origin.xyz) / cell - 0.5);
+    for (int i = 0; i < 8; ++i) {
+        float3 s = float3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
+        float3 t = lerp(1.0 - f, f, s);
+        w[i] = t.x * t.y * t.z;
+        a[i] = edge_record(x + (s - f) * cell, at[i]);
+        if (a[i] >= 0 && w[i] > most) { most = w[i]; first = i; }
+    }
+    if (first < 0) return N;
+    float best = 0.25 * cell, other = 1e30;
+    float3 M = N, O = N;
+    int mine = -1, cnt = int(rec(a[first], 3).y);
+    for (int k = 0; k < cnt; ++k) {
+        float4 p = rec(a[first], k);
+        float d = abs(dot(p.xyz, x - at[first]) - p.w);
+        if (d < best && dot(p.xyz, N) > 0.3) { best = d; M = p.xyz; mine = k; }
+    }
+    if (mine < 0) return N;
+    for (int k = 0; k < cnt; ++k) {
+        float4 p = rec(a[first], k);
+        float d = abs(dot(p.xyz, x - at[first]) - p.w) / max(length(p.xyz - M), 1e-3);
+        if (k != mine && d < other) { other = d; O = p.xyz; }
+    }
+    float3 sum = float3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        if (a[i] < 0) continue;
+        float like = 0.8;
+        float3 n = float3(0.0);
+        int c = int(rec(a[i], 3).y);
+        for (int k = 0; k < c; ++k) {
+            float3 q = rec(a[i], k).xyz;
+            if (dot(q, M) > like) { like = dot(q, M); n = q; }
+        }
+        if (like > 0.8) { sum += w[i] * n; total += w[i]; }
+    }
+    float3 S = normalize(lerp(N, sum / max(total, 1e-6), saturate(2.0 * total)));
+    return normalize(lerp(O, S, 0.5 + 0.5 * smoothstep(0.0, px, other)));
+}
+
+// The normal of a surface seen along -Vv. At an outline it is averaged with the hidden side's and can point a little
+// away: it is laid level with the view, not turned round (that lit single pixels along outlines from behind).
+float3 facing(float3 N, float3 Vv) {
+    float c = dot(N, Vv);
+    if (c < -0.7) return -N;  // the inside of an open surface
+    return c < 0.0 ? normalize(N - 1.02 * c * Vv) : N;
+}
+
 float2 slab(float3 o, float3 d) {
     float3 inv = 1.0 / d, a = (V.lo.xyz - o) * inv, b = (V.hi.xyz - o) * inv;
     float3 n = min(a, b), f = max(a, b);
@@ -143,12 +237,15 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
     tclose = t;
     float lip = V.hi.w;
     float fp = sdf(o + t * d);
-    while (steps < STEPS) {
+    int cap = lip > 1.05 ? 4 * STEPS : STEPS;  // steep fields take shorter steps, so they get more of them
+    while (steps < cap) {
         steps += 1;
         float tol = V.pixel * (V.ortho != 0 ? 1.0 : max(t, 1e-3));
         float af = abs(fp);
         if (af / tol < closest) { closest = af / tol; tclose = t; }
-        float tn = t + max(0.9 * af / lip, 0.5 * tol);
+        // A slope bound over 1 comes from a few steep cells; dividing every step by it would use the steps up before a
+        // ray gets past a surface it only skims (a hole). Half a cell is always safe: no sheet in the bricks is thinner.
+        float tn = t + max(max(0.9 * af / lip, min(0.9 * af, 0.5 * V.origin.w)), 0.5 * tol);
         if (tn > far) return -1.0;
         float f = sdf(o + tn * d);
         if ((f < 0.0) != (fp < 0.0)) {
@@ -371,22 +468,23 @@ DepthTargets field_fs(BoxOut i) {
     float tt = crossing(o, d, t0, span.y, steps, closest, tclose);
     float cover = 1.0;
     if (tt < 0.0) {
-        if (closest > 1.5 || mode == 4) discard;
+        if (closest > 0.75 || mode == 4) discard;
         float3 xc = o + tclose * d;
         float3 Nc = normal_at(xc, max(0.5 * cell0, 0.5 * V.pixel * tclose));
         if (abs(dot(Nc, d)) > 0.45) discard;
         float tolc = V.pixel * max(tclose, 1e-3);
         if (sdf(xc - Nc * (abs(sdf(xc)) + max(tolc, 0.25 * cell0))) >= 0.0) discard;
-        cover = clamp(1.5 - closest, 0.0, 1.0);
+        cover = clamp(0.75 - closest, 0.0, 1.0);
         if (cover <= 0.0) discard;
         tt = tclose;
     }
     float3 x = o + tt * d;
     t.depth = depth_of(x);
     if (mode == 4) return t;
-    float3 N = normal_at(x, max(0.5 * cell0, 0.5 * V.pixel * tt));
+    float e = max(0.5 * cell0, 0.5 * V.pixel * tt);
+    float3 N = crease_normal(x, smooth_normal(x, e), V.pixel * tt);
     float3 Vv = -d;
-    if (dot(N, Vv) < 0.0) N = -N;
+    N = facing(N, Vv);
     float3 Nv = view_normal(N);
     t.normal = float4(Nv, cover > 0.99 ? 1.0 : 0.0);
     if (mode == 1 || mode == 2) {
@@ -446,6 +544,7 @@ DepthTargets field_fs(BoxOut i) {
                 return t;
             }
         }
+        wet_surface(albedo, rough, N, x, wet_at(x, N) * (1.0 - metallic));
         t.color = float4(shade_m(albedo, rough, metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
         return t;
     }

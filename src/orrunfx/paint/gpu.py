@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import struct
+import time
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,9 @@ SHADER = Path(__file__).resolve().parent / "shaders" / "paint.slang"
 ENTRIES = ("ps_surface", "ps_bakes", "ps_stack", "ps_dabs", "ps_project")
 
 _GPU = None
+
+
+KEEP_BYTES = 1 << 28  # buffers made between two ``settle``s
 
 
 class PaintGpu:
@@ -23,6 +27,8 @@ class PaintGpu:
 
         self.dev = device.sim_device()
         self.rp = Replay(self.dev)
+        self._backs: list = []  # what nobody reads through at the moment
+        self._made = 0  # bytes of buffers made since ``settle``
         mod = self.dev.load_module(str(SHADER))
         self.k = {e: self.rp.kernel(mod, e) for e in ENTRIES}
 
@@ -30,21 +36,47 @@ class PaintGpu:
         from ..simkit.prims import buffer
 
         if data is not None:
-            return buffer(self.dev, 0, np.ascontiguousarray(data))
-        return buffer(self.dev, nbytes)
+            data = np.ascontiguousarray(data)
+        self.settle(KEEP_BYTES)
+        self._made += nbytes if data is None else data.nbytes
+        return buffer(self.dev, nbytes) if data is None else buffer(self.dev, 0, data)
+
+    def settle(self, most: int = 0) -> None:
+        """Give the memory of buffers nothing uses any more back now, when more than ``most`` bytes were made since the
+        last time. SlangPy keeps them until some later GPU step and then frees them all with Python's lock held: gigabytes
+        of a whole cook stayed until a brush stroke, which then paid for them."""
+        if self._made > most:
+            self._sleep_until(self.dev.submit_command_buffer(self.dev.create_command_encoder().finish()))
+            self.dev.wait()
+            self._made = 0
 
     def run(self, entry: str, n: int, bricks=None, bufs=(), ints=()) -> None:
         """Dispatch ``entry`` over ``n`` threads with paint.slang's push struct: the brick arrays (a SimBricks'
         ``info`` buffer), up to five buffers (b0..b4) and up to three ints (i0..i2)."""
+        k, pk = self._push(entry, n, bricks, bufs, ints)
+        from ..unified.meshquery import one_off
+
+        one_off(self.rp, lambda rec: rec.dispatch(k, n, pk))
+
+    def run_all(self, entry: str, n: int, calls: list) -> None:
+        """``run`` for every (bufs, ints) of ``calls`` in one submit; none may read what another writes. A buffer can
+        be (buffer, first byte)."""
+        from ..unified.meshquery import one_off
+
+        ready = [self._push(entry, n, None, bufs, ints) for bufs, ints in calls]
+        one_off(self.rp, lambda rec: [rec.dispatch(k, n, pk, barrier=False) for k, pk in ready])
+
+    def _push(self, entry: str, n: int, bricks, bufs, ints):
         null = self._null()
         bufs = list(bufs) + [null] * (5 - len(bufs))
         ints = [int(x) for x in ints] + [0] * (3 - len(ints))
         fields = [bricks or null, *bufs, int(n), *ints]
-        from ..unified.meshquery import one_off
-
         fmt, vals = "<", []
         for f in fields:
-            if hasattr(f, "device_address"):
+            if isinstance(f, tuple):
+                fmt += "Q"
+                vals.append(f[0].device_address + int(f[1]))
+            elif hasattr(f, "device_address"):
                 fmt += "Q"
                 vals.append(f.device_address)
             elif isinstance(f, float):
@@ -57,17 +89,32 @@ class PaintGpu:
         k = self.k[entry]
         if len(pk) < k.pc_size:
             pk += bytes(k.pc_size - len(pk))
-        one_off(self.rp, lambda rec: rec.dispatch(k, n, pk))
+        return k, pk
 
     def _null(self):
         if getattr(self, "_null_buf", None) is None:
             self._null_buf = self.buffer(nbytes=16)
         return self._null_buf
 
-    @staticmethod
-    def read(buf, dtype, shape) -> np.ndarray:
-        n = int(np.prod(shape))
-        return buf.to_numpy().view(dtype)[:n].reshape(shape).copy()
+    def _sleep_until(self, sid: int) -> None:
+        """Wait for a submit with Python's lock free. SlangPy's own waits hold it, also for what others have on the GPU: a
+        frame of the Rendered view took 0.2 s with a cook beside it, and the window stood still for that long."""
+        while not self.dev.is_submit_finished(sid):
+            time.sleep(0.0003)
+
+    def read(self, buf, dtype, shape) -> np.ndarray:
+        from ..simkit.vkreplay import ReadBack
+
+        size = int(np.prod(shape)) * np.dtype(dtype).itemsize
+        if not size:
+            return np.empty(shape, dtype)
+        try:
+            back = self._backs.pop()
+        except IndexError:
+            back = ReadBack(self.dev)
+        out = back.read(buf, size)
+        self._backs.append(back)  # (not after an error: its copy may still be on the way)
+        return out.view(dtype).reshape(shape)
 
 
 def gpu() -> PaintGpu:

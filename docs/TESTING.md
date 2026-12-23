@@ -66,8 +66,8 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 **The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the
 nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
 on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves
-to whichever of its tests runs first). Times come from the nightly's Linux 3.13 run on main, which writes each test's setup and
-call seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-v2-*`), on top of the map before, so a cancelled run
+to whichever of its tests runs first). Times come from the nightly's Linux 3.13 run on main, which writes each test's setup, call and
+teardown seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-v3-*`), on top of the map before, so a cancelled run
 loses no test's time; the `where` job reads the newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
 `tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
 serial"` is the PR tier without the measured list.
@@ -77,7 +77,8 @@ run as 4 parts each, in the merge queue as 4 too (repository variables `CI_PR_SH
 these; set them lower if the job cap drops again). On main and nightly Linux is one job per Python (its 3.13 job measures
 coverage and the test times, which need the whole suite; 120-minute limit there) and Windows is 3 parts
 (`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
-modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
+modules, balanced by their measured time on the same system (the nightly's Windows parts write their own map,
+`test-durations-win-v1-*`, in the `windows-times` job; `pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
 times map (the `where` job passes the exact cache key), so each test runs in exactly one part. A part starts its
 longest modules first (`pr_tier.longest_first`, with xdist's `--no-loadscope-reorder`), so an 8-minute test never
 starts last while the other workers sit idle. The required
@@ -344,7 +345,8 @@ pytest tests/golden --update-goldens
   monkey test.
   The app turns autosave on for every session (`app/recovery.py`: one
   `session-<pid>.json` in `%LOCALAPPDATA%\orrun-fx\autosave`, deleted on a clean
-  exit; `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
+  exit together with the session's baked frames, unless a saved scene
+  uses them (kept as `kept-*` in the same folder and brought back when it is opened); `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
   leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries
   the format header, so recovering never re-runs migrations meant for older files.
 * Undo restores exactly the previous scene; save then load is identical.
@@ -377,3 +379,7 @@ pytest tests/golden --update-goldens
   Sideways or zero gravity froze the fluid. Overlapping light boxes spun up to NaN.
 * Editing big scenes slowed down quadratically and the undo history would
   have used gigabytes at 10k objects; now ~200 KB per step and ~4x faster.
+
+**A test that kills the GPU context** (`tests/orrunfx_gpu_guard.py`). An illegal memory access in one kernel (CUDA
+error 700) breaks CUDA for the whole process, so later tests fail with "Failed to allocate 12 bytes". The guard checks
+the context after every test: the one that broke it fails by name, and xdist starts a new worker for the rest.

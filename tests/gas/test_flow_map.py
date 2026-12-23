@@ -76,6 +76,7 @@ def test_forces_along_the_map_add_up_like_stepped_forces():
 def test_a_new_step_size_closes_the_cycle():
     s = _solver()
     try:
+        s.s.flow_map_strain = 0.0  # (white noise strains so hard that the stretch limit would end the cycle first)
         g = s.grid
         rng = np.random.default_rng(3)
         for c in "uvw":
@@ -89,3 +90,12 @@ def test_a_new_step_size_closes_the_cycle():
         assert np.abs(s.divergence()).max() < 1e-2 * np.abs(g.dense("u")).max() / g.dx
     finally:
         s.close()
+
+
+def test_swirls_gain_no_energy():
+    """Gate M1 of docs/plans/sims-together.md, small: air swirling in a closed box can only slow down. Maps of a fixed
+    length gave it 10 % more energy here; the full gate (64 and 128 voxels a side, 200 steps, and a plume) is
+    gas/flow_map_stability_gpu.py."""
+    from orrunfx.gas.flow_map_stability_gpu import LIMIT, box
+
+    assert box(24, steps=40)["rise"] <= LIMIT

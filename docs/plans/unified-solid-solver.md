@@ -111,7 +111,7 @@ in FLIP water the cloth is a porous sheet that follows the water's normal veloci
 (c = rho_w A dx / h) and its opposite impulse goes into the FLIP faces as a force (`tests/flip/test_cloth_in_water.py`:
 impulse into the water within 10%, a cotton sheet dropped on water lands on it); in gas the air drag's opposite
 impulse is splatted into the gas faces with the sampling weights on both gas engines (`gas/coupling.py`
-PointImpulses, `gas_point_impulse`), the tiles round the cloth kept active (`tests/gas/test_cloth_pushes_air.py`:
+PointImpulses, `gas_push_add`), the tiles round the cloth kept active (`tests/gas/test_cloth_pushes_air.py`:
 momentum exact to 1e-4, a swinging sheet pushes the air down; old files stay one way). Field parts read from their
 bricks inside the contact solve (S_FIELD rows, `part_sdf` over `bricks.slang`, vertex contact with friction and
 implicit stiffness, packed once per shape version; `tests/core/test_field_collider.py` drape passes on both

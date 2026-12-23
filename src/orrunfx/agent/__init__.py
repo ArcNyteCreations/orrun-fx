@@ -23,7 +23,7 @@ DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: buil
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
 # option only: every group together is the full API, and the full API is the default.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "set_tank",
+    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "sim_report", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
               "set_object_props", "get_object_props",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
@@ -36,6 +36,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "move_network_items"),
     "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
+    "library": ("library_search", "library_info", "library_place", "library_save", "library_edit", "library_remove",
+                "library_restore", "library_export", "library_import", "library_folders", "library_uses"),
     "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
@@ -57,6 +59,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_damage_from_sim", "field_pull", "field_bevel", "field_slot", "field_loopcut",
                "field_shapes", "field_reorder", "field_draw_cut",
                "field_plug", "field_plugs", "field_repeat", "field_bevel_edge",
+               "field_bevel_all", "field_bevel_at", "field_bevel_edit", "field_cut_open", "field_cut_edit",
+               "field_cut_live",
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
     "bricks": ("bricks_from_field", "brick_edit", "brick_stroke", "brick_info", "list_bricks", "remove_bricks"),
@@ -64,7 +68,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
               "paint_move_layer", "paint_remove_layer", "paint_add_mask", "paint_set_mask", "paint_remove_mask",
               "paint_smart_material", "paint_save_smart", "paint_stroke", "paint_erase", "paint_project_image",
               "paint_fill_image", "paint_text", "paint_material_folder", "paint_detail", "paint_export", "paint_ai_views",
-              "paint_ai_texture"),
+              "paint_ai_texture", "paint_add_filter", "paint_duplicate_layer", "paint_show", "paint_path",
+              "paint_set_path", "paint_fill_region", "paint_library_search", "paint_library_add", "paint_to_nodes"),
     "compose": ("describe_composition", "add_sublayer", "remove_sublayer", "add_reference", "set_reference",
                 "remove_reference", "set_brick_frames", "bake_brick_frames", "export_usd_layers"),
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
@@ -72,8 +77,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
              "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
              "field_skin_adjust", "field_health"),
     "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
-               "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract"),
-    "curves": ("curve_new", "curve_edit", "curve_points"),
+               "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract", "sculpt_health", "sculpt_remeasure"),
+    "curves": ("curve_new", "curve_edit", "curve_points", "nurbs_new", "nurbs_edit", "nurbs_points"),
     "welding": ("weld_heat_tint",),
     "retopo": ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report"),
     "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
@@ -83,10 +88,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
-             "skel_export"),
+             "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
+             "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
-    "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
+    "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
+            "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
+    "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "history": ("undo", "redo", "get_history"),
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
@@ -95,6 +103,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+    # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
+    "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
     "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
               "match_check", "match_transfer"),

@@ -16,6 +16,9 @@ on both sides, and the first frame whose inputs differ wins:
 * key lists in seconds (``keys`` of animated boxes, hardware, characters, field colliders; a character's
   ``muscles`` channels; a pin's ``path``): from the key two before the first one that changed, since smooth curves
   reach that far back;
+* animation channels (scene format 21: a character's ``channels``, a Rig Pose node's, the scene's own ``anim`` store;
+  frames): from the first frame their curves can differ (anim/store.py ``dirty_range``). A character's ``keys`` and
+  ``muscles`` are only a view of its channels, so they do not count again;
 * start/release times (``release``, ``release_time``, ``engage_time``, ``start`` in seconds; a gas source's
   ``start``/``end`` in frames): the earlier of the two.
 
@@ -138,6 +141,8 @@ def _dirty_frame(ranges: DirtyRanges | None) -> float:
     if not ranges:
         return math.inf
     first = min(float(r[0]) for r in ranges.values())
+    if not math.isfinite(first):
+        return 0 if first < 0 else math.inf
     return max(0, math.floor(first + 1e-9))
 
 
@@ -183,16 +188,65 @@ def _list_frame(kind: str, xs: list, ys: list, fps: float) -> float:
             return 0
         if kind == "characters" and ("motion" in (x.get("activation"), y.get("activation"))):
             return 0  # effort is solved over the whole key range: one key changes it everywhere
+        seen: tuple = ()
+        if kind == "characters" and x.get("channels") and y.get("channels") and x["channels"] != y["channels"]:
+            if x.get("fps") != y.get("fps") or not x.get("fps"):
+                return 0
+            seen = ("channels", "keys", "muscles")
+            scale = fps / float(x["fps"])
+            same = _channels_frame(x["channels"], y["channels"], scale)
+            # live in-betweens are worked out from the keys round them: a span the change touches changes from its start
+            spans = [s for s in [*(x.get("live") or []), *(y.get("live") or [])] if s["start"] * scale < same <= s["end"] * scale + 1e-6]
+            first = min(first, same, *(max(0, math.floor(s["start"] * scale + 1e-6)) for s in spans))
+            if first <= 0:
+                return 0
         for f in x:
-            if x[f] != y[f]:
+            if x[f] != y[f] and f not in seen:
                 first = min(first, _field_frame(kind, f, x[f], y[f], fps))
                 if first <= 0:
                     return 0
     return first
 
 
+def _channels_frame(u: dict, v: dict, scale: float = 1.0) -> float:
+    """Two sets of animation channels ({path: keys, in frames}): the last frame that is the same for sure, times
+    ``scale`` (scene frames per channel frame)."""
+    from ..anim.store import dirty_range
+
+    try:
+        r = dirty_range({"channels": u}, {"channels": v})
+    except (TypeError, ValueError, KeyError, IndexError):
+        return 0
+    if r is None:
+        return math.inf
+    return max(0, math.floor(r[0] * scale + 1e-6)) if math.isfinite(r[0]) else (0 if r[0] < 0 else math.inf)
+
+
+def _rig_pose_frame(u, v) -> float:
+    """A Rig Pose node's ``channels`` text ({joint: {"keys": ..., ...}})."""
+    try:
+        a, b = json.loads(u or "{}"), json.loads(v or "{}")
+        if set(a) != set(b) or any(_sans(a[j], ("keys",)) != _sans(b[j], ("keys",)) for j in a):
+            return 0
+        if any(bool(a[j].get("keys")) != bool(b[j].get("keys")) for j in a):
+            return 0  # a still joint starts to move, or the other way round
+        return _channels_frame({j: c["keys"] for j, c in a.items() if c.get("keys")},
+                               {j: c["keys"] for j, c in b.items() if c.get("keys")})
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def _scene_anim(old, new, fps: float) -> DirtyRanges | None:
+    """The scene's own animation store (layers and free channels), in scene frames."""
+    from ..anim.store import dirty_channels
+
+    return dirty_channels(old or {}, new or {})
+
+
 def _field_frame(kind: str, f: str, u, v, fps: float) -> float:
     """One field of an object (or one parameter of a graph node of type ``kind``) changed from u to v."""
+    if kind == "rig_pose" and f == "channels":
+        return _rig_pose_frame(u, v)
     if f in SECONDS_KEYS and isinstance(u, list) and isinstance(v, list):
         return _keys_frame(u, v, fps, lambda k: k.get("time") if isinstance(k, dict) else None)
     if f == "path" and (u is None or isinstance(u, list)) and (v is None or isinstance(v, list)):
@@ -287,6 +341,9 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
 
 def _sans(d: dict, keys) -> dict:
     return {k: v for k, v in d.items() if k not in keys} if isinstance(d, dict) else d
+
+
+_DIRTY["anim"] = _scene_anim
 
 
 # -- cutting a frame cache ----------------------------------------------------------------------------------------

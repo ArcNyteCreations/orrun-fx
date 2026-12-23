@@ -61,6 +61,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Esc", "Escape", "=", "Esc"),
     K("window", "M", "Add Marker", "="),
     K("window", "Ctrl+M", "Scene Map", "", "", owner="Scene map"),
+    K("window", "Ctrl+Shift+L", "Library", "", "", owner="Library"),
     K("window", "Shift+M", "Minimap", "", "", owner="Scene map"),
     K("window", "L", "Loop Playback", ""),
     K("window", "Ctrl+Space", "Toggle Maximize Area", "=", "Ctrl+B"),
@@ -114,6 +115,8 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.model", "Ctrl+B", "Bevel", "=", status="planned", owner="Modeling"),
     K("viewport.model", "K", "Knife", "=", status="planned", owner="Modeling"),
     K("viewport.model", "C", "Bevel Profile: Round / Chamfer (Bevel tools)", "", "", owner="Modeling"),
+    K("viewport.model", "L", "Pull a Cutter Back Up (Draw Cut)", "", "", owner="Modeling", shadow=True),
+    K("viewport.model", "Y", "Take a Cutter's Outline as the Custom Shape (Draw Cut)", "", "", owner="Modeling"),
     # Edit mode on fields (M1): its keys win over Object mode's while Edit mode is on
     K("viewport.edit", "Tab", "Object Mode", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "1", "Vertex Select", "=", "1", owner="Modeling"),

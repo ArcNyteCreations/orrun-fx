@@ -27,8 +27,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..character.anim_tools import TOOL_READS
 from ..core.commands import CommandError
 from ..core.match_commands import MATCH_COMMANDS
+from ..flesh.commands import FLESH_READS
+from ..library.commands import LIBRARY_CHANGES, LIBRARY_COMMANDS
 from ..mcp.live import CALL_TIMEOUT, LiveServer
 from .theme import TOKENS
 
@@ -42,7 +45,9 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          # network layout (node networks N2): boxes, notes and dots never cook
          "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box",
          "set_sticky_note", "delete_sticky_note",
-         *MATCH_COMMANDS}  # matched points between body files never change the simulation
+         *(n for n in LIBRARY_COMMANDS if n not in LIBRARY_CHANGES),  # saving to the library leaves the scene alone
+         *TOOL_READS,  # the physics ghost, contacts and scores only look
+         *FLESH_READS, *MATCH_COMMANDS}  # matched points between body files never change the simulation
 
 
 def changes_scene(name: str) -> bool:

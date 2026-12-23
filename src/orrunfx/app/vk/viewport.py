@@ -18,10 +18,11 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 
 from .. import character_view as CV
@@ -33,6 +34,8 @@ from .. import view_modes as VM
 from ..stage.selection import sel_colour
 from ..theme import TOKENS
 from ..ui_results import UiResults
+from ...solvers.weather import owner
+from ...weather.falling import view_cone
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
 from .raster import OPAQUE, State, make_targets
@@ -40,6 +43,7 @@ from .raster import OPAQUE, State, make_targets
 if TYPE_CHECKING:
     from .raster import Raster
 from .surface import VkSurfaceWidget
+from .weather_view import WeatherView
 
 LIGHT = (0.35, -0.5, 0.8)  # Solid and Debug: a fixed studio light
 GHOST_VEIL = 0.78  # onion-skin skins: how much of the scene shows through
@@ -82,6 +86,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
         self._film_pass = None
         self._gas_vol_pass = None
+        self.weather_view = WeatherView(self)
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
@@ -148,6 +153,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def device_lost(self) -> None:
         self._film_pass = None
         self._gas_vol_pass = None
+        self.weather_view.device_lost()
         self._rendered = None
         self._raster = None
         self._targets = None
@@ -223,6 +229,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         cam = self.camera
         eye = cam.eye()
         near, far = max(cam.distance * 0.01, 1e-3), cam.distance * 50
+        far = max(far, 1.1 * self.weather_view.far(eye))  # (clouds are kilometres off)
         return eye, look_at(eye, cam.target), perspective(cam.fov, w / h, near, far), near, far
 
     def _solid_fx(self, enc, x0: int, w: int, h: int) -> None:
@@ -317,6 +324,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_pieces()
             self._draw_joints()
             self._draw_sheets()
+            self._draw_seas()
         self._draw_characters(what, surfels=False)
         self._draw_cloth()
         self._draw_shader_check()
@@ -395,7 +403,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _paint_grid(self):
         """The floor grid: blended over the opaque scene, depth-tested against it."""
         R, cam = self.raster, self.camera
-        if self.show_grid:
+        if self.show_grid and not self.shows_sea():
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
                    max(1.5, cam.distance * 1.2))
 
@@ -544,8 +552,27 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                        base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
 
+    def shows_sea(self) -> bool:
+        """An open sea is drawn: the floor at z = 0 would cut through its waves, so it is left out."""
+        from ...solvers.liquid import body_of
+
+        return any(body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
+
+    def _draw_seas(self):
+        """The open sea round an ocean's simulated piece, in the water's look."""
+        from ...solvers.liquid import body_of
+
+        for name, (pts, tris) in (getattr(self.snapshot, "seas", None) or {}).items():
+            if body_of(name) not in self.hidden:
+                self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
+                           base=self._colour(_gamma(WATER_LOOK[0]), "water", name), rough=WATER_LOOK[2], metallic=0.0)
+
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
+        if self.flesh_layers:  # the Flesh verb: under the skin
+            if meshes:
+                self._draw_flesh()
+            chars = {n: c for n, c in chars.items() if self.flesh_layers.get(n, {}).get("skin", True)}
         ghosts = {n for n, c in chars.items() if "surfels" in what and not c.get("surfels") and c.get("mesh")}
         if meshes and ("mesh" in what or ghosts):
             for name, c in chars.items():
@@ -577,6 +604,22 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 for block in store.blocks() if store else ():
                     self.raster.surfels(block, override=flat, alpha=VM.XRAY_ALPHA if mode == "xray" else 1.0,
                                          shrink=VM.WIRE_POINT if mode == "wire" else 1.0)
+
+    def _draw_flesh(self) -> None:
+        """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
+        for name, layers in self.flesh_layers.items():
+            lit = layers.get("part", (None, None, None))
+            for k in ("bones", "muscles", "breasts", "fat"):
+                if name in self.hidden or k not in layers:
+                    continue
+                pts, tris = layers[k]
+                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb(f"flesh.{k}")
+                if k == lit[0]:
+                    self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
+                               **self._film_material("clay"))
+                    tris = lit[2]
+                if len(tris):
+                    self._mesh(pts, nrm, tris, base=base, **self._film_material("clay"))
 
     def _draw_ghosts(self) -> None:
         ghosts = getattr(self, "live_ghosts", None)
@@ -686,7 +729,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
-        from ...solvers.liquid import SPRAY
+        from ...solvers.liquid import body_of
         from ..field_store import LiveField, NoSurface, TooBig, pack
 
         snap = self.snapshot
@@ -698,7 +741,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         kept = getattr(self, "_mpm_lives", {})
         out, now = [], {}
         for name, store in surf.items():
-            if name in self.hidden or (name in water and name.removesuffix(SPRAY) in self.hidden):
+            if name in self.hidden or (name in water and body_of(name) in self.hidden) or owner(name) in self.hidden:
                 continue
             live = kept.get(name)
             if live is None or live.store is not store:
@@ -714,11 +757,27 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _mpm_look(self, name: str) -> tuple:
         """(colour, second colour, roughness) of an MPM body's material (linear RGB)."""
         if name in (getattr(self.snapshot, "liquid_surfaces", None) or {}):
-            return WATER_LOOK
+            if self._film is not None and owner(name) != name:  # a puddle: millimetres of clear water, so what
+                return self._puddle_look()  # shows is the soaked ground through it, and the sky in it
+            from ...solvers.liquid import FOAM, FOAM_COLOUR
+
+            return (FOAM_COLOUR, FOAM_COLOUR, 0.9) if name.endswith(FOAM) else WATER_LOOK
         rec = getattr(self.snapshot, "mpm", {}).get(name)
         if rec is None or len(rec) < 5:
             return (0.7, 0.6, 0.45), (0.5, 0.4, 0.3), 0.5
         return tuple(float(c) for c in rec[2]), tuple(float(c) for c in rec[3]), float(rec[4])
+
+    def _puddle_look(self) -> tuple:
+        from ...weather.ground import wet_albedo
+
+        w = self.weather_view.now()
+        film = self._film_pass
+        if film is not None and w is not None and w.get("flat"):
+            dry = (film.look.floor or film.look.material("concrete")).base_color
+        else:
+            dry = tuple(c**2.2 for c in _rgb("geo.display"))
+        c = tuple(float(v) for v in wet_albedo(dry, 1.0, 1.0))
+        return c, c, 0.04
 
     def _mpm_extra(self, name: str) -> dict:
         """The rest of an MPM body's Lit look (materials.Material: mottle, and snow's F0, micro relief, glints,
@@ -773,12 +832,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                state=State(depth_test=False, depth_write=False))
 
     def _draw_overlay_faces(self):
-        if self._draw_field():
-            return
+        traced = self._draw_field()
         self.stream_overlay()
-        m = self.overlay_display
+        for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
+            self._overlay_mesh_faces(m, f"_{i}" if i else "")
+
+    def _overlay_mesh_faces(self, m, tag: str) -> None:
         if m is None or not len(m.tris):
-            self._drop_cached("overlay_faces")
+            if not tag:
+                self._drop_cached("overlay_faces")
             return
         nrm = O.shading_normals(m)
         display = _rgb("geo.display")
@@ -788,9 +850,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         count = int(np.asarray(m.tris).size)
         runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []
         inside = m.inside if m.inside is not None and len(m.inside) == len(m.points) else None
-        keep = ("overlay_faces", (m.points, m.tris, nrm))
+        keep = ("overlay_faces" + tag, (m.points, m.tris, nrm))
         if inside is not None and not self._veil_flat:
-            keep = ("overlay_faces_in", (m.points, m.tris, nrm, inside))
+            keep = ("overlay_faces_in" + tag, (m.points, m.tris, nrm, inside))
         else:
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
@@ -805,12 +867,35 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._thick(pts, (r, g, b, 0.45), 1.0, depth=False)
+            self._thick(t.lines, (r, g, b, 0.45), 1.0, depth=False)
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()
             light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
             for pts, col in O.shade_fibres(seg, rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
+        for e in self.overlay_effects:  # what is wired into an Effect Output
+            self._overlay_lines_of(e, cross)
+            if len(e.crosses) and len(e.cross_rgb) == len(e.crosses):
+                for pts, col in O.colour_groups(e.crosses, e.cross_rgb):
+                    self._thick(O.crosses(pts, cross), (*col, 1.0), 1.5)
+            else:
+                self._thick(O.crosses(e.crosses, cross), (*_rgb("geo.points"), 1.0), 1.5)
+            self._thick(e.edges, (*_rgb("geo.wire"), 0.9), 1.0)
+            self._thick(e.boxes, (*_rgb("geo.points"), 1.0), 1.5)
+            if len(e.fibres):
+                eye = self.camera.eye()
+                light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
+                for pts, col in O.shade_fibres(e.fibres, e.fibre_rgb, eye, light):
+                    self._thick(pts, (*col, 1.0), 1.0)
+        r, g, b = _rgb("select")  # what a field tool is drawing: a field is shown with no display mesh
+        fp = getattr(self, "field_preview", None)
+        for loop in (fp if isinstance(fp, list) else [fp] if fp is not None else []):  # one a copy of a live cutter
+            loop = np.asarray(loop, np.float32)
+            if len(loop) < 2:
+                continue
+            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
+                        depth=False)
         m = self.overlay_display
         if m is None or not len(m.edges) or self.traced_field() is not None:
             self._drop_cached("overlay_wires")
@@ -825,11 +910,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.traced_field() is None:
             self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (m.edges,)))
         r, g, b = _rgb("select")
-        fp = getattr(self, "field_preview", None)
-        if fp is not None and len(fp) >= 2:
-            loop = np.asarray(fp, np.float32)
-            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
-                        depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)
         r, g, b = _rgb("vp.cursor")
@@ -841,6 +921,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         else:
             self._thick(O.crosses(m.crosses, cross), (r, g, b, 1.0), 1.5)
         self._thick(m.boxes, (r, g, b, 0.95), 1.5)
+        self._overlay_lines_of(m, cross)
+
+    def _overlay_lines_of(self, m, cross: float) -> None:
+        """A mesh's lines that have colours of their own."""
+        if len(m.lines):
+            for pts, col in O.colour_groups(m.lines.reshape(-1, 6), m.line_rgb):
+                self._thick(pts.reshape(-1, 3), (*col, 1.0), 1.5)
 
     def _draw_arrange_points(self):
         if not self.arrange_points:
@@ -927,9 +1014,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.set_shading("solid")
         return True
 
+    def rest_view(self, seconds: float) -> None:
+        """Rendered draws no more of its still view for so long, unless something moves: what is coming needs the GPU."""
+        if self._rendered is not None:
+            self._rendered.rest_until = time.monotonic() + seconds
+            if seconds > 0:
+                QTimer.singleShot(int(seconds * 1000) + 20, self, self.update)  # it goes on, whatever became of it
+
     def wants_frames(self) -> bool:
         r = self._rendered
-        return self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+        return (self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+                and time.monotonic() >= r.rest_until)
 
     def _paint_rendered(self, enc, width: int, height: int) -> bool:
         """Rendered: the path-traced frame (rendered.py) under the wires and handles. False when the renderer
@@ -1012,6 +1107,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._draw_boxes()
                 self._draw_pieces()
                 self._draw_sheets()
+                self._draw_seas()
             self._film = (prog, state, look.material("clay").roughness if look is not None else 0.5, 0.0)
             self._draw_characters(what, surfels=prog == "lit")
             self._draw_cloth()
@@ -1121,21 +1217,28 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         the volume marched into the frame up to its depth, and the pass begun again loading what is there.
         Heatmap keeps per-voxel dots coloured by value (a data view)."""
         vol = self.gas_volume()
-        if vol is None or self.shading == "heatmap":
+        eye, view, proj, _, _ = self._camera(w, h)
+        forward, cone = np.asarray(self.camera.target, float) - eye, view_cone(self.camera.fov, w / h)
+        weather = self.weather_view
+        falls = bool(weather.drops(eye, forward, cone) or weather.flashes())
+        if (vol is None and weather.clouds() is None and not falls) or self.shading == "heatmap":
             return
         from .gas_volume import GAS_COLOR_FLAT
         from .raster import vk_proj
 
         R = self.raster
         col, nrm, dep = self.targets
-        eye, view, proj, _, _ = self._camera(w, h)
         R.end()
         k = GAS_COLOR_FLAT
         sky = tuple(0.35 * k * c for c in (1.0, 1.0, 1.0))
-        self._gas_pass().draw(enc, vol, col, dep, (x0, 0, w, h), np.linalg.inv(vk_proj(proj) @ view), eye, LIGHT,
-                              (k, k, k), sky, linear=False)
+        inv_vp = np.linalg.inv(vk_proj(proj) @ view)
+        weather.draw_clouds(enc, col, dep, (x0, 0, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
+        self._gas_pass().draw(enc, vol, col, dep, (x0, 0, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
         R.begin(enc, col, nrm, dep, load=True)
         R.set_viewport(x0, w)
+        if falls:
+            weather.draw_bolts(eye, lit=False)
+            weather.draw_falling(eye, forward, cone, lit=False)
 
     def _draw_gas(self, view, light):
         snap = self.snapshot
@@ -1166,7 +1269,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
-        return bool(len(self.views()) > 1 or self.shader_check or (self.field_label and self.field_drag is not None)
+        return bool(len(self.views()) > 1 or self.shader_check or self.field_label
                     or self.rendered_status())
 
     def rendered_status(self) -> str | None:
@@ -1198,7 +1301,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._paint_compare(p, views)
         if self.shader_check:
             self._label_shader_check(p, self.height())
-        if self.field_label and self.field_drag is not None:
+        if self.field_label:
             self.paint_field_label(p)
         status = self.rendered_status()
         if status:

@@ -370,6 +370,18 @@ class RealtimeFrame:
         """Drop the denoiser's history (a cut)."""
         self.prev_cam = None
 
+    def forget(self, enc) -> None:
+        """Start over as a new frame does (the surfaces changed colour): the light cache empties, the denoiser's
+        history, ReSTIR's reservoirs and the still view's samples go."""
+        for k in ("e", "ei", "sus", "rs_cur", "rs_fin"):
+            enc.clear_buffer(self.rt_bufs[k])
+        for k in ("h_irr", "h_alb", "h_pos", "h_nrm"):
+            enc.clear_buffer(self.post_bufs[k])
+        enc.clear_buffer(self.r.accum)
+        enc.clear_buffer(self.r.u_sum)
+        self.r.samples = self.u_samples = self.frames = 0
+        self.reset()
+
     # -- one frame -------------------------------------------------------------------------------------------------
     def _bind_scene(self, cur, frame: dict) -> None:
         cur["R"] = self.r.res

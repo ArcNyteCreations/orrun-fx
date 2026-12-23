@@ -6,7 +6,8 @@ When RAM runs out, the system kills the biggest process (Linux) or the app crash
 The guard is asked once a frame (cheap: a few system calls) and answers with a reason to stop while there
 is still room to write a checkpoint:
 
-- free system RAM below ``reserve`` (default: 1 GB or 5% of RAM, whichever is larger),
+- free system RAM below ``reserve`` (default: ``ORRUNFX_RAM_RESERVE_GB``, 0 for none, else 1 GB or 5% of RAM, whichever is
+  larger),
 - this process above ``rss_limit`` bytes (when set),
 - free VRAM on the sim's GPU below ``vram_reserve`` (default 512 MB).
 
@@ -91,8 +92,10 @@ class MemoryGuard:
 
     def __post_init__(self):
         if self.reserve is None:
-            total, _ = system_memory()
-            self.reserve = max(GB, total // 20)
+            try:
+                self.reserve = int(float(os.environ["ORRUNFX_RAM_RESERVE_GB"]) * GB)  # nan and inf raise here
+            except (KeyError, ValueError, OverflowError):  # not set, or not a usable number
+                self.reserve = max(GB, system_memory()[0] // 20)
 
     def check(self) -> str | None:
         """None while there is room, else a plain reason to stop now."""

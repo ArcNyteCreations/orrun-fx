@@ -5,7 +5,8 @@
 # Apart from the main suite (tests/simkit skips without slangpy there) so it runs only when the kit changes.
 # The unified solid solver (src/orrunfx/solid, tests/solid: leather vs elastica, momentum, determinism) too.
 # MPM Lite (src/orrunfx/mpm, tests/mpm: the numpy twin and the physics gates, ~5 min on lavapipe) runs here too,
-# and the water (src/orrunfx/flip, tests/flip: FLIP's CI gates, ~2 min).
+# and the water (src/orrunfx/flip, tests/flip: FLIP's CI gates, ~2 min). So does the gate that every energy effect
+# shows in a final render (tests/render/test_effects.py): the main suite has no renderer.
 name: simkit-tests
 
 on:
@@ -14,7 +15,13 @@ on:
     paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
             "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", "src/orrunfx/flip/**",
             "src/orrunfx/solvers/liquid.py", "tests/flip/**", "src/orrunfx/solid/**", "tests/solid/**",
-            "src/orrunfx/solvers/cloth_unified.py", ".github/workflows/simkit-tests.yml"]
+            "src/orrunfx/solvers/cloth_unified.py", "src/orrunfx/coupling/**",
+            "tests/coupling/test_material_in_water.py", "tests/coupling/test_sims_together.py", "tests/coupling/test_material_in_air.py",
+            "src/orrunfx/gas/mixture.py", "src/orrunfx/gas/vk.py", "src/orrunfx/gas/flow_map_stability_gpu.py", "tests/gas/test_flow_map.py", "src/orrunfx/rigid/**", "src/orrunfx/solvers/rigid_slang.py", "tests/rigid/**",
+            "src/orrunfx/destruction/bonds.py", "src/orrunfx/hair/solver*.py", "tests/hair/test_hair_engines.py",
+            "src/orrunfx/solvers/character.py", "tests/coupling/test_flesh.py", "src/orrunfx/solvers/gas.py", "src/orrunfx/core/effect*.py", "src/orrunfx/core/gpupoints.py",
+            "src/orrunfx/core/p*_nodes.py", "src/orrunfx/core/pointprog.py", "src/orrunfx/render/effects.py", "src/orrunfx/render/orrun.py",
+            "tests/render/test_effects.py", "tests/core/test_effect*.py", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,9 +33,22 @@ concurrency:
 
 jobs:
   test:
-    name: simkit on lavapipe (against Warp CPU)
+    name: simkit on lavapipe (against Warp CPU) / ${{ matrix.part.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 50  # + the unified solid solver's gates (tests/solid, ~10 min on lavapipe)
+    timeout-minutes: 50  # each part takes up to 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: kit, sand, water, solids
+            tests: tests/simkit tests/mpm tests/flip tests/solid
+          - name: together, rigid, hair, flow maps
+            tests: >-
+              tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py
+              tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/rigid
+              tests/hair/test_hair_engines.py tests/gas/test_flow_map.py
+          - name: energy effects  # every effect reaches the final picture (docs/EFFECTS.md)
+            tests: tests/render/test_effects.py tests/render/test_orrun.py tests/core/test_effect_nodes.py tests/core/test_effect_presets.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -38,10 +58,12 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get -o Acquire::Retries=3 update -q
-          sudo apt-get -o Acquire::Retries=3 install -y -q mesa-vulkan-drivers libvulkan1
+          sudo apt-get -o Acquire::Retries=3 install -y -q mesa-vulkan-drivers libvulkan1 \
+            libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3  # Qt, which writes the final frames
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev]" ./experimental/orrun-render
       - name: Tests
-        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread tests/simkit tests/mpm tests/flip tests/solid
+        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.part.tests }}
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
+        if: startsWith(matrix.part.name, 'kit')
         run: python src/orrunfx/simkit/bench_replay.py --quick --frames 2 --no-slangpy --cases tunic

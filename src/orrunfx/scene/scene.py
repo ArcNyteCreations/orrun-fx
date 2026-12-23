@@ -45,6 +45,15 @@ class Settings:
     # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
     # False in files saved before format 20: those groups stay on VBD, as saved.
     cloth_unified: bool = True
+    # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
+    # False in files saved before format 24: there they pass through each other, as saved.
+    sims_together: bool = True
+    # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
+    # XPBD on Warp). "newton" in files saved before format 24, whose shots were made with it.
+    rigid_engine: str = "slang"
+    # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
+    # before format 24. A machine without a Vulkan device for the sims always takes "warp".
+    hair_engine: str = "slang"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -59,7 +68,7 @@ class RenderSettings:
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
     viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14),
-    adaptive sampling, a time limit and clamping (format 16). Never part of the simulation (format 12)."""
+    adaptive sampling, a time limit and clamping (format 16), glare (format 27). Never part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -83,6 +92,12 @@ class RenderSettings:
     time_limit: float = 0.0
     clamp_direct: float = 0.0
     clamp_indirect: float = 0.0
+    # format 27 (orrunrender.glare): the share of the light a lens spreads round bright things (0 = off), the radius
+    # that holds half of it as a share of the picture's longer side, the points of the star (0 = none) and its turn
+    glare: float = 0.0
+    glare_size: float = 0.03
+    glare_streaks: int = 0
+    glare_angle: float = 0.0
 
 
 @dataclass
@@ -632,6 +647,13 @@ class Character:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
+    # format 28 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
+    # ``layers`` [{name, mode, weight, mute, channels}] as the store's, channel names without the character's;
+    # ``contacts`` [{joint, start, end, state "hold" | "free"}] what the animator says is planted or not;
+    # ``live`` [{start, end}] spans whose in-betweens are worked out from the keys (feet held, inside the limits)
+    layers: list[dict] = field(default_factory=list)
+    contacts: list[dict] = field(default_factory=list)
+    live: list[dict] = field(default_factory=list)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -655,12 +677,27 @@ class Character:
             if old != float(value) and self.channels:
                 st = AS.rescale_fps({"channels": {f"c/{p}": c for p, c in self.channels.items()}}, old, float(value))
                 object.__setattr__(self, "channels", {p[2:]: c for p, c in st["channels"].items()})
+            if old != float(value):
+                from ..anim import layers as AL
+
+                f = float(value) / old
+                object.__setattr__(self, "layers", AL.rescale(self.layers, f))
+                for n in ("contacts", "live"):
+                    object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
+                                                 for x in getattr(self, n)])  # fmt: skip
             return
+        was = [k.time * self.fps for k in self.keys] if (self.live or self.contacts) and name in ("keys", "channels") else None
         object.__setattr__(self, name, value)
         if name in ("keys", "muscles"):
             self._channels_from_view()
         elif name == "channels":
             self._view_from_channels()
+        if was is not None:  # live in-betweens stay between the keys they were made for
+            from ..anim import layers as AL
+
+            now = sorted(k.time * self.fps for k in self.keys)
+            object.__setattr__(self, "live", AL.follow(self.live, sorted(was), now))
+            object.__setattr__(self, "contacts", AL.follow_contacts(self.contacts, sorted(was), now))
 
     def _channels_from_view(self) -> None:
         from ..anim import character as AC
@@ -735,6 +772,8 @@ class GasDomain:
     # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
     # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
     advection: str = "conservative"
+    # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
+    glow: dict = field(default_factory=dict)
     # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
     # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
     engine: str = "simkit"
@@ -848,7 +887,15 @@ class LiquidBody:
     boxes, field models, characters; ``ground`` adds the ground plane at z = 0 when there is no tank). ``cell`` is
     the grid's cell [m] (8 particles a cell; one solver takes its bodies' finest). ``flip`` is the share of FLIP
     in the PIC/FLIP blend (1 lively and splashy, 0 calm and smooth). Water that falls below ``kill_height`` [m]
-    stops for good. ``seed`` jitters the particles' places."""
+    stops for good. ``seed`` jitters the particles' places. ``viscosity`` [Pa s] thickens it (honey about 10; 0 as
+    thin as the grid allows), ``tension`` [N/m] pulls its surface tight (water 0.072; it only shows on drops and
+    ripples a few cells across), and ``contact_angle`` [degrees] is how it then meets walls: under 90 it wets them,
+    over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
+    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 cuts the body out
+    of a wind-blown sea (flip/ocean.py): its box is the piece simulated, its top still water's level, and the sides and
+    floor move as the waves do; the wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
+    the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
+    the box."""
 
     name: str
     shape: str = "box"
@@ -862,6 +909,92 @@ class LiquidBody:
     kill_height: float = -100.0
     seed: int = 0
     solver: str = "liquid"
+    viscosity: float = 0.0
+    tension: float = 0.0
+    contact_angle: float = 90.0
+    foam: float = 0.0
+    foam_life: float = 3.0
+    ocean_wind: float = 0.0
+    ocean_fetch: float = 50.0
+    ocean_direction: float = 0.0
+    ocean_depth: float = 0.0
+    ocean_extent: float = 50.0
+
+
+WEATHER_FALL = ("none", "rain", "snow", "clouds")
+
+
+@dataclass
+class Weather:
+    """The shot's weather (docs/WEATHER.md): clouds simulated in moist air, rain or snow falling round the camera, and
+    what both do to the ground. Distances are metres, times weather time (``time_scale`` seconds of it a second).
+
+    *Air* (``clouds``): the box ``lo``..``hi`` of sky in ``cell`` voxels, open at its sides, starting from the still
+    sky ``sky`` (fair, storm, rain, snow, clear), ``warmer`` degrees off its usual temperature with ``humidity`` times
+    its vapour. The ground gives it ``ground_heat`` and ``ground_moisture`` [W/m^2] in patches; ``lift`` [m/s] is a
+    front pushing the layer up; ``trigger_warm`` [K] a warm lump of air to start a storm. ``head_start`` minutes pass
+    before frame 0. ``land`` lets ``surface`` shape the wind.
+
+    *Fall*: ``rain`` or ``snow`` at ``fall_rate`` mm of water an hour, or whatever the simulated ``clouds`` drop.
+
+    *Ground* (``ground``): a patch ``ground_size`` metres wide round ``ground_center`` gets wet and snowed on, in
+    columns ``ground_cell`` wide. ``surface`` names the graph node of the field model (a terrain tile, a street) the
+    weather lies on, seen from above; empty: the scene's field colliders, else flat ground with shallow ``hollows``.
+
+    *The whole sky* (``cover``): ready-made moving clouds (weather.cover.COVERS) to the horizon, which open round the
+    simulated ones; amount, thickness and height are times the cover's own. ``lightning``: flashes a minute."""
+
+    name: str
+    clouds: bool = True
+    sky: str = "fair"
+    lo: Vec3 = (-3200.0, -3200.0, 0.0)
+    hi: Vec3 = (3200.0, 3200.0, 4800.0)
+    cell: float = 100.0
+    warmer: float = 0.0
+    humidity: float = 1.0
+    wind: float = 4.0
+    wind_direction: float = 0.0
+    wind_shear: float = 2.0
+    altitude: float = 0.0
+    ground_heat: float = 150.0
+    ground_moisture: float = 300.0
+    patch_size: float = 1500.0
+    patchiness: float = 0.8
+    lift: float = 0.0
+    trigger_warm: float = 0.0
+    trigger_radius: float = 2000.0
+    trigger_height: float = 1500.0
+    trigger_count: int = 1
+    head_start: float = 30.0
+    time_scale: float = 1.0
+    land: bool = False
+    fall: str = "none"
+    fall_rate: float = 5.0
+    ground: bool = True
+    surface: str = ""
+    ground_center: Vec3 = (0.0, 0.0, 0.0)
+    ground_size: float = 20.0
+    ground_cell: float = 0.1
+    hollows: float = 0.01
+    start_wet: float = 0.0
+    start_snow: float = 0.0
+    droplet_size: float = 10.0
+    detail: float = 0.6
+    darkness: float = 0.0
+    streaks: float = 1.5
+    cover: str = "none"
+    cover_amount: float = 1.0
+    cover_thickness: float = 1.0
+    cover_height: float = 1.0
+    cover_gap: float = 1.0
+    eye_adjusts: bool = True
+    lightning: float = 0.0
+    lightning_power: float = 1.0
+    max_tiles: int = 60_000
+    cfl: float = 1.0
+    max_steps: int = 40
+    seed: int = 0
+    solver: str = "weather"
 
 
 @dataclass
@@ -939,12 +1072,16 @@ class Scene:
     mpm_domains: list[MpmDomain] = field(default_factory=list)
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
+    weathers: list[Weather] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     hair: list[HairObject] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
     joints: list[Joint] = field(default_factory=list)
     # Coupling rules: {"source": solver, "target": solver, "mode": "one_way" | "lagged" | "strong"}
     coupling: list[dict[str, str]] = field(default_factory=list)
+    # Which sims act on each other (docs/COUPLING_SIMS.md): {"off": [pair], "handovers": fewest a frame, 0 automatic}.
+    # None: every pair, automatic. A Sim Scene node writes it.
+    sim_scene: dict | None = None
     # Timeline markers for shot notes: {"frame": int, "name": str, "note": str}, sorted by frame
     markers: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
@@ -991,6 +1128,7 @@ class Scene:
             MpmDomain: self.mpm_domains,
             MpmBody: self.mpm_bodies,
             LiquidBody: self.liquid_bodies,
+            Weather: self.weathers,
             Character: self.characters,
             HairObject: self.hair,
         }
@@ -1064,10 +1202,12 @@ class Scene:
             mpm_domains=[MpmDomain(**fix(x)) for x in data.get("mpm_domains", [])],
             mpm_bodies=[MpmBody(**fix(x)) for x in data.get("mpm_bodies", [])],
             liquid_bodies=[LiquidBody(**fix(x)) for x in data.get("liquid_bodies", [])],
+            weathers=[Weather(**fix(x)) for x in data.get("weathers", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],
             coupling=list(data.get("coupling", [])),
+            sim_scene=dict(data["sim_scene"]) if data.get("sim_scene") else None,
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
@@ -1351,6 +1491,11 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         from ..anim.curve import check_channel
 
         d["channels"] = {str(p): check_channel(c) for p, c in dict(d["channels"]).items()}
+    from ..anim import layers as AL
+
+    d["layers"] = AL.check(d.get("layers") or [])
+    d["contacts"] = AL.check_spans(d.get("contacts") or [], contact=True)
+    d["live"] = AL.check_spans(d.get("live") or [])
     if "fps" in d:
         d["fps"] = float(d["fps"])
         if not (0 < d["fps"] < 1e6):

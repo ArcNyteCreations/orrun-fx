@@ -75,6 +75,7 @@ from ..core import animation as A
 from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
+from ..core.effect_presets import EFFECTS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
@@ -82,9 +83,11 @@ from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
 from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
+from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
+from ..weather.presets import WEATHER_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -94,12 +97,12 @@ from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .character_panel import CharacterPanel
 from .create_panel import CreatePanel, NewCharacterDialog
 from .curve_editor import CurveEditor
-from .dope_sheet import DopeSheet
 
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
-             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion")
+             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
+             *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -112,6 +115,8 @@ from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
+from ..library.commands import LIBRARY_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -127,34 +132,41 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
-                 "create_zone", "bake_node", "clear_node_bake")
+                 "create_zone", "bake_node", "clear_node_bake", "create_effect")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
 
 def make_viewport():
-    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the dots view.
+    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the simple software view, whose
+    ``fallback`` then says why (the window tells the user once).
 
     ORRUNFX_VIEWPORT=vulkan|software picks one (falling back down the same list when it can't start).
     """
     import os
 
     want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
+    why = ""
     if want in ("", "vulkan", "vk"):
         try:
-            from .vk.viewport import VulkanViewport, vulkan_available
+            from .vk.surface import render_device
+            from .vk.viewport import VulkanViewport
 
-            if vulkan_available():
-                from .vk.rendered import register
+            render_device()
+            from .vk.rendered import register
 
-                vp = VulkanViewport()
-                vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
-                register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
-                return vp
-        except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
-            pass
-    return Viewport()
+            vp = VulkanViewport()
+            vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
+            register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
+            return vp
+        except ImportError as e:
+            why = f"{e.name or 'a part of it'} is not installed"
+        except Exception as e:  # noqa: BLE001 - no Vulkan device, or its programs don't build on it
+            why = (str(e).strip().splitlines() or [type(e).__name__])[0][:160]
+    vp = Viewport()
+    vp.fallback = why
+    return vp
 
 
 WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.py, docs/WORKSPACES.md
@@ -250,6 +262,16 @@ PANELS = {
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
+    "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
+                               "lightning", "lightning_power")),
+                ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
+                ("Ground", ("ground", "surface", "ground_center", "ground_size", "ground_cell", "hollows", "start_wet",
+                            "start_snow")),
+                ("Clouds", ("clouds", "sky", "warmer", "humidity", "head_start", "time_scale", "droplet_size", "detail", "darkness")),
+                ("Air", ("lo", "hi", "cell", "wind_shear", "altitude", "land", "ground_heat", "ground_moisture",
+                         "patch_size", "patchiness", "lift")),
+                ("Storm", ("trigger_warm", "trigger_radius", "trigger_height", "trigger_count")),
+                ("Detail", ("seed", "max_tiles", "cfl", "max_steps"))),
     "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
@@ -263,6 +285,7 @@ EDIT_FIELDS = {
     "gas_domain": ("voxel_size", "buoyancy", "vorticity"),
     "gas_source": ("center", "temperature", "fuel"),
     "metal_sheet": ("position", "thickness"),
+    "weather": ("fall_rate", "wind", "humidity"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -414,12 +437,15 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "create_zone": "Adding a zone"}
+              "create_zone": "Adding a zone", "create_effect": "Adding an effect",
+              "library_place": "Adding from the library",
+              "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
+              "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
 
 
 def plain_step(label) -> str:
@@ -475,6 +501,15 @@ class _AfterStop(QObject):
         if self.held in _RUNNING_ON:
             _RUNNING_ON.remove(self.held)
         self.deleteLater()
+
+
+def _bent(old, keys: list) -> bool:
+    """Did a key of a channel get another curve type or other handles (not just another place or a breakdown mark)?"""
+    def shape(k):
+        return _K.interp(k), {n: v for n, v in _K.extras(k).items() if n != "k"}
+
+    was = {round(k[0], 6): shape(k) for k in (old["keys"] if isinstance(old, dict) else old)}
+    return any(was.get(round(k[0], 6), shape(k)) != shape(k) for k in keys)
 
 
 class MainWindow(QMainWindow):
@@ -555,6 +590,10 @@ class MainWindow(QMainWindow):
         self._live_timer.timeout.connect(self._flush_live)
 
         self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
+        self._paint_idle = QTimer(self)
+        self._paint_idle.setSingleShot(True)
+        self._paint_idle.setInterval(1000)
+        self._paint_idle.timeout.connect(self._ready_quick_paint)
         # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
         # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
         self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False, parent=self)
@@ -621,6 +660,10 @@ class MainWindow(QMainWindow):
 
         self.paint_mode = PaintMode(self)  # Paint mode: brushes, layers and folders on the shown field
         self.paint_mode.attach()
+        from .cut_mode import CutMode
+
+        self._preview_run = 0
+        self.cut_mode = CutMode(self)  # the live cutter and Edit Bevel; last in, so its keys win while it is live
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -639,6 +682,9 @@ class MainWindow(QMainWindow):
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
         if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
             QTimer.singleShot(4000, self, lambda: self.check_updates(manual=False))  # the installed app only, never tests
+        if why := getattr(self.viewport, "fallback", ""):
+            QTimer.singleShot(1500, self, lambda: self.notice(
+                f"Simple view: the renderer couldn't start here ({why})", 12_000))  # fmt: skip
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -705,6 +751,8 @@ class MainWindow(QMainWindow):
         # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
         self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
                                tip="Every object around you from above, the side or in 3D; click selects, F flies")
+        self.act_library = A("Library", lambda: self.toggle_library(), "Ctrl+Shift+L", "filebrowser",
+                             tip="Objects, materials, lighting, effects and scenes to drag into the shot, and your own")
         self.act_minimap = A("Minimap", lambda: self.toggle_minimap(), "Shift+M", "view_ortho",
                              tip="A small map in the shot's corner; its expand button opens the full Map")
         from PySide6.QtGui import QDesktopServices
@@ -762,6 +810,9 @@ class MainWindow(QMainWindow):
         self.act_add_water = A("Water", self.add_water, None, "mod_fluidsim",
                                tip="Water (FLIP): a column in the tank that breaks and splashes, or a pool on the "
                                    "ground; no domain box needed")
+        self.act_add_ocean = A("Ocean", self.add_ocean, None, "mod_fluidsim",
+                               tip="A piece of open sea with a fresh wind's waves, simulated as water that things can "
+                                   "float and splash in, and the sea drawn round it")
         self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
                                tip="A block of the older particle fluid (SPH) in the tank")
         self.add_node_menu = QMenu("Node")
@@ -785,14 +836,29 @@ class MainWindow(QMainWindow):
                          ("jelly", "A soft elastic body that springs back")):
             a = self.add_mpm_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_mpm(k))
             a.setToolTip(tip)
+        self.add_weather_menu = QMenu("Weather")
+        self.add_weather_menu.setIcon(icon("matfluid"))
+        for key, pre in WEATHER_PRESETS.items():
+            a = self.add_weather_menu.addAction(pre.label, lambda k=key: self.add_weather(k))
+            a.setToolTip(pre.help)
+            if pre.weather.clouds and importlib.util.find_spec("slangpy") is None:
+                a.setEnabled(False)
+                a.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.add_effect_menu = QMenu("Energy Effects")
+        self.add_effect_menu.setIcon(icon("force_force"))
+        for key, fx in EFFECTS.items():
+            a = self.add_effect_menu.addAction(fx.label, lambda k=key: self.add_effect(k))
+            a.setToolTip(fx.help)
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+            self.act_add_ocean.setEnabled(False)
+            self.act_add_ocean.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
+        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_effect_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -1255,6 +1321,19 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
+        from .flesh_panel import FleshPanel
+
+        self.flesh_panel = FleshPanel(self)
+        self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
+        self.flesh_dock.hide()
+        # the Library: everything reusable with its picture (docs/LIBRARY.md)
+        from .library_panel import LibraryPanel
+
+        self.library_panel = LibraryPanel(self)
+        self.library_dock = self._dock("Library", "filebrowser", self.library_panel, Qt.LeftDockWidgetArea)
+        self.library_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -1592,6 +1671,56 @@ class MainWindow(QMainWindow):
             self.map_dock.setVisible(vis)
         if self.map_dock.isVisible() or "Map" in getattr(self, "stage_open", []):
             self.map_panel.refresh(force=True)
+
+    def toggle_library(self, on: bool | None = None) -> None:
+        if self.stage is not None:
+            self.toggle_drawer("Library", on)
+        else:
+            self.library_dock.setVisible((not self.library_dock.isVisible()) if on is None else on)
+
+    def open_library(self, kind: str) -> None:
+        """The Library on one kind of thing (the Paint box's Free Materials)."""
+        self.toggle_library(True)
+        self.library_panel.show_kind(kind)
+
+    def _on_library_done(self, name: str, result, origin: str) -> None:
+        self.library_panel.on_done(name, result)
+        if not isinstance(result, dict):
+            return
+        if name == "library_place" and "scene" not in result:
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._refresh_handles()
+            self._show_light()
+            if self.lighting_panel.isVisible():
+                self.lighting_panel.reload()
+            if "lighting" in result or "sky" in result:
+                self.viewport.update()
+                if self.viewport.shading not in self.LIGHT_VIEWS:
+                    self.set_shading("lit")
+            elif origin == "UI" and self.engine.scene.object_names():  # (nodes alone have nothing to simulate)
+                self._scene_changed(self.slider.value())
+            made = next((n for n in result.get("objects", []) if n in self.engine.scene.object_names()), None)
+            if made and origin == "UI":
+                self.select(made)
+        if origin != "UI":
+            return
+        said = {"library_place": lambda r: "; ".join([f"Added {r['placed']}", *r.get("notes", [])]),
+                "library_save": lambda r: f"Saved {r['name']} to the library" + (
+                    f" as version {r['version']}" if r["version"] > 1 else "") + (
+                    f"; {len(r['missing'])} file(s) it reads are not on this computer" if r["missing"] else "") + (
+                    "; " + "; ".join(r["notes"]) if r["notes"] else ""),
+                "library_export": lambda r: f"Exported {', '.join(r['assets'])} to {Path(r['path']).name}",
+                "library_import": lambda r: f"Added {', '.join(a['name'] for a in r['assets'])} to the library",
+                "library_uses": lambda r: "Used in " + (", ".join(dict.fromkeys(
+                    f"{Path(u['scene']).name if u['scene'] else 'this scene'}" + (f" (version {u['version']})" if u["version"]
+                                                                                 else "") for u in r["uses"]))
+                    or "no scene there"),
+                "library_restore": lambda r: f"Restored {r['restored']}" if "restored" in r else ""}.get(name)
+        text = said(result) if said else ""
+        if text:
+            self.notice(text, 8000)
 
     def toggle_minimap(self, on: bool | None = None) -> None:
         """Shift+M: the small Plan map in the shot's corner."""
@@ -2077,6 +2206,7 @@ class MainWindow(QMainWindow):
         self.add_menu.popup(QCursor.pos())
 
     def set_tool(self, tool: str) -> None:
+        self.cut_mode.cancel()  # another tool gives a live cutter up
         if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
             self.cloth_tool = None
             self._cloth_first = None
@@ -2304,6 +2434,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(False)
         self._fill_props()
         self._refresh_handles()
+        self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
         """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
@@ -2413,6 +2544,27 @@ class MainWindow(QMainWindow):
             self.send("set_coupling", source="rigid", target="gas", mode="lagged")
         self._select_after = name
         self._scene_changed(target)
+
+    def add_weather(self, preset: str) -> None:
+        """Give the scene weather: on the field model shown in the viewport (a terrain, a set), else on flat ground."""
+        scene = self.engine.scene
+        if scene.weathers:
+            self.notice("The scene already has weather; change it in its properties")
+            return
+        surface = scene.graph.get("display") or ""
+        if surface and self.engine.field(surface) is None:
+            surface = ""
+        name = self._new_name("weather")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_weather", preset=preset, name=name, surface=surface)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_effect(self, kind: str) -> None:
+        """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
+        self._graph_edit("create_effect", kind=kind)
 
     def add_coupling(self, source: str, target: str) -> None:
         target_frame = self.slider.value()
@@ -2624,9 +2776,28 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell)
+        from ..solvers.liquid import ONE_WATER
+
+        # it joins the first water's solver, so it is the same water
+        same = {k: getattr(sc.liquid_bodies[0], k) for k in ONE_WATER} if n else {"foam": 1.0}
+        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, **same)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_ocean(self) -> None:
+        """An 8 m piece of open sea, 2 m deep, still water at z = 0, under a fresh wind: the FLIP liquid with the sea's
+        waves at its sides, and the sea drawn round it. Not in a scene with a tank, whose walls would cut it."""
+        if self.engine.scene.tank is not None:
+            self.notice("The sea needs a scene without a tank: delete the tank first", 8000)
+            return
+        name = self._new_name("ocean")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_object", kind="liquid_body", name=name, lo=[-4.0, -4.0, -2.0], hi=[4.0, 4.0, 0.0], cell=0.2,
+                  foam=1.0, foam_life=8.0, density=1025.0, ground=False, ocean_wind=8.0, ocean_fetch=3.0)
         self._select_after = name
         self._scene_changed(target)
 
@@ -2859,21 +3030,24 @@ class MainWindow(QMainWindow):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(6, 4, 6, 6)
         bl.addWidget(self.slider)
-        # the Dope Sheet: a selected character's pose keys, on the ruler's frames (A7)
-        self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
-        self.dope.resized = self._dope_resized
-        self.slider.valueChanged.connect(lambda _v: self.dope.update())
+        self.slider.valueChanged.connect(lambda _v: self.flesh_panel.moved())
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
-        self._dope_seen = None
-        bl.addWidget(self.dope)
-        # the scene Dope Sheet: every keyframed node, with its own ruler and tool row (bible v3 section 5)
+        self.slider.valueChanged.connect(lambda _v: self._ghost_changed(False))
+        self.slider.valueChanged.connect(lambda _v: self._rig_follows())
+        self.rig.on_ghost = self._ghost_changed
+        self._bodies: dict = {}
+        self._curves_of: tuple = (None, None)
+        self._curves_seen: tuple | None = None
+        # the Dope Sheet: every key of the scene, with its own ruler and tool row (bible v3 section 5)
         from .scene_dope import SceneDopePanel
 
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
+        self.scene_dope.sheet.on_mirror = self._mirror_key
+        self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
-        bl.addWidget(self.scene_dope)
+        bl.addWidget(self.scene_dope, 1)
         area.body_layout.addWidget(body)
         return area
 
@@ -2939,6 +3113,7 @@ class MainWindow(QMainWindow):
         if command in ("new_scene", "load_scene") and self.pending == 0 and not any(self.engine.get_history().values()):
             self._first_scene = True  # the untouched startup scene: undoing back to it is not a step (_undo_floor)
         self.pending += 1
+        self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
@@ -2950,11 +3125,18 @@ class MainWindow(QMainWindow):
         if self.pending == 0:
             self._work = (work_word(command, args), time.monotonic())
         self.pending += 1
+        self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:
             st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
+
+    def _note_edit(self, command: str) -> None:
+        if command in ("new_scene", "load_scene", "save_scene"):
+            self._edit_waiting = False  # the open scene is replaced, or written with every edit sent before
+        elif changes_scene(command) and command not in ("bake", "export_baked_gas"):
+            self._edit_waiting = True
 
     # -- agents on the live link -------------------------------------------------------------
     def start_agent_link(self, port: int = 0, path=None):
@@ -3072,6 +3254,8 @@ class MainWindow(QMainWindow):
 
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
+        if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
+            self.flesh_panel.progress(name, message)
         if name != "bake" or getattr(self, "_baking", None) is None:
             return
         self._baking["done"] = done
@@ -3085,6 +3269,12 @@ class MainWindow(QMainWindow):
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
             w.setVisible(True)
         self._stage_sync()
+
+    def _flesh_done(self, name: str) -> None:
+        """The Flesh panel follows its commands, and the scene while it is open."""
+        p = getattr(self, "flesh_panel", None)
+        if p is not None and (p.busy or p.isVisible()):
+            p.on_done(name)
 
     def _bake_finished(self, result) -> None:
         self._baking = None
@@ -3169,12 +3359,12 @@ class MainWindow(QMainWindow):
 
         return folder(self.prefs, key)
 
-    def save_scene_quick(self) -> None:
-        """Ctrl+S: save over the scene's own file, or ask for one the first time."""
+    def save_scene_quick(self) -> bool:
+        """Ctrl+S: save over the scene's own file, or ask for one the first time. False when none was picked."""
         if self.scene_path:
             self._save_to(self.scene_path)
-        else:
-            self.save_scene()
+            return True
+        return self.save_scene()
 
     def _save_to(self, path: str) -> None:
         self.send("save_scene", path=path)
@@ -3182,13 +3372,14 @@ class MainWindow(QMainWindow):
         self.scene_label.setText(Path(path).stem)
         self.notice(f"Saved {Path(path).name}", 4000)
 
-    def save_scene(self) -> None:
+    def save_scene(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
                                               self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
                                               SCENE_FILTER)
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
+        return bool(path)
 
     def view_thumbnail(self):
         """A picture of the viewport as it is now (for the start screen's recent scenes)."""
@@ -4342,6 +4533,9 @@ class MainWindow(QMainWindow):
             Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
             *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
+            *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
+              for k, p in WEATHER_PRESETS.items()],
+            *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
@@ -4354,6 +4548,13 @@ class MainWindow(QMainWindow):
                     hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
                          "C switches round and chamfer while either tool is on")
               for m in self.BEVEL_MODES],
+            Entry("Draw cut: pull a cutter back up", "Tool", self.reopen_cutter, "L",
+                  hint="The picked cutter, or the last one put in, live again: move, keys, click to confirm"),
+            *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
+                ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
+                ("round", "Bevel every edge: round", "Rounds every outside edge of the shown field"),
+                ("chamfer_inside", "Bevel every inside corner: flat", "A flat bevel in every inside corner"),
+                ("fillet", "Bevel every inside corner: round", "A round fillet in every inside corner"))],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
                   else "Panel line: follow the stroke", "Tool", self._toggle_panel_loop),
             *[Entry(f"Plug: {name}", "Tool", lambda n=name: self.set_plug_tool(n), hint=hp)
@@ -4631,12 +4832,23 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.stage is not None and self.stage._note.startswith("Empty scene"):
             self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
             self.node_view.set_cooking(())
         from .export import done_text
 
+        if name in LIBRARY_COMMANDS:
+            self._on_library_done(name, result, origin)
+            if name == "library_place" and isinstance(result, dict) and "scene" in result:
+                name = "new_scene"  # another scene opened, without a file of its own: Save asks where
+                self.preset = self.scene_path = self.recovered_from = None
+                for a in self.preset_actions.values():
+                    a.setChecked(False)
+                self._clear_cache()
+                if origin == "UI" and self.engine.scene.object_names():
+                    self.send("build")
         said = done_text(name, result) if origin == "UI" else None
         if said:
             self._exporting = None
@@ -4647,12 +4859,16 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro"):
+        if name in ("create_object", "create_pyro", "create_weather"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
         if name in ("load_scene", "new_scene"):
             self._history_queued = {"undo": 0, "redo": 0}  # another history: nothing waits on the old one
+            baked = (result.get("baked") if isinstance(result, dict) else None) or {}
+            self._baked_frames, self._baked_gas = baked.get("frames", 0), baked.get("gas_frames", 0)
+            if self._baked_frames:
+                self.notice(f"This scene's bake is back: {self._baked_frames} frames", 8000)
         if name in ("load_scene", "new_scene") and getattr(self, "_first_scene", False):
             self._first_scene = False
             u = getattr(self.engine, "_undo", [])
@@ -4665,7 +4881,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -4681,17 +4897,20 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
+        if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
+                                              "set_param", "run_script"):
+            self._flesh_done(name)
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
-        elif name in MATCH_COMMANDS and name not in MATCH_READS:
+        elif (name in MATCH_COMMANDS and name not in MATCH_READS) or (name in FLESH_COMMANDS and name not in FLESH_READS):
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
             q = getattr(self, "_history_queued", None)
@@ -4721,6 +4940,9 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
             self.notice(f"Saved {result['saved']}")
+            if self._close_when_saved:
+                self._close_when_saved = False
+                QTimer.singleShot(0, self, self.close)
         if name == "field_to_physical" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
@@ -4848,6 +5070,7 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.pending == 0:
             self.node_view.set_cooking(())
         if message.startswith("set_node_param:"):
@@ -4860,6 +5083,8 @@ class MainWindow(QMainWindow):
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        if message.split(":", 1)[0] in FLESH_COMMANDS:
+            self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -4881,6 +5106,8 @@ class MainWindow(QMainWindow):
             self.notice(f"Export failed: {message.split(':', 1)[-1].strip()}", 12000)
         if message.startswith("set_character_sliders:") and self._slider_sends:
             self._slider_sends.pop(0)
+        if message.startswith("save_scene:"):
+            self._close_when_saved = False  # nothing was written: the window stays open
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
@@ -5003,6 +5230,7 @@ class MainWindow(QMainWindow):
     # -- outliner ----------------------------------------------------------------------------
     def _refresh_scene(self) -> None:
         scene = self.engine.scene
+        self.cut_mode.scene_changed()
         self._show_repeatable(scene.settings.repeatable)
         if not self.pending:
             self._reserved.clear()
@@ -5080,6 +5308,8 @@ class MainWindow(QMainWindow):
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if getattr(scene, "liquid_bodies", None):
             group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
+        if getattr(scene, "weathers", None):
+            group("Weather", [w.name for w in scene.weathers], "anim", "matfluid", "clouds, rain, snow and wet ground")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")
@@ -5286,6 +5516,7 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_library_drop = self._on_library_drop
         self.viewport.on_groom = self._on_groom
         self.viewport.on_cloth = self._on_cloth
         self.viewport.on_cloth_drag = self._on_cloth_drag
@@ -5367,6 +5598,9 @@ class MainWindow(QMainWindow):
         if self.shelf.float_btn.isChecked() != on:
             self.shelf.float_btn.setChecked(on)
 
+    def _on_library_drop(self, ref: str, point) -> None:
+        self.library_panel.place(ref, point if point is not None else self.viewport.middle_point())
+
     def _on_tool_drop(self, key: str, position) -> None:
         if key == "box" and position is not None:
             self._on_add(position)
@@ -5421,6 +5655,7 @@ class MainWindow(QMainWindow):
             self._refresh_anim()
         self.show_props("object")
         self._refresh_handles()
+        self.flesh_panel.selected()
         for i in range(self.outliner.topLevelItemCount()):
             g = self.outliner.topLevelItem(i)
             for k in range(g.childCount()):
@@ -5512,50 +5747,95 @@ class MainWindow(QMainWindow):
         self._last_tool = key
 
     def _refresh_dope(self) -> None:
-        """The Dope Sheet follows the selected character and its keys (asked again only when they change)."""
-        dope = getattr(self, "dope", None)
-        if dope is None:
-            return
-        name, info = None, None
-        try:
-            obj = self.engine.get_object(self.selected) if self.selected else None
-        except Exception:  # noqa: BLE001 - removed meanwhile
-            obj = None
-        if obj is not None and obj.get("kind") == "character":
-            name = self.selected
-            seen = (name, obj["package"], repr(obj.get("keys", [])), repr(obj.get("muscles", {})), obj.get("blend"),
-                    obj.get("activation"), float(self.engine.scene.settings.fps))
-            if seen == getattr(self, "_dope_seen", None) and dope.name == name:
-                return
-            try:
-                info = self.engine.char_rig_keys(name)
-            except Exception as e:  # noqa: BLE001 - a package without a rig shows no rows, and says why
-                self._log("error", f"dope sheet: {e}", {})
-                name = None
-            self._dope_seen = seen
-        else:
-            self._dope_seen = None
-        dope.set_keys(name, info, float(self.engine.scene.settings.fps))
+        """The Dope Sheet follows the scene's keys and the selection."""
         sd = getattr(self, "scene_dope", None)
-        if sd is not None:  # a character's pose keys take the strip; otherwise the scene's keyframed nodes
-            if name:
-                sd.hide()
-            else:
-                sd.set_graph(self.engine.scene.graph["nodes"], self.selected_node or self.selected)
+        if sd is None:
+            return
+        scene = self.engine.scene
+        bodies = {c.name: self._dope_body(c) for c in scene.characters
+                  if c.channels or c.keys or c.name == self.selected}  # fmt: skip
+        self._bodies = {n: x for n, x in self._bodies.items() if n in bodies}
+        sd.set_graph(scene.graph["nodes"], self.selected_node or self.selected, bodies)
         self._dope_resized()
+        on = (self.selected, self.rig.joint if self.rig.on else None)
+        if self.selected in bodies and on != self._curves_of:  # Curves follow the picked joint
+            self._refresh_anim()
+        self._curves_of = on
+
+    def _dope_body(self, c):
+        """A character for the Dope Sheet; its joints' room is read again only when its keys change."""
+        import copy
+
+        from ..anim import store as AS
+        from .scene_dope import Body
+
+        fps = float(self.engine.scene.settings.fps)
+        s = fps / float(c.fps)
+        was = self._bodies.get(c.name)
+        now = (c.channels, c.package, c.blend, fps, float(c.fps), [k.time for k in c.keys])
+        if was is not None and was[0] == now:
+            body = was[1]
+        else:
+            chans = AS.rescale_fps({"channels": {f"c/{p}": ch for p, ch in c.channels.items()}, "layers": []}, float(c.fps), fps)
+            body = Body({p[2:]: ch for p, ch in chans["channels"].items()},
+                        rest=[k.time * fps for k in c.keys if not k.pose and k.root is None])  # fmt: skip
+            try:
+                info = self.engine.char_rig_keys(c.name)
+                body.limbs = info["limbs"]
+                body.room = {round(k["time"] * fps, 3): k for k in info["keys"]}
+            except Exception as e:  # noqa: BLE001 - a package without a rig shows its keys, and says why no limbs
+                self._log("error", f"dope sheet: {e}", {})
+            self._bodies[c.name] = (copy.deepcopy(now), body)
+        body.live = [(x["start"] * s, x["end"] * s) for x in c.live]
+        mine = self.rig.name == c.name
+        body.physics = self.rig.ghost_spans() if mine else []
+        g = self.rig.ghost_data if mine and body.physics else None
+        if g is None:
+            body.stands = {}
+        else:
+            from ..character.motion import runs
+
+            fr = g.track.frames * s
+            body.stands = {j: [(float(fr[a]), float(fr[b])) for a, b in runs(m)] for j, m in g.contacts.items()}
+        return body
+
+    def _mirror_key(self, name: str, frame: float, to: float) -> None:
+        fps = float(self.engine.scene.settings.fps)
+        self._graph_edit("char_rig_copy_key", name=name, time=frame / fps, to=to / fps, mirror=True)
+
+    def _ghost_changed(self, new: bool = True) -> None:
+        """The physics ghost has news, or the playhead moved: the Lens says what it is here (``new``: the bar too)."""
+        show = self.rig.show_ghost_state
+        if show is not None:
+            show()
+        if new:
+            self._refresh_dope()
+
+    def _rig_follows(self) -> None:
+        """The playhead moved: the Pose tool's controls stand where the character is at that frame, cooked or not."""
+        if self.rig.on and self.selected and not (self.rig.dragging or self.rig.tweening):
+            self._refresh_handles()
+            self.viewport.update()
 
     def _dope_resized(self) -> None:
-        """Rows opened or closed: the Timeline strip follows the Dope Sheets' heights."""
+        """Rows opened or closed: the Timeline strip follows the Dope Sheet's height."""
         if getattr(self, "scene_dope", None) is not None and not self.scene_dope.isHidden():
-            self.scene_dope.sheet.setFixedHeight(self.scene_dope.sheet.wanted_height())
-        extra = (self.dope.height() if self.dope.name else 0) + (
-            self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0)
+            self.scene_dope.sheet.updateGeometry()
+        extra = self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0
         if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
             self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows
             self.stage.place()
 
     def _scene_keys(self, edits: dict) -> None:
-        """The scene Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
+        """The Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
+        if any(owner in self._bodies for owner, _ in edits):
+            bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
+                           and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
+            if any(self.engine.scene.find(o).blend != "curves" for o in bent):
+                self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
+            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
+                             **({"blend": "curves"} if bent else {}))
+            return
         out = []
         for (node, chan), keys in edits.items():
             param, comp = A.split_channel(chan)
@@ -5688,6 +5968,8 @@ class MainWindow(QMainWindow):
             self._fill_bake_lens(node_id, node["params"])
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
+        if t.name == "sim_scene":
+            self._fill_sim_scene_lens()
         if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
             from . import shapes_panel
 
@@ -5745,6 +6027,25 @@ class MainWindow(QMainWindow):
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
         self.params_layout.addWidget(shot)
+
+    def _fill_sim_scene_lens(self) -> None:
+        """A Sim Scene node: which sims of this shot act on each other now."""
+        from ..core.nodegraph import NODE_TYPES
+        from ..coupling.sim_scene import pairs_in
+
+        names = NODE_TYPES["sim_scene"].params
+        panel = PropPanel("In this shot")
+        pairs = pairs_in(self.engine.scene)
+        for k, on in pairs.items():
+            lab = QLabel(f"{names[k].label}  ·  {'push each other' if on else 'off: pass through'}")
+            lab.setObjectName("simPair" if on else "faint")
+            lab.setWordWrap(True)
+            panel.body_layout.addWidget(lab)
+        if not pairs:
+            none = QLabel("No two sims here can meet yet")
+            none.setObjectName("faint")
+            panel.body_layout.addWidget(none)
+        self.params_layout.addWidget(panel)
 
     def _select_wired(self, name: str) -> None:
         if name in self.engine.scene.object_names():
@@ -5953,6 +6254,7 @@ class MainWindow(QMainWindow):
         """Node badges, and the displayed and template nodes in the viewport, for the current frame. The status
         and the meshes cook on the geometry thread (geo_jobs.py, B16): a cook holding the engine's geometry lock
         never freezes a scrub or a flag toggle; the newest request wins."""
+        from ..core.geometry import GeometryError
         from . import geo_overlay as O
 
         frame = float(self.slider.value())
@@ -5962,9 +6264,23 @@ class MainWindow(QMainWindow):
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
 
+        jobs = self.geo_jobs
+
+        def wanted(node):
+            """Whether a node's result in this job is still what the scene asks for."""
+            now = engine.scene.graph
+            return now is g or engine.node_key(node, frame, now) == engine.node_key(node, frame, g)
+
         def work():
+            from ..paint import quick
+
+            # a fine paint cook lets a newer change's quick picture through
+            with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
+                return looked_up()
+
+        def looked_up():
             try:
-                status = engine.node_status(frame)
+                status = engine.node_status(frame, g)
             except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
                 return f"node status: {e}"
 
@@ -5973,8 +6289,11 @@ class MainWindow(QMainWindow):
                 if st.get("error") or st.get("upstream_error"):
                     return None
                 try:
-                    return O.build(engine.geometry(node, frame=frame), node)
+                    return O.build(engine.geometry(node, frame=frame, graph=g), node)
                 except CommandError:
+                    return None
+                except GeometryError as e:  # found out only when its points were read back: its badge says so
+                    status["nodes"].setdefault(node, {})["error"] = str(e)
                     return None
 
             def shown(node, view):
@@ -5982,7 +6301,7 @@ class MainWindow(QMainWindow):
                 st = status["nodes"].get(node, {})
                 if st.get("error") or st.get("upstream_error"):
                     return None, None, None
-                live, err, is_field = self._live_field_of(engine, node, frame, None, view)
+                live, err, is_field = self._live_field_of(engine, node, frame, g, view)
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
@@ -5995,15 +6314,53 @@ class MainWindow(QMainWindow):
                         templates.append(m)
                     if lf is not None:
                         template_fields.append(lf)
-            return status, display, live, err, templates, template_fields
+            effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
+            return status, display, live, err, templates, template_fields, effects
 
-        self.geo_jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._show_quick_paint(g, frame, field_view)
+        jobs.submit("flags", work, self._apply_flags)
+        if not jobs.sync:
+            self._paint_idle.start()
+
+    def _ready_quick_paint(self) -> None:
+        """With nothing else to do: be ready for the next change to all of a painted object."""
+        engine, g, frame = self.engine, self.engine.scene.graph, float(self.slider.value())
+        if not self.geo_jobs.idle:
+            self._paint_idle.start()
+        elif g.get("display") in g["nodes"] and engine.paints(g["display"], g):
+            self.geo_jobs.submit("paint-ready", lambda: engine.quick_field(g["display"], frame, g, ready=True), lambda _r: None)
+
+    def _show_quick_paint(self, g: dict, frame: float, field_view: dict) -> None:
+        """A change to all of a finely painted object (a fill, a filter) shows at once at fewer texels, while the fine
+        paint cooks (paint/quick.py)."""
+        engine, node = self.engine, g.get("display")
+        if node not in g["nodes"] or not engine.paints(node, g) or self.viewport.overlay_field is None or any(field_view.get(node, ())):
+            return
+
+        def work():
+            from .field_store import shown_live
+
+            f = engine.quick_field(node, frame, g)
+            live = shown_live(f, node) if f is not None else None
+            if live is not None:
+                live.finer = lambda: shown_live(engine.field(node, frame, g), node)
+            return live
+
+        def apply(live):
+            self.viewport.rest_view(0.0)
+            if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
+                self.viewport.overlay_field = live
+            self.viewport.update()
+
+        self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
+        self.geo_jobs.submit("paint-quick", work, apply)
 
     def _apply_flags(self, result) -> None:
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields = result
+        status, display, live, err, templates, template_fields, effects = result
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -6012,6 +6369,7 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_display = display
         self.viewport.overlay_field = live
         self.viewport.overlay_templates = templates
+        self.viewport.overlay_effects = effects
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
@@ -6023,6 +6381,7 @@ class MainWindow(QMainWindow):
         self._bake_fine(live)
         self._refresh_handles()
         self._sync_field_shelf()
+        self.cut_mode.refreshed()
         self.viewport.update()
 
     # -- viewport handles ------------------------------------------------------------------------------------
@@ -6241,12 +6600,13 @@ class MainWindow(QMainWindow):
 
     def _handle_dragging(self) -> bool:
         v = self.viewport
-        return getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
+        return (getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
+                or self.cut_mode.cut is not None)
 
     # -- field modeling tools (F4): Pull, Bevel, Slot, Loop Cut on the displayed field ---------------------
     # the tools' (label, tip) rows; defined once in fields.tools (the shelf's Fields tab reads the same rows)
     FIELD_TOOLS = {k: (label, tip) for k, (label, tip, _icon) in FIELD_TOOL_ROWS.items()}
-    DRAW_SHAPES = ("box", "circle", "ngon", "lasso")
+    DRAW_SHAPES = ("box", "circle", "ngon", "lasso", "custom")
 
     def set_plug_tool(self, plug: str, size: float | None = None) -> None:
         """The Plug tool with a plug from the library and its size in metres."""
@@ -6260,6 +6620,31 @@ class MainWindow(QMainWindow):
         self.set_field_tool("plug")
 
     BEVEL_MODES = ("round", "chamfer", "smooth")
+
+    def reopen_cutter(self) -> None:
+        """The picked cutter, or the last one, live again in the view (L while Draw Cut is on)."""
+        self.set_field_tool("draw")
+        self.cut_mode.reopen()
+        self.viewport.setFocus()
+
+    def bevel_every_edge(self, kind: str) -> None:
+        """A Field Filter after the shown field that bevels every outside edge or inside corner, round or flat."""
+        disp = self.engine.scene.graph.get("display")
+        f = self.engine.field(disp) if disp else None
+        if f is None:
+            self.notice("Show a field node first (its display flag), then bevel its edges", 4000)
+            return
+        self.send("field_bevel_all", node=disp, kind=kind, width=self._sensible_width(f))
+
+    @staticmethod
+    def _sensible_width(f) -> float:
+        """A bevel you can see and still change: a fiftieth of the part's middle side, in tidy numbers."""
+        import numpy as np
+
+        lo, hi = f.bounds()
+        w = float(np.sort(np.asarray(hi) - np.asarray(lo))[1]) / 50.0
+        step = 10.0 ** np.floor(np.log10(max(w, 1e-6)))
+        return float(max(round(w / step), 1) * step)
 
     def set_bevel_mode(self, mode: str | None = None) -> None:
         """The Bevel and Bevel Edge profile: round, chamfer or smooth (seams only); None switches round and
@@ -6406,6 +6791,9 @@ class MainWindow(QMainWindow):
         if shape is not None:
             if shape not in self.DRAW_SHAPES:
                 raise ValueError(f"unknown shape {shape!r}")
+            if shape == "custom" and self.cut_mode.custom is None:
+                self.cut_mode.take_shape()  # the last cutter's outline, if there is one
+                shape = "custom" if self.cut_mode.custom is not None else st["shape"]
             st["shape"] = shape
         if mode is not None:
             if mode not in self.DRAW_MODES:
@@ -6422,6 +6810,8 @@ class MainWindow(QMainWindow):
         """Make a field modeling tool the left mouse button's job on the displayed field node."""
         if kind not in self.FIELD_TOOLS:
             raise ValueError(f"unknown field tool {kind!r}")
+        if self.edit_mode.mode != "object":  # these tools work in Object mode: the others keep the mouse
+            self.edit_mode.set_mode("object")
         self.set_tool("select")  # leaves cloth tools and resets the toolbar
         self.viewport.tool, self.viewport.field_kind = "field", kind
         for b in self.tool_buttons.values():
@@ -6440,6 +6830,9 @@ class MainWindow(QMainWindow):
 
         if kind == "draw":
             self._draw_cut_preview(fd)
+            return
+        if kind == "editbevel":
+            self.cut_mode.bevel_drag(fd)
             return
         if kind is None:  # cancelled
             self.viewport.field_preview = None
@@ -6521,35 +6914,25 @@ class MainWindow(QMainWindow):
             text = f"Loop cut\nstroke {mm(length)} mm"
         self._field_dims(fd, text)
 
-    def _draw_args(self, fd: dict) -> dict:
-        st = self.field_tool_settings
-        return {"node": fd["node"], "origin": fd["origin"], "direction": fd["direction"], "shape": st["shape"],
-                "points": fd["points"], "depth": st["cut_depth"], "mode": st["mode"], "sides": int(st["sides"]),
-                "grid": st["grid"], "corner_radius": st["corner_radius"], "inset_width": st["inset_width"],
-                "frame": float(self.slider.value())}
-
     def _draw_cut_preview(self, fd: dict) -> None:
         """While a Draw Cut drag moves: the outline on the face and its live dimensions."""
-        from ..fields import gestures as GS
         from ..fields.model import FieldError
 
-        live = self.viewport.overlay_field
-        if live is None:
+        if self.viewport.overlay_field is None:
             return
-        a = self._draw_args(fd)
+        st = self.field_tool_settings
         try:
-            got = GS.draw_cut(live.field, self.engine.scene.graph, a["origin"], a["direction"], a["shape"],
-                              a["points"], a["depth"], a["mode"], a["sides"], a["grid"], a["corner_radius"])
+            got = self.cut_mode.drawn(fd)
         except FieldError as e:
             self.viewport.field_preview = None
             self.status_left.setText(str(e))
             return
         self.viewport.field_preview = got["outline"]
         mm = lambda v: f"{v * 1000:.1f}"  # noqa: E731
-        size = (f"⌀ {mm(got['width'])}" if a["shape"] in ("circle", "ngon")
+        size = (f"⌀ {mm(got['width'])}" if st["shape"] in ("circle", "ngon")
                 else f"{mm(got['width'])} × {mm(got['height'])}")
-        self._field_dims(fd, f"{a['mode'].title()} {a['shape']}\n{size} mm\n{mm(a['depth'])} mm "
-                             f"{'high' if a['mode'] in ('join', 'make') else 'deep'}")
+        self._field_dims(fd, f"{st['mode'].title()} {st['shape']}\n{size} mm\n{mm(st['cut_depth'])} mm "
+                             f"{'high' if st['mode'] in ('join', 'make') else 'deep'}")
 
     def _field_gesture(self, kind: str, fd: dict) -> None:
         """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
@@ -6584,14 +6967,17 @@ class MainWindow(QMainWindow):
                     "frame": frame}
         elif kind == "draw":
             self.viewport.field_preview = None
-            if len(fd.get("points", ())) < (3 if self.field_tool_settings["shape"] == "lasso" else 2):
-                return
-            args = self._draw_args(fd)
+            if len(fd.get("points", ())) >= (3 if self.field_tool_settings["shape"] == "lasso" else 2):
+                self.cut_mode.begin(fd)  # it stays live: the mouse sets its depth, a click confirms it
+            return
+        elif kind == "editbevel":
+            self.cut_mode.bevel_release(fd)
+            return
         else:
             args = {"node": fd["node"], **ray, "stroke": np.subtract(fd["end"][1], fd["direction"]).tolist(),
                     "frame": frame}
         self._preview_pending = None
-        cmd = {"draw": "field_draw_cut", "edgebevel": "field_bevel_edge", "panel": "field_panel_line"}.get(
+        cmd = {"edgebevel": "field_bevel_edge", "panel": "field_panel_line"}.get(
             kind, f"field_{kind}")
         self.send_args(cmd, args)
         self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
@@ -6684,7 +7070,12 @@ class MainWindow(QMainWindow):
     def _preview_handle(self, node: str, values: dict, frame: float) -> None:
         """Live preview of the displayed node while a handle is dragged, cooked on a copy of the graph (the
         content-keyed cache makes untouched nodes free). At most 30 previews a second; the last one always runs."""
-        self._preview_pending = (node, values, frame)
+        fps = self.engine.scene.settings.fps
+        self._preview_change(lambda g: g.set_values_at(node, values, frame, fps), frame)
+
+    def _preview_change(self, change, frame: float) -> None:
+        """The same for any change to the graph: ``change(graph)`` is made on the copy."""
+        self._preview_pending = (change, frame)
         wait = 1 / 30 - (time.monotonic() - getattr(self, "_preview_t", 0.0))
         if wait <= 0:
             self._flush_preview()
@@ -6701,19 +7092,21 @@ class MainWindow(QMainWindow):
         pending, self._preview_pending = getattr(self, "_preview_pending", None), None
         if pending is None or not self._handle_dragging():
             return
-        node, values, frame = pending
+        change, frame = pending
         self._preview_t = time.monotonic()
         engine = self.engine
-        disp = engine.scene.graph.get("display")
-        if not disp or disp not in engine.scene.graph["nodes"]:
-            return
         data = copy.deepcopy(engine.scene.graph)
         try:
-            G.Graph(data).set_values_at(node, values, frame, engine.scene.settings.fps)
-        except (G.GraphError, ValueError):
+            change(G.Graph(data))
+        except (G.GraphError, ValueError, KeyError) as e:
+            self.status_left.setText(str(e))
+            return
+        disp = data.get("display")  # a new cutter moves the display along, on the copy
+        if not disp or disp not in data["nodes"]:
             return
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
+        run = self._preview_run
 
         def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
             live, err, is_field = self._live_field_of(engine, disp, frame, data, field_view)
@@ -6729,12 +7122,14 @@ class MainWindow(QMainWindow):
             live, mesh, err = result
             if err:
                 self._log("error", f"field view: {err}", {})
-            if not self._handle_dragging():
+            if not self._handle_dragging() or run != self._preview_run:
                 return  # the drag ended (or was cancelled) while this cooked
             self.viewport.overlay_field = live
             if mesh is not False and mesh is not None:
                 self.viewport.overlay_display = mesh
             self.viewport.update()
+            if live is not None:  # while the mouse rests, the sharp edges come in
+                QTimer.singleShot(250, self, lambda: self._bake_fine(live) if self.viewport.overlay_field is live else None)
 
         self.geo_jobs.submit("handle", work, apply)
 
@@ -6781,9 +7176,8 @@ class MainWindow(QMainWindow):
         from .field_store import live_field
 
         def apply(fine):
-            cur = self.viewport.overlay_field
-            if (fine is not None and cur is not None and cur.field is live.field and cur.node == live.node
-                    and not self._handle_dragging()):
+            cur = self.viewport.overlay_field  # still the same field: a drag that went on shows another by now
+            if fine is not None and cur is not None and cur.field is live.field and cur.node == live.node:
                 self.viewport.overlay_field = fine
                 self.viewport.update()
 
@@ -7031,12 +7425,79 @@ class MainWindow(QMainWindow):
         if chan.startswith(MUSCLE_CHANNEL):  # a character's muscle channel (keys in seconds, values 0..1)
             self._muscle_edit(command, node, chan[len(MUSCLE_CHANNEL):], **args)
             return
+        if node in self._bodies:
+            self._body_curve_edit(command, node, chan, **args)
+            return
         param, comp = A.split_channel(chan)
         component = "xyz"[comp] if comp is not None else None
         self.anim_node = node
         if command == "set_keyframe":
             args.setdefault("interpolation", getattr(self, "key_interpolation", "smooth"))
         self._graph_edit(command, node=node, param=param, component=component, **args)
+
+    def _body_curve_edit(self, command: str, name: str, chan: str, **args) -> None:
+        """A joint's or the root's curve edited in Curves: handles and curve types play as drawn from then on."""
+        ch = self._bodies[name][1].channels.get(chan, [])
+        old = [_K.copy(k) for k in (ch["keys"] if isinstance(ch, dict) else ch)]
+        if command == "set_keyframes":
+            keys = args["keys"]
+        elif command == "set_keyframe":
+            how = args.get("interpolation", getattr(self, "key_interpolation", "smooth"))
+            keys = _K.set_key(_K.check(old), float(args["frame"]), float(args.get("value") or 0.0), how)
+        elif command == "delete_keyframe":
+            keys = [k for k in old if abs(k[0] - float(args["frame"])) > 1e-6]
+        else:
+            self.notice("A joint's curve takes keys only (no expressions)", 5000)
+            return
+        bent = _bent(old, keys)
+        c = self.engine.scene.find(name)
+        if bent and c.blend != "curves":
+            self.notice(f"{name} now plays its curves as drawn", 5000)
+        self._graph_edit("anim_edit_keys", edits={f"{name}/{chan}": keys}, **({"blend": "curves"} if bent else {}))
+
+    def _body_curves(self, name: str, lo: float, hi: float) -> dict:
+        """The picked joint's turn (and the body's path, with the hips or nothing picked) for the Curves editor: its
+        keys, and what the character plays, in-betweens that fill themselves in included."""
+        import dataclasses
+
+        from ..character import motion as MO
+
+        body = self._bodies[name][1]
+        c = self.engine.scene.find(name)
+        joint = self.rig.joint if self.rig.on and self.rig.name == name else None
+        heads = [h for h in (joint, "root" if joint in (None, self.rig.hips) else None) if h]
+        want = {}
+        for h in heads:
+            for comp in (MO.ROOT if h == "root" else MO.EULER):
+                ch = body.channels.get(f"{h}.{comp}")
+                keys = (ch["keys"] if isinstance(ch, dict) else ch) or []
+                if keys:
+                    want[f"{h}.{comp}"] = [_K.copy(k) for k in keys]
+        if not want:
+            return {}
+        fps = float(self.engine.scene.settings.fps)
+        a, b = min(lo, *(k[0][0] for k in want.values())), max(hi, *(k[-1][0] for k in want.values()))
+        step = max(1.0, (b - a) / 120.0)
+        times = sorted({a + i * step for i in range(int((b - a) / step) + 1)} | {k[0] for ks in want.values() for k in ks})
+        now = (name, MO.version(c), [dict(x) for x in c.live], c.blend, c.package, fps, heads, a, b)
+        if self._curves_seen is not None and self._curves_seen[0] == now:  # nothing moved since they were drawn
+            return {chan: dict(x, keys=[_K.copy(k) for k in x["keys"]]) for chan, x in self._curves_seen[1].items()}
+        bare = dataclasses.replace(c, layers=[])
+        out = {chan: {"keys": keys, "expression": None, "samples": []} for chan, keys in want.items()}
+        try:
+            for f in times:
+                pose = MO.played_pose(bare, f / fps) if joint else {}
+                root = MO.played_root(bare, f / fps) if "root" in heads else None
+                for chan, x in out.items():
+                    h, _, comp = chan.rpartition(".")
+                    v = (root or (0.0,) * 4)[MO.ROOT.index(comp)] if h == "root" else pose.get(h, (0.0,) * 3)[MO.EULER.index(comp)]
+                    x["samples"].append((f, float(v)))
+        except Exception as e:  # noqa: BLE001 - a package that cannot be read: its keys still show
+            self._log("error", f"curves: {e}", {})
+            for x in out.values():
+                x["samples"] = [(f, float(A.evaluate_keys(x["keys"], f))) for f in times]
+        self._curves_seen = (now, {chan: dict(x) for chan, x in out.items()})
+        return out
 
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
         fps = float(self.engine.scene.settings.fps)
@@ -7091,6 +7552,7 @@ class MainWindow(QMainWindow):
                 sp.refresh()
         shown = [k for k in (g.get("display"),) if k in g["nodes"]]
         shown += [k for k, n in g["nodes"].items() if n.get("flags", {}).get("template")]
+        shown += self.engine.effect_outputs()
         if any(self._upstream_animated(k) for k in shown):
             self._refresh_flags()
 
@@ -7111,6 +7573,8 @@ class MainWindow(QMainWindow):
         """Curves and timeline keys for the node being looked at."""
         g = G.Graph(self.engine.scene.graph)
         node = getattr(self, "anim_node", None)
+        if self.selected in self._bodies and self.selected_node is None:
+            node = self.selected  # a character: its curves, not the last node's
         if node not in g.nodes:
             node = self.selected if self.selected in g.nodes else None
         self.anim_node = node
@@ -7133,8 +7597,11 @@ class MainWindow(QMainWindow):
                 except G.GraphError:
                     pass
                 channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples}
-        elif self.selected and self.selected not in g.nodes:  # a character: its muscle channels
-            channels, frames = self._muscle_channels(self.selected, lo, hi)
+        elif self.selected in self._bodies:  # a character: the picked joint's curves and its muscle channels
+            muscles, _ = self._muscle_channels(self.selected, lo, hi)
+            channels = {**self._body_curves(self.selected, lo, hi), **muscles}
+            frames = {f for ch in self._bodies[self.selected][1].channels.values()
+                      for f in (k[0] for k in (ch["keys"] if isinstance(ch, dict) else ch))}  # fmt: skip
             node = self.selected if channels else None
         self.curves.set_channels(node, channels, (lo, hi))
         self.slider.keyframes = sorted(frames)
@@ -7412,6 +7879,25 @@ class MainWindow(QMainWindow):
         self.stage.place()
         QTimer.singleShot(0, self, self._frame_graph)
 
+    def show_node(self, node: str) -> None:
+        """Open the Graph on ``node``: its network, with the node picked and in the middle."""
+        from ..core import nets as NETS
+
+        graph = self.engine.scene.graph
+        if node not in graph["nodes"]:
+            return
+        if self.stage is not None:
+            self.toggle_drawer("Graph", True)
+        else:
+            self.node_dock.show()
+        v = self.node_view
+        level = NETS.level_of(graph, node)
+        if v.current_net != level:
+            v.enter(level)
+        v.select_node(node)
+        v.user_view = True  # keep this spot when the graph refreshes
+        QTimer.singleShot(0, v, v.frame_selected)
+
     def _frame_graph(self) -> None:
         self.node_view.user_view = False
         self.node_view.frame_all()
@@ -7420,7 +7906,9 @@ class MainWindow(QMainWindow):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
-                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None)}.get(name)
+                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Flesh": getattr(self, "flesh_dock", None),
+                "Library": getattr(self, "library_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -8183,7 +8671,44 @@ class MainWindow(QMainWindow):
                                   frame, self.end_frame)
         self.stage.set_playing(self.play_timer.isActive())
 
+    ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
+    _close_when_saved = False
+    _edit_waiting = False  # an edit was sent and the queue has not emptied since
+
+    def unsaved(self) -> bool:
+        """Has the scene changes no file holds, or edits still waiting their turn? (An untouched new or sample scene
+        has none.)"""
+        return self._edit_waiting or self._undo_top() is not self._saved_top or bool(self.recovered_from and not self.scene_path)
+
+    def _may_close(self, ask=None) -> bool:
+        """Ask about unsaved changes before closing. True: close now. Save closes once the file is written.
+        ``ask() -> "save" | "discard" | "cancel"`` replaces the dialog in tests."""
+        if not self.ask_to_save or not self.unsaved():
+            return True
+        choice = (ask or self._ask_save)()
+        if choice == "save":
+            self.stop()
+            self.cancel_cook()
+            if self._baking is not None:  # the save waits its turn behind the bake: stop it, its frames are kept
+                self._baking["cancel"] = True
+                self.engine.cancel_bake()
+            self._close_when_saved = self.save_scene_quick()  # no file picked: the window stays
+        return choice == "discard"
+
+    def _ask_save(self) -> str:
+        name = Path(self.scene_path).name if self.scene_path else "this scene"
+        box = QMessageBox(QMessageBox.Question, "Save Changes", f"Save changes to {name} before closing?", parent=self)
+        save = box.addButton("Save", QMessageBox.AcceptRole)
+        drop = box.addButton("Don't Save", QMessageBox.DestructiveRole)
+        box.setEscapeButton(box.addButton("Cancel", QMessageBox.RejectRole))
+        box.setDefaultButton(save)
+        box.exec()
+        return "save" if box.clickedButton() is save else "discard" if box.clickedButton() is drop else "cancel"
+
     def closeEvent(self, e):
+        if not self._may_close():
+            e.ignore()
+            return
         if self.match_window is not None:
             self.match_window.results.close()  # a body still being read must not land on a closed window
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
@@ -8191,11 +8716,14 @@ class MainWindow(QMainWindow):
         self.prefs_link.closing()
         self.stop_agent_link()
         self._close_map()
+        self.library_panel.shut()
         self.stop()
         self.thread.quit()
         self.geo_jobs.close()
         if self.brick_jobs is not None:
             self.brick_jobs.close()
+        from .recovery import drop_frames, keep_frames
+
         worker, engine, autosave = self.worker, self.engine, self.autosave_path
         self.autosave_path = None
 
@@ -8203,6 +8731,8 @@ class MainWindow(QMainWindow):
             worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
             if autosave is not None:
                 engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+            if not keep_frames(engine, autosave, engine.scene_path):  # a saved scene's bake is there next time
+                drop_frames(engine, autosave)
 
         if self.thread.wait(5000):
             wind_down()
@@ -8256,7 +8786,9 @@ class MainWindow(QMainWindow):
                 self.notice(f"Could not recover the autosave: {err}", 8000)
                 return "failed"
             # the crashed session's bake: baking the recovered scene again carries on from its last checkpoint
-            baked = self.autosave_path is not None and R.adopt_cache(left.path, self.autosave_path)
+            # (a bake that belongs to a saved scene goes back to that scene)
+            baked = (not R.give_back(left.path.with_suffix(".where")) and self.autosave_path is not None
+                     and R.adopt_cache(left.path, self.autosave_path))
             self.stop()
             self.cancel_cook()
             self.preset = None

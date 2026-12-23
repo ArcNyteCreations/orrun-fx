@@ -30,7 +30,8 @@ SEP = ":"  # a referenced thing's name is "<reference>:<its name in the referenc
 COMPOSED = ("graph", "bricks", "settings", "render", "markers", "node_layout")
 MAX_DEPTH = 32  # layers and references nested deeper than this are refused (a cycle is refused at once)
 MAX_LAYER_BYTES = 256 * 2**20
-SHARED_TYPES = frozenset({"rigid_solver", "fluid_solver", "gas_solver", "hair_solver", "mpm_solver", "output", "tank"})
+SHARED_TYPES = frozenset({"rigid_solver", "fluid_solver", "gas_solver", "hair_solver", "mpm_solver", "liquid_solver",
+                          "sim_scene", "output", "tank"})
 
 
 class ComposeError(ValueError):

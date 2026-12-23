@@ -50,7 +50,7 @@ class State:
 
 
 FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "fluid_depth", "tonemap",
-                           "field", "sphere_lit"})
+                           "field", "sphere_lit", "falling", "haze"})
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
 ON_TOP = State(blend=True, depth_test=False, depth_write=False, normals=False)
@@ -108,6 +108,7 @@ class Raster:
                 "fluid_depth": ("film.slang", "film_sphere_vs", "fluid_depth_fs"),
                 "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
                 "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"),
+                "falling": ("film.slang", "falling_vs", "falling_fs"), "haze": ("film.slang", "film_full_vs", "haze_fs"),
             }[name]
             p = self._programs[name] = self.dev.load_program(str(SHADERS / file), [vs, fs])
         return p
@@ -194,8 +195,16 @@ class Raster:
             spy = self.spy
             sm = self.dev.create_texture(format=spy.Format.r32_float, width=1, height=1,
                                          usage=spy.TextureUsage.shader_resource, data=np.ones((1, 1), np.float32))
-            self._film_default = film_block_defaults(spy, sm, self.shadow_sampler())
+            self._film_default = film_block_defaults(spy, sm, self.shadow_sampler(), self.no_wet_map())
         return self._film_default
+
+    def no_wet_map(self):
+        """The wet-ground map of a scene without weather."""
+        if getattr(self, "_no_wet", None) is None:
+            self._no_wet = self.dev.create_texture(format=self.spy.Format.rg32_float, width=1, height=1,
+                                                   usage=self.spy.TextureUsage.shader_resource,
+                                                   data=np.zeros((1, 1, 2), np.float32))
+        return self._no_wet
 
     def shadow_sampler(self):
         if getattr(self, "_shadow_cmp", None) is None:
@@ -486,13 +495,13 @@ class Raster:
              "index": t_idx, "rest": t_rs,
              "atlas": t_at,
              "ranges": t_rg, "recs": t_rc}
-        st = State(blend=state.blend or mode in (1, 2, 3), depth_test=state.depth_test,
+        st = State(blend=state.blend or mode != 4, depth_test=state.depth_test,
                    depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
                    normals=state.normals, bias=state.bias)
         self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v})
 
 
-def film_block_defaults(spy, shadow_map, shadow_cmp) -> dict:
+def film_block_defaults(spy, shadow_map, shadow_cmp, wet_map) -> dict:
     """Every field of film.slang's Film block, neutral: no shadow, a grey studio sky."""
     eye4 = spy.float4x4(np.eye(4, dtype=np.float32))
     g = (0.5, 0.5, 0.5, 0.0)
@@ -503,7 +512,9 @@ def film_block_defaults(spy, shadow_map, shadow_cmp) -> dict:
             "ground_centre": spy.float4(0, 0, 0, 1), "ground_albedo": spy.float4(0.5, 0.5, 0.5, 0.0),
             "proj_xy": spy.float4(1, 1, 0, 0), "shadow_texel": 0.0, "shadow_offset": 0.0, "rough": 0.5,
             "metallic": 0.0, "linear_base": 0.0, "exposure": 1.0, "fade": 10.0, "ss": 1, "fxaa": 0, "has_shadow": 0,
-            "pad": spy.float2(0, 0), "shadow_map": shadow_map, "shadow_cmp": shadow_cmp}
+            "pad": spy.float2(0, 0), "shadow_map": shadow_map, "shadow_cmp": shadow_cmp,
+            "wet_lo": spy.float4(0, 0, 1, 1), "wet_n": spy.int4(1, 1, 0, 0), "wet_out": 0.0, "haze": 0.0, "ripple": spy.float2(0, 0),
+            "sun_ground": 1.0, "snow_out": 0.0, "snow_col": spy.float4(*g), "wet_map": wet_map}
 
 
 def make_targets(device, width: int, height: int, color_format: str = COLOR_FORMAT):

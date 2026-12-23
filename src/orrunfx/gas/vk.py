@@ -31,7 +31,7 @@ ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
            "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
            "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
-           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_point_impulse")
+           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_fm_strain")
 ARGS = 288  # bytes per argument record (gas.slang Args)
 GRID_BYTES = 112
 BOXF = 16
@@ -306,7 +306,13 @@ class Level:
 
 
 class VkPressure:
-    """MGPCG on a VkGrid (``gas.pressure.PressureSolver`` on the GPU)."""
+    """MGPCG on a VkGrid (``gas.pressure.PressureSolver`` on the GPU).
+
+    ``operator``: the kernels that apply the matrix and take its residual, and the buffers they read past the usual
+    ones (from p4 on). A solver whose matrix differs from the plain 7-point one on the diagonal (weather's air of
+    falling density, weather/vk.py) names its own; the multigrid preconditioner stays the plain one."""
+
+    operator: tuple = ("pg_apply", "pg_residual", ())
 
     def __init__(self, grid: VkGrid, tolerance: float = 1.0e-4, max_iterations: int = 200, smooth: int = 2,
                  coarse_iterations: int = 40, omega: float = 2.0 / 3.0, multigrid: bool = True):
@@ -322,6 +328,7 @@ class VkPressure:
         self.last_iterations = 0
         self.last_residual = 0.0
         self.pinned = 0
+        self.pockets = True  # look for sealed pockets every solve; False where the domain cannot have one
         for name in ("pcg_r", "pcg_z", "pcg_p", "pcg_ap", "mg_t", "mg_r"):
             grid.add_field(name)
         self._tiles = SimpleNamespace(buf=None, n=0)
@@ -443,7 +450,7 @@ class VkPressure:
         g = self.grid
         if g.threads == 0:
             return {"iterations": 0, "residual": 0.0}
-        kn = g.field_numpy("kind") if kind is g["kind"] else None
+        kn = g.field_numpy("kind") if self.pockets and kind is g["kind"] else None
         self.pinned = 0
         if kn is not None:
             pins = sealed_pockets(g, kn)
@@ -455,7 +462,8 @@ class VkPressure:
         self._build_levels(pl, kind)
         r, z, q, ap = g["pcg_r"], g["pcg_z"], g["pcg_p"], g["pcg_ap"]
         n = g.threads
-        pl.add("pg_residual", n, g.addr, p=(kind, p, rhs, r))
+        k_apply, k_residual, extra = self.operator
+        pl.add(k_residual, n, g.addr, p=(kind, p, rhs, r, *extra))
         self._reduce(pl, 4, rhs, rhs, BNORM, False)
         self._reduce(pl, 4, r, r, RES, False)
         pl.add("pg_scalar", 1, s=(self.tolerance,), i=(2, BNORM, RES, TARGET), guard=True)  # writes the flag
@@ -468,7 +476,7 @@ class VkPressure:
             if fl[0] != 0:
                 break
             for _ in range(CG_BLOCK):
-                pl.add("pg_apply", n, g.addr, p=(kind, q, ap), guard=True)
+                pl.add(k_apply, n, g.addr, p=(kind, q, ap, ap, *extra), guard=True)
                 self._reduce(pl, 3, q, ap, PAP, True)
                 pl.add("pg_scalar", 1, i=(0, RZ, PAP, ALPHA), guard=True)
                 pl.add("pg_axpy", n, g.addr, p=(q, p), s=(1.0,), i=(ALPHA,), guard=True)
@@ -552,6 +560,7 @@ class VkGasSolver:
         self.flow_map = settings.velocity_advection == "flow_map"
         self._fm_k = 0  # steps taken in the current flow-map cycle
         self._fm_dt = 0.0  # the cycle's step (a cycle needs one fixed step)
+        self._fm_strain = 0.0  # the cycle's strain so far (settings.flow_map_strain)
         self._fm_n = 1  # substeps per step() (Courant under 1 for the flow map)
         if self.flow_map:
             if settings.flow_map_steps < 1:
@@ -632,7 +641,8 @@ class VkGasSolver:
             self._tb.buf, self._tb.n = self.r.buffer(4 * max(n, 64)), max(n, 64)
         f = list(fields) + [fields[0]] * (4 - len(fields))
         pl = self.r.plan()
-        pl.add("gas_tile_reduce", n * 64, g.addr, p=(*f, self._tb.buf), i=(what, len(fields)))
+        pl.add("gas_fm_strain" if what < 0 else "gas_tile_reduce", n * 64, g.addr, p=(*f, self._tb.buf),
+               i=(what, len(fields)))
         pl.run()
         return self._tb.buf.to_numpy().view(np.float32)[:n].copy()
 
@@ -680,6 +690,13 @@ class VkGasSolver:
         if not g.n_active:
             return 0.0
         return float(self._tile_values(1, [g["u"], g["v"], g["w"]]).max())
+
+    def max_strain(self, prefix: str = "") -> float:
+        """The largest strain rate (1/s, Frobenius norm) in the air: of ``u, v, w`` or of the fields so prefixed."""
+        g = self.grid
+        if not g.n_active:
+            return 0.0
+        return float(self._tile_values(-1, [g[prefix + c] for c in "uvw"]).max()) / g.dx
 
     def flux_substeps(self, dt: float) -> int:
         g = self.grid
@@ -816,7 +833,12 @@ class VkGasSolver:
                 pl.add("gas_scale", n, g.addr, p=(g[c.name],), s=(math.exp(-c.decay * dt),))
         pl.run()
         self._fm_k = k + 1
-        if self._fm_k >= self.s.flow_map_steps:
+        limit = self.s.flow_map_strain
+        if limit > 0.0:
+            last = self.max_strain(f"fm{k}_") * dt
+            self._fm_strain = last if k == 0 else self._fm_strain + last
+        # (the next step is taken to strain as much as this one, so the cycle ends before it passes the limit)
+        if self._fm_k >= self.s.flow_map_steps or (limit > 0.0 and not self._fm_strain + last <= limit):
             info = self._fm_reinit()
         self.time += dt
         self.steps += 1

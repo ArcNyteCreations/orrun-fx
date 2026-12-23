@@ -29,6 +29,7 @@ struct SurfArgs
     float* xp;          // surf_rest: the particles' own places (x is the smoothed centres with aniso)
     float* x0;          // surf_rest: their places at rest (where each started)
     float* rest;        // surf_rest out: per point, float3 packed, the offset to its place at rest
+    HashGrid* wide;     // over the same particles, cell width >= far: tells empty space at a glance
 };
 
 struct AnisoArgs
@@ -53,8 +54,24 @@ float3x3 kernel_of(SurfArgs a, int j)
                     a.G[b + 8]);
 }
 
+// no particle within a.far of p (true only when sure)
+bool lonely(SurfArgs a, float3 p)
+{
+    HashGrid g = *a.wide;
+    float k = g.cell_width_inv;
+    int3 lo = int3(cell_coord((p.x - a.far) * k), cell_coord((p.y - a.far) * k), cell_coord((p.z - a.far) * k));
+    bool none = true;
+    for (int c = 0; c < 27 && none; c++)  // (2 far across: at most 3 cells an axis)
+    {
+        int i = hash_grid_index(g, lo.x + c % 3, lo.y + (c / 3) % 3, lo.z + c / 9);
+        none = g.cell_starts[i] >= g.cell_ends[i];
+    }
+    return none;
+}
+
 float surf_phi(SurfArgs a, float3 p)
 {
+    if (lonely(a, p)) return a.far - a.r;  // what the searches below would find, a cell at a time
     HashGridQuery q = hash_grid_query(*a.grid, p, a.reach);
     float ws = 0.0;
     float3 xs = float3(0.0);

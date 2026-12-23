@@ -103,6 +103,43 @@
    "start": 1
   }
  },
+ "black_hole@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.25,
+    0.0,
+    1.0
+   ],
+   "brightness": 8.0,
+   "detail": 1.0,
+   "disk": true,
+   "inner": 3.0,
+   "opacity": 1.0,
+   "outer": 13.0,
+   "position": [
+    0.0,
+    0.0,
+    2.0
+   ],
+   "radius": 0.5,
+   "reach": 100.0,
+   "seed": 0,
+   "shift": 0.0,
+   "speed": 0.05,
+   "streaks": 0.75,
+   "temperature": 4500.0,
+   "thickness": 0.03,
+   "tint": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
  "blast@1": {
   "inputs": [
    "geometry"
@@ -216,6 +253,142 @@
    "sound_material": "auto"
   }
  },
+ "curve_resample@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by": "count",
+   "count": 50,
+   "spacing": 0.05
+  }
+ },
+ "curve_shape@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "height": 1.0,
+   "inner": 0.5,
+   "points": 97,
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "radius": 1.0,
+   "shape": "circle",
+   "start": 0.0,
+   "turns": 5.0
+  }
+ },
+ "curve_to_points@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "curve_trim@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "end": 1.0,
+   "start": 0.0
+  }
+ },
+ "curve_tube@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "radius": 0.02,
+   "sides": 12,
+   "twist": 0.0
+  }
+ },
+ "effect_output@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "effect_timing@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "duration": 0.8,
+   "size": 3.0,
+   "start": 10.0,
+   "strength": 1.0
+  }
+ },
+ "energy_surface@1": {
+  "inputs": [
+   "geometry",
+   "hits"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 0.9,
+   "brightness": 0.5,
+   "change": 0.3,
+   "colour": [
+    0.15,
+    0.45,
+    1.0
+   ],
+   "colour2": [
+    0.7,
+    0.9,
+    1.0
+   ],
+   "contact": 0.0,
+   "distortion": 0.0,
+   "flow": [
+    0.0,
+    0.0,
+    0.1
+   ],
+   "lens": 0.0,
+   "opacity": 0.0,
+   "pattern": "plasma",
+   "rim": 3.0,
+   "rim_width": 3.0,
+   "ring_life": 1.0,
+   "ring_speed": 1.5,
+   "ring_strength": 4.0,
+   "ring_width": 0.05,
+   "scale": 0.5,
+   "seed": 0,
+   "sharpness": 4.0
+  }
+ },
  "field_array@1": {
   "inputs": [
    "field"
@@ -259,6 +432,31 @@
     0.0
    ],
    "corner_radius": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "field_box@2": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "corner_radius": 0.0,
+   "corner_style": "round",
    "rotation": [
     0.0,
     0.0,
@@ -388,6 +586,28 @@
    ]
   }
  },
+ "field_cylinder@2": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "edge_radius": 0.0,
+   "edge_style": "round",
+   "height": 1.0,
+   "radius": 0.25,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "field_damage@1": {
   "inputs": [
    "field"
@@ -450,6 +670,20 @@
   }
  },
  "field_filter@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.0,
+   "filter": "fillet",
+   "radius": 0.01,
+   "steps": 8
+  }
+ },
+ "field_filter@2": {
   "inputs": [
    "field"
   ],
@@ -674,6 +908,33 @@
    "keep_volume": true
   }
  },
+ "field_nurbs_surface@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "columns": 4,
+   "depth": 0.3,
+   "minor": 0.03,
+   "net": "",
+   "radius": 0.1,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rows": 4,
+   "shape": "sheet",
+   "thickness": 0.01,
+   "width": 0.3
+  }
+ },
  "field_offset@1": {
   "inputs": [
    "field"
@@ -712,6 +973,59 @@
    ]
   }
  },
+ "field_outline@2": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cap": 0.0,
+   "cap_end": "bottom",
+   "cap_style": "flat",
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "copies": "none",
+   "corner": 0.0,
+   "corner_radius": 0.0,
+   "corner_style": "round",
+   "count": 3,
+   "mirror": "none",
+   "mirror_at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "points": "",
+   "proud": 0.0,
+   "ring_at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "shape": "box",
+   "sides": 6,
+   "size": [
+    0.1,
+    0.1,
+    0.02
+   ],
+   "step": [
+    0.05,
+    0.0,
+    0.0
+   ],
+   "turn": 0.0,
+   "wall": 0.0
+  }
+ },
  "field_paint@1": {
   "inputs": [
    "field"
@@ -722,6 +1036,22 @@
   "params": {
    "detail": 0,
    "resolution": 256,
+   "stack": "[]"
+  }
+ },
+ "field_paint@2": {
+  "inputs": [
+   "field",
+   "layers"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "detail": 0,
+   "resolution": 256,
+   "show": "picture",
+   "show_layer": "",
    "stack": "[]"
   }
  },
@@ -787,7 +1117,9 @@
   ],
   "params": {
    "cage": "",
-   "mirror": "none"
+   "mirror": "none",
+   "radial": 1,
+   "radial_axis": "z"
   }
  },
  "field_shell@1": {
@@ -857,6 +1189,9 @@
    "caps": "round",
    "cyclic": false,
    "height": 0.01,
+   "knot_vector": "",
+   "knots": "endpoint",
+   "order": 4,
    "points": "[{\"co\":[-0.15,0.0,0.0],\"left\":[-0.19999999999999998,0.0,-0.02666666666666667],\"right\":[-0.1,0.0,0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.0,0.0,0.08],\"left\":[-0.056666666666666664,0.0,0.08],\"right\":[0.056666666666666664,0.0,0.08],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.15,0.0,0.0],\"left\":[0.1,0.0,0.02666666666666667],\"right\":[0.19999999999999998,0.0,-0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0}]",
    "profile": "circle",
    "radius": 0.01,
@@ -1107,7 +1442,43 @@
   ],
   "params": {}
  },
+ "force_curve@1": {
+  "inputs": [
+   "geometry",
+   "curve"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "distance": 0.1,
+   "grip": 8.0,
+   "group": "",
+   "pull": 4.0,
+   "radius": 0.0,
+   "speed": 2.0,
+   "swirl": 1.5
+  }
+ },
  "force_drag@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "air": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "gas": false,
+   "group": "",
+   "rate": 0.5
+  }
+ },
+ "force_drag@2": {
   "inputs": [
    "geometry"
   ],
@@ -1170,7 +1541,75 @@
    "strength": 10.0
   }
  },
+ "force_point@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "gas": true,
+   "group": "",
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "radius": 0.0,
+   "strength": 10.0
+  }
+ },
+ "force_turbulence@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drift": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "grip": 3.0,
+   "group": "",
+   "octaves": 3,
+   "seed": 0,
+   "size": 0.6,
+   "speed": 0.5,
+   "strength": 1.5
+  }
+ },
  "force_vortex@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "drag": 2.0,
+   "gas": true,
+   "group": "",
+   "lift": 0.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pull": 2.0,
+   "radius": 2.0,
+   "swirl": 4.0
+  }
+ },
+ "force_vortex@2": {
   "inputs": [
    "geometry"
   ],
@@ -1492,6 +1931,50 @@
    ]
   }
  },
+ "gas_glow@1": {
+  "inputs": [
+   "objects"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "colour": [
+    0.1,
+    0.4,
+    1.0
+   ],
+   "colour2": [
+    0.6,
+    0.85,
+    1.0
+   ],
+   "source": "density",
+   "strength": 5.0
+  }
+ },
+ "gas_node_glow@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": [
+    0.1,
+    0.4,
+    1.0
+   ],
+   "colour2": [
+    0.6,
+    0.85,
+    1.0
+   ],
+   "source": "density",
+   "strength": 5.0
+  }
+ },
  "gas_project@1": {
   "inputs": [
    "geometry"
@@ -1583,6 +2066,36 @@
   "params": {
    "everywhere": false,
    "strength": 0.3
+  }
+ },
+ "glow_look@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "body": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colour": [
+    1.0,
+    0.45,
+    0.12
+   ],
+   "end_colour": [
+    1.0,
+    0.1,
+    0.02
+   ],
+   "group": "",
+   "life": 0.0,
+   "radius": 0.005,
+   "shrink": 0.5,
+   "strength": 20.0
   }
  },
  "glue@1": {
@@ -1905,6 +2418,43 @@
    ]
   }
  },
+ "hair_sim@4": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "curl": 0.0,
+   "curl_direction": 0.0,
+   "damping": 1.0,
+   "drag": 2.0,
+   "friction": 0.3,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "iterations": 4,
+   "raise": 0.0,
+   "sleep": true,
+   "start": 0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "hair_solver@1": {
   "inputs": [
    "objects",
@@ -1915,6 +2465,34 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "lightning@1": {
+  "inputs": [
+   "path"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "branch_length": 0.35,
+   "branches": 8,
+   "crawl": 1.0,
+   "detail": 7,
+   "end": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "jagged": 0.12,
+   "radius": 0.012,
+   "seed": 0,
+   "start": [
+    0.0,
+    0.0,
+    3.0
+   ],
+   "strikes": 8.0
+  }
  },
  "line@1": {
   "inputs": [],
@@ -1943,8 +2521,11 @@
   ],
   "params": {
    "cell": 0.02,
+   "contact_angle": 90.0,
    "density": 1000.0,
    "flip": 0.9,
+   "foam": 0.0,
+   "foam_life": 3.0,
    "ground": true,
    "hi": [
     0.2,
@@ -1957,13 +2538,20 @@
     -0.2,
     0.0
    ],
+   "ocean_depth": 0.0,
+   "ocean_direction": 0.0,
+   "ocean_extent": 50.0,
+   "ocean_fetch": 50.0,
+   "ocean_wind": 0.0,
    "seed": 0,
    "shape": "box",
+   "tension": 0.0,
    "velocity": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "viscosity": 0.0
   }
  },
  "liquid_solver@1": {
@@ -1976,6 +2564,473 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "mask_ao@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "occluded": true,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_cavity@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_cavity_grime@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.6,
+   "contrast": 0.5,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_constant@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0,
+   "value": 1.0
+  }
+ },
+ "mask_curvature@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "side": "convex",
+   "strength": 1.0
+  }
+ },
+ "mask_data@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "data": "{\"kind\": \"constant\", \"params\": {\"value\": 1.0}}",
+   "enabled": true
+  }
+ },
+ "mask_dirt@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "breakup": 0.5,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "scale": 0.05,
+   "seed": 1,
+   "spread": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_drips@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "direction": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "enabled": true,
+   "invert": false,
+   "length": 0.05,
+   "op": "multiply",
+   "seed": 3,
+   "strength": 1.0,
+   "wander": 0.3,
+   "width": 0.004
+  }
+ },
+ "mask_dust@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "breakup": 0.4,
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "scale": 0.03,
+   "seed": 2,
+   "spread": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_edge_wear@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "breakup": 0.6,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "scale": 0.02,
+   "seed": 0,
+   "sharpness": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_facing@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "power": 1.0,
+   "strength": 1.0
+  }
+ },
+ "mask_facing_soft@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "spread": 0.5,
+   "strength": 1.0
+  }
+ },
+ "mask_feature@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "name": "",
+   "op": "multiply",
+   "strength": 1.0,
+   "width": 0.002
+  }
+ },
+ "mask_feature_id@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "enabled": true,
+   "invert": false,
+   "name": "",
+   "op": "multiply",
+   "strength": 1.0,
+   "width": 0.002
+  }
+ },
+ "mask_filter@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 1.0,
+   "contrast": 0.0,
+   "enabled": true,
+   "filter": "blur",
+   "gamma": 1.0,
+   "hi": 1.0,
+   "in_high": 1.0,
+   "in_low": 0.0,
+   "invert": false,
+   "lo": 0.0,
+   "octaves": 3,
+   "op": "multiply",
+   "out_high": 1.0,
+   "out_low": 0.0,
+   "push": 0.005,
+   "scale": 0.03,
+   "seed": 0,
+   "size": 0.005,
+   "strength": 1.0
+  }
+ },
+ "mask_flood@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "anchor": "{}",
+   "angle": 30.0,
+   "by": "angle",
+   "contrast": 0.0,
+   "enabled": true,
+   "frames": "",
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "point": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "strength": 1.0
+  }
+ },
+ "mask_gradient@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "auto": true,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "enabled": true,
+   "end": 1.0,
+   "fade": 0.0,
+   "invert": false,
+   "op": "multiply",
+   "start": 0.0,
+   "strength": 1.0
+  }
+ },
+ "mask_height@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "auto": true,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "contrast": 0.0,
+   "enabled": true,
+   "end": 1.0,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "start": 0.0,
+   "strength": 1.0
+  }
+ },
+ "mask_noise@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "octaves": 4,
+   "op": "multiply",
+   "roughness": 0.5,
+   "scale": 0.05,
+   "seed": 0,
+   "strength": 1.0
+  }
+ },
+ "mask_region@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "contrast": 0.0,
+   "enabled": true,
+   "falloff": 0.0,
+   "half": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "radius": 0.1,
+   "shape": "ball",
+   "strength": 1.0
+  }
+ },
+ "mask_texture@1": {
+  "inputs": [
+   "mask",
+   "texture"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_thickness@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "contrast": 0.0,
+   "enabled": true,
+   "hi": 1.0,
+   "invert": false,
+   "lo": 0.0,
+   "op": "multiply",
+   "strength": 1.0
+  }
+ },
+ "mask_thin@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "mask"
+  ],
+  "params": {
+   "amount": 0.5,
+   "enabled": true,
+   "invert": false,
+   "op": "multiply",
+   "strength": 1.0
+  }
  },
  "merge@1": {
   "inputs": [
@@ -2113,6 +3168,199 @@
   "outputs": [],
   "params": {}
  },
+ "paint_fill@1": {
+  "inputs": [
+   "layers",
+   "mask",
+   "albedo",
+   "roughness",
+   "metal",
+   "specular",
+   "normal",
+   "height",
+   "emission",
+   "opacity",
+   "coat",
+   "anisotropy",
+   "tangent"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "albedo": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "anisotropy": 0.0,
+   "blend": "auto",
+   "blends": "{}",
+   "coat": 0.0,
+   "emission": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "enabled": true,
+   "height": 0.0,
+   "meta": "{}",
+   "metal": 0.0,
+   "name": "Fill",
+   "normal": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "opacity": 1.0,
+   "roughness": 0.5,
+   "see_through": 1.0,
+   "set_albedo": true,
+   "set_anisotropy": false,
+   "set_coat": false,
+   "set_emission": false,
+   "set_height": false,
+   "set_metal": false,
+   "set_normal": false,
+   "set_opacity": false,
+   "set_roughness": false,
+   "set_specular": false,
+   "set_tangent": false,
+   "specular": 0.5,
+   "tangent": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "paint_filter@1": {
+  "inputs": [
+   "layers",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "amount": 1.0,
+   "brightness": 1.0,
+   "enabled": true,
+   "filter": "blur",
+   "gamma": 1.0,
+   "hue": 0.0,
+   "in_high": 1.0,
+   "in_low": 0.0,
+   "meta": "{}",
+   "name": "Filter",
+   "octaves": 3,
+   "on_albedo": true,
+   "on_anisotropy": false,
+   "on_coat": false,
+   "on_emission": false,
+   "on_height": false,
+   "on_metal": true,
+   "on_normal": false,
+   "on_opacity": false,
+   "on_roughness": true,
+   "on_specular": false,
+   "on_tangent": false,
+   "opacity": 1.0,
+   "out_high": 1.0,
+   "out_low": 0.0,
+   "push": 0.005,
+   "saturation": 1.0,
+   "scale": 0.03,
+   "seed": 0,
+   "size": 0.005
+  }
+ },
+ "paint_folder@1": {
+  "inputs": [
+   "layers",
+   "inside",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "enabled": true,
+   "meta": "{}",
+   "name": "Folder",
+   "opacity": 1.0
+  }
+ },
+ "paint_path@1": {
+  "inputs": [
+   "layers",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "albedo": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "anisotropy": 0.0,
+   "closed": false,
+   "coat": 0.0,
+   "emission": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "enabled": true,
+   "flow": 1.0,
+   "frames": "",
+   "hardness": 0.8,
+   "height": 0.0,
+   "meta": "{}",
+   "metal": 0.0,
+   "more": "{}",
+   "name": "Path",
+   "opacity": 1.0,
+   "points": "[]",
+   "radius": 0.005,
+   "roughness": 0.5,
+   "see_through": 1.0,
+   "set_albedo": true,
+   "set_anisotropy": false,
+   "set_coat": false,
+   "set_emission": false,
+   "set_height": false,
+   "set_metal": false,
+   "set_opacity": false,
+   "set_roughness": false,
+   "set_specular": false,
+   "smooth": true,
+   "spacing": 0.25,
+   "specular": 0.5,
+   "tip": "round"
+  }
+ },
+ "paint_strokes@1": {
+  "inputs": [
+   "layers",
+   "mask"
+  ],
+  "outputs": [
+   "layers"
+  ],
+  "params": {
+   "blend": "auto",
+   "blends": "{}",
+   "enabled": true,
+   "frames": "",
+   "meta": "{}",
+   "name": "Paint",
+   "opacity": 1.0,
+   "strokes": "[]"
+  }
+ },
  "particle_attract@1": {
   "inputs": [
    "geometry",
@@ -2189,7 +3437,62 @@
    ]
   }
  },
+ "particle_kill@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "chance": 0.0,
+   "group": "",
+   "old": true,
+   "on_hit": false,
+   "outside": false,
+   "seed": 0,
+   "size": [
+    20.0,
+    20.0,
+    20.0
+   ]
+  }
+ },
  "particle_source@1": {
+  "inputs": [
+   "geometry",
+   "emitter"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "life": 2.0,
+   "life_spread": 0.5,
+   "normal_speed": 0.0,
+   "radius": 0.1,
+   "rate": 200.0,
+   "seed": 0,
+   "size": 0.01,
+   "spread": 0.5,
+   "velocity": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "particle_source@2": {
   "inputs": [
    "geometry",
    "emitter"
@@ -2232,6 +3535,157 @@
     0.0,
     -9.81
    ]
+  }
+ },
+ "particle_step@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drag": 0.0,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ]
+  }
+ },
+ "particle_streaks@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bend": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "group": "",
+   "length": 0.05,
+   "points": 4,
+   "taper": 1.0
+  }
+ },
+ "point_code@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "a": 0.1,
+   "b": 0.0,
+   "c": 0.0,
+   "code": "@P.z += $a * sin(@P.x * 6 + time * 2)",
+   "d": 0.0,
+   "group": ""
+  }
+ },
+ "point_math@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "attribute": "pscale",
+   "group": "",
+   "operation": "multiply",
+   "other": "",
+   "result": "",
+   "value": 1.0
+  }
+ },
+ "point_noise@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "attribute": "P",
+   "group": "",
+   "how": "add",
+   "kind": "vector",
+   "octaves": 2,
+   "seed": 0,
+   "size": 0.5,
+   "speed": 0.0,
+   "strength": 0.1
+  }
+ },
+ "point_remap@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "first": [
+    1.0,
+    0.9,
+    0.6
+   ],
+   "group": "",
+   "high": 1.0,
+   "last": [
+    0.2,
+    0.02,
+    0.0
+   ],
+   "low": 0.0,
+   "middle": [
+    1.0,
+    0.35,
+    0.05
+   ],
+   "result": "Cd",
+   "source": "age",
+   "strength": 1.0
+  }
+ },
+ "portal@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry",
+   "edge",
+   "surface"
+  ],
+  "params": {
+   "both_ways": false,
+   "direction": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "size": 0.9,
+   "to_direction": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "to_position": [
+    10.0,
+    0.0,
+    1.0
+   ],
+   "to_size": 0.0,
+   "turn": 0.0
   }
  },
  "pyro_preset@1": {
@@ -2472,6 +3926,19 @@
    "density": 1000.0
   }
  },
+ "shell@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "detail": 12,
+   "distance": 0.1,
+   "fade": true
+  }
+ },
  "sim_begin@1": {
   "inputs": [
    "geometry",
@@ -2498,6 +3965,29 @@
    "objects"
   ],
   "params": {}
+ },
+ "sim_scene@1": {
+  "inputs": [
+   "solvers"
+  ],
+  "outputs": [
+   "state"
+  ],
+  "params": {
+   "cloth_air": true,
+   "cloth_sand": true,
+   "cloth_water": true,
+   "hair_air": true,
+   "hair_cloth": true,
+   "hair_water": true,
+   "handovers": 0,
+   "sand_air": true,
+   "sand_water": true,
+   "solids_air": true,
+   "solids_sand": true,
+   "solids_water": true,
+   "water_air": true
+  }
  },
  "skin_adjust@1": {
   "inputs": [
@@ -2539,6 +4029,20 @@
    "columns": 24,
    "radius": 0.5,
    "rows": 12
+  }
+ },
+ "star_sky@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "band": 0.5,
+   "brightness": 1.0,
+   "colour": 0.6,
+   "density": 1.0,
+   "seed": 0,
+   "size": 0.05
   }
  },
  "tank@1": {
@@ -2791,6 +4295,262 @@
    "size": 512.0
   }
  },
+ "tex_blend@1": {
+  "inputs": [
+   "a",
+   "b",
+   "factor"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "factor": 0.5,
+   "mode": "normal"
+  }
+ },
+ "tex_bump@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "octaves": 3,
+   "scale": 0.01,
+   "seed": 0,
+   "strength": 0.3
+  }
+ },
+ "tex_cells@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "kind": "distance",
+   "random": 1.0,
+   "scale": 0.02,
+   "seed": 0
+  }
+ },
+ "tex_data@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "data": "{\"value\": 0.5}"
+  }
+ },
+ "tex_direction@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {}
+ },
+ "tex_grooves@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "axis": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "band": 8.0,
+   "bands": 0.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "feed": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "jitter": 0.15,
+   "low": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pattern": "linear",
+   "pitch": 0.0008,
+   "profile": "auto",
+   "radius": 0.05,
+   "seed": 0,
+   "streak": 0.03,
+   "strength": 0.1
+  }
+ },
+ "tex_hue@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "brightness": 1.0,
+   "hue": 0.0,
+   "saturation": 1.0
+  }
+ },
+ "tex_image@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "directx": false,
+   "high": 1.0,
+   "image": "",
+   "low": 0.0,
+   "offset": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 0.5,
+   "sharpness": 4.0,
+   "strength": 1.0
+  }
+ },
+ "tex_levels@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "gamma": 1.0,
+   "in_high": 1.0,
+   "in_low": 0.0,
+   "out_high": 1.0,
+   "out_low": 0.0
+  }
+ },
+ "tex_mask@1": {
+  "inputs": [
+   "mask"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {}
+ },
+ "tex_math@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "op": "multiply",
+   "value": 1.0
+  }
+ },
+ "tex_noise@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "low": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "octaves": 4,
+   "roughness": 0.5,
+   "scale": 0.05,
+   "seed": 0
+  }
+ },
+ "tex_position@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0
+  }
+ },
+ "tex_ramp@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "at": 0.5,
+   "high": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "low": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "middle": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  }
+ },
+ "tex_value@1": {
+  "inputs": [],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "value": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  }
+ },
+ "tex_warp@1": {
+  "inputs": [
+   "a"
+  ],
+  "outputs": [
+   "texture"
+  ],
+  "params": {
+   "amount": 0.01,
+   "octaves": 3,
+   "scale": 0.05,
+   "seed": 0
+  }
+ },
  "transform@1": {
   "inputs": [
    "objects"
@@ -2837,5 +4597,85 @@
     0.0
    ]
   }
+ },
+ "weather@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "altitude": 0.0,
+   "cell": 100.0,
+   "cfl": 1.0,
+   "clouds": true,
+   "cover": "none",
+   "cover_amount": 1.0,
+   "cover_gap": 1.0,
+   "cover_height": 1.0,
+   "cover_thickness": 1.0,
+   "darkness": 0.0,
+   "detail": 0.6,
+   "droplet_size": 10.0,
+   "eye_adjusts": true,
+   "fall": "none",
+   "fall_rate": 5.0,
+   "ground": true,
+   "ground_cell": 0.1,
+   "ground_center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "ground_heat": 150.0,
+   "ground_moisture": 300.0,
+   "ground_size": 20.0,
+   "head_start": 30.0,
+   "hi": [
+    3200.0,
+    3200.0,
+    4800.0
+   ],
+   "hollows": 0.01,
+   "humidity": 1.0,
+   "land": false,
+   "lift": 0.0,
+   "lightning": 0.0,
+   "lightning_power": 1.0,
+   "lo": [
+    -3200.0,
+    -3200.0,
+    0.0
+   ],
+   "max_steps": 40,
+   "max_tiles": 60000,
+   "patch_size": 1500.0,
+   "patchiness": 0.8,
+   "seed": 0,
+   "sky": "fair",
+   "start_snow": 0.0,
+   "start_wet": 0.0,
+   "streaks": 1.5,
+   "surface": "",
+   "time_scale": 1.0,
+   "trigger_count": 1,
+   "trigger_height": 1500.0,
+   "trigger_radius": 2000.0,
+   "trigger_warm": 0.0,
+   "warmer": 0.0,
+   "wind": 4.0,
+   "wind_direction": 0.0,
+   "wind_shear": 2.0
+  }
+ },
+ "weather_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
  }
 }

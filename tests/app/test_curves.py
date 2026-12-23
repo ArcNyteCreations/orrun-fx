@@ -140,7 +140,7 @@ def test_curve_editor_drag_add_delete(app):
     QTest.mouseMove(ed, p + QPoint(0, 40))
     QTest.mouseRelease(ed, Qt.LeftButton, pos=p + QPoint(0, 40))
     assert got and got[-1][0] == "edit" and got[-1][2][1][1] < 1.0 and got[-1][2][1][0] == 10.0
-    q = ed.to_px(5.0, 0.5, "density").toPoint()
+    q = ed.to_px(5.0, dict(ed.channels["density"]["samples"])[5.0], "density").toPoint()  # the curve moved with its key
     QTest.mouseDClick(ed, Qt.LeftButton, pos=q)
     assert got[-1][:2] == ("add", "density") and got[-1][2] == 5.0
     ed.selected = ("density", 0)

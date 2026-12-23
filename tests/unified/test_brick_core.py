@@ -129,6 +129,26 @@ def test_native_build_keeps_the_sharp_edges(res, batch):
     assert (a.levels[0].edge_planes != b.levels[0].edge_planes).any(1).mean() < 0.02
 
 
+@needs_native
+def test_edges_of_a_field_only_python_can_read():
+    """A sculpted layer has no program: the core asks its Python distance, with the bits of the all-Python search."""
+    m = reference_field("hard")
+    lo, hi = m.bounds()
+    cell = float((hi - lo).max()) / 64
+    dist = S.distance(m)
+    a, b = (B.BrickStore.from_distance(dist, m.bounds(), cell, lipschitz=m.lipschitz(), edges=None, use_native=False)
+            for _ in range(2))
+    assert B.find_edges(a, dist) == B.find_edges(b, dist, use_native=False) > 0
+    assert np.array_equal(a.levels[0].edge_cell, b.levels[0].edge_cell)
+    assert np.array_equal(a.levels[0].edge_planes, b.levels[0].edge_planes)
+
+    def broken(p):
+        raise ZeroDivisionError("no field")
+
+    with pytest.raises(ZeroDivisionError, match="no field"):
+        B.find_edges(a, broken)
+
+
 def _uv_sphere(n=24):
     th, ph = np.meshgrid(np.linspace(0, np.pi, n), np.linspace(0, 2 * np.pi, 2 * n), indexing="ij")
     P = np.stack([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)], -1).reshape(-1, 3)

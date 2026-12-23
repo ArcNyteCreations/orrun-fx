@@ -57,6 +57,10 @@ struct Solid
     float* hinge_q;    // 6 per hinge: quadratic bending (Bergou 2006) cot weights K (4, hinge order), c = D / (A0 + A1), beta [s]
     int* tet;          // 4 per tet
     float* tet_p;      // 13 per tet: Dm^-1 (9, row major), rest volume, mu, lambda, damping
+    float* tet_f;      // 8 per tet: rest fibre direction (3), active stiffness [Pa], fully shortened stretch, passive
+                       // stiffness [Pa], muscle, pad. All stiffness 0 = no fibre (fat, skin, plain tissue)
+    float* act;        // per muscle: activation 0..1
+    float* rest;       // rest positions (used only with rest_min > 0)
     int* spring;       // 2 per spring
     float* spring_p;   // 4 per spring: rest, stiffness, damping, hard (1 = AVBD constraint)
     float* spring_d;   // 2 per spring: lambda, rho (AVBD)
@@ -108,6 +112,7 @@ struct Solid
     int gdy;
     int gdz;
     int n_part;        // field parts in `part`
+    int carry;         // 1 = contact is found where the bones carry each vertex this substep (kin_a -> kin_b, free ones too)
     float gx;          // gravity
     float gy;
     float gz;
@@ -131,6 +136,7 @@ struct Solid
     float rho_max;     // largest penalty a hard constraint reaches
     float fx_scale;    // fixed-point scale of the reaction accumulators
     float gx_scale;    // fixed-point scale of the grid impulses
+    float rest_min;    // self contact skips pairs closer than this at rest (neighbours on one patch of skin); 0 = none
     float cmesh_mu;    // friction against the collider mesh
 };
 
@@ -304,6 +310,20 @@ float3x3 cofactor(float3x3 F)
     return float3x3(ca.x, cb.x, cc.x, ca.y, cb.y, cc.y, ca.z, cb.z, cc.z);
 }
 
+// Muscle and tendon fibres: energy per volume 0.5 a k_act max(l - l0, 0)^2 + 0.5 k_pas max(l - 1, 0)^2 of the fibre
+// stretch l = |F d| (a = activation). Full activation at rest length pulls with k_act (1 - l0) [Pa]; passive fibres
+// (tendon) only resist stretch. T = dW/dl >= 0 and K = dT/dl >= 0, so the block stays positive semi-definite.
+void fibre_law(Solid* s, float* q, float l, out float T, out float K, out float W)
+{
+    float a = clamp(s.act[int(q[6])], 0.0, 1.0) * q[3];
+    float da = max(l - q[4], 0.0), dp = max(l - 1.0, 0.0);
+    T = a * da + q[5] * dp;
+    K = (da > 0.0 ? a : 0.0) + (dp > 0.0 ? q[5] : 0.0);
+    W = 0.5 * (a * da * da + q[5] * dp * dp);
+}
+
+bool has_fibre(float* q) { return q[3] > 0.0 || q[5] > 0.0; }
+
 void tetra(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
 {
     int i0 = s.tet[4 * t], i1 = s.tet[4 * t + 1], i2 = s.tet[4 * t + 2], i3 = s.tet[4 * t + 3];
@@ -327,6 +347,17 @@ void tetra(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
     float3 Fm = mul(F, m), Cm = mul(cof, m);
     f += -vol * (mu * Fm + sv * Cm);
     H = H + vol * (eye3(mu * dot(m, m)) + lnh * outer(Cm, Cm));
+    float* q = s.tet_f + 8 * t;
+    if (has_fibre(q))
+    {
+        float3 d = float3(q[0], q[1], q[2]);
+        float3 Fd = mul(F, d);
+        float l = max(length(Fd), 1e-6), md = dot(m, d), T, K, W;
+        fibre_law(s, q, l, T, K, W);
+        float3 n = Fd / l;
+        f += -vol * T * md * n;
+        H = H + vol * md * md * (K * outer(n, n) + T / l * (eye3(1.0) - outer(n, n)));
+    }
     if (damp > 0.0)
     {
         float3 y0 = ld(s.xs, i0);
@@ -711,6 +742,11 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
     float h = pc.h;
     float3 x = ld(s.x, v);
     st(s.xs, v, x);
+    if (s.carry != 0)  // bounds are kept round the carried place, so flesh on a fast bone is not held back
+    {
+        float al1 = s.sub[4 * pc.sub], al0 = pc.sub > 0 ? s.sub[4 * (pc.sub - 1)] : 0.0;
+        st(s.xd, v, is_free(s, v) ? x + (al1 - al0) * (ld(s.kin_b, v) - ld(s.kin_a, v)) : lerp(ld(s.kin_a, v), ld(s.kin_b, v), al1));
+    }
     if (!is_free(s, v))
     {
         float al = s.sub[4 * pc.sub];
@@ -742,6 +778,14 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
     st(s.xc2, v, init);
 }
 
+// contact looked for again round where the solve has got to (SolidCore.redetect): new bounds from here on
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_recentre(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v < pc.count) st(pc.s.xd, v, ld(pc.s.x, v));
+}
+
 // contact lists of vertex v (as a point) and its bound; resets the per-triangle and per-edge counts first
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_reset_lists(uint3 tid: SV_DispatchThreadID)
@@ -749,7 +793,7 @@ void sd_reset_lists(uint3 tid: SV_DispatchThreadID)
     int i = int(tid.x);
     if (i >= pc.count) return;
     Solid* s = pc.s;
-    if (i < s.n) { s.vt_n[i] = 0; s.bound_key[i] = float_key(1e30); st(s.xd, i, ld(s.xs, i)); }
+    if (i < s.n) { s.vt_n[i] = 0; s.bound_key[i] = float_key(1e30); if (s.carry == 0) st(s.xd, i, ld(s.xs, i)); }
     if (i < s.n_tri) s.tv_n[i] = 0;
     if (i < s.n_edge) s.ee_n[i] = 0;
 }
@@ -762,6 +806,13 @@ float query_radius(Solid* s, int v)
     return 2.0 * s.radius + s.query + 3.0 * sp;
 }
 
+bool rest_near(Solid* s, int a, int b)
+{
+    if (s.rest_min <= 0.0) return false;
+    float3 d = ld(s.rest, a) - ld(s.rest, b);
+    return dot(d, d) < s.rest_min * s.rest_min;
+}
+
 bool shares(int a, int b, int c, int p) { return p == a || p == b || p == c; }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -770,7 +821,7 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
     int v = int(tid.x);
     if (v >= pc.count) return;
     Solid* s = pc.s;
-    float3 x = ld(s.xs, v);
+    float3 x = ld(s.xd, v);
     float best = 1e30;
     if (s.self_contact != 0 && s.n_tri > 0)
     {
@@ -781,8 +832,8 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
         while (q.next(t))
         {
             int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
-            if (shares(a, b, c, v)) continue;
-            float3 xa = ld(s.xs, a), xb = ld(s.xs, b), xc = ld(s.xs, c);
+            if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+            float3 xa = ld(s.xd, a), xb = ld(s.xd, b), xc = ld(s.xd, c);
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
             float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
             best = min(best, d);
@@ -828,7 +879,7 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
     if (e >= pc.count || s_self(pc.s) == 0) return;
     Solid* s = pc.s;
     int a = s.edge[2 * e], b = s.edge[2 * e + 1];
-    float3 xa = ld(s.xs, a), xb = ld(s.xs, b);
+    float3 xa = ld(s.xd, a), xb = ld(s.xd, b);
     float R = max(query_radius(s, a), query_radius(s, b));
     BvhQuery q = bvh_query_aabb(s.smesh.bvh, min(xa, xb) - R, max(xa, xb) + R);
     int t;
@@ -839,11 +890,11 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
         for (int k = 0; k < 3; k++)
         {
             int c = s.tri[3 * t + k], d2 = s.tri[3 * t + (k + 1) % 3];
-            if (c == a || c == b || d2 == a || d2 == b) continue;
+            if (c == a || c == b || d2 == a || d2 == b || rest_near(s, min(a, b), min(c, d2))) continue;
             // each unique edge once: the edge list stores (min, max) pairs; find e2 by its vertices later
             int lo = min(c, d2), hi = max(c, d2);
-            float3 sc = closest_point_edge_edge(xa, xb, ld(s.xs, lo), ld(s.xs, hi), 1e-12);
-            float3 p1 = xa + sc.x * (xb - xa), p2 = ld(s.xs, lo) + sc.y * (ld(s.xs, hi) - ld(s.xs, lo));
+            float3 sc = closest_point_edge_edge(xa, xb, ld(s.xd, lo), ld(s.xd, hi), 1e-12);
+            float3 p1 = xa + sc.x * (xb - xa), p2 = ld(s.xd, lo) + sc.y * (ld(s.xd, hi) - ld(s.xd, lo));
             float d = length(p1 - p2);
             best = min(best, d);
             if (d < 2.0 * s.radius + s.query && cnt < LIST)
@@ -1359,6 +1410,17 @@ float3 Ap_elastic(Solid* s, int v)
                 cdot += dot(q, mul(cof, mrow[c]));
             }
             out_v += vol * (mu * mul(dF, mrow[o]) + (lm + mu) * mul(cof, mrow[o]) * cdot);
+            float* fq = s.tet_f + 8 * e;
+            if (has_fibre(fq))
+            {
+                float3 d = float3(fq[0], fq[1], fq[2]);
+                float3 Fd = mul(F, d), dFd = mul(dF, d);
+                float l = max(length(Fd), 1e-6), T, K, W;
+                fibre_law(s, fq, l, T, K, W);
+                float3 n = Fd / l;
+                float along = dot(n, dFd);
+                out_v += vol * dot(mrow[o], d) * (K * along * n + T / l * (dFd - along * n));
+            }
         }
         else if (kind == K_SPRING)
         {
@@ -1878,6 +1940,13 @@ float vertex_energy(Solid* s, int v, float* X)
             float fro = 0.0;
             for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) fro += F[a][b] * F[a][b];
             e += tp[9] * (0.5 * mu * (fro - 3.0) + 0.5 * lnh * (J - al) * (J - al));
+            float* fq = s.tet_f + 8 * el;
+            if (has_fibre(fq))
+            {
+                float T, K, W;
+                fibre_law(s, fq, max(length(mul(F, float3(fq[0], fq[1], fq[2]))), 1e-6), T, K, W);
+                e += tp[9] * W;
+            }
         }
         else if (kind == K_SPRING)
         {

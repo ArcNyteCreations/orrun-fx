@@ -38,6 +38,8 @@ class Timed(Stepped):
 
 
 class Coupler:
+    rules = ()
+
     def __init__(self, log):
         self.log = log
 

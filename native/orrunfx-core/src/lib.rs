@@ -24,6 +24,7 @@ mod chunks;
 mod concat;
 mod edges;
 mod gen;
+mod images;
 mod lodsel;
 mod mesh;
 mod meshq;
@@ -34,6 +35,7 @@ mod solidmesh;
 mod splatlod;
 mod splats;
 mod tiles;
+mod warp;
 
 /// Below this many points a parallel loop costs more than it saves.
 const PAR_MIN: usize = 16_384;
@@ -433,15 +435,20 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_build, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::sdf_eval, m)?)?;
+    m.add_class::<bricks::SdfProgram>()?;
     m.add_function(wrap_pyfunction!(bricks::brick_index, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
     m.add_function(wrap_pyfunction!(edges::brick_edges, m)?)?;
+    // what `SdfProgram` and `brick_edges` read, for a newer app on an older wheel: 2 = flat bevels on boxes and
+    // cylinders, bands that join by min or max with ends, edge cells from a `distance` callback
+    m.add("FIELD_PROGRAM", 2)?;
     m.add_function(wrap_pyfunction!(tiles::tile_lsq, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_raster, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_fit_prep, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_dilate, m)?)?;
     m.add_function(wrap_pyfunction!(bake::brick_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(images::triplanar_read, m)?)?;
     m.add_function(wrap_pyfunction!(bc::bc7_encode, m)?)?;
     m.add_function(wrap_pyfunction!(bc::bc7_decode, m)?)?;
     m.add_function(wrap_pyfunction!(bc::bc4_encode, m)?)?;
@@ -452,6 +459,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<sculpt::SculptStroke>()?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(sculpt::sculpt_layer_distance, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_changed, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;

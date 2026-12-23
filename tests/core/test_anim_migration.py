@@ -117,3 +117,34 @@ def test_fps_change_rescales_frames_and_keeps_seconds():
     c.fps = 60.0
     assert K.frame(next(iter(c.channels.values()))[0]) == pytest.approx(f0 * 2)
     assert {k.time for k in c.keys} == before
+
+
+def test_scene_layers_older_files_hold_for_a_character_stay_ignored(lim):
+    """A format 22 file could hold scene layers aimed at a character, which never played (saved by main b653c47 from
+    the format 20 file, with such a layer added): its characters play as that file's do."""
+    from orrunfx.solvers.character import pose_at, root_at
+
+    sc = Scene.load(DATA / "scenes" / "format22-character-before-layers.orrun")
+    assert sc.anim["layers"] and not any(c.layers or c.live or c.contacts for c in sc.characters)
+    old = Scene.load(DATA / "scenes" / "format20-character-keys.orrun")
+    for a, b in zip(old.characters, sc.characters, strict=True):
+        for t in np.linspace(0.0, 2.0, 9):
+            pa, pb = pose_at(a, t, lim), pose_at(b, t, lim)
+            assert set(pa) == set(pb) and all(np.abs(pa[j] - pb[j]).max() < 1e-9 for j in pa)
+            assert root_at(a, t) == root_at(b, t)
+
+
+def test_format28_layers_and_live_frames_play_as_saved(lim):
+    """A layered character with live in-betweens and a held foot (saved by the build that added them)."""
+    from orrunfx.character.motion import played_root
+    from orrunfx.solvers.character import pose_at
+
+    c = Scene.load(DATA / "scenes" / "format28-character-layers-live.orrun").characters[0]
+    assert [ly["name"] for ly in c.layers] == ["physics", "look", "off"] and c.live and c.contacts
+    assert any(K.extras(k).get("k") == "breakdown" for k in c.channels["l_uparm.rx"])
+    for g in json.loads((DATA / "anim" / "golden_character_layers_format28.json").read_text()):
+        pose = pose_at(c, g["t"], lim)
+        for j, v in g["pose"].items():
+            assert np.abs(pose[j] - v).max() < 1e-3, (g["t"], j)  # degrees: the live frames are solved
+        assert np.abs(np.asarray(played_root(c, g["t"], lim)) - g["root"]).max() < 1e-5
+    assert pose_at(c, 0.0)["c_neck"][0] == pytest.approx(5.0)  # its package is not here: keys and layers still play

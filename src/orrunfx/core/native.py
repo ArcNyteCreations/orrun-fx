@@ -698,6 +698,7 @@ TWINS: dict[str, tuple[str, str]] = {
     "brick_build": ("orrunfx.unified.bricks.build", BIT_EXACT),
     # field programs: the twin is the recipe itself, whose BLAS matmul and einsum order depend on the CPU
     "sdf_eval": ("orrunfx.unified.sdf_native.distance", CLOSE),
+    "SdfProgram": ("orrunfx.unified.sdf_native.distance", CLOSE),  # the same, its program kept parsed
     "brick_index": ("orrunfx.unified.layout.index", BIT_EXACT),
     "brick_find": ("orrunfx.unified.layout.lookup", BIT_EXACT),
     "brick_apron": ("orrunfx.unified.bricks.apron", BIT_EXACT),
@@ -709,6 +710,7 @@ TWINS: dict[str, tuple[str, str]] = {
     "tile_raster": ("orrunfx.unified.colour_quality.raster", BIT_EXACT),
     "tile_fit_prep": ("orrunfx.unified.colour_quality.Tiles", BIT_EXACT),
     "brick_rows": ("orrunfx.unified.bricks.Level", BIT_EXACT),
+    "triplanar_read": ("orrunfx.paint.fills._triplanar", BIT_EXACT),
     "tile_dilate": ("orrunfx.unified.colour._dilate", BIT_EXACT),
     "bc7_encode": ("orrunfx.unified.blocks.bc7_encode", BIT_EXACT),
     "bc7_decode": ("orrunfx.unified.blocks.bc7_decode", BIT_EXACT),
@@ -729,6 +731,7 @@ COMPILED_ONLY: dict[str, str] = {
     "SculptStroke": "orrunfx.sculpt.gens",
     "sculpt_correction": "orrunfx.sculpt.gens",
     "sculpt_correction_stats": "orrunfx.sculpt.gens",
+    "sculpt_layer_distance": "orrunfx.sculpt.gens",
     "sculpt_changed": "orrunfx.sculpt.gens",
 }
 

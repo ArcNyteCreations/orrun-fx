@@ -336,6 +336,48 @@ pub fn sdf_eval<'py>(
     })
 }
 
+/// A field program kept parsed, for a field that is asked again and again (picking, sculpting on it): `sdf_eval`
+/// parses its program every call.
+#[pyclass(frozen, module = "orrunfx_core")]
+pub struct SdfProgram {
+    prog: Program,
+}
+
+#[pymethods]
+impl SdfProgram {
+    #[new]
+    #[pyo3(signature = (program, meshes=None))]
+    fn new<'py>(
+        py: Python<'py>,
+        program: &str,
+        meshes: Option<Vec<(PyReadonlyArray2<'py, f64>, PyReadonlyArray2<'py, i64>)>>,
+    ) -> PyResult<Self> {
+        guard("SdfProgram", || {
+            let ms = take_meshes(py, meshes)?;
+            Ok(SdfProgram {
+                prog: Program::parse(program, &ms).map_err(PyValueError::new_err)?,
+            })
+        })
+    }
+
+    /// Distances at points (n, 3).
+    fn eval<'py>(
+        &self,
+        py: Python<'py>,
+        p: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, numpy::PyArray1<f64>>> {
+        guard("SdfProgram.eval", || {
+            let a = p.as_array();
+            if a.ncols() != 3 {
+                return Err(PyValueError::new_err("points must have 3 columns"));
+            }
+            let pts: Vec<[f64; 3]> = a.rows().into_iter().map(|r| [r[0], r[1], r[2]]).collect();
+            let d = py.detach(|| self.prog.eval(&pts));
+            Ok(numpy::ndarray::Array1::from(d).into_pyarray(py))
+        })
+    }
+}
+
 pub const NONE: u32 = u32::MAX;
 
 pub struct Index {

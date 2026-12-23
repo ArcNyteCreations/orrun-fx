@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 23
+FORMAT_VERSION = 29
 
 
 class FormatError(ValueError):
@@ -247,7 +247,52 @@ def _v21_to_v22(d: dict) -> dict:
 
 
 def _v22_to_v23(d: dict) -> dict:
-    """Format 23: ``matches[].list`` may be ``"mouth"`` (lips), which an older build does not know. Older files keep
+    """Format 23: ``graph.library``, which library asset and version a placed object came from (docs/LIBRARY.md).
+    Older files have none. Nothing is written."""
+    return d
+
+
+def _v23_to_v24(d: dict) -> dict:
+    """Format 24: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
+    through each other; those keep doing so. Their rigid bodies and hair stay on the solvers the shot was made with
+    (``settings.rigid_engine``, ``settings.hair_engine``)."""
+    st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
+    if st is None:
+        st = d["settings"] = {}
+    if isinstance(st, dict):
+        st.setdefault("sims_together", False)
+        st.setdefault("rigid_engine", "newton")
+        st.setdefault("hair_engine", "warp")
+    return d
+
+
+def _v24_to_v25(d: dict) -> dict:
+    """Format 25: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
+    if "weathers" in d or "compose" not in d:
+        d.setdefault("weathers", [])
+    return d
+
+
+def _v25_to_v26(d: dict) -> dict:
+    """Format 26: a character's tier may be ``tissue`` (simulated muscle, fat and skin, docs/plans/flesh-sim.md). Older
+    files have none and keep their tiers. Nothing is written."""
+    return d
+
+
+def _v26_to_v27(d: dict) -> dict:
+    """Format 27: glare in the render settings (``render.glare``, ``glare_size``, ``glare_streaks``, ``glare_angle``)
+    and the energy effects' nodes (docs/EFFECTS.md). Older files have none: glare off. Nothing is written."""
+    return d
+
+
+def _v27_to_v28(d: dict) -> dict:
+    """Format 28: a character's ``layers``, ``contacts`` and ``live`` spans (docs/plans/animation-tools.md). Older files
+    have none, and scene-level layers that name a character's channels stay unplayed as before. Nothing is written."""
+    return d
+
+
+def _v28_to_v29(d: dict) -> dict:
+    """Format 29: ``matches[].list`` may be ``"mouth"`` (lips), which an older build does not know. Older files keep
     their list. Nothing is written."""
     return d
 
@@ -275,7 +320,13 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
     21: ("matched points between bodies (none in older files)", _v21_to_v22),
-    22: ("matched points on the lips (none in older files)", _v22_to_v23),
+    22: ("where placed library assets came from (none in older files)", _v22_to_v23),
+    23: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v23_to_v24),
+    24: ("weather: clouds, rain, snow, wet ground (none in older files)", _v24_to_v25),
+    25: ("simulated muscle, fat and skin (no character of an older file has it)", _v25_to_v26),
+    26: ("glare and energy effects (none in older files)", _v26_to_v27),
+    27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
+    28: ("matched points on the lips (none in older files)", _v28_to_v29),
 }
 
 

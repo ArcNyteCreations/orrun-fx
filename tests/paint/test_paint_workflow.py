@@ -119,7 +119,7 @@ def test_g2_strokes_cover_their_path_and_the_eraser_gives_back_the_layer_below(s
     stack = [{"name": "base", "channels": {"albedo": {"value": [0.2, 0.6, 0.2]}}},
              {"kind": "paint", "name": "p", "strokes": [st, {**st, "erase": True, "channels": {}}]}]
     out = S.evaluate(s, PN.parse(json.dumps(stack)),
-                     strokes=lambda ly: rasterise(s, ly.meta["strokes"]))["albedo"]
+                     strokes=lambda ly, below: rasterise(s, ly.meta["strokes"]))["albedo"]
     core = d < 0.5 * rad
     assert np.abs(out[core] - [0.2, 0.6, 0.2]).max() < 1e-3
     # every tip paints and stays inside its radius
@@ -219,7 +219,7 @@ def test_g4_painted_tiles_meet_across_facings_and_bricks(sphere):
     a, b, rad = [-0.04, -0.02, 0.0], [0.04, -0.02, 0.0], 0.04
     st = _stroke([a, b], rad, hardness=0.9, channels={"albedo": [0.8, 0.4, 0.1]})
     ch = S.evaluate(s, PN.parse(json.dumps([{"kind": "paint", "strokes": [st]}])),
-                    strokes=lambda ly: rasterise(s, ly.meta["strokes"]))
+                    strokes=lambda ly, below: rasterise(s, ly.meta["strokes"]))
     back = BrickSamples([(s.write(ch)[0], np.eye(3, 4))])
     col = back.base()["albedo"]
     f = np.concatenate([np.repeat(pt.f, pt.r * pt.r) for pt in back.parts])
@@ -422,7 +422,7 @@ def test_g13_mask_edits_and_the_shelf(vk, tmp_path, monkeypatch):
     e.paint_add_mask("ball", 0, {"kind": "generator", "params": {"type": "dirt", "amount": 0.3}})
     e.paint_set_mask("ball", 0, 0, {"params": {"amount": 0.8}, "invert": True})
     m = e.paint_layers("ball")["layers"][0]["masks"][0]
-    assert m["params"] == {"type": "dirt", "amount": 0.8} and m["invert"] is True
+    assert {"type": "dirt", "amount": 0.8}.items() <= m["params"].items() and m["invert"] is True
     with pytest.raises(CommandError):
         e.paint_set_mask("ball", 0, 3, {"invert": True})
     e.paint_save_smart("ball", "my-rust")
@@ -569,3 +569,111 @@ def test_rendered_sees_every_stroke(vk):
     assert not R._same_key(plain, one) and R._same_key(one, key())
     e.paint_stroke("b", [[0, -0.02, 0.05], [0, 0.02, 0.05]], 0.01, color=[0, 1, 0])
     assert not R._same_key(one, key())
+
+
+def _bytes_apart(a, b) -> int:
+    """How far apart two painted stores' decoded tiles are, over every channel and level (stored values)."""
+    assert set(a.tile_channels) == set(b.tile_channels)
+    worst = 0.0
+    for la, lb in zip(a.levels, b.levels, strict=True):
+        for name, ch in a.tile_channels.items():
+            if name in la.tiles and len(la.tiles[name]):
+                worst = max(worst, float(np.abs(la.decoded(ch).astype(np.float64) - lb.decoded(ch)).max()))
+    return worst
+
+
+@pytest.mark.parametrize("detail", [0, 16])
+def test_a_stroke_paints_its_own_tiles_as_the_whole_stack_would(vk, monkeypatch, detail):
+    """A stack that changed by brush strokes runs only on the tiles they reach: the result is the whole cook's, for
+    strokes added, taken back, erased, mirrored, in a folder, under a fill, on a new layer; other edits run it all."""
+    import copy
+
+    from orrunfx.core.commands import Engine
+    from orrunfx.paint import node as PN
+    from orrunfx.paint.smart import material_layers
+    from orrunfx.paint.surface import TileSamples
+
+    e = Engine()
+    e.create_node("field_box", name="b", params={"size": [0.2, 0.16, 0.1], "corner_radius": 0.01})
+    f = e.field("b")
+
+    def dab(x, y, r=0.012, **kw):
+        return {"dabs": [[x, y, 0.05, r, 0.6, 1.0]], "channels": {"albedo": [0.9, 0.1, 0.1], "roughness": 0.2}, **kw}
+
+    base = [*material_layers("chipped_paint"), {"kind": "paint", "name": "p", "strokes": [dab(0, 0)]},
+            {"kind": "folder", "name": "f", "opacity": 0.8, "layers": [{"kind": "paint", "strokes": [dab(-0.05, 0)]}]},
+            {"channels": {"metal": {"value": 0.3}}, "opacity": 0.5, "masks": [{"kind": "noise"}]}]
+    at = len(base) - 3
+
+    def add(s):
+        s[at]["strokes"].append(dab(0.05, 0.03, mirror="x"))
+
+    def erase(s):
+        s[at]["strokes"].append({"dabs": [[0.05, 0.03, 0.05, 0.008, 0.9, 1.0]], "erase": True, "tip": "square"})
+
+    def undo(s):
+        del s[at]["strokes"][-2:]
+
+    def inside(s):
+        s[at + 1]["layers"][0]["strokes"].append(dab(-0.06, -0.04, tip="spatter"))
+
+    def fresh(s):
+        s.insert(at + 1, {"kind": "paint", "opacity": 0.7, "strokes": [dab(0.02, -0.05)]})
+
+    def fade(s):
+        s[at + 1]["opacity"] = 0.3
+
+    ran = []
+    init = TileSamples.__init__
+
+    def counted(self, w, t):
+        if not isinstance(t, slice):  # (a slice is one batch of a whole cook)
+            ran.append((len(t), len(w.tile_starts())))
+        init(self, w, t)
+
+    monkeypatch.setattr(TileSamples, "__init__", counted)
+    PN._DONE.clear()
+    stack = base
+    PN.paint_field(f, PN.parse(stack), 96, detail, stack)
+    for k, edit in enumerate((add, erase, undo, inside, fresh, fade)):
+        stack = copy.deepcopy(stack)
+        edit(stack)
+        quick = PN.paint_field(f, PN.parse(stack), 96, detail, stack)
+        assert len(ran) == k + 1 and 0 < ran[-1][0] < 0.3 * ran[-1][1], (edit.__name__, ran)
+        whole = PN.paint_field(f, PN.parse(stack), 96, detail)
+        assert _bytes_apart(quick, whole) <= 1.0, edit.__name__
+    stack = copy.deepcopy(stack)
+    stack[0]["opacity"] = 0.5  # a fill: everywhere
+    PN.paint_field(f, PN.parse(stack), 96, detail, stack)
+    assert len(ran) == 6
+
+
+def test_patched_tiles_are_the_bytes_a_full_write_gives():
+    """BrickStore.patch_texels against put_texels of the whole channel: every codec, every level, bit for bit; the
+    store it was copied from keeps its own."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.paint.surface import _copy_store, ensure_layout
+    from orrunfx.unified.bricks import BrickStore, TileChannel
+
+    e = Engine()
+    e.create_node("field_box", name="b", params={"size": [0.1, 0.08, 0.1], "corner_radius": 0.02})
+    st = BrickStore.from_field(e.field("b"), 0.1 / 64)
+    ensure_layout(st, e.field("b"), 8)
+    bi, f = st.tile_layout()
+    rng = np.random.default_rng(3)
+    a = rng.uniform(0, 255, (len(bi), 64, 3)).astype(np.float32)
+    ti = np.sort(rng.choice(len(bi), 20, replace=False))
+    b = a.copy()
+    b[ti] = rng.uniform(0, 255, (20, 64, 3))
+    for ch in (TileChannel("colour", "bc7", 8, "srgb"), TileChannel("roughmetal", "bc5", 8, "linear"),
+               TileChannel("normal", "bc5", 8, "normal-axis", (128.0, 128.0, 255.0)),
+               TileChannel("emission", "f16", 8, "physical", (0.0, 0.0, 0.0))):
+        was, full = _copy_store(st), _copy_store(st)
+        was.put_texels(ch, bi, f, a)
+        full.put_texels(ch, bi, f, b)
+        before = [np.array(L.tiles[ch.name]) for L in was.levels]
+        got = _copy_store(was)
+        got.patch_texels(ch.name, ti, b[ti])
+        for L, G, W, B in zip(full.levels, got.levels, was.levels, before, strict=True):
+            assert np.array_equal(L.tiles[ch.name], G.tiles[ch.name]), ch.name
+            assert np.array_equal(W.tiles[ch.name], B), ch.name

@@ -34,13 +34,20 @@ PRESETS = {
 MAX_ATLAS = 16384  # udim x size
 
 
+def whole_picture(graph: dict) -> dict:
+    """``graph`` with no Field Paint showing one layer or a mask alone (paint_show is for looking)."""
+    solo = {k: {**n, "params": {**n["params"], "show": "picture"}} for k, n in graph["nodes"].items()
+            if n["type"] == "field_paint" and n["params"].get("show", "picture") != "picture"}
+    return {**graph, "nodes": {**graph["nodes"], **solo}} if solo else graph
+
+
 def prepare(engine, node: str, faces: int):
     """(tile source, quad mesh with UVs, name) of node's field, as field_export makes them."""
     from ..core import import_nodes as IN
     from ..core.brick_nodes import field_store
     from ..unified import quadmesh as QM
 
-    f = engine.field(node)
+    f = engine.field(node, graph=whole_picture(engine.scene.graph))
     if f is None:
         raise ValueError("no field to export")
     lo, hi = (np.asarray(b, np.float64) for b in f.bounds())

@@ -110,10 +110,10 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Feature | What it is | Orrun FX | Phase |
 | --- | --- | --- | --- |
 | FLIP solver with narrow band | Liquid particles only near the surface | **Covered** (FLIP / APIC, then adaptive phase-field FLIP) | 4 |
-| Viscosity, surface tension | Thick or small-scale liquids | **Add** | 4 |
-| Whitewater (foam, spray, bubbles) | Secondary particles | **Add** | 4 |
-| Ocean spectrum and evaluate | Infinite animated ocean surface | **Add**: ocean spectrum node (Orrun storm seas) | 4 |
-| FLIP tank and boundary layers | Simulate a patch that blends into the ocean | **Add** | 4 |
+| Viscosity, surface tension | Thick or small-scale liquids | **Covered** ([LIQUID.md](LIQUID.md)) | 4 |
+| Whitewater (foam, spray, bubbles) | Secondary particles | **Covered** ([LIQUID.md](LIQUID.md)) | 4 |
+| Ocean spectrum and evaluate | Infinite animated ocean surface | **Covered** round a simulated piece (JONSWAP, shallow water); **Add**: chop, and a sea with no simulated piece | 4 |
+| FLIP tank and boundary layers | Simulate a patch that blends into the ocean | **Covered** (Add > Ocean, [LIQUID.md](LIQUID.md)) | 4 |
 | Particle fluid surface (meshing) | Turn particles into a mesh or VDB | **Add** | 4 |
 | Guided ocean sims | Follow a spectrum, simulate only near action | **Add** | 4 |
 | Ripple / shallow water | Cheap surface waves | **Add** (HamWave-style height field coupling) | 4 |

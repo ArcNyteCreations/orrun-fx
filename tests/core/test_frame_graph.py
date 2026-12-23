@@ -18,6 +18,7 @@ from orrunfx.scene.presets import fluid_tank_gate
 def _sim(graphs: bool, repeatable: bool = False) -> Simulation:
     scene = fluid_tank_gate(spacing=0.12, device="cpu")
     scene.settings.repeatable = repeatable
+    scene.settings.rigid_engine = "newton"  # only the Warp solver is recorded as a graph
     sim = Simulation(scene)
     sim.scheduler.graphs = graphs and sim.scheduler.graphs
     return sim

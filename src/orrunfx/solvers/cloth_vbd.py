@@ -299,11 +299,21 @@ class ClothSolver:
             tri_ids = index32(tris, "collider triangles", ravel=True)
             mesh = newton.Mesh(frames[0].astype(np.float32), tri_ids, is_solid=False)
             b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=mc.name)
+        self.live_skins: set[str] = set()  # characters whose skin comes in at every handover (coupling/flesh.py)
         if "character" in sources:  # a character that holds still (rule character -> cloth)
-            from .character import character_frames
+            two_way = any(r["source"] == "character" and r["target"] == self.name and r.get("mode") == "lagged"
+                          for r in scene.coupling)
+            from .character import character_frames, moves_until
 
             for c in scene.characters:
-                if len(c.keys) > 1:
+                if self.takes_live(c):
+                    continue
+                if self._meets_live(c, two_way):
+                    self.live_skins.add(c.name)
+                    continue
+                if two_way:
+                    raise ValueError(f"cloth pressing on character {c.name!r} needs the unified cloth solver")
+                if moves_until(c) > 0.0:
                     raise ValueError(f"character {c.name!r} moves; cloth on a moving character needs the zozo backend")
                 times, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
                 tri_ids = index32(tris, "character triangles", ravel=True)
@@ -428,6 +438,10 @@ class ClothSolver:
     def _mirror_names(self) -> list[str]:
         mirrored = {i for ids in self.mirror_ids.values() for i in ids}
         return [n for n, i in self.body_of.items() if i in mirrored]
+
+    def _meets_live(self, character, two_way: bool) -> bool:
+        """Whether this solver takes the character's skin as it moves, instead of a still mesh."""
+        return False
 
     def _mirror_pieces(self, b, scene: Scene, sources: set) -> None:
         """Breakable pieces of a coupled rigid solver, as kinematic mirrors with their real convex shapes, in
@@ -983,6 +997,10 @@ class ClothSolver:
     def set_velocity_field(self, source: str, field) -> None:
         """Feel a gas solver's moving air (coupling rule mode "field"): drag pulls the cloth along with it."""
         self._gas_field = field
+
+    def takes_live(self, c) -> bool:
+        """Whether this solver meets character ``c``'s skin as it moves instead of as a fixed shape built once."""
+        return False
 
     def set_colliders(self, source: str, colliders: BoxColliders | FieldColliders) -> None:
         if isinstance(colliders, FieldColliders):  # field parts (FS4): pushed out after every substep

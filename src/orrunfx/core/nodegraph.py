@@ -35,8 +35,9 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from ..anim import keys as _K
+from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
-                           Tank)
+                           Tank, Weather)
 from . import animation as A
 from . import params as P
 from .geometry import GeometryError
@@ -51,9 +52,13 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
+                "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
+                                "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent"),
                 "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
-                "field_quad_remesh": ("seams",), "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
+                "field_retopo": ("radial", "radial_axis"),
+                "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -84,15 +89,17 @@ class Bundle:
     mpm_domains: tuple[MpmDomain, ...] = ()  # sand, snow and mud (MPM solver)
     mpm_bodies: tuple[MpmBody, ...] = ()
     liquid_bodies: tuple[LiquidBody, ...] = ()  # water (FLIP liquid solver)
+    weathers: tuple[Weather, ...] = ()  # clouds, rain, snow (weather solver)
 
     def objects(self) -> tuple:
         return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair,
-                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies)
+                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies, *self.weathers)
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
             source: Callable | None = None, mpm_domain: Callable | None = None,
-            mpm_body: Callable | None = None, liquid: Callable | None = None) -> Bundle:
+            mpm_body: Callable | None = None, liquid: Callable | None = None,
+            weather: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
             tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
@@ -105,6 +112,7 @@ class Bundle:
             tuple(mpm_domain(d) for d in self.mpm_domains) if mpm_domain else self.mpm_domains,
             tuple(mpm_body(b) for b in self.mpm_bodies) if mpm_body else self.mpm_bodies,
             tuple(liquid(b) for b in self.liquid_bodies) if liquid else self.liquid_bodies,
+            tuple(weather(w) for w in self.weathers) if weather else self.weathers,
         )
 
     @staticmethod
@@ -114,7 +122,7 @@ class Bundle:
 
 
 _BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
-                  "mpm_domains", "mpm_bodies", "liquid_bodies")
+                  "mpm_domains", "mpm_bodies", "liquid_bodies", "weathers")
 assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
@@ -450,6 +458,10 @@ def _transform(ctx, inputs, p):
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
         liquid=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), cell=b.cell * s, velocity=size(b.velocity)),
+        weather=lambda w: replace(w, lo=pt(w.lo), hi=pt(w.hi), cell=w.cell * s, ground_center=pt(w.ground_center),
+                                  ground_size=w.ground_size * s, ground_cell=w.ground_cell * s,
+                                  patch_size=w.patch_size * s, trigger_radius=w.trigger_radius * s,
+                                  trigger_height=w.trigger_height * s),
     )}  # fmt: skip
 
 
@@ -461,6 +473,8 @@ def _transform(ctx, inputs, p):
 def _array(ctx, inputs, p):
     """Copies of every object in a row. The first keeps its name; copies are name.001, name.002, …"""
     src = _need(inputs, "objects", ctx)
+    if src.weathers:
+        raise GraphError(f"node {ctx.node_id!r}: a scene has one weather, so it cannot be copied; wire it around the Array")
     if src.tanks or src.gas_domains or src.mpm_domains:
         raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
                          "the Array")
@@ -745,6 +759,22 @@ def _liquid_body(ctx, inputs, p):
     return {"objects": Bundle(liquid_bodies=(b,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+# -- weather: clouds, rain, snow, wet ground (docs/WEATHER.md) --------------------------------------
+_WEATHER_DEFAULTS = {f: getattr(Weather("x"), f) for f in P.SPECS["weather"]}
+
+
+@node("weather", "Weather", "source", "geometry", outputs=[OBJ_OUT], makes="weather",
+      params=P.SPECS["weather"], defaults=_WEATHER_DEFAULTS,
+      summary="{sky} sky, falling: {fall}")
+def _weather(ctx, inputs, p):
+    """The shot's weather, named after the node, for the Weather Solver: clouds that grow in simulated air, rain or
+    snow round the camera, and the wet or snowed-on ground they leave."""
+    if any(b <= a for a, b in zip(p["lo"], p["hi"], strict=True)):
+        raise GraphError(f"node {ctx.node_id!r}: the sky's max corner must be above its min corner on every axis")
+    w = Weather(ctx.node_id, **p)
+    return {"objects": Bundle(weathers=(w,), makers=((ctx.node_id, ctx.node_id),))}
+
+
 # -- solvers and output -------------------------------------------------------------------------
 _SOLVER_IN = [Socket("objects", "objects", multi=True), Socket("coupled in", "coupling", multi=True)]
 _SOLVER_OUT = [Socket("state", "solver"), Socket("coupled out", "coupling")]
@@ -781,6 +811,26 @@ node("liquid_solver", "Liquid Solver", "solver", "filter", inputs=_SOLVER_IN, ou
           "rigid bodies, field parts and characters are its walls; it pushes rigid bodies back (they float, sink "
           "and splash).",
      summary="Simulates the water wired into it")(_solver("liquid"))
+node("weather_solver", "Weather Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="weather",
+     help="Simulates the one Weather wired into it: moist air and clouds, what falls from them, and the ground "
+          "getting wet or snowed on.",
+     summary="Simulates the weather wired into it")(_solver("weather"))
+
+
+_SIM_SCENE_DEFAULTS = {**dict.fromkeys(PAIRS, True), "handovers": 0}
+
+
+@node("sim_scene", "Sim Scene", "solver", "output", inputs=[Socket("solvers", "solver", multi=True)],
+      outputs=[Socket("state", "solver")], params=P.SPECS["sim_scene"], defaults=_SIM_SCENE_DEFAULTS,
+      summary="All sims on one clock")
+def _sim_scene(ctx, inputs, p):
+    """The solvers wired into it as one simulation: which of them act on each other, and how often a frame they hand
+    over. Wire it between the solvers and the Output. Without it every pair is on and the rate is automatic."""
+    inner = list(inputs["solvers"])
+    if any(s["solver"] is None for s in inner):
+        raise GraphError(f"{ctx.node_id}: a Sim Scene cannot take another Sim Scene; use one")
+    return {"state": {"solver": None, "node": ctx.node_id, "solvers": inner, "handovers": int(p["handovers"]),
+                      "off": [k for k in PAIRS if not p[k]]}}
 
 
 @node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)],
@@ -807,7 +857,9 @@ class Cooked:
     mpm_domains: list[MpmDomain] = field(default_factory=list)
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
+    weathers: list[Weather] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
+    sim_scene: dict | None = None  # Scene.sim_scene, from a Sim Scene node
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
     reused: list[str] = field(default_factory=list)  # nodes answered from the cache
@@ -816,6 +868,7 @@ class Cooked:
 
     def apply(self, scene: Scene) -> None:
         scene.tank = self.tank
+        scene.sim_scene = dict(self.sim_scene) if self.sim_scene else None
         scene.rigid_boxes = list(self.rigid_boxes)
         scene.fluids = list(self.fluids)
         scene.gas_domains = list(self.gas_domains)
@@ -824,6 +877,7 @@ class Cooked:
         scene.mpm_domains = list(self.mpm_domains)
         scene.mpm_bodies = list(self.mpm_bodies)
         scene.liquid_bodies = list(self.liquid_bodies)
+        scene.weathers = list(self.weathers)
         # modeled solids from files live in the scene itself until meshes travel on the graph's wires
         mine = {b.name for b in self.breakables}
         scene.breakables = list(self.breakables) + [b for b in scene.breakables
@@ -1029,6 +1083,11 @@ class Graph:
             elif self.data.get("display") == node_id:
                 self.data.pop("display")
             return
+        if flag == "bypass" and t.category == "paint":  # one truth: the layer's or mask's own Shown switch
+            if "enabled" not in t.params:
+                raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
+            self.set_param(node_id, "enabled", not on)
+            return
         if flag == "bypass" and on and t.category in ("solver", "output", "zone"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
         if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
@@ -1044,7 +1103,10 @@ class Graph:
     def flag(self, node_id: str, flag: str) -> bool:
         if flag == "display":
             return self.data.get("display") == node_id
-        return bool(self._node(node_id).get("flags", {}).get(flag))
+        n = self._node(node_id)
+        if flag == "bypass" and self.type_of(node_id).category == "paint":
+            return n["params"].get("enabled") is False
+        return bool(n.get("flags", {}).get(flag))
 
     def display_node(self) -> str | None:
         d = self.data.get("display")
@@ -1180,6 +1242,9 @@ class Graph:
             for i, v in comps:
                 chan = A.channel_name(param, i)
                 old = now[i] if spec.vector else now
+                if isinstance(v, str):  # a choice or a text: nothing to key
+                    plain = v
+                    continue
                 if math.isclose(float(v), float(old), rel_tol=0, abs_tol=1e-12):
                     continue
                 if chan in n.get("expr", {}):
@@ -1328,6 +1393,9 @@ class Graph:
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
         self.register_assets()
+        notes = self.data.get("library")
+        if notes is not None and not (isinstance(notes, dict) and all(isinstance(v, dict) for v in notes.values())):
+            raise GraphError("graph library is {name: {id, name, version}}")
         for k in list(self.nodes):
             n = self._mut(k)  # missing parameters and keys are filled in place
             if n.get("type") not in NODE_TYPES:
@@ -1446,6 +1514,25 @@ class Graph:
         ev.store()
         return out
 
+    def values_of(self, node_id: str, cache: dict, frame: float = 0.0, fps: float = 24.0, again: str = "",
+                  known: str = "") -> dict:
+        """``evaluate`` on this thread alone, with no result put in ``cache``. ``again``: nodes of this type cook even when
+        ``cache`` has them (they are taken out of it). ``known``: GraphError when the field that goes into a node of
+        this type isn't in ``cache``, before anything cooks."""
+        self._node(node_id)
+        run = _Run(self, cache, Cooked(), frame, fps)
+        run.key(node_id)  # of all it hangs off too
+        for k in list(run.keys):
+            t = self.type_of(k)
+            if t.name == known and run.keys[k] not in cache:
+                ups = [e["from"] for s in t.inputs if s.type == "field" for e in run.incoming(k, s.name)]
+                if any(run.key(u) not in cache and self.type_of(u).name != known for u in ups):
+                    raise GraphError(f"node {k!r}: its field is not cooked yet")
+        for k in run.keys:
+            if self.type_of(k).name == again:
+                cache.pop(run.keys[k], None)
+        return run.value(node_id)
+
     def status(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
                limit: int = 2000, story: bool = False, times: dict | None = None) -> dict[str, dict]:
         """Per node: whether it cooks (error message, or an error upstream of it) and whether it changes over
@@ -1475,7 +1562,7 @@ class Graph:
                 st["upstream_error"] = bad
             else:
                 try:
-                    run.value(k)
+                    cache[run.key(k)] = run.value(k)  # (at once: a newer change may stop the next node's cook)
                 except (GraphError, ValueError, TypeError, KeyError) as e:
                     st["error"] = str(e)
             out[k] = st
@@ -1515,6 +1602,15 @@ class Graph:
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}
+        together = [s for s in solvers if s["solver"] is None]
+        if len(together) > 1:
+            raise GraphError(f"two Sim Scene nodes reach the Output ({together[0]['node']!r} and {together[1]['node']!r}); "
+                             "wire every solver into one")
+        for s in together:
+            direct = {x["node"] for x in solvers}  # a solver wired to both counts once
+            solvers = [x for x in solvers if x is not s] + [x for x in s["solvers"] if x["node"] not in direct]
+            if s["off"] or s["handovers"]:
+                res.sim_scene = {"off": list(s["off"]), "handovers": s["handovers"]}
         for s in solvers:
             if s["solver"] in by_kind:
                 raise GraphError(f"two {s['solver']} solvers reach the Output ({by_kind[s['solver']]['node']!r} and "
@@ -1526,7 +1622,8 @@ class Graph:
             b: Bundle = s["bundle"]
             groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
                       "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair,
-                      "mpm": (*b.mpm_domains, *b.mpm_bodies), "liquid": b.liquid_bodies}
+                      "mpm": (*b.mpm_domains, *b.mpm_bodies), "liquid": b.liquid_bodies,
+                      "weather": b.weathers}
             mine = groups[kind]
             other = [o for k, objs in groups.items() if k != kind for o in objs]
             if other:
@@ -1556,9 +1653,11 @@ class Graph:
                     res.mpm_bodies.append(o)
                 elif isinstance(o, LiquidBody):
                     res.liquid_bodies.append(o)
+                elif isinstance(o, Weather):
+                    res.weathers.append(o)
                 else:
                     (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
-            for t in (b.tanks if kind not in ("gas", "hair") else ()):  # the gas has no tank (its domain is its box)
+            for t in (b.tanks if kind not in ("gas", "hair", "weather") else ()):  # the gas has no tank (its domain is its box)
                 if t not in tanks:
                     tanks.append(t)
         if len(tanks) > 1:
@@ -1568,6 +1667,8 @@ class Graph:
             raise GraphError(f"{len(res.gas_domains)} gas domains reach the gas solver; one is supported for now")
         if len(res.mpm_domains) > 1:
             raise GraphError(f"{len(res.mpm_domains)} MPM domains reach the MPM solver; one is supported for now")
+        if len(res.weathers) > 1:
+            raise GraphError(f"{len(res.weathers)} weathers reach the weather solver; a scene has one")
         if res.gas_sources and not res.gas_domains:
             res.warnings.append("gas sources reach the gas solver without a gas domain; nothing will be simulated")
         node_kind = {s["node"]: kind for kind, s in by_kind.items()}
@@ -1598,7 +1699,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1607,7 +1708,7 @@ class Graph:
         for extra in ("anim", "expr"):
             if n.get(extra):
                 d[extra] = copy.deepcopy(n[extra])
-        d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
+        d["flags"] = {"display": self.data.get("display") == k, **{f: self.flag(k, f)
                                                                  for f in ("bypass", "template")}}
         if n.get("net"):
             d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
@@ -1879,23 +1980,26 @@ def graph_from_scene(scene: Scene) -> dict:
             g.add_node("mpm_body", b.name, vals, [0.0, 0.0])
     for b in getattr(scene, "liquid_bodies", []):
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
+    for w in getattr(scene, "weathers", []):
+        g.add_node("weather", w.name, {f: getattr(w, f) for f in P.SPECS["weather"]}, [0.0, 0.0])
     tank = g.add_node("tank", free("tank"), {"lo": scene.tank.lo, "hi": scene.tank.hi}, [0.0, 0.0]) if scene.tank else None
     gas = (*scene.gas_domains, *scene.gas_sources)
     mpm = (*getattr(scene, "mpm_domains", []), *getattr(scene, "mpm_bodies", []))
     liquid = tuple(getattr(scene, "liquid_bodies", []))
+    weather = tuple(getattr(scene, "weathers", []))
     kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas),
-                               ("mpm", mpm), ("liquid", liquid))
+                               ("mpm", mpm), ("liquid", liquid), ("weather", weather))
              if objs or any(k in (r["source"], r["target"]) for r in scene.coupling)]
     solver = {k: g.add_node(f"{k}_solver", free(f"{k}_solver"), pos=[0.0, 0.0]) for k in kinds}
     # fresh source nodes into their solver: valid by construction, so skip connect()'s checks,
     # which scan every wire and made building a 10k-object graph quadratic
     for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas"),
-                    (mpm, "mpm"), (liquid, "liquid")):
+                    (mpm, "mpm"), (liquid, "liquid"), (weather, "weather")):
         g.links.extend({"from": o.name, "out": "objects", "to": solver[k], "in": "objects"} for o in objs)
     if kinds:
         out = g.add_node("output", free("output"), pos=[0.0, 0.0])
         for k in kinds:
-            if tank and k != "gas":
+            if tank and k not in ("gas", "weather"):
                 g.connect(tank, "objects", solver[k], "objects")
             g.connect(solver[k], "state", out, "solvers")
     for r in scene.coupling:
@@ -1951,11 +2055,16 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
+from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
+from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

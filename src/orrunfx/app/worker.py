@@ -16,13 +16,13 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from ..cloth.commands import PATTERN_COMMANDS
 from ..core import progress, simcache
-from ..core.commands import Engine, _same_scene
+from ..core.commands import BAKE_LOG, Engine, _same_scene
 from ..core.livesim import SimCrashed, SimError, SimProcess
 from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
-REPORTS = ("bake",)  # commands whose progress the window shows (progress.report from the engine)
+REPORTS = ("bake", "flesh_setup", "flesh_test")  # commands whose progress the window shows (progress.report from the engine)
 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
@@ -70,6 +70,8 @@ class SimWorker(QObject):
         self._live_scene: tuple | None = None  # (scene, engine.changes) the play process was built from
         self._live_dir: Path | None = None
         self._borrowed: Path | None = None  # the engine's frame cache the play process carries on, if any
+        self._restored = None  # the engine's recorder when it is a bake brought back with its scene (_after_open)
+        engine.before_open, engine.after_open = self._before_open, self._after_open
         self._play_scene: dict | None = None  # the scene the frames in play.orc were cooked from
         # the last frame the last load kept of play.orc's run (an edit's resume), None when it started over or
         # carried on another file: the app puts its frames before the resume back only when this is set
@@ -163,7 +165,8 @@ class SimWorker(QObject):
         self._give_back()
         rec = self.engine.recorder
         baked = getattr(rec, "path", None) if rec is not None else None
-        if (rec is not None and baked is not None and self.engine._resume_recording
+        # (one brought back with its scene stays put instead: an opened scene plays from frame 0, beside its bake)
+        if (rec is not None and baked is not None and self.engine._resume_recording and rec is not self._restored
                 and _same_scene(Path(baked).with_suffix(".scene.json"), self.engine.scene)):
             # a baked (or recovered) cache of this scene: play carries on from its last checkpoint, as it does
             # in the app's own process; the engine gets the file back in shutdown()
@@ -249,6 +252,23 @@ class SimWorker(QObject):
         self.simCrashed.emit(crash.frame, resumed, str(log))
         return {"crashed": True, "frame": crash.frame, "resumed_from": resumed, "log": str(log)}
 
+    # -- a saved scene's bake, put away when the scene is left and brought back when it is opened (recovery.py) ------
+    def _before_open(self) -> None:
+        from .recovery import keep_frames
+
+        if self._borrowed is not None:
+            self.shutdown()  # the cache's frames and last checkpoint go back to the engine first
+        keep_frames(self.engine, self.engine.autosave_path, self.engine.scene_path)
+
+    def _after_open(self) -> dict:
+        from .recovery import restore_frames
+
+        e = self.engine
+        got = restore_frames(e, e.autosave_path, e.scene_path)
+        self._restored = e.recorder if got else None
+        e._resume_recording = bool(got)  # a sim built in this process carries the bake on: a fresh start empties it
+        return got
+
     def _run_live(self, name: str, args: dict):
         try:
             live = self._live()
@@ -256,6 +276,8 @@ class SimWorker(QObject):
                 self.frameReady.emit(live.snapshot)
                 return live.call("get_scene_stats")
             if name == "reset":
+                if self._borrowed is not None:  # the play process holds the baked frames: it has no log of its own
+                    BAKE_LOG.info("reset cleared the frames in %s", self._borrowed)
                 self.frameReady.emit(live.reset())
                 return live.call("get_scene_stats")
             cook, frames = args.get("cook", 0), args.get("frames", 1)

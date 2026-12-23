@@ -17,6 +17,7 @@ probe's smoothing with the same shape from frame to frame.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,6 +113,14 @@ def triangulate(points: np.ndarray) -> np.ndarray:
     for k in range(1, len(idx) - 1):
         tris.append((p[idx[0]], p[idx[k]], p[idx[k + 1]]))
     return np.asarray(tris, np.float32).reshape(-1, 3, 2)
+
+
+@functools.lru_cache(maxsize=512)
+def _grown(points: bytes) -> np.ndarray:
+    """The triangles of a shape ((n, 2) float64) and its edge: worked out once, not every frame."""
+    out = triangulate(grow(np.frombuffer(points).reshape(-1, 2), GROW_PX))
+    out.flags.writeable = False
+    return out
 
 
 def material_colours(tokens: dict) -> dict:
@@ -283,10 +292,10 @@ class GlassCompositor:
                 enc.clear_texture_float(t, clear_value=[0.0, 0.0, 0.0, 0.0])
         tiles: dict = {}
         if polys:
-            mask = self.footprint(polys, w, h)
-            key = (w, h, mask.shape, mask.tobytes())
+            key = (w, h, *(np.asarray(p, np.float64).tobytes() for p in polys))
             cache = self._blur.setdefault("tiles", {})
             if cache.get("mask_key") != key:  # the glass rarely moves: tiles kept while it holds still
+                mask = self.footprint(polys, w, h)
                 cache.clear()
                 cache["mask_key"] = key
                 cache["levels"] = {(t.width, t.height): self._tile_buffer(self._level_tiles(mask, w, h, t.width,
@@ -342,7 +351,7 @@ class GlassCompositor:
             r["px"] = px
             bw, bh = r["box"][2] - r["box"][0], r["box"][3] - r["box"][1]
             r["glint_run"] = min(180.0 * px, 0.45 * max(bw, bh))
-            t = triangulate(grow(p, GROW_PX))  # only the glass and its edge are shaded, not its whole box
+            t = _grown(np.asarray(p, np.float64).tobytes())  # only the glass and its edge are shaded, not its whole box
             r["tri_first"] = ntri * 3
             tris.append(t.reshape(-1, 2))
             counts.append(len(t) * 3)

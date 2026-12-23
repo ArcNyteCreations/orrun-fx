@@ -114,8 +114,35 @@ def _push(mesh: wp.uint64, pts: wp.array(dtype=wp.vec3), prev: wp.array(dtype=wp
     wp.atomic_add(J, tri[f * 3 + 2], w0 * imp)
 
 
-class ClothContact:
-    """A cloth mesh fibres collide with, moved on between handovers by its velocities."""
+class ClothBase:
+    """A cloth mesh fibres collide with, moved on between handovers by its velocities, on the engine its hair uses."""
+
+    def set_surface(self, points, velocities, triangles, thickness) -> None:
+        raise NotImplementedError
+
+    def forces(self) -> np.ndarray | None:
+        """The mean force (N) the fibres pressed on each cloth point since the last handover, indexed like the
+        points given to ``set_surface`` (two-way: handed to the cloth, which feels it one handover late)."""
+        raise NotImplementedError
+
+    @property
+    def hits(self) -> int:
+        """Fibre point pushes since the last handover (for stats and tests; reads back from the device)."""
+        raise NotImplementedError
+
+
+def ClothContact(device: str, friction: float = FRICTION, engine: str | None = None) -> ClothBase:  # noqa: N802
+    """The cloth contact of an engine (None: the one a ``FibreSolver`` gets here)."""
+    from .solver import engine_class
+
+    if engine_class(engine).__name__ == "SlangFibreSolver":
+        from .solver_slang import SlangClothContact
+
+        return SlangClothContact(device, friction)
+    return WarpClothContact(device, friction)
+
+
+class WarpClothContact(ClothBase):
 
     def __init__(self, device: str, friction: float = FRICTION):
         self.device = device
@@ -155,15 +182,12 @@ class ClothContact:
             self._J.zero_()
 
     def forces(self) -> np.ndarray | None:
-        """The mean force (N) the fibres pressed on each cloth point since the last handover, indexed like the
-        points given to ``set_surface`` (two-way: handed to the cloth, which feels it one handover late)."""
         if self.mesh is None or self._tau <= 0.0:
             return None
         return self._J.numpy() / self._tau
 
     @property
     def hits(self) -> int:
-        """Fibre point pushes since the last handover (for stats and tests; reads back from the device)."""
         return int(self._hits.numpy()[0])
 
     def apply(self, x: wp.array, x_old: wp.array, v: wp.array, mass: wp.array, radius: wp.array, dt: float) -> None:

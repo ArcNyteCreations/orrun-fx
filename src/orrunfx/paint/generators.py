@@ -24,6 +24,8 @@ GENERATORS: dict[str, tuple[str, dict]] = {
         "axis": [0.0, 0.0, 1.0], "start": None, "end": None, "contrast": 0.0}),
     "world_normal": ("Surfaces facing a direction", {"direction": [0.0, 0.0, 1.0], "spread": 0.5}),
     "id": ("A named face, edge, corner or part (Edit mode's names)", {"name": "", "width": 0.002}),
+    "drips": ("Runs of rust, rain or paint down the sides", {
+        "amount": 0.5, "length": 0.05, "width": 0.004, "direction": [0.0, 0.0, -1.0], "wander": 0.3, "seed": 3}),
     "thickness": ("Thin parts (light shows through, edges of ears and fins)", {"amount": 0.5}),
 }
 
@@ -44,11 +46,14 @@ def settings(gen: dict) -> dict:
     if t not in GENERATORS:
         raise ValueError(f"generator type {t!r}: use one of {', '.join(GENERATORS)}")
     p = {**copy.deepcopy(GENERATORS[t][1]), **{k: v for k, v in gen.items() if k != "type"}}
-    for k in ("amount", "sharpness", "breakup", "spread", "contrast"):
+    for k in ("amount", "sharpness", "breakup", "spread", "contrast", "wander"):
         if k in p:
             _num(p, k, 0.0, 1.0)
     if "scale" in p:
         _num(p, "scale", 1e-5, 100.0)
+    for k in ("length", "width"):
+        if k in p and t == "drips":
+            _num(p, k, 1e-5, 100.0)
     return p
 
 
@@ -97,6 +102,10 @@ def expand(mask: dict) -> list[dict]:
         out = [{"kind": "height", "params": q, "contrast": p["contrast"]}]
     elif t == "world_normal":
         out = [{"kind": "facing", "params": {"direction": list(p["direction"]), "power": 0.5 + 8.0 * (1 - p["spread"])}}]
+    elif t == "drips":
+        run = {k: p[k] for k in ("amount", "length", "width", "wander", "seed")}
+        d = [float(x) for x in p["direction"]]
+        out = [{"kind": "texture", "params": {"source": {"tex": {"op": "drips", "direction": d, **run}}}}]
     elif t == "id":
         if not p.get("name"):
             raise ValueError("an id generator needs the feature or part name (field_features lists them)")

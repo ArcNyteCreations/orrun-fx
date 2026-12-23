@@ -5,6 +5,7 @@ node keeps the behaviour of the version it was made with until it is upgraded.""
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from orrunfx.core import nodegraph as G
@@ -14,10 +15,18 @@ from orrunfx.scene import fileformat as F
 
 CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun"))
 # corpus files saved on purpose with an older node version (that node keeps cooking with its old code)
-OUTDATED = {"format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
+OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
+            "format22-before-library.orrun": ["post"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
             "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
-            "format10-mpm-snow-v1.orrun": ["snowball"]}
+            "format10-mpm-snow-v1.orrun": ["snowball"],
+            # from before boxes, cylinders and outlines could have flat bevels
+            "format2-field-hardware.orrun": ["plate", "slot"], "format8-field-views.orrun": ["rock_box"],
+            "format9-field-views.orrun": ["rock_box"], "format12-render-and-bricks.orrun": ["rock"],
+            "format13-shot-layers.orrun": ["rock"], "format21-field-edges-v1.orrun": ["plate", "post", "pocket", "soft"],
+            # from before the particle nodes could run on the card
+            "format25-before-effects-particles.orrun": ["particle_source", "force_vortex", "force_point", "force_drag",
+                                                        "particle_step", "particle_kill"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------
@@ -32,13 +41,15 @@ def test_saved_scenes_carry_the_format_version(tmp_path):
 
 
 @pytest.mark.parametrize("path", CORPUS, ids=[p.name for p in CORPUS])
-def test_every_scene_in_the_corpus_opens_and_builds(path):
+def test_every_scene_in_the_corpus_opens_and_builds(path, request):
     """Every format ever shipped keeps opening. Add a file here whenever FORMAT_VERSION goes up."""
     e = Engine()
     out = e.load_scene(str(path))
     v = json.loads(path.read_text()).get("format", {}).get("version", 0)
     assert len(out["upgraded"]) == F.FORMAT_VERSION - v
     assert out["outdated_nodes"] == OUTDATED.get(path.name, [])
+    if e.scene.liquid_bodies:
+        request.getfixturevalue("vulkan")  # liquids have no other engine
     if e.scene.rigid_boxes or e.scene.fluids:
         e.build()
 
@@ -156,3 +167,12 @@ def test_registering_versions_is_checked(scale_v2):
 
 def test_upgrade_is_an_mcp_tool():
     assert "upgrade_node" in COMMANDS
+
+
+def test_old_particles_keep_moving_as_they_did():
+    """format25-before-effects-particles.orrun, saved before the particle nodes ran on the GPU: the same points as then."""
+    e = Engine()
+    e.load_scene(str(next(p for p in CORPUS if p.name.startswith("format25-before-effects"))))
+    geo = e.geometry("simulation1_end", frame=20)
+    assert geo.count("point") == 101
+    np.testing.assert_allclose(np.asarray(geo.P, float).sum(0), [0.36979871568, -1.31191485214, 71.8434103251], atol=1e-6)

@@ -99,6 +99,14 @@ def settle(app, w, timeout=600):
     pump(app)
 
 
+@pytest.fixture(autouse=True)
+def _no_sites(monkeypatch):
+    """The Library asks Poly Haven and ambientCG when Materials opens; stress runs never do."""
+    from orrunfx.library import sources
+
+    monkeypatch.setattr(sources, "web", lambda words, limit: ([], {}))
+
+
 @pytest.fixture
 def window(app):
     w = MainWindow(end_frame=24)
@@ -638,6 +646,17 @@ def a_window(r, w):
                     fd["points"] = [[float(c[0]) + dx, float(c[1]) + dy, top]
                                     for dx, dy in ((0, 0), (0.05, 0.03), (0.0, 0.06))[: r.choice([2, 3])]]
                 w._field_gesture(kind, fd)  # a miss or a refused gesture lands in the log, never a crash
+                cm = w.cut_mode
+                if cm.cut is not None:  # Draw Cut leaves a live cutter: move, press its keys, then confirm or give up
+                    for _ in range(r.randrange(6)):
+                        cm.key(r.choice("XJABQCTVRGE12Y")) if r.random() < 0.6 else cm._mouse(
+                            (r.uniform(0, 600), r.uniform(0, 400)), Qt.KeyboardModifier.NoModifier)
+                    if cm.cut is not None:
+                        r.choice([cm.confirm, cm.confirm_through, cm.cancel, cm.pause])()
+            if r.random() < 0.3:
+                w.reopen_cutter()
+            if r.random() < 0.2:
+                w.bevel_every_edge(r.choice(["chamfer", "round", "chamfer_inside", "fillet"]))
             w.set_tool("select")
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
@@ -851,7 +870,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
-                   "window", "jobs", "render", "light"])
+                   "window", "jobs", "render", "light", "flesh"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -893,6 +912,29 @@ def a_benches(r, w):
                 else:
                     p.fog_vis.setValue(r.uniform(0.5, 100.0))
             elif p.remove_btn.isEnabled():
+                p.remove_btn.click()
+    elif op == "flesh":  # the Flesh verb's card: layers, sliders, Draft/Final, and Switch off (set-up takes minutes)
+        w._stage_verb("Flesh")
+        p = w.flesh_panel
+        if p.isVisible():
+            k = r.random()
+            if k < 0.4:
+                r.choice(list(p.layers.values())).click()
+            elif k < 0.8:
+                p.sliders[r.choice(list(p.sliders))].setValue(r.randint(0, 100))
+                if r.random() < 0.2:
+                    p.floor_box.click()
+            elif k < 0.85:
+                r.choice([p.draft_btn, p.final_btn]).click()
+            elif k < 0.95:  # one muscle or breast: pick it, move one of its sliders, or put it back
+                p.pick(r.choice([None, "Left breast", "Left gluteus maximus"]))
+                shown = [s for row in p.part_rows.values() for s in row[1:2] if s.isVisible()]
+                if shown:
+                    r.choice(shown).setValue(r.randint(0, 100))
+                p.both.click()
+                if p.usual_btn.isEnabled() and r.random() < 0.3:
+                    p.usual_btn.click()
+            else:
                 p.remove_btn.click()
     elif op == "group":
         st.group_buttons[r.choice(list(st.group_buttons))].click()
@@ -1150,6 +1192,27 @@ def a_water(r, w):
     w.add_water()
 
 
+def a_weather(r, w):
+    """Give the scene rain, snow or wet ground (the presets without simulated clouds, which need a real GPU to keep up)."""
+    w.add_weather(r.choice(["rain", "downpour", "snowfall", "blizzard", "after_rain"]))
+
+
+def a_effect(r, w):
+    """Add a ready energy effect (a subnet of nodes): force field, portal, beam, lightning, shockwave, spell, black hole."""
+    from orrunfx.core.effect_presets import EFFECTS
+
+    w.add_effect(r.choice(list(EFFECTS)))
+
+
+def a_ocean(r, w):
+    """Add a piece of open sea (it says so and does nothing while the scene has a tank). Skipped as water is."""
+    import importlib.util
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_ocean()
+
+
 def a_flags(r, w):
     """Toggle display, bypass and template flags by strip, hotkey and command, then scrub, as a TD would."""
     nodes = list(w.engine.scene.graph["nodes"])
@@ -1210,7 +1273,8 @@ def a_pose(r, w):
     g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
     if g is None:
         return
-    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel"])
+    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
+                   "hold", "ghost", "accept", "switch"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1221,7 +1285,27 @@ def a_pose(r, w):
             w._on_handle(g, part, {"by": [0.0, 0.0, 0.0]}, r.random() < 0.7) if r.random() < 0.5 else w._cancel_handle(g)
     elif op == "cancel":
         w._cancel_handle(g)
-    else:
+    elif op == "pin" and parts:  # click a joint: pin it, or let it go
+        w._on_handle(g, r.choice(parts), {"click": True}, True)
+        if r.random() < 0.3:
+            w.rig.clear_pins()
+    elif op == "switch":  # whole body or one limb; keys that fill their in-betweens
+        w.rig.whole, w.rig.live = r.random() < 0.7, r.random() < 0.5
+    elif op == "tween":
+        w.rig.show_tween(r.uniform(-0.2, 1.2))
+        if r.random() < 0.6:
+            w.rig.key_tween(r.uniform(0.0, 1.0))
+    elif op == "live":
+        w.rig.fill_all(r.random() < 0.7)
+    elif op == "bake":
+        w.rig.bake()
+    elif op == "hold":
+        w.rig.set_hold(r.choice(["auto", "hold", "free"]))
+    elif op == "ghost":
+        w.rig.set_ghost(not w.rig.ghost_on)
+    elif op == "accept":
+        w.rig.accept_ghost() if r.random() < 0.6 else w.rig.drop_ghost()
+    elif op in ("key", "rest", "mirror", "flip"):
         {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror, "flip": w.rig.flip}[op]()
 
 
@@ -1273,34 +1357,64 @@ def a_dope(r, w):
         return
     w.selected = w.viewport.selected = r.choice(chars)
     w._fill_props()
-    d = w.dope
+    w._refresh_dope()
+    d, name = w.scene_dope.sheet, w.selected
+    m = d.model
+    top = ("node", name, "")
+
+    def pick(row):  # select one of the row's keys
+        ks = [k[0] for k in m.keys_in(row, -1e9, 1e9)]
+        f = r.choice(ks) if ks else None
+        if f is not None:
+            m.select(row, f, False)
+        return f
+
     op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove",
-                   "limb", "muscle", "motion", "ghosts", "playblast", "mocap"])
-    if op == "limb" and d.limbs:  # a limb's row: open it, and move or delete that limb's part of a key
-        i = r.randrange(len(d.limbs))
-        if len(d.limbs[i]["joints"]) > 1:
-            d.toggle(i)
-        row = ("joint", d.limbs[i]["joints"][0]) if len(d.limbs[i]["joints"]) == 1 else ("limb", d.limbs[i]["name"])
-        ks = d.row_keys(row)
-        if ks:
-            d._pick(r.choice(ks), row, False)
+                   "limb", "muscle", "motion", "ghosts", "playblast", "mocap", "mark", "search", "bend"])
+    limbs = m.bodies[name].limbs if name in m.bodies else []
+    if op == "limb" and limbs:  # a limb's row: open it, and move or delete that limb's part of a key
+        g = r.choice(limbs)
+        row = ("joint", name, g["joints"][0]) if len(g["joints"]) == 1 else ("group", name, g["name"])
+        d.toggle(row)
+        f = pick(row)
+        if f is not None:
             if r.random() < 0.3:
                 d.delete_selected()
             else:
                 w.slider.setValue(r.randint(0, w.slider.maximum()))
-                d.to_playhead(d.row_keys(row)[0] if d.row_keys(row) else ks[0], copy=r.random() < 0.5)
+                d.to_playhead(f, copy=r.random() < 0.5)
+        return
+    if op == "mark":  # a key becomes a breakdown, or a key again
+        if pick(top) is not None:
+            d.mark(r.choice(["breakdown", None]))
+        return
+    if op == "search":
+        w.scene_dope.search.setText(r.choice(["", "arm", "root", "zz"]))
+        d.grab()
+        return
+    if op == "bend":  # pull a handle in the Curves editor
+        from orrunfx.anim import curve as C
+
+        w.rig.joint = r.choice([*w.rig.controls, None]) if w.rig.controls else None
+        w._refresh_anim()
+        chans = [c for c, x in w.curves.channels.items() if x["keys"] and not x.get("expression")]
+        if chans and w.curves.node == name:
+            c = r.choice(chans)
+            ks = w.curves.channels[c]["keys"]
+            i = r.randrange(len(ks))
+            for side, (dx, dy) in C.handles_at(ks, i).items():
+                w.curves.keysEdited.emit(name, c, C.with_handle(ks, i, side, dx, dy + r.uniform(-5, 5), r.random() < 0.7))
+                break
         return
     if op == "muscle":  # key a muscle by hand (Lens), or edit its Dope Sheet row
         w.rig.joint = r.choice([*w.rig.controls, None]) if w.rig.controls else None
         ms = w.rig.muscles()[:8]
-        if ms and (r.random() < 0.6 or not d.muscles):
+        keyed = [ch for n, ch in m.channels if n == name and ch.startswith("muscle:")]
+        if ms and (r.random() < 0.6 or not keyed):
             w.rig.key_muscle(r.choice(ms), r.random())
-        elif d.muscles:
-            m = r.choice(list(d.muscles))
-            ks = d.row_keys(("muscle", m))
-            if ks:
-                d._pick(r.choice(ks), ("muscle", m), False)
-                d.delete_selected() if r.random() < 0.5 else d.to_playhead(ks[0], copy=True)
+        elif keyed:
+            f = pick(("chan", name, r.choice(keyed)))
+            d.delete_selected() if r.random() < 0.5 else d.to_playhead(f, copy=True)
         return
     if op == "motion":
         w.rig.set_from_motion(not w.rig.from_motion())
@@ -1320,7 +1434,7 @@ def a_dope(r, w):
         if m["target"] and r.random() < 0.5:
             t = r.choice(m["target"])
             extra = ["follow"] if t["kind"] == "arm" else []
-            w.rig.map_limb(t["key"], r.choice([None, *[s["key"] for s in m["source"]], *extra]), r.choice([0.0, 0.25, 0.5]))
+            w.rig.map_limb(t["key"], r.choice([None, *[s["key"] for s in m["source"] if s["kind"] == t["kind"]], *extra]), r.choice([0.0, 0.25, 0.5]))
         if r.random() < 0.3:
             w.rig.set_follow(r.choice([0.0, 0.3, 0.5, 1.0]))
         if r.random() < 0.2:
@@ -1339,24 +1453,26 @@ def a_dope(r, w):
         if r.random() < 0.3:
             pb.cancel()
         return
-    if op in ("move", "copy", "mirror", "delete") and d.keys:
-        k = r.choice(d.keys)
-        d.selected, d.extra = k["time"], []
+    if op in ("move", "copy", "mirror", "delete"):
+        f = pick(top)
+        if f is None:
+            return
         if op == "delete":
             d.delete_selected()
         else:
             w.slider.setValue(r.randint(0, w.slider.maximum()))
-            d.to_playhead(k, copy=op != "move", mirror=op == "mirror")
-    elif op == "many" and d.keys:
+            if op == "mirror":
+                d.on_mirror(name, f, float(w.slider.value()))
+            else:
+                d.to_playhead(f, copy=op == "copy")
+    elif op == "many":
         d.select_all()
-        times = d.selection()
         if r.random() < 0.2:
             d.delete_selected()
         elif r.random() < 0.5:
-            w._graph_edit("char_rig_move_keys", name=d.name, times=times, by=r.choice([-1, 1]) * r.randint(1, 12) / d.fps)
+            d.move_keys(r.choice([-1, 1]) * r.randint(1, 12))
         else:
-            w._graph_edit("char_rig_scale_keys", name=d.name, times=times, factor=r.uniform(0.3, 2.5),
-                          pivot=w.slider.value() / d.fps)
+            d.scale(r.uniform(0.3, 2.5))
     elif op == "seek":
         d.on_seek(r.randint(0, w.slider.maximum()))
     elif op == "onion":
@@ -1559,14 +1675,19 @@ def a_sculpt_mode(r, w):
         box = w.sculpt_panel
         if box is not None:
             btns = [*box.brush_buttons.values(), box.falloff_btn, box.stamp_btn, *box.sym_buttons.values(),
-                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn, *box.group_buttons.values()]
+                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn, *box.group_buttons.values(),
+                    box.health_btn, box.radial_axis]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             menus = [box.mask_btn.menu(), box.gesture_btn.menu(), box.extract_btn.menu()]
+            if box.onto_btn.isVisible():  # the Project brush's targets, filled as the menu opens
+                box.onto_menu.aboutToShow.emit()
+                menus.append(box.onto_btn.menu())
             if r.random() < 0.3:  # the Mask, Gesture and Extract menus
                 acts = [a for a in r.choice(menus).actions() if not a.isSeparator()]
-                r.choice(acts).trigger()
+                if acts:
+                    r.choice(acts).trigger()
             elif r.random() < 0.15:  # the stroke fields
-                f = r.choice([box.stabilize, box.jitter, box.tiles])
+                f = r.choice([box.stabilize, box.jitter, box.tiles, box.radial])
                 f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 4)))
             elif shown:
                 r.choice(shown).click()
@@ -1588,15 +1709,19 @@ def a_sculpt_mode(r, w):
 
 
 def a_draw_modes(r, w):
-    """Curve and Retopo mode: enter one on the shown field, click points on the view, the keys (E S X C V R T A for
-    curves; R M X U Backspace for retopo), the boxes' buttons, a drag of a point, undo, Tab out."""
+    """Curve and Retopo mode: enter one on the shown field, click points on the view, the keys (E S X C V R T W A for
+    curves and NURBS surfaces; R M O X U Backspace for retopo), the boxes' buttons, a drag of a point, undo, Tab out."""
     em = w.edit_mode
     g = w.engine.scene.graph
     mode = em.mode if em.mode in ("curve", "retopo") else None
     if mode is None:
-        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_spline")]
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_spline",
+                                                                     "field_nurbs_surface")]
         if not fields:
             w._graph_edit("create_node", type="field_sphere", name="mk_ball", params={"radius": 0.2})
+            return
+        if "mk_leaf" not in g["nodes"]:
+            w._graph_edit("create_node", type="field_nurbs_surface", name="mk_leaf", params={})
             return
         if g.get("display") not in fields:
             w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
@@ -1612,10 +1737,12 @@ def a_draw_modes(r, w):
     if step == "click":
         QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, q)
     elif step == "key":
-        keys = ([Qt.Key_E, Qt.Key_S, Qt.Key_X, Qt.Key_C, Qt.Key_V, Qt.Key_R, Qt.Key_T, Qt.Key_A, Qt.Key_Escape]
-                if mode == "curve" else [Qt.Key_R, Qt.Key_M, Qt.Key_X, Qt.Key_U, Qt.Key_Backspace, Qt.Key_Escape])
+        keys = ([Qt.Key_E, Qt.Key_S, Qt.Key_X, Qt.Key_C, Qt.Key_V, Qt.Key_R, Qt.Key_T, Qt.Key_W, Qt.Key_A,
+                 Qt.Key_Escape]
+                if mode == "curve" else [Qt.Key_R, Qt.Key_M, Qt.Key_O, Qt.Key_X, Qt.Key_U, Qt.Key_Backspace,
+                                           Qt.Key_Escape])
         QTest.mouseMove(vp, q)
-        QTest.keyClick(vp, r.choice(keys))
+        QTest.keyClick(vp, r.choice(keys), r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ShiftModifier]))
     elif step == "panel" and m.panel is not None:
         shown = [b for b in m.panel.buttons.values() if b.isVisible() and b.isEnabled()]
         if shown:
@@ -1632,9 +1759,57 @@ def a_draw_modes(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_library(r, w):
+    """The Library drawer: open and close it, kinds, words, the picture size, picking, favourites, Add, a drop in the
+    shot, saving the selection, the item menu's Remove and its Undo. Nothing leaves the test's own library folder, and
+    the free material sites are not asked (see ``_no_sites``)."""
+    from orrunfx.app import library_panel as LP
+
+    p = getattr(w, "library_panel", None)
+    if p is None:
+        return
+    if not p.isVisible():
+        r.choice([w.act_library.trigger, w.stage.library_btn.click])()
+        return
+    step = r.choice(["kind", "kind", "words", "size", "pick", "like", "add", "drop", "save", "menu", "remove", "close"])
+    if step == "kind":
+        p.rail.setCurrentRow(r.randrange(p.rail.count()))
+    elif step == "words":
+        p.words.setText(r.choice(["", "fire", "soft light", "zzz", "a"]))
+        p.search()
+    elif step == "size":
+        p.size_slider.setValue(r.randint(*LP.SIZES))
+    elif step == "close":
+        w.stage.library_btn.click()
+    elif step == "save":
+        names = p.selection()
+        if names:
+            w.send("library_save", name=r.choice(["Monkey one", "Monkey two"]), objects=names, picture=p.view_picture())
+    elif step == "menu":
+        p.library_save_btn.menu().aboutToShow.emit()
+        p.library_more_btn.menu().aboutToShow.emit()
+        p.item_menu().deleteLater()
+    elif p.rows.rows:
+        p.grid.setCurrentIndex(p.rows.index(r.randrange(len(p.rows.rows))))
+        row = p.current()
+        if step == "like":
+            p.library_like_btn.click()
+        elif step == "remove" and row["saved"]:
+            p.remove()
+            if r.random() < 0.5:
+                p.library_back_btn.click()
+        elif step == "add" and row["kind"] not in ("effect", "scene", "terrain"):  # those build sims: other steps do
+            p.library_add_btn.click()
+        elif step == "drop" and row["kind"] in ("object", "lighting"):
+            vp = w.viewport
+            q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+            vp.on_library_drop(row["ref"], vp.surface_at(q))
+
+
 def a_paint_mode(r, w):
     """Paint mode: the Paint button in the mode row on a shown field, then drags (strokes), the keys (E eraser,
-    I pick colour, F radius, X mirror, N new layer), the Paint box (tools, channels, scrub fields, tip, mirror, layer
+    I pick colour, F radius, X mirror, N new layer, S smudge, C clone source, Enter and Backspace for a path), the
+    Paint box (tools, channels, scrub fields, tip, mirror, layer
     rows, the Add, Layer, Detail and Export menus' first entries), undo and Tab out. Refusals (eraser with no
     paint layer, a pick on bare tiles) are expected."""
     pm = getattr(w, "paint_mode", None)
@@ -1666,7 +1841,8 @@ def a_paint_mode(r, w):
         QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key":
         QTest.mouseMove(vp, q)
-        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape])
+        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape,
+                      Qt.Key_S, Qt.Key_C, Qt.Key_Return, Qt.Key_Backspace])  # fmt: skip
         QTest.keyClick(vp, k)
         if k == Qt.Key_F:  # the radius drag: a move, then a click keeps it
             QTest.mouseMove(vp, q + QPoint(20, 0))
@@ -1678,12 +1854,16 @@ def a_paint_mode(r, w):
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
             btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
+                    box.fill_btn, box.back_btn, box.nodes_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
                 r.choice(shown).click()
     elif step == "menu" and box is not None and box.isVisible():
         menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        subs = [a.menu() for a in menu.actions() if a.menu() is not None]  # smart materials, generators, filters
+        if subs and r.random() < 0.6:
+            menu = r.choice(subs)
         acts = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.menu() is None
                 and not a.text().endswith("…")]  # no file dialogs
         if acts:
@@ -1763,7 +1943,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2114,11 +2294,12 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_weather, 1), (a_effect, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
+ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 
@@ -2240,6 +2421,28 @@ def test_rapid_undo_redo_does_not_desync(app, window, errors):
         w.undo()
     settle(app, w)
     assert not errors.items, "\n".join(errors.items)
+    check_consistent(w)
+
+
+def test_every_effect_added_scrubbed_and_undone(app, window, errors):
+    from orrunfx.core.effect_presets import EFFECTS
+
+    w = window
+    for kind in EFFECTS:
+        w.add_effect(kind)
+        settle(app, w)
+        for f in (6, 2, 10):
+            w.slider.setValue(f)
+        w.undo()
+        settle(app, w)  # (Redo looks at what is undone already)
+        w.redo()
+        settle(app, w)
+    assert len(w.engine.effect_outputs()) == len(EFFECTS)
+    check_consistent(w)
+    for _ in EFFECTS:
+        w.undo()
+        settle(app, w)
+    assert not w.engine.effect_outputs()
     check_consistent(w)
 
 

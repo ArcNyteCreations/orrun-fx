@@ -29,6 +29,8 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      VPY: python  # what native-core installs into
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +52,7 @@ jobs:
       - uses: ./.github/actions/lock-constraints
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Bench
         shell: bash
         run: |
@@ -100,6 +103,8 @@ jobs:
     if: needs.start.outputs.target == 'local'
     runs-on: [self-hosted, pc-ci]
     timeout-minutes: 30
+    env:
+      VPY: python
     defaults:
       run:
         shell: bash
@@ -115,6 +120,7 @@ jobs:
       - uses: ./.github/actions/lock-constraints
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Bench (a missed bar fails here, the machine is ours alone)
         env:
           CUDA_VISIBLE_DEVICES: "-1"  # CPU only: the 4090 belongs to the GPU runner
