@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The settings of solids and joints from the commands down to how they move (the solver's own: tests/rigid/test_settings.py)."""
+"""The settings of solids and joints from the commands down to how they move (the solver's own: tests/rigid/test_solid_settings.py)."""
 
 from __future__ import annotations
 
