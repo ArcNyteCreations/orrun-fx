@@ -110,7 +110,7 @@ pub fn phasor_sums<'py>(
                 "phasor_sums: x, y, wx and wy must be as long",
             ));
         }
-        if !(radius > 0.0) {
+        if radius.is_nan() || radius <= 0.0 {
             return Err(PyValueError::new_err("phasor_sums: radius must be over 0"));
         }
         let (re, im): (Vec<f64>, Vec<f64>) = py.detach(|| {
