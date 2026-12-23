@@ -21,7 +21,7 @@ from . import store as S
 KINDS: dict[str, tuple[str, str | None]] = {
     "object": ("Objects", "object"), "model": ("Models", "model"), "material": ("Materials", None),
     "lighting": ("Lighting", "lighting"), "sky": ("Skies", "sky"), "effect": ("Smoke, fire and weather", None),
-    "terrain": ("Terrains", None), "scene": ("Scenes", "scene"), "node": ("Node assets", None),
+    "terrain": ("Terrains", None), "plant": ("Plants", None), "scene": ("Scenes", "scene"), "node": ("Node assets", None),
 }
 PICTURES = Path(__file__).with_name("pictures")
 BUILT_IN = "Orrun FX"
@@ -79,6 +79,24 @@ def _terrains() -> list[dict]:
     return [row(f"terrain:{k}", "terrain", p["label"], p["help"], tags=["landscape"]) for k, p in PRESETS.items()]
 
 
+PLANT_GROUPS = {"palm": "Trees", "grass": "Grass", "stem": "Flowers and low plants", "rosette": "Flowers and low plants", "vine": "Climbers", "mushroom": "Fungi and moss", "moss": "Fungi and moss"}
+
+
+def _plants() -> list[dict]:
+    from ..plants.communities import COMMUNITIES, community
+    from ..plants.presets import preset, presets
+    from ..plants.sets import SIGNS
+
+    out = [row(f"growth:{k.replace(' ', '_')}", "plant", title(k), "Grows on the terrain or surface shown: " + ", ".join(dict.fromkeys(m.name for m in community(k))),
+               tags=["forest", "scatter"], group="Whole landscapes") for k in COMMUNITIES]
+    for k in presets():
+        s = preset(k)
+        about = f"{s.latin}. " if s.latin else ""
+        out.append(row(f"plant:{k.replace(' ', '_')}", "plant", title(k), f"{about}{s.tall(s.age):.3g} m tall; every part can be changed", tags=[s.form],
+                       group="Not of this Earth" if not s.latin and s.form != "vine" else PLANT_GROUPS.get(s.form, "Trees" if s.tall(s.age) > 6 else "Bushes")))
+    return out + [row(f"life:{k.replace(' ', '_')}", "plant", v.label, v.help, tags=["scatter", "age"], group="Signs of life and age") for k, v in SIGNS.items()]
+
+
 def _starts() -> list[dict]:
     from ..scene.presets import PRESETS
 
@@ -95,7 +113,7 @@ def _smart() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def _built_in() -> tuple[dict, ...]:
-    return tuple(r for make in (_lighting, _effects, _weather, _covers, _terrains, _starts, _smart) for r in make())
+    return tuple(r for make in (_lighting, _effects, _weather, _covers, _terrains, _plants, _starts, _smart) for r in make())
 
 
 def _shelf() -> list[dict]:

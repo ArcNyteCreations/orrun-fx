@@ -104,6 +104,7 @@ RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
              *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
+CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -2453,10 +2454,13 @@ class MainWindow(QMainWindow):
         self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
-        """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
-        else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
+        """The node a viewport stroke goes into: the selected Curve Brush or Groom Strokes node, else the first Groom Strokes
+        in the graph, else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
         g = self.engine.scene.graph
         nodes = g["nodes"]
+        for k in self.node_view.selected_nodes():
+            if nodes.get(k, {}).get("type") == "curves_brush":  # grass, vines: any curves
+                return k
         strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
         chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
         if chosen or strokes:
@@ -2471,6 +2475,9 @@ class MainWindow(QMainWindow):
         self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
         self.notice(f"Made Groom Strokes node {name!r} (wired into {fibres[0]!r}): your strokes are kept there", 5000)
         return name
+
+    def _node_type(self, node: str | None) -> str:
+        return self.engine.scene.graph["nodes"].get(node, {}).get("type", "")
 
     def groom_brush(self) -> tuple[float, float]:
         """(radius, strength) of the brush the Groom tool draws with: the target Groom Strokes node's."""
@@ -2495,7 +2502,8 @@ class MainWindow(QMainWindow):
         if node is None:
             self.notice(GROOM["no_groom"], 5000)
             return
-        self.send("set_node_param", name=node, param="brush", value=brush)
+        on_curves = self._node_type(node) == "curves_brush"
+        self.send("set_node_param", name=node, param="brush", value=CURVE_BRUSH.get(brush, brush) if on_curves else brush)
         if self.viewport.tool != "groom":
             self.set_tool("groom")
         self.notice(GROOM["tool_tip"].format(brush=GROOM[brush]), 5000)
@@ -5564,6 +5572,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_cloth_stroke = self._on_cloth_stroke
         self.viewport.on_cloth_key = self._cloth_key
         self.viewport.on_groom_brush = self._on_groom_brush
+        self.viewport.groom_curves = lambda: self._node_type(self.groom_target(create=False)) == "curves_brush"
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
             for tab in SH.TABS:

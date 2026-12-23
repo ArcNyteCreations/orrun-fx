@@ -1248,14 +1248,14 @@ def groom_stroke(node: str, points: list, brush: str | None = None, radius: floa
     below 0), density (thins), puff (lifts off the skin), clump (gathers locks; below 0 loosens) or smooth
     (evens out neighbouring fibre shapes); radius (m) and strength default to the node's
     brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
-    step.
+    step. A Curve Brush node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...).
 
     [group: hair; changes the scene (undoable)]
     """
 
 def groom_clear(node: str) -> dict:
     """
-    Remove every stroke from a Groom Strokes node (one undo step).
+    Remove every stroke from a Groom Strokes or Curve Brush node (one undo step).
 
     [group: hair; changes the scene (undoable)]
     """

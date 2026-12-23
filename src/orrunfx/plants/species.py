@@ -218,7 +218,8 @@ class Species:
             return float(self.herb.height * self.young(age))
         c = self.crown
         d = self.trunk(age)
-        return float(min(1.3, 0.35 * age + 0.1) + max(c.height - 1.3, 0.1) * (1.0 - np.exp(-d / c.height_rate)))
+        base = min(1.3, 0.5 * c.height)  # (trunks are measured 1.3 m up; a low bush has no such place)
+        return float(min(base, 0.35 * age + 0.1) + (c.height - base) * (1.0 - np.exp(-d / c.height_rate)))
 
     def reach(self, age: float) -> float:
         """Crown radius in a wood, m."""

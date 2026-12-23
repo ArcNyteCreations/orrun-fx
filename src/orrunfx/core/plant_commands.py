@@ -90,13 +90,14 @@ class PlantCommands:
         from ..climate import KINDS
         from ..plants.communities import COMMUNITIES, community
         from ..plants.presets import preset, presets
+        from ..plants.sets import SIGNS
         from .plant_nodes import SETTINGS
 
         kinds = {}
         for k in presets():
             s = preset(k)
             kinds[k] = {"name": s.name, "latin": s.latin, "form": s.form, "grown_at": s.age, "height": round(s.tall(s.age), 2)}
-        out = {"plants": kinds, "communities": {k: [m.name for m in community(k)] for k in COMMUNITIES}, "climates": list(KINDS)}
+        out = {"plants": kinds, "communities": {k: [m.name for m in community(k)] for k in COMMUNITIES}, "signs of life": {k: v.help for k, v in SIGNS.items()}, "climates": list(KINDS)}
         if settings:
             out["settings"] = {k: {"value": v.default, "help": v.help, **({"choices": list(v.choices)} if v.choices else {})} for k, v in SETTINGS.items() if settings in k}
         return out
@@ -165,6 +166,105 @@ class PlantCommands:
 
         self._edit(f"grow {what}", change)
         return {"nodes": made}
+
+    def life_add(self, what: str, on: str | None = None, density: float = 1.0, size: float = 0.0, center: list | None = None, seed: int = 1,
+                 name: str | None = None) -> dict:
+        """Signs of life and age on the ground, as nodes you can go on editing: "fresh windfall", "old logs", "felled trees", "old
+        stumps", "standing dead trees", "broken branches", "leaf litter", "burrows", "ground nests", "browsed bushes", "burnt patch" or
+        "animal trail" (plants_list names them). ``on``, ``density``, ``size``, ``center``, ``seed``: as in plants_add. A trail runs through
+        ``center``, ``size`` metres long (0: 60), and presses down the plants that grow on that ground. Returns the nodes' names."""
+        from ..plants.sets import SIGNS
+
+        what = str(what).strip().lower()
+        if what not in SIGNS:
+            raise _refuse(f"no signs called {what!r}; there are {', '.join(SIGNS)}")
+        if not 0.0 <= float(density) <= 100.0 or not np.isfinite(float(size)) or float(size) < 0:
+            raise _refuse("density is 0..100 and size 0 m or more")
+        sign, at = SIGNS[what], [float(v) for v in (center or (0.0, 0.0, 0.0))]
+        at += [0.0] * (3 - len(at))
+        made: list[str] = []
+
+        def change(g):
+            src, out, into = _ground_in(g, on)
+            pos = g.nodes[src].get("pos") or [0.0, 0.0]
+            x, y = float(pos[0]) + 220.0, float(pos[1]) + 160.0 + 40.0 * len(g.nodes)
+
+            def add(type_, base, params, col=0, row=0):
+                nid = _free(g, base)
+                g.add_node(type_, nid, params, pos=[x + 220.0 * col, y + 110.0 * row])
+                made.append(nid)
+                return nid
+
+            if sign.trail:
+                last = self._trail_in(g, add, src, out, into, name or what, at, float(size) or 60.0, int(seed))
+            else:
+                last = self._signs_in(g, add, sign, src, out, into, name or what, at, float(density), float(size), int(seed))
+            show = _show(g, last)
+            if show != last:
+                made.append(show)
+
+        self._edit(f"add {what}", change)
+        return {"nodes": made}
+
+    @staticmethod
+    def _signs_in(g, add, sign, src, out, into, name, at, density, size, seed) -> str:
+        params = {**sign.scatter, "name": name, "density": sign.scatter["density"] * density, "seed": seed}
+        if into == "terrain":
+            params |= {"size": size, "center": at}
+        last = add("scatter_things", name, params, col=3)
+        _wire(g, src, out, last, into)
+        for row, part in enumerate(sign.parts):
+            plant = None
+            if part.species:
+                plant = add("plant", part.species, {"species": part.species, "seed": seed + row, **({"age": part.age} if part.age else {})}, 0, row)
+            if part.kind == "browsed":
+                cut = add("plant_trim", part.species + "_browsed", dict(part.params), 1, row)
+                _wire(g, plant, "plant", cut, "plant")
+                thing = add("grow_plant", part.species + "_grown", {"trunk": False}, 2, row)
+                _wire(g, cut, "plant", thing, "plant")
+            else:
+                thing = add(part.kind, part.params["kind"], dict(part.params), 2, row)
+                if plant is not None:
+                    _wire(g, plant, "plant", thing, "plant")
+            _wire(g, thing, "geometry", last, "things")
+        for k, rule in enumerate(sign.rules):
+            if into == "terrain" or rule["what"] != "under_water":  # (only a terrain knows its water)
+                _wire(g, add("scatter_where", rule["what"], dict(rule), 2, len(sign.parts) + k), "rule", last, "rules")
+        if sign.burnt:
+            m = add("own_map", "burnt", {"name": "burnt"}, 0, len(sign.parts))
+            spot = add("own_map_spot", "burnt_place", {"at": at, "size": sign.burnt}, 1, len(sign.parts))
+            _wire(g, m, "map", spot, "map")
+            if into == "terrain":
+                _wire(g, src, out, m, "terrain")
+            here = add("scatter_where", "in_burnt", {"use_low": False, "use_high": False}, 2, len(sign.parts) + len(sign.rules))
+            _wire(g, spot, "map", here, "map")
+            _wire(g, here, "rule", last, "rules")
+        return last
+
+    @staticmethod
+    def _trail_in(g, add, src, out, into, name, at, long, seed) -> str:
+        a, b = at[0] - long / 2, at[0] + long / 2
+        path = add("trail", name, {"places": f"{a:g} {at[1]:g}; {b:g} {at[1]:g}", "seed": seed})
+        _wire(g, src, out, path, into)
+        foot = add("life_sign", "hoofprint", {"kind": "footprint", "animal": "hoof"}, 0, 1)
+        last = add("footprints", "tracks", {"seed": seed, "times": 3}, 1)
+        _wire(g, path, "line", last, "line")
+        _wire(g, foot, "geometry", last, "print")
+        _wire(g, src, out, last, into)
+        for k in [k for k, n in g.nodes.items() if n["type"] in ("grow_plants", "plant_community")]:  # what grows there is trodden down
+            if _source(g, k, into) != src:
+                continue
+            goes = [ln for ln in g.links if ln["from"] == k and ln["out"] == "geometry"]
+            press = add("press_down", k + "_trodden", {}, 2)
+            shown = g.data.get("display") == k
+            for ln in list(goes):
+                g.disconnect(k, "geometry", ln["to"], ln["in"])
+                _wire(g, press, "geometry", ln["to"], ln["in"])
+            _wire(g, k, "geometry", press, "geometry")
+            _wire(g, path, "map", press, "map")
+            if shown:
+                g.set_flag(press, "display", True)
+        return last
 
     def plant_set(self, node: str, settings: dict) -> dict:
         """Change settings of a Plant node by name, such as {"leaf.length": 0.2, "crown.height": 30, "leaf.outline": "heart"}. A

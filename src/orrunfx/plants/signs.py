@@ -66,6 +66,22 @@ def _above(sk: Skeleton, first: int) -> np.ndarray:
     return on
 
 
+def _split(sk: Skeleton, trunk: np.ndarray, height: float) -> tuple[Skeleton, int]:
+    """The tree with a joint more, where its trunk is ``height`` m up, and which joint that is."""
+    z = sk.P[:, 2]
+    i = next((int(j) for j in trunk if sk.parent[j] >= 0 and z[j] > height and z[sk.parent[j]] < height), None)
+    if i is None:  # lower than its foot or higher than its top: the joint nearest
+        j = trunk[sk.parent[trunk] >= 0]
+        return sk, int(j[np.argmin(np.abs(z[j] - height))])
+    p = int(sk.parent[i])
+    f = (height - z[p]) / (z[i] - z[p])
+    new = {k: np.insert(getattr(sk, k), i, getattr(sk, k)[i], axis=0) for k in ("P", "parent", "main", "order", "born", "side", "R", "dead")}
+    new["parent"] = np.where(new["parent"] >= i, new["parent"] + 1, new["parent"])
+    new["parent"][i], new["parent"][i + 1] = p, i
+    new["P"][i], new["R"][i] = sk.P[p] + f * (sk.P[i] - sk.P[p]), sk.R[p] + f * (sk.R[i] - sk.R[p])
+    return Skeleton(**new), i
+
+
 def _rooted(sk: Skeleton, on: np.ndarray) -> Skeleton:
     """The joints ``on`` as wood of their own."""
     new = np.cumsum(on) - 1
@@ -269,13 +285,14 @@ def fallen(s: Species, age: float | None = None, seed: int = 0, stage: int = 1, 
     else:
         top = float(sk.P[trunk, 2].max())
         cut = break_at or (rng.uniform(0.25, 0.5) if how == "cut" else float(np.clip(rng.lognormal(0.35, 0.6), 0.4, 0.45 * top)))
-        i = trunk[np.argmin(np.abs(sk.P[trunk, 2] - cut))]
-        i = i if sk.parent[i] >= 0 else trunk[min(1, len(trunk) - 1)]
-        up = _above(sk, int(i))
+        sk, i = _split(sk, trunk, cut)
+        up = _above(sk, i)
         cut = float(sk.P[i, 2])
-        stub = _worn(_rooted(sk, ~up), replace(r, stub=r.stub * 0.3), rng)
+        below = ~up
+        below[i] = True  # (the joint at the cut ends the stump and begins the log)
+        stub = _worn(_rooted(sk, below), replace(r, stub=r.stub * 0.3), rng)
         out += _pieces_of(q, stub)
-        out.append(broken_end(q, sk.P[sk.parent[i]] + (sk.P[i] - sk.P[sk.parent[i]]) * 0.02, sk.P[i] - sk.P[sk.parent[i]], float(sk.R[sk.parent[i]]) * 0.99, seed, how, grey))
+        out.append(broken_end(q, sk.P[i], sk.P[i] - sk.P[sk.parent[i]], float(sk.R[i]) * 0.99, seed, how, grey))
         lying = _rooted(sk, up)
         about = sk.P[i]
         # a snapped top lands beside its stump or still hangs on it when it is fresh

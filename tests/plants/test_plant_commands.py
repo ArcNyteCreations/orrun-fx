@@ -114,3 +114,61 @@ def test_the_list_names_everything():
     r = Engine().plants_list(settings="leaf")
     assert len(r["plants"]) >= 45
     assert "leaf.length" in r["settings"]
+
+
+# -- signs of life, and the Library ---------------------------------------------------------------------------------
+from orrunfx.plants.sets import SIGNS  # noqa: E402
+
+
+def _hilly(e):
+    e.create_node("terrain_macro", "land", {"size": 64, "steps": 10})
+
+
+@pytest.mark.parametrize("what", [k for k, s in SIGNS.items() if not s.trail])
+def test_every_sign_of_life_lies_on_the_land(what):
+    e = Engine()
+    _hilly(e)
+    steps = len(e._undo)
+    made = e.life_add(what, on="land", size=120.0, seed=2, density=2.0)["nodes"]
+    assert len(e._undo) == steps + 1
+    layer = next(n for n in made if e.scene.graph["nodes"][n]["type"] == "scatter_things")
+    g = e.geometry(layer)
+    n = g.count("point")
+    assert n > 0 and len(g.refs) >= 1
+    assert np.abs(np.asarray(g.P)[:, :2]).max() <= 60.0 + 1e-6
+    if SIGNS[what].burnt:
+        assert np.linalg.norm(np.asarray(g.P)[:, :2], axis=1).max() <= 20.0
+
+
+def test_a_trail_treads_down_what_grows_there():
+    e = Engine()
+    _hilly(e)
+    layer = e.plants_add("meadow grass", on="land", size=30.0)["nodes"]["plants"]
+    made = e.life_add("animal trail", on="land", size=24.0)["nodes"]
+    press = next(n for n in made if n.endswith("_trodden"))
+    links = e.scene.graph["links"] if "links" in e.scene.graph else e.scene.graph["edges"]
+    assert any(ln["from"] == layer and ln["to"] == press for ln in links)
+    assert not any(ln["from"] == layer and ln["to"] != press for ln in links)
+    before, after = e.geometry(layer), e.geometry(press)
+    assert after.count("point") <= before.count("point")
+    assert e.geometry(next(n for n in made if e.scene.graph["nodes"][n]["type"] == "footprints")).count("point") > 20
+
+
+def test_signs_are_refused_in_words():
+    e = Engine()
+    with pytest.raises(CommandError, match="old logs"):
+        e.life_add("dragons")
+    with pytest.raises(CommandError, match="nothing to grow on"):
+        e.life_add("old logs")
+
+
+def test_the_library_lists_and_places_plants():
+    e = Engine()
+    rows = e.library_search(kind="plant")["items"]
+    refs = {r["ref"] for r in rows}
+    assert {"plant:oak", "growth:broadleaf_forest", "life:old_logs"} <= refs
+    out = e.library_place("plant:fly_agaric", position=[1.0, 2.0, 0.0])
+    assert out["placed"] == "Fly agaric"
+    _hilly(e)
+    made = e.library_place("life:old_stumps", target="land")
+    assert e.geometry(next(n for n in made["nodes"] if e.scene.graph["nodes"][n]["type"] == "scatter_things")).count("point") > 0

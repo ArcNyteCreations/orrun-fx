@@ -368,6 +368,151 @@
   ],
   "params": {}
  },
+ "copies_array@1": {
+  "inputs": [
+   "things",
+   "curve",
+   "steps"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "align": true,
+   "axis": "z",
+   "by": "count",
+   "columns": 5,
+   "count": 5,
+   "distance": 1.0,
+   "ends": "each step",
+   "first": 0,
+   "flip_x": 0.0,
+   "flip_y": 0.0,
+   "flip_z": 0.0,
+   "gap": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "join": 0.0,
+   "last": 0,
+   "layers": 1,
+   "layout": "line",
+   "move": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "per_curve": true,
+   "radius": 1.0,
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "seed": 0,
+   "step_angle": 30.0,
+   "sweep": 360.0,
+   "times": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_axes": "together",
+   "vary_ends": true,
+   "vary_move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_scale": 0.0,
+   "vary_turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "copies_on_parts@1": {
+  "inputs": [
+   "shape",
+   "things",
+   "where",
+   "pick",
+   "scale"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "align": true,
+   "area_times": 1.0,
+   "by_area": false,
+   "even": false,
+   "every": 0.0,
+   "flip_x": 0.0,
+   "flip_y": 0.0,
+   "flip_z": 0.0,
+   "inward": 0.0,
+   "inward_m": 0.0,
+   "keep": false,
+   "lift": 0.0,
+   "on": "faces",
+   "pick": -1,
+   "random_pick": false,
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "seed": 0,
+   "vary_axes": "together",
+   "vary_move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_scale": 0.0,
+   "vary_turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "copies_vary@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": "own",
+   "flip_x": 0.0,
+   "flip_y": 0.0,
+   "flip_z": 0.0,
+   "seed": 0,
+   "vary_axes": "together",
+   "vary_move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_scale": 0.0,
+   "vary_turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "copy_to_points@1": {
   "inputs": [
    "geometry"
@@ -608,6 +753,386 @@
    "radius": 0.02,
    "sides": 12,
    "twist": 0.0
+  }
+ },
+ "curves_blend@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "keep_length": true,
+   "neighbours": 8,
+   "radius": 0.05
+  }
+ },
+ "curves_braid@1": {
+  "inputs": [
+   "geometry",
+   "tie",
+   "factor"
+  ],
+  "outputs": [
+   "geometry",
+   "tie"
+  ],
+  "params": {
+   "asymmetry": 0.0,
+   "factor": 1.0,
+   "flare": 0.1,
+   "frequency": 6.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "high": 1.0,
+   "low": 1.0,
+   "narrow": 0.3,
+   "opening": 0.5,
+   "radius": 0.01,
+   "seed": 0,
+   "start": 0.1,
+   "thickness": 0.5,
+   "thickness_shape": 0.0,
+   "tie": "none",
+   "tie_scale": 1.0
+  }
+ },
+ "curves_brush@1": {
+  "inputs": [
+   "geometry",
+   "surface"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "brush": "comb",
+   "radius": 0.05,
+   "strength": 1.0,
+   "strokes": "[]"
+  }
+ },
+ "curves_clump@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "falloff": 0.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "keep_length": true,
+   "offset": 0.0,
+   "seed": 0,
+   "shape": 0.0,
+   "threshold": 10000.0,
+   "tip_spread": 0.0
+  }
+ },
+ "curves_curl@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "first": 1.0,
+   "frequency": 5.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "last": 1.0,
+   "radius": 0.01,
+   "random": 0.0,
+   "seed": 0,
+   "start": 0.0
+  }
+ },
+ "curves_displace@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor",
+   "vector"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": "vector",
+   "distance": 0.0,
+   "factor": 1.0,
+   "shape": 0.0,
+   "vector": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "curves_duplicate@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 10,
+   "even": true,
+   "radius": 0.005,
+   "seed": 0,
+   "shape": 0.0,
+   "shown": 1.0,
+   "tip_round": 0.0
+  }
+ },
+ "curves_frizz@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "cumulative": false,
+   "distance": 0.002,
+   "factor": 1.0,
+   "keep_length": true,
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "curves_kink@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amplitude": 0.01,
+   "axis": 0.0,
+   "axis_random": 0.0,
+   "extra": 0,
+   "factor": 1.0,
+   "flat": 0.0,
+   "frequency": 5.0,
+   "kind": "wave",
+   "random": 0.0,
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "curves_length@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drop": true,
+   "factor": 1.0,
+   "length": 0.1,
+   "pin": 0.0,
+   "random": 0.0,
+   "replace": false,
+   "scale": true,
+   "seed": 0,
+   "times": 1.0
+  }
+ },
+ "curves_noise@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": 1.0,
+   "cumulative": false,
+   "distance": 0.01,
+   "each": 0.0,
+   "factor": 1.0,
+   "keep_length": true,
+   "scale": 10.0,
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "curves_profile@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "radius": 0.0005,
+   "replace": true,
+   "root": 1.0,
+   "shape": 0.0,
+   "tip": 0.1
+  }
+ },
+ "curves_roll@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "depth": 0.0,
+   "direction": 0.0,
+   "extra": 0,
+   "factor": 1.0,
+   "length": 0.05,
+   "radius": 0.01,
+   "random": 0.0,
+   "retain": false,
+   "seed": 0,
+   "taper": 0.3,
+   "variation": 0.0
+  }
+ },
+ "curves_rotate@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "about": "surface",
+   "angle": 0.0,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "factor": 1.0,
+   "lock_ends": false,
+   "random": 0.0,
+   "seed": 0
+  }
+ },
+ "curves_shrinkwrap@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "above": false,
+   "factor": 1.0,
+   "lock_roots": true,
+   "offset": 0.0,
+   "smoothing": 0
+  }
+ },
+ "curves_smooth@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "iterations": 5,
+   "keep_length": false,
+   "lock_tips": false,
+   "shape": 1.0,
+   "weight": 0.5
+  }
+ },
+ "curves_straighten@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "keep_length": true,
+   "shape": 1.0
+  }
+ },
+ "curves_surface@1": {
+  "inputs": [
+   "geometry",
+   "surface"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "write_colour": true
+  }
+ },
+ "curves_tufts@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": "",
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "name": "tuft",
+   "seed": 0
+  }
+ },
+ "curves_twist@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "angle": 360.0,
+   "factor": 1.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "seed": 0,
+   "shape": 0.0
   }
  },
  "dead_wood@1": {
