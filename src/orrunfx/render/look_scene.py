@@ -326,6 +326,15 @@ def pass_graphs(s: L.Shader, sizes: dict, rows: list, field: bool, given: dict) 
     return out
 
 
+def line_style(d: dict, owner: str, height: int, groups: dict):
+    """Drawn Lines' settings for the renderer; ``groups``: {what counts as one thing: its number}, added to here."""
+    from orrunrender.controls import LineStyle
+
+    one = {"each object": ("object", owner), "same number": ("number", int(d["number"]))}.get(d["together"])
+    group = -1 if one is None else groups.setdefault(one, len(groups))
+    return LineStyle(tuple(d["colour"]), float(d["width"]) * height / 1080.0, bool(d["outline"]), float(d["crease"]), float(d["inner"]), group)
+
+
 def finish(b) -> None:
     """Gives every material that waits for one its graph (``b``: orrun._Builder), once the camera and the lamps are known."""
     rows, lamps = lamp_rows(b.sc)
@@ -343,3 +352,9 @@ def finish(b) -> None:
         elif s.emit is not None:
             mat.emission = (0.0, 0.0, 0.0)
         mat.graph = look_code.matgraph(s, sizes, rows, field, g)
+        if s.seen:
+            from .object_settings import both, seen
+
+            mat.seen = both(mat.seen, seen(b, s.seen))
+        if s.lines:
+            mat.line = line_style(s.lines, b.owners.get(i, ""), b.sc.camera.height, b.line_groups)

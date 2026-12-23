@@ -2614,7 +2614,10 @@ class MainWindow(QMainWindow):
         self._scene_changed(target_frame)
 
     def _only_cameras(self, command: str, args: dict) -> bool:
-        """Whether an edit touches camera nodes alone: no frame needs simulating again (core/commands.py _sim_changed)."""
+        """Whether an edit touches camera nodes alone, or an object's small settings: no frame needs simulating again
+        (core/commands.py _sim_changed)."""
+        if command == "set_object_props":
+            return True
         if command in ("create_node", "create_wired_node"):
             return str(args.get("type")).startswith("camera_")
         nodes = self.engine.scene.graph["nodes"]
@@ -4925,11 +4928,13 @@ class MainWindow(QMainWindow):
             self.selected = self.viewport.selected = None
             self.node_view.select_object(None)
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
-                    "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
+                    "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
                     "create_weather", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if name in ("set_object_props", "undo", "redo") and (now := self.frames.get(self.slider.value())) is not None:
+            self._show(now)  # held frames may show another pose
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
                                                                                   "load_scene", "run_script")):
             self.match_window.on_done(name, result)
@@ -5255,7 +5260,10 @@ class MainWindow(QMainWindow):
             self._show(self.frames[max(cached)])
 
     def _show(self, snap: Snapshot) -> None:
-        self.viewport.set_snapshot(snap)
+        from ..render.object_settings import hold
+
+        self.viewport.recorded = self.frames
+        self.viewport.set_snapshot(hold(snap, self.engine.scene, self.frames.get))  # objects drawn on held frames
         self._show_heat_scale()
         self.frame_label.setText(f"F {snap.frame:03d}")
         self.time_label.setText(f"{snap.time:.2f} s")

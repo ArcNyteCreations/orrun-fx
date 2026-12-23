@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
+from . import object_marks as MK
 from . import shader_check as SC
 from . import view_modes as VM
 from .stage.selection import sel_colour
@@ -223,6 +224,7 @@ class ViewportControls:
         # the Flesh panel's layers, per character: {"skin": shown?, "muscles" | "bones": (points, triangles)}
         self.flesh_layers: dict[str, dict] = {}
         self.on_flesh = None  # (origin, direction) -> bool: the Flesh panel took a click on what lies under the skin
+        self.recorded: dict = {}  # the cooked frames (MainWindow.frames), for motion paths
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
@@ -354,6 +356,8 @@ class ViewportControls:
         """The flat colour a view mode gives an object of this kind, or None to draw it as Solid would: Color's
         object or solver colour, Wire's edge colour, Heatmap's no-data grey."""
         if self.shading == "color":
+            if self.color_by == "object" and (own := MK.colour_of(self.scene, name)) is not None:
+                return own
             index = self.object_index(kind, name) if name is not None and self.color_by == "object" else 0
             return VM.object_colour(kind, index, self.color_by)
         if self.shading == "wire":
@@ -485,6 +489,23 @@ class ViewportControls:
             if self.on_left_camera:
                 self.on_left_camera()
 
+    @property
+    def unseen(self) -> frozenset:
+        """Objects that are not shown: the outliner's eye, and "In viewport" switched off in the Lens."""
+        return frozenset(self.hidden) | MK.hidden(self.scene)
+
+    @property
+    def undrawn(self) -> frozenset:
+        """:attr:`unseen`, and those that show their wires or bounds in place of a surface."""
+        return self.unseen | MK.undrawn(self.scene)
+
+    def object_marks(self) -> list[tuple]:
+        """[(line pairs, colour, alpha, hidden by what is in front)] the objects' display settings ask for."""
+        out = self.unseen
+        paths = self.__dict__.setdefault("_motion_paths", MK.Paths())
+        now = int(getattr(self.snapshot, "frame", 0) or 0)
+        return [*MK.marks(self.scene, self.snapshot, out, self.shading == "wire"), *paths.lines(self.scene, self.recorded, now, out)]
+
     def camera_lines(self) -> list[tuple]:
         """[(line pairs, colour, alpha)] of the cameras drawn in the scene, without the one looked through."""
         from . import shot_view as SV
@@ -529,7 +550,7 @@ class ViewportControls:
             p.fillRect(QRectF(x - 1, y, 2, h), QColor(TOKENS["bg.app"]))
             p.fillRect(QRectF(x, y - 1, w, 2), QColor(TOKENS["bg.app"]))
         x, y, w, h, _what, cam = panes[0]
-        for name, at in self.camera_names():
+        for name, at in [*self.camera_names(), *MK.labels(self.scene, self.snapshot, self.unseen)]:
             xy, z = cam.project(np.asarray([at], float), w, h)
             if z[0] > 0.01 and 0 <= xy[0][0] <= w and 0 <= xy[0][1] <= h:
                 p.setPen(ink)
@@ -562,7 +583,7 @@ class ViewportControls:
         if live:  # only the mesh: a cooked entry keeps its surfels
             chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
-        return {n: c for n, c in chars.items() if n not in self.hidden}
+        return {n: c for n, c in chars.items() if n not in self.unseen}
 
     def update_compare_labels(self) -> None:
         """Labels over each half in Compare: which output it shows, or why it is empty."""
@@ -613,7 +634,7 @@ class ViewportControls:
     def cloth(self) -> dict:
         snap = self.snapshot
         cloth = snap.cloth if snap is not None and getattr(snap, "cloth", None) else {}
-        return {n: c for n, c in cloth.items() if n not in self.hidden}
+        return {n: c for n, c in cloth.items() if n not in self.unseen}
 
     def set_display(self, what: str, on: bool) -> None:
         setattr(self, f"show_{what}", bool(on))
@@ -1083,7 +1104,7 @@ class ViewportControls:
             return None
         o, d = self._ray(pos)
         d = np.asarray(d, float) / np.linalg.norm(d)
-        hits = [t for _n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+        hits = [t for _n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen)
                 if (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
         if self.overlay_field is not None and (p := surface_point(self.overlay_field, o, d)) is not None:
             hits.append(float((p - o) @ d))
@@ -1187,7 +1208,7 @@ class ViewportControls:
             if at is not None and self.on_add:
                 self.on_add(at)
             return
-        name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        name = pick(self.scene, self.snapshot, o, d, self.unseen)
         self._keep_anchor(name, o, d)
         if self.tool == "select" and self.on_pick_node is not None:
             from .picking import object_boxes, pick_shape, ray_obb
@@ -1195,7 +1216,7 @@ class ViewportControls:
             near = None
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
-                                                                                    self.hidden) if n == name), None)
+                                                                                    self.unseen) if n == name), None)
             if self.overlay_field is not None:  # the field's bricks, as drawn
                 from .field_store import pick as pick_field
 
@@ -1210,7 +1231,7 @@ class ViewportControls:
         if self.tool == "move" and name is not None:
             from .picking import object_boxes
 
-            centre = next(c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.hidden) if n == name)
+            centre = next(c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.unseen) if n == name)
             start = ray_plane_z(o, d, centre[2])
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
@@ -1345,7 +1366,7 @@ class ViewportControls:
 
         if self.scene is None or self._tool_drag is not None:
             return False
-        centre = next((c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.hidden) if n == name), None)
+        centre = next((c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.unseen) if n == name), None)
         if centre is None:
             return False
         at = self.mapFromGlobal(QCursor.pos())
@@ -1397,7 +1418,7 @@ class ViewportControls:
 
         best = None
         for name, c in self.cloth().items():
-            if c.get("kind") != "garment" or name in self.hidden:
+            if c.get("kind") != "garment" or name in self.unseen:
                 continue
             h = ray_hit(c["points"], c["triangles"], o, d)
             if h is not None and (best is None or h[2] < best[2]):
@@ -1528,9 +1549,9 @@ class ViewportControls:
         from .picking import object_boxes
         from .stage.selection import box_corners
 
-        if self.scene is None or name in self.hidden:
+        if self.scene is None or name in self.unseen:
             return None
-        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.hidden):
+        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.unseen):
             if n == name:
                 off = self.ghost_offset(name)
                 return box_corners(c if off is None else c + off, R, half)
@@ -1563,7 +1584,7 @@ class ViewportControls:
             return
         from .picking import object_boxes, ray_obb
 
-        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen)
                   if n == name), None)
         if t is None or not np.isfinite(t):
             return
@@ -1607,7 +1628,7 @@ class ViewportControls:
         name = None
         if self.tool == "select":
             o, d = self._ray(pos)
-            name = pick(self.scene, self.snapshot, o, d, self.hidden)
+            name = pick(self.scene, self.snapshot, o, d, self.unseen)
         if name != self._hover_name:
             self._hover_name = name
             self.on_hover(name)
@@ -1695,7 +1716,7 @@ class Viewport(ViewportControls, QWidget):
             if tank:
                 self._draw_tank(p, w, h, back=False)
             self._draw_overlay(p, w, h)
-            for pts, tone, alpha in self.camera_lines():
+            for pts, tone, alpha, *_ in [*self.camera_lines(), *self.object_marks()]:
                 c = QColor(TOKENS[tone])
                 c.setAlphaF(alpha)
                 self._segments(p, np.asarray(pts), w, h, c, 1.0)
@@ -1791,7 +1812,7 @@ class Viewport(ViewportControls, QWidget):
         """Parameter handles, on top of everything (the software viewport draws in logical pixels)."""
         self.follow_handles()
         for g in self.handles:
-            if g.node in self.hidden:  # H hides an object's handles with it
+            if g.node in self.unseen:  # H hides an object's handles with it
                 continue
             for s in g.shapes(self.camera, h):
                 c = QColor(TOKENS[s.token])
@@ -1899,14 +1920,14 @@ class Viewport(ViewportControls, QWidget):
                 albedo = np.broadcast_to(np.array(flat), sf["albedo"].shape) if flat else sf["albedo"]
                 for i in range(len(xy)):
                     items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), albedo[i] * lit[i])))
-        fluid_hidden = self.scene is not None and any(f.name in self.hidden for f in self.scene.fluids)
+        fluid_hidden = self.scene is not None and any(f.name in self.undrawn for f in self.scene.fluids)
         if self.show_particles and not fluid_hidden and snap is not None and snap.points is not None and len(snap.points):
             off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
             pts, z = self.camera.project(snap.points + (off if off is not None else 0.0), w, h)
             sp = snap.speeds if snap.speeds is not None else np.zeros(len(pts))
             for i in range(len(pts)):
                 items.append((z[i], 0, (pts[i], z[i], sp[i], i)))
-        gas_hidden = self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ()))
+        gas_hidden = self.scene is not None and any(d.name in self.undrawn for d in getattr(self.scene, "gas_domains", ()))
         if self.show_particles and not gas_hidden and snap is not None and snap.gas_points is not None \
                 and len(snap.gas_points):
             stride = -(-len(snap.gas_points) // 6000)  # QPainter dots are slow: a thinner preview here
@@ -1917,7 +1938,7 @@ class Viewport(ViewportControls, QWidget):
             pass
         elif snap is not None and snap.bodies is not None and self.scene is not None:
             for i, b in enumerate(self.scene.rigid_boxes):
-                if i < len(snap.bodies) and b.name not in self.hidden:
+                if i < len(snap.bodies) and b.name not in self.undrawn:
                     xf = snap.bodies[i].copy()
                     off = self.ghost_offset(b.name)
                     if off is not None:
@@ -1926,7 +1947,7 @@ class Viewport(ViewportControls, QWidget):
                     zc = (pos - self.camera.eye()) @ self.camera.basis()[0]
                     items.append((zc, 1, (b, xf)))
         elif self.scene is not None:
-            for b in [b for b in self.scene.rigid_boxes if b.name not in self.hidden]:  # not built: start positions
+            for b in [b for b in self.scene.rigid_boxes if b.name not in self.undrawn]:  # not built: start positions
                 pos = np.array(b.position)
                 zc = (pos - self.camera.eye()) @ self.camera.basis()[0]
                 items.append((zc, 1, (b, np.array([*b.position, 0, 0, 0, 1.0]))))

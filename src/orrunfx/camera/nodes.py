@@ -286,7 +286,9 @@ KINDS = ("camera_body", "camera_lens", "camera_focus", "camera_rig", "camera_ope
 
 
 def without(graph: dict | None) -> dict | None:
-    """The graph as a simulation sees it: no camera nodes and none of their wires."""
+    """The graph as a simulation sees it: no camera nodes and none of their wires, and no small settings of objects."""
+    if graph and graph.get("props"):
+        graph = {k: v for k, v in graph.items() if k != "props"}
     if not graph or not any(k.get("type") in KINDS for k in graph.get("nodes", {}).values()):
         return graph
     gone = {k for k, v in graph["nodes"].items() if v.get("type") in KINDS}

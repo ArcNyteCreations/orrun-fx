@@ -647,11 +647,12 @@ class RenderedView:
             glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()),
-                   look, frozenset(getattr(viewport, "hidden", ()) or ()), frozenset([glare] if glare else ()))
+                   look, frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport), frozenset([glare] if glare else ()))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
                 shot = FR.shot_from_view(viewport, getattr(win, "engine", None), fine=False)  # the engine: baked smoke frames
+                shot.view = True
 
                 def build():
                     from ...render import orrun as O
@@ -958,6 +959,15 @@ def _paint_in(x):
 def _quick(key) -> bool:
     """Whether a scene key shows a quick picture of the paint (paint/quick.py), which the fine one follows."""
     return any((x := _paint_in(k)) is not None and x.ref.endswith("-quick") for k in key or ())
+
+
+def _settings(viewport) -> frozenset:
+    """The objects' small settings, by value: which rays see each of them is part of the picture."""
+    import json
+
+    from ...render.object_settings import RAYS, LIGHTS, props
+
+    return frozenset((n, json.dumps({k: p[k] for k in (*RAYS, *LIGHTS) if k in p}, sort_keys=True)) for n, p in props(viewport.scene).items())
 
 
 def _same_key(old, key) -> bool:

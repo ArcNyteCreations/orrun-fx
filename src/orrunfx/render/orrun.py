@@ -107,6 +107,7 @@ class Shot:
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
     looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
+    view: bool = False  # for the viewport's Rendered mode: what is hidden there is left out, not what renders hide
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
     notes: list = field(default_factory=list)  # what could not be read, for the artist (build_scene hands them on)
 
@@ -277,6 +278,8 @@ class _Builder:
         self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
+        self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
+        self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
         self.aspect = self.width / max(self.height, 1)
@@ -963,6 +966,10 @@ def _look(b: _Builder) -> None:
 def build_scene(shot: Shot, width: int, height: int):
     """The orrunrender Scene of ``shot`` at ``width`` x ``height`` pixels. Returns (scene, notes): notes say what was
     left out or approximated, in words for the artist."""
+    from . import object_settings
+
+    if out := object_settings.gone(shot.scene, shot.view):
+        shot = replace(shot, hidden=frozenset(shot.hidden) | out, strands=[s for s in shot.strands if s.name not in out])
     b = _Builder(shot, width, height)
     b.sc.materials = []
     for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _effects,
@@ -976,6 +983,7 @@ def build_scene(shot: Shot, width: int, height: int):
     if cam.lens and cam.lens.get("stereo", "off") != "off":
         b.sc.stereo = dict(cam.lens)
     b.sc.unit_scale = 1.0
+    object_settings.apply(b)
     if b.looks:
         from .look_scene import finish
 
@@ -997,13 +1005,15 @@ def _pair(cur: list, other: list, key) -> dict[int, Any]:
     return out
 
 
-def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
+def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
     """Motion blur (orrunrender.motion): ``scene`` (this frame's render scene) gets ``shutter`` and where each thing is
     in ``prev`` / ``nxt`` (the previous / next frame's render scenes, or None): meshes with the same name and
     triangles, field instances by name, posed bodies' sheets, hair by name and curve counts, and the camera.
-    Things whose shape changes between frames (a remeshed liquid surface) stay sharp. Returns notes."""
+    Things whose shape changes between frames (a remeshed liquid surface) stay sharp, and those whose name ``sharp`` says
+    yes to. Returns notes."""
     scene.shutter = float(shutter)
     notes: list[str] = []
+    sharp = sharp or (lambda name: False)
     for side, other in (("prev", prev), ("next", nxt)):
         if other is None:
             continue
@@ -1011,12 +1021,12 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
         mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
         for i, m in enumerate(scene.meshes):
             o = mp.get(i)
-            if o is not None and np.array_equal(o.triangles, m.triangles):
+            if o is not None and not sharp(m.name) and np.array_equal(o.triangles, m.triangles):
                 setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
         fp = _pair(scene.fields, other.fields, lambda f: f.name)
         for i, f in enumerate(scene.fields):
             o = fp.get(i)
-            if o is None:
+            if o is None or sharp(f.name):
                 continue
             if getattr(f, "shell", None) is not None and getattr(o, "shell", None) is not None:
                 if o.shell.posed is not None and f.shell.posed is not None and len(o.shell.posed) == len(f.shell.posed):
@@ -1026,9 +1036,9 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
         sp = _pair(scene.strands, other.strands, lambda st: (st.name, len(st.points), tuple(st.counts)))
         for i, st in enumerate(scene.strands):
             o = sp.get(i)
-            if o is not None:
+            if o is not None and not sharp(st.name):
                 setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
-    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None
+    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None and not sharp(m.name)
              and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
     if stays:
         notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")
@@ -1054,7 +1064,10 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
-    return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
+    from .object_settings import owner, props, still
+
+    quiet, known = still(shot.scene), props(shot.scene)
+    return scene, notes + add_motion(scene, sides[0], sides[1], shutter, (lambda name: owner(name, known) in quiet) if quiet else None)
 
 
 def has_content(scene) -> bool:

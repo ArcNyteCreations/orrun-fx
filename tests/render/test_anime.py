@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The drawn look (core/anime_nodes.py), from the nodes to the renderer's scene (docs/CAMERAS.md "The anime look")."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("orrunrender")
+from orrunfx.core import anime_nodes as A
+from orrunfx.core import looks as L
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.core.look_nodes import looks_on
+from orrunfx.render import orrun as O
+
+
+@pytest.fixture
+def engine():
+    e = Engine()
+    e.new_scene()
+    return e
+
+
+def drawn(e, ball="ball", out="look", **lines):
+    e.create_node("sphere_mesh", ball, {})
+    e.create_node("look_cel", f"{out}_cel", {})
+    e.create_node("look_lines", f"{out}_ink", lines)
+    e.create_node("look_output", out, {})
+    e.connect(f"{out}_cel", "shader", f"{out}_ink", "shader")
+    e.connect(f"{out}_ink", "shader", out, "shader")
+    e.connect(ball, "geometry", out, "geometry")
+    e.set_node_flag(out, "display", True)
+
+
+def scene_of(e, h=32):
+    return O.build_scene(O.shot_from_engine(e, camera=O.ShotCamera((0, -4, 1), (0, 0, 0))), 48, h)
+
+
+def look_of(sc):
+    (m,) = [m for m in sc.materials if m.graph is not None]
+    return m
+
+
+def test_ink_reaches_the_renderer_and_scales_with_the_picture(engine):
+    drawn(engine, width=3.0, crease=50.0, inner=0.2)
+    m = look_of(scene_of(engine, 540)[0])
+    assert m.line.width == pytest.approx(1.5) and m.line.crease == 50.0 and m.line.fold == pytest.approx(0.2) and m.line.outline
+    assert m.line.group == 0  # a number of the object's own
+
+
+@pytest.mark.parametrize("light", ["one lamp", "a direction", "all lamps"])
+def test_every_way_of_lighting_compiles_to_code(engine, light):
+    drawn(engine)
+    engine.set_node_param("look_cel", "light", light)
+    engine.set_node_param("look_cel", "rim_width", 0.2)
+    engine.set_node_param("look_cel", "shine_size", 0.2)
+    engine.set_node_param("look_cel", "deep_edge", 0.2)
+    sc, notes = scene_of(engine)
+    assert look_of(sc).graph.code and not notes
+
+
+def test_seen_by_and_lines_survive_a_save(engine):
+    drawn(engine)
+    engine.create_node("look_seen", "seen", {"ray_shadow": False, "holdout": True, "lit_by": "key"})
+    engine.connect("look_ink", "shader", "seen", "shader")
+    engine.connect("seen", "shader", "look", "shader")
+    (text,) = looks_on(engine.geometry("look")).values()
+    s, _ = L.load(text)
+    assert s.seen == {"ray_shadow": False, "holdout": True, "lit_by": "key"} and s.lines["width"] == 2.5
+    m = look_of(scene_of(engine)[0])
+    assert not m.seen.shadow and m.seen.holdout and m.seen.camera
+
+
+def test_a_ball_of_normals(engine):
+    engine.create_node("box_mesh", "box", {})
+    engine.create_node("shading_normals", "round", {"how": "round"})
+    engine.connect("box", "geometry", "round", "geometry")
+    g = engine.geometry("round")
+    x = np.asarray(g.P, float)
+    d = x - 0.5 * (x.min(0) + x.max(0))
+    e = d / (0.5 * (x.max(0) - x.min(0))) ** 2
+    assert np.allclose(g.attribs["point"]["N"], e / np.linalg.norm(e, axis=1, keepdims=True), atol=1e-5)
+
+
+@pytest.mark.parametrize("how", ["smooth", "flat", "copy"])
+def test_other_normals_are_unit_and_leave_the_shape(engine, how):
+    engine.create_node("sphere_mesh", "ball", {})
+    engine.create_node("box_mesh", "box", {})
+    engine.create_node("shading_normals", "n", {"how": how})
+    engine.connect("ball", "geometry", "n", "geometry")
+    engine.connect("box", "geometry", "n", "from")
+    g, was = engine.geometry("n"), engine.geometry("ball")
+    n = np.asarray(g.attribs["point"]["N"], float)
+    assert np.allclose(np.linalg.norm(n, axis=1), 1.0, atol=1e-5) and np.allclose(g.P, was.P)
+    if how == "flat":
+        assert np.allclose(n, (0, -1, 0))
+
+
+def test_copy_says_what_is_missing(engine):
+    engine.create_node("sphere_mesh", "ball", {})
+    engine.create_node("shading_normals", "n", {"how": "copy"})
+    engine.connect("ball", "geometry", "n", "geometry")
+    with pytest.raises(CommandError, match="wire the geometry to copy from"):
+        engine.geometry("n")
+
+
+def test_a_held_node_steps(engine):
+    engine.create_node("sphere_mesh", "ball", {})
+    engine.create_node("transform_geometry", "move", {})
+    engine.create_node("hold_frames", "hold", {"step": 3.0})
+    engine.connect("ball", "geometry", "move", "geometry")
+    engine.connect("move", "geometry", "hold", "geometry")
+    engine.set_expression("move", "translate", "$F", component=0)
+    at = lambda n, f: float(np.asarray(engine.geometry(n, frame=f).P)[:, 0].mean())  # noqa: E731
+    assert at("move", 5) - at("move", 3) == pytest.approx(2.0, abs=1e-4)
+    assert [round(at("hold", f) - at("move", 0)) for f in range(8)] == [0, 0, 0, 3, 3, 3, 6, 6]
+
+
+def test_held():
+    assert [A.held(f, 2) for f in range(5)] == [0, 0, 2, 2, 4] and A.held(7, 3, 1) == 7 and A.held(6, 3, 1) == 4

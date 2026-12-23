@@ -293,16 +293,43 @@ class RenderCommands:
             if blur > 0.0 and self.sim is not None:
                 snaps[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
 
+        from ..render import object_settings
+
+        # objects on held frames show an earlier one: those are kept on the way there
+        poses = self.__dict__.setdefault("_held_snaps", {})
+        if poses.get("sim") is not self.sim:
+            poses.clear()
+            poses["sim"] = self.sim
+        if not still:
+            wanted = {h for f in todo for h in object_settings.held_frames(self.scene, f).values()}
+        else:
+            wanted = set()
+
+        def pose() -> None:
+            from .snapshot import snapshot
+
+            if self.sim is not None and int(self.sim.frame) in wanted and int(self.sim.frame) not in poses:
+                poses[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
+
+        def step(n: int) -> None:
+            if not wanted:
+                self.step(n)
+                return
+            for _ in range(n):
+                self.step(1)
+                pose()
+
+        pose()
         for i, f in enumerate(todo or [None]):
             if f is not None and not still:
                 n = f - self.sim.frame
                 if blur > 0.0 and n >= 1:  # the frame before f is where the shutter opens from
                     if n > 1:
-                        self.step(n - 1)
+                        step(n - 1)
                     keep()
                     n = 1
                 if n > 0:
-                    self.step(n)
+                    step(n)
             now = f if f is not None else int(getattr(self.sim, "frame", 0) or 0)
             use = camera or camera_of(self.scene, now)
             try:
@@ -311,14 +338,18 @@ class RenderCommands:
                 raise CommandError(f"the camera can't be used: {e}") from None
             shot = O.shot_from_engine(self, camera=look_through, frame=now)
             shot.cameras = beside
+            snap = shot.snap
+            shot.snap = object_settings.hold(snap, self.scene, poses.get)
+            if any(h not in poses for h in object_settings.held_frames(self.scene, shot.frame).values()):
+                shot.notes.append("held frames: the simulation was past the pose already, so this one moved on; reset and render from the start")
             nxt = None
             if blur > 0.0 and f is not None and still:
                 snaps = {f - 1: shot.snap, f + 1: shot.snap}
                 nxt = shot.snap
             elif blur > 0.0 and f is not None:  # where things go next: one frame on
-                snaps[shot.frame] = shot.snap
+                snaps[shot.frame] = snap
                 if i < len(todo) - 1 or not _look_ahead(self, snaps):  # the last frame: the sim stays on it
-                    self.step(1)
+                    step(1)
                     keep()
                 nxt = snaps.get(shot.frame + 1)
                 for k in [k for k in snaps if k < shot.frame - 1]:  # only f-1, f and f+1 are ever read

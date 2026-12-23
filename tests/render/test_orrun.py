@@ -133,7 +133,7 @@ def test_render_final_blur_keys_and_sim_frame(engine, tmp_path, monkeypatch):
     on the last frame rendered, so that frame can be rendered again."""
     seen = []
 
-    def build(shot, w, h, shutter, prev, nxt):
+    def build(shot, w, h, shutter, prev, nxt, position=0.0):
         seen.append((shot.frame, prev is not None, nxt is not None))
         return O.build_scene(shot, w, h)
 
