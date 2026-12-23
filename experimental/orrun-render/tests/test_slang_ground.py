@@ -27,15 +27,15 @@ def _scene(size=48, **ground_kw):
                  environment=(1.0, 1.0, 1.0))
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="module", autouse=True)
 def vulkan():
-    try:
-        spy.Device(type=spy.DeviceType.vulkan).close()
-    except Exception:  # noqa: BLE001  (no Vulkan driver at all, not even lavapipe)
+    from test_slang import _vulkan_ok
+
+    if not _vulkan_ok():
         pytest.skip("no Vulkan device (install mesa-vulkan-drivers)")
 
 
-def test_the_shader_and_the_builder_read_the_same_ground(vulkan):
+def test_the_shader_and_the_builder_read_the_same_ground(view_dev):
     from orrunrender.slang.renderer import SlangRenderer
 
     sc = _scene()
@@ -48,7 +48,7 @@ def test_the_shader_and_the_builder_read_the_same_ground(vulkan):
     n = rng.normal(size=(m, 3))
     n /= np.linalg.norm(n, axis=1, keepdims=True)
     foot = np.where(np.arange(m) % 2 == 0, 0.0, 0.02).astype(np.float32)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, device=view_dev) as r:
         k = r.dev.create_compute_kernel(r.load_program("ground_check.slang", ["ground_check"]))
 
         def buf(a):
@@ -74,16 +74,16 @@ def test_the_shader_and_the_builder_read_the_same_ground(vulkan):
         assert np.abs(h - ref["height"]).max() < 2 / 255 * 0.1
 
 
-def test_ground_shows_its_colour_in_the_view(vulkan):
+def test_ground_shows_its_colour_in_the_view(view_dev):
     from orrunrender.slang.renderer import GROUND, SlangRenderer
 
     sc = _scene(32)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, device=view_dev) as r:
         assert r.ntc_mode & GROUND
         a = r.render(48)
     ground = sc.fields[0].bricks.ground
     sc.fields[0].bricks.ground = None
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, device=view_dev) as r:
         assert r.ntc_mode == 0
         clay = r.render(8)
     sc.fields[0].bricks.ground = ground
@@ -91,26 +91,26 @@ def test_ground_shows_its_colour_in_the_view(vulkan):
     assert np.ptp(clay.mean((0, 1))) < 0.02 < np.ptp(a.mean((0, 1)))
 
 
-def test_the_film_shows_the_same_ground_as_the_view(vulkan):
+def test_the_film_shows_the_same_ground_as_the_view(view_dev):
     from orrunrender.slang.film import FilmRenderer
     from orrunrender.slang.renderer import SlangRenderer
 
     sc = _scene(32)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, device=view_dev) as r:
         a = r.render(64)
-    with FilmRenderer(sc, "vulkan") as r:
+    with FilmRenderer(sc, device=view_dev) as r:
         f = r.render(64)
     assert np.abs(a.mean((0, 1)) / f.mean((0, 1)) - 1).max() < 0.05
 
 
-def test_the_moving_view_shows_the_same_ground(vulkan):
+def test_the_moving_view_shows_the_same_ground(view_dev):
     from orrunrender.slang.realtime import RealtimeFrame
     from orrunrender.slang.renderer import SlangRenderer
 
     sc = _scene(32)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, device=view_dev) as r:
         a = r.render(64)
-    rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
+    rf = RealtimeFrame(SlangRenderer(sc, device=view_dev))
     for _ in range(24):
         rf.frame()
     assert np.abs(rf.linear().mean((0, 1)) / a.mean((0, 1)) - 1).max() < 0.05
