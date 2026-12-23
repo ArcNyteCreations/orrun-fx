@@ -246,9 +246,10 @@ def export_tiles(t: Terrain, box, tile: int, step: float, out_dir, formats=("exr
                     y = R["y"]
                     pts = _scatter(t, (float(x.min()), float(y.min()), float(x.max()), float(y.max())))
                 files.append(write_usd(out / f"{stem}.usda", R, pts).name)
+            h32 = R["height"].astype(np.float32)  # as the files hold it: rounding may put the top just above the raster's
             meta = {"tile": [ti, tj], "i0": a0, "j0": b0, "samples": n, "step": step, "overlap": overlap,
                     "origin": [a0 * step, b0 * step], "size_m": (n - 1) * step,
-                    "height_min": float(R["height"].min()), "height_max": float(R["height"].max()),
+                    "height_min": float(h32.min()), "height_max": float(h32.max()),
                     "seed": t.seed, "key": t.key(), "files": files, "rows": "north first (EXR/PNG)",
                     "layers": sorted(layer_channels(R))}
             (out / f"{stem}.json").write_text(json.dumps(meta, indent=1))
