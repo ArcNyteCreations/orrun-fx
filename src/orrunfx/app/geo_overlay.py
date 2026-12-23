@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import native
+from ..core.effects import effect_prims, fibre_segments, surface_triangles
 from ..core.geometry import Geometry
 
 MAX_DRAW_POINTS = 2_000_000
@@ -42,6 +43,10 @@ class OverlayMesh:
     # hair and fur (open polylines with a prim "kind"): segments as pairs, one colour per segment (from Cd)
     fibres: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     fibre_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
+    # curves and the outlines of effects (core/effects.py): segments as pairs, a colour each
+    lines: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
+    line_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
+    geo: object = None  # the geometry it draws: Rendered and final renders read its particles, curves and effects
     label: str = ""
     # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
     tri_shape: np.ndarray = field(default_factory=lambda: np.zeros(0, object))
@@ -89,9 +94,9 @@ def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     """The drawable pieces of a geometry, or None when there is nothing to draw."""
     if geo is None or geo.count("point") == 0:
         return None
-    m = OverlayMesh(label=label)
+    m = OverlayMesh(label=label, geo=geo)
     objects = geo.has_attrib("point", "scale") and geo.read("point", "scale").shape[1:] == (3,)
-    rgb = _cd(geo)
+    rgb = point_rgb(geo)
     npts = geo.count("point")
     if not geo.count("prim") and npts > (MAX_CROSSES if objects else MAX_DRAW_POINTS):
         from ..core import stream
@@ -125,7 +130,7 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
         m.fibres, m.fibre_rgb = fibre_segments(geo, len(P))
     elif geo.count("prim"):
-        tris, prim = geo.triangles()
+        tris, prim = surface_triangles(geo)
         keep = (tris < len(P)).all(axis=1) if len(tris) else np.zeros(0, bool)
         tris, prim = (tris[keep], prim[keep]) if len(tris) else (tris, prim)
         m.tris = np.ascontiguousarray(tris, np.uint32)
@@ -135,7 +140,8 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
             _material_runs(m, np.asarray(geo.attrib("prim", "material"), object).reshape(-1)[prim])
         if geo.has_attrib("point", "inside") and np.any(geo.attrib("point", "inside")):
             m.inside = np.ascontiguousarray(np.asarray(geo.attrib("point", "inside"), np.float32)[:len(P)])
-        m.edges = prim_edges(geo, len(P))
+        own = _own_lines(m, geo, len(P))
+        m.edges = prim_edges(geo, len(P), None if own is None else ~own)
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):
         used[geo.vertex_point] = True
@@ -148,6 +154,17 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
         m.crosses = P[loose][:MAX_CROSSES]
         if rgb is not None:
             m.cross_rgb = np.asarray(rgb[:len(P)][loose][:MAX_CROSSES], np.float32)
+
+
+def point_rgb(geo: Geometry):
+    """The colour a point or curve shows: its ``glow`` as bright as a screen gets, else its ``Cd``, or None."""
+    cd = _cd(geo)
+    if not (geo.has_attrib("point", "glow") and geo.read("point", "glow").shape[1:] == (3,)):
+        return cd
+    g = np.maximum(np.asarray(geo.read("point", "glow"), np.float64), 0.0)
+    top = g.max(1, keepdims=True)
+    lit = (g / np.maximum(top, 1.0)) ** (1 / 2.2)
+    return np.where(top > 0.05, lit, 0.5 if cd is None else cd)
 
 
 def _cd(geo: Geometry):
@@ -351,26 +368,6 @@ def _apply(m: OverlayMesh, key, fields: dict, error_px: float) -> None:
     m.stream_key, m.stream_error_px = key, error_px
 
 
-HAIR_RGB = (0.35, 0.22, 0.12)  # a fibre with no Cd: mid brown
-
-
-def fibre_segments(geo: Geometry, npts: int) -> tuple[np.ndarray, np.ndarray]:
-    """Each fibre's segments as pairs of positions, and a colour per segment (its first point's Cd)."""
-    vp = geo.vertex_point
-    ends = geo.prim_start[1:]
-    a = np.arange(len(vp) - 1)
-    last = np.zeros(len(vp), dtype=bool)
-    last[ends - 1] = True
-    a = a[~last[:-1]]
-    pa, pb = vp[a], vp[a + 1]
-    ok = (pa < npts) & (pb < npts)
-    pa, pb = pa[ok], pb[ok]
-    seg = np.ascontiguousarray(np.stack([geo.P[pa], geo.P[pb]], 1).reshape(-1, 3), np.float32)
-    if geo.has_attrib("point", "Cd") and geo.attrib("point", "Cd").shape[1:] == (3,):
-        rgb = np.asarray(geo.attrib("point", "Cd")[pa], np.float32)
-    else:
-        rgb = np.tile(np.asarray(HAIR_RGB, np.float32), (len(pa), 1))
-    return seg, rgb
 
 
 def shade_fibres(seg: np.ndarray, rgb: np.ndarray, eye: np.ndarray, light: np.ndarray, levels: int = 10):
@@ -419,9 +416,59 @@ def shade_fibres(seg: np.ndarray, rgb: np.ndarray, eye: np.ndarray, light: np.nd
     return out
 
 
-def prim_edges(geo: Geometry, npts: int) -> np.ndarray:
-    """Each polygon's and polyline's edges once, as pairs of positions."""
+def _own_lines(m: OverlayMesh, geo: Geometry, npts: int):
+    """The prims drawn in a colour of their own (a mask, or None): effects as their outlines, curves that have a colour
+    or glow. Filled into ``m.lines``."""
+    import json
+
+    fx = effect_prims(geo)
+    glow = point_rgb(geo)
+    curves = ~geo.prim_closed & ~fx if glow is not None else np.zeros(len(fx), bool)
+    if not (fx.any() or curves.any()):
+        return None
+    segs, rgbs = [], []
+    if curves.any():
+        a, b = prim_pairs(geo, npts, curves)
+        segs.append(np.stack([geo.P[a], geo.P[b]], 1).reshape(-1, 3))
+        rgbs.append(0.5 * (glow[a] + glow[b]))
+    if fx.any():
+        text = geo.read("prim", "effect")
+        for s in dict.fromkeys(text[fx]):
+            try:
+                d = json.loads(s)
+            except ValueError:
+                d = {}
+            if d.get("kind") == "stars":  # (a sky has no place)
+                continue
+            e = prim_edges(geo, npts, np.asarray(text == s, bool))
+            if d.get("kind") == "black_hole" and d.get("disk"):  # the two edges of the disk round the horizon
+                for i in np.flatnonzero(text == s):
+                    P = np.asarray(geo.P[geo.prim_points(int(i))], np.float32)
+                    mid = P.mean(0)
+                    for r in (float(d["inner"]), float(d["outer"])):
+                        Q = mid + r * (P - mid)
+                        e = np.concatenate([e, np.stack([Q, np.roll(Q, -1, 0)], 1).reshape(-1, 3)])
+            segs.append(e)
+            c = np.asarray(d.get("colour") or (0.55, 0.75, 1.0), float)
+            rgbs.append(np.tile((c / max(c.max(), 1e-9)) ** (1 / 2.2), (len(e) // 2, 1)))
+    if segs:
+        m.lines = np.ascontiguousarray(np.concatenate(segs), np.float32)
+        m.line_rgb = np.ascontiguousarray(np.concatenate(rgbs), np.float32)
+    return fx | curves
+
+
+def prim_edges(geo: Geometry, npts: int, only: np.ndarray | None = None) -> np.ndarray:
+    """Each polygon's and polyline's edges once (those of the prims in ``only``), as pairs of positions."""
+    a, b = prim_pairs(geo, npts, only)
+    return np.ascontiguousarray(np.stack([geo.P[a], geo.P[b]], 1).reshape(-1, 3), np.float32)
+
+
+def prim_pairs(geo: Geometry, npts: int, only: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """The two points of each edge."""
     starts, ends = geo.prim_start[:-1], geo.prim_start[1:]
+    if only is not None:
+        starts, ends = starts[only], ends[only]
+    shut = geo.prim_closed if only is None else geo.prim_closed[only]
     sizes = ends - starts
     a_list, b_list = [], []
     vp = geo.vertex_point
@@ -431,18 +478,18 @@ def prim_edges(geo: Geometry, npts: int) -> np.ndarray:
         prims = np.nonzero(sizes == k)[0]
         idx = vp[starts[prims][:, None] + np.arange(k)]  # (m, k)
         a, b = idx[:, :-1], idx[:, 1:]
-        closed = geo.prim_closed[prims]
+        closed = shut[prims]
         a_list.append(a.ravel())
         b_list.append(b.ravel())
         if closed.any() and k > 2:
             a_list.append(idx[closed, -1])
             b_list.append(idx[closed, 0])
     if not a_list:
-        return np.zeros((0, 3), np.float32)
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
     a, b = np.concatenate(a_list), np.concatenate(b_list)
     pairs = native.unique_pairs(a, b)
     pairs = pairs[(pairs < npts).all(axis=1)]
-    return np.ascontiguousarray(geo.P[pairs.ravel()], np.float32)
+    return pairs[:, 0], pairs[:, 1]
 
 
 def crosses(points: np.ndarray, size: float) -> np.ndarray:

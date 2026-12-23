@@ -72,10 +72,14 @@ def blackbody_table() -> np.ndarray:
 gas_grids = volume_grids  # the snapshot's gas volume as orrunrender.volume grids (render/orrun.py)
 
 
+def _window(viewport):
+    return viewport.window() if callable(getattr(viewport, "window", None)) else None
+
+
 def render_colour(viewport, look) -> tuple[str, str]:
     """The (view, display) Rendered shows: the scene's Render Settings colour, so the preview looks as the final
     will; the Look's view when the window has no scene."""
-    win = viewport.window() if callable(getattr(viewport, "window", None)) else None
+    win = _window(viewport)
     rs = getattr(getattr(getattr(win, "engine", None), "scene", None), "render", None)
     if rs is not None:
         return str(getattr(rs, "view", "AgX")), str(getattr(rs, "display", "sRGB"))
@@ -127,9 +131,6 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
     if gas is not None:
         from orrunrender.volume import pyro_volume
 
-        if sc.volumes:  # one volume a scene: the simulated smoke wins over the shot's fog
-            sc.volumes.clear()
-            notes.append("fog left out: the smoke is the scene's one volume")
         sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15)), look=gas.get("look", "soot")))
         notes.append("smoke and fire: in the film preview once the view is still (not in the moving frames)")
     return sc, notes
@@ -612,9 +613,13 @@ class RenderedView:
         if snap is not None:
             from .. import final_render as FR
 
+            from ...render.orrun import glare_of
+
             look = FR.render_look(viewport)
+            glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
-                   look, frozenset(getattr(viewport, "hidden", ()) or ()))
+                   getattr(viewport, "overlay_effects", ()),
+                   look, frozenset(getattr(viewport, "hidden", ()) or ()), frozenset([glare] if glare else ()))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
@@ -623,7 +628,9 @@ class RenderedView:
                 def build():
                     from ...render import orrun as O
 
-                    return O.build_scene(shot, width, height)
+                    sc, notes = O.build_scene(shot, width, height)
+                    sc.glare = glare  # the film preview's pictures get the final's glare
+                    return sc, notes
 
                 return build
 

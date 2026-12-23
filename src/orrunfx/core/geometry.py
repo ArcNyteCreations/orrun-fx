@@ -44,6 +44,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import native, rows, spill
+from .gpupoints import Column
 
 CLASSES = ("point", "vertex", "prim", "detail")
 GROUP_CLASSES = ("point", "vertex", "prim")
@@ -89,6 +90,8 @@ def _dtype(type_: str):
 
 
 def _info_of(cls: str, name: str, a: np.ndarray) -> AttribInfo:
+    if isinstance(a, Column):
+        return AttribInfo(cls, name, "float" if a.kind == "f" else "int", a.size)
     if a.dtype == object:
         return AttribInfo(cls, name, "string", 1)
     t = "int" if np.issubdtype(a.dtype, np.integer) else "float"
@@ -112,6 +115,9 @@ class _CowDict(dict):
 
     def __getitem__(self, k):
         v = dict.__getitem__(self, k)
+        if isinstance(v, Column):  # worked out or fetched from the GPU now (core/gpupoints.py)
+            v = v.array()
+            self._shared.add(k)
         if k in self._shared:  # taken, maybe to change it: this geometry's own copy from now on
             v = spill.copy(v)  # on disk when RAM is short (core/spill.py); same bytes
             dict.__setitem__(self, k, v)
@@ -120,6 +126,8 @@ class _CowDict(dict):
 
     def read(self, k):
         v = dict.__getitem__(self, k)
+        if isinstance(v, Column):
+            return v.array()
         return _ro(v) if k in self._shared else v
 
     def __setitem__(self, k, v):
@@ -156,7 +164,7 @@ class _CowDict(dict):
         return {k: self[k] for k in self}
 
     def __reduce__(self):  # pickles (and deep-copies) as a plain dict of its own arrays
-        return (dict, (dict(dict.items(self)),))
+        return (dict, ({k: self.read(k) for k in self},))
 
 
 def _blank(type_: str, size: int, n: int, default=None) -> np.ndarray:
@@ -204,7 +212,7 @@ class Geometry:
     def count(self, cls: str) -> int:
         check_class(cls)
         if cls == "point":
-            return len(self.P)
+            return len(dict.__getitem__(self.attribs["point"], "P"))
         if cls == "vertex":
             return len(self.vertex_point)
         if cls == "prim":
@@ -282,7 +290,7 @@ class Geometry:
 
     def attrib_info(self, cls: str | None = None) -> list[AttribInfo]:
         classes = [check_class(cls)] if cls else CLASSES
-        return [_info_of(c, k, v) for c in classes for k, v in self.attribs[c].items()]
+        return [_info_of(c, k, v) for c in classes for k, v in dict.items(self.attribs[c])]
 
     def add_attrib(self, cls: str, name: str, type: str = "float", size: int = 1, default=None) -> np.ndarray:
         """Create (or replace with a different type) an attribute filled with ``default``. Returns the array."""
