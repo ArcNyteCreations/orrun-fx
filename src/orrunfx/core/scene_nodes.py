@@ -242,8 +242,11 @@ def _shape(G, S, p, ctx):
     return g
 
 
-def stamp(param: str):
-    """A node's key part for the file it reads: its time and size, so a changed file is read again."""
+def stamp(param: str, *more: str):
+    """A node's key part for the file (or files) it reads: its time and size, so a changed file is read again."""
+    if more:
+        each = [stamp(p) for p in (param, *more)]
+        return lambda run, node_id: " ".join(k(run, node_id) for k in each)
 
     def key(run, node_id: str) -> str:
         try:

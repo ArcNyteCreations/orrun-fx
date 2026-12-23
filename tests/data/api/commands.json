@@ -1,5 +1,5 @@
 {
- "api": "1.12",
+ "api": "1.14",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -172,6 +172,12 @@
    "b": "required",
    "garment": "required",
    "stiffness": "optional"
+  },
+  "add_to_window": {
+   "at": "optional",
+   "params": "optional",
+   "part": "required",
+   "window": "required"
   },
   "anim_bake": {
    "end": "optional",
@@ -1213,6 +1219,13 @@
    "position": "optional",
    "size": "optional"
   },
+  "create_force": {
+   "attach_to": "optional",
+   "name": "optional",
+   "position": "optional",
+   "preset": "required",
+   "rotation": "optional"
+  },
   "create_node": {
    "name": "optional",
    "params": "optional",
@@ -1244,6 +1257,16 @@
    "preset": "required",
    "size": "optional",
    "surface": "optional"
+  },
+  "create_window": {
+   "faces": "optional",
+   "follow_camera": "optional",
+   "kind": "optional",
+   "look": "optional",
+   "name": "optional",
+   "position": "optional",
+   "size": "optional",
+   "title": "optional"
   },
   "create_wired_node": {
    "input": "optional",
@@ -2076,6 +2099,7 @@
   "list_bricks": {},
   "list_effects": {},
   "list_fastener_styles": {},
+  "list_force_presets": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"
@@ -2088,6 +2112,7 @@
   "list_sound_materials": {},
   "list_stitch_styles": {},
   "list_weather_presets": {},
+  "list_windows": {},
   "load_scene": {
    "path": "required"
   },
@@ -2143,6 +2168,10 @@
    "node": "required",
    "part": "required",
    "to": "optional"
+  },
+  "move_in_window": {
+   "node": "required",
+   "to": "required"
   },
   "move_network_items": {
    "boxes": "optional",
@@ -3121,6 +3150,9 @@
   "swap_node": {
    "node": "required",
    "type": "required"
+  },
+  "take_from_window": {
+   "node": "required"
   },
   "terrain_build": {
    "cell": "optional",

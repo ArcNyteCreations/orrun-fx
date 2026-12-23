@@ -128,6 +128,7 @@ class EnergySurface:
     level: np.ndarray | None = None  # brightness per vertex (None: 1)
     rest: np.ndarray | None = None  # where the pattern sits, per vertex (None: the vertices)
     normals: np.ndarray | None = None
+    tint: np.ndarray | None = None  # what the colours are multiplied by, per vertex (None: 1)
     seed: int = 0
     lights: bool = True
     lightgroup: str = ""
@@ -155,6 +156,8 @@ class EnergySurface:
             self.normals = (nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-30)).astype(np.float32)
         else:
             self.normals = _rows(self.normals, n, "normals")
+        if self.tint is not None:
+            self.tint = np.maximum(_rows(self.tint, n, "tint"), 0.0)
         self.hits = np.zeros((0, 6), np.float32) if self.hits is None else np.asarray(self.hits, np.float32).reshape(-1, 6)
 
     def rows(self, group: int, hit0: int) -> np.ndarray:
@@ -166,7 +169,19 @@ class EnergySurface:
                          [*self.offset, max(self.rim, 0.0)],
                          [max(self.rim_width, 0.1), self.distortion, group, float(self.seed % 4096)],
                          [len(self.hits), hit0, max(self.contact, 0.0), self.change],
-                         [self.lens, 0.0, 0.0, 0.0]], np.float32)
+                         [self.lens, self.brightest(), 0.0, 0.0]], np.float32)
+
+    def brightest(self) -> float:
+        """The largest number in the tint, which the packed ones are shares of (0: no tint)."""
+        return 0.0 if self.tint is None or not len(self.tint) else max(float(self.tint.max()), 1e-6)
+
+    def packed_tint(self) -> np.ndarray:
+        """The tint per vertex as two floats that hold whole numbers: roots of its shares, 12 bits each (glow.slang
+        energy_tint)."""
+        if self.tint is None:
+            return np.zeros((len(self.vertices), 2), np.float32)
+        q = np.rint(np.sqrt(self.tint / np.float32(max(self.brightest(), 1e-6))) * 4095.0)
+        return np.stack([q[:, 0], q[:, 1] * 4096.0 + q[:, 2]], 1).astype(np.float32)
 
 
 # -- the pattern (glow.slang energy_pattern) ----------------------------------------------------------------------------
@@ -327,6 +342,8 @@ def _samples(glows, energy):
         m = e.rim_width
         side = 1.0 + e.rim * 2.0 / ((m + 1.0) * (m + 2.0))  # the rim's mean over the directions light leaves in
         col = np.asarray(e.colour) + (np.asarray(e.colour2) - np.asarray(e.colour)) * pat[:, None]
+        if e.tint is not None:
+            col = col * e.tint[t].mean(1)
         pw = 2.0 * np.pi * (area * lv * side * e.brightness)[:, None] * col
         n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         flat = np.eye(3) - 0.99 * n[:, :, None] * n[:, None, :]

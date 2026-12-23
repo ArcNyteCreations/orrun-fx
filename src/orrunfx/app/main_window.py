@@ -76,6 +76,8 @@ from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.effect_presets import EFFECTS
+from ..core.window_presets import WINDOWS
+from ..core.windows import LOOKS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
@@ -124,7 +126,7 @@ from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
 from .timeline import TimelineWidget
 from .viewport import Viewport
-from .widgets import Area, AreaHeader, EditorFocus, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
+from .widgets import Area, AreaHeader, EditorFocus, LinesEdit, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
 from .geo_jobs import GeoJobs
 from .worker import SimWorker, Snapshot
 
@@ -134,7 +136,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
-                 "create_zone", "bake_node", "clear_node_bake", "create_effect")
+                 "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -454,7 +456,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "create_zone": "Adding a zone", "create_effect": "Adding an effect",
+              "create_zone": "Adding a zone", "create_effect": "Adding an effect", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
               "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
               "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
@@ -872,6 +874,13 @@ class MainWindow(QMainWindow):
         for key, fx in EFFECTS.items():
             a = self.add_effect_menu.addAction(fx.label, lambda k=key: self.add_effect(k))
             a.setToolTip(fx.help)
+        self.add_window_menu = QMenu("Windows")
+        self.add_window_menu.setIcon(icon("window"))
+        for key, win in WINDOWS.items():
+            looks = self.add_window_menu.addMenu(win.label)
+            looks.menuAction().setToolTip(win.help)
+            for look in LOOKS:
+                looks.addAction(look.capitalize(), lambda k=key, s_=look: self.add_window(k, s_))
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
@@ -884,7 +893,7 @@ class MainWindow(QMainWindow):
         self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
                                      self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
                                      self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -2602,6 +2611,13 @@ class MainWindow(QMainWindow):
     def add_effect(self, kind: str) -> None:
         """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
         self._graph_edit("create_effect", kind=kind)
+
+    def add_window(self, kind: str, look: str = "") -> None:
+        """Add a ready window (docs/WINDOWS.md), upright and turned to who is looking."""
+        eye, at = self.viewport.camera.eye(), self.viewport.camera.target
+        d = [float(a - b) for a, b in zip(eye, at, strict=True)]
+        faces = [d[0], d[1], 0.0] if math.hypot(d[0], d[1]) > 1e-3 else [0.0, -1.0, 0.0]
+        self._graph_edit("create_window", kind=kind, look=look or None, faces=faces)
 
     def add_coupling(self, source: str, target: str) -> None:
         target_frame = self.slider.value()
@@ -4605,6 +4621,8 @@ class MainWindow(QMainWindow):
             *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
               for k, p in FORCE_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
+            *[Entry(f"Add {x.label.lower()} window", "Add", lambda k=k: self.add_window(k), hint=x.help) for k, x in WINDOWS.items() if k != "warning"],
+            Entry("Add warning window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
@@ -4949,6 +4967,8 @@ class MainWindow(QMainWindow):
             self.anim_node = None
             self.selected = self.viewport.selected = None
             self.node_view.select_object(None)
+        if name == "create_window" and origin == "UI" and isinstance(result, dict):
+            self._select_after = result["net"]
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
@@ -5438,7 +5458,13 @@ class MainWindow(QMainWindow):
         for r in scene.coupling:
             self.coupling_list.addItem(f"{r['source']}  ⇄  {r['target']}    {modes.get(r['mode'], r['mode'])}")
         pending = getattr(self, "_select_after", None)
-        if pending and pending in scene.object_names():
+        if pending and pending in ((scene.graph or {}).get("nets") or {}):  # a window: what is in it is on its subnet
+            self._select_after = None
+            self.node_view.select_node(pending)
+            self._on_graph_node(pending)
+            if self.stage is not None and "Lens" not in self.stage_open:
+                QTimer.singleShot(0, self, lambda: self.toggle_drawer("Lens", True))
+        elif pending and pending in scene.object_names():
             self._select_after = None
             self.selected = pending
             self.viewport.selected = pending
@@ -7705,7 +7731,12 @@ class MainWindow(QMainWindow):
         self.slider.keyframes = sorted(frames)
         self.slider.update()
 
-    def _line(self, name, key, value, spec: P.ParamSpec) -> QLineEdit:
+    def _line(self, name, key, value, spec: P.ParamSpec) -> QWidget:
+        if isinstance(spec, P.LinesSpec):
+            t = LinesEdit(str(value), spec.max_len)
+            t.setToolTip(spec.help)
+            t.done.connect(lambda text: self._edit(name, key, None, text))
+            return t
         e = QLineEdit(str(value))
         e.setMaxLength(spec.max_len)
         e.setToolTip(spec.help)
