@@ -125,7 +125,7 @@ In a final, the nearest trees of each kind (14 at most, within 2.5 times their h
 
 Everywhere else there are four levels: close, near, middle, far. Simpler ones have fewer, larger leaves. How much larger, how many twigs, and a slight tint are
 solved so that the plant covers the same part of the picture in the same colour (`python -m orrunfx.plants.match` writes
-`plants/data/levels.json`; run it after a species' numbers change). `tests/plants/test_match.py` holds both within 5 %. A species
+`plants/data/levels.json`; run it after a species' numbers change). `tests/plants/test_plant_match.py` holds both within 5 %. A species
 you made yourself is solved the first time it is drawn far away.
 
 ## Against Blender
