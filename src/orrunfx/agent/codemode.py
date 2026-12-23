@@ -84,7 +84,7 @@ _ALSO = {"box": ("rigid", "object"), "float": ("coupling", "fluid", "density"), 
          "wire": ("connect",), "link": ("connect",), "picture": ("image", "render"), "screenshot": ("image", "capture"),
          "photo": ("render",), "look": ("image",), "see": ("image",), "cloth": ("garment", "pattern"),
          "clothe": ("dress", "garment"), "smoke": ("pyro", "gas"), "fire": ("pyro",), "cloud": ("weather",),
-         "rain": ("weather",), "snow": ("weather",), "storm": ("weather",), "puddle": ("weather",), "brush": ("stroke",),
+         "rain": ("weather",), "snow": ("weather",), "storm": ("weather",), "puddle": ("weather",), "wind": ("force",), "tornado": ("force",), "magnet": ("force",), "brush": ("stroke",),
          "move": ("translate",), "remove": ("delete",), "play": ("step",), "simulate": ("step", "build"),
          "keyframe": ("key",), "animate": ("keyframe",), "material": ("paint", "openpbr")}
 
@@ -176,7 +176,7 @@ def node_matches(query: str, limit: int = 4) -> list[str]:
     """Node types whose name or label match the query's words (help words break ties), best first, as create_node
     lines. Shape and mesh nodes come first when the query is about making something."""
     qw = set(_words(query or ""))
-    words = qw - _STOP - {"node", "wire", "connect"}  # the user's own words: no synonyms here
+    words = qw - _STOP - {"node", "wire", "connect", "render"}  # the user's own words: no synonyms here
     making = bool(qw & _MAKE)
     scored = []
     for name, head, helpw, line in _node_bags():

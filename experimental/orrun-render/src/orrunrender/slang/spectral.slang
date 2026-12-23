@@ -72,6 +72,14 @@ float4 mat_emit4(int m, float4 lam)
     return emit4(kind, e.xyz, e.w, e.x, lam);
 }
 
+// An RGB reflectance at the path's wavelengths: the uplifted primaries' spectra in its mix (as rgb_emit4, no light)
+float4 rgb_refl4(float3 c, float4 lam)
+{
+    float3 dc = float3(dot(R.g_sp[3].xyz, c), dot(R.g_sp[4].xyz, c), dot(R.g_sp[5].xyz, c));
+    return clamp(refl4(R.g_sp[0].xyz, lam) * dc.x + refl4(R.g_sp[1].xyz, lam) * dc.y + refl4(R.g_sp[2].xyz, lam) * dc.z,
+                 float4(0.0), float4(1.0));
+}
+
 // Emission of a linear-rgb texel (the emission tiles): the primaries' spectra weighted to give that rgb (the FR2
 // correction's sp_minv), times D65 scaled to luminance 1 (g_sp[0].w = d65_norm), so its rgb is the texel's
 float4 rgb_emit4(float3 e, float4 lam)

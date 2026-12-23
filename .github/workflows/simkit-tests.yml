@@ -15,8 +15,8 @@ on:
     paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
             "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", "src/orrunfx/flip/**",
             "src/orrunfx/solvers/liquid.py", "tests/flip/**", "src/orrunfx/solid/**", "tests/solid/**",
-            "src/orrunfx/solvers/cloth_unified.py", "src/orrunfx/coupling/**",
-            "tests/coupling/test_material_in_water.py", "tests/coupling/test_sims_together.py", "tests/coupling/test_material_in_air.py",
+            "src/orrunfx/solvers/cloth_unified.py", "src/orrunfx/coupling/**", "src/orrunfx/solvers/forces.py", "src/orrunfx/gas/blow.py",
+            "tests/coupling/test_material_in_water.py", "tests/coupling/test_sims_together.py", "tests/coupling/test_material_in_air.py", "tests/coupling/test_forces.py",
             "src/orrunfx/gas/mixture.py", "src/orrunfx/gas/vk.py", "src/orrunfx/gas/flow_map_stability_gpu.py", "tests/gas/test_flow_map.py", "src/orrunfx/rigid/**", "src/orrunfx/solvers/rigid_slang.py", "tests/rigid/**",
             "src/orrunfx/destruction/bonds.py", "src/orrunfx/render/broken.py", "tests/destruction/test_broken_look.py", "src/orrunfx/hair/solver*.py", "tests/hair/test_hair_engines.py",
             "src/orrunfx/solvers/character.py", "tests/coupling/test_flesh.py", "src/orrunfx/solvers/gas.py", "src/orrunfx/core/effect*.py", "src/orrunfx/core/gpupoints.py",
@@ -45,7 +45,7 @@ jobs:
           - name: together, rigid, hair, flow maps
             tests: >-
               tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py
-              tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/rigid
+              tests/coupling/test_material_in_air.py tests/coupling/test_flesh.py tests/coupling/test_forces.py tests/rigid
               tests/hair/test_hair_engines.py tests/gas/test_flow_map.py tests/destruction/test_broken_look.py
           - name: energy effects  # every effect reaches the final picture (docs/EFFECTS.md)
             tests: tests/render/test_effects.py tests/render/test_orrun.py tests/core/test_effect_nodes.py tests/core/test_effect_presets.py

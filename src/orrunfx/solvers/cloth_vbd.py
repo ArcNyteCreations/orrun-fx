@@ -30,6 +30,8 @@ from __future__ import annotations
 import math
 
 import newton
+from typing import Any
+
 import numpy as np
 import warp as wp
 
@@ -237,6 +239,8 @@ def _quat(deg) -> wp.quat:
 
 # -- the solver -----------------------------------------------------------------------
 class ClothSolver:
+    ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
+
     def __init__(
         self,
         name: str = "cloth",
@@ -927,6 +931,8 @@ class ClothSolver:
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device=self.device)  # fmt: skip
+        if getattr(self, "_wind", None) is not None:
+            self._press_wind()
         if self._all_asleep() or self._all_held():
             return  # every piece sleeps (or is frozen) and nothing near moves (checked each frame): nothing to solve
         self.state_0.clear_forces()
@@ -1030,6 +1036,74 @@ class ClothSolver:
         wp.launch(_set_mirrors, colliders.count, [ids, q, qd, self._base_q, self._base_qd], device=self.device)
         self._tau = 0.0
 
+    def set_forces(self, field) -> None:
+        """Feel the scene's force objects (docs/FORCES.md)."""
+        self._wind = field
+        self._wind_at = -1.0
+        self._wind_rows = self._force_rows(field)
+
+    def _force_rows(self, field) -> np.ndarray:
+        """The row of weights of each particle, by the garment or strap it belongs to."""
+        model: Any = self.model
+        out = np.zeros(model.particle_count, np.int64)
+        for name, o in self.objects.items():
+            if o.get("kind") in ("garment", "strap"):
+                out[o["start"] : o["start"] + o["count"]] = field.row(name)
+        return out
+
+    def _press_wind(self) -> None:
+        """Once per handover: the wind's push on each triangle, by its angle to it, and what acts on the cloth's mass, as
+        forces on the surface's points."""
+        from ..coupling.forces import FEELS, kick, slip_at
+
+        field, who = self._wind, FEELS["cloth"]
+        if field.time == self._wind_at:
+            return
+        since, self._wind_at = field.time - self._wind_at, field.time
+        air = field.has_air(who) and self.air_drag > 0
+        x, v, tris, _ = self.surface()
+        ids = self._surface_points().numpy()
+        rows = self._wind_rows[ids]
+        pull = field.has_pull(who, rows)
+        if not air and not pull:
+            self.set_surface_forces("force", None)
+            return
+        x, v = np.asarray(x, float), np.asarray(v, float)
+        out = np.zeros_like(x)
+        if pull:
+            dt = since if 0.0 < since < 0.1 else 1.0 / 576.0
+            model: Any = self.model
+            out += (model.particle_mass.numpy()[ids] / dt)[:, None] * (kick(v, field.act(x, v, who, rows), dt) - v)
+        if not air:
+            self.set_surface_forces("force", out)
+            return
+        a, b, c = (x[tris[:, k]] for k in range(3))
+        n = np.cross(b - a, c - a)
+        twice = np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+        n /= twice[:, None]
+        mid = (a + b + c) / 3.0
+        row = rows[tris[:, 0]]
+        u, w = field.wind(mid, who, rows=row)
+        w = w * field.dry(mid)
+        # the solver's own drag holds the cloth to still air; this turns it into drag to the wind, times its grip
+        push = w[:, None] * u - np.maximum(w - 1.0, 0.0)[:, None] * v[tris].mean(1)
+        square = (push * n).sum(1)[:, None] * n
+        slip = slip_at(field.recs, mid, who, field.weights(row))
+        f = self.air_drag * (square + 0.1 * (1.0 - slip)[:, None] * (push - square)) * (twice / 6.0)[:, None]
+        for k in range(3):
+            np.add.at(out, tris[:, k], f)
+        self.set_surface_forces("force", out)
+
+    def _surface_points(self) -> Any:
+        """The particles of ``surface()``'s points, in its order."""
+        if getattr(self, "_surface_ids", None) is None:
+            ids = [np.arange(o["start"], o["start"] + o["count"]) for n, o in self.objects.items()
+                   if o.get("kind") in ("garment", "strap") and not n.startswith("__")]  # fmt: skip
+            self._surface_ids = wp.array(index32(np.concatenate(ids), "cloth surface ids") if ids
+                                         else np.zeros(0, np.int32),
+                                         dtype=wp.int32, device=self.device)  # fmt: skip
+        return self._surface_ids
+
     def set_surface_forces(self, source: str, forces) -> None:
         """Forces [N] from another solver on the cloth surface, one per point of ``surface()`` (garment and strap
         vertices, same order), applied as a lagged external force at every substep until the next handover
@@ -1039,13 +1113,7 @@ class ClothSolver:
         if forces is None or len(forces) == 0:
             self._surface_forces.pop(source, None)
             return
-        if getattr(self, "_surface_ids", None) is None:
-            ids = [np.arange(o["start"], o["start"] + o["count"]) for n, o in self.objects.items()
-                   if o.get("kind") in ("garment", "strap") and not n.startswith("__")]  # fmt: skip
-            self._surface_ids = wp.array(index32(np.concatenate(ids), "cloth surface ids") if ids
-                                         else np.zeros(0, np.int32),
-                                         dtype=wp.int32, device=self.device)  # fmt: skip
-        n = self._surface_ids.shape[0]
+        n = self._surface_points().shape[0]
         if isinstance(forces, wp.array):
             f = forces if forces.device == self._surface_ids.device else forces.to(self._surface_ids.device)
             host = None

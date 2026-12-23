@@ -35,10 +35,12 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from ..anim import keys as _K
+from ..coupling.forces import lengths
 from ..coupling.sim_scene import PAIRS
-from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
+from ..scene.scene import (Breakable, FluidBlock, ForceObject, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank, Weather)
 from . import animation as A
+from . import instances, scene_view
 from . import params as P
 from .geometry import GeometryError
 from .params import ParamSpec
@@ -92,16 +94,17 @@ class Bundle:
     mpm_bodies: tuple[MpmBody, ...] = ()
     liquid_bodies: tuple[LiquidBody, ...] = ()  # water (FLIP liquid solver)
     weathers: tuple[Weather, ...] = ()  # clouds, rain, snow (weather solver)
+    forces: tuple[ForceObject, ...] = ()  # wind, vortex, magnet (force solver)
 
     def objects(self) -> tuple:
         return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair,
-                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies, *self.weathers)
+                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies, *self.weathers, *self.forces)
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
             source: Callable | None = None, mpm_domain: Callable | None = None,
             mpm_body: Callable | None = None, liquid: Callable | None = None,
-            weather: Callable | None = None) -> Bundle:
+            weather: Callable | None = None, force: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
             tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
@@ -115,6 +118,7 @@ class Bundle:
             tuple(mpm_body(b) for b in self.mpm_bodies) if mpm_body else self.mpm_bodies,
             tuple(liquid(b) for b in self.liquid_bodies) if liquid else self.liquid_bodies,
             tuple(weather(w) for w in self.weathers) if weather else self.weathers,
+            tuple(force(f) for f in self.forces) if force else self.forces,
         )
 
     @staticmethod
@@ -124,7 +128,7 @@ class Bundle:
 
 
 _BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
-                  "mpm_domains", "mpm_bodies", "liquid_bodies", "weathers")
+                  "mpm_domains", "mpm_bodies", "liquid_bodies", "weathers", "forces")
 assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
@@ -224,6 +228,8 @@ class Ctx:
     fps: float = 24.0
     dt: float | None = None  # seconds one step covers inside a simulation zone (core/zones.py); else one frame
     iteration: int = 0  # the pass of the innermost for-each or repeat zone this cook is in (0 outside zones)
+    view: dict | None = None  # the render camera, when a node of the graph reads it (core/scene_view.py)
+    final: bool = False  # cooked for the final picture, not for the viewport
 
     @property
     def time(self) -> float:
@@ -495,6 +501,7 @@ def _transform(ctx, inputs, p):
                                   ground_size=w.ground_size * s, ground_cell=w.ground_cell * s,
                                   patch_size=w.patch_size * s, trigger_radius=w.trigger_radius * s,
                                   trigger_height=w.trigger_height * s),
+        force=lambda f: replace(f, position=f.position if f.attach_to else pt(f.position), **{k: getattr(f, k) * s for k in lengths(f)}),
     )}  # fmt: skip
 
 
@@ -513,7 +520,7 @@ def _array(ctx, inputs, p):
     if src.tanks or src.gas_domains or src.mpm_domains:
         raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
                          "the Array")
-    boxes, fluids, breakables, gas, mpm, liquid, makers = [], [], [], [], [], [], list(src.makers)
+    boxes, fluids, breakables, gas, mpm, liquid, forces, makers = [], [], [], [], [], [], [], list(src.makers)
     used = {o.name for o in src.objects()}
 
     def name(n: str, i: int) -> str:
@@ -539,8 +546,9 @@ def _array(ctx, inputs, p):
         mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
         liquid += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off))
                    for b in src.liquid_bodies]
+        forces += [replace(f, name=name(f.name, i), position=_add(f.position, off)) for f in src.forces]
     return {"objects": Bundle(tuple(boxes), tuple(fluids), (), tuple(makers), tuple(breakables),
-                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid))}
+                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid), forces=tuple(forces))}
 
 
 @node("randomize", "Randomize", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
@@ -878,6 +886,18 @@ def _weather(ctx, inputs, p):
     return {"objects": Bundle(weathers=(w,), makers=((ctx.node_id, ctx.node_id),))}
 
 
+# -- force objects: wind, vortex, magnet (docs/FORCES.md) --------------------------------------------
+_FORCE_DEFAULTS = {f: getattr(ForceObject("x"), f) for f in P.SPECS["force"]}
+
+
+@node("force", "Force", "source", "geometry", outputs=[OBJ_OUT], makes="force",
+      params=P.SPECS["force"], defaults=_FORCE_DEFAULTS, summary="{type}")
+def _force(ctx, inputs, p):
+    """Wind, a vortex, a magnet, a push, a spring... at a place in the scene, named after the node. Through the Force Solver every
+    simulation near it feels it: solid bodies, cloth, hair, sand, water, smoke. Its keyframes play while they run."""
+    return {"objects": Bundle(forces=(ForceObject(ctx.node_id, **p),), makers=((ctx.node_id, ctx.node_id),))}
+
+
 # -- solvers and output -------------------------------------------------------------------------
 _SOLVER_IN = [Socket("objects", "objects", multi=True), Socket("coupled in", "coupling", multi=True)]
 _SOLVER_OUT = [Socket("state", "solver"), Socket("coupled out", "coupling")]
@@ -918,6 +938,11 @@ node("weather_solver", "Weather Solver", "solver", "filter", inputs=_SOLVER_IN, 
      help="Simulates the one Weather wired into it: moist air and clouds, what falls from them, and the ground "
           "getting wet or snowed on.",
      summary="Simulates the weather wired into it")(_solver("weather"))
+
+node("force_solver", "Force Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="force",
+     help="Moves the Force objects wired into it (wind, vortex, magnet, push, spring...) through the shot and gives them to every other "
+          "solver in the scene; nothing else has to be wired.",
+     summary="Gives the forces wired into it to every simulation")(_solver("force"))
 
 
 _SIM_SCENE_DEFAULTS = {**dict.fromkeys(PAIRS, True), "handovers": 0}
@@ -961,6 +986,7 @@ class Cooked:
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
     weathers: list[Weather] = field(default_factory=list)
+    forces: list[ForceObject] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
     sim_scene: dict | None = None  # Scene.sim_scene, from a Sim Scene node
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
@@ -981,6 +1007,7 @@ class Cooked:
         scene.mpm_bodies = list(self.mpm_bodies)
         scene.liquid_bodies = list(self.liquid_bodies)
         scene.weathers = list(self.weathers)
+        scene.forces = list(self.forces)
         # modeled solids from files live in the scene itself until meshes travel on the graph's wires
         mine = {b.name for b in self.breakables}
         scene.breakables = list(self.breakables) + [b for b in scene.breakables
@@ -1485,7 +1512,7 @@ class Graph:
         return False
 
     def _free_spot(self, t: NodeType) -> list[float]:
-        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
+        x = {"source": 0.0, "geometry": 0.0, "field": 0.0, "value": -130.0, "text": -130.0, "material": 0.0, "attribute": 130.0, "modify": 130.0, "solver": 260.0,
              "output": 520.0}.get(t.category, 130.0)
         if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
             x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
@@ -1693,6 +1720,9 @@ class Graph:
                 st["summary_parts"] = self.summary_parts(k)
             st["summary"] = "".join(text for text, _ in st["summary_parts"])
             vals = run.values.get(k)
+            if vals is not None and self.type_of(k).name == "text_warning" and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
+                st["note"] = str(g.read("detail", "note")[0])  # what a Warn node has to say
+                st["summary_parts"], st["summary"] = [[st["note"], True]], st["note"]
             if vals is not None:
                 st["counts"] = {o: c for o, v in vals.items() if (c := node_story.output_counts(v))}
             key = run.keys.get(k)
@@ -1726,7 +1756,7 @@ class Graph:
             groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
                       "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair,
                       "mpm": (*b.mpm_domains, *b.mpm_bodies), "liquid": b.liquid_bodies,
-                      "weather": b.weathers}
+                      "weather": b.weathers, "force": b.forces}
             mine = groups[kind]
             other = [o for k, objs in groups.items() if k != kind for o in objs]
             if other:
@@ -1758,9 +1788,11 @@ class Graph:
                     res.liquid_bodies.append(o)
                 elif isinstance(o, Weather):
                     res.weathers.append(o)
+                elif isinstance(o, ForceObject):
+                    res.forces.append(self._play_keys(o, res))
                 else:
                     (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
-            for t in (b.tanks if kind not in ("gas", "hair", "weather") else ()):  # the gas has no tank (its domain is its box)
+            for t in (b.tanks if kind not in ("gas", "hair", "weather", "force") else ()):  # the gas has no tank (its domain is its box)
                 if t not in tanks:
                     tanks.append(t)
         if len(tanks) > 1:
@@ -1780,6 +1812,60 @@ class Graph:
                 rule = {"source": node_kind[e["from"]], "target": node_kind[e["to"]], "mode": e["mode"]}
                 if (rule["source"], rule["target"]) not in [(r["source"], r["target"]) for r in res.coupling]:
                     res.coupling.append(rule)
+
+    def _play_keys(self, f: ForceObject, res: Cooked) -> ForceObject:
+        """A force with its node's keyframes on it, which it plays while the simulation runs."""
+        maker = res.makers[f.name]
+        n = self.nodes.get(maker, {})
+        root = f.name
+        while n.get("type") != "force" and root.rpartition(".")[2].isdigit():  # an array's copy (wind.001) plays the first one's
+            root = root.rpartition(".")[0]
+            n = self.nodes.get(root, {})
+        if n.get("type") != "force":
+            return f
+        if n.get("expr"):
+            res.warnings.append(f"{maker}: expressions of a force are read once, at the first frame; keyframe it to change it "
+                                "during the shot")
+        keys = {}
+        starts = {name: float(self._start(n, name)[0]) for name in lengths(f)}
+        grown = {name: getattr(f, name) / at for name, at in starts.items() if at}  # by a later node that scaled the force
+        for chan, k in n.get("anim", {}).items():
+            name = A.split_channel(chan)[0]
+            if chan in n.get("expr", {}):
+                continue
+            if name == "position" and tuple(getattr(f, name)) != tuple(self._start(n, name)):
+                res.warnings.append(f"{maker}: its position is keyframed and moved by a later node; the keyframes are left out")
+                continue
+            keys[chan] = copy.deepcopy(k)
+            if name in starts:  # one that starts at 0 says nothing of the scale: the others do
+                by = grown.get(name, next(iter(grown.values()), 1.0))
+                if abs(by - 1.0) > 1e-9:
+                    self._scale_keys(keys[chan], by)
+        return replace(f, anim=keys) if keys else f
+
+    @staticmethod
+    def _scale_keys(keys: list, by: float) -> None:
+        from ..anim.keys import value
+
+        for i, k in enumerate(keys):
+            if isinstance(k, dict):
+                k["v"] = value(k) * by
+                for h in ("hl", "hr"):
+                    if h in k:
+                        k[h] = [k[h][0], k[h][1] * by]
+            else:
+                keys[i] = [k[0], k[1] * by, *k[2:]]
+
+    @staticmethod
+    def _start(n: dict, name: str):
+        """A parameter's value at frame 0, by the node's own number and keyframes."""
+        v = n["params"][name]
+        out = list(v) if isinstance(v, (list, tuple)) else [v]
+        for chan, k in n.get("anim", {}).items():
+            base, comp = A.split_channel(chan)
+            if base == name and k:
+                out[comp or 0] = A.evaluate_keys(k, 0.0)
+        return out
 
     # -- description -------------------------------------------------------------------------------
     def describe(self) -> dict:
@@ -1802,7 +1888,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "text", "material") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1888,7 +1974,8 @@ class _Run:
             frame = self.frame if t.time_dependent or (t.timed is not None and t.timed(n["params"])) else None
             extra = KEY_EXTRA.get(t.name)
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
-                               *(() if extra is None else (extra(self, node_id),))], sort_keys=True)
+                               *(() if extra is None else (extra(self, node_id),)),
+                               *scene_view.key_part(t.name, t.category, self.g.data)], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
@@ -1938,12 +2025,15 @@ class _Run:
                 continue
             got = [value_of(e["from"])[e["out"]] for e in self.incoming(node_id, s.name)]
             got += self.given.get((node_id, s.name), [])
+            if s.type == "geometry" and t.name not in instances.TAKES:
+                got = [instances.real(v) for v in got]
             inputs[s.name] = got if s.multi else (got[0] if got else None)
         p = {n: (tuple(v) if isinstance(v, list) else v) for n, v in self.params_of(node_id).items()}
         try:
             if self.g.nodes[node_id].get("flags", {}).get("bypass"):
                 return _bypassed(t, inputs)
-            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it), inputs, p)
+            data = self.g.data
+            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final"))), inputs, p)
         except GeometryError as e:  # an attribute or group a node needs is missing, etc.
             raise GraphError(f"node {node_id!r}: {e}") from None
 
@@ -2085,24 +2175,29 @@ def graph_from_scene(scene: Scene) -> dict:
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
     for w in getattr(scene, "weathers", []):
         g.add_node("weather", w.name, {f: getattr(w, f) for f in P.SPECS["weather"]}, [0.0, 0.0])
+    for f in getattr(scene, "forces", []):
+        g.add_node("force", f.name, {k: getattr(f, k) for k in P.SPECS["force"]}, [0.0, 0.0])
+        if f.anim:
+            g.nodes[f.name]["anim"] = copy.deepcopy(f.anim)
     tank = g.add_node("tank", free("tank"), {"lo": scene.tank.lo, "hi": scene.tank.hi}, [0.0, 0.0]) if scene.tank else None
     gas = (*scene.gas_domains, *scene.gas_sources)
     mpm = (*getattr(scene, "mpm_domains", []), *getattr(scene, "mpm_bodies", []))
     liquid = tuple(getattr(scene, "liquid_bodies", []))
     weather = tuple(getattr(scene, "weathers", []))
+    forces = tuple(getattr(scene, "forces", []))
     kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas),
-                               ("mpm", mpm), ("liquid", liquid), ("weather", weather))
+                               ("mpm", mpm), ("liquid", liquid), ("weather", weather), ("force", forces))
              if objs or any(k in (r["source"], r["target"]) for r in scene.coupling)]
     solver = {k: g.add_node(f"{k}_solver", free(f"{k}_solver"), pos=[0.0, 0.0]) for k in kinds}
     # fresh source nodes into their solver: valid by construction, so skip connect()'s checks,
     # which scan every wire and made building a 10k-object graph quadratic
     for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas"),
-                    (mpm, "mpm"), (liquid, "liquid"), (weather, "weather")):
+                    (mpm, "mpm"), (liquid, "liquid"), (weather, "weather"), (forces, "force")):
         g.links.extend({"from": o.name, "out": "objects", "to": solver[k], "in": "objects"} for o in objs)
     if kinds:
         out = g.add_node("output", free("output"), pos=[0.0, 0.0])
         for k in kinds:
-            if tank and k not in ("gas", "weather"):
+            if tank and k not in ("gas", "weather", "force"):
                 g.connect(tank, "objects", solver[k], "objects")
             g.connect(solver[k], "state", out, "solvers")
     for r in scene.coupling:
@@ -2169,6 +2264,17 @@ from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, mas
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
+from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
+from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
+from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
+from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
+from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
+from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
+from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
+from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
+from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
+from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
