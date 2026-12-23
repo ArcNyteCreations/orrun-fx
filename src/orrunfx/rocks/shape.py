@@ -69,14 +69,14 @@ def _rot(deg_z: float, deg_x: float) -> np.ndarray:
     return rz @ rx
 
 
-def smax(a, b, k: float):
+def smax(a, b, k):
     if k <= 0:
         return np.maximum(a, b)
     h = np.maximum(k - np.abs(a - b), 0) / k
     return np.maximum(a, b) + h * h * k * 0.25
 
 
-def smin(a, b, k: float):
+def smin(a, b, k):
     return -smax(-a, -b, k)
 
 
@@ -169,7 +169,7 @@ class Rock:
             self.neck = min(self.neck, 0.14 * min(self.dim[0] / 2, self.dim[2]))
         self.cut = min(self.cut, 0.45 * self.neck) if not self.fragment else self.cut
         self.grid = None
-        if self.joint.min() > 0 and not self.columns:  # large blocks, and small ones broken out of their faces
+        if np.min(self.joint) > 0 and not self.columns:  # large blocks, and small ones broken out of their faces
             self.grid = [self._blocks(1.0, 1), self._blocks(0.38, 2)]
 
     # -- parts ------------------------------------------------------------------------------------------------------
@@ -275,10 +275,9 @@ class Rock:
     def _fragment(self, p, h) -> np.ndarray:
         n, o = self.planes
         k = 0.9 * self.worn * float(o.min())
-        d = None
-        for i in range(len(n)):
-            e = p @ n[i].astype(np.float32) - np.float32(o[i])
-            d = e if d is None else smax(d, e, k)
+        d = p @ n[0].astype(np.float32) - np.float32(o[0])
+        for i in range(1, len(n)):
+            d = smax(d, p @ n[i].astype(np.float32) - np.float32(o[i]), k)
         if self.spec.form == "pebble" or self.worn > 0.6:  # rolled in a river: towards an ellipsoid
             u = 1.0 if self.spec.form == "pebble" else (self.worn - 0.6) / 0.4 * 0.7
             r = np.sqrt(((p / h) ** 2).sum(1))
@@ -318,7 +317,7 @@ class Rock:
         lean[1, 0] = r.normal(0, 0.55 * self.t.irregular)
         to = self.frame.astype(np.float64) @ lean  # q = p @ to
         back_ = np.linalg.inv(to)
-        h = 0.2 * float(g.min())
+        h = 0.2 * float(np.min(g))
         P = mid @ back_
         d = self.body(P.astype(np.float32)).astype(np.float64)
         near = np.abs(d) < 1.8 * np.linalg.norm(g)
@@ -337,9 +336,9 @@ class Rock:
         n = G + ax * r.uniform(0.5, 2.5, (len(G), 1)) + r.normal(0, 0.10, G.shape)
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         thick = self.neck
-        back = r.random(len(mid)) ** 2 * 0.45 * g.min()
+        back = r.random(len(mid)) ** 2 * 0.45 * np.min(g)
         gone = r.random(len(mid)) < 0.55 * self.spec.missing
-        back += gone * r.uniform(0.5, 1.1, len(mid)) * g.min() * (0.5 + self.spec.missing)
+        back += gone * r.uniform(0.5, 1.1, len(mid)) * np.min(g) * (0.5 + self.spec.missing)
         back = np.minimum(back, 0.3 * thick)
         gap = r.random(len(mid)) ** 3  # most cracks are shut, a few stand open
         f32 = np.float32
@@ -364,11 +363,11 @@ class Rock:
         """The blocks at points: each the part of its cell behind its own face, joined to the solid rock no crack reaches."""
         g = B["g"]
         lam = np.float32(1 / (2.6 * g.max()))
-        q = p + np.float32(0.26 * g.min()) * np.stack(
+        q = p + np.float32(0.26 * np.min(g)) * np.stack(
             [N.smooth(p * lam + self.off + 7.0 * a, self.spec.seed + 40 + a) for a in range(3)], 1)  # cracks are never straight
         q = q @ B["to"]
-        open_ = np.float32(self.t.crack * self.spec.crack * (0.5 + self.spec.wear) * 1.6 * g.min())
-        k = np.float32((0.05 + 0.3 * self.worn) * g.min())
+        open_ = np.float32(self.t.crack * self.spec.crack * (0.5 + self.spec.wear) * 1.6 * np.min(g))
+        k = np.float32((0.05 + 0.3 * self.worn) * np.min(g))
         out = np.full(len(p), np.inf, np.float32)
         # a neighbour's block is at least as far as the crack to it: only points nearer to that crack than to what they
         # have found so far need to look (the answer is the same as looking at all eight)
@@ -394,7 +393,7 @@ class Rock:
                     # far from its face's plane a block follows the body itself
                     face = np.where(B["near"][c], np.maximum(face, d0[at]), d0[at])
                     out[at] = np.minimum(out[at], smax(box, face, k))
-        return np.minimum(out, d0 + np.float32(min(1.3 * g.min(), 0.32 * self.neck)))
+        return np.minimum(out, d0 + np.float32(min(1.3 * np.min(g), 0.32 * self.neck)))
 
     def _column(self, p, d0) -> np.ndarray:
         """Cooling columns: cells of a jittered triangle lattice, each broken off at its own height, standing or
@@ -448,7 +447,7 @@ class Rock:
             d = self._column(p, d)
         elif self.grid is not None:
             big = self._jointed(p, d, self.grid[0])
-            d = np.maximum(big, self._jointed(p, d, self.grid[1]) - np.float32(0.1 * self.joint.min()))
+            d = np.maximum(big, self._jointed(p, d, self.grid[1]) - np.float32(0.1 * np.min(self.joint)))
         if self.cut > 0 and len(self.hard) > 1:
             i, u, th = self.bed(p)
             soft = 1 - self.hard[i]
@@ -461,7 +460,7 @@ class Rock:
         s, t = self.spec, self.t
         p = np.asarray(p, np.float32)
         out = np.zeros(len(p), np.float32)
-        top = max(self.scale if self.fragment else min(self.scale, 4 * max(self.joint.max(), 0.3)), 4 * cell) * 0.8
+        top = max(self.scale if self.fragment else min(self.scale, 4 * max(np.max(self.joint), 0.3)), 4 * cell) * 0.8
         if self.rough_size > 0:
             out += np.float32(self.rough_size) * N.rough(p + self.off, s.seed + 101, top, 2.5 * cell, t.hurst, t.facet)
         size = t.pits * s.pits * self.scale
@@ -483,7 +482,7 @@ class Rock:
         pad = 0.18 * self.spec.deform * self.scale + 2.5 * self.rough_size + 0.03 * self.scale
         h = self.dim / 2 * (1 + np.abs(np.asarray(self.spec.skew))) + pad
         if not self.fragment:
-            h = h + 0.5 * (self.joint.max() if self.joint.size else 0)
+            h = h + 0.5 * (np.max(self.joint) if self.joint.size else 0)
         return -h, h
 
 

@@ -75,7 +75,7 @@ def camera_way(scene) -> list[np.ndarray]:
     if not rows:
         return []
     R = np.array(rows)
-    return [_thin(r) for r in np.split(R, _cuts(scene, R))]
+    return [_thin(r) for r in np.split(R, _cuts(R))]
 
 
 def _frames(scene) -> tuple[int, int]:
@@ -92,14 +92,7 @@ def _frames(scene) -> tuple[int, int]:
     return (int(math.floor(min(ks))), int(math.ceil(max(ks)))) if ks else (1, 1)
 
 
-def _cuts(scene, R: np.ndarray) -> list[int]:
-    try:
-        from ..core import render_camera as RC
-
-        got = RC.cut_frames(scene)
-        return [int(np.searchsorted(R[:, 0], f)) for f in got if R[0, 0] < f <= R[-1, 0]]
-    except (ImportError, AttributeError):
-        pass
+def _cuts(R: np.ndarray) -> list[int]:
     if len(R) < 3:
         return []
     step = np.linalg.norm(np.diff(R[:, 1:4], axis=0), axis=1)

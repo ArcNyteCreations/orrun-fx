@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict
+from typing import Any
 
 from ..fields import ground as FG
 from ..rocks import group as RG
@@ -113,15 +114,17 @@ def _rock(ctx, inputs, p):
     """A rock from its geology: a body, cracked into blocks, layered, worn, broken rough and covered with scanned
     rock, soil, moss, lichen and snow. The result is a solid field model, so it cuts, breaks and works with the sims."""
     try:
-        spec = RockSpec(**{k: (tuple(float(v) for v in p[k]) if k in ("size", "skew") else p[k])
-                           for k in RockSpec.__dataclass_fields__})
+        kw: dict[str, Any] = {k: (tuple(float(v) for v in p[k]) if k in ("size", "skew") else p[k])
+                              for k in RockSpec.__dataclass_fields__}
+        spec = RockSpec(**kw)
     except ValueError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     return make(ctx, spec, _look(p), float(p["cell"]), p)
 
 
 def _look(p) -> RockLook:
-    return RockLook(**{k: (tuple(float(v) for v in p[k]) if k == "tint" else p[k]) for k in RockLook.__dataclass_fields__})
+    kw: dict[str, Any] = {k: (tuple(float(v) for v in p[k]) if k == "tint" else p[k]) for k in RockLook.__dataclass_fields__}
+    return RockLook(**kw)
 
 
 @node("rock_preset", "Rock Preset", "terrain", "field", outputs=[FIELD_OUT],

@@ -6,12 +6,14 @@ from __future__ import annotations
 import functools
 import os
 
+from typing import Any
+
 import numpy as np
 
 from . import patterns
 from .fmath import bicubic, fcos, fsin, smoothstep
 
-DEFAULTS = {"path": "", "center": (0.0, 0.0), "width": 1000.0, "height": 100.0, "midlevel": 0.0, "angle": 0.0, "repeat": False,
+DEFAULTS: dict[str, Any] = {"path": "", "center": (0.0, 0.0), "width": 1000.0, "height": 100.0, "midlevel": 0.0, "angle": 0.0, "repeat": False,
             "edge": 0.1, "blur": 0.0, "mix": "add", "amount": 1.0}
 
 

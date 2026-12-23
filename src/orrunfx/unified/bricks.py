@@ -50,6 +50,7 @@ import json
 import os
 import shutil
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 import numpy as np
@@ -319,7 +320,7 @@ def steepest(apron: np.ndarray, band: float) -> float:
                     n = d.shape[other] - 1
                     d = np.maximum(np.take(d, range(n), other), np.take(d, range(1, n + 1), other))
             g += d * d
-        top = max(top, float(g.max(initial=0)))
+        top = max(top, float(np.max(g, initial=0)))
     return float(np.sqrt(top)) * 2.0 * band / 255.0
 
 
@@ -350,8 +351,10 @@ class BrickStore:
     # of each curve} rest-space crease and nail-fold curves
     recipe: dict = field(default_factory=dict)
     # the scanned layers its ``ground`` voxel channel mixes on the surface (fields/ground.py Surface); None = none
-    ground: object | None = None
+    ground: Any = None
     edge_angle: float | None = None  # the threshold the sharp-edge cells were found with (None: no edge data)
+    terrain_tile: Any = None  # terrain: the tile's heights, for the map card (terrain/ground.py ``build``)
+    view_store: Any = None  # terrain: makes the one plain store the Solid view traces
 
     # -- building ---------------------------------------------------------------------------------------------------
     def cell_at(self, level: int) -> float:

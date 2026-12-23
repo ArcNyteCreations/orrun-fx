@@ -144,7 +144,7 @@ def drop_crumbs(store, vol: _Volume, share: float = 0.02, limit: int = 80_000_00
         return 0
     size = np.bincount(lab.ravel())
     size[0] = 0
-    small = size < share * size.max()
+    small = size < share * int(np.max(size))
     small[0] = False
     if not small.any():
         return 0

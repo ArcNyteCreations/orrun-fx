@@ -31,6 +31,7 @@ SHOTS = {
     "cliff": ("granite_peaks", ("face", 32.0), "clear_noon", 50.0),
     "wide": ("red_canyon", ("at", (-1450.0, -200.0, 330.0), (0.0, 130.0, 150.0)), "golden_hour", 42.0),
 }
+FAILURES: list = []  # what the open window said went wrong
 TILE = {"wide": (3072.0, 4.0), "cliff": (512.0, 1.0)}  # tile size and far cell, else 256 m at 2 m
 CLIP = int(os.environ.get("ORRUNFX_CLIP_FRAMES", "48"))
 
@@ -77,15 +78,15 @@ def stand(t, how: tuple) -> tuple:
     x, y, z, s, gx, gy = heights(t, 90.0, 3.0)
     if kind == "walk":
         near = np.hypot(x, y) + 400.0 * np.clip(s - 0.12, 0, None)  # the easiest ground near the middle
-        i = np.unravel_index(near.argmin(), near.shape)
+        i = np.unravel_index(int(np.argmin(near)), near.shape)
         px, py = float(x[i]), float(y[i])
         far = np.hypot(x - px, y - py) > 30.0
-        j = np.unravel_index(np.where(far, z, -1e9).argmax(), z.shape)
+        j = np.unravel_index(int(np.argmax(np.where(far, z, -1e9))), z.shape)
         a = math.atan2(float(y[j]) - py, float(x[j]) - px)
         eye = (px, py, h(px, py) + v[0])
         tx, ty = px + v[1] * math.cos(a), py + v[1] * math.sin(a)
         return eye, (tx, ty, h(tx, ty) + 0.25 * v[0])
-    i = np.unravel_index(np.where(np.hypot(x, y) < 70, s, 0).argmax(), s.shape)  # face
+    i = np.unravel_index(int(np.argmax(np.where(np.hypot(x, y) < 70, s, 0))), s.shape)  # face
     d = np.array([gx[i], gy[i]]) / max(float(s[i]), 1e-6)
     px, py = float(x[i]), float(y[i])
     ex, ey = px - v[0] * d[0] + 0.35 * v[0] * d[1], py - v[0] * d[1] - 0.35 * v[0] * d[0]
@@ -165,8 +166,7 @@ def window(frames: int = 2):
     w = MainWindow(end_frame=frames)
     w.resize(1600, 1000)
     w.show()
-    w.failures = []
-    w.worker.failed.connect(w.failures.append)
+    w.worker.failed.connect(FAILURES.append)
     _wait(app, 2.0)
     return app, w
 
@@ -198,9 +198,9 @@ def rendered(app, w, samples: float = 20.0, most: float = 1500.0) -> None:
 
 
 def close(w) -> int:
-    w.failures[:] = [f for f in w.failures if "scene is empty" not in f]  # there is nothing to simulate here
-    print("failures", w.failures, flush=True)
-    n = len(w.failures)
+    failures = [f for f in FAILURES if "scene is empty" not in f]  # there is nothing to simulate here
+    print("failures", failures, flush=True)
+    n = len(failures)
     w.stop()
     w.cancel_cook()
     w.close()
@@ -259,6 +259,7 @@ def clip() -> int:
     os.environ["ORRUNFX_SHOT_SPP"] = os.environ.get("ORRUNFX_CLIP_SPP", "96")
     for f in frames:
         c = camera_at(w.engine.scene, f)
+        assert c is not None
         aim(w.viewport.camera, c["eye"], c["target"], c["fov"])
         seen.add(id(w.engine.field(w.engine.scene.graph["display"])))
         film(w, f"clip_{f:03d}")

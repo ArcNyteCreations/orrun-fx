@@ -22,6 +22,7 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -106,11 +107,12 @@ class Sheet:
     def __init__(self, t: Terrain, spec: GroundSpec, cells: list[float]):
         self.t, self.spec, self.cells = t, spec, cells  # rings then the far cell
         cut = [s for s in t.stages if s["kind"] == "cliffs"]
-        self.cliffs = Cliffs(t, cut[-1]) if cut else None
-        self.lines = spec.lines() if spec.path is not None else None
+        self.cliffs: Any = Cliffs(t, cut[-1]) if cut else None
+        self.lines = spec.lines() if spec.path is not None else []
         self.reach = [spec.radius * 2**k for k in range(len(cells) - 1)] + [np.inf]
         self.box = None  # the whole region being built (x0, y0, x1, y1), when known: its cliffs are then read once
-        self._skin, self._lock, self._content = None, threading.Lock(), None
+        self._skin: Any = None  # (the region it covers, its skin); False: none fits
+        self._lock, self._content = threading.Lock(), None
         self._read_here: OrderedDict[tuple, Future] = OrderedDict()
 
     def skin(self, x0, x1):
@@ -123,7 +125,7 @@ class Sheet:
                 if hold:
                     a, b = np.array(self.box[:2], float), np.array(self.box[2:], float)
                     R = self.reach[hold[-1]] + 2 * BRICK * self.cells[hold[-1]]
-                    if np.isfinite(R) and self.lines is not None:
+                    if np.isfinite(R) and self.lines:
                         a = np.maximum(a, np.min([p.min(0) - R for p, _ in self.lines], axis=0))
                         b = np.minimum(b, np.max([p.max(0) + R for p, _ in self.lines], axis=0))
                     big = BRICK * self.cells[-1] * 8  # room for the coarse bricks that reach past the edge
@@ -225,6 +227,16 @@ class Sheet:
             out["D"] = d.reshape(h.shape)
         return out
 
+    def sub(self, k: int, s: int, i0: int, j0: int, nx: int, ny: int) -> dict:
+        """Fields of ring ``k`` at every ``s``-th sample (its coarser levels): the ring of that cell where there is one."""
+        lv = int(math.log2(s))
+        if k + lv < len(self.cells):
+            return self.raw(k + lv, i0 // s, j0 // s, nx, ny)
+        far = len(self.cells) - 1
+        q = s // 2 ** (far - k)  # past the far cell: its own samples, thinned
+        f = self.raw(far, i0 // s * q, j0 // s * q, (nx - 1) * q + 1, (ny - 1) * q + 1)
+        return {n: v[::q, ::q] for n, v in f.items()}
+
     def _patches(self, W, X, Y, c: float) -> np.ndarray:
         """Grass and sand worn through to soil and stones in uneven spots, as the ground outdoors is."""
         W, amount = W.copy(), self.spec.patches
@@ -296,7 +308,7 @@ def _columns(sh: Sheet, k: int, box, hole: bool = True) -> np.ndarray:
         return np.zeros((0, 2), np.int64)
     I, J = np.meshgrid(np.arange(a[0], b[0]), np.arange(a[1], b[1]))
     ij = np.stack([I.ravel(), J.ravel()], 1).astype(np.int64)
-    if sh.lines is None or (far and not hole):
+    if not sh.lines or (far and not hole):
         return ij
     d = sh.away((ij[:, 0] + 0.5) * c, (ij[:, 1] + 0.5) * c)
     keep = np.ones(len(ij), bool)
@@ -488,27 +500,13 @@ def _beside(sh: Sheet, F: dict, u, xyz, inside, cl: float, skin) -> np.ndarray:
     return got
 
 
-def _sub(self: Sheet, k: int, s: int, i0: int, j0: int, nx: int, ny: int) -> dict:
-    """Fields of ring ``k`` at every ``s``-th sample (its coarser levels): the ring of that cell where there is one."""
-    lv = int(math.log2(s))
-    if k + lv < len(self.cells):
-        return self.raw(k + lv, i0 // s, j0 // s, nx, ny)
-    far = len(self.cells) - 1
-    q = s // 2 ** (far - k)  # past the far cell: its own samples, thinned
-    f = self.raw(far, i0 // s * q, j0 // s * q, (nx - 1) * q + 1, (ny - 1) * q + 1)
-    return {n: v[::q, ::q] for n, v in f.items()}
-
-
-Sheet.sub = _sub
-
-
 def _number(b: np.ndarray) -> np.ndarray:
     """One integer a brick."""
     b = b.astype(np.int64) + (1 << 20)
     return (b[:, 0] << 42) | (b[:, 1] << 21) | b[:, 2]
 
 
-def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> object:
+def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> Any:
     from ..unified.bricks import BrickStore, Level, morton
 
     c = sh.cells[k]
@@ -571,7 +569,7 @@ def _foot(st) -> float:
         return float(lo[2])
     zs = np.unique(ij[:, 2])
     wide = np.array([np.prod(np.ptp(ij[ij[:, 2] == z][:, :2], axis=0) + 1.0) for z in zs])
-    k = int(wide.argmax())
+    k = int(np.argmax(wide))
     while k > 0 and wide[k - 1] >= 0.7 * wide.max():  # down to where it narrows, whatever foot is under that
         k -= 1
     z = st.origin[2] + (zs[k] + 0.5) * BRICK * st.cell
@@ -586,13 +584,13 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
     t, sp = sh.t, sh.spec
     lo = np.array([st.bounds()[0] for st in stores], np.float64)
     hi = np.array([st.bounds()[1] for st in stores], np.float64)
-    big = (hi - lo).max(1)
+    big = np.max(hi - lo, axis=1)
     broad = np.array([_foot(st) for st in stores])
     out: list[list] = [[] for _ in stores]
     for si, s in enumerate(t.stages):
         if s["kind"] != "scatter":
             continue
-        most = float(big.max()) * float(s.get("scale", (0.6, 1.4))[1])
+        most = float(np.max(big)) * float(s.get("scale", (0.6, 1.4))[1])
         seen = next((k for k in range(len(sh.cells) - 1, -1, -1) if most >= 2 * sh.cells[k]), None)
         if seen is None:
             continue
@@ -616,7 +614,7 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
         size = pts["pscale"]
         L = point_layers(t, pos[:, 0], pos[:, 1], 0.25)
         z = L["height"]
-        if sh.lines is not None:
+        if sh.lines:
             d = sh.away(pos[:, 0], pos[:, 1])
             k = np.minimum(np.searchsorted(np.array(sh.reach), d, side="right"), len(sh.cells) - 1)
         else:

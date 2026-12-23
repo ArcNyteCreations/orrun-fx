@@ -38,8 +38,10 @@ def _sums(x, y, wx, wy, f: float, cell: float, seed: int, salt: int, use_native:
     radius = cell
     if native.wants("phasor_sums", use_native):
         a = np.broadcast_arrays(x, y, wx, wy)
-        re, im = native._core.phasor_sums(*(np.ascontiguousarray(v, np.float64).ravel() for v in a), float(f), float(cell),
-                                          (seed * 0xC2B2AE3D + salt * 0x27D4EB2F) & 0xFFFFFFFF)
+        core = native._core
+        assert core is not None
+        re, im = core.phasor_sums(*(np.ascontiguousarray(v, np.float64).ravel() for v in a), float(f), float(cell),
+                                  (seed * 0xC2B2AE3D + salt * 0x27D4EB2F) & 0xFFFFFFFF)
         return re.reshape(a[0].shape), im.reshape(a[0].shape)
     cx, cy = np.floor(x / cell), np.floor(y / cell)
     ix, iy = cx.astype(np.int64), cy.astype(np.int64)

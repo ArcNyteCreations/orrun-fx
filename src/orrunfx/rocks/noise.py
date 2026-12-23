@@ -86,7 +86,9 @@ def _waves(p, waves: list, use_native: bool | None = None) -> np.ndarray:
     if native.wants("rock_waves", use_native):
         w = np.array([(v[0], v[1], v[2], v[4]) for v in waves], np.float32).reshape(-1, 4)
         add = np.array([(salt(v[3]), salt(v[5])) for v in waves], np.uint32).reshape(-1, 2)
-        return native._core.rock_waves(p, *(np.ascontiguousarray(w[:, k]) for k in range(4)), add)
+        core = native._core
+        assert core is not None
+        return core.rock_waves(p, *(np.ascontiguousarray(w[:, k]) for k in range(4)), add)
     out = np.zeros(len(p), np.float32)
     for inv, shift, facet, s0, soft, s1 in waves:
         q = p * np.float32(inv) + np.float32(shift)

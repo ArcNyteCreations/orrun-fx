@@ -16,6 +16,8 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from typing import Any
+
 import numpy as np
 
 from ..core import native
@@ -24,7 +26,7 @@ from ..rocks.shape import smax
 from ..rocks.types import TYPES
 from .fmath import bilinear, smoothstep
 
-DEFAULTS = {"rock": "sandstone", "block": 3.0, "depth": 0.6, "slope": 42.0, "fallen": 0.4, "ledges": 1.0, "crack": 1.0,
+DEFAULTS: dict[str, Any] = {"rock": "sandstone", "block": 3.0, "depth": 0.6, "slope": 42.0, "fallen": 0.4, "ledges": 1.0, "crack": 1.0,
             "rough": 1.0, "strength": 1.0}
 SLIVER = 0.3  # a block whose middle stands this far before its face (of its own half width) falls out whole
 SOFT = 9.0  # degrees either side of the slope they start at
@@ -297,11 +299,13 @@ class Cliffs:
             return ground
         if skin.mesh.engine != "core" or not native.wants("cliff_cut", use_native):
             return self._cut(p, ground, m, skin, c)
+        core, mesh = native._core, skin.mesh._impl
+        assert core is not None and isinstance(mesh, core.MeshBvh)
         p, ground, m = (np.ascontiguousarray(v, np.float64) for v in (p, ground, m))
         while True:
             slot = skin.slot  # before ``got`` (Skin.fill)
-            d, missing = native._core.cliff_cut(
-                p, ground, m, *self._numbers(c), skin.mesh._impl, skin.n, (skin.c, skin.a.tolist(), skin.size.tolist()),
+            d, missing = core.cliff_cut(
+                p, ground, m, *self._numbers(c), mesh, skin.n, (skin.c, skin.a.tolist(), skin.size.tolist()),
                 slot, skin.got.reshape(-1))
             if not len(missing):
                 return d

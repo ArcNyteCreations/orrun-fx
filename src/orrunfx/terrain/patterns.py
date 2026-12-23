@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import functools
 
+from typing import Any
+
 import numpy as np
 
 from .fmath import fcos, fsin, hash2, rehash, smoothstep, unit
@@ -21,7 +23,7 @@ BASES = ("gradient", "value", "voronoi_f1", "voronoi_f2", "voronoi_f3", "voronoi
 MIXES = ("add", "subtract", "multiply", "max", "min", "difference", "replace", "absolute", "screen", "modulo")
 FALLOFFS = ("none", "x", "y", "both", "round")
 
-DEFAULTS = {"type": "fbm", "basis": "gradient", "amplitude": 1.0, "scale": 30.0, "octaves": 4, "dimension": 1.0,
+DEFAULTS: dict[str, Any] = {"type": "fbm", "basis": "gradient", "amplitude": 1.0, "scale": 30.0, "octaves": 4, "dimension": 1.0,
             "lacunarity": 2.0, "offset": 1.0, "gain": 2.0, "distortion": 0.0, "hard": False, "bias": "sine", "sharp": 1.0,
             "seed": 0, "move": (0.0, 0.0), "stretch": (1.0, 1.0), "angle": 0.0, "invert": False, "lift": 0.0,
             "lowest": -1e5, "highest": 1e5, "mix": "add", "amount": 1.0, "falloff": "none", "falloff_width": 0.25, "level": 0.0}
@@ -143,13 +145,14 @@ def _fractal(kind: str, x, y, s: dict, seed: int, step: float) -> np.ndarray:
         else:
             total, norm = total + a * v, norm + a
         f *= lac
+    total = np.asarray(total)
     if kind in ("multifractal",):
         return np.clip(total - 1.0, -1, 2)
     if kind in ("hetero", "hybrid"):
         return total * 0.5 - 0.5 * off
     if kind == "ridged_multi":
-        return total / max(norm * max(off, 0.1) ** 2, 1e-9) * 2 - 1
-    return total / norm
+        return np.asarray(total / max(norm * max(off, 0.1) ** 2, 1e-9) * 2 - 1)
+    return np.asarray(total / norm)
 
 
 def _wave(t, kind: str):
