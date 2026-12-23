@@ -62,7 +62,7 @@ def test_thin_air_puts_a_cool_flame_out():
 
 
 def test_soot_glows_in_the_flame_and_turns_to_smoke_when_cold():
-    rich = _still(4.0, temperature=1500.0, burnt=0.3, steps=5)
+    rich = _still(4.0, temperature=1500.0, burnt=0.3, steps=20)  # 0.2 s: about how long gas stays in a fire's core
     assert 0.5 < rich["flame"].max() < 12.0
     bed = _still(8.7, temperature=900.0, burnt=0.54, steps=50)
     assert bed["flame"].max() < 0.01  # fuel that has not caught yet holds no soot

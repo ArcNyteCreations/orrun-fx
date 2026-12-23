@@ -83,8 +83,9 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
   coefficients and takes the difference from the last steps' pressure (Dodd and Ferrante 2014, `gas_light_push`). A hot ball
   let go in still air takes off at 1.25 g (its weight says 1.14 g in endless air, 1.16 g in the test's box), against 0.55 g
   without it (`tests/gas/test_light_gas.py`).
-- **Soot** forms in hot fuel short of air, burns off at the edge and where the fuel has just run out, and turns to smoke once it stops glowing. It radiates
-  its heat away, which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
+- **Soot** forms in hot fuel short of air, burns off at the edge and where the fuel has just run out, and turns to smoke once it stops glowing. It burns
+  off at 150 a second at 1800 K and slower where cooler (Nagle and Strickland-Constable), so tips glow on. It radiates
+  part of its heat away (`radiation` 0.3 of the thin-gas rate, since soot sheets are far thinner than a voxel), which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
 - **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
   1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.
 - **Gates** (`gas/fire_gate.py`, `fire_gpu.py` on a GPU): height `0.235 Q^0.4 - 1.02 D` (Heskestad), puffing

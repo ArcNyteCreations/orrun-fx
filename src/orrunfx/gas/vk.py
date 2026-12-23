@@ -660,9 +660,9 @@ class VkOxygenCombustion:
     max_temperature: float = 2250.0  # rise of fuel and air in perfect proportion [K]
     soot: float = 0.4  # share of the soot that escapes the flame and stays as smoke
     expansion: float = 1.0  # 1 = the real swelling of heated gas
-    soot_rate: float = 300.0  # ppm/s in hot fuel short of air
-    soot_burn: float = 400.0  # 1/s in fresh hot air
-    radiation: float = 1.0
+    soot_rate: float = 60.0  # ppm/s in hot fuel short of air
+    soot_burn: float = 150.0  # 1/s at 1800 K where there is air
+    radiation: float = 0.3  # share of the thin-gas loss: a voxel holds sheets of soot far thinner than itself
 
     def __call__(self, solver, pl: Plan, dt: float) -> None:
         g = solver.cg

@@ -126,10 +126,13 @@ def _real(**kw) -> dict:
 # Fires that burn with oxygen (Pyro Preset v5): the domain's changes, and each source's. ``fire_power`` is what such a
 # fire gives off (kW), which sets its height (Heskestad; gas/fire_gate.py checks it).
 REAL_FIRES: dict[str, tuple[dict, dict]] = {
-    "campfire": (_real(voxel_size=0.0125), {"size": (0.15, 0.15, 0.04), "center": (0.0, 0.0, 0.04), "fire_power": 60.0, "temperature": 900.0,
-                                            "noise": 0.3, "noise_size": 0.05}),
-    "torch": (_real(voxel_size=0.004), {"shape": "box", "size": (0.035, 0.035, 0.02), "center": (0.0, 0.0, 0.05),
-                                        "fire_power": 5.0, "temperature": 900.0, "noise": 0.3, "noise_size": 0.02}),
+    # a thin, patchy bed under slightly restless air: an even one in still air draws into a single column
+    "campfire": (_real(voxel_size=0.0125, turbulence=4.0, turbulence_size=0.2),
+                 {"size": (0.17, 0.17, 0.0125), "center": (0.0, 0.0, 0.0125), "fire_power": 60.0, "temperature": 900.0,
+                  "noise": 1.0, "noise_size": 0.1}),
+    "torch": (_real(voxel_size=0.004, turbulence=3.0, turbulence_size=0.06),
+              {"shape": "box", "size": (0.05, 0.05, 0.01), "center": (0.0, 0.0, 0.05), "fire_power": 5.0,
+               "temperature": 900.0, "noise": 1.0, "noise_size": 0.03}),
     "candle": (_real(voxel_size=0.001, vorticity=0.0, soot=0.0),
                {"size": (0.004, 0.004, 0.004), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
     "wreckage_fire": (_real(voxel_size=0.05, soot=1.0), {"fire_power": 2000.0, "temperature": 900.0, "density": 0.0}),

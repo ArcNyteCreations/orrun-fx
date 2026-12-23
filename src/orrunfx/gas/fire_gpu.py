@@ -55,11 +55,12 @@ def profile(s, steps: int = 6) -> dict:
         s.r.timing = None
 
 
-CAMP = dict(q_kw=60.0, size=(0.15, 0.15, 0.04), box=(0.6, 2.0))
+CAMP = dict(q_kw=60.0, size=(0.17, 0.17, 0.0125), box=(0.6, 2.0), noise=1.0, noise_size=0.1)  # as in presets.REAL_FIRES
 CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is the air's
-    "camp_fast": dict(**CAMP, dx=0.025, split=True),
-    "camp_patchy": dict(**CAMP, dx=0.025, split=True, noise=1.0, noise_size=0.1),
-    "torch_fast": dict(q_kw=5.0, size=(0.035, 0.035, 0.02), dx=0.008, box=(0.3, 1.2), noise_size=0.02, split=True),
+    "camp_still": dict(**CAMP, dx=0.025, split=True),
+    "camp_fast": dict(**CAMP, dx=0.025, split=True, turbulence=4.0),
+    "torch_fast": dict(q_kw=5.0, size=(0.05, 0.05, 0.01), dx=0.008, box=(0.3, 1.2), noise=1.0, noise_size=0.03,
+                       turbulence=3.0, split=True),
     "candle": dict(q_kw=0.07, size=(0.004, 0.004, 0.004), dx=0.002, split=True, box=(0.03, 0.12), shape=0, vorticity=0.0,
                    noise=0.0, smoke=0.0, temperature=900.0),
 }
