@@ -57,6 +57,74 @@ renders and the Blender export (`pyro.json`). It never changes the sim. Pyro Pre
 candle and 30 for the torch, which brings both to the campfire's 0.4, divided by the preset's scale so a flame looks
 the same at any size, and never below 1, so larger fires draw as in version 3 (`gas/presets.py` `flame_brightness`).
 
+Pyro Preset version 5 leaves this behind for the campfire, torch, candle and wreckage fire: they burn with oxygen
+(next section), and their soot's own temperature and amount set the glow, so `flame_brightness` is 1.
+
+### Burning with oxygen
+
+`GasDomain.combustion: oxygen` (the Gas Domain v4 default; "simple" is every older scene) burns fuel only where it
+meets air and stops when the air runs out (`VkOxygenCombustion`, `gas_burn_air` in `gas.slang`). Nothing about oxygen
+is left to the artist: a fire is sized by its **power**. A Gas Source's `fire_power` (kW) makes it a fuel bed that gives
+off hot gas of wood's richness just fast enough to carry that power, and the height follows (Heskestad).
+
+- **Channels.** `fuel` (one unit heats its own gas by `heat` K), `burnt` (the share of the air used up; 0 is fresh air, so
+  empty tiles need no filling), `flame` (soot, parts per million by volume), `temperature`, `density` (smoke).
+  Temperature, fuel and burnt are shares of the gas and ride on its **mass**, which is carried as a field of its own
+  (`mass`, `gas_advect_mass`, `gas_diffuse_mass`): cold air weighs five times what a flame does, so equal volumes of the two
+  make mostly air. Averaging by volume made heat from nothing (170 kW in the plume of a 60 kW fire) and flames twice too tall.
+- **Swelling.** Gas swells until its mass at its temperature fills its voxel (`gas_fill_space`), which takes in burning,
+  radiation and mixing at once.
+- **The bed** gives off exactly its power as hot gas, whatever air blows through it (`gas_bed`); embers relight it on its own
+  fuel. A box-shaped bed with full `noise` is patchy and dies away towards a round, ragged rim (`bed_taper`) at the same
+  total power, so its flames don't stand on a bright rectangle. `tests/gas/test_light_gas.py` holds heat plus unburnt fuel to within 3 % of what was fed in.
+- **Burning.** `min(fuel, what the air can burn)` at FDS's mixing rate (the fastest of molecular mixing, subgrid eddies
+  and buoyancy across a voxel), out below 13.5 % oxygen when cool.
+- **Hot gas is light** (`GasSettings.light_gas`): a pressure slope pushes gas at 1500 K five times as hard as cold air, which
+  is what rolls a fire's edge into puffs; gas of one density only stands as a column. The projection keeps constant
+  coefficients and takes the difference from the last steps' pressure (Dodd and Ferrante 2014, `gas_light_push`). A hot ball
+  let go in still air takes off at 1.25 g (its weight says 1.14 g in endless air, 1.16 g in the test's box), against 0.55 g
+  without it (`tests/gas/test_light_gas.py`).
+- **Soot** forms in hot fuel short of air, burns off at the edge and where the fuel has just run out, and turns to smoke once it stops glowing. It burns
+  off at 150 a second at 1800 K and slower where cooler (Nagle and Strickland-Constable), so tips glow on. It radiates
+  part of its heat away (`radiation` 0.3 of the thin-gas rate, since soot sheets are far thinner than a voxel), which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
+- **Smoke** is the share of escaping soot set by `soot`, and it does not feed back on the flame. The campfire at 0.2 gives
+  off 0.38 m^2 of smoke a second; dry wood gives about 0.65 (1.5 % of its mass as soot, 8.7 m^2/g, 13 MJ/kg), a share of
+  0.35. The presets are set by eye (owner 2026-12-23):
+  0.05 for the campfire, 0.08 for the torch, 0.6 for the wreckage fire, none for the candle. Turn `soot` up for damp wood or burning
+  plastic.
+- **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
+  1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.
+- **Gates** (`gas/fire_gate.py`, `fire_gpu.py` on a GPU): height `0.235 Q^0.4 - 1.02 D` (Heskestad), puffing
+  `1.5 / sqrt(D)` Hz, candle 2 to 4 cm and 1600 to 2100 K. `fire_gpu.py` burns the presets as they ship and fails
+  when height or puffing is more than 25 % off.
+- **Against footage** (FIRESENSE wood fires, Zenodo 836749): rims and bodies have the colours of the real ones; the
+  brightest parts stay less yellow (green/red 0.63 to 0.78 against 0.98 to 1.01), as those cameras overexpose them, and
+  the edges are smoother than a real log fire's.
+- It runs on the simkit engine only. Without a Vulkan device the domain falls back to simple burning, with a note.
+
+### Fine fire over coarser air
+
+`GasDomain.air: fast` (what the ready-made fires use; a new Gas Domain starts on `full`) solves the air and its pressure on voxels twice `voxel_size`, and smoke,
+heat, fuel, air and soot on `voxel_size` (the split of Wētā's Kora, Stomakhin et al. 2026). The pressure solve is about four
+fifths of a step, and it has an eighth of the voxels. The swirls the coarse air cannot hold are put back as a
+divergence-free noise as strong as its subgrid energy says (`GasSettings.detail`, `gas_swirl`), carried along by the hot
+gas. A fan or jet only a few voxels wide is too small for the coarse air: one 2.4 voxels in radius moved hair half as far
+as it does with `full`, so use `full` where such a push matters. In code: `solver.cg` is the grid the channels live on, `solver.grid` the air's; without a split they are one object.
+
+With the split, one fine tile of still gas stays awake round the fire and the air keeps the full `pad`. The awake tiles are
+chosen again only once the fastest gas could have crossed half that margin, or a source has moved or changed size (`_tiles_hold`).
+A graphics card drops to idle clocks between small dispatches, so the same step can take several times as long on a card
+with little else to do: compare timings only beside the clocks `fire_gpu.py` prints.
+
+Seconds a frame to simulate and show in the app at Detail 1, RTX 4080, 2026-12-23 (version 4 of the preset beside it):
+
+| Fire | Version 5 | Version 4 |
+|---|---|---|
+| Campfire | 0.77 | 0.74 |
+| Torch | 0.61 | 0.53 |
+| Candle | 0.50 | 0.43 |
+| Wreckage fire | 0.50 | 0.97 |
+
 ### Turbulence and plume gates
 
 A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and
@@ -215,8 +283,35 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   temperature, buoyancy,
   smoke weight, vorticity, dissipation, cooling, wind, CFL and the most steps per frame; combustion
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, flame brightness, expansion) and turbulence (strength, size).
+  Time and forces: `time_scale` (slow motion), `min_steps`, `gravity_scale`, `flame_vorticity` (extra swirl where it burns).
+  Look only, the sim is the same: `smoke_color`, `smoke_opacity`, `smoke_scatter` (which way smoke throws light), `flame_tint`.
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
-  noise, start and end frames, and `attach_to` (a rigid or animated box it rides on).
+  noise, start and end frames, and `attach_to` (a rigid or animated box it rides on). Mode `remove` takes gas away;
+  `push_out` blows outward from the shape and `ride_push` is the share of a moving source's speed the gas picks up.
+- The defaults of all of these leave older scenes as they were. Flame vorticity and `push_out` need the simkit engine.
+
+### Next to Blender's settings
+
+Compared with the Blender manual's pages on gas domains, flows, effectors and the Principled Volume (December 2026). We have
+its resolution, time scale, step limits, border sides, gravity, buoyancy by density and heat, vorticity, dissolve, burn
+rate, flame smoke and vorticity, noise, start and end frames, inflow, outflow and one-off gas, initial velocity, and the
+volume shader's color, density, anisotropy, blackbody and emission. Fires sized in kW and burning with oxygen have no
+counterpart there. What Blender has and we do not yet:
+
+| Blender | Here |
+| --- | --- |
+| Guides: another domain or an effector steers the flow | No guiding |
+| Emit from any mesh, a vertex group, a texture or particles | Spheres, boxes and burning solids, broken up by noise |
+| Force field weights per type, effector collections | Wind and turbulence on the domain, no weights |
+| Smoke color per source, mixing in the air | One color per domain |
+| Linear dissolve | Exponential only (Blender's "Slow") |
+| Lowest flame temperature as a setting | Set by the burning itself |
+| Sampling substeps for emitters and colliders, planar meshes, surface thickness | One sample per step |
+| Cache compression, precision and frame offset | One fixed cache format |
+| Several gas domains in a scene | One |
+
+A body pushed by the gas feels it at the gas's own speed when `time_scale` is not 1.
+Force objects blow at their speed in the gas's own time too, as the domain's wind does.
 
 ## Presets, nodes and agent commands
 
@@ -226,6 +321,9 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   same, only slower), and keeps the voxel count unless `detail` changes it.
 - Nodes: **Gas Domain** (sides: ground, open, walls), **Gas Source**, **Pyro Preset** (makes a domain named
   after the node plus its sources) and **Gas Solver**. One gas domain per scene for now.
+- A Pyro Preset (version 5) has its own controls: smoke, fire strength, turbulence, speed, wind, flame brightness, flame
+  tint and smoke colour. The first four and the brightness are factors, 1 is the preset as made. A candle is clean at
+  1 and smokes above it. Everything else is on the Gas Domain and Gas Source nodes it can be replaced with.
 - MCP group `gas`: `list_pyro_presets`, `create_pyro`, `export_gas_vdb`. `create_object` also takes
   `gas_domain` and `gas_source`, and `set_coupling` takes mode `field` (cloth in the gas).
 - In the app: the command palette lists "Add <preset> (smoke and fire)"; the outliner has a Smoke and Fire

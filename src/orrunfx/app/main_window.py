@@ -260,12 +260,16 @@ PANELS = {
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
                     ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
-                   ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
-                   ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
-                             "expansion", "flame_brightness")),
-                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps", "pad", "max_tiles"))),
+                   ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling",
+                            "gravity_scale", "time_scale")),
+                   ("Fire", ("combustion", "air", "ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
+                             "expansion", "flame_vorticity")),
+                   ("Look", ("look", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_brightness", "flame_tint")),
+                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "min_steps", "max_steps", "pad",
+                               "max_tiles"))),
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
-                   ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
+                   ("Emits", ("fire_power", "density", "temperature", "fuel", "velocity", "push_out",
+                              "ride_push", "mode")),
                    ("Breakup", ("noise", "noise_size"))),
     "force": (("Force", ("type", "on", "position", "rotation", "attach_to", "radius")),
               ("Air (wind, vortex, turbulence)", ("speed", "shape", "reach", "spread", "grip", "stir", "slip")),
@@ -6204,6 +6208,12 @@ class MainWindow(QMainWindow):
         lay.addWidget(b)
         return row
 
+    def _pyro_preset_of(self, name: str) -> str | None:
+        """The Pyro Preset node that makes this gas domain or source. The domain has the node's own name."""
+        maker = self.engine.describe_graph().get("makers", {}).get(name, name)
+        node = self.engine.scene.graph["nodes"].get(maker)
+        return maker if node is not None and node["type"] == "pyro_preset" else None
+
     def _fill_params(self, name: str) -> None:
         obj = self.engine.get_object(name)
         kind, solver = obj["kind"], obj["solver"]
@@ -6213,7 +6223,19 @@ class MainWindow(QMainWindow):
             self._title_row(SOLVER_ICON.get(solver, "mesh_cube"), f"solver.{solver}" if solver in SOLVER_ICON
                             else "text", name, kind.replace("_", " "))  # fmt: skip
         maker = self.engine.describe_graph().get("makers", {}).get(name, name)
-        if maker != name:  # a copy made by a node: its values are the node's to change
+        preset = self._pyro_preset_of(name)
+        if preset:  # a ready-made fire or smoke: its own controls, live; what they come to is shown below them
+            node = self.engine.get_node(preset)
+            panel = PropPanel("Ready-made effect")
+            self._rows(panel, node["type"], NODE_OWNER + preset, self._values_now(preset, node["params"]),
+                       list(G.type_for(node).params), G.type_for(node).params)
+            self.params_layout.addWidget(panel)
+            note = QLabel("The settings below are worked out from these. To set them one by one, use Gas Domain and "
+                          "Gas Source nodes instead.")
+            note.setObjectName("faint")
+            note.setWordWrap(True)
+            self.params_layout.addWidget(note)
+        elif maker != name:  # a copy made by a node: its values are the node's to change
             note = QLabel(f"Made by node “{maker}”. Select that node in the node editor to change it.")
             note.setObjectName("faint")
             note.setWordWrap(True)
@@ -6237,7 +6259,7 @@ class MainWindow(QMainWindow):
                 plain = self.engine.scene.graph["nodes"][name]["params"]
                 obj = {**obj, **{k: v for k, v in self._values_now(name, plain).items() if k in obj}}
             self._rows(panel, kind, name, obj, keys)
-            panel.body.setEnabled(maker == name)
+            panel.body.setEnabled(maker == name and not preset)
             self.params_layout.addWidget(panel)
         rig_lens.fill(self, name, obj)  # Pose section for a character
         live = PropPanel("Live")
@@ -8582,7 +8604,7 @@ class MainWindow(QMainWindow):
         kind = obj["kind"]
         words = "character" if kind == "mesh_collider" and obj.get("source") else kind.replace("_", " ")
         maker = self.engine.describe_graph().get("makers", {}).get(name, name)
-        if maker != name:  # a node's copy: its values are the node's to change (the Lens says so)
+        if maker != name or self._pyro_preset_of(name):  # a node's: its values are the node's to change (the Lens says so)
             return f"{words} · made by {maker}", []
         if self._anim_node_of(name):  # an animated object shows its values on the current frame
             plain = self.engine.scene.graph["nodes"][name]["params"]

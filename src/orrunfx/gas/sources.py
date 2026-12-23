@@ -41,12 +41,15 @@ def coverage(g: GridView, shape: int, xf: wp.transform, size: wp.vec3, p: wp.vec
 @wp.kernel
 def k_emit_scalar(g: GridView, f: wp.array(dtype=float), shape: int, xf: wp.transform, size: wp.vec3,
                   amount: float, mode: int, dt: float, noise: float, noise_freq: float, seed: int, time: float):
-    """mode 0 ("max"): f = max(f, amount * coverage); mode 1 ("add"): f += amount * coverage * dt."""
+    """mode 0 ("max"): f = max(f, amount * coverage); mode 1 ("add"): f += amount * coverage * dt;
+    mode 2 ("remove"): f fades to nothing with coverage."""
     n, i, j, k = voxel_of(g, wp.tid())
     c = coverage(g, shape, xf, size, cell_centre(g, i, j, k), noise, noise_freq, seed, time)
     if c <= 0.0:
         return
-    if mode == 0:
+    if mode == 2:
+        f[n] = f[n] * (1.0 - c)
+    elif mode == 0:
         f[n] = wp.max(f[n], amount * c)
     else:
         f[n] = f[n] + amount * c * dt
