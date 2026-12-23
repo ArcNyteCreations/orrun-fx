@@ -153,7 +153,8 @@ def meshes(name: str, geo) -> list:
         uv = here.find("uv")
         if uv is not None and need & {"sh_tangent", "sh_tangent_sign"}:
             attrs["sh_tangent"], attrs["sh_tangent_sign"] = uv_tangents(P[at], np.asarray(uv, float)[used], tris, U.normals(geo, cls)[used])
-        out.append(MeshItem(f"{label}.{key[:6]}", P[at], tris, m or "plastic", look=text[key], attrs=attrs))
+        fast = np.asarray(geo.read("point", "velocity"), float)[at] if geo.has_attrib("point", "velocity") else None
+        out.append(MeshItem(f"{label}.{key[:6]}", P[at], tris, m or "plastic", look=text[key], attrs=attrs, speed=fast))
     bare = np.array([key not in text for _m, key in pair])[which.reshape(-1)[prim]]
     if bare.any():
         out += _by_material(name, P, vp[corners[bare]], geo, prim[bare])

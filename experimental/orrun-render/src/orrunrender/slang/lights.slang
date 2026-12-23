@@ -60,11 +60,17 @@ float3 copy_dir(int cp, float3 v)
     if (r < 0) return v;
     return float3(dot(R.g_cp_m[3 * r].xyz, v), dot(R.g_cp_m[3 * r + 1].xyz, v), dot(R.g_cp_m[3 * r + 2].xyz, v));
 }
+// motion blur: how far the copy is from its place at the path's moment
+float3 copy_way(int cp)
+{
+    if (R.g_cp_mo == 0 || cp < 0) return float3(0.0);
+    return R.g_cp_v[R.g_cp_i[cp].y].xyz * (clamp(g_time, 0.0, 1.0) - 0.5);
+}
 float3 copy_v(int t, int k, int cp)
 {
     float3 v = tri_v(t, k);
     int r = cp < 0 ? -1 : R.g_cp_i[cp].y;
-    return r < 0 ? v : copy_dir(cp, v) + float3(R.g_cp_m[3 * r].w, R.g_cp_m[3 * r + 1].w, R.g_cp_m[3 * r + 2].w);
+    return r < 0 ? v : copy_dir(cp, v) + float3(R.g_cp_m[3 * r].w, R.g_cp_m[3 * r + 1].w, R.g_cp_m[3 * r + 2].w) + copy_way(cp);
 }
 float3 copy_normal(int t, int cp)
 {

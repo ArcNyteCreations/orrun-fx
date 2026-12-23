@@ -108,8 +108,9 @@ def _leafy(g: Geometry) -> np.ndarray:
     return out
 
 
-def moved(g: Geometry, change) -> Geometry:
-    """``g`` with ``change(points, leafy)`` made to its points, in its copies too (copies that stand somewhere are carried)."""
+def moved(g: Geometry, change, later=None, dt: float = 1.0) -> Geometry:
+    """``g`` with ``change(points, leafy)`` made to its points, in its copies too (copies that stand somewhere are carried).
+    ``later``: the same change ``dt`` seconds on, for how fast each point moves (motion blur)."""
     if not g.count("point"):
         return g
     m = I.is_copy(g)
@@ -124,18 +125,29 @@ def moved(g: Geometry, change) -> Geometry:
             ref = np.asarray(g.read("point", I.REF))
             refs = list(g.refs)
             for k in np.unique(ref[still]):
-                refs[k] = moved(refs[k], change)
+                refs[k] = moved(refs[k], change, later, dt)
             out.refs = tuple(refs)
         rest = m & ~still
         if rest.any():
             P[rest] = change(P[rest], np.ones(int(rest.sum())))
     out.set_attrib("point", "P", P)
+    if later is not None:
+        out.set_attrib("point", I.VELOCITY, (moved(without_velocity(g), later).P - P) / dt, type="vector")
     return out
 
 
-def blow(g: Geometry, w: Wind, t: float, poses: int = 4, eye=None, own_within: float = 0.0, most_own: int = 200, force=None) -> Geometry:
+def without_velocity(g: Geometry) -> Geometry:
+    if not g.has_attrib("point", I.VELOCITY):
+        return g
+    out = g.copy()
+    out.remove_attrib("point", I.VELOCITY)
+    return out
+
+
+def blow(g: Geometry, w: Wind, t: float, poses: int = 4, eye=None, own_within: float = 0.0, most_own: int = 200, force=None, blur: float = 0.0) -> Geometry:
     """Plants (copies) in the wind at a time in seconds. ``poses``: how many each shape has at once. ``own_within``: copies nearer
-    than this to ``eye`` get a pose of their own (at most ``most_own``). ``force(P, t) -> (n, 3)`` m/s: more air movement."""
+    than this to ``eye`` get a pose of their own (at most ``most_own``). ``force(P, t) -> (n, 3)`` m/s: more air movement.
+    ``blur`` s: write down how fast every point moves, from where it is that much later (finals smear it over the shutter)."""
     m = I.is_copy(g)
     if not m.any():
         lo, hi = g.P.min(0), g.P.max(0)
@@ -143,9 +155,8 @@ def blow(g: Geometry, w: Wind, t: float, poses: int = 4, eye=None, own_within: f
         v, way = _air(w, np.c_[at, lo[2:3]], t, force)
         foot = np.array([at[0, 0], at[0, 1], lo[2]])
         H = float(hi[2] - lo[2])
-        out = g.copy()
-        out.set_attrib("point", "P", bent(np.asarray(g.P, float) - foot, _leafy(g), H, v[0], w, t, beat(H), way[0], 1) + foot)
-        return out
+        at = lambda Q, leaf, t: bent(Q - foot, leaf, H, v[0], w, t, beat(H), way[0], 1) + foot  # noqa: E731
+        return moved(g, lambda Q, leaf: at(Q, leaf, t), (lambda Q, leaf: at(Q, leaf, t + blur)) if blur > 0 else None, blur or 1.0)
     rows = np.flatnonzero(m)
     P, A = np.asarray(g.P, float)[rows], I.axes(g)[rows]
     which = np.asarray(g.read("point", I.REF))[rows]
@@ -187,7 +198,8 @@ def blow(g: Geometry, w: Wind, t: float, poses: int = 4, eye=None, own_within: f
         ahead = np.array([np.cos(a), np.sin(a), 0.0])
         f = beat(H * big[i])
         sd = int(ps) if not mine else 1000 + int(h[first[i]] % 100_000)
-        refs.append(moved(ref, lambda Q, leaf, H=H, s=mean[i], f=f, ah=ahead, sd=sd: bent(Q, leaf, H, s, w, t, f, ah, sd)))
+        at = lambda Q, leaf, t, H=H, s=mean[i], f=f, ah=ahead, sd=sd: bent(Q, leaf, H, s, w, t, f, ah, sd)  # noqa: E731
+        refs.append(moved(ref, lambda Q, leaf, at=at: at(Q, leaf, t), (lambda Q, leaf, at=at: at(Q, leaf, t + blur)) if blur > 0 else None, blur or 1.0))
     # what is left of the direction after the steps: a small turn would twist the plant, so it stays
     out = g.copy()
     new = np.asarray(g.read("point", I.REF)).copy()

@@ -145,6 +145,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         int best_b = -1;
         int best_i = -1;
         int best_tri = -1;  // motion blur: a moving mesh triangle committed (its procedural box)
+        int best_cp = -1;   // the mesh copy it belongs to
         float best_t = b;
         bool hit = false;
         while (q.Proceed())
@@ -161,6 +162,28 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
                     {
                         best_t = tt;
                         best_tri = tri;
+                        best_cp = -1;
+                        best_b = -1;
+                        q.CommitProceduralPrimitiveHit(tt);
+                        if (shadow == 1)
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (inst >= R.g_cp_first)  // the same of a mesh copy, in the mesh's own space
+                {
+                    int tri = R.g_cp_i[inst - R.g_cp_first].x + int(q.CandidatePrimitiveIndex());
+                    float3 co = q.CandidateObjectRayOrigin();
+                    if (R.g_cp_mo != 0) co -= mul(float3x3(q.CandidateWorldToObject3x4()), copy_way(inst - R.g_cp_first));
+                    float tt = tri_hit(tri, co, q.CandidateObjectRayDirection());
+                    if (tt > t_min && tt < cur)
+                    {
+                        best_t = tt;
+                        best_tri = tri;
+                        best_cp = inst - R.g_cp_first;
                         best_b = -1;
                         q.CommitProceduralPrimitiveHit(tt);
                         if (shadow == 1)
@@ -217,8 +240,8 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             h.t = best_t;
             h.kind = 1;
             h.prim = best_tri;
-            h.cp = -1;
-            h.normal = tri_normal(best_tri);
+            h.cp = best_cp;
+            h.normal = copy_normal(best_tri, best_cp);
         }
         else if (SCENE_FIELDS && q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
         {

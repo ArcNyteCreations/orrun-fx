@@ -189,6 +189,9 @@ def light(g: Geometry, stays) -> tuple[Geometry | None, list[Many]]:
             own = {x: np.asarray(g.read("point", x))[rows] for x in names}
             a = {x: np.tile(v, (h,) + (1,) * (v.ndim - 1)) for x, v in own.items() if v.dtype != object}
             a |= {"obj_random": np.tile(_random(g, rows), h), "obj_index": np.tile(_number(g, rows), h), "obj_place": np.tile(_middle(g, rows), (h, 1))}
+            if VELOCITY in a or VELOCITY in given:  # both move it
+                fast = np.zeros((h * n, 3)) if VELOCITY not in a else np.einsum("hij,nj->hni", M0[:, :, :3], np.asarray(own[VELOCITY], float)).reshape(-1, 3)
+                a[VELOCITY] = fast + (np.repeat(given[VELOCITY], n, axis=0) if VELOCITY in given else 0.0)
             for x, v in given.items():  # the outer copy decides, as when it is made real from the inside out
                 v = np.repeat(v, n, axis=0)
                 if x == "obj_random":
@@ -218,8 +221,10 @@ def light(g: Geometry, stays) -> tuple[Geometry | None, list[Many]]:
         thing = rows[0][0]
         M = np.concatenate([r[1] for r in rows])
         a = {k: np.concatenate([r[2][k] for r in rows]) for k in rows[0][2] if all(k in r[2] for r in rows)}
+        if any(VELOCITY in r[2] for r in rows):
+            a[VELOCITY] = np.concatenate([r[2].get(VELOCITY, np.zeros((len(r[1]), 3))) for r in rows])
         if stays(thing, len(M)):
-            out.append(Many(thing, M, {k: v for k, v in a.items() if k.startswith("obj_") or not any(thing.has_attrib(c, k) for c in ("point", "vertex", "prim"))}))
+            out.append(Many(thing, M, {k: v for k, v in a.items() if k == VELOCITY or k.startswith("obj_") or not any(thing.has_attrib(c, k) for c in ("point", "vertex", "prim"))}))
         else:
             parts.append(_laid(thing, M, a))
     if not out:
@@ -240,7 +245,12 @@ def _laid(thing: Geometry, M: np.ndarray, attrs: dict) -> Geometry:
     out = _spread(pts, thing, np.arange(len(M)), M[:, :, :3], M[:, :, 3], [])
     n = thing.count("point")
     asked = " ".join(str(v) for name, v in dict.items(thing.attribs["detail"]) if str(name).startswith("look_"))
+    fast = _speed(thing, M[:, :, :3], attrs.get(VELOCITY))
+    if fast is not None:
+        out.attribs["point"][VELOCITY] = fast.reshape(-1, 3)
     for k, v in attrs.items():
+        if k == VELOCITY:
+            continue
         if f'"{k}"' in asked if k.startswith("obj_") else not any(thing.has_attrib(c, k) for c in ("point", "vertex", "prim")):
             out.attribs["point"][k] = np.repeat(v, n, axis=0)
     return out
@@ -257,6 +267,19 @@ def _random(g: Geometry, rows: np.ndarray) -> np.ndarray:
 
 def _middle(g: Geometry, rows: np.ndarray) -> np.ndarray:
     return np.asarray(g.P, float)[rows]
+
+
+VELOCITY = "velocity"  # how fast each point moves, m/s in its geometry's own space: finals blur meshes and copies by it
+
+
+def _speed(thing: Geometry, A: np.ndarray, outer: np.ndarray | None) -> np.ndarray | None:
+    """How fast the points of ``thing`` move at places turned by ``A`` (k, 3, 3) that move at ``outer`` (k, 3) themselves:
+    (k, n, 3), or None when nothing says."""
+    own = np.asarray(thing.read("point", VELOCITY), float) if thing.has_attrib("point", VELOCITY) else None
+    if own is None and outer is None:
+        return None
+    out = np.zeros((len(A), thing.count("point"), 3)) if own is None else np.einsum("kij,nj->kni", A, own)
+    return out if outer is None else out + np.asarray(outer, float)[:, None]
 
 
 def _spread(g: Geometry, src: Geometry, rows: np.ndarray, A: np.ndarray, P: np.ndarray, given) -> Geometry:
@@ -282,6 +305,9 @@ def _spread(g: Geometry, src: Geometry, rows: np.ndarray, A: np.ndarray, P: np.n
             if name == "N":
                 v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-30)
             out.attribs[c][name] = v
+    fast = _speed(src, A, np.asarray(g.read("point", VELOCITY))[rows] if g.has_attrib("point", VELOCITY) else None)
+    if fast is not None:
+        out.attribs["point"][VELOCITY] = fast.reshape(-1, 3)
     if src.refs:  # copies of copies that stay copies
         B = np.einsum("kij,njl->knil", A, axes(src)).reshape(-1, 3, 3)
         out.refs = src.refs
@@ -298,7 +324,7 @@ def _spread(g: Geometry, src: Geometry, rows: np.ndarray, A: np.ndarray, P: np.n
         out.attribs["vertex"] = {name: a[ix] for name, a in out.attribs["vertex"].items()}
         out.groups["vertex"] = {name: a[ix] for name, a in out.groups["vertex"].items()}
     for i in given:  # what the copy's point says goes onto its geometry, unless that says it itself
-        if not any(src.has_attrib(c, i.name) for c in ("point", "vertex", "prim")):
+        if i.name != VELOCITY and not any(src.has_attrib(c, i.name) for c in ("point", "vertex", "prim")):
             out.attribs["point"][i.name] = np.repeat(np.asarray(g.read("point", i.name))[rows], n, axis=0)
     asked = " ".join(str(v) for name, v in dict.items(src.attribs["detail"]) if str(name).startswith("look_")) if src.has_attrib("prim", "look") else ""
     for name, of in (("obj_random", _random), ("obj_index", _number), ("obj_place", _middle)):

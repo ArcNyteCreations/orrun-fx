@@ -160,7 +160,7 @@ growth is *grow*.
 
 ### Known limits
 
-- Plants moved by wind have no motion blur in finals yet.
+- Motion blur takes a plant's sway as a straight line over the shutter, so a very long exposure in a gale draws arcs as chords.
 - Glowing copies past a million triangles light their surroundings by chance hits only, which is noisier.
 - A trunk made as a field model stands still in wind; its mesh form moves.
 - Rubbed bark along trails isn't made yet.

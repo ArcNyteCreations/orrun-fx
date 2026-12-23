@@ -173,3 +173,33 @@ def test_a_wind_that_picks_up_does_not_rush_its_gusts():
 def test_wind_needs_plants():
     with pytest.raises(CommandError, match="no plants"):
         Engine().plants_wind()
+
+
+def test_the_speed_written_down_is_the_way_to_the_next_moment():
+    g, w = forest(12), M.Wind(14.0)
+    dt = 1.0 / 96
+    a = M.blow(g, w, 1.0, blur=dt)
+    now = I.real(a)
+    v = np.asarray(now.read("point", I.VELOCITY), float)
+    assert np.allclose(I.real(M.blow(g, w, 1.0)).P, now.P)
+    loose, many = I.light(a, lambda thing, k: True)  # copies that stay copies say the same as real ones
+    assert loose is None or not loose.count("point")
+    got = np.concatenate([(np.asarray(m.attrs.get(I.VELOCITY, np.zeros((len(m.M), 3))))[:, None] + (np.einsum("kij,nj->kni", m.M[:, :, :3], np.asarray(m.geo.read("point", I.VELOCITY), float))
+                                                                    if m.geo.has_attrib("point", I.VELOCITY) else 0.0)).reshape(-1, 3) for m in many])
+    assert np.linalg.norm(got, axis=1).max() == pytest.approx(np.linalg.norm(v, axis=1).max(), rel=1e-5)
+    assert np.linalg.norm(got, axis=1).sum() == pytest.approx(np.linalg.norm(v, axis=1).sum(), rel=1e-4)
+    assert 0.05 < np.linalg.norm(v, axis=1).max() < 40.0
+
+
+def test_a_blurred_final_takes_the_wind_and_a_sharp_one_does_not():
+    from orrunfx.render import orrun as O
+
+    e = Engine()
+    meadow(e)
+    e.set_node_param(e.plants_wind(speed=12.0)["nodes"][0], "own_within", 0.0)
+    e.scene.graph["final"] = True
+    shot = O.shot_from_engine(e, O.ShotCamera((0.0, -6.0, 1.5), (0.0, 0.0, 0.3)))
+    sharp, _ = O.build_motion_scene(shot, 32, 32, 0.0)
+    blurred, _ = O.build_motion_scene(shot, 32, 32, 0.5)
+    assert sharp.shutter == 0.0 and blurred.shutter == 0.5
+    assert any(m.vertices_prev is not None or m.copy_move is not None for m in blurred.meshes)

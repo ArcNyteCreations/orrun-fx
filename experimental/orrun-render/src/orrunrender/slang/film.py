@@ -51,7 +51,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
     return {
         "g_verts": np.array([[1e6, 1e6, 1e6, 0.0]], np.float32), "g_tris": np.zeros((1, 4), np.int32),
         "g_verts_mo": f4, "g_mo_tri": np.zeros(1, np.int32),
-        "g_cp_i": np.array([[0, -1, 0, 0]], np.int32), "g_cp_m": np.zeros((3, 4), np.float32),
+        "g_cp_i": np.array([[0, -1, 0, 0]], np.int32), "g_cp_m": np.zeros((3, 4), np.float32), "g_cp_v": f4,
         "g_tri_area": np.ones(1, np.float32), "g_tri_pmf": np.zeros(1, np.float32),
         "g_light_tri": np.zeros(1, np.int32), "g_lt_lo": f4, "g_lt_hi": f4, "g_lt_power": np.zeros(1, np.float32),
         "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
@@ -270,8 +270,15 @@ def _moves(scene) -> bool:
         return True
     if any(np.any(g.va) or np.any(g.vb) for g in getattr(scene, "glows", [])):
         return True
-    return any(getattr(m, "vertices_prev", None) is not None or getattr(m, "vertices_next", None) is not None
+    return any(getattr(m, "vertices_prev", None) is not None or getattr(m, "vertices_next", None) is not None or getattr(m, "copy_move", None) is not None
                for m in scene.meshes)
+
+
+def _swept_tris(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The boxes that hold moving triangles all shutter long, from their corners (keys, triangles, 3, 3)."""
+    lo, hi = corners.min((0, 2)), corners.max((0, 2))
+    pad = 1e-5 * np.maximum(np.abs(lo).max(1), np.abs(hi).max(1))[:, None] + 1e-7
+    return (lo - pad).astype(np.float32), (hi + pad).astype(np.float32)
 
 
 class FilmRenderer(SlangRenderer):
@@ -400,8 +407,11 @@ class FilmRenderer(SlangRenderer):
         from .. import motion as M
 
         self._mo_tris = np.zeros(0, np.int64)
+        self._mo_copies: dict[int, np.ndarray] = {}  # by first triangle
         sh = float(getattr(scene, "shutter", 0.0) or 0.0)
         vk, moving, vbase, tbase = [], [], 0, 0
+        ways = []  # each copy's over the shutter
+        self._cp_mo = 0
         for me in scene.meshes:
             nv, nt = len(me.vertices), len(me.triangles)
             keys = M.vertex_keys(me.vertices, getattr(me, "vertices_prev", None), getattr(me, "vertices_next", None),
@@ -410,17 +420,33 @@ class FilmRenderer(SlangRenderer):
                 rows = sum(len(k[0]) for k in vk)
                 a["g_verts"][vbase:vbase + nv, 3] = rows + 1 + np.arange(nv)
                 vk.append(keys)
-                moving.append(np.arange(tbase, tbase + nt))
+                if getattr(me, "copies", None) is not None:
+                    self._mo_copies[tbase] = keys[:, me.triangles]  # its copies share the swept boxes, in the mesh's own space
+                else:
+                    moving.append(np.arange(tbase, tbase + nt))
+            if getattr(me, "copies", None) is not None and nt and len(me.copies):
+                d = None if me.copy_move is None or sh <= 0.0 else sh * np.asarray(me.copy_move, np.float64).reshape(-1, 3)
+                ways.append(np.zeros((len(me.copies), 3)) if d is None else d)
+                if d is not None and np.abs(d).max() > 0.0:
+                    A = np.asarray(me.copies, np.float64)[:, :, :3]
+                    ok = np.abs(np.linalg.det(A)) > 1e-30
+                    wide = 0.5 * np.abs(np.linalg.solve(A[ok], d[ok][:, :, None])).max(0).reshape(3) if ok.any() else np.zeros(3)
+                    T = np.asarray(me.vertices, np.float64)[me.triangles][None] if keys is None else self._mo_copies[tbase]
+                    self._mo_copies[tbase] = np.concatenate([T - wide, T + wide])  # one set of boxes holds every copy's way
+                    self._cp_mo = 1
             vbase += nv
             tbase += nt
+        if self._cp_mo:
+            a["g_cp_v"] = np.pad(np.concatenate(ways), ((0, 0), (0, 1))).astype(np.float32)
         if vk:
             # per moving vertex its KEYS positions in a row
             a["g_verts_mo"] = np.ascontiguousarray(
                 np.concatenate([np.pad(k.transpose(1, 0, 2), ((0, 0), (0, 0), (0, 1))).reshape(-1, 4) for k in vk]),
                 np.float32)
-            self._mo_tris = np.concatenate(moving)
+            self._mo_tris = np.concatenate([np.zeros(0, np.int64), *moving])
             self._mo_vkeys = np.concatenate([k.transpose(1, 0, 2) for k in vk])  # (moving verts, KEYS, 3)
-            a["g_mo_tri"] = self._mo_tris.astype(np.int32)
+            if len(self._mo_tris):
+                a["g_mo_tri"] = self._mo_tris.astype(np.int32)
         self._verts_w = np.asarray(a["g_verts"])[:, 3].copy()
         # posed bodies: shell vertices between their keys (ShellMap.prev / next sheets), tet maps rebuilt from the rest
         # shell at the path's moment (field.slang tet_map)
@@ -888,12 +914,18 @@ class FilmRenderer(SlangRenderer):
             tris = tris.copy()
             tris[mo] = tris[mo][:, :1]
         self._flags["g_cp_first"] = len(inst_blas)
+        self._flags["g_cp_mo"] = getattr(self, "_cp_mo", 0)
         for first, end, copies in self._tri_runs:
-            b, bufs = _tri_blas(dev, verts, tris[first:end])
+            swept = None if copies is None else getattr(self, "_mo_copies", {}).get(first)
+            if swept is not None:  # copies of a moving mesh: its triangles' swept boxes at each copy's place
+                b, buf = _aabb_blas(dev, *_swept_tris(swept))
+                bufs = [buf]
+            else:
+                b, bufs = _tri_blas(dev, verts, tris[first:end])
             n = 1 if copies is None else len(copies)
             inst_blas += [b] * n
             inst_m += [eye] if copies is None else list(copies)
-            masks += [SCENE_MASK] * n
+            masks += [SCENE_MASK if swept is None else MOTRI_MASK] * n
             self.keep += [b] + bufs
         if self.lamp_base < self.proxy_base:
             b, bufs = _tri_blas(dev, verts, tris[self.lamp_base:self.proxy_base])
@@ -908,10 +940,7 @@ class FilmRenderer(SlangRenderer):
             moving_v = np.nonzero(self._verts_w > 0)[0]
             vt[moving_v] = self._mo_vkeys[(self._verts_w[moving_v] - 1).astype(np.int64)]
             corners = vt[self._tri[1][mo]]  # (n, 3 verts, KEYS, 3)
-            lo = corners.reshape(len(mo), -1, 3).min(1)
-            hi = corners.reshape(len(mo), -1, 3).max(1)
-            pad = 1e-5 * np.maximum(np.abs(lo).max(1), np.abs(hi).max(1))[:, None] + 1e-7
-            b, buf = _aabb_blas(dev, (lo - pad).astype(np.float32), (hi + pad).astype(np.float32))
+            b, buf = _aabb_blas(dev, *_swept_tris(corners.transpose(2, 0, 1, 3)))
             self._flags["g_mo_inst"] = len(inst_blas)
             inst_blas.append(b)
             inst_m.append(eye)

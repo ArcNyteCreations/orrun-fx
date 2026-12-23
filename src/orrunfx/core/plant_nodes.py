@@ -709,7 +709,8 @@ def _wind(G, S, p, ctx):
     if not g.count("point") or p["speed"] <= 0 and air is None:
         return g
     w = Wind(p["speed"], p["way"], p["gusts"], p["gust_size"], p["bend"], p["branches"], p["leaves"], gone=travelled(ctx.keys["speed"], ctx.frame, ctx.fps) if ctx.keys.get("speed") else None)
-    return blow(g, w, t, p["poses"], tuple(ctx.view["eye"]) if ctx.view else None, p["own_within"], p["most_own"], air)
+    return blow(g, w, t, p["poses"], tuple(ctx.view["eye"]) if ctx.view else None, p["own_within"], p["most_own"], air,
+                0.25 / max(ctx.fps, 1e-6) if ctx.final else 0.0)
 
 
 @geo_node("plant_react", "Plants React", options={"reach": num("Within", 1.5, 0.0, 1e5, (0.1, 20.0), "m"), "how": pick("They lean", ("away", "towards", "not at all"), "away"), "most": num("At most", 40.0, 0.0, 90.0, (0.0, 90.0), "°", step=1.0, dec=0),

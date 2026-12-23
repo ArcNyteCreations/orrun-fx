@@ -71,6 +71,8 @@ class MeshItem:
     values: dict = field(default_factory=dict)  # other values in place of the material's
     copies: np.ndarray | None = None  # drawn once for each of these (k, 3, 4) matrices
     copy_attrs: dict = field(default_factory=dict)  # attributes with a row a copy
+    speed: np.ndarray | None = None  # m/s of each point (instances.VELOCITY), for motion blur
+    copy_speed: np.ndarray | None = None  # and of each copy
 
 
 @dataclass
@@ -257,7 +259,8 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, copies=None, copy_attrs: dict | None = None) -> None:
+    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, copies=None, copy_attrs: dict | None = None,
+             speed=None, copy_speed=None) -> None:
         """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once."""
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         if not len(tris) or copies is not None and not len(copies):
@@ -278,7 +281,14 @@ class _Builder:
                 return
             sizes = {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in {**attrs, **(copy_attrs or {})}.items()}
             mat = self.look(text, name, local.min(0), local.max(0), sizes, like=mat)
-        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, copies, copy_attrs).attrs = attrs or None
+        me = self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, copies, copy_attrs)
+        me.attrs = attrs or None
+        step = 1.0 / max(float(self.shot.scene.settings.fps), 1e-6)
+        if speed is not None:
+            d = np.asarray(speed, np.float64).reshape(-1, 3) * step
+            me.vertices_prev, me.vertices_next = pts - d, pts + d
+        if copies is not None and copy_speed is not None:
+            me.copy_move = np.asarray(copy_speed, np.float64).reshape(-1, 3) * step
         self._grow(used)
 
     def fill(self, text: str, name: str, pts, tris) -> bool:
@@ -604,7 +614,8 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, m.copies, m.copy_attrs)
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, m.copies, m.copy_attrs,
+               m.speed, m.copy_speed)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -942,7 +953,7 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
         mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
         for i, m in enumerate(scene.meshes):
             o = mp.get(i)
-            if o is not None and np.array_equal(o.triangles, m.triangles):
+            if o is not None and m.copy_move is None and getattr(m, f"vertices_{side}") is None and np.array_equal(o.triangles, m.triangles):
                 setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
         fp = _pair(scene.fields, other.fields, lambda f: f.name)
         for i, f in enumerate(scene.fields):
@@ -970,7 +981,8 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
     each thing's motion over a centred shutter of ``shutter`` frames. Returns (scene, notes)."""
     scene, notes = build_scene(shot, width, height)
-    if shutter > 0.0 and scene.glows:  # (particles and curves carry their own speed)
+    if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
+        # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
     if shutter <= 0.0 or (prev_snap is None and next_snap is None):
         return scene, notes
@@ -1296,20 +1308,21 @@ def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarr
     looks, and plastic for the rest."""
     from ..core.file_nodes import face_materials
 
+    fast = np.asarray(geo.read("point", "velocity"), float) if geo.has_attrib("point", "velocity") and len(P) == geo.count("point") else None
     if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
-        return [MeshItem(name, P, tris, material="plastic")]
+        return [MeshItem(name, P, tris, material="plastic", speed=fast)]
     which, found = face_materials(geo)
     of_tri, out = which[prim], []
     for k in np.unique(of_tri):
         t = tris[of_tri == k]
         what, m = found[k] if k >= 0 else ("", None)
         if m is None:
-            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic"))
+            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic", speed=fast))
         else:  # on a neutral surface, not on the scene's material that happens to have the same name
             values = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
             if any(m.emission):
                 values |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
-            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, values=values))
+            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, values=values, speed=fast))
     return out
 
 
@@ -1344,6 +1357,7 @@ def _copies(shot: Shot, name: str, m) -> None:
     geometry_items(alone, name, m.geo)
     for item in alone.meshes:
         item.copies = m.M
+        item.copy_speed = m.attrs.get("velocity")
         if item.look:
             from ..core import looks as L
             from .look_scene import wanted

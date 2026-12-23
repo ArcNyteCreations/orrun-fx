@@ -87,6 +87,7 @@ class Mesh:
     # the mesh drawn once for each of these (k, 3, 4) local-to-world matrices, its triangles kept once; None = once, as it is
     copies: np.ndarray | None = None
     copy_attrs: dict | None = None  # name -> (k,) or (k, up to 4) numbers a copy; they stand before ``attrs`` of that name
+    copy_move: np.ndarray | None = None  # (k, 3): how far each copy moves in a frame, for motion blur
 
     def real(self) -> Mesh:
         """The mesh with every copy as triangles of its own."""
@@ -94,14 +95,19 @@ class Mesh:
             return self
         k, n = len(self.copies), len(self.vertices)
         M = np.asarray(self.copies, float)
-        v = (np.einsum("kij,nj->kni", M[:, :, :3], self.vertices) + M[:, None, :, 3]).reshape(-1, 3)
+        put = lambda x: None if x is None else (np.einsum("kij,nj->kni", M[:, :, :3], x) + M[:, None, :, 3]).reshape(-1, 3)  # noqa: E731
+        v = put(self.vertices)
         T = np.repeat(self.triangles[None], k, 0)
         back = np.linalg.det(M[:, :, :3]) < 0
         T[back] = T[back][:, :, ::-1]
         t = (T + (np.arange(k) * n)[:, None, None]).reshape(-1, 3)
         at = {a: np.tile(np.asarray(x), (k,) + (1,) * (np.ndim(x) - 1)) for a, x in (self.attrs or {}).items()}
         at |= {a: np.repeat(np.asarray(x), n, 0) for a, x in (self.copy_attrs or {}).items()}
-        return Mesh(self.name, v, t, self.material, attrs=at or None)
+        before, after = put(self.vertices_prev), put(self.vertices_next)
+        if self.copy_move is not None:
+            d = np.repeat(np.asarray(self.copy_move, float), n, 0)
+            before, after = (v if before is None else before) - d, (v if after is None else after) + d
+        return Mesh(self.name, v, t, self.material, before, after, attrs=at or None)
 
 
 @dataclass
