@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from ..scene.object_props import PropDef
 from .lens_trays import PropRow
@@ -54,13 +55,20 @@ class OptionForm(QWidget):
             pl.setContentsMargins(0, 4, 0, 0)
             pl.setSpacing(4)
             self.lays[g] = pl
-            self.pages.addWidget(page)
+            area = QScrollArea()  # a long group scrolls in a short panel
+            area.setWidgetResizable(True)
+            area.setFrameShape(QScrollArea.Shape.NoFrame)
+            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            area.setWidget(page)
+            self.pages.addWidget(area)
             b = QPushButton(g)
             b.setObjectName("optionTab")
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, g=g: self.show_group(g))
-            bar.addWidget(b, i // 4, i % 4)
+            across = 3 if max(map(len, self.groups)) > 10 else 4
+            bar.addWidget(b, i // across, i % across)
             self.tabs[g] = b
+        self.label_width = {g: max(QLabel(prop_of(k, o).label).sizeHint().width() for k, o in options.items() if o.group == g) + 4 for g in self.groups}
         for k in options:
             self._row(k)
         for pl in self.lays.values():
@@ -80,6 +88,7 @@ class OptionForm(QWidget):
         v = self._values[key]
         row = PropRow(prop_of(key, o), v, v != o.default, "render", self._set)
         row.setToolTip(o.spec.help or o.spec.label + (f"\nBlender: {o.blender}" if o.blender else ""))
+        row.label.setMinimumWidth(self.label_width[o.group])  # the fields of a tab line up
         lay = self.lays[o.group]
         old = self.rows.get(key)
         if old is None:

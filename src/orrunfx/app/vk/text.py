@@ -157,6 +157,22 @@ class TextPainter:
                       QRectF(r.left(), r.top(), 1, r.height()), QRectF(r.right() - 1, r.top(), 1, r.height())):
                 self.fillRect(e, self.pen)
 
+    def line(self, x0: float, y0: float, x1: float, y1: float, colour, width: float = 1.0) -> None:
+        """A straight line ``width`` logical px wide; level and upright ones sit on whole device pixels."""
+        s = self._scale
+        a, b = np.array([x0, y0]) * s, np.array([x1, y1]) * s
+        w = max(1.0, round(width * s))
+        d = b - a
+        n = float(np.hypot(*d))
+        if n < 1e-6:
+            return
+        if min(abs(d)) < 1e-3:
+            a, b = np.round(a), np.round(b)
+            d = b - a
+        side = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-6) * w
+        at = a - 0.5 * side if min(abs(d)) >= 1e-3 else a
+        self.items.append(("line", at, d, side, _srgb(colour)))
+
     def drawText(self, *a) -> None:  # noqa: N802
         if len(a) == 3:
             rect, flags, text = QRectF(a[0]), a[1], a[2]
@@ -261,6 +277,10 @@ class GpuText:
             if it[0] == "rect":
                 r, c = it[1], it[2]
                 out.append(((r.x(), r.y(), 0, 0), (r.width(), 0, 0, r.height()), c, (0, 0), 0, 1.0))
+                continue
+            if it[0] == "line":
+                _, o, d, side, c = it
+                out.append(((o[0], o[1], 0, 0), (d[0], d[1], side[0], side[1]), c, (0, 0), 0, 1.0))
                 continue
             _, rect, flags, text, font, colour, scale, angle = it
             runs = self.layout(rect, flags, text, font, scale)

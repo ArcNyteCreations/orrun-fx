@@ -50,8 +50,17 @@ def reads(data: dict | None) -> bool:
 
 
 def view_of(scene) -> dict | None:
+    from .render_camera import camera_at, camera_of
+
     r = scene.render
     cam = r.camera
+    if camera_of(scene, 0.0):  # a camera made of nodes: where the shot starts
+        from .nodegraph import GraphError
+
+        try:
+            cam = camera_at(scene, 0.0)
+        except GraphError:
+            cam = None
     if not cam:
         return None
     return {"eye": [float(x) for x in cam["eye"]], "target": [float(x) for x in cam["target"]], "up": [float(x) for x in cam.get("up") or (0, 0, 1)],

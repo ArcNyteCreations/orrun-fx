@@ -190,8 +190,8 @@ def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkey
 
     built, seen = [], FR.O.build_motion_scene
     monkeypatch.setattr(FR, "shot_from_view", view)
-    monkeypatch.setattr(FR.O, "write_job", lambda path, scene, *a: built.append(scene))
-    monkeypatch.setattr(FR.O, "build_motion_scene", lambda *a: (sides.append(a[4:]), seen(*a))[1])
+    monkeypatch.setattr(FR.O, "write_job", lambda path, scene, *a, **more: built.append(scene))
+    monkeypatch.setattr(FR.O, "build_motion_scene", lambda *a: (sides.append(a[4:6]), seen(*a))[1])
     monkeypatch.setattr(FR.subprocess, "Popen", lambda *a, **k: SimpleNamespace(stdout=[], wait=lambda: 0, returncode=0,
                                                                                poll=lambda: 0))
     sides: list = []

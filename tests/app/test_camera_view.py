@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The window's cameras: looking through one, the Cameras panel, the views beside it, moving a camera with the view (docs/CAMERAS.md)."""
+
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+from PySide6.QtCore import QPointF, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def win():
+    app = QApplication.instance() or QApplication([])
+    from orrunfx.app.main_window import MainWindow
+
+    w = MainWindow()
+    w.resize(1200, 800)
+    w.show()
+    w.load_preset("destruction_gate")
+    settle(app, w)
+    yield w
+    w.close()
+
+
+def settle(app, w, least=5):
+    end = time.monotonic() + 60
+    for _ in range(least):
+        app.processEvents()
+    while w.pending and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.005)
+    for _ in range(least):
+        app.processEvents()
+
+
+def go(w):
+    settle(QApplication.instance(), w)
+
+
+@pytest.fixture()
+def shot(win):
+    """A fresh portrait camera on the scene, looked through."""
+    w = win
+    w.load_preset("destruction_gate")
+    go(w)
+    p = w.cameras_panel
+    p.shot.setCurrentIndex(p.shot.findData("portrait"))
+    p.new_camera()
+    go(w)
+    assert w.camera_view.look("")
+    return w
+
+
+def test_new_camera_from_the_panel(shot):
+    w, p = shot, shot.cameras_panel
+    assert p.list.count() == 1 and "in use" in p.list.item(0).text()
+    assert w.viewport.looking_through() and w.viewport.camera.name == "Portrait"
+    assert {k for k, b in p.parts.items() if b.isChecked()} == {"body", "lens", "focus", "shake"}
+    p.part("operator")
+    go(w)
+    assert p.parts["operator"].isChecked()
+    assert w.engine.get_history()["undo"][-1].startswith("direct")
+
+
+def test_a_camera_edit_keeps_the_cooked_frames(shot):
+    w = shot
+    w.frames[0] = w.viewport.snapshot
+    w.frames[1] = w.viewport.snapshot
+    before = dict(w.frames)
+    body = next(k for k, n in w.engine.scene.graph["nodes"].items() if n["type"] == "camera_body")
+    was = w.viewport.camera.eye()
+    w._graph_edit("set_node_param", name=body, param="position", value=[3.0, -6.0, 2.0])
+    go(w)
+    assert w.frames == before and not np.allclose(w.viewport.camera.eye(), was)
+    w.undo()
+    go(w)
+    assert np.allclose(w.viewport.camera.eye(), was)
+
+
+def test_orbit_leaves_the_camera_and_the_lock_moves_it(shot):
+    w, v = shot, shot.viewport
+    at = v.camera.eye()
+    v._drag = ("orbit", QPointF(300, 300))
+    from PySide6.QtGui import QMouseEvent
+
+    def move(x, y):
+        v.mouseMoveEvent(QMouseEvent(QMouseEvent.Type.MouseMove, QPointF(x, y), v.mapToGlobal(QPointF(x, y)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+
+    move(302, 300)
+    assert not v.looking_through() and np.linalg.norm(v.camera.eye() - at) < 0.1  # from the same place, without a jump
+    v._drag = None
+    w.camera_view.look("")
+    w.set_camera_lock(True)
+    v._drag = ("orbit", QPointF(300, 300))
+    move(360, 300)
+    assert v.looking_through() and not np.allclose(v.camera.eye(), at)
+    moved = v.camera.eye()
+    v.mouseReleaseEvent(QMouseEvent(QMouseEvent.Type.MouseButtonRelease, QPointF(360, 300), v.mapToGlobal(QPointF(360, 300)), Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    go(w)
+    w.set_camera_lock(False)
+    body = next(n for n in w.engine.scene.graph["nodes"].values() if n["type"] == "camera_body")
+    assert np.allclose(body["params"]["position"], moved, atol=1e-3)
+
+
+def test_view_to_camera_and_focus_pick(shot):
+    w, v = shot, shot.viewport
+    w.camera_view.look(None)
+    v.camera.yaw += 0.7
+    w.act_camera_to_view.trigger()
+    go(w)
+    assert v.looking_through()
+    body = next(n for n in w.engine.scene.graph["nodes"].values() if n["type"] == "camera_body")
+    assert np.allclose(body["params"]["position"], v.free_camera.eye(), atol=1e-3)
+    v.on_focus_pick(np.array([0.5, 0.25, 0.75]), v.camera)
+    go(w)
+    focus = next(n for n in w.engine.scene.graph["nodes"].values() if n["type"] == "camera_focus")
+    assert focus["params"]["point"] == [0.5, 0.25, 0.75] and focus["params"]["on"] == "point"
+
+
+def test_views_beside_and_zooming_the_frame(shot):
+    w, v = shot, shot.viewport
+    w.send("create_camera", name="Wide", shot="plain", use=False)
+    go(w)
+    w.camera_view._set(panes="one camera beside it")
+    go(w)
+    assert [c.name for c in v.side_cameras] == ["Wide"]
+    assert len(v.panes()) == (2 if v.shading != "rendered" else 1)
+    x, y, pw, ph, _what, cam = v.panes()[1]
+    assert v.pane_at(QPointF(x + 5, y + 5))[5] is cam
+    undo = len(w.engine.get_history()["undo"])
+    v.on_view_zoom(1.5)
+    assert w.engine.scene.render.viewing["fill"] == pytest.approx(1.32) and len(w.engine.get_history()["undo"]) == undo
+    w.camera_view._set(panes="one view")
+    go(w)
+    assert not v.side_cameras
+
+
+def test_cuts_follow_the_playhead(shot):
+    w, v = shot, shot.viewport
+    w.send("create_camera", name="Wide", shot="plain", use=False)
+    w.send("cut_to_camera", camera="Wide", frame=10)
+    go(w)
+    w._time_changed(12)
+    w.slider.blockSignals(True)
+    w.slider.setValue(12)
+    w.slider.blockSignals(False)
+    w.camera_view.sync()
+    assert v.camera.name == "Wide"
+    w.slider.setValue(0)
+    w.camera_view.sync()
+    assert v.camera.name == "Portrait" and "10" in w.cameras_panel.note.text()
+
+
+def test_a_view_setting_from_the_tray(shot):
+    w, form = shot, shot.cameras_panel.form
+    form._set("thirds", True)
+    go(w)
+    assert w.engine.scene.render.viewing == {"thirds": True} and w.viewport.camera.view["thirds"]
+    w.undo()
+    go(w)
+    assert not w.engine.scene.render.viewing and not form.values()["thirds"]
+
+
+def test_the_picture_behind_the_shot(shot, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    w = shot
+    for i, c in ((0, "red"), (1, "blue")):
+        im = QImage(8, 4, QImage.Format.Format_RGBA8888)
+        im.fill(QColor(c))
+        im.save(str(tmp_path / f"ref_{i:04d}.png"))
+    w.camera_view._set(picture=str(tmp_path / "ref_####.png"))
+    go(w)
+    got = w.viewport.camera_picture()
+    assert got.shape == (4, 8, 4) and got[0, 0].tolist() == [255, 0, 0, 255]
+    w.camera_view.look(None)
+    assert w.viewport.camera_picture() is None
+
+
+def test_takes_render_one_camera_after_the_other(shot, monkeypatch):
+    w = shot
+    w.send("create_camera", name="Wide", shot="plain", use=False)
+    go(w)
+    w.frames[0] = w.viewport.snapshot
+    asked = []
+
+    class Fake:
+        def start(self, frames, camera="", take=""):
+            asked.append((tuple(frames), camera, take))
+            return True
+
+    fake = Fake()
+    monkeypatch.setattr(w, "_final", lambda: fake)
+    assert w.render_takes()
+    w._render_finished({"results": [{}], "stopped": False, "jobs": [1]})
+    go(w)
+    assert [a[2] for a in asked] == ["Portrait", "Wide"] and asked[0][0] == asked[1][0]

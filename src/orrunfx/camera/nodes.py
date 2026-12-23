@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core import nodegraph as _G  # noqa: F401  (first: loading it loads the node modules in their right order)
 from ..core import value_nodes as VN
 from ..core import values as V
 from ..core.nodegraph import GraphError, Socket, node
@@ -134,7 +135,7 @@ def _lens(ctx, p):
     **O.FOCUS, "fstop": (O.FOCUS["fstop"][0], 2.8),
     "on": (pick("Focus on", ("distance", "object", "point")), "distance"),
     "object": (words("Object", "Stays sharp on it as it moves; name/joint picks a joint, e.g. hero/head"), ""),
-    "point": (_spot("Point", "Alt-click in the view sets it"), (0.0, 0.0, 1.0)),
+    "point": (_spot("Point", "Ctrl+Alt+click in the view through the camera sets it"), (0.0, 0.0, 1.0)),
     "nearer": (n("Nearer by", "m", soft=(-1.0, 1.0), step=0.01, help="Focuses this much in front of it: the eye, not the ear"), 0.0),
     "pull": (yes("Pull focus", "Goes over to a second focus during the shot"), False),
     "to_on": (pick("Pull to", ("distance", "object", "point")), "object"),

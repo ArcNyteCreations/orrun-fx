@@ -40,10 +40,38 @@ def scene_camera(camera, width: int, height: int):
     """The renderer's camera for the viewport's orbit camera (its fov is vertical; the renderer's horizontal)."""
     from orrunrender.scene import Camera
 
+    if hasattr(camera, "pose"):
+        return shot_camera(camera, width, height)
     eye = np.asarray(camera.eye(), float)
     hfov = 2.0 * math.atan(math.tan(0.5 * camera.fov) * width / max(1, height))
     return Camera(position=tuple(eye), target=tuple(float(v) for v in camera.target), up=(0.0, 0.0, 1.0),
                   fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+
+
+def shot_camera(shot, width: int, height: int):
+    """A scene's camera (app/shot_view.ShotCamera) filling the view, its frame inside it: the plain camera the moving frames
+    draw with and, as ``shot``, the same view through the whole lens for the still picture."""
+    from orrunrender.lens import CameraFilm
+    from orrunrender.scene import Camera
+
+    from ...render.orrun import ShotCamera as Shot, render_camera
+
+    shot.centred = True  # the moving frames have no leaning camera: the lens's axis goes to the middle of the view
+    shot.fit(width, height)
+    x, y, fw, fh = shot.layout(width, height)
+    eye, target, up = (tuple(float(v) for v in a) for a in (shot.eye(), shot.target, shot.basis()[2]))
+    out = Camera(position=eye, target=target, up=up, width=int(width), height=int(height),
+                 fov_deg=math.degrees(2.0 * math.atan(math.tan(0.5 * shot.fov) * width / max(1, height))))
+    lens = dict(shot.lens)
+    lens["shift_x"], lens["shift_y"] = shot.shift[0], shot.shift[1] * shot.size[1] / shot.size[0]
+    fw, fh = max(1, round(fw)), max(1, round(fh))
+    full = render_camera(Shot(eye, target, up, shot.frame_fov, lens), fw, fh)
+    full.film = full.film or CameraFilm()
+    full.film.region = (-round(x), -round(y), fw, fh)
+    full.width, full.height = int(width), int(height)
+    if full.film.kind != "perspective" or lens:
+        out.shot = full
+    return out
 
 
 def gas_looks() -> dict:

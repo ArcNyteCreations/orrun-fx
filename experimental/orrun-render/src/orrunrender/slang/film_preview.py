@@ -47,7 +47,16 @@ def camera_key(camera) -> tuple:
     return (tuple(np.round(np.asarray(camera.position, np.float64), 9)),
             tuple(np.round(np.asarray(camera.target, np.float64), 9)),
             tuple(np.round(np.asarray(getattr(camera, "up", (0.0, 0.0, 1.0)), np.float64), 9)),
-            round(float(camera.fov_deg), 9), int(camera.width), int(camera.height))
+            round(float(camera.fov_deg), 9), int(camera.width), int(camera.height), *_more(camera))
+
+
+def _more(camera) -> tuple:
+    """The lens of a film camera, as something that compares by value."""
+    if not hasattr(camera, "extra"):
+        return ()
+    film = camera.extra()
+    lens = (float(camera.fstop), float(camera.focus_distance), float(camera.lens_mm)) if camera.fstop else ()
+    return lens if film is None else (*lens, pickle.dumps(film))
 
 
 MAGIC = b"\x00OFXFP1\x00"  # starts every message: bytes before it (native code writing to stdout) are skipped

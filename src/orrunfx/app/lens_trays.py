@@ -92,6 +92,7 @@ class PropRow(QWidget):
             ib = QSpinBox()
             ib.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
             ib.setValue(int(v))
+            ib.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # the painted arrows left no room for the number
             ib.editingFinished.connect(lambda: self.on_set(p.key, ib.value()) if ib.value() != v else None)
             return ib
         if k == "float":
@@ -100,6 +101,7 @@ class PropRow(QWidget):
             fb.setDecimals(p.decimals)
             fb.setSingleStep(p.step)
             fb.setValue(float(v))
+            fb.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             fb.editingFinished.connect(lambda: self.on_set(p.key, fb.value()) if fb.value() != v else None)
             return fb
         if k in ("vec3", "bvec3"):
@@ -121,6 +123,7 @@ class PropRow(QWidget):
                     sb.setRange(-1e6, 1e6)
                     sb.setDecimals(3)
                     sb.setValue(float(v[i]))
+                    sb.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
                     sb.setAccessibleName(f"{p.label} {axis}")
                     sb.editingFinished.connect(lambda: self.on_set(p.key, [x.value() for x in spins])
                                                if [x.value() for x in spins] != list(v) else None)

@@ -159,7 +159,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._targets = None
         self._overlay_tex = None
         self._text = None
-        self._fx_tmp = self._fx_kernel = None
+        self._fx_tmp = self._fx_kernel = self._camera_fx_pass = None
 
     # -- the frame -----------------------------------------------------------------------------------------------
     @property
@@ -189,24 +189,56 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             R.end()
             self._paint_2d(enc, col, width)
             return col
-        for x0, w, what in self.views():  # one view, or two side by side in Compare (same camera)
-            px0 = round(x0 * self._frame_scale)
-            pw = max(1, round(w * self._frame_scale))
-            R.set_viewport(px0, pw)
-            if self.shading == "lit":
-                self._paint_lit(enc, px0, pw, height, what)
-                continue
-            vp, eye = self._paint_opaque(pw, height, what)
-            if self.shading == "solid" and (self.cavity or self.outline):
-                self._solid_fx(enc, px0, pw, height)
-            self._paint_grid()  # under the smoke: the gas composites over the floor's grid
-            self._gas_flat(enc, px0, pw, height)
-            self._paint_overlays(vp, eye, pw, height)
+        main = self.camera
+        if self.looking_through():
+            main.centred = False
+        k = self._frame_scale
+        try:
+            for i, (x0, y0, w, h, what, cam) in enumerate(self.panes()):  # one view, Compare's two halves, or several cameras
+                px0, pw = round(x0 * k), max(1, round(w * k))
+                self.pane_y, ph = (0, height) if h >= self.height() else (round(y0 * k), max(1, round(h * k)))
+                eyes = cam.eyes() if i == 0 and hasattr(cam, "eyes") else ()
+                if eyes:  # red cyan glasses: the left eye's picture, then the right one's, then both in one
+                    self.camera = eyes[0]
+                    self._paint_pane(enc, px0, pw, ph, what)
+                    R.end()
+                    left = self._glasses().keep(enc, col)
+                    R.begin(enc, col, nrm, dep)
+                    cam = eyes[1]
+                self.camera = cam
+                self._paint_pane(enc, px0, pw, ph, what)
+                if eyes:
+                    R.end()
+                    self._glasses().both_eyes(enc, col, left, (px0, self.pane_y, pw, ph))
+                    R.begin(enc, col, nrm, dep, load=True)
+        finally:
+            self.camera, self.pane_y = main, 0
         R.set_viewport(0, width)
         R.end()
         self._paint_2d(enc, col, width)
         self._last_raster = R
         return col
+
+    def _paint_pane(self, enc, x0: int, w: int, h: int, what: str) -> None:
+        self.raster.set_viewport(x0, w, self.pane_y, h)
+        if self.shading == "lit":
+            self._paint_lit(enc, x0, w, h, what)
+            return
+        vp, eye = self._paint_opaque(w, h, what)
+        if self.shading == "solid" and (self.cavity or self.outline):
+            self._solid_fx(enc, x0, w, h)
+        self._camera_fx(enc, x0, w, h)
+        self._paint_grid()  # under the smoke: the gas composites over the floor's grid
+        self._gas_flat(enc, x0, w, h)
+        self._paint_overlays(vp, eye, w, h)
+
+    def _glasses(self):
+        from .camera_fx import CameraFx
+
+        fx = getattr(self, "_camera_fx_pass", None)
+        if fx is None:
+            fx = self._camera_fx_pass = CameraFx(self.device)
+        return fx
 
     def frame_done(self, ms: float) -> None:
         if self._raster is not None:
@@ -230,7 +262,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye = cam.eye()
         near, far = max(cam.distance * 0.01, 1e-3), cam.distance * 50
         far = max(far, 1.1 * self.weather_view.far(eye))  # (clouds are kilometres off)
-        return eye, look_at(eye, cam.target), perspective(cam.fov, w / h, near, far), near, far
+        shot = hasattr(cam, "off_centre")  # a scene's camera (app/shot_view.py): it leans, and its picture may sit off the middle
+        ox, oy = cam.off_centre(w, h) if shot else (0.0, 0.0)
+        proj = perspective(cam.fov, w / h, near, far)
+        proj[0, 2], proj[1, 2] = -ox, -oy
+        return eye, look_at(eye, cam.target, tuple(cam.basis()[2])) if shot else look_at(eye, cam.target), proj, near, far
 
     def _solid_fx(self, enc, x0: int, w: int, h: int) -> None:
         """Solid's cavity and outline (shaders/solid_fx.slang) over this view's opaque scene: the raster pass is
@@ -257,7 +293,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         with enc.begin_compute_pass() as cp:
             cur = spy.ShaderCursor(cp.bind_pipeline(kernel[0].pipeline))
             x = cur["X"]
-            for k, v in {"color": col, "normal": nrm, "depth": dep, "dst": tmp, "view": spy.int4(x0, 0, w, h),
+            for k, v in {"color": col, "normal": nrm, "depth": dep, "dst": tmp, "view": spy.int4(x0, self.pane_y, w, h),
                          "outline_color": spy.float4(*_rgb("vp.outline"), 0.85),
                          "px": float(getattr(self, "_frame_scale", 1.0)), "near": max(cam.distance * 0.01, 1e-3),
                          "far": cam.distance * 50, "cavity": int(bool(self.cavity)), "ridge": float(self.cavity_ridge),
@@ -266,7 +302,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             cp.dispatch([w, h, 1])
         enc.blit(col, tmp)
         R.begin(enc, col, nrm, dep, load=True)
-        R.set_viewport(x0, w)
+        R.set_viewport(x0, w, self.pane_y, h)
 
     def _lighting(self) -> int:
         mode = {"studio": 0, "matcap": 1, "flat": 2}.get(self.solid_light, 0) if self.shading == "solid" else 0
@@ -418,7 +454,30 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._draw_overlay_lines()
         self._draw_seam_lines()
         self._draw_arrange_points()
+        self._draw_cameras()
         self._draw_handles()
+
+    def _draw_cameras(self) -> None:
+        """The scene's cameras as wires, their focus and the path of the one in use (app/shot_view.py)."""
+        for pts, tone, alpha in self.camera_lines():
+            self._lines(pts, (*_rgb(tone), alpha))
+
+    def _camera_fx(self, enc, x0: int, w: int, h: int) -> None:
+        """Looking through a camera: its background picture, what is sharp, a quick depth of field (shaders/camera_fx.slang)."""
+        cam = self.camera
+        g = getattr(cam, "view", None)
+        if g is None:
+            return
+        picture = self.camera_picture()
+        if picture is None and g["sharp"] == "off":
+            return
+        fx = self._glasses()
+        R = self.raster
+        col, nrm, dep = self.targets
+        R.end()
+        fx.draw(enc, cam, col, dep, (x0, self.pane_y, w, h), max(cam.distance * 0.01, 1e-3), self._camera(w, h)[4], picture)
+        R.begin(enc, col, nrm, dep, load=True)
+        R.set_viewport(x0, w, self.pane_y, h)
 
     # -- lines ---------------------------------------------------------------------------------------------------
     def _lines(self, pts, rgba, depth=True):
@@ -1050,6 +1109,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.show_bodies:
             self._draw_selection()
         self._draw_overlay_lines()
+        self._draw_cameras()
         self._draw_handles()
         return True
 
@@ -1126,6 +1186,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._film_pass = FilmPass(self.raster)
         self._film_pass.look = self.render_look()
         self._film_pass.render(enc, self, x0, w, h, what)
+        self._camera_fx(enc, x0, w, h)
         R = self.raster
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
@@ -1139,6 +1200,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._draw_overlay_lines()
         self._draw_seam_lines()
         self._draw_arrange_points()
+        self._draw_cameras()
         self._draw_handles()
 
     # -- points ------------------------------------------------------------------------------------------------
@@ -1232,10 +1294,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         k = GAS_COLOR_FLAT
         sky = tuple(0.35 * k * c for c in (1.0, 1.0, 1.0))
         inv_vp = np.linalg.inv(vk_proj(proj) @ view)
-        weather.draw_clouds(enc, col, dep, (x0, 0, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
-        self._gas_pass().draw(enc, vol, col, dep, (x0, 0, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
+        weather.draw_clouds(enc, col, dep, (x0, self.pane_y, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
+        self._gas_pass().draw(enc, vol, col, dep, (x0, self.pane_y, w, h), inv_vp, eye, LIGHT, (k, k, k), sky, linear=False)
         R.begin(enc, col, nrm, dep, load=True)
-        R.set_viewport(x0, w)
+        R.set_viewport(x0, w, self.pane_y, h)
         if falls:
             weather.draw_bolts(eye, lit=False)
             weather.draw_falling(eye, forward, cone, lit=False)
@@ -1269,7 +1331,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
-        return bool(len(self.views()) > 1 or self.shader_check or self.field_label
+        return bool(len(self.views()) > 1 or self.looking_through() or self.side_cameras or self.camera_names() or self.shader_check or self.field_label
                     or self.rendered_status())
 
     def rendered_status(self) -> str | None:
@@ -1299,6 +1361,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         views = self.views()
         if len(views) > 1:
             self._paint_compare(p, views)
+        self.paint_cameras(p)
         if self.shader_check:
             self._label_shader_check(p, self.height())
         if self.field_label:

@@ -112,6 +112,12 @@ def build(name: str, subject: str, centre, extent, aspect: float) -> tuple[list[
             elif t == "camera_focus" and got.get("on") == "object":
                 got.pop("object")
                 got.update(on="point", point=out[0][1]["target"])
+        if t == "camera_rig" and got.get("rig") == "crane":  # the body is the crane's foot: behind the camera, so the shot starts as framed
+            d = np.asarray(look, float) - np.asarray(eye, float)
+            swing, lift, arm = math.atan2(d[0], d[1]), math.radians(got.get("lift", 20.0)), got.get("arm", 4.0)
+            foot = np.asarray(eye, float) - arm * np.array([math.sin(swing) * math.cos(lift), math.cos(swing) * math.cos(lift), math.sin(lift)])
+            out[0][1]["position"] = [round(float(x), 4) for x in foot]
+            got.update(arm=arm, lift=math.degrees(lift), swing=round(math.degrees(swing), 3))
         out.append((t, got))
     return out, s.size
 

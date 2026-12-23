@@ -26,9 +26,10 @@ import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
+                               QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import render_options as RO
+from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
 from ..core.render_commands import frame_info, shot_cameras
 from ..render import orrun as O
@@ -36,7 +37,7 @@ from ..render import orrun as O
 
 # -- the shot -------------------------------------------------------------------------------------------------------
 def view_camera(viewport) -> O.ShotCamera:
-    cam = viewport.camera
+    cam = viewport.free_camera if hasattr(viewport.camera, "pose") else viewport.camera  # (a camera's own view is wider than its picture)
     return O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
                         float(cam.fov))
 
@@ -224,17 +225,18 @@ class FinalRender(QObject):
         self.jobs: list[dict] = []
         self.results: list[dict] = []
         self.tmp: tempfile.TemporaryDirectory | None = None
+        self.output = ""
         self._line.connect(self._on_line)
 
     def busy(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
     def outputs(self, frame: int, many: bool = False) -> tuple[str | None, str]:
-        return O.output_paths(self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
+        return O.output_paths(self.output or self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
 
-    def start(self, frames: list[int] | None = None, camera: str = "") -> bool:
+    def start(self, frames: list[int] | None = None, camera: str = "", take: str = "") -> bool:
         """Render the frame on screen (``frames`` None) or these cooked frames, through ``camera`` (a Camera node) or the
-        scene's own choice. False when nothing was started."""
+        scene's own choice. ``take``: a name added to the files' names. False when nothing was started."""
         win = self.win
         if self.busy():
             win.notice("A render is running: Esc stops it", 4000)
@@ -244,7 +246,10 @@ class FinalRender(QObject):
         scene = win.engine.scene
 
         g = RO.of(rs)
-        clip = O.video_path(rs.output, win._folder("paths.renders"))
+        if not camera and hasattr(win.viewport.camera, "pose") and not camera_of(scene, float(win.slider.value())):
+            camera = win.viewport.camera.node  # no camera is in use, and the view looks through this one
+        self.output = take_output(rs.output, take) if take else rs.output
+        clip = O.video_path(self.output, win._folder("paths.renders"))
         if clip:
             from ..render.picture import video_problem
 
@@ -360,6 +365,16 @@ def _three(v) -> tuple[float, float, float]:
 
 
 # -- dialogs --------------------------------------------------------------------------------------------------------
+def _scrolled(page: QWidget) -> QScrollArea:
+    """A page that scrolls in a short panel."""
+    s = QScrollArea()
+    s.setWidgetResizable(True)
+    s.setFrameShape(QScrollArea.Shape.NoFrame)
+    s.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    s.setWidget(page)
+    return s
+
+
 class RenderSettingsDialog(QDialog):
     """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
 
@@ -372,7 +387,14 @@ class RenderSettingsDialog(QDialog):
             self.setObjectName("renderPanel")
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
-        form = QFormLayout(self)
+        outer = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("renderTabs")
+        outer.addWidget(self.tabs, 1)
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setSizeConstraint(QFormLayout.SizeConstraint.SetNoConstraint)  # as narrow as the card it is in
+        self.tabs.addTab(_scrolled(page), "Main")
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)
         size = QHBoxLayout()
@@ -468,7 +490,7 @@ class RenderSettingsDialog(QDialog):
         from .option_form import OptionForm
 
         self.options_form = OptionForm(RO.OPTIONS, RO.of(rs), name="renderOptions")
-        form.addRow(self.options_form)
+        self.tabs.addTab(self.options_form, "All settings")
         self.camera_label = QLabel()
         self.camera_label.setObjectName("faint")
         self.camera = rs.camera
@@ -482,13 +504,15 @@ class RenderSettingsDialog(QDialog):
         cam_row.addWidget(self.camera_label, 1)
         cam_row.addWidget(lock)
         cam_row.addWidget(free)
-        form.addRow("Camera", cam_row)
+        cam_row.insertWidget(0, QLabel("Camera"))
+        outer.addLayout(cam_row)
         self._show_camera()
         if embedded:
             from PySide6.QtWidgets import QAbstractSpinBox
 
             for b in self.findChildren(QAbstractSpinBox):  # scrub fields like the Lens's: the arrows ate the number
                 b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+                b.setMinimumWidth(44)  # the page is as narrow as the card
             for box, short in ((self.denoise_box, "Denoise"), (self.spectral_box, "Spectral"),
                                (self.blur_box, "Motion blur")):
                 box.setToolTip(box.text())  # a side card is narrow: the word, with the explanation on hover
@@ -509,7 +533,7 @@ class RenderSettingsDialog(QDialog):
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(self.apply)
             buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        outer.addWidget(buttons)
 
     def reload(self) -> None:
         """Show the scene's render settings (after an undo, a loaded scene or Revert)."""
@@ -564,6 +588,10 @@ class RenderSettingsDialog(QDialog):
         return b
 
     def _show_camera(self) -> None:
+        use = camera_of(self.win.engine.scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
+        if use:
+            self.camera_label.setText(f"{self.win.engine.scene.graph['nodes'][use]['params'].get('name') or use} (Cameras panel)")
+            return
         self.camera_label.setText("the viewport's view" if self.camera is None else
                                   "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
 
