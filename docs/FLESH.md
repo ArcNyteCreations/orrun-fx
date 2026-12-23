@@ -10,7 +10,8 @@ Gives a character real bones and muscles, fat that moves, and skin that folds an
    with tissue. There is nothing to place by hand. It takes about a minute the first time and is kept beside the character.
 3. Bake or play.
 
-**Draft** uses 12 mm pieces for quick looks, **Final** 8 mm. Final takes about 1.4 s a frame on an RTX 4080.
+**Draft** uses 12 mm pieces for quick looks, **Final** 8 mm. Final takes 1.6 to 2.1 s a frame on an RTX 4090 for a
+body of average detail.
 
 It works on human bodies only. Head, hands and feet have no simulated flesh; they follow the skeleton.
 

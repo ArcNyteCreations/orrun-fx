@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import struct
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -284,17 +285,19 @@ class _Reader:
 
     def take(self, fmt: str):
         size = struct.calcsize(fmt)
+        if self.p + size > len(self.d):
+            raise ValueError("this VDB file is cut short")
         out = struct.unpack_from(fmt, self.d, self.p)
         self.p += size
         return out
 
     def string(self) -> str:
         (n,) = self.take("<I")
-        s = self.d[self.p:self.p + n].decode("utf-8")
-        self.p += n
-        return s
+        return self.raw(n).decode("utf-8", "replace")
 
     def raw(self, n: int) -> bytes:
+        if n < 0 or self.p + n > len(self.d):
+            raise ValueError("this VDB file is cut short")
         s = self.d[self.p:self.p + n]
         self.p += n
         return s
@@ -309,8 +312,8 @@ class _Reader:
             fmt = {"string": None, "bool": "<?", "int64": "<q", "int32": "<i", "double": "<d", "float": "<f",
                    "vec3i": "<3i", "vec3d": "<3d", "vec3s": "<3f"}.get(kind, "raw")
             if fmt is None:
-                out[name] = raw.decode("utf-8")
-            elif fmt == "raw":
+                out[name] = raw.decode("utf-8", "replace")
+            elif fmt == "raw" or struct.calcsize(fmt) != size:
                 out[name] = raw
             else:
                 v = struct.unpack(fmt, raw)
@@ -318,12 +321,88 @@ class _Reader:
         return out
 
 
-def read_vdb(path: str | Path) -> dict[str, dict]:
-    """Read a .vdb written by ``write_vdb`` (active-mask compression, float or vec3 trees) back into
-    ``{name: {"tiles": (n, 3), "blocks": (n, 8, 8, 8[, 3]), "voxel_size", "translation", "metadata"}}``.
+def _lz4(src: bytes, size: int) -> bytes:
+    """One LZ4 block (the published block format) of ``size`` bytes."""
+    out, i, n = bytearray(), 0, len(src)
+    while i < n:
+        token = src[i]
+        i += 1
+        k = token >> 4
+        if k == 15:
+            while True:
+                b = src[i]
+                i += 1
+                k += b
+                if b != 255:
+                    break
+        out += src[i:i + k]
+        i += k
+        if i >= n:
+            break
+        back = src[i] | src[i + 1] << 8
+        i += 2
+        k = (token & 15) + 4
+        if k == 19:
+            while True:
+                b = src[i]
+                i += 1
+                k += b
+                if b != 255:
+                    break
+        at = len(out) - back
+        if back == 0 or at < 0 or len(out) + k > size:
+            raise ValueError("this VDB file is damaged")
+        if back >= k:
+            out += out[at:at + k]
+        else:
+            piece = bytes(out[at:])
+            out += (piece * (k // back + 1))[:k]
+    if len(out) != size:
+        raise ValueError("this VDB file is damaged")
+    return bytes(out)
 
-    For loading our own caches (viewport playback, tests). Files from other tools may use zip or blosc
-    compression, half floats or tile values, which this reader refuses rather than misreads."""
+
+def _blosc(src: bytes) -> bytes:
+    """A Blosc 1 buffer as OpenVDB writes it: LZ4 or zlib blocks, their bytes shuffled."""
+    if len(src) < 16:
+        raise ValueError("this VDB file is damaged")
+    _v, _vl, flags, step, size, block, _c = struct.unpack_from("<4B3I", src, 0)
+    if size > 1 << 30:
+        raise ValueError("this VDB file is damaged")
+    if flags & 2:
+        return src[16:16 + size]
+    codec = flags >> 5
+    if codec not in (1, 3) or flags & 4 or not block or not step:
+        raise ValueError("this VDB file is packed in a way this reader does not know; save it again with Blosc LZ4 or zip")
+    many = -(-size // block)
+    out = bytearray()
+    for b, start in enumerate(struct.unpack_from(f"<{many}i", src, 16)):
+        n = min(block, size - b * block)
+        parts = step if not flags & 16 and step <= 16 and n == block and n // step >= 128 else 1
+        got, i = bytearray(), start
+        for _ in range(parts):
+            (k,) = struct.unpack_from("<i", src, i)
+            piece = src[i + 4:i + 4 + k]
+            i += 4 + k
+            want = n // parts
+            got += piece if k == want else _lz4(piece, want) if codec == 1 else zlib.decompress(piece)
+        if flags & 1 and step > 1:
+            whole = n // step
+            a = np.frombuffer(bytes(got), np.uint8)
+            got = a[:whole * step].reshape(step, whole).T.tobytes() + a[whole * step:].tobytes()
+        out += got
+    return bytes(out)
+
+
+_TREES = {"float": ("<f4", 1), "double": ("<f8", 1), "int32": ("<i4", 1), "int64": ("<i8", 1), "vec3s": ("<f4", 3), "vec3d": ("<f8", 3), "vec3i": ("<i4", 3)}
+MOST_LEAVES = 4_000_000
+
+
+def read_vdb(path: str | Path, strict: bool = True) -> dict[str, dict]:
+    """Read a .vdb: ours, or one from Blender, Houdini and others (float, double, int and vec3 trees of the usual 5-4-3 shape;
+    zip, Blosc and half floats; filled tiles) into ``{name: {"tiles": (n, 3), "blocks": (n, 8, 8, 8[, 3]), "active": the voxels
+    that count, "background", "voxel_size", "translation", "matrix", "metadata"}}``. ``matrix`` (4, 4) takes a voxel's numbers to
+    its centre. Grids of other kinds raise, or are left out when not ``strict``."""
     r = _Reader(Path(path).read_bytes())
     (magic,) = r.take("<q")
     if magic != MAGIC:
@@ -331,77 +410,147 @@ def read_vdb(path: str | Path) -> dict[str, dict]:
     version, _maj, _min = r.take("<III")
     if version < 222:
         raise ValueError(f"OpenVDB file format {version} is too old for this reader")
-    r.take("<b")
+    (offsets,) = r.take("<b")
+    if not offsets:
+        raise ValueError("this VDB file was written as a stream, which this reader does not read")
     r.raw(36)
     r.meta()
     (count,) = r.take("<i")
-    out = {}
+    out: dict[str, dict] = {}
     for _ in range(count):
-        name, kind, _parent = r.string(), r.string(), r.string()
-        if kind not in ("Tree_float_5_4_3", "Tree_vec3s_5_4_3"):
-            raise ValueError(f"grid {name!r}: type {kind} is not supported by this reader")
-        vec = kind == "Tree_vec3s_5_4_3"
-        width = 3 if vec else 1
+        name, kind, parent = r.string(), r.string(), r.string()
+        name = name.split("\x1e")[0]
         _gpos, _bpos, end = r.take("<3q")
-        (compression,) = r.take("<I")
-        if compression & ~COMPRESS_ACTIVE_MASK:
-            raise ValueError(f"grid {name!r}: compressed with zip/blosc, which this reader does not read")
-        masked = bool(compression & COMPRESS_ACTIVE_MASK)
-        meta = r.meta()
-        if r.string() not in ("UniformScaleTranslateMap", "ScaleTranslateMap"):
-            raise ValueError(f"grid {name!r}: only scale + translate transforms are supported")
-        trans = r.take("<3d")
-        scale = r.take("<3d")
-        r.take("<12d")
-        r.take("<i")
-        r.take("<3f" if vec else "<f")
-        tiles, children = r.take("<II")
-        if tiles:
-            raise ValueError(f"grid {name!r}: root tiles are not supported")
-        leaves = []  # (origin, value mask bits)
-
-        def values_block(n_values, n_on):
-            if masked:
-                (meta_byte,) = r.take("<b")
-                if meta_byte != NO_MASK_OR_INACTIVE_VALS:
-                    raise ValueError(f"grid {name!r}: inactive values other than the background")
-                n = n_on
-            else:
-                n = n_values
-            return np.frombuffer(r.raw(4 * width * n), dtype="<f4")
-
-        def bits(n):
-            return np.unpackbits(np.frombuffer(r.raw(n // 8), np.uint8), bitorder="little").astype(bool)
-
-        def internal(origin, log2dim, child_total):
-            n = 1 << (3 * log2dim)
-            child = bits(n)
-            value = bits(n)
-            if value.any():
-                raise ValueError(f"grid {name!r}: active tiles are not supported")
-            values_block(n, 0)
-            dim = 1 << log2dim
-            for off in np.flatnonzero(child):
-                x, y, z = off >> (2 * log2dim), (off >> log2dim) & (dim - 1), off & (dim - 1)
-                o = origin + (np.array([x, y, z]) << child_total)
-                if log2dim == 4:
-                    leaves.append((o, bits(512)))
-                else:
-                    internal(o, 4, 3)
-
-        for _ in range(children):
-            o = np.array(r.take("<3i"))
-            internal(o, 5, 7)
-        blocks = np.zeros((len(leaves), 8, 8, 8) + ((3,) if vec else ()), np.float32)
-        for i, (_o, _m) in enumerate(leaves):
-            mask = bits(512)
-            vals = values_block(512, int(mask.sum()))
-            flat = blocks[i].reshape(512, -1)
-            if masked:
-                flat[mask] = vals.reshape(-1, width)
-            else:
-                flat[:] = vals.reshape(512, width)
+        if not r.p <= end <= len(r.d):
+            raise ValueError("this VDB file is damaged")
+        try:
+            if parent:
+                raise ValueError(f"grid {name!r}: shares another grid's voxels, which this reader does not read")
+            got = _grid(r, name, kind)
+        except ValueError:
+            if strict or len(r.d) < end:
+                raise
+            got = None
+        except (struct.error, IndexError, zlib.error):
+            raise ValueError("this VDB file is damaged") from None
         r.p = end
-        out[name] = {"tiles": np.array([o // 8 for o, _ in leaves], dtype=np.int64).reshape(-1, 3), "blocks": blocks,
-                     "voxel_size": scale[0], "translation": trans, "metadata": meta}
+        if got is not None:
+            out[name] = got
     return out
+
+
+def _transform(r: _Reader, name: str) -> np.ndarray:
+    """The matrix from voxel numbers to places."""
+    kind, m = r.string(), np.eye(4)
+    if kind in ("UniformScaleTranslateMap", "ScaleTranslateMap"):
+        m[:3, 3] = r.take("<3d")
+        m[[0, 1, 2], [0, 1, 2]] = r.take("<3d")
+        r.take("<12d")
+    elif kind in ("UniformScaleMap", "ScaleMap"):
+        m[[0, 1, 2], [0, 1, 2]] = r.take("<3d")
+        r.take("<12d")
+    elif kind == "TranslationMap":
+        m[:3, 3] = r.take("<3d")
+    elif kind in ("AffineMap", "UnitaryMap"):
+        m = np.array(r.take("<16d")).reshape(4, 4).T
+    else:
+        raise ValueError(f"grid {name!r}: a {kind} transform, which this reader does not know")
+    return m
+
+
+def _grid(r: _Reader, name: str, kind: str) -> dict:
+    half = kind.endswith("_HalfFloat")
+    word = kind.removesuffix("_HalfFloat").removeprefix("Tree_")
+    if not word.endswith("_5_4_3") or word[:-6] not in _TREES:
+        raise ValueError(f"grid {name!r}: type {kind} is not supported by this reader")
+    dtype, width = _TREES[word[:-6]]
+    (compression,) = r.take("<I")
+    masked = bool(compression & COMPRESS_ACTIVE_MASK)
+    meta = r.meta()
+    matrix = _transform(r, name)
+    r.take("<i")
+    size = np.dtype(dtype).itemsize * width
+
+    def one() -> np.ndarray:
+        return np.frombuffer(r.raw(size), dtype).astype(np.float64)
+
+    background = one()
+    stored = "<f2" if half else dtype
+
+    def data(n: int) -> np.ndarray:
+        want = n * width * np.dtype(stored).itemsize
+        if compression & 0x5:  # zip or blosc: how many bytes, or minus the number when they are as they were
+            (k,) = r.take("<q")
+            raw = r.raw(-k) if k <= 0 else _blosc(r.raw(k)) if compression & 0x4 else zlib.decompress(r.raw(k), bufsize=want)
+        else:
+            raw = r.raw(want)
+        if len(raw) != want:
+            raise ValueError("this VDB file is damaged")
+        return np.frombuffer(raw, stored).reshape(n, width)
+
+    def bits(n: int) -> np.ndarray:
+        return np.unpackbits(np.frombuffer(r.raw(n // 8), np.uint8), bitorder="little").astype(bool)
+
+    def values(n: int, on: np.ndarray) -> np.ndarray:
+        if not masked:
+            return data(n).astype(np.float32)
+        (how,) = r.take("<b")
+        off = background if how == 0 else -background
+        off2 = background
+        if how in (2, 4, 5):
+            off = one()
+            if how == 5:
+                off2 = one()
+        pick = bits(n) if how in (3, 4, 5) else None
+        if how == 6:
+            return data(n).astype(np.float32)
+        full = np.empty((n, width), np.float32)
+        full[:] = off
+        if pick is not None:
+            full[pick] = off2
+        full[on] = data(int(on.sum()))
+        return full
+
+    tiles, children = r.take("<II")
+    leaves: list[tuple] = []  # (origin, voxels that count)
+    filled: list[tuple] = []  # (origin of an 8-voxel cube, its value)
+    for _ in range(tiles):
+        _o, _v = r.take("<3i"), one()
+        if r.take("<b")[0]:
+            raise ValueError(f"grid {name!r}: is filled without end, which this reader does not read")
+
+    def internal(origin, log2dim: int, child_total: int) -> None:
+        n, dim = 1 << (3 * log2dim), 1 << log2dim
+        child, value = bits(n), bits(n)
+        got = values(n, value)
+        for off in np.flatnonzero(value).tolist():
+            o = origin + (np.array([off >> (2 * log2dim), (off >> log2dim) & (dim - 1), off & (dim - 1)]) << child_total)
+            if log2dim == 4:
+                filled.append((o, got[off]))
+            else:
+                a = np.stack(np.meshgrid(*[np.arange(16)] * 3, indexing="ij"), -1).reshape(-1, 3) * 8
+                filled.extend((o + x, got[off]) for x in a)
+            if len(filled) > MOST_LEAVES:
+                raise ValueError(f"grid {name!r}: has too many voxels")
+        for off in np.flatnonzero(child).tolist():
+            o = origin + (np.array([off >> (2 * log2dim), (off >> log2dim) & (dim - 1), off & (dim - 1)]) << child_total)
+            if log2dim == 4:
+                leaves.append((o, bits(512)))
+            else:
+                internal(o, 4, 3)
+
+    for _ in range(children):
+        internal(np.array(r.take("<3i")), 5, 7)
+    n = len(leaves)
+    blocks = np.zeros((n + len(filled), 512, width), np.float32)
+    active = np.ones((n + len(filled), 512), bool)
+    for i in range(n):
+        active[i] = on = bits(512)
+        blocks[i] = values(512, on)
+    for i, (_o, v) in enumerate(filled):
+        blocks[n + i] = v
+    shape = (len(blocks), 8, 8, 8)
+    return {"tiles": np.array([o // 8 for o, _ in leaves + filled], dtype=np.int64).reshape(-1, 3),
+            "blocks": blocks.reshape(*shape, 3) if width == 3 else blocks.reshape(shape), "active": active.reshape(shape),
+            "background": background if width == 3 else float(background[0]), "voxel_size": float(matrix[0, 0]),
+            "translation": tuple(float(x) for x in matrix[:3, 3]), "matrix": matrix, "metadata": meta}

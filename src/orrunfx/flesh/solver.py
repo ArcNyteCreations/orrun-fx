@@ -21,6 +21,7 @@ from .skin import Bind, Relax
 
 PARTS = 4  # calls per frame: bones move in a straight line within a call, so a frame is cut into smooth pieces
 CONTACT_K = 4000.0  # [N/m]
+LISTS = 96  # contacts kept per triangle, point and edge: a collarbone's fold needs up to 43 at 8 mm
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
 FLOOR_MU = 0.5  # friction of skin on a floor or a box
 RAMP = 12  # frames to reach a first pose that is not the rest pose
@@ -41,9 +42,10 @@ class TissueSolver:
             np.add.at(self.W, (np.arange(len(self.rest)), np.asarray(body.joint_indices)[:, c]), np.asarray(body.joint_weights, float)[:, c])
         self.W /= np.maximum(self.W.sum(1, keepdims=True), 1e-12)
         self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
-        self.bind = Bind(self.rest, model.born, model.tet)
         self.faces = triangles(ch)
         self.relax = Relax(self.rest, self.faces, reach=0.015)
+        area, n = vertex_areas_normals(self.rest, self.faces)
+        self.bind = Bind(self.rest, model.born, model.tet, -self.relax.together(n * area[:, None]))
         self.rig_names = [m.name for m in ch.muscles]
         self.rows = effort_map(model.names, self.rig_names)
         self.core = None
@@ -69,7 +71,7 @@ class TissueSolver:
 
         s = self.model.settings
         self.model.m.shapes = self._shapes(1.0, 0.0)
-        c = self.core = SolidCore(self.model.m)
+        c = self.core = SolidCore(self.model.m, lists=LISTS)
         c.newton_steps, c.cg_iterations = s.newton, s.cg
         c.carry, c.cmesh_mu = True, 0.0
         c.rest_min, c.contact_k = REST_MIN, CONTACT_K
@@ -170,10 +172,7 @@ class TissueSolver:
 
     def _push_nodes(self):
         """The cloth's push on the tissue's nodes, in the body's own frame."""
-        f = (self.pushed @ self._root[:3, :3])[self.bind.covered]
-        i, w = self.bind.nodes[self.bind.covered], self.bind.w[self.bind.covered]
-        w = np.maximum(w, 0) / np.maximum(w, 0).sum(1, keepdims=True)
-        return np.stack([np.bincount(i.ravel(), (w * f[:, k:k + 1]).ravel(), len(self.nodes)) for k in range(3)], 1)
+        return np.asarray(self.bind.back @ (self.pushed @ self._root[:3, :3]))
 
     def _follow(self, world):
         """The body's own frame: where its root stood when the shot began. Tissue is solved near the origin, so a character
@@ -208,9 +207,7 @@ class TissueSolver:
             raise RuntimeError("the flesh simulation broke down (values out of range); try more substeps")
         self.nodes = x
         p = skinned(self.rest, self.W, self.world @ self.inv)
-        in_ = self.bind.covered
-        p[in_] = self.bind(x)[in_]
-        p = self.relax(p, self.model.settings.smooth)
+        p = self.relax(self.bind(x, p), self.model.settings.smooth)
         R = self._root
         self.x = p @ R[:3, :3].T + R[:3, 3]
 

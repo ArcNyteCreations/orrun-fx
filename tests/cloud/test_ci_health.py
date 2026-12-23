@@ -67,6 +67,10 @@ def test_pr_test_jobs_rerun_once_and_time_out_hung_tests():
     # the PC's Windows CPU job must not open CUDA contexts beside the GPU runner's job (PR 43's 45-minute hang)
     win = [s for s in jobs["test-windows"]["steps"] if "pytest" in s.get("run", "")]
     assert all("self-hosted" in s["env"]["CUDA_VISIBLE_DEVICES"] for s in win)
+    # CUDA hidden but Vulkan not = the NVIDIA driver crashes every process that opens a Vulkan device (issue 665)
+    steps = jobs["test-windows"]["steps"]
+    hide = [i for i, s in enumerate(steps) if "VK_DRIVER_FILES=" in s.get("run", "") and "VK_ICD_FILENAMES=" in s["run"]]
+    assert len(hide) == 1 and "self-hosted" in steps[hide[0]]["if"] and hide[0] < steps.index(win[0])
 
 
 def test_the_gpu_job_honours_the_quarantine_except_nightly():

@@ -23,6 +23,7 @@ PROMOTED |= {"orrunfx.render.orrun", "orrunfx.render.effects"}  # (effects: the 
 # Ground (docs/plans/rocks-and-ground.md): the texture heights a brick builder adds must be the shader's own, so both read
 # the one numpy reference beside the shader (orrunrender.ground).
 PROMOTED |= {"orrunfx.fields.ground", "orrunfx.rocks.bricks", "orrunfx.terrain.ground"}
+PROMOTED |= {"orrunfx.render.look_code", "orrunfx.render.look_scene"}  # (the part of orrun.py that reads materials made of nodes)
 KNOWN = {
     "orrunfx.render.preview": {"orrunfx.app.matcap"},
 }

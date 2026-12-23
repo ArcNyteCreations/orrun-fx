@@ -181,7 +181,7 @@ Blender's compositor is the compositor (Nuke also works). Orrun FX only needs to
 | Modeling, sculpting, UV, rigging, character animation | General 3D | **Add** in Orrun FX: field modeling F1 to F8 (UVs in F6, sculpting in F8), the rig track (rigging and keyframe animation), the hair and fur track. Blender files still import over USD meanwhile | 2 to 4 |
 | Cycles and EEVEE rendering | Final frames | **Better**: Orrun Render (real-time path tracing, one look for viewport and final) after promotion; Cycles until then and as the CI reference. Lit is the fallback for weak GPUs | 1 to 5 |
 | Geometry Nodes with simulation zones; XPBD Solver node for cloth and hair (5.2 LTS, experimental); volume-grid building blocks for custom fluids (5.3) | Node-based procedural sims | **Better**: GPU solvers, intersection-free ZOZO cloth and real coupling. Blender now has node cloth, so ours must win on contact, garments and coupling, not on simply having nodes. Borrow zones and grid building blocks for custom solvers | 2 |
-| Bundles and closures (5.0) | Struct-like sockets; pass a sub-graph as a value | **Add**: bundle sockets and "function" inputs on nodes, useful for custom forces and spell presets | 3 |
+| Bundles and closures (5.0) | Struct-like sockets; pass a sub-graph as a value | **Have**: bundle wires, Function Input, Use Function and Repeat Function ([VALUES.md](VALUES.md)) | - |
 | Volume grid nodes, Advect Grid (5.0) | VDB grids in nodes | **Covered** (NanoVDB nodes) | 3 |
 | Viewer node and spreadsheet | Inspect any node's data | **Covered**: the display flag shows any node in the viewport, the Spreadsheet shows its values | 2 |
 | Mantaflow smoke and liquids | Built-in fluids | **Better**: our pyro and FLIP aim far past it | 3 to 4 |

@@ -14,8 +14,9 @@ from typing import Any
 import numpy as np
 
 from .pose import rot
+from .tissue import EDGE
 
-# joint, axis (world, at rest; "hinge" = the elbow's own), degrees
+# joint, axis (world, at rest; "hinge" = the elbow's own), degrees or what decides them (``_degrees``)
 MOVES = {
     "side": ("Arms raised to the side", (("l_uparm", (0, -1, 0), 106), ("r_uparm", (0, 1, 0), 106))),
     "front": ("Arms forward", (("l_uparm", (1, 0, 0), -90), ("r_uparm", (1, 0, 0), -90))),
@@ -23,15 +24,16 @@ MOVES = {
     "elbow": ("Elbows bent", (("l_lowarm", "hinge", 110), ("r_lowarm", "hinge", 110))),
     "squat": ("Squat", (("l_upleg", (1, 0, 0), -95), ("r_upleg", (1, 0, 0), -95), ("l_lowleg", (1, 0, 0), 110), ("r_lowleg", (1, 0, 0), 110))),
     "back": ("Lying on the back", (("root", (1, 0, 0), -90),)),
-    "lying": ("Lying on one side", (("l_uparm", (0, 1, 0), 50), ("l_uparm", (1, 0, 0), -90), ("l_upleg", (0, 1, 0), 10), ("root", (0, 1, 0), 90))),
+    "lying": ("Lying on one side", (("l_uparm", (0, 1, 0), "in"), ("l_uparm", (1, 0, 0), -90), ("l_upleg", (0, 1, 0), "beside"), ("root", (0, 1, 0), 90))),
 }
 FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
         "front": ("clavicular_part_of_deltoid", "coracobrachialis"),
         "elbow": ("long_head_of_biceps_brachii", "short_head_of_biceps_brachii", "brachialis__s1", "brachialis__s2", "brachioradialis"),
         "squat": ("rectus_femoris", "vastus_lateralis", "vastus_medialis", "vastus_intermedius")}  # fmt: skip
+THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
-MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "volume_pct": 2.0, "muscle_pct": 5.0}
+MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
@@ -50,11 +52,30 @@ def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
     return out
 
 
+def _degrees(skeleton, joint: str, how) -> float:
+    """How far a joint turns when the move goes by the body: bodies are made with their arms and legs at different angles, and
+    one fixed turn can put a forearm's bone through the floor and the shins into each other, which no flesh can do.
+    "in": the arm from where it was made to 8 degrees past hanging straight down. "beside": the thigh toward the other leg, by at
+    most 10 degrees and only until the ankles are 21 cm apart."""
+    if not isinstance(how, str):
+        return how
+    at = lambda j: np.asarray(skeleton.bind, float)[list(skeleton.joints).index(j), :3, 3]  # noqa: E731
+    if how == "in":
+        d = at(joint.replace("uparm", "wrist")) - at(joint)
+        return float(np.degrees(np.arctan2(abs(d[0]), -d[2]))) + 8.0
+    side, other = joint[:2], {"l_": "r_", "r_": "l_"}[joint[:2]]
+    foot, hip = at(side + "foot"), at(joint)
+    sign = np.sign(foot[0] - at(other + "foot")[0])
+    out, down = (foot[0] - hip[0]) * sign, hip[2] - foot[2]
+    leg, room = np.hypot(out, down), abs(foot[0] - at(other + "foot")[0]) - 0.21
+    return float(np.clip(np.degrees(np.arctan2(out, down) - np.arcsin(np.clip((out - room) / leg, -1, 1))), 0.0, 10.0))
+
+
 def pose(skeleton, move: str, amount: float) -> np.ndarray:
     """Joint matrices of a test move, ``amount`` 0..1 of the way."""
     names, W = list(skeleton.joints), np.asarray(skeleton.bind, float).copy()
     for joint, axis, degrees in MOVES[move][1]:
-        j = names.index(joint)
+        j, degrees = names.index(joint), _degrees(skeleton, joint, degrees)
         if axis == "hinge":
             axis = np.cross(W[j, :3, 3] - W[names.index(joint.replace("lowarm", "uparm")), :3, 3], (0, -1, 0))
         W = turned(W, skeleton.parents, j, axis, np.radians(degrees) * amount)
@@ -67,16 +88,27 @@ def judge(model, x) -> dict:
 
     J, vol = model.J(x) / model.wanted, model.m.tet_p[:, 9].astype(float)  # against the volume each piece should have
     crossed = crossings(x, model.tri, which=True)
+    e = np.unique(np.sort(np.concatenate([model.tet[:, [a, b]] for a in range(4) for b in range(a)]), 1), axis=0)
+    long, was = (np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) for p in (x, model.x))
     size, now = (np.bincount(model.muscle + 1, v, len(model.names) + 1)[1:] for v in (vol, vol * J))
     change = {n: round(100 * (now[i] / size[i] - 1), 1) for i, n in enumerate(model.names) if size[i] > 0}
     big, small = ([n for i, n in enumerate(model.names) if size[i] > 0 and (size[i] >= SHOWS) == w] for w in (True, False))
     worst, thin = (max(k, key=lambda n: abs(change[n]), default="") for k in (big, small))
     out: dict[str, Any] = {"inside_out_pct": round(100 * float((J <= 0).mean()), 3), "crossed_pct": round(100 * len(crossed) / len(model.tri), 2),
-           "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
+           "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "longest": round(float((long / np.maximum(was, 1e-6)).max()), 1), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
            "muscle_pct": change.get(worst, 0.0), "muscle": worst,
            "small_muscle_pct": change.get(thin, 0.0), "small_muscle": thin}
     out["misses"] = [k for k, m in MARKS.items() if abs(out[k]) > m]
     return out
+
+
+def shown(rest, faces, x) -> dict:
+    """The skin as it is seen (``x``), against ``rest``: how many edges are pulled past three times their length, and how far
+    the worst of them grew."""
+    e = np.unique(np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1), axis=0)
+    was, now = (np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) for p in (np.asarray(rest, float), np.asarray(x, float)))
+    torn = (now > 3 * was) & (was > 1e-6)
+    return {"shown_torn": int(torn.sum()), "shown_torn_mm": round(1e3 * float((now - was)[torn].max(initial=0.0)), 1)}
 
 
 def run(solver, move: str, frames: int = 24, progress=None) -> dict:
@@ -89,7 +121,9 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
         first = pose(sk, move, 1.0)
         root = solver._follow(first)
         x = solver.model.pose(np.linalg.inv(root) @ first)[0] @ root[2, :3] + root[2, 3]
-        solver.floor = float(x.min()) + LIES[move]
+        bone = np.unique(solver.model.tet)
+        bone = bone[(solver.model.hold[bone] > 0) & (solver.model.hold[bone] != EDGE)]
+        solver.floor = float(min(x.min() + LIES[move], x[bone].min() - THIN))  # flesh thinner than that gives what it can
     solver.set_pose(first)
     solver.step_frame()
     worst, ms = 0.0, []
@@ -105,7 +139,7 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
             progress(k + 1, frames)
     own = np.unique(solver.model.tet)
     moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
-    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes)}
+    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes), **shown(solver.rest, solver.faces, solver.points())}
 
 
 def main(argv=None) -> None:

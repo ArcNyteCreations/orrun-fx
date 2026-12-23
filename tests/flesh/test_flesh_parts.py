@@ -11,6 +11,7 @@ from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
 from orrunfx.flesh.geom import volume
 from orrunfx.flesh.groin import Groin
 from orrunfx.flesh.model import TissueModel, TissueSettings
+from orrunfx.flesh.skin import Bind, Relax
 
 
 @pytest.fixture(scope="module")
@@ -156,3 +157,118 @@ def test_genitals_only_where_the_mesh_has_them(body):
     w = g.near(q, e)
     assert g.sure == 1 and w[q[:, 1].argmin() if q[:, 1].min() < -0.25 else (d < 0.4) & (q[:, 1] < -0.15)].min() > 0.5
     assert not w[np.abs(q[:, 0]) > 0.06].any() and not w[q[:, 2] > 0.9].any()
+
+
+def _block(x0, x1, h=0.01):
+    """A box of tissue pieces, ``h`` a cell, from ``x0`` to ``x1`` cells across."""
+    n = (x1 - x0 + 1, 13, 5)
+    g = np.stack(np.meshgrid(*(np.arange(k) for k in n), indexing="ij"), -1).reshape(-1, 3)
+    at = lambda c: c[..., 0] * n[1] * n[2] + c[..., 1] * n[2] + c[..., 2]  # noqa: E731
+    c = g[(g < np.array(n) - 1).all(1)]
+    tet = []
+    for order in ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)):
+        steps = np.cumsum(np.concatenate([[[0, 0, 0]], np.eye(3, dtype=int)[list(order)]]), 0)
+        tet.append(at(c[:, None] + steps[None]))
+    return (g + [x0, 0, 0]) * h, np.concatenate(tet)
+
+
+def _plate(x0, x1, step, z):
+    u, v = np.arange(x0, x1, step), np.arange(0.04, 0.08, step)
+    p = np.stack([*np.meshgrid(u, v, indexing="ij"), np.full((len(u), len(v)), z)], -1)
+    i = np.arange(len(u) * len(v)).reshape(len(u), len(v))
+    return p.reshape(-1, 3), np.concatenate([np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:]], -1).reshape(-1, 3), np.stack([i[:-1, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 3)])
+
+
+def test_a_very_fine_skin_moves_as_smoothly_as_the_flesh_under_it():
+    """Skin points a quarter of a millimetre apart, lying a little outside pieces of 10 mm that moved unevenly."""
+    from orrunfx.flesh.check import shown
+
+    x, tet = _block(0, 12)
+    p, f = _plate(0.04, 0.08, 0.00025, 0.045)
+    b = Bind(p, x, tet, np.tile([0.0, 0, -1], (len(p), 1)))
+    assert b.covered.all() and np.allclose(b(x), p, atol=1e-12)
+    T = np.array([[0.9, -0.3, 0.1], [0.3, 0.9, 0.0], [0.0, 0.2, 1.1]])
+    assert np.allclose(b(x @ T.T + 0.1), p @ T.T + 0.1, atol=1e-9)  # one turn or stretch of everything comes out exactly
+    moved = x + np.random.default_rng(3).normal(0, 0.002, x.shape)
+    r = shown(p, f, b(moved))
+    assert r == {"shown_torn": 0, "shown_torn_mm": 0.0}
+    push = np.random.default_rng(4).normal(size=p.shape)
+    assert np.allclose((b.back @ push).sum(0), push.sum(0))  # no push gets lost on its way to the flesh
+
+
+def test_skin_follows_its_own_side_where_two_bodies_touch():
+    (a, ta), (c, tc) = _block(0, 6), _block(6, 12)  # they touch at x = 60 mm
+    x, tet = np.concatenate([a, c]), np.concatenate([ta, tc + len(a)])
+    p = np.array([[0.0599, 0.05, 0.02], [0.0601, 0.05, 0.02], [0.0602, 0.06, 0.02], [0.0598, 0.06, 0.02]])
+    inward = np.array([[-1.0, 0, 0], [1, 0, 0], [-1, 0, 0], [1, 0, 0]])  # the last two are pressed a little into the other side
+    moved = x + np.where(np.arange(len(x)) < len(a), 0.0, 0.03)[:, None] * [0, 0, 1]
+    assert np.allclose(Bind(p, x, tet, inward)(moved)[:, 2] - p[:, 2], [0, 0.03, 0, 0.03], atol=1e-9)
+
+
+def test_lying_on_one_side_goes_by_how_the_body_was_made():
+    """A body made with its arms nearly level and its legs close together: the arm still comes off the floor, the shins stay apart."""
+    from types import SimpleNamespace
+
+    from orrunfx.flesh.check import _degrees
+
+    def made(arm, ankles):
+        joints = {"l_uparm": (0.18, 0, 1.4), "l_wrist": (0.18 + 0.5 * np.sin(arm), 0, 1.4 - 0.5 * np.cos(arm)),
+                  "l_upleg": (0.08, 0, 0.9), "l_foot": (ankles / 2, 0, 0.1), "r_foot": (-ankles / 2, 0, 0.1)}  # fmt: skip
+        bind = np.tile(np.eye(4), (len(joints), 1, 1))
+        bind[:, :3, 3] = list(joints.values())
+        return SimpleNamespace(joints=list(joints), bind=bind)
+
+    for arm in (0.3, 0.75, 1.4):
+        assert _degrees(made(arm, 0.3), "l_uparm", "in") == pytest.approx(np.degrees(arm) + 8)
+    turn = [_degrees(made(1.0, a), "l_upleg", "beside") for a in (0.18, 0.21, 0.28, 0.40)]
+    assert turn[:2] == pytest.approx([0, 0], abs=1e-6) and 0 < turn[2] < 10 and turn[3] == 10
+    a, leg = 0.28 / 2 - 0.08, np.hypot(0.28 / 2 - 0.08, 0.8)
+    assert 0.08 + leg * np.sin(np.arctan2(a, 0.8) - np.radians(turn[2])) + 0.14 == pytest.approx(0.21)
+
+
+def test_a_texture_seam_stays_shut():
+    """Two sheets that meet at an angle along x = 60 mm, each with its own copy of the points there."""
+    x, tet = _block(0, 12)
+    (a, fa), (c, fc) = _plate(0.04, 0.0601, 0.001, 0.042), _plate(0.06, 0.08, 0.001, 0.042)
+    c[:, 2] -= 0.8 * (c[:, 0] - 0.06)
+    p, f = np.concatenate([a, c]), np.concatenate([fa, fc + len(a)])
+    fn = np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]])
+    n = np.stack([np.bincount(f.ravel(), np.repeat(fn[:, k], 3), len(p)) for k in range(3)], 1)
+    q = Bind(p, x, tet, -Relax(p, f).together(n))(x + np.random.default_rng(5).normal(0, 0.002, x.shape))
+    i = np.nonzero(np.abs(a[:, 0] - 0.06) < 1e-9)[0]
+    j = len(a) + np.nonzero(np.abs(c[:, 0] - 0.06) < 1e-9)[0]
+    assert len(i) == len(j) > 30 and np.allclose(p[i], p[j]) and np.abs(q[i] - q[j]).max() < 1e-9
+
+
+def test_smoothing_a_sharp_fold_does_not_tear_it():
+    """A skin with fine detail, folded flat on itself round 1 mm: its detail, laid back on the smoothed fold, pulled edges apart."""
+    from orrunfx.flesh.check import shown
+
+    p, f = _plate(0, 0.12, 0.001, 0.0)
+    p[:, 2] += 0.0008 * np.sin(p[:, 0] * 2500) * np.sin(p[:, 1] * 2100)
+    u, r, most = p[:, 0] - 0.06, 0.001, np.radians(178)
+    a = np.clip(u / r, 0, most)
+    along, up = np.stack([np.cos(a), 0 * a, np.sin(a)], 1), np.stack([-np.sin(a), 0 * a, np.cos(a)], 1)
+    q = np.stack([np.where(u < 0, u, r * np.sin(a)), p[:, 1], r * (1 - np.cos(a))], 1) + np.maximum(u - r * most, 0)[:, None] * along + p[:, 2:] * up
+    relax = Relax(p, f, reach=0.015)
+    out = relax(q)
+    assert shown(p, f, q)["shown_torn"] == shown(p, f, out)["shown_torn"] == 0
+    assert np.allclose(out[:10], q[:10], atol=1e-12)  # far from the fold nothing moves
+    relax._hold = lambda x: 0 * x
+    assert shown(p, f, relax(q))["shown_torn"] > 20  # what it did before
+
+
+def test_a_bent_shin_rolls_on_the_thigh_bone(body):
+    from orrunfx.flesh.pose import _end, _roller, rot
+    from orrunfx.flesh.tissue import inside, sample
+
+    shape = body[0].shapes
+    for side in ("Left", "Right"):
+        thigh, shin = shape[f"{side} femur"], sample(shape[f"{side} tibia"], 20000)[::5]
+        v = np.asarray(thigh[0], float)
+        shin = shin[shin[:, 2] > shin[:, 2].max() - 0.06]
+        low = _end(v, v[v[:, 2].argmax()], 0.04)
+        axis = _roller(v, low, np.array([0.0, 0, -1]), np.array([0.0, 1, 0]))
+        sunk = lambda at, deg: inside(thigh, (shin - at) @ rot((1.0, 0, 0), np.radians(deg)).T + at).mean()  # noqa: B023, E731
+        assert sunk(low, 110) > 0.08  # about the middle of the whole end, as it was
+        assert max(sunk(axis, deg) for deg in (30, 70, 110, 130)) < 0.01

@@ -92,6 +92,9 @@ BOX_EDGES = _box_edges()  # 12 edges of the unit cube [-1, 1]^3 as 24 points
 
 def build(geo: Geometry | None, label: str = "") -> OverlayMesh | None:
     """The drawable pieces of a geometry, or None when there is nothing to draw."""
+    from ..core.instances import real
+
+    geo = real(geo)
     if geo is None or geo.count("point") == 0:
         return None
     m = OverlayMesh(label=label, geo=geo)
@@ -136,7 +139,12 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
         m.tris = np.ascontiguousarray(tris, np.uint32)
         if len(prim) and geo.has_attrib("prim", "shape"):
             m.tri_shape = np.asarray(geo.attrib("prim", "shape"), object).reshape(-1)[prim]
-        if len(prim) and geo.has_attrib("prim", "material"):
+        if len(prim) and geo.has_attrib("prim", "look"):
+            from ..render.look_scene import shown_colours
+
+            _material_runs(m, np.asarray(geo.attrib("prim", "look"), object).reshape(-1)[prim], shown_colours(geo).get)
+            m.material_names = [""] * len(m.material_runs)  # (looks are no physical materials)
+        elif len(prim) and geo.has_attrib("prim", "material"):
             _material_runs(m, np.asarray(geo.attrib("prim", "material"), object).reshape(-1)[prim])
         if geo.has_attrib("point", "inside") and np.any(geo.attrib("point", "inside")):
             m.inside = np.ascontiguousarray(np.asarray(geo.attrib("point", "inside"), np.float32)[:len(P)])
@@ -225,8 +233,8 @@ def material_rgb(name: str) -> tuple | None:
     return tuple(float(c) for c in look.display_rgb()) if look is not None else None
 
 
-def _material_runs(m: OverlayMesh, mats: np.ndarray) -> None:
-    """Sort the triangles by material (stable, so the tri_shape lookup moves with them) into runs."""
+def _material_runs(m: OverlayMesh, mats: np.ndarray, rgb=material_rgb) -> None:
+    """Sort the triangles by material (stable, so the tri_shape lookup moves with them) into runs; ``rgb``: a name's colour."""
     names = np.asarray([str(x) for x in mats])
     if not any(names):
         return
@@ -237,7 +245,7 @@ def _material_runs(m: OverlayMesh, mats: np.ndarray) -> None:
     names = names[order]
     cut = np.flatnonzero(names[1:] != names[:-1]) + 1
     for a, b in zip(np.r_[0, cut], np.r_[cut, len(names)], strict=True):
-        m.material_runs.append((int(a), int(b - a), material_rgb(names[a]) if names[a] else None))
+        m.material_runs.append((int(a), int(b - a), rgb(names[a]) if names[a] else None))
         m.material_names.append(str(names[a]))
 
 

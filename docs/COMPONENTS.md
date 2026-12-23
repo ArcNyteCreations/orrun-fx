@@ -43,7 +43,8 @@ LLVM-exception; about 84 MB: Slang on Vulkan for the renderer, the sims' GPU kit
 `orrunfx.unified.meshquery`), OpenUSD (`usd-core`, Tomorrow Open Source Technology
 License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 OpenColorIO (`opencolorio`, BSD-3-Clause, about 10 MB: the renderer's colour views, ACES 2.0 and AgX, with the
-official ACES config built in), fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
+official ACES config built in), fontTools (`fonttools`, MIT: reads fonts for Text to Shape), the Inter typeface (SIL Open Font
+License 1.1, 98 kB in `orrunfx/core/data/fonts`: the default font of Text to Shape), fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
 The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
