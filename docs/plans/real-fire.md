@@ -55,6 +55,9 @@ the old burning and says so), learned upres, the magic presets' look.
   the next (0.01 against 0.2 ms for an almost empty dispatch). The pressure cycle now writes the matrix's rows once a
   solve, fuses neighbouring passes and solves its coarsest level in one group: 190 dispatches a step instead of 348 on
   the small test fire, bit for bit the same result.
+- The app's first timing (2026-12-23) was 2.1 s a frame for the campfire, 4.1 torch, 2.6 candle: over the limit. Half of a
+  step was the processor listing 7,500 to 10,000 awake tiles. One tile of margin round the fire instead of two, and
+  lists rebuilt only when the gas has moved.
 
 ## Merging with several volumes per scene
 

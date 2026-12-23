@@ -100,6 +100,11 @@ fifths of a step, and it has an eighth of the voxels. The swirls the coarse air 
 divergence-free noise as strong as its subgrid energy says (`GasSettings.detail`, `gas_swirl`), carried along by the hot
 gas. In code: `solver.cg` is the grid the channels live on, `solver.grid` the air's; without a split they are one object.
 
+With the split, one fine tile of still gas stays awake round the fire and the air keeps the full `pad`. The awake tiles are
+chosen again only once the fastest gas could have crossed half that margin, or a source has moved or changed size (`_tiles_hold`).
+A graphics card drops to idle clocks between small dispatches, so the same step can take several times as long on a card
+with little else to do: compare timings only beside the clocks `fire_gpu.py` prints.
+
 ### Turbulence and plume gates
 
 A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and
@@ -258,8 +263,34 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   temperature, buoyancy,
   smoke weight, vorticity, dissipation, cooling, wind, CFL and the most steps per frame; combustion
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, flame brightness, expansion) and turbulence (strength, size).
+  Time and forces: `time_scale` (slow motion), `min_steps`, `gravity_scale`, `flame_vorticity` (extra swirl where it burns).
+  Look only, the sim is the same: `smoke_color`, `smoke_opacity`, `smoke_scatter` (which way smoke throws light), `flame_tint`.
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
-  noise, start and end frames, and `attach_to` (a rigid or animated box it rides on).
+  noise, start and end frames, and `attach_to` (a rigid or animated box it rides on). Mode `remove` takes gas away;
+  `push_out` blows outward from the shape and `ride_push` is the share of a moving source's speed the gas picks up.
+- The defaults of all of these leave older scenes as they were. Flame vorticity and `push_out` need the simkit engine.
+
+### Next to Blender's settings
+
+Compared with the Blender manual's pages on gas domains, flows, effectors and the Principled Volume (December 2026). We have
+its resolution, time scale, step limits, border sides, gravity, buoyancy by density and heat, vorticity, dissolve, burn
+rate, flame smoke and vorticity, noise, start and end frames, inflow, outflow and one-off gas, initial velocity, and the
+volume shader's color, density, anisotropy, blackbody and emission. Fires sized in kW and burning with oxygen have no
+counterpart there. What Blender has and we do not yet:
+
+| Blender | Here |
+| --- | --- |
+| Guides: another domain or an effector steers the flow | No guiding |
+| Emit from any mesh, a vertex group, a texture or particles | Spheres, boxes and burning solids, broken up by noise |
+| Force field weights per type, effector collections | Wind and turbulence on the domain, no weights |
+| Smoke color per source, mixing in the air | One color per domain |
+| Linear dissolve | Exponential only (Blender's "Slow") |
+| Lowest flame temperature as a setting | Set by the burning itself |
+| Sampling substeps for emitters and colliders, planar meshes, surface thickness | One sample per step |
+| Cache compression, precision and frame offset | One fixed cache format |
+| Several gas domains in a scene | One |
+
+A body pushed by the gas feels it at the gas's own speed when `time_scale` is not 1.
 
 ## Presets, nodes and agent commands
 
