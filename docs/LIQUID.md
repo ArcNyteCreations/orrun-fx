@@ -164,7 +164,7 @@ Checked 2026-12-23 against the manual's pages for the Ocean modifier and the liq
 | Spray, foam, bubbles: on or off, speed limits, life, buoyancy, amounts | Foam, Foam starts at, Foam lasts, Bubbles rise, Most foam, Show spray, Show bubbles. **Missing:** separate amounts for wave crests and trapped air, bubble drag |
 | Mesh: upres, particle radius, smoothing, concavity | Surface detail, Surface thickness, Surface smoothing |
 | Guides: water steered by a moving object | **Missing** |
-| Force fields on liquids | **Missing** on this solver |
+| Force fields on liquids | Force objects ([FORCES.md](FORCES.md)) act on full water. **Missing:** on the height map of a river and on the drawn sea |
 
 ## Gates
 

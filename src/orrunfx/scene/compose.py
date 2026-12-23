@@ -30,7 +30,7 @@ SEP = ":"  # a referenced thing's name is "<reference>:<its name in the referenc
 COMPOSED = ("graph", "bricks", "settings", "render", "markers", "node_layout")
 MAX_DEPTH = 32  # layers and references nested deeper than this are refused (a cycle is refused at once)
 MAX_LAYER_BYTES = 256 * 2**20
-SHARED_TYPES = frozenset({"rigid_solver", "fluid_solver", "gas_solver", "hair_solver", "mpm_solver", "liquid_solver",
+SHARED_TYPES = frozenset({"rigid_solver", "fluid_solver", "gas_solver", "hair_solver", "mpm_solver", "liquid_solver", "force_solver",
                           "sim_scene", "output", "tank"})
 
 
@@ -303,6 +303,15 @@ def _namespace(parts: dict, ref: str) -> dict:
             n["net"] = f"{ref}{SEP}{n['net']}"
         if isinstance(n.get("expr"), dict):
             n["expr"] = {k: _rename_expr(v, renamed, ref) if isinstance(v, str) else v for k, v in n["expr"].items()}
+        if n.get("type") == "force" and isinstance(n.get("params"), dict):  # the things it rides on and pulls came along
+            p = n["params"]
+            for key in ("attach_to", "pulls"):
+                if isinstance(p.get(key), str) and p[key]:
+                    p[key] = ", ".join(rn(x) if x in nodes else x for x in (y.strip() for y in p[key].split(",")) if x)
+            if isinstance(p.get("weights"), str) and p["weights"]:
+                from ..coupling.forces import rename_weights
+
+                p["weights"] = rename_weights(p["weights"], lambda x: rn(x) if x in nodes else x)
         new_nodes[rn(nid)] = n
     # graph-wide view state (the display flag) stays the scene's own: a reference brings nodes, not a view
     out_g = {"nodes": new_nodes,

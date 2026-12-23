@@ -309,7 +309,9 @@ def _v29_to_v30(d: dict) -> dict:
 
 
 def _v30_to_v31(d: dict) -> dict:
-    """Format 31: force objects (PR 663). Nothing is written."""
+    """Format 31: ``forces``, the shot's force objects (docs/FORCES.md). Older files have none."""
+    if "forces" in d or "compose" not in d:
+        d.setdefault("forces", [])
     return d
 
 
@@ -363,7 +365,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
     28: ("buckles hanging on cloth keep the solver of older files (VBD)", _v28_to_v29),
     29: ("value and material nodes (none in older files)", _v29_to_v30),
-    30: ("force objects (none in older files)", _v30_to_v31),
+    30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
     31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
 }
 

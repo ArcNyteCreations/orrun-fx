@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -101,6 +102,8 @@ GRAINED_SURFACE = 0.2  # particle spacings: a grained body's surface sits this f
 class MpmSolver:
     """The scene's MPM bodies in its (first) MPM domain."""
 
+    ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
+
     def __init__(self, name: str = "mpm"):
         self.name = name
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
@@ -120,6 +123,7 @@ class MpmSolver:
 
         self.device = device
         self.scene = scene
+        self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 24+: couples to water and air
         self._listener = None
         self.bodies: list[MpmBody] = [b for b in scene.mpm_bodies if b.solver == self.name]
@@ -260,10 +264,42 @@ class MpmSolver:
         """What the material is coupled to through the grid (coupling/sediment.py): told how long each call ran."""
         self._listener = exchange
 
+    def set_forces(self, field) -> None:
+        """Feel the scene's force objects (docs/FORCES.md): wind carries loose grains, pushes, springs and the like
+        act on all of it, magnets on what counts as iron."""
+        from ..coupling.forces import STEP
+        from ..gas.mixture import grain_record
+
+        rows = [(*grain_record(m, 0.5 * self.c.dx)[:2], float(field.row(b)), m.density)
+                for b, m in zip(self.bodies, self.materials, strict=True)]
+        self._wind = field
+        self._grains = np.array(rows or [(1.0, 1.0, 0.0, 1.0)], np.float64)
+        self.c.set_forces(field.buffer(self.c.dev), self._grains)
+        self.max_dt = STEP
+
+    def _ready_forces(self, dt: float) -> None:
+        from ..coupling.forces import AIR_DENSITY, FEELS
+
+        field, who = self._wind, FEELS["sand"]
+        air = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0
+        pull = 0.0
+        if field.has_pull(who, self._grains[:, 2].astype(int)):
+            box = getattr(self, "domain", None)
+            pull = field.top_pull(who) if box is None else field.top_pull(who, box.lo, box.hi)
+        top = field.top_speed(who) if air else 0.0
+        # the most a grain picks up in the call: Newton's drag at the full speed, and all of it where the force stirs
+        gain = dt * 0.33 * AIR_DENSITY * float(np.max(self._grains[:, 1] / self._grains[:, 0])) * top
+        gain = gain + dt * 18.0 * 1.81e-5 * float(np.max(self._grains[:, 1] ** 2 / self._grains[:, 0]))
+        gain *= field.top_grip(who)
+        speed = field.top_speed(who) if field.stirs(who) else top * gain / (1.0 + gain)
+        self.c.force_with(air, pull, speed)
+
     # -- stepping ---------------------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
         if self._t.pushed is None:
             self._push()
+        if self._wind is not None:
+            self._ready_forces(dt)
         self.c.run(dt)
         listener = getattr(self, "_listener", None)
         if listener is not None:

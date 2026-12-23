@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -166,6 +167,8 @@ def ocean_of(b: LiquidBody, dx: float, as_saved: bool = False):
 class LiquidSolver:
     """The scene's water bodies (one grid: the finest cell they ask for)."""
 
+    ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
+
     def __init__(self, name: str = "liquid"):
         self.name = name
         self.substeps = 1
@@ -185,6 +188,7 @@ class LiquidSolver:
         self.device = device
         self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
+        self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
@@ -280,6 +284,7 @@ class LiquidSolver:
         self.frozen = False  # dormant off screen (core/activity.py)
         self._last_boxes = None
         self._acc = 0.0  # handover time not yet stepped
+        self._given = 0.0  # of which the force objects have acted for already
         self._t.last_forces, self._t.dt, self._t.pushed, self._t.surface_key = {}, 0.0, None, None  # nothing old
         self._since_check = 0.0
         self.steps = 0
@@ -350,6 +355,31 @@ class LiquidSolver:
         elif self.c.n_parts:  # the field colliders are gone: so are their walls
             self.c.set_parts(None, np.zeros((0, 24), np.float32))
         t.pushed = True
+
+    def set_forces(self, field) -> None:
+        """Feel the scene's force objects (docs/FORCES.md): spray flies with the wind, a stirring force turns the water,
+        pushes, springs and the like act on all of it, magnets on the bodies they take for iron."""
+        from ..coupling.forces import FEELS
+        from ..coupling.forces_gpu import PointForces
+        from ..simkit.prims import buffer
+
+        rows = [(a, 1 << 30 if b is None else b, float(field.row(n))) for n, (a, b) in self.ranges.items()]
+        self._wind = field
+        self._blow = SimpleNamespace(points=PointForces(self.c.dev, field, FEELS["water"], rp=self.c.rp), rows=len(rows),
+                                     named=np.array([int(r[2]) for r in rows] or [0]),
+                                     iron=buffer(self.c.dev, 0, np.array(rows or [(0, 0, 0)], np.float32)))
+
+    def _pushed(self, dt: float) -> bool:
+        """Give the water ``dt`` seconds of the force objects; whether any of it felt them."""
+        from ..coupling.forces import FEELS
+
+        field, who, b = self._wind, FEELS["water"], self._blow
+        air, pull = (2 if field.in_mixture(self.name) else 1) if field.has_air(who) else 0, field.has_pull(who, b.named)
+        if not self.c.n or not (air or pull):
+            return False
+        felt, speed = b.points.water(self.c, dt, b.iron, b.rows, air)
+        self.c.max_speed = max(self.c.max_speed, speed)
+        return felt
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def _colliders_move(self) -> bool:
@@ -595,6 +625,9 @@ class LiquidSolver:
         over far more often than water needs: XPBD rigid bodies at 24 per frame). In between, reaction forces
         hold their last value."""
         moving = self._colliders_move() or self._material_moves()
+        if self.asleep and not moving and not self.frozen and self._wind is not None:
+            moving = self._pushed(dt)
+            self._given = dt if moving else 0.0  # already felt when the step it wakes for comes
         if self.asleep and moving:
             self.asleep, self.calm = False, 0.0
         self.time += dt
@@ -611,6 +644,9 @@ class LiquidSolver:
         if self._acc < self._due() * (1.0 - 1e-6):
             return
         h, self._acc = self._acc, 0.0
+        if self._wind is not None:
+            moving = self._pushed(h - min(self._given, h)) or moving
+            self._given = 0.0
         if self._t.pushed is None:
             self._push()
         sheet = getattr(self._t, "sheet", None)

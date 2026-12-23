@@ -123,6 +123,7 @@ class MpmCore:
         self.ckpt["mat"] = np.ascontiguousarray(mat, np.uint32).reshape(-1).copy()  # GONE bits
         self.pushed = False  # an acceleration per particle (set_push) is on
         self.push = np.zeros((0, 3), np.float32)
+        self.forced = None  # set_forces: the most the force objects add
         self.substeps_run = 0
         self.calls = 0
         self.grows = 0
@@ -185,12 +186,13 @@ class MpmCore:
                 self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
                 b.get("mesh_imp"), b.get("push")]
         g = self.ground
-        raw = struct.pack("<26Q8i8f8f4f", *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
+        raw = struct.pack("<26Q8i8f8f2fQ", *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
                           self.n_box, self.n_parts, 1 if self.n_tris else 0, self.feel_from, self.n_verts,
                           *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity, self.mscale,
                           self.iscale, float(g) if g is not None else 0.0, self.ground_mu, self.wall_mu,
                           self.mesh_thick, self.mesh_mu, 1.0 if g is not None else 0.0,
-                          max(self.kill_z, -3.0e38), 1.0 if self.pushed else 0.0, 0.0, 0.0)
+                          max(self.kill_z, -3.0e38), 1.0 if self.pushed else 0.0,
+                          self._addr(b["forces"]) if "forces" in b else 0)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -332,6 +334,24 @@ class MpmCore:
             self.bufs["push"].copy_from_numpy(self.push.view(np.uint8).ravel())
         self._write_info()
 
+    def set_forces(self, records, rows: np.ndarray) -> None:
+        """Feel force objects (docs/FORCES.md): ``records`` their buffer (coupling.forces.ForceField.buffer), ``rows`` (M, 4)
+        per material: density and 1 / size of a grain, share of iron, density of the packed material."""
+        self.k = {**self.k, **Kernels.get(self.rp, "mpm_force.slang", ("mpm_force",))}
+        self.bufs["force_rows"] = buffer(self.dev, 0, np.ascontiguousarray(rows, np.float32))
+        self.bufs["forces"] = buffer(self.dev, 32)
+        # addresses of this run's buffers: held where a checkpoint does not carry them to another run
+        self._force_links = SimpleNamespace(at=(int(records.device_address), int(self.bufs["force_rows"].device_address)))
+        self.force_with(0, 0.0, 0.0)
+        self._drop_recordings()
+        self._write_info()
+
+    def force_with(self, air: int, pull: float, speed: float) -> None:
+        """For the next calls: which wind is taken from them here (mpm_force.slang ``air``: 0 none, 1 all, 2 what no gas brings), and the most they add:
+        acceleration [m/s^2] and speed [m/s]."""
+        self.forced = (float(pull), float(speed))
+        self.bufs["forces"].copy_from_numpy(np.frombuffer(struct.pack("<2Q4i", *self._force_links.at, int(air), 0, 0, 0), np.uint8).copy())
+
     def add_velocity(self, dv: np.ndarray) -> None:
         """Give each particle a velocity change (what a coupled fluid did to it), between calls."""
         v = self.read("v") + np.asarray(dv, np.float32).reshape(self.n, 3)
@@ -349,7 +369,9 @@ class MpmCore:
         g = math.sqrt(sum(x * x for x in self.gravity))
         if self.pushed:
             g += float(np.max(np.linalg.norm(self.push.astype(np.float64), axis=1)))
-        speed = self.max_speed + g * dt + max(self.box_speed, getattr(self, "_mesh_speed", 0.0) if self.n_tris else 0.0)
+        if self.forced is not None:
+            g += self.forced[0]
+        speed = self.max_speed + (self.forced[1] if self.forced is not None else 0.0) + g * dt + max(self.box_speed, getattr(self, "_mesh_speed", 0.0) if self.n_tris else 0.0)
         limit = min(CFL_WAVE * self.dx / max(wave, 1e-9), CFL_MOVE * self.dx / max(speed, 1e-9))
         return max(1, math.ceil(dt / limit - 1e-9))
 
@@ -374,6 +396,12 @@ class MpmCore:
         self._per_particle(rec, "mpm_save", 0.0, max(self.n, 6 * self.n_box, self.n_verts if self.n_tris else 0))
         h = dt / k
         counts = self.bufs["counts"]
+        if self.forced is not None:  # the particles' mass on the grid says which lie loose
+            rec.dispatch_indirect(self.k["mpm_reset"], counts, 48, self._push(h))
+            self._per_particle(rec, "mpm_mark", h)
+            rec.dispatch(self.k["mpm_args"], 1, self._push(h))
+            self._per_particle(rec, "mpm_p2g", h)
+            self._per_particle(rec, "mpm_force", dt)
         for _ in range(k):
             rec.dispatch_indirect(self.k["mpm_reset"], counts, 48, self._push(h))
             self._per_particle(rec, "mpm_mark", h)

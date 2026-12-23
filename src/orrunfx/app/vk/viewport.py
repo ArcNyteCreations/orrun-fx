@@ -889,6 +889,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
                 for pts, col in O.shade_fibres(e.fibres, e.fibre_rgb, eye, light):
                     self._thick(pts, (*col, 1.0), 1.0)
+        for pts, (token, strength) in self.force_lines():
+            self._thick(pts, (*_rgb(token), strength), 1.5)
         r, g, b = _rgb("select")  # what a field tool is drawing: a field is shown with no display mesh
         fp = getattr(self, "field_preview", None)
         for loop in (fp if isinstance(fp, list) else [fp] if fp is not None else []):  # one a copy of a live cutter

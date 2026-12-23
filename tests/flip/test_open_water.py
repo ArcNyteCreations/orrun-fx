@@ -344,3 +344,45 @@ def test_the_settings_reach_the_water(vulkan):
     assert "sea" in liq.surface_stores()
     m = liq._t.surface_maker
     assert (m.cell, m.smooth) == (0.5 * liq.c.dx, 0.5) and m.r == pytest.approx(0.5 * liq.c.dx)
+
+
+def test_force_objects_act_on_open_water(vulkan):
+    """Force objects (docs/FORCES.md) in open sea: a whirlpool turns the water it names; wind blows on a crate in the air and
+    not on the same crate under water, also after the patch has grown and left empty places behind."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import ForceObject
+
+    def sim(z, *forces, more=()):
+        body = LiquidBody("sea", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.25, ground=False, ocean_wind=1.0, ocean_fetch=0.05)
+        s = Simulation(Scene(liquid_bodies=[body], forces=list(forces), rigid_boxes=[
+            RigidBox("crate", position=(0, 0, z), half_extents=(0.4,) * 3, density=1000.0), *more]))
+        return s
+
+    pool = ForceObject("pool", type="vortex", position=(1.0, 0, -1), speed=1.0, radius=0.5, reach=2.0, height=0.0, inflow=0.0,
+                       lift=0.0, stir=8.0, weights="sea 1, * 0")
+    s = sim(-0.6, pool)
+    for _ in range(4):
+        s.step()
+    c = s.solvers["liquid"].c
+    x, v = c.read("x") - (1.0, 0, 0), c.read("v")
+    ring = (c.read("flag") == 0) & (np.abs(np.hypot(x[:, 0], x[:, 1]) - 0.5) < 0.2) & (x[:, 0] > 0)
+    assert v[ring, 1].mean() > 0.15  # (0.002 without it)
+
+    wind = ForceObject("gale", type="wind", speed=30.0, rotation=(0, 90, 0))
+    late = RigidBox("late", position=(6, 0, 2), half_extents=(0.4,) * 3, density=1000.0)  # falls in: more patches
+    s = sim(-1.2, wind, more=[late])
+    s.step()
+    before = s.solvers["liquid"].c.n
+    for _ in range(16):
+        s.step()
+    assert s.solvers["liquid"].c.n > before
+    water = s.solvers["force"].field._in.water
+    c = s.solvers["liquid"].c
+    x, k = c.read("x"), c.read("flag")
+    wet = x[k == 0]
+    deep = wet[np.argsort(wet[:, 2])[len(wet) // 2]]
+    share = water.share(np.array([deep, [0.0, 0.0, 1.5]]))
+    assert share[0] > 0.9 and share[1] == 0.0
+    c.bufs["x"].copy_from_numpy(np.where((k == 2)[:, None], (0.0, 0.0, 1.5), x).astype(np.float32).view(np.uint8).ravel())
+    water.forget()
+    assert (k == 2).sum() > 100 and water.share(np.array([[0.0, 0.0, 1.5]]))[0] == 0.0  # (empty places are not water)
