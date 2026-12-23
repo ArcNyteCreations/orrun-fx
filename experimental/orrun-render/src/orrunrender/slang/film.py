@@ -51,6 +51,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
     return {
         "g_verts": np.array([[1e6, 1e6, 1e6, 0.0]], np.float32), "g_tris": np.zeros((1, 4), np.int32),
         "g_verts_mo": f4, "g_mo_tri": np.zeros(1, np.int32),
+        "g_cp_i": np.array([[0, -1, 0, 0]], np.int32), "g_cp_m": np.zeros((3, 4), np.float32),
         "g_tri_area": np.ones(1, np.float32), "g_tri_pmf": np.zeros(1, np.float32),
         "g_light_tri": np.zeros(1, np.int32), "g_lt_lo": f4, "g_lt_hi": f4, "g_lt_power": np.zeros(1, np.float32),
         "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
@@ -156,6 +157,11 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
         lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         power = area * lum[mats]
+        at = 0
+        for m in scene.meshes:  # copies: their triangles are known only where the shape stands, so no light sample picks them
+            if m.copies is not None:
+                power[at:at + len(m.triangles)] = 0.0
+            at += len(m.triangles)
         # Spots are picked by the sphere's full power, as the FR1 core: a pick weighted by the cone's share drifted film
         # 2% from FR1 on the lamps scene (test_slang_rt_lights). Narrow spots in fog get their samples from the
         # equiangular fog sample instead (VOL_EQUI).
@@ -320,6 +326,7 @@ class FilmRenderer(SlangRenderer):
         self._hole(scene, a)
         self._glow(scene, a)
         self._graph(scene, a)
+        self._copies(scene, a)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -348,9 +355,43 @@ class FilmRenderer(SlangRenderer):
     def _graph(self, scene, a: dict) -> None:
         """Looks made of nodes (matgraph.py)."""
         self.graph_name, self.graph_code, which = matgraph.program(scene)
+        self._per_copy: list = []
         if self.graph_name:
-            a.update(matgraph.arrays(scene, which))
+            a.update(matgraph.arrays(scene, which, self._per_copy))
             self.has_sss = self.has_sss or any(g is not None and g.subsurface for g in matgraph.graphs(scene))
+
+    def _copies(self, scene, a: dict) -> None:
+        """Which triangle BLASes there are and where each stands: runs of meshes drawn once, a mesh with copies by itself, then
+        a row for every TLAS instance of them in the order ``_accel`` adds them (g_cp_i, g_cp_m)."""
+        self._tri_runs: list[tuple] = []  # (first triangle, end, copies' matrices or None)
+        at = 0
+        ids, mats, row = [], [], 0
+        for k, m in enumerate(scene.meshes):
+            n = len(m.triangles)
+            if at >= self.lamp_base:
+                break
+            if m.copies is not None:
+                if n and len(m.copies):
+                    self._tri_runs.append((at, at + n, np.asarray(m.copies, np.float32)))
+                    c = np.zeros((len(m.copies), 4), np.int32)
+                    c[:, 0], c[:, 1] = at, row + np.arange(len(c))
+                    if self._per_copy and self._per_copy[k][2]:
+                        first, slots, mask = self._per_copy[k]
+                        c[:, 2], c[:, 3] = first + slots * np.arange(len(c)), mask
+                    ids.append(c)
+                    mats.append(np.asarray(m.copies, np.float32).reshape(-1, 4))
+                    row += len(c)
+            elif n:
+                if self._tri_runs and self._tri_runs[-1][2] is None and self._tri_runs[-1][1] == at:
+                    self._tri_runs[-1] = (self._tri_runs[-1][0], at + n, None)
+                else:
+                    self._tri_runs.append((at, at + n, None))
+                    ids.append(np.array([[at, -1, 0, 0]], np.int32))
+            at += n
+        if ids:
+            a["g_cp_i"] = np.concatenate(ids)
+        if mats:
+            a["g_cp_m"] = np.concatenate(mats)
 
     def _motion(self, scene, arrays: dict, a: dict) -> None:
         """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =
@@ -846,11 +887,13 @@ class FilmRenderer(SlangRenderer):
         if len(mo):  # moving triangles stay in the static BLAS collapsed to a point (primitive indices keep)
             tris = tris.copy()
             tris[mo] = tris[mo][:, :1]
-        if self.lamp_base > 0:
-            b, bufs = _tri_blas(dev, verts, tris[:self.lamp_base])
-            inst_blas.append(b)
-            inst_m.append(eye)
-            masks.append(SCENE_MASK)
+        self._flags["g_cp_first"] = len(inst_blas)
+        for first, end, copies in self._tri_runs:
+            b, bufs = _tri_blas(dev, verts, tris[first:end])
+            n = 1 if copies is None else len(copies)
+            inst_blas += [b] * n
+            inst_m += [eye] if copies is None else list(copies)
+            masks += [SCENE_MASK] * n
             self.keep += [b] + bufs
         if self.lamp_base < self.proxy_base:
             b, bufs = _tri_blas(dev, verts, tris[self.lamp_base:self.proxy_base])

@@ -53,6 +53,26 @@ float3 tri_normal(int t)
     return normalize(cross(tri_v(t, 1) - a, tri_v(t, 2) - a));
 }
 
+// The same for a triangle of a mesh copy, cp its row in g_cp_i (-1: a mesh that is drawn once, as it is)
+float3 copy_dir(int cp, float3 v)
+{
+    int r = cp < 0 ? -1 : R.g_cp_i[cp].y;
+    if (r < 0) return v;
+    return float3(dot(R.g_cp_m[3 * r].xyz, v), dot(R.g_cp_m[3 * r + 1].xyz, v), dot(R.g_cp_m[3 * r + 2].xyz, v));
+}
+float3 copy_v(int t, int k, int cp)
+{
+    float3 v = tri_v(t, k);
+    int r = cp < 0 ? -1 : R.g_cp_i[cp].y;
+    return r < 0 ? v : copy_dir(cp, v) + float3(R.g_cp_m[3 * r].w, R.g_cp_m[3 * r + 1].w, R.g_cp_m[3 * r + 2].w);
+}
+float3 copy_normal(int t, int cp)
+{
+    float3 a = tri_v(t, 0);
+    float3 n = normalize(cross(copy_dir(cp, tri_v(t, 1) - a), copy_dir(cp, tri_v(t, 2) - a)));
+    return n;
+}
+
 // Single exit on purpose: Slang's optimiser has miscompiled early returns in functions inlined into loops (FR1's
 // ix_find; here the light-tree walk crashed lavapipe with some lanes of the group finished)
 // Set while film.slang's equiangular fog sample picks a lamp for a whole ray segment: a one-sided lamp facing away from

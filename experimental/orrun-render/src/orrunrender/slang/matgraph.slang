@@ -21,6 +21,7 @@ struct MgIn
     float2 rm;     // roughness, metallic of the tiles
     float3 bary;   // where in the triangle
     int tri;       // -1: not a mesh
+    int cp;        // the mesh copy (Hit.cp)
     int m;
     int u;         // first number of this material in g_mg_u
 };
@@ -112,14 +113,15 @@ float4 mg_image(int i, int2 size, int wrap, int smooth, float2 uv)
 float4 mg_attr_at(MgIn s, int slot, float3 b)
 {
     if (s.tri < 0) return float4(0.0);
+    if (s.cp >= 0 && ((R.g_cp_i[s.cp].w >> slot) & 1) != 0) return R.g_mg_a[R.g_cp_i[s.cp].z + slot];
     int4 t = R.g_tris[s.tri];
     return R.g_mg_a[R.g_mg_v[t.x] + slot] * b.x + R.g_mg_a[R.g_mg_v[t.y] + slot] * b.y + R.g_mg_a[R.g_mg_v[t.z] + slot] * b.z;
 }
 float4 mg_attr(MgIn s, int slot) { return mg_attr_at(s, slot, s.bary); }
 
-float3 mg_bary(int tri, float3 p)
+float3 mg_bary(int tri, int cp, float3 p)
 {
-    float3 a = tri_v(tri, 0), e1 = tri_v(tri, 1) - a, e2 = tri_v(tri, 2) - a, q = p - a;
+    float3 a = tri_v(tri, 0), e1 = copy_dir(cp, tri_v(tri, 1) - a), e2 = copy_dir(cp, tri_v(tri, 2) - a), q = p - copy_v(tri, 0, cp);
     float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2), q1 = dot(q, e1), q2 = dot(q, e2);
     float det = d11 * d22 - d12 * d12;
     if (det <= 0.0) return float3(1.0, 0.0, 0.0);
@@ -138,14 +140,14 @@ float4 mg_attr_step(MgIn s, int slot, int side)
     if (s.tri < 0) return float4(0.0);
     float3 t = mg_t1(s.N);
     if (side == 1) t = cross(s.N, t);
-    return mg_attr_at(s, slot, mg_bary(s.tri, s.P + t * s.step));
+    return mg_attr_at(s, slot, mg_bary(s.tri, s.cp, s.P + t * s.step));
 }
 
 // how far the nearest edge of the triangle is
 float mg_edge(MgIn s)
 {
     if (s.tri < 0) return 1.0e30;
-    float3 a = tri_v(s.tri, 0), b = tri_v(s.tri, 1), c = tri_v(s.tri, 2);
+    float3 a = copy_dir(s.cp, tri_v(s.tri, 0)), b = copy_dir(s.cp, tri_v(s.tri, 1)), c = copy_dir(s.cp, tri_v(s.tri, 2));
     float area = length(cross(b - a, c - a));
     return min(s.bary.x * area / max(length(c - b), 1.0e-20),
                min(s.bary.y * area / max(length(c - a), 1.0e-20), s.bary.z * area / max(length(b - a), 1.0e-20)));
@@ -167,18 +169,24 @@ MgIn mg_in(Hit h, float3 o, float3 d, float came, MgPath path)
     s.kind = path.kind;
     s.passed = path.passed;
     s.tri = -1;
+    s.cp = -1;
     s.cd = R.g_mat_albedo[s.m].xyz;
     if (h.kind == 1)
     {
         s.tri = h.prim;
-        s.bary = mg_bary(h.prim, s.P);
-        float3 v0 = tri_v(h.prim, 0), v1 = tri_v(h.prim, 1), v2 = tri_v(h.prim, 2);
+        s.cp = h.cp;
+        s.bary = mg_bary(h.prim, h.cp, s.P);
         int slot = R.g_mg_m[s.m].w;
         if (slot >= 0)  // smooth normals the mesh brought
         {
             float3 a = mg_attr(s, slot).xyz;
             if (dot(a, a) > 1.0e-12)
             {
+                if (h.cp >= 0)  // turned as a normal: through the cofactors of the copy's matrix
+                {
+                    float3 x = copy_dir(h.cp, float3(1.0, 0.0, 0.0)), y = copy_dir(h.cp, float3(0.0, 1.0, 0.0)), z = copy_dir(h.cp, float3(0.0, 0.0, 1.0));
+                    a = cross(y, z) * a.x + cross(z, x) * a.y + cross(x, y) * a.z;
+                }
                 a = normalize(a);
                 if (dot(a, s.G) < 0.0) a = -a;
                 s.N = a;

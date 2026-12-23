@@ -1495,7 +1495,7 @@ void film_body(uint3 tid)
                     if (mat_emits(m))
                     {
                         Col c = beta * mat_le(m, lam);
-                        if (bounce > 0)
+                        if (bounce > 0 && h.cp < 0)  // (no light sample picks a mesh copy: its light comes by hits alone)
                         {
                             float cos_l = abs(dot(h.normal, d));
                             #if FEAT_PORTAL

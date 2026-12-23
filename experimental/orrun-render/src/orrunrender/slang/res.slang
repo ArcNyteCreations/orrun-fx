@@ -169,6 +169,10 @@ struct SceneRes
     StructuredBuffer<int> g_mo_tri;       // motion blur: the moving triangles, by primitive of their swept-box BLAS
     int g_mo_inst;                        // that BLAS's TLAS instance (-1: none)
     StructuredBuffer<int4> g_tris;        // a, b, c, material
+    int g_cp_first;                       // the TLAS instance of the first triangle BLAS
+    StructuredBuffer<int4> g_cp_i;        // per triangle instance from there on: its first triangle, its matrix in g_cp_m (-1: none),
+                                          // where its own attributes stand in g_mg_a, which slots those are (bits)
+    StructuredBuffer<float4> g_cp_m;      // a mesh copy's local-to-world matrix, 3 rows
     StructuredBuffer<float> g_tri_area;
     StructuredBuffer<float> g_tri_pmf;    // NEE power share; negative = one-sided emitter (a lamp)
     StructuredBuffer<int> g_light_tri;

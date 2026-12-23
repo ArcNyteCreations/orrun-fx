@@ -221,6 +221,8 @@ TRI_ID = 0xFFFFF  # TLAS entries of the mesh / lamp triangle BLASes (world space
 def _tlas(device, blases, mats, mask=0xFF):
     """``mask``: one instance mask for all, or one per instance."""
     masks = list(mask) if hasattr(mask, "__len__") else [mask] * len(mats)
+    if len(mats) > 2000:
+        return _tlas_many(device, blases, np.asarray(mats, np.float32).reshape(-1, 3, 4), np.asarray(masks, np.uint32))
     il = device.create_acceleration_structure_instance_list(len(mats))
     for k, (m, blas) in enumerate(zip(mats, blases)):
         il.write(k, {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": k,
@@ -229,6 +231,36 @@ def _tlas(device, blases, mats, mask=0xFF):
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
+
+
+def _tlas_many(device, blases, mats: np.ndarray, masks: np.ndarray):
+    """As ``_tlas`` for up to millions of instances: each BLAS's record is written once by the driver's own packing, then
+    copied and its matrix, id and mask filled in with numpy (VkAccelerationStructureInstanceKHR, 64 bytes)."""
+    ids = np.fromiter((id(b) for b in blases), np.int64, len(blases))
+    _, first, which = np.unique(ids, return_index=True, return_inverse=True)
+    il = device.create_acceleration_structure_instance_list(len(first))
+    for j, k in enumerate(first):
+        il.write(j, tlas_instance(np.eye(4)[:3], 0, 0, blases[k], 0xFF))
+    small = il.build_input_instances()
+    size = int(il.instance_stride)
+    if size != 64:
+        raise RuntimeError(f"this device packs instances in {size} bytes, not 64")
+    back = device.create_buffer(size=size * len(first), usage=spy.BufferUsage.copy_destination, memory_type=spy.MemoryType.read_back)
+    enc = device.create_command_encoder()
+    enc.copy_buffer(back, 0, il.buffer(), 0, size * len(first))
+    device.submit_command_buffer(enc.finish())
+    device.wait()
+    rows = np.frombuffer(back.to_numpy().tobytes(), np.uint32).reshape(len(first), 16)[which].copy()
+    n = len(rows)
+    rows[:, :12] = np.ascontiguousarray(mats, np.float32).reshape(n, 12).view(np.uint32)
+    rows[:, 12] = (np.arange(n, dtype=np.uint32) & 0xFFFFFF) | (masks.astype(np.uint32) << 24)
+    buf = device.create_buffer(usage=AS_IN, data=rows)
+    small.instance_buffer = spy.BufferOffsetPair(buf)
+    small.instance_count = n
+    small.instance_stride = 64
+    d = spy.AccelerationStructureBuildDesc({"inputs": [small]})
+    d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
+    return _build(device, d, spy.AccelerationStructureKind.top_level), buf
 
 
 def _tlas_entries(device, entries, mats):
@@ -536,6 +568,7 @@ class SlangRenderer:
         self._room_at: dict[int, dict[str, int]] = {}  # store -> channel -> where its QUICK_R tiles go (texels)
         self._still = still
         if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
+            scene = scene.without_copies()  # the real-time core draws no mesh copies yet
             self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
             scene = self._geo.scene
         if textures not in ("full", "neural", "auto"):
@@ -820,7 +853,7 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_use_passes": 0, "g_use_guides": 0,
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_cp_first": 0, "g_use_passes": 0, "g_use_guides": 0,
                       "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)

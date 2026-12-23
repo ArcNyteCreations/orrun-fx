@@ -84,6 +84,24 @@ class Mesh:
     vertices_prev: np.ndarray | None = None
     vertices_next: np.ndarray | None = None
     attrs: dict | None = None  # name -> (n,) or (n, up to 4) numbers a vertex, for looks made of nodes
+    # the mesh drawn once for each of these (k, 3, 4) local-to-world matrices, its triangles kept once; None = once, as it is
+    copies: np.ndarray | None = None
+    copy_attrs: dict | None = None  # name -> (k,) or (k, up to 4) numbers a copy; they stand before ``attrs`` of that name
+
+    def real(self) -> Mesh:
+        """The mesh with every copy as triangles of its own."""
+        if self.copies is None:
+            return self
+        k, n = len(self.copies), len(self.vertices)
+        M = np.asarray(self.copies, float)
+        v = (np.einsum("kij,nj->kni", M[:, :, :3], self.vertices) + M[:, None, :, 3]).reshape(-1, 3)
+        T = np.repeat(self.triangles[None], k, 0)
+        back = np.linalg.det(M[:, :, :3]) < 0
+        T[back] = T[back][:, :, ::-1]
+        t = (T + (np.arange(k) * n)[:, None, None]).reshape(-1, 3)
+        at = {a: np.tile(np.asarray(x), (k,) + (1,) * (np.ndim(x) - 1)) for a, x in (self.attrs or {}).items()}
+        at |= {a: np.repeat(np.asarray(x), n, 0) for a, x in (self.copy_attrs or {}).items()}
+        return Mesh(self.name, v, t, self.material, attrs=at or None)
 
 
 @dataclass
@@ -619,13 +637,21 @@ class Scene:
                                        str(lightgroup), bsdf))
         return len(self.materials) - 1
 
-    def add_mesh(self, name: str, vertices, triangles, material: int = 0) -> Mesh:
+    def add_mesh(self, name: str, vertices, triangles, material: int = 0, copies=None, copy_attrs: dict | None = None) -> Mesh:
         if not 0 <= material < len(self.materials):
             raise ValueError(f"material {material} does not exist")
         mesh = Mesh(name, np.asarray(vertices, dtype=np.float64).reshape(-1, 3),
                     np.asarray(triangles, dtype=np.int64).reshape(-1, 3), material)
         if mesh.triangles.size and (mesh.triangles.min() < 0 or mesh.triangles.max() >= len(mesh.vertices)):
             raise ValueError(f"mesh {name} has triangle indices out of range")
+        if copies is not None:
+            mesh.copies = np.asarray(copies, np.float64).reshape(-1, 3, 4)
+            mesh.copy_attrs = copy_attrs or None
+            if not np.isfinite(mesh.copies).all():
+                raise ValueError(f"mesh {name}: a copy's matrix has a number that isn't finite")
+            for k, v in (copy_attrs or {}).items():
+                if len(np.asarray(v)) != len(mesh.copies):
+                    raise ValueError(f"mesh {name}: {k} needs one row for each of the {len(mesh.copies)} copies")
         self.meshes.append(mesh)
         return mesh
 
@@ -714,6 +740,12 @@ class Scene:
 
     def add_gaussians(self, g: Gaussians) -> None:
         self.gaussians = g if self.gaussians is None else Gaussians.concat([self.gaussians, g])
+
+    def without_copies(self) -> Scene:
+        """The scene with every mesh copy as triangles of its own (for the renderers that can't draw copies)."""
+        if all(m.copies is None for m in self.meshes):
+            return self
+        return replace(self, meshes=[m.real() for m in self.meshes])
 
     def merged_triangles(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """All meshes as one triangle soup: vertices, triangles, per-triangle material."""
@@ -806,7 +838,12 @@ class Scene:
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
             arrays.update({f"mesh{i}_a_{k}": np.asarray(v) for k, v in (m.attrs or {}).items()})
-            meta["meshes"].append({"name": m.name, "material": m.material, "attrs": sorted(m.attrs or {})})
+            d = {"name": m.name, "material": m.material, "attrs": sorted(m.attrs or {})}
+            if m.copies is not None:
+                arrays[f"mesh{i}_copies"] = np.asarray(m.copies)
+                arrays.update({f"mesh{i}_c_{k}": np.asarray(v) for k, v in (m.copy_attrs or {}).items()})
+                d["copy_attrs"] = sorted(m.copy_attrs or {})
+            meta["meshes"].append(d)
         if self.gaussians is not None:
             g = self.gaussians
             arrays.update(g_pos=g.positions, g_scale=g.scales, g_rot=g.rotations, g_op=g.opacities, g_alb=g.albedos,
@@ -867,6 +904,9 @@ class Scene:
         for i, m in enumerate(meta["meshes"]):
             mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"])
             mesh.attrs = {k: arrays[f"mesh{i}_a_{k}"] for k in m.get("attrs", ())} or None
+            if "copy_attrs" in m:
+                mesh.copies = arrays[f"mesh{i}_copies"]
+                mesh.copy_attrs = {k: arrays[f"mesh{i}_c_{k}"] for k in m["copy_attrs"]} or None
         loaded: dict[int, object] = {}
         shells: dict[int, object] = {}
         for f in meta.get("fields", []):

@@ -36,6 +36,7 @@ struct Hit
     float eps;     // FR8: how far new rays leave the surface: RAY_EPS, a fine field's offset, 0 on a strand
     float3x3 fm;   // FR9: a field hit's local -> world normal map (carries a posed shell's blended map)
     int tet;       // FR9: the posed shell tet the field hit came through (-1: none)
+    int cp;        // triangle: the mesh copy it belongs to, a row of g_cp_i (-1: none)
 };
 
 Hit hit_from_field(FieldHit fh)
@@ -52,6 +53,7 @@ Hit hit_from_field(FieldHit fh)
     h.eps = min(RAY_EPS, R.g_inst[fh.inst].eps);
     h.fm = fh.nm;
     h.tet = fh.tet;
+    h.cp = -1;
     return h;
 }
 
@@ -69,6 +71,7 @@ Hit hit_none(float tmax)
     h.eps = RAY_EPS;
     h.fm = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
     h.tet = -1;
+    h.cp = -1;
     return h;
 }
 
@@ -204,14 +207,17 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         {
             h.t = q.CommittedRayT();
             h.kind = 1;
-            h.prim = int(q.CommittedPrimitiveIndex());
-            h.normal = tri_normal(h.prim);
+            int4 ci = R.g_cp_i[int(q.CommittedInstanceIndex()) - R.g_cp_first];
+            h.prim = int(q.CommittedPrimitiveIndex()) + ci.x;
+            h.cp = ci.y >= 0 ? int(q.CommittedInstanceIndex()) - R.g_cp_first : -1;
+            h.normal = copy_normal(h.prim, h.cp);
         }
         else if (q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_tri >= 0)
         {
             h.t = best_t;
             h.kind = 1;
             h.prim = best_tri;
+            h.cp = -1;
             h.normal = tri_normal(best_tri);
         }
         else if (SCENE_FIELDS && q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
