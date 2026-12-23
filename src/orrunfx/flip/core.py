@@ -16,6 +16,7 @@ total of per-block partials (the order blocks were claimed in never reaches a nu
 from __future__ import annotations
 
 import math
+import os
 import struct
 from types import SimpleNamespace
 
@@ -106,7 +107,7 @@ class FlipCore:
         g = math.sqrt(sum(a * a for a in self.gravity)) or 9.81
         self.viscosity, self.tension = float(viscosity), float(tension)
         self.contact_angle = float(contact_angle)
-        self.multigrid = bool(multigrid)
+        self.multigrid = bool(multigrid) and os.environ.get("ORRUNFX_WATER_GRIDS") != "0"  # ("0": the plain solve)
         self.ten_passes = (0,)
         self.relax = 2.0 * math.sqrt(self.dx / g)  # s: packed cells spread back over this
         self.rho_dx3 = self.density * self.dx ** 3
