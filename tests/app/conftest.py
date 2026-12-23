@@ -39,18 +39,27 @@ def _free_windows_made_here():
     app = QApplication.instance()
     if app is None:
         return
-    new = [w for w in app.topLevelWidgets() if id(w) not in before]
-    for w in new:
-        timer = getattr(w, "play_timer", None)
-        if timer is not None:
-            timer.stop()
-        w.close()
-        w.deleteLater()
-    if new:
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-        app.processEvents()
-    del new
-    gc.collect()
+    was = gc.isenabled()
+    # Python collects on whichever thread allocates: a node preview or a flesh worker would take the closed windows' Qt
+    # objects apart off the GUI thread, which segfaults now and then (test_node_look, 2026-12-23). They wait for this thread.
+    gc.disable()
+    try:
+        new = [w for w in app.topLevelWidgets() if id(w) not in before]
+        for w in new:
+            timer = getattr(w, "play_timer", None)
+            if timer is not None:
+                timer.stop()
+            w.close()
+            w.deleteLater()
+        if new:
+            w = None
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            app.processEvents()
+        del new
+        gc.collect()
+    finally:
+        if was:
+            gc.enable()
 
 
 @pytest.fixture(autouse=True, scope="module")
