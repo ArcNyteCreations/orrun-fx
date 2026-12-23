@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 28,
+    "version": 29,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -20,7 +20,8 @@
     "rigid_engine": "slang",
     "hair_engine": "slang",
     "repeatable": false,
-    "sleep": true
+    "sleep": true,
+    "cloth_unified_hung": true
   },
   "tank": null,
   "rigid_boxes": [],

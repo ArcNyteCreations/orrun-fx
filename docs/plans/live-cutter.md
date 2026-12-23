@@ -47,14 +47,13 @@ All 11 gates hold (tests/core/test_flat_bevels.py, test_live_cut.py, test_cutter
 checked once more by an independent reader, whose nine findings and the code review's eleven are fixed.
 
 - Gate 7: the cook of a depth move takes 2 to 3 ms; with the quick bricks the view needs, 27 to 50 ms on 4 CPUs.
-  Not measured on a real graphics card yet.
+  On the 4090 PC with a real mouse the real cut shows 40 ms after a move (median of 16; worst 63 ms).
 - Gate 11 counts order of size, not a race: the F4b panel has other parts.
 - A flat bevel's own plane is kept as deep into the part as it is the nearest face (2.4 widths at a right angle, at most
   4), so an inward offset or a shell after it is right. An outward offset of more than about a third of the bevel's
   width gives the sharp edge back: put the offset first.
 - A flat-bevelled box or cylinder can't become a cage: cages keep only round edges, so it says so.
-- Left: the crisp view after a Lasso Trim and on a NURBS surface comes late (48 s and 29 s on 4 CPUs); real clicks on
-  Obelisk.
+- Left: the crisp view after a Lasso Trim and on a NURBS surface comes late (48 s and 29 s on 4 CPUs).
 
 ## Second step: pull cutters back up, raise a drawn box (asked 2026-12-22)
 
@@ -70,4 +69,11 @@ always stay); Ctrl+double-click repeats the last cut. The manual does not say wh
 | 15 | Z moves the whole cutter along the face's normal, and it reopens where it was | <= 1e-9 m |
 | 16 | Ctrl+double-click puts in the last cut again, in the middle of where the mouse is | same style and depth |
 
-As built: gates 12 to 16 hold (tests/core/test_live_cut.py, tests/app/test_cut_mode.py). Real clicks wait with the others.
+As built: gates 12 to 16 hold (tests/core/test_live_cut.py, tests/app/test_cut_mode.py).
+
+## Real mouse and keyboard (2026-12-23)
+
+`tests/app/modeling_clicks.py` presses real buttons and keys on the 4090 PC: the live cutter, Edit Bevel, Sculpt
+(Radial, Project Onto, Health), Curve and Retopo. Start it only while nobody uses that PC: the `vk-viewport` workflow
+with script `modeling`. All 12 parts pass in one run (51225756306). It found two faults, now fixed: nine menu buttons
+opened at a long press only, and a block's height became the next cut's depth.

@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 29
+FORMAT_VERSION = 30
 
 
 class FormatError(ValueError):
@@ -292,7 +292,18 @@ def _v27_to_v28(d: dict) -> dict:
 
 
 def _v28_to_v29(d: dict) -> dict:
-    """Format 29: value, text and material nodes with their wires (docs/VALUES.md), and ``graph.view``, the render camera for a
+    """Format 29: free hardware the cloth holds (a buckle at a strap's end) is solved together with it, so "auto" gives
+    those groups to the unified cloth solver too (``settings.cloth_unified_hung``). Older files keep VBD for them."""
+    st = d.get("settings")
+    if st is None:
+        st = d["settings"] = {}
+    if isinstance(st, dict):
+        st.setdefault("cloth_unified_hung", False)
+    return d
+
+
+def _v29_to_v30(d: dict) -> dict:
+    """Format 30: value, text and material nodes with their wires (docs/VALUES.md), and ``graph.view``, the render camera for a
     graph that reads it. Older files have none. Nothing is written."""
     return d
 
@@ -326,7 +337,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     25: ("simulated muscle, fat and skin (no character of an older file has it)", _v25_to_v26),
     26: ("glare and energy effects (none in older files)", _v26_to_v27),
     27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
-    28: ("value and material nodes (none in older files)", _v28_to_v29),
+    28: ("buckles hanging on cloth keep the solver of older files (VBD)", _v28_to_v29),
+    29: ("value and material nodes (none in older files)", _v29_to_v30),
 }
 
 

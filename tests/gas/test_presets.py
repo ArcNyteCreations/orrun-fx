@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Pyro presets, the gas nodes in the graph, and the agent commands that make and export smoke and fire."""
 
+from dataclasses import replace
+
 import pytest
 import warp as wp
 
 from orrunfx.core import nodegraph as G
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.validate import validate_scene
-from orrunfx.gas.presets import PYRO_PRESETS, build, describe
+from orrunfx.gas.presets import PYRO_PRESETS, build, describe, flame_brightness
 from orrunfx.gas.vdb import read_vdb
 from orrunfx.scene.scene import Scene, Settings
 
@@ -35,6 +37,37 @@ def test_scale_keeps_the_look():
     assert bsrc.center[:2] == pytest.approx((src.center[0] * 4 + 1.0, src.center[1] * 4 + 2.0))
     fine, _ = build("campfire", "a", detail=2.0)
     assert fine.voxel_size == pytest.approx(base.voxel_size / 2)
+
+
+def _cook_graph(version, params):
+    g = G.Graph()
+    g.add_node("pyro_preset", "fx", params)
+    g.data["nodes"]["fx"]["version"] = version
+    g.add_node("gas_solver", "gas_solver")
+    g.add_node("output", "output")
+    g.connect("fx", "objects", "gas_solver", "objects")
+    g.connect("gas_solver", "state", "output", "solvers")
+    return g.cook()
+
+
+@pytest.mark.parametrize("name", list(PYRO_PRESETS))
+def test_only_small_flames_are_brightened(name):
+    """Version 4 differs from version 3 in the glow alone, and only for flames too thin to show."""
+    for scale in (0.5, 1.0, 12.0):
+        old, new = (_cook_graph(v, {"preset": name, "scale": scale}) for v in (3, 4))
+        (a,), (b,) = old.gas_domains, new.gas_domains
+        assert a.flame_brightness == 1.0 and b.flame_brightness >= 1.0
+        assert replace(b, flame_brightness=1.0) == a and new.gas_sources == old.gas_sources
+        burns = any(s.fuel > 0 for s in new.gas_sources)
+        if not burns or (scale >= 1.0 and name not in ("candle", "torch")):
+            assert b.flame_brightness == 1.0
+        elif name not in ("candle", "torch"):
+            assert b.flame_brightness == pytest.approx(1.0 / scale)  # half as deep, twice the glow
+
+
+def test_a_small_flame_looks_the_same_at_any_size():
+    assert flame_brightness("candle", 2.0) == pytest.approx(flame_brightness("candle") / 2.0)
+    assert flame_brightness("candle") > flame_brightness("torch") > flame_brightness("campfire") == 1.0
 
 
 def test_bad_preset_values_are_refused():
@@ -147,6 +180,8 @@ def test_without_gas_export_is_refused(engine):
 def test_viewport_preview_shows_smoky_and_hot_voxels(engine):
     engine.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
     engine.step(frames=4)
+    # half size: twice the glow, carried to the viewport and the renderers with the gas
+    assert engine.sim.solvers["gas"].volume()["flame_brightness"] == 2.0
     pts, dens, heat = engine.sim.solvers["gas"].preview(max_points=500)
     assert 0 < len(pts) <= 500 and len(pts) == len(dens) == len(heat)
     assert heat.max() > 0.1 and 0.0 <= heat.min() and heat.max() <= 1.0
@@ -161,6 +196,7 @@ def test_gas_sequence_for_blender(engine, tmp_path):
     r = engine.export_gas_sequence(folder=str(tmp_path / "gas"), end=6, every=3)
     assert r["frames"] == [3, 6]
     man = json.loads((tmp_path / "gas" / "pyro.json").read_text())
+    assert man["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness == 2.0  # half size: twice the glow
     assert man["format"] == "orrunfx-pyro-1" and man["burns"] and man["ambient"] == pytest.approx(293.15)
     assert {"flame", "temperature"} <= set(read_vdb(tmp_path / "gas" / "gas_0006.vdb"))
     with pytest.raises(CommandError, match="after the current frame"):

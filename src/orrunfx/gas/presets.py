@@ -118,6 +118,19 @@ PYRO_PRESETS: dict[str, Preset] = {
 }
 
 
+# A flame's glow adds up through its depth, and the look is tuned on fires about a metre deep. The brightness at real
+# size that brings the thin ones up to the campfire's (measured: docs/PYRO.md "Small flames"); the rest stay at 1.
+FLAME_BRIGHTNESS = {"candle": 300.0, "torch": 30.0}
+
+
+def flame_brightness(preset: str, scale: float = 1.0) -> float:
+    """``GasDomain.flame_brightness`` for a preset at a scale: a flame half as deep glows twice as much per metre, so
+    it looks the same at any size. Never below 1: a fire scaled up keeps the glow it always had."""
+    if not any(s.fuel > 0 for s in PYRO_PRESETS[preset].sources):
+        return 1.0  # smoke, dust or steam: no flame
+    return max(1.0, FLAME_BRIGHTNESS.get(preset, 1.0) / scale)
+
+
 def build(preset: str, name: str, position=(0.0, 0.0, 0.0), scale: float = 1.0, detail: float = 1.0
           ) -> tuple[GasDomain, list[GasSource]]:
     """The domain (named ``name``) and sources (``name.<source>``) of a preset, placed and sized."""

@@ -286,7 +286,8 @@ class _Builder:
         if not self.room():
             return
         grids = volume_grids(vol) if grids is None else grids
-        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"))
+        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient),
+                        look=look or vol.get("look", "soot"), brightness=float(vol.get("flame_brightness", 1.0)))
         g = vol.get("glow") or {}
         if float(g.get("strength", 0.0)) > 0.0:
             v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
@@ -692,7 +693,8 @@ def _gas(b: _Builder) -> None:
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
     nodes = next((b.shot.looks[n] for n in (*(d.name for d in domains), "gas") if n in b.shot.looks), "")
-    b.volume({"glow": glows[0] if glows else None}, g, look, ambient, nodes)
+    b.volume({"glow": glows[0] if glows else None,
+              "flame_brightness": getattr(domains[0], "flame_brightness", 1.0)}, g, look, ambient, nodes)
     for d in domains:
         b._grow([d.lo, d.hi])
 
