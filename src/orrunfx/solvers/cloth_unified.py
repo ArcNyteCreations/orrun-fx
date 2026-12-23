@@ -237,7 +237,9 @@ class UnifiedClothSolver(ClothSolver):
         from splatchar.flesh.solver import FleshSettings
 
         sim = FleshSettings.preset(character.tier, **character.flesh).mode == "sim"
-        return sim and (two_way or len(character.keys) > 1)
+        from .character import moves_until
+
+        return sim and (two_way or moves_until(character) > 0.0)
 
     # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
     def _push_mesh(self, rebuild: bool, surf=None) -> None:

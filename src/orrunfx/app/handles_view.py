@@ -17,6 +17,7 @@ import numpy as np
 from ..core import handles as H
 
 SIZE = 90.0  # handle length on screen, logical pixels
+CLICK_PX = 3.0  # a press that travels less is a click
 LINE_W = 2.5  # logical pixels
 DOT_W = 10.0
 PICK_PX = 9.0  # how close the mouse must be to grab a part, logical pixels
@@ -230,6 +231,10 @@ class Drag:
         self.mouse0 = np.array([mouse[0], mouse[1]], float)
         self.unit = gizmo.unit(camera, h)
         self.start = self._hit(*ray)
+
+    def still(self, mouse) -> bool:
+        """Has the mouse stayed where it was pressed (a click, not a drag)?"""
+        return abs(mouse.x() - self.mouse0[0]) < CLICK_PX and abs(mouse.y() - self.mouse0[1]) < CLICK_PX
 
     def _constraint(self):
         """('line', point, dir) or ('plane', point, normal) the drag moves on."""

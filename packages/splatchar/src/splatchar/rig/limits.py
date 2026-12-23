@@ -494,6 +494,7 @@ class JointLimits:
         state = dict(self.__dict__)  # a lock cannot be copied; kept values are rebuilt on demand
         state.pop("_memo_lock", None)
         state.pop("_vmemo", None)
+        state.pop("_forward_one", None)  # fullbody's kinematics: a closure
         return state
 
     def _values_numpy(self, Q: np.ndarray) -> np.ndarray:

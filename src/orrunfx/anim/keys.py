@@ -28,7 +28,8 @@ HANDLE_TYPES = ("auto", "auto_clamped", "vector", "aligned", "free")
 ALL_INTERPS = INTERPOLATIONS + EASINGS
 MAX_KEYS = 100_000
 _FIELDS = ("f", "v", "i")
-_EXTRA = ("hl", "hr", "ht", "e")
+_EXTRA = ("hl", "hr", "ht", "e", "k")
+KINDS = ("breakdown",)  # what an animator calls the key: a breakdown rides between the keys on either side of it
 
 
 class KeyError_(ValueError):
@@ -113,7 +114,7 @@ def make(frame_: float, value_, interp_: str = "smooth", **extra) -> list | Key:
     ex = {n: extra[n] for n in _EXTRA if extra.get(n) is not None}
     unknown = set(extra) - set(_EXTRA)
     if unknown:
-        raise KeyError_(f"unknown key fields {sorted(unknown)}; a key has f, v, i, hl, hr, ht, e")
+        raise KeyError_(f"unknown key fields {sorted(unknown)}; a key has f, v, i, hl, hr, ht, e, k")
     if not ex:
         return [frame_, val, interp_]
     for n in ("hl", "hr"):
@@ -126,7 +127,14 @@ def make(frame_: float, value_, interp_: str = "smooth", **extra) -> list | Key:
         raise KeyError_(f"handle type must be one of {', '.join(HANDLE_TYPES)}; got {ex['ht']!r}")
     if "e" in ex and ex["e"] not in EASE_MODES:
         raise KeyError_(f"easing direction must be one of {', '.join(EASE_MODES)}; got {ex['e']!r}")
+    if "k" in ex and ex["k"] not in KINDS:
+        raise KeyError_(f"a key's kind is {', '.join(KINDS)} or left out; got {ex['k']!r}")
     return Key(f=frame_, v=val, i=interp_, **ex)
+
+
+def mark(k, kind: str | None) -> list | Key:
+    """``k`` as a breakdown (``kind`` "breakdown") or an ordinary key (None)."""
+    return make(frame(k), value(k), interp(k), **{**extras(k), "k": kind})
 
 
 def normalize(k) -> list | Key:
@@ -136,7 +144,7 @@ def normalize(k) -> list | Key:
             raise KeyError_(f"a key dict has at least f (frame) and v (value); got {k!r}")
         unknown = set(k) - set(_FIELDS) - set(_EXTRA)
         if unknown:
-            raise KeyError_(f"unknown key fields {sorted(unknown)}; a key has f, v, i, hl, hr, ht, e")
+            raise KeyError_(f"unknown key fields {sorted(unknown)}; a key has f, v, i, hl, hr, ht, e, k")
         return make(k["f"], k["v"], k.get("i", "smooth"), **{n: k.get(n) for n in _EXTRA})
     if isinstance(k, (list, tuple)) and len(k) in (2, 3):
         return make(k[0], k[1], k[2] if len(k) > 2 else "smooth")

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Pose section of the Lens (A6, A7): shown while a character is selected.
 
-The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Onion skins (how many keys each
-side) and Live flesh; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
+The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Whole body and Fill in-betweens (how a
+drag and a key behave); the In-between slider, filling, baking and holding a joint; the Physics ghost with what it says
+at this frame and Accept; Onion skins (how many keys each side) and Live flesh; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
 the motion); motion capture (read a BVH file, map its limbs onto this body, import keys); the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
 in plain words. The section only builds widgets and calls the
 window's RigControls; the work lives there and in the engine's char_rig_* commands.
@@ -34,20 +35,15 @@ def fill(window, name: str, obj: dict) -> None:
         return
     rig = window.rig
     panel = PropPanel("Pose")
-    row = QWidget()
-    lay = QHBoxLayout(row)
-    lay.setContentsMargins(0, 0, 0, 0)
+    top, second = _row(panel), _row(panel)  # the Lens is narrow: a third button on the first row cut words short
     tool = QPushButton(NAMES["tool"])
     tool.setCheckable(True)
     tool.setChecked(rig.on)
     tool.setToolTip(NAMES["tool_tip"])
     tool.toggled.connect(rig.set_on)
-    lay.addWidget(tool)
-    sides = QWidget()  # a second row: the Lens is narrow, and one row of five buttons pushed Flip out of sight
-    sl = QHBoxLayout(sides)
-    sl.setContentsMargins(0, 0, 0, 0)
-    for key, act, into in (("key", rig.key, lay), ("reset", rig.reset, lay), ("mirror", rig.mirror, sl),
-                           ("flip", rig.flip, sl)):
+    top.addWidget(tool)
+    for key, act, into in (("key", rig.key, top), ("reset", rig.reset, second), ("mirror", rig.mirror, second),
+                           ("flip", rig.flip, second)):  # fmt: skip
         b = QPushButton(NAMES[key])
         b.setObjectName(f"rig_{key}")
         b.setToolTip(NAMES[f"{key}_tip"])
@@ -55,13 +51,10 @@ def fill(window, name: str, obj: dict) -> None:
         b.clicked.connect(lambda _=False, act=act: act())
         tool.toggled.connect(b.setEnabled)
         into.addWidget(b)
-    lay.addStretch(1)
-    sl.addStretch(1)
-    panel.body_layout.addWidget(row)
-    panel.body_layout.addWidget(sides)
-    views = QWidget()
-    vl = QHBoxLayout(views)
-    vl.setContentsMargins(0, 0, 0, 0)
+    top.addStretch(1)
+    second.addStretch(1)
+    _body(panel, rig, tool)
+    looks, more = _row(panel), _row(panel)  # onion skins and live flesh; how many onion keys
     for key, state, act in (("onion", rig.onion, rig.set_onion), ("flesh", rig.flesh_on, rig.set_flesh)):
         b = QPushButton(NAMES[key])
         b.setObjectName(f"rig_{key}")
@@ -71,29 +64,33 @@ def fill(window, name: str, obj: dict) -> None:
         b.setEnabled(rig.on)
         b.toggled.connect(act)
         tool.toggled.connect(b.setEnabled)
-        vl.addWidget(b)
-    vl.addStretch(1)
-    panel.body_layout.addWidget(views)
-    more = QWidget()  # how many onion keys, and the playblast (a row of its own: the Lens is narrow)
-    ml = QHBoxLayout(more)
-    ml.setContentsMargins(0, 0, 0, 0)
+        looks.addWidget(b)
     count = QSpinBox()
     count.setObjectName("rig_onion_count")
+    count.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # with buttons the number gets no room in this style
+    count.setMinimumWidth(48)
     count.setRange(1, 3)
     count.setValue(rig.onion_count)
     count.setToolTip(NAMES["onion_count_tip"])
-    count.setPrefix(f"{NAMES['onion_count']} ")
     count.setEnabled(rig.on)
     count.valueChanged.connect(rig.set_onion_count)
     tool.toggled.connect(count.setEnabled)
-    ml.addWidget(count)
+    said = QLabel(NAMES["onion_count"])
+    said.setToolTip(NAMES["onion_count_tip"])
+    more.addWidget(said)
+    more.addWidget(count)
     blast = QPushButton(NAMES["playblast"])
     blast.setObjectName("rig_playblast")
     blast.setToolTip(NAMES["playblast_tip"])
     blast.clicked.connect(lambda _=False: window.playblast())
-    ml.addWidget(blast)
-    ml.addStretch(1)
-    panel.body_layout.addWidget(more)
+    looks.addStretch(1)
+    more.addStretch(1)
+    last = _row(panel)
+    last.addWidget(blast)
+    last.addStretch(1)
+    if rig.on and rig.name == name:
+        _between(panel, rig)
+        _ghost(panel, rig)
     _motion(panel, rig, name)
     if rig.on and rig.name == name:
         _muscles(panel, rig)
@@ -108,6 +105,150 @@ def fill(window, name: str, obj: dict) -> None:
     note.setWordWrap(True)
     panel.body_layout.addWidget(note)
     window.params_layout.addWidget(panel)
+
+
+def _row(panel: PropPanel) -> QHBoxLayout:
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 0, 0, 0)
+    panel.body_layout.addWidget(row)
+    return lay
+
+
+def _button(key: str, act, on: bool | None = None) -> QPushButton:
+    """A button named in names.py: a toggle when ``on`` is given."""
+    b = QPushButton(NAMES[key])
+    b.setObjectName(f"rig_{key}")
+    b.setToolTip(NAMES[f"{key}_tip"])
+    if on is None:
+        b.clicked.connect(lambda _=False: act())
+    else:
+        b.setCheckable(True)
+        b.setChecked(on)
+        b.toggled.connect(act)
+    return b
+
+
+def _body(panel: PropPanel, rig, tool: QPushButton) -> None:
+    """How a drag behaves: the whole body or one limb, and whether keying fills the frames round the key."""
+    for b in (_button("whole", rig.set_whole, rig.whole), _button("live", rig.set_live, rig.live)):
+        b.setEnabled(rig.on)
+        tool.toggled.connect(b.setEnabled)
+        lay = _row(panel)
+        lay.addWidget(b)
+        lay.addStretch(1)
+
+
+def _between(panel: PropPanel, rig) -> None:
+    """The In-between slider (drag to see, let go to key), filling and baking, and what the picked joint does here."""
+    head = QLabel(NAMES["tween"])
+    head.setObjectName("faint")
+    panel.body_layout.addWidget(head)
+    lay = _row(panel)
+    mode = QComboBox()
+    mode.setObjectName("rig_tween_mode")
+    mode.setToolTip(NAMES["tween_mode_tip"])
+    mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    mode.setMinimumContentsLength(8)
+    for key, label in NAMES["tween_modes"].items():
+        mode.addItem(label, key)
+    mode.setCurrentIndex(max(0, mode.findData(rig.tween_mode)))
+    lay.addWidget(mode, 1)
+    lay = _row(panel)
+    rig.tweening = False  # a slider held while the card is built anew never says it was let go
+    slider = QSlider(Qt.Orientation.Horizontal)
+    slider.setObjectName("rig_tween")
+    slider.setToolTip(NAMES["tween_tip"])
+    value = QLabel()
+    value.setMinimumWidth(40)
+
+    def ranged(_i: int = 0) -> None:
+        rig.tween_mode = mode.currentData()
+        between = rig.tween_mode in ("tween", "ease")
+        slider.blockSignals(True)
+        slider.setRange(-25 if between else -100 if rig.tween_mode == "push_pull" else 0, 125 if between else 100)
+        slider.setValue(50 if between else 0)
+        slider.blockSignals(False)
+        value.setText(f"{slider.value()}%")
+
+    def moved(v: int) -> None:
+        value.setText(f"{v}%")
+        why = rig.show_tween(v / 100.0)
+        if not why and not slider.isSliderDown():  # an arrow key or a click on the track: one step, keyed at once
+            rig.key_tween(v / 100.0)
+
+    mode.currentIndexChanged.connect(ranged)
+    ranged()
+    slider.valueChanged.connect(moved)
+    slider.sliderReleased.connect(lambda: rig.key_tween(slider.value() / 100.0))
+    lay.addWidget(slider, 1)
+    lay.addWidget(value)
+    lay = _row(panel)
+    for b in (_button("fill_all", lambda: rig.fill_all(True)), _button("unfill", lambda: rig.fill_all(False)),
+              _button("bake", rig.bake)):  # fmt: skip
+        lay.addWidget(b)
+    lay.addStretch(1)
+    lay = _row(panel)
+    joint = rig.picked()
+    from .rig_controls import nice
+
+    lab = QLabel(nice(joint) if joint else NAMES["hold"])
+    lab.setToolTip(NAMES["hold_tip"])
+    lay.addWidget(lab)
+    hold = QComboBox()
+    hold.setObjectName("rig_hold")
+    hold.setToolTip(NAMES["hold_tip"])
+    for key, label in NAMES["hold_states"].items():
+        hold.addItem(label, key)
+    hold.setCurrentIndex(max(0, hold.findData(rig.hold_state())))
+    hold.setEnabled(joint is not None)
+    hold.activated.connect(lambda _i: rig.set_hold(hold.currentData()))
+    lay.addWidget(hold, 1)
+    lay.addWidget(_button("unpin", rig.clear_pins))
+
+
+def _ghost(panel: PropPanel, rig) -> None:
+    """The physics ghost: show it, read what it says here, accept it onto a layer as strongly as you like."""
+    lay = _row(panel)
+    lay.addWidget(_button("ghost", rig.set_ghost, rig.ghost_on))
+    accept = _button("ghost_accept", rig.accept_ghost)
+    drop = _button("ghost_drop", rig.drop_ghost)
+    lay.addStretch(1)
+    lay = _row(panel)
+    lay.addWidget(accept)
+    lay.addWidget(drop)
+    lay.addStretch(1)
+    lay = _row(panel)
+    slider = QSlider(Qt.Orientation.Horizontal)
+    slider.setObjectName("rig_ghost_weight")
+    slider.setRange(0, 100)
+    slider.setValue(round(100 * rig.ghost_weight))
+    slider.setToolTip(NAMES["ghost_weight_tip"])
+    value = QLabel(f"{slider.value()}%")
+    value.setMinimumWidth(40)
+
+    def weigh(v: int) -> None:
+        rig.ghost_weight = v / 100.0
+        value.setText(f"{v}%")
+
+    slider.valueChanged.connect(weigh)
+    lay.addWidget(slider, 1)
+    lay.addWidget(value)
+    says = QLabel()
+    says.setObjectName("rig_ghost_says")
+    says.setWordWrap(True)
+    panel.body_layout.addWidget(says)
+
+    def show() -> None:
+        says.setText(rig.ghost_text())
+        says.setVisible(bool(says.text()))
+        off = rig.ghost_on and not rig.ghost_note and any(x["state"] == "off" for x in rig.ghost_spans())
+        accept.setEnabled(off)
+        drop.setEnabled(rig.ghost_layer() is not None)
+
+    rig.show_ghost_state = show
+    says.destroyed.connect(lambda: setattr(rig, "show_ghost_state", None) if rig.show_ghost_state is show else None)
+    show()
 
 
 def _muscles(panel: PropPanel, rig) -> None:

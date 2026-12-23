@@ -595,7 +595,7 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
   mesh cache, surfels as points, muscle rows as a cache for our own tools). Blender and other tools
   read the bake; the rig itself stays here.
 
-**Built in A7 part 1** (app/dope_sheet.py, app/rig_controls.py, app/rig_lens.py, character/commands.py):
+**Built in A7 part 1** (app/scene_dope.py, app/rig_controls.py, app/rig_lens.py, character/commands.py):
 
 - Dope Sheet under the timeline ruler (Timeline drawer): a Pose row plus one row per joint any key turns;
   diamonds tinted by the room left at that key (steel, amber, red, as the Pose tool); drag retimes, Ctrl+drag
@@ -622,7 +622,7 @@ channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider
 **Built in A7 part 2** (PR 261): in-betweens blend in degree-of-freedom space and are projected inside the
 limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23 ms CPU).
 
-**Built in A7 part 3** (splatchar/rig/control.py, core/liveflesh.py, app/dope_sheet.py, app/rig_lens.py):
+**Built in A7 part 3** (splatchar/rig/control.py, core/liveflesh.py, app/scene_dope.py, app/rig_lens.py):
 
 - True mirror for any skeleton: `control.mirror_map` finds the midplane from the left/right joints
   (`.L/.R`, `l_/r_`, `_l/_r`, `Left/Right`) and, for each degree of freedom, its partner and sign by turning
@@ -643,11 +643,11 @@ limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23
   process: 44 ms per pose on the CPU (biped), released pose settled in 63-77 ms (gate 0.5 s). It runs on the scene's
   device (`ORRUNFX_DEVICE`, else the GPU).
 
-**Built in A7 part 4** (solvers/character.py, character/commands.py, app/dope_sheet.py, app/playblast.py,
+**Built in A7 part 4** (solvers/character.py, character/commands.py, app/scene_dope.py, app/playblast.py,
 core/liveflesh.py, splatchar/rig/drag_gate.py):
 
 - Per-control rows: the Dope Sheet groups the joints into controls (limbs: chains of turning joints that do not
-  branch, found on any skeleton by `rig_limbs`, such as "clavicle (left) to hand (left)"); click a limb's name to
+  branch, found on any skeleton by `rig_limbs`, such as "clavicle (left) to hand (left)", which the sheet writes as "Arm (left)"); click a limb's name to
   open its joints' rows. A drag, copy or delete in a limb's row moves only that limb's part of the keys
   (`joints=` on `char_rig_move_key(s)`, `char_rig_copy_key`, `char_rig_scale_keys`, `char_rig_delete_key(s)`).
   That needs per-joint keys, new in scene format 4 (`blend: "channels"`: each joint goes between the keys that

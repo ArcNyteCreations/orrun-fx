@@ -115,41 +115,8 @@ class Activation:
         belly = np.array([1.0 - m.tendon_fraction for m in mus])
         fibre = np.maximum(belly * L0, 1e-3)
         self.fmax = specific_tension * vol / fibre  # N
-        # ---- segment masses and centres (bind frame of each joint)
-        segs = bone_segments(ch)
-        J = len(sk.joints)
-        vol_j = np.zeros(J)
-        mom_j = np.zeros((J, 3))
-
-        def add(j, v, x):
-            vol_j[j] += v
-            mom_j[j] += v * x
-
-        for _owner, j, a, b, ra, rb in segs:
-            r = 0.5 * (ra + rb)
-            add(j, np.pi * r * r * np.linalg.norm(b - a), 0.5 * (a + b))
-        for o in getattr(ch, "organs", []):
-            jj = sk.index(o.joint)
-            pts = np.asarray(o.points, np.float64).reshape(-1, 3)
-            rad = np.asarray(o.radii, np.float64).reshape(-1)
-            for x, r in zip(pts, rad, strict=True):
-                add(jj, 4.0 / 3.0 * np.pi * r**3, (sk.bind[jj] @ np.r_[x, 1.0])[:3])
-        if segs:
-            from .flesh_limits import _nearest_bone
-
-            mids = np.array([resample_path(path_points(sk, m, sk.bind), np.array([0.5]))[0] for m in mus]).reshape(
-                -1, 3
-            )
-            homes = _nearest_bone(mids, segs) if len(mids) else np.zeros(0, np.int64)
-            for x, v, h in zip(mids, vol, homes, strict=True):
-                add(int(h), v, x)
         total = mass if mass is not None else _mass(ch)
-        keep = vol_j > 0
-        self.seg_j = np.nonzero(keep)[0]
-        self.seg_m = vol_j[keep] / vol_j[keep].sum() * total
-        world_c = mom_j[keep] / vol_j[keep][:, None]
-        inv = np.linalg.inv(sk.bind[self.seg_j])
-        self.seg_local = np.einsum("sab,sb->sa", inv, np.c_[world_c, np.ones(len(world_c))])[:, :3]
+        self.seg_j, self.seg_m, self.seg_local = segment_masses(ch, vol, total)
         self.mass = float(total)
         self.fmax = self._strength_floor(self.fmax)
 
@@ -338,6 +305,49 @@ def _least_effort(A, b, lo, prev, start) -> np.ndarray:
         y = a_new + (tk - 1) / tn * (a_new - a_old)
         a_old, tk = a_new, tn
     return a_old
+
+
+def segment_masses(ch, muscle_volume=None, mass: float | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The body's segments from its own anatomy: joint index (S,), mass (S,) kg and centre (S, 3) in the joint's bind
+    frame. Volumes of the muscles (``muscle_volume``, worked out here when None), bones and organs, scaled so the
+    whole weighs ``mass`` (default the character's own, else from its height)."""
+    sk = ch.skeleton
+    mus = list(ch.muscles)
+    if muscle_volume is None:
+        field_ = MuscleField(ch, include_bones=False) if mus else None
+        muscle_volume = np.array([field_.rest_volume[m.name] for m in mus]) if mus else np.zeros(0)
+    segs = bone_segments(ch)
+    J = len(sk.joints)
+    vol_j = np.zeros(J)
+    mom_j = np.zeros((J, 3))
+
+    def add(j, v, x):
+        vol_j[j] += v
+        mom_j[j] += v * x
+
+    for _owner, j, a, b, ra, rb in segs:
+        r = 0.5 * (ra + rb)
+        add(j, np.pi * r * r * np.linalg.norm(b - a), 0.5 * (a + b))
+    for o in getattr(ch, "organs", []):
+        jj = sk.index(o.joint)
+        pts = np.asarray(o.points, np.float64).reshape(-1, 3)
+        rad = np.asarray(o.radii, np.float64).reshape(-1)
+        for x, r in zip(pts, rad, strict=True):
+            add(jj, 4.0 / 3.0 * np.pi * r**3, (sk.bind[jj] @ np.r_[x, 1.0])[:3])
+    if segs:
+        from .flesh_limits import _nearest_bone
+
+        mids = np.array([resample_path(path_points(sk, m, sk.bind), np.array([0.5]))[0] for m in mus]).reshape(-1, 3)
+        homes = _nearest_bone(mids, segs) if len(mids) else np.zeros(0, np.int64)
+        for x, v, h in zip(mids, muscle_volume, homes, strict=True):
+            add(int(h), v, x)
+    total = mass if mass is not None else _mass(ch)
+    keep = vol_j > 0
+    seg_j = np.nonzero(keep)[0]
+    seg_m = vol_j[keep] / vol_j[keep].sum() * total
+    world_c = mom_j[keep] / vol_j[keep][:, None]
+    inv = np.linalg.inv(sk.bind[seg_j])
+    return seg_j, seg_m, np.einsum("sab,sb->sa", inv, np.c_[world_c, np.ones(len(world_c))])[:, :3]
 
 
 def _mass(ch) -> float:

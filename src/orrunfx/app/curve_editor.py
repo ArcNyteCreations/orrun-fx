@@ -4,9 +4,9 @@ Animation Editor).
 
 Keys are diamonds. Drag a key to move it (Shift: value only, Ctrl: frame only); double-click on a channel's
 curve to add a key there; right-click a key to change its interpolation or delete it; X deletes the selected
-key. With several channels each is scaled to fit (N toggles, like Blender's Normalize). Expression
+key. Drag the end of the selected key's handle to bend the curve (Shift: that side alone, a corner). With several channels each is scaled to fit (N toggles, like Blender's Normalize). Expression
 channels draw dash-dot-dot (they cannot be dragged: edit the expression); keyed curves differ by line style as well
-as colour. The selected key shows its tangent handles. Home frames everything (Fit), B bakes a channel to a key
+as colour. Home frames everything (Fit), B bakes a channel to a key
 on every frame.
 
 Like every editor here, it only reports edits: the window turns them into the ``set_keyframes``,
@@ -21,6 +21,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
+from ..anim import curve as _C
 from ..anim import keys as _K
 from ..core.animation import INTERPOLATIONS
 from .theme import TOKENS
@@ -30,7 +31,6 @@ AXIS_COLOURS = {"x": "#ff5c5c", "y": "#7bd88f", "z": "#6cb6ff"}  # Blender's axi
 KEY_R = 6.0
 # curves told apart by line style as well as tone (bible v3 section 5: colour alone fails for colour-blind users)
 LINE_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DotLine, Qt.PenStyle.DashDotLine)
-HANDLE_PX = 28.0  # half length of the selected key's tangent handle
 MARGIN = 36.0
 
 
@@ -51,6 +51,7 @@ class CurveEditor(QWidget):
         self.frame = 0
         self.view = [0.0, 48.0, -1.0, 1.0]  # frame min/max, value min/max
         self._drag = None  # (channel, key index, start mouse, original keys)
+        self._bend = None  # (channel, key index, "hl" or "hr", original keys, one side alone)
         self._pan = None
         self.selected: tuple[str, int] | None = None
         self.user_view = False
@@ -135,6 +136,7 @@ class CurveEditor(QWidget):
 
     def colour(self, channel: str, i: int) -> QColor:
         axis = channel.rpartition(".")[2] if "." in channel else ""
+        axis = axis[1:] if axis in ("rx", "ry", "rz") else axis  # a joint's turn
         return QColor(AXIS_COLOURS.get(axis, CHANNEL_COLOURS[i % len(CHANNEL_COLOURS)]))
 
     def key_at(self, p: QPointF) -> tuple[str, int] | None:
@@ -144,6 +146,30 @@ class CurveEditor(QWidget):
                 if abs(q.x() - p.x()) <= KEY_R + 3 and abs(q.y() - p.y()) <= KEY_R + 3:
                     return chan, i
         return None
+
+    def handles(self) -> dict[str, QPointF]:
+        """Where the selected key's handles end on screen: {"hl": point, "hr": point}."""
+        if self.selected is None or self.selected[0] not in self.channels:
+            return {}
+        chan, i = self.selected
+        keys = self.channels[chan].get("keys", [])
+        if not 0 <= i < len(keys):
+            return {}
+        f, v = float(keys[i][0]), float(keys[i][1])
+        return {side: self.to_px(f + dx, v + dy, chan) for side, (dx, dy) in _C.handles_at(keys, i).items()}
+
+    def handle_at(self, p: QPointF) -> str | None:
+        return next((s for s, q in self.handles().items() if math.hypot(q.x() - p.x(), q.y() - p.y()) <= KEY_R + 1), None)
+
+    def _redrawn(self, chan: str, keys: list) -> None:
+        """The channel shows ``keys`` while they are dragged, its curve too."""
+        from ..core.animation import evaluate_keys
+
+        c = self.channels[chan]
+        s = c.get("samples", [])
+        if s and not c.get("expression"):
+            s = [(f, float(evaluate_keys(keys, float(f)))) for f, _v in s]
+        self.channels[chan] = {**c, "keys": keys, "samples": s}
 
     def curve_at(self, p: QPointF) -> str | None:
         f, _ = self.from_px(p)
@@ -215,20 +241,16 @@ class CurveEditor(QWidget):
                 p.setBrush(QColor(t["handle.box"]) if sel else QColor(t["text"]))
                 p.drawPolygon(QPolygonF([q + QPointF(0, -KEY_R), q + QPointF(KEY_R, 0), q + QPointF(0, KEY_R),
                                          q + QPointF(-KEY_R, 0)]))
-        if self.selected and self.selected[0] in self.channels:  # the selected key's handles (its tangent)
+        ends = self.handles()  # the selected key's
+        if ends and self.selected:
             chan, j = self.selected
-            keys = self.channels[chan].get("keys", [])
-            if 0 <= j < len(keys):
-                q = self.to_px(keys[j][0], keys[j][1], chan)
-                slope = self.slope(chan, float(keys[j][0]))
-                a = self.to_px(keys[j][0] + 1.0, keys[j][1] + slope, chan) - q
-                n = math.hypot(a.x(), a.y()) or 1.0
-                d = QPointF(a.x() / n * HANDLE_PX, a.y() / n * HANDLE_PX)
-                p.setPen(QPen(QColor(t["handle.box"]), 1.2))
-                p.drawLine(q - d, q + d)
-                p.setBrush(QColor(t["text"]))
-                for e in (q - d, q + d):
-                    p.drawEllipse(e, 3.0, 3.0)
+            k = self.channels[chan]["keys"][j]
+            q = self.to_px(k[0], k[1], chan)
+            p.setPen(QPen(QColor(t["handle.box"]), 1.2))
+            p.setBrush(QColor(t["text"]))
+            for e in ends.values():
+                p.drawLine(q, e)
+                p.drawEllipse(e, 3.5, 3.5)
         p.setClipping(False)
         # legend
         x = r.left() + 6
@@ -266,7 +288,17 @@ class CurveEditor(QWidget):
         if pos.y() < self._plot().top():
             self.frameRequested.emit(round(self.from_px(pos)[0]))
             return
-        hit = self.key_at(pos)
+        side, hit = self.handle_at(pos), self.key_at(pos)
+        if side is not None and hit is not None:  # keys close together: whichever is nearer the mouse
+            k, h = self.channels[hit[0]]["keys"][hit[1]], self.handles()[side]
+            q = self.to_px(k[0], k[1], hit[0])
+            if math.hypot(q.x() - pos.x(), q.y() - pos.y()) <= math.hypot(h.x() - pos.x(), h.y() - pos.y()):
+                side = None
+        if side is not None and self.selected is not None:
+            chan, i = self.selected
+            alone = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self._bend = (chan, i, side, [_K.copy(k) for k in self.channels[chan]["keys"]], alone)
+            return
         self.selected = hit
         if hit:
             chan, i = hit
@@ -283,8 +315,17 @@ class CurveEditor(QWidget):
             self.view = [view[0] - df, view[1] - df, view[2] + dv, view[3] + dv]
             self.update()
             return
+        if self._bend is not None:
+            chan, i, side, orig, alone = self._bend
+            f, v = self.from_px(pos, chan)
+            own = _K.extras(orig[i])
+            free = alone or (own.get("ht") == "free" and "hl" in own)
+            self._redrawn(chan, _C.with_handle(orig, i, side, f - orig[i][0], v - orig[i][1], align=not free))
+            self.update()
+            return
         if self._drag is None:
-            self.setCursor(Qt.PointingHandCursor if self.key_at(pos) else Qt.ArrowCursor)
+            over = self.handle_at(pos) or self.key_at(pos)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
             return
         chan, i, start, orig, mods = self._drag
         f0, v0 = self.from_px(start, chan)
@@ -296,13 +337,20 @@ class CurveEditor(QWidget):
         if any(k[0] == new_f for j, k in enumerate(orig) if j != i):
             return  # never drop a key onto another
         keys[i] = _K.make(new_f, orig[i][1] + dv, orig[i][2], **_K.extras(orig[i]))
-        self.channels[chan] = {**self.channels[chan], "keys": sorted(keys, key=lambda k: k[0])}
+        self._redrawn(chan, sorted(keys, key=lambda k: k[0]))
         self.selected = (chan, self.channels[chan]["keys"].index(keys[i]))
         self.update()
 
     def mouseReleaseEvent(self, e):
         if self._pan is not None:
             self._pan = None
+            return
+        if self._bend is not None:
+            chan, _i, _side, orig, _alone = self._bend
+            self._bend = None
+            keys = self.channels[chan]["keys"]
+            if keys != orig and self.node:
+                self.keysEdited.emit(self.node, chan, [_K.copy(k) for k in keys])
             return
         if self._drag is not None:
             chan, _, start, orig, _ = self._drag
@@ -357,17 +405,6 @@ class CurveEditor(QWidget):
     def line_style(i: int):
         return LINE_STYLES[i % len(LINE_STYLES)]
 
-    def slope(self, chan: str, frame: float) -> float:
-        """The curve's value change per frame at a frame (from its samples): the selected key's handle."""
-        s = self.channels.get(chan, {}).get("samples", [])
-        if len(s) < 2:
-            return 0.0
-        before = [fv for fv in s if fv[0] < frame - 1e-9]
-        after = [fv for fv in s if fv[0] > frame + 1e-9]
-        a = before[-1] if before else min(s, key=lambda fv: abs(fv[0] - frame))
-        b = after[0] if after else min(s, key=lambda fv: abs(fv[0] - frame))
-        return 0.0 if b[0] == a[0] else (b[1] - a[1]) / (b[0] - a[0])
-
     def baked(self, chan: str) -> list:
         """A key on every whole frame from the first key to the last, the curve's own value there (evaluated from
         its keys, not the drawn samples): Bake, for a curve that has to leave the app as plain per-frame values."""
@@ -393,9 +430,18 @@ class CurveEditor(QWidget):
             a.setCheckable(True)
             a.setChecked(key[2] == interp)
         m.addSeparator()
+        if _C.handles_at(self.channels[chan]["keys"], i).keys() == {"hl", "hr"}:
+            m.addAction("Smooth Handles", lambda: self._smooth_handles(chan, i))
         m.addAction("Bake Channel to Keys", lambda: self.bake(chan))
         m.addAction("Delete Key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
         return m
+
+    def _smooth_handles(self, chan: str, i: int) -> None:
+        """Both handles of a key in one line again (after Shift made a corner)."""
+        keys = self.channels[chan]["keys"]
+        if self.node:
+            dx, dy = _C.handles_at(keys, i)["hr"]
+            self.keysEdited.emit(self.node, chan, _C.with_handle(keys, i, "hr", dx, dy))
 
     def _set_interp(self, chan: str, i: int, interp: str) -> None:
         keys = [_K.copy(k) for k in self.channels[chan]["keys"]]

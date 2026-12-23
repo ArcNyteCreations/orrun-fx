@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 28
+FORMAT_VERSION = 29
 
 
 class FormatError(ValueError):
@@ -286,7 +286,13 @@ def _v26_to_v27(d: dict) -> dict:
 
 
 def _v27_to_v28(d: dict) -> dict:
-    """Format 28: value, text and material nodes with their wires (docs/VALUES.md), and ``graph.view``, the render camera for a
+    """Format 28: a character's ``layers``, ``contacts`` and ``live`` spans (docs/plans/animation-tools.md). Older files
+    have none, and scene-level layers that name a character's channels stay unplayed as before. Nothing is written."""
+    return d
+
+
+def _v28_to_v29(d: dict) -> dict:
+    """Format 29: value, text and material nodes with their wires (docs/VALUES.md), and ``graph.view``, the render camera for a
     graph that reads it. Older files have none. Nothing is written."""
     return d
 
@@ -319,7 +325,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     24: ("weather: clouds, rain, snow, wet ground (none in older files)", _v24_to_v25),
     25: ("simulated muscle, fat and skin (no character of an older file has it)", _v25_to_v26),
     26: ("glare and energy effects (none in older files)", _v26_to_v27),
-    27: ("value and material nodes (none in older files)", _v27_to_v28),
+    27: ("character animation layers and live in-betweens (none in older files)", _v27_to_v28),
+    28: ("value and material nodes (none in older files)", _v28_to_v29),
 }
 
 

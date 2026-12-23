@@ -83,6 +83,7 @@ from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
 from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
+from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
@@ -96,12 +97,12 @@ from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .character_panel import CharacterPanel
 from .create_panel import CreatePanel, NewCharacterDialog
 from .curve_editor import CurveEditor
-from .dope_sheet import DopeSheet
 
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
-             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion")
+             "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
+             *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -500,6 +501,15 @@ class _AfterStop(QObject):
         if self.held in _RUNNING_ON:
             _RUNNING_ON.remove(self.held)
         self.deleteLater()
+
+
+def _bent(old, keys: list) -> bool:
+    """Did a key of a channel get another curve type or other handles (not just another place or a breakdown mark)?"""
+    def shape(k):
+        return _K.interp(k), {n: v for n, v in _K.extras(k).items() if n != "k"}
+
+    was = {round(k[0], 6): shape(k) for k in (old["keys"] if isinstance(old, dict) else old)}
+    return any(was.get(round(k[0], 6), shape(k)) != shape(k) for k in keys)
 
 
 class MainWindow(QMainWindow):
@@ -3020,22 +3030,24 @@ class MainWindow(QMainWindow):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(6, 4, 6, 6)
         bl.addWidget(self.slider)
-        # the Dope Sheet: a selected character's pose keys, on the ruler's frames (A7)
-        self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
-        self.dope.resized = self._dope_resized
-        self.slider.valueChanged.connect(lambda _v: self.dope.update())
         self.slider.valueChanged.connect(lambda _v: self.flesh_panel.moved())
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
-        self._dope_seen = None
-        bl.addWidget(self.dope)
-        # the scene Dope Sheet: every keyframed node, with its own ruler and tool row (bible v3 section 5)
+        self.slider.valueChanged.connect(lambda _v: self._ghost_changed(False))
+        self.slider.valueChanged.connect(lambda _v: self._rig_follows())
+        self.rig.on_ghost = self._ghost_changed
+        self._bodies: dict = {}
+        self._curves_of: tuple = (None, None)
+        self._curves_seen: tuple | None = None
+        # the Dope Sheet: every key of the scene, with its own ruler and tool row (bible v3 section 5)
         from .scene_dope import SceneDopePanel
 
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
+        self.scene_dope.sheet.on_mirror = self._mirror_key
+        self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
-        bl.addWidget(self.scene_dope)
+        bl.addWidget(self.scene_dope, 1)
         area.body_layout.addWidget(body)
         return area
 
@@ -5735,50 +5747,95 @@ class MainWindow(QMainWindow):
         self._last_tool = key
 
     def _refresh_dope(self) -> None:
-        """The Dope Sheet follows the selected character and its keys (asked again only when they change)."""
-        dope = getattr(self, "dope", None)
-        if dope is None:
-            return
-        name, info = None, None
-        try:
-            obj = self.engine.get_object(self.selected) if self.selected else None
-        except Exception:  # noqa: BLE001 - removed meanwhile
-            obj = None
-        if obj is not None and obj.get("kind") == "character":
-            name = self.selected
-            seen = (name, obj["package"], repr(obj.get("keys", [])), repr(obj.get("muscles", {})), obj.get("blend"),
-                    obj.get("activation"), float(self.engine.scene.settings.fps))
-            if seen == getattr(self, "_dope_seen", None) and dope.name == name:
-                return
-            try:
-                info = self.engine.char_rig_keys(name)
-            except Exception as e:  # noqa: BLE001 - a package without a rig shows no rows, and says why
-                self._log("error", f"dope sheet: {e}", {})
-                name = None
-            self._dope_seen = seen
-        else:
-            self._dope_seen = None
-        dope.set_keys(name, info, float(self.engine.scene.settings.fps))
+        """The Dope Sheet follows the scene's keys and the selection."""
         sd = getattr(self, "scene_dope", None)
-        if sd is not None:  # a character's pose keys take the strip; otherwise the scene's keyframed nodes
-            if name:
-                sd.hide()
-            else:
-                sd.set_graph(self.engine.scene.graph["nodes"], self.selected_node or self.selected)
+        if sd is None:
+            return
+        scene = self.engine.scene
+        bodies = {c.name: self._dope_body(c) for c in scene.characters
+                  if c.channels or c.keys or c.name == self.selected}  # fmt: skip
+        self._bodies = {n: x for n, x in self._bodies.items() if n in bodies}
+        sd.set_graph(scene.graph["nodes"], self.selected_node or self.selected, bodies)
         self._dope_resized()
+        on = (self.selected, self.rig.joint if self.rig.on else None)
+        if self.selected in bodies and on != self._curves_of:  # Curves follow the picked joint
+            self._refresh_anim()
+        self._curves_of = on
+
+    def _dope_body(self, c):
+        """A character for the Dope Sheet; its joints' room is read again only when its keys change."""
+        import copy
+
+        from ..anim import store as AS
+        from .scene_dope import Body
+
+        fps = float(self.engine.scene.settings.fps)
+        s = fps / float(c.fps)
+        was = self._bodies.get(c.name)
+        now = (c.channels, c.package, c.blend, fps, float(c.fps), [k.time for k in c.keys])
+        if was is not None and was[0] == now:
+            body = was[1]
+        else:
+            chans = AS.rescale_fps({"channels": {f"c/{p}": ch for p, ch in c.channels.items()}, "layers": []}, float(c.fps), fps)
+            body = Body({p[2:]: ch for p, ch in chans["channels"].items()},
+                        rest=[k.time * fps for k in c.keys if not k.pose and k.root is None])  # fmt: skip
+            try:
+                info = self.engine.char_rig_keys(c.name)
+                body.limbs = info["limbs"]
+                body.room = {round(k["time"] * fps, 3): k for k in info["keys"]}
+            except Exception as e:  # noqa: BLE001 - a package without a rig shows its keys, and says why no limbs
+                self._log("error", f"dope sheet: {e}", {})
+            self._bodies[c.name] = (copy.deepcopy(now), body)
+        body.live = [(x["start"] * s, x["end"] * s) for x in c.live]
+        mine = self.rig.name == c.name
+        body.physics = self.rig.ghost_spans() if mine else []
+        g = self.rig.ghost_data if mine and body.physics else None
+        if g is None:
+            body.stands = {}
+        else:
+            from ..character.motion import runs
+
+            fr = g.track.frames * s
+            body.stands = {j: [(float(fr[a]), float(fr[b])) for a, b in runs(m)] for j, m in g.contacts.items()}
+        return body
+
+    def _mirror_key(self, name: str, frame: float, to: float) -> None:
+        fps = float(self.engine.scene.settings.fps)
+        self._graph_edit("char_rig_copy_key", name=name, time=frame / fps, to=to / fps, mirror=True)
+
+    def _ghost_changed(self, new: bool = True) -> None:
+        """The physics ghost has news, or the playhead moved: the Lens says what it is here (``new``: the bar too)."""
+        show = self.rig.show_ghost_state
+        if show is not None:
+            show()
+        if new:
+            self._refresh_dope()
+
+    def _rig_follows(self) -> None:
+        """The playhead moved: the Pose tool's controls stand where the character is at that frame, cooked or not."""
+        if self.rig.on and self.selected and not (self.rig.dragging or self.rig.tweening):
+            self._refresh_handles()
+            self.viewport.update()
 
     def _dope_resized(self) -> None:
-        """Rows opened or closed: the Timeline strip follows the Dope Sheets' heights."""
+        """Rows opened or closed: the Timeline strip follows the Dope Sheet's height."""
         if getattr(self, "scene_dope", None) is not None and not self.scene_dope.isHidden():
-            self.scene_dope.sheet.setFixedHeight(self.scene_dope.sheet.wanted_height())
-        extra = (self.dope.height() if self.dope.name else 0) + (
-            self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0)
+            self.scene_dope.sheet.updateGeometry()
+        extra = self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0
         if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
             self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows
             self.stage.place()
 
     def _scene_keys(self, edits: dict) -> None:
-        """The scene Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
+        """The Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
+        if any(owner in self._bodies for owner, _ in edits):
+            bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
+                           and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
+            if any(self.engine.scene.find(o).blend != "curves" for o in bent):
+                self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
+            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
+                             **({"blend": "curves"} if bent else {}))
+            return
         out = []
         for (node, chan), keys in edits.items():
             param, comp = A.split_channel(chan)
@@ -7368,12 +7425,79 @@ class MainWindow(QMainWindow):
         if chan.startswith(MUSCLE_CHANNEL):  # a character's muscle channel (keys in seconds, values 0..1)
             self._muscle_edit(command, node, chan[len(MUSCLE_CHANNEL):], **args)
             return
+        if node in self._bodies:
+            self._body_curve_edit(command, node, chan, **args)
+            return
         param, comp = A.split_channel(chan)
         component = "xyz"[comp] if comp is not None else None
         self.anim_node = node
         if command == "set_keyframe":
             args.setdefault("interpolation", getattr(self, "key_interpolation", "smooth"))
         self._graph_edit(command, node=node, param=param, component=component, **args)
+
+    def _body_curve_edit(self, command: str, name: str, chan: str, **args) -> None:
+        """A joint's or the root's curve edited in Curves: handles and curve types play as drawn from then on."""
+        ch = self._bodies[name][1].channels.get(chan, [])
+        old = [_K.copy(k) for k in (ch["keys"] if isinstance(ch, dict) else ch)]
+        if command == "set_keyframes":
+            keys = args["keys"]
+        elif command == "set_keyframe":
+            how = args.get("interpolation", getattr(self, "key_interpolation", "smooth"))
+            keys = _K.set_key(_K.check(old), float(args["frame"]), float(args.get("value") or 0.0), how)
+        elif command == "delete_keyframe":
+            keys = [k for k in old if abs(k[0] - float(args["frame"])) > 1e-6]
+        else:
+            self.notice("A joint's curve takes keys only (no expressions)", 5000)
+            return
+        bent = _bent(old, keys)
+        c = self.engine.scene.find(name)
+        if bent and c.blend != "curves":
+            self.notice(f"{name} now plays its curves as drawn", 5000)
+        self._graph_edit("anim_edit_keys", edits={f"{name}/{chan}": keys}, **({"blend": "curves"} if bent else {}))
+
+    def _body_curves(self, name: str, lo: float, hi: float) -> dict:
+        """The picked joint's turn (and the body's path, with the hips or nothing picked) for the Curves editor: its
+        keys, and what the character plays, in-betweens that fill themselves in included."""
+        import dataclasses
+
+        from ..character import motion as MO
+
+        body = self._bodies[name][1]
+        c = self.engine.scene.find(name)
+        joint = self.rig.joint if self.rig.on and self.rig.name == name else None
+        heads = [h for h in (joint, "root" if joint in (None, self.rig.hips) else None) if h]
+        want = {}
+        for h in heads:
+            for comp in (MO.ROOT if h == "root" else MO.EULER):
+                ch = body.channels.get(f"{h}.{comp}")
+                keys = (ch["keys"] if isinstance(ch, dict) else ch) or []
+                if keys:
+                    want[f"{h}.{comp}"] = [_K.copy(k) for k in keys]
+        if not want:
+            return {}
+        fps = float(self.engine.scene.settings.fps)
+        a, b = min(lo, *(k[0][0] for k in want.values())), max(hi, *(k[-1][0] for k in want.values()))
+        step = max(1.0, (b - a) / 120.0)
+        times = sorted({a + i * step for i in range(int((b - a) / step) + 1)} | {k[0] for ks in want.values() for k in ks})
+        now = (name, MO.version(c), [dict(x) for x in c.live], c.blend, c.package, fps, heads, a, b)
+        if self._curves_seen is not None and self._curves_seen[0] == now:  # nothing moved since they were drawn
+            return {chan: dict(x, keys=[_K.copy(k) for k in x["keys"]]) for chan, x in self._curves_seen[1].items()}
+        bare = dataclasses.replace(c, layers=[])
+        out = {chan: {"keys": keys, "expression": None, "samples": []} for chan, keys in want.items()}
+        try:
+            for f in times:
+                pose = MO.played_pose(bare, f / fps) if joint else {}
+                root = MO.played_root(bare, f / fps) if "root" in heads else None
+                for chan, x in out.items():
+                    h, _, comp = chan.rpartition(".")
+                    v = (root or (0.0,) * 4)[MO.ROOT.index(comp)] if h == "root" else pose.get(h, (0.0,) * 3)[MO.EULER.index(comp)]
+                    x["samples"].append((f, float(v)))
+        except Exception as e:  # noqa: BLE001 - a package that cannot be read: its keys still show
+            self._log("error", f"curves: {e}", {})
+            for x in out.values():
+                x["samples"] = [(f, float(A.evaluate_keys(x["keys"], f))) for f in times]
+        self._curves_seen = (now, {chan: dict(x) for chan, x in out.items()})
+        return out
 
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
         fps = float(self.engine.scene.settings.fps)
@@ -7449,6 +7573,8 @@ class MainWindow(QMainWindow):
         """Curves and timeline keys for the node being looked at."""
         g = G.Graph(self.engine.scene.graph)
         node = getattr(self, "anim_node", None)
+        if self.selected in self._bodies and self.selected_node is None:
+            node = self.selected  # a character: its curves, not the last node's
         if node not in g.nodes:
             node = self.selected if self.selected in g.nodes else None
         self.anim_node = node
@@ -7471,8 +7597,11 @@ class MainWindow(QMainWindow):
                 except G.GraphError:
                     pass
                 channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples}
-        elif self.selected and self.selected not in g.nodes:  # a character: its muscle channels
-            channels, frames = self._muscle_channels(self.selected, lo, hi)
+        elif self.selected in self._bodies:  # a character: the picked joint's curves and its muscle channels
+            muscles, _ = self._muscle_channels(self.selected, lo, hi)
+            channels = {**self._body_curves(self.selected, lo, hi), **muscles}
+            frames = {f for ch in self._bodies[self.selected][1].channels.values()
+                      for f in (k[0] for k in (ch["keys"] if isinstance(ch, dict) else ch))}  # fmt: skip
             node = self.selected if channels else None
         self.curves.set_channels(node, channels, (lo, hi))
         self.slider.keyframes = sorted(frames)
