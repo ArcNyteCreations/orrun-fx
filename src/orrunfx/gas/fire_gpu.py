@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import io
+import subprocess
 import sys
 import time
 
@@ -82,13 +83,25 @@ def old_campfire() -> None:
     s.close()
 
 
+def clocks() -> str:
+    """The card's clocks and load now: the same step takes several times as long when the card has gone idle."""
+    ask = "pstate,clocks.sm,clocks.mem,utilization.gpu,power.draw,temperature.gpu"
+    try:
+        return subprocess.run(["nvidia-smi", f"--query-gpu={ask}", "--format=csv,noheader"], capture_output=True,
+                              text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return repr(e)
+
+
 def report(name: str, s, wall: float, what: str) -> None:
     r = s.r
-    r.submits, r.gpu_ms, r.wait_s = 0, 0.0, 0.0
-    t = time.perf_counter()
-    for _ in range(20):
-        s.step(1 / 192)
-    step = (time.perf_counter() - t) / 20 * 1000
+    for part in range(3):  # three samples with the clocks right after each: they tell a slow card from slow code
+        r.submits, r.gpu_ms, r.wait_s = 0, 0.0, 0.0
+        t = time.perf_counter()
+        for _ in range(20):
+            s.step(1 / 192)
+        step = (time.perf_counter() - t) / 20 * 1000
+        print(f"FIRE {name} sample {part}: {step:.1f} ms a step, GPU {r.gpu_ms / 20:.1f}; {clocks()}", flush=True)
     print(f"FIRE {name} step: {step:.1f} ms = GPU {r.gpu_ms / 20:.1f} + waiting on it {r.wait_s * 50 - r.gpu_ms / 20:.1f} + "
           f"processor {step - r.wait_s * 50:.1f}, {r.submits / 20:.1f} submits", flush=True)
     print(f"FIRE {name}: {what}{s.cg.n_active} tiles, air {s.grid.n_active}, {step:.1f} ms a step, pressure "

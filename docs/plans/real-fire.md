@@ -51,6 +51,10 @@ the old burning and says so), learned upres, the magic presets' look.
 - Found on the 4080 (2026-12-22): a step took 250-320 ms whether the fire had 1400 tiles or a few, while the GPU worked
   about 80 ms. The rest went on some 30 small round trips a step. Uploads and read-backs now ride in the submit that
   uses them (`simkit/mailbox.py`): 8 submits a step, same results.
+- The card also drops to idle clocks between small dispatches: the same campfire step was 44 ms in one sample and 180 in
+  the next (0.01 against 0.2 ms for an almost empty dispatch). The pressure cycle now writes the matrix's rows once a
+  solve, fuses neighbouring passes and solves its coarsest level in one group: 190 dispatches a step instead of 348 on
+  the small test fire, bit for bit the same result.
 
 ## Merging with several volumes per scene
 

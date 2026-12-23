@@ -32,8 +32,9 @@ ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
-           "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
-           "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
+           "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_axpy",
+           "pg_xpay", "pg_scalar", "pg_stencil", "pg_start", "pg_sweep", "pg_restrict_residual", "pg_prolong_sweep",
+           "pg_coarsest", "pg_apply_dot", "pg_advance", "pg_reduce", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
            "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_fm_strain")
 ARGS = 288  # bytes per argument record (gas.slang Args)
 GRID_BYTES = 112
@@ -179,7 +180,10 @@ class Plan:
         self.asks: list[tuple] = []  # (buffer, size) read after the last
         self.keep: list = []  # buffers made for this plan: alive until it has run (dispatches hold only addresses)
 
-    def add(self, kernel: str, threads: int, grid=0, p=(), s=(), i=(), g2=0, guard: bool = False) -> None:
+    def add(self, kernel: str, threads: int, grid=0, p=(), s=(), i=(), g2=0, guard: bool = False,
+            out=None) -> None:
+        """``out``: all this dispatch writes, for one that reads nothing earlier dispatches wrote (only uploads): such
+        dispatches next to each other then run side by side unless they write the same buffer."""
         r = self.r
         ptrs = [r.addr(r.dummy)] * 16
         for q, x in enumerate(p):
@@ -191,7 +195,19 @@ class Plan:
         flag = r.addr(r.flags) + (0 if guard else 8)
         rec = struct.pack("<16Q16f16i4Q", *ptrs, *fl, *il, g2 or r.addr(r.dummy), flag, r.addr(r.flags) + 4,
                           r.addr(r.sc))
-        self.items.append((kernel, int(threads), int(grid) or r.addr(r.dummy), rec))
+        self.items.append((kernel, int(threads), int(grid) or r.addr(r.dummy), rec,
+                           None if out is None else frozenset(r.addr(b) for b in out)))
+
+    def _waits(self) -> list[bool]:
+        """After which dispatches the next one has to wait."""
+        waits, busy = [], frozenset()
+        for it, nxt in zip(self.items, [*self.items[1:], None], strict=False):
+            busy = busy | it[4] if it[4] is not None else None
+            free = busy is not None and nxt is not None and nxt[4] is not None and not (busy & nxt[4])
+            waits.append(not free)
+            if not free:
+                busy = frozenset()
+        return waits
 
     def upload(self, buf, data: np.ndarray) -> None:
         """Write ``data`` to the start of ``buf`` before anything in this plan runs."""
@@ -241,6 +257,7 @@ class Plan:
         sends = [(int(b.native_handle.value), 0, x) for b, x in self.sends]
         if n:
             sends.append((int(r._arena.native_handle.value), 0, np.frombuffer(b"".join(it[3] for it in self.items), np.uint8)))
+        waits = self._waits()
         parts = [range(n)] if r.timing is None else [range(q, q + 1) for q in range(n)] or [range(0)]
         for some in parts:
             rec = r.rp.record()
@@ -248,8 +265,9 @@ class Plan:
                 if some is parts[0] and sends:
                     r.box.send(rec, sends)
                 for q in some:
-                    kernel, threads, grid, _ = self.items[q]
-                    rec.dispatch(r.k[kernel], threads, struct.pack("<QQ", grid, base + ARGS * q))
+                    kernel, threads, grid = self.items[q][:3]
+                    rec.dispatch(r.k[kernel], threads, struct.pack("<QQ", grid, base + ARGS * q),
+                                 barrier=waits[q] or r.timing is not None)
                 if some is parts[-1] and self.asks:
                     r.box.collect(rec, [(int(b.native_handle.value), 0, m) for b, m in self.asks])
                 rec.end()
@@ -326,8 +344,10 @@ class VkGrid(HostTiles):
             return
         pl = self.r.plan()
         sb = pl.scratch(np.asarray(slots, np.int32))
-        for b in self.fields.values():
-            pl.add("gas_zero_slots", len(slots) * TILE_VOXELS, p=(sb, b), i=(len(slots),))
+        fields = list(self.fields.values())
+        for q in range(0, len(fields), 15):
+            some = fields[q:q + 15]
+            pl.add("gas_zero_slots", len(slots) * TILE_VOXELS, p=(sb, *some), i=(len(slots), len(some)), out=some)
         pl.later()
 
     def _put(self, name: str, data: np.ndarray, pl: Plan):
@@ -344,7 +364,7 @@ class VkGrid(HostTiles):
         if len(idx):
             self.upload_bytes += 8 * len(idx)
             vals = data[idx]
-            pl.add("gas_put_ints", len(idx), p=(pl.scratch(idx), pl.scratch(vals), buf), i=(len(idx),))
+            pl.add("gas_put_ints", len(idx), p=(pl.scratch(idx), pl.scratch(vals), buf), i=(len(idx),), out=[buf])
             host[idx] = vals
         return buf
 
@@ -392,9 +412,10 @@ class VkGrid(HostTiles):
 class Level:
     def __init__(self, grid: VkGrid):
         self.grid = grid
-        for name in ("x", "b", "r", "t"):
+        for name in ("x", "b", "t"):
             grid.add_field(name)
         grid.add_field("kind", np.int32)
+        grid.add_field("rows", np.int32)  # the matrix's rows (pg_stencil)
 
 
 class VkPressure:
@@ -421,8 +442,11 @@ class VkPressure:
         self.last_residual = 0.0
         self.pinned = 0
         self.pockets = True  # look for sealed pockets every solve; False where the domain cannot have one
-        for name in ("pcg_r", "pcg_z", "pcg_p", "pcg_ap", "mg_t", "mg_r"):
+        if multigrid and smooth < 2:
+            raise ValueError("the multigrid cycle smooths at least twice")
+        for name in ("pcg_r", "pcg_z", "pcg_p", "pcg_ap", "mg_t"):
             grid.add_field(name)
+        grid.add_field("pcg_rows", np.int32)
         self._tiles = SimpleNamespace(buf=None, n=0)
 
     def _build_levels(self, pl: Plan, kind) -> None:
@@ -470,10 +494,12 @@ class VkPressure:
                 lvl.child = cg._put("child", child, tp)
                 fine = cg
             tp.later()
+        pl.add("pg_stencil", g.threads, g.addr, p=(kind, g["pcg_rows"]))
         fine, fk = g, kind
         for lvl in self.levels:
             cg = lvl.grid
             pl.add("pg_coarsen_kind", cg.threads, cg.addr, p=(fk, cg["kind"], lvl.child), g2=fine.addr)
+            pl.add("pg_stencil", cg.threads, cg.addr, p=(cg["kind"], cg["rows"]))
             fine, fk = cg, cg["kind"]
 
     @property
@@ -483,15 +509,25 @@ class VkPressure:
     def forget_levels(self) -> None:
         self._lv.levels, self._lv.key = [], None
 
-    def _smooth(self, pl, grid, kind, x, b, tmp, count: int) -> None:
-        """``count`` Jacobi sweeps on ``x``, back and forth between it and ``tmp`` (copying back after each sweep
-        cost as much as the sweep)."""
-        a, o = x, tmp
+    def _sweeps(self, pl, grid, rows, x, b, tmp, count: int) -> None:
+        """``count`` Jacobi sweeps on what ``x`` holds (``tmp`` when ``count`` is odd), leaving the result in ``x``."""
+        a, o = (tmp, x) if count % 2 else (x, tmp)
         for _ in range(count):
-            pl.add("pg_jacobi", grid.threads, grid.addr, p=(kind, a, b, o), s=(self.omega,), guard=True)
+            pl.add("pg_sweep", grid.threads, grid.addr, p=(rows, a, b, o), s=(self.omega,), guard=True)
             a, o = o, a
-        if a is not x:
-            pl.add("gas_copy", grid.threads, grid.addr, p=(a, x), guard=True)
+
+    def _solve_coarsest(self, pl, grid, rows, x, b, tmp) -> None:
+        """``coarse_iterations`` sweeps from zero: one dispatch when the level fits in 2 x 2 x 2 tiles."""
+        tiles = grid.active_tiles().astype(np.int64)
+        off = tiles - tiles.min(0)
+        if off.max() < 2:
+            slots = np.full(8, -1, np.int64)
+            slots[off @ (4, 2, 1)] = grid._active
+            pl.add("pg_coarsest", 512, grid.addr, p=(rows, b, x), s=(self.omega,), i=(self.coarse_iterations, *slots),
+                   guard=True)
+            return
+        pl.add("gas_fill", grid.threads, grid.addr, p=(tmp if self.coarse_iterations % 2 else x,), s=(0.0,), guard=True)
+        self._sweeps(pl, grid, rows, x, b, tmp, self.coarse_iterations)
 
     def _precondition(self, pl, r, z, kind) -> None:
         g = self.grid
@@ -500,34 +536,26 @@ class VkPressure:
             pl.add("pg_jacobi", g.threads, g.addr, p=(kind, z, r, g["mg_t"]), s=(1.0,), guard=True)
             pl.add("gas_copy", g.threads, g.addr, p=(g["mg_t"], z), guard=True)
             return
-        pl.add("gas_fill", g.threads, g.addr, p=(z,), s=(0.0,), guard=True)
-        tmp = g["mg_t"]
-        if not self.levels:
-            self._smooth(pl, g, kind, z, r, tmp, self.coarse_iterations)
-            return
-        self._smooth(pl, g, kind, z, r, tmp, self.smooth)
-        pl.add("pg_residual", g.threads, g.addr, p=(kind, z, r, g["mg_r"]), guard=True)
-        self._down(pl, 0, g, g["mg_r"])
-        c0 = self.levels[0].grid
-        pl.add("pg_prolong_add", g.threads, g.addr, p=(kind, z, c0["x"], self.levels[0].parent), g2=c0.addr,
-               guard=True)
-        self._smooth(pl, g, kind, z, r, tmp, self.smooth)
+        self._cycle(pl, 0, g, g["pcg_rows"], z, r, g["mg_t"])
 
-    def _down(self, pl, li: int, fine: VkGrid, fine_r) -> None:
-        cg = self.levels[li].grid
-        pl.add("pg_restrict", cg.threads, cg.addr, p=(fine_r, cg["kind"], cg["b"], self.levels[li].child), g2=fine.addr,
-               guard=True)
-        pl.add("gas_fill", cg.threads, cg.addr, p=(cg["x"],), s=(0.0,), guard=True)
-        if li == len(self.levels) - 1:
-            self._smooth(pl, cg, cg["kind"], cg["x"], cg["b"], cg["t"], self.coarse_iterations)
+    def _cycle(self, pl, li: int, g: VkGrid, rows, x, b, tmp) -> None:
+        """A V-cycle from zero for A x = b on ``g``, the level above ``levels[li]``."""
+        if li == len(self.levels):
+            self._solve_coarsest(pl, g, rows, x, b, tmp)
             return
-        self._smooth(pl, cg, cg["kind"], cg["x"], cg["b"], cg["t"], self.smooth)
-        pl.add("pg_residual", cg.threads, cg.addr, p=(cg["kind"], cg["x"], cg["b"], cg["r"]), guard=True)
-        self._down(pl, li + 1, cg, cg["r"])
-        nxt = self.levels[li + 1].grid
-        pl.add("pg_prolong_add", cg.threads, cg.addr, p=(cg["kind"], cg["x"], nxt["x"], self.levels[li + 1].parent),
-               g2=nxt.addr, guard=True)
-        self._smooth(pl, cg, cg["kind"], cg["x"], cg["b"], cg["t"], self.smooth)
+        more = self.smooth - 2  # pg_start makes the first two
+        pl.add("pg_start", g.threads, g.addr, p=(rows, b, tmp if more % 2 else x), s=(self.omega,), guard=True)
+        self._sweeps(pl, g, rows, x, b, tmp, more)
+        lvl = self.levels[li]
+        c = lvl.grid
+        pl.add("pg_restrict_residual", c.threads, c.addr, p=(rows, x, b, c["rows"], c["b"], lvl.child), g2=g.addr,
+               guard=True)
+        self._cycle(pl, li + 1, c, c["rows"], c["x"], c["b"], c["t"])
+        pl.add("pg_prolong_sweep", g.threads, g.addr, p=(rows, x, b, tmp, c["x"], lvl.parent), s=(self.omega,),
+               guard=True)
+        if (self.smooth - 1) % 2 == 0:  # an even number of sweeps to go starts from x
+            pl.add("gas_copy", g.threads, g.addr, p=(tmp, x), guard=True)
+        self._sweeps(pl, g, rows, x, b, tmp, self.smooth - 1)
 
     def _tilebuf(self):
         n = max(self.grid.n_active, 64)
@@ -568,20 +596,21 @@ class VkPressure:
         self._precondition(pl, r, z, kind)
         pl.add("gas_copy", n, g.addr, p=(z, q), guard=True)
         self._reduce(pl, 3, r, z, RZ, True)
+        tb = self._tilebuf()
         block = min(max(self.last_iterations, 1), 2 * CG_BLOCK)  # as many as last time, with the set-up in one submit
         while True:
             for _ in range(block):
-                pl.add(k_apply, n, g.addr, p=(kind, q, ap, ap, *extra), guard=True)
-                self._reduce(pl, 3, q, ap, PAP, True)
-                pl.add("pg_scalar", 1, i=(0, RZ, PAP, ALPHA), guard=True)
-                pl.add("pg_axpy", n, g.addr, p=(q, p), s=(1.0,), i=(ALPHA,), guard=True)
-                pl.add("pg_axpy", n, g.addr, p=(ap, r), s=(-1.0,), i=(ALPHA,), guard=True)
-                self._reduce(pl, 4, r, r, RES, True)
-                pl.add("pg_scalar", 1, i=(3, RES, self.max_iterations, TARGET), guard=True)
+                if k_apply == "pg_apply":
+                    pl.add("pg_apply_dot", g.n_active * 64, g.addr, p=(g["pcg_rows"], q, ap, tb), guard=True)
+                else:
+                    pl.add(k_apply, n, g.addr, p=(kind, q, ap, ap, *extra), guard=True)
+                    pl.add("gas_tile_reduce", g.n_active * 64, g.addr, p=(q, ap, ap, ap, tb), i=(3, 1), guard=True)
+                pl.add("pg_reduce", 64, g.addr, p=(tb,), i=(g.n_active, 0, PAP, RZ, ALPHA), guard=True)
+                pl.add("pg_advance", g.n_active * 64, g.addr, p=(q, p, ap, r, tb), i=(ALPHA,), guard=True)
+                pl.add("pg_reduce", 64, g.addr, p=(tb,), i=(g.n_active, 1, RES, TARGET, self.max_iterations), guard=True)
                 self._precondition(pl, r, z, kind)
-                self._reduce(pl, 3, r, z, RZ_NEW, True)
-                pl.add("pg_scalar", 1, i=(0, RZ_NEW, RZ, BETA), guard=True)
-                pl.add("pg_scalar", 1, i=(1, RZ_NEW, 0, RZ), guard=True)
+                pl.add("gas_tile_reduce", g.n_active * 64, g.addr, p=(r, z, z, z, tb), i=(3, 1), guard=True)
+                pl.add("pg_reduce", 64, g.addr, p=(tb,), i=(g.n_active, 2, RZ_NEW, RZ, BETA), guard=True)
                 pl.add("pg_xpay", n, g.addr, p=(z, q), i=(BETA,), guard=True)
             pl.read(self.r.flags, 8)
             pl.read(self.r.sc, 256)

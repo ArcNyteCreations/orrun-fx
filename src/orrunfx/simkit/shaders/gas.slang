@@ -279,12 +279,12 @@ ENTRY void gas_grow(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 
 ENTRY void gas_zero_slots(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0 = int slots, p1 = field (any 32-bit type), i0 = slot count
+    // p0 = int slots, p1.. = i1 fields (any 32-bit type), i0 = slot count
     Args* A = pc.a;
     uint t = tid(gid, lt);
     if (t >= uint(A.i[0]) * 512u) return;
     int s = ((int*)A.p[0])[t / 512u];
-    ((uint*)A.p[1])[s * 512 + int(t % 512u)] = 0u;
+    for (int f = 1; f <= A.i[1]; f++) ((uint*)A.p[f])[s * 512 + int(t % 512u)] = 0u;
 }
 
 ENTRY void gas_copy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
@@ -1331,45 +1331,6 @@ ENTRY void pg_coarsen_kind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     ((int*)A.p[1])[n] = fluid > 0 ? 1 : (solid == 8 ? 2 : 0);
 }
 
-ENTRY void pg_restrict(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
-{
-    // over the coarse grid; p0 fine r, p1 coarse kind, p2 coarse b, p3 child table; g2 = fine grid
-    Args* A = pc.a; Grid* g = pc.g;
-    GUARD
-    VOXEL(g)
-    if (((int*)A.p[1])[n] != 1) { A.p[2][n] = 0.0; return; }
-    Grid* f = A.g2;
-    int* child = (int*)A.p[3];
-    float s = 0.0;
-    for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 2; b++)
-            for (int d = 0; d < 2; d++)
-            {
-                int m = child_index(f, child, n >> 9, home_tile, 2 * i + a, 2 * j + b, 2 * k + d);
-                if (m >= 0) s += A.p[0][m];
-            }
-    A.p[2][n] = 0.5 * s;
-}
-
-ENTRY void pg_prolong_add(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
-{
-    // over the fine grid; p0 fine kind, p1 fine x, p2 coarse x, p3 parent table (coarse slot per fine slot);
-    // g2 = coarse grid. The coarse voxel's tile is the parent of the fine voxel's tile.
-    Args* A = pc.a; Grid* g = pc.g;
-    GUARD
-    VOXEL(g)
-    if (((int*)A.p[0])[n] != 1) return;
-    Grid* cg = A.g2;
-    int ci = i >> 1, cj = j >> 1, ck = k >> 1;
-    int m = -1;
-    if (!beyond(cg, ci, cj, ck))
-    {
-        int ps = ((int*)A.p[3])[n >> 9];
-        if (ps >= 0) m = ps * 512 + ((ci & 7) << 6) + ((cj & 7) << 3) + (ck & 7);
-    }
-    if (m >= 0) A.p[1][n] = A.p[1][n] + A.p[2][m];
-}
-
 ENTRY void pg_axpy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // y += sign * sc[i0] * x: p0 x, p1 y; s0 sign
@@ -1386,6 +1347,263 @@ ENTRY void pg_xpay(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     GUARD
     VOXEL(g)
     A.p[1][n] = A.p[0][n] + A.sc[A.i[0]] * A.p[1][n];
+}
+
+// The same arithmetic in fewer dispatches. A dispatch with its barrier costs 0.01 to 0.2 ms however little it does (the
+// most when the card idles between them), and a step makes hundreds. pg_stencil writes each voxel's row of the matrix
+// once a solve: bits 0..5 the FLUID neighbours (-x +x -y +y -z +z), bit 6 itself, bits 8..10 the diagonal.
+static const int ROW_FLUID = 64;
+
+float row_diag(int row) { return float(row >> 8); }
+
+int beside(Grid* g, int slot, int3 l, int q)  // the voxel next to l (0..7) of a slot, on side q; its row bit must be set
+{
+    int a = q >> 1, d = (q & 1) != 0 ? 1 : -1;
+    l[a] += d;
+    if (l[a] < 0 || l[a] > 7)
+    {
+        slot = g.nbr[slot * 27 + 13 + d * (a == 0 ? 9 : (a == 1 ? 3 : 1))];
+        l[a] &= 7;
+    }
+    return slot * 512 + (l.x << 6) + (l.y << 3) + l.z;
+}
+
+int3 local_of(int n) { return int3((n >> 6) & 7, (n >> 3) & 7, n & 7); }
+
+float row_sum(Grid* g, int row, float* x, int n)
+{
+    float s = 0.0;
+    int3 l = local_of(n);
+    for (int q = 0; q < 6; q++)
+        if ((row & (1 << q)) != 0) s += x[beside(g, n >> 9, l, q)];
+    return s;
+}
+
+ENTRY void pg_stencil(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 rows
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    int row = 0, diag = 0;
+    if (kind[n] == 1)
+    {
+        int3 off[6] = { int3(-1, 0, 0), int3(1, 0, 0), int3(0, -1, 0), int3(0, 1, 0), int3(0, 0, -1), int3(0, 0, 1) };
+        for (int q = 0; q < 6; q++)
+        {
+            int kd = kind_at(g, kind, i + off[q].x, j + off[q].y, k + off[q].z);
+            if (kd != 2) diag += 1;
+            if (kd == 1) row |= 1 << q;
+        }
+        row |= ROW_FLUID | (diag << 8);
+    }
+    ((int*)A.p[1])[n] = row;
+}
+
+float first_sweep(int row, float b, float omega) { return (row >> 8) == 0 ? 0.0 : omega * b / row_diag(row); }
+
+ENTRY void pg_start(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // two Jacobi sweeps from x = 0: p0 rows, p1 b, p2 x; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int* rows = (int*)A.p[0];
+    int row = rows[n];
+    if ((row >> 8) == 0) { A.p[2][n] = 0.0; return; }
+    float s = 0.0;
+    int3 l = local_of(n);
+    for (int q = 0; q < 6; q++)
+        if ((row & (1 << q)) != 0)
+        {
+            int m = beside(g, n >> 9, l, q);
+            s += first_sweep(rows[m], A.p[1][m], A.s[0]);
+        }
+    float x = first_sweep(row, A.p[1][n], A.s[0]);
+    A.p[2][n] = x + A.s[0] * (A.p[1][n] - (row_diag(row) * x - s)) / row_diag(row);
+}
+
+ENTRY void pg_sweep(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // a Jacobi sweep: p0 rows, p1 x, p2 b, p3 out; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int row = ((int*)A.p[0])[n];
+    if ((row >> 8) == 0) { A.p[3][n] = 0.0; return; }
+    float x = A.p[1][n], diag = row_diag(row);
+    A.p[3][n] = x + A.s[0] * (A.p[2][n] - (diag * x - row_sum(g, row, A.p[1], n))) / diag;
+}
+
+ENTRY void pg_restrict_residual(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the coarse grid: what the finer level's x leaves of its b. p0 fine rows, p1 fine x, p2 fine b,
+    // p3 coarse rows, p4 coarse b, p5 child table; g2 = fine grid
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    if ((((int*)A.p[3])[n] & ROW_FLUID) == 0) { A.p[4][n] = 0.0; return; }
+    Grid* f = A.g2;
+    float s = 0.0;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int d = 0; d < 2; d++)
+            {
+                int m = child_index(f, (int*)A.p[5], n >> 9, home_tile, 2 * i + a, 2 * j + b, 2 * k + d);
+                if (m < 0) continue;
+                int row = ((int*)A.p[0])[m];
+                if ((row & ROW_FLUID) != 0) s += A.p[2][m] - (row_diag(row) * A.p[1][m] - row_sum(f, row, A.p[1], m));
+            }
+    A.p[4][n] = 0.5 * s;
+}
+
+float corrected(Grid* g, Args* A, int n)  // the fine x with the coarse level's added
+{
+    int slot = n >> 9;
+    int ps = ((int*)A.p[5])[slot];
+    if (ps < 0) return A.p[1][n];
+    int3 l = local_of(n);
+    int3 c = (int3(g.slot_coord[3 * slot] & 1, g.slot_coord[3 * slot + 1] & 1, g.slot_coord[3 * slot + 2] & 1) * 8 + l) >> 1;
+    return A.p[1][n] + A.p[4][ps * 512 + (c.x << 6) + (c.y << 3) + c.z];
+}
+
+ENTRY void pg_prolong_sweep(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // add the coarse level's x, then a Jacobi sweep: p0 rows, p1 x, p2 b, p3 out, p4 coarse x, p5 parent table; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int row = ((int*)A.p[0])[n];
+    if ((row >> 8) == 0) { A.p[3][n] = 0.0; return; }
+    float s = 0.0;
+    int3 l = local_of(n);
+    for (int q = 0; q < 6; q++)
+        if ((row & (1 << q)) != 0) s += corrected(g, A, beside(g, n >> 9, l, q));
+    float x = corrected(g, A, n), diag = row_diag(row);
+    A.p[3][n] = x + A.s[0] * (A.p[2][n] - (diag * x - s)) / diag;
+}
+
+// a whole level of at most 2 x 2 x 2 tiles solved by one group: 512 threads, a voxel of each tile each
+groupshared float box_x[2][4096];
+
+[shader("compute")][numthreads(512, 1, 1)]
+void pg_coarsest(uint lt: SV_GroupThreadID)
+{
+    // i0 Jacobi sweeps from x = 0: p0 rows, p1 b, p2 x; s0 omega; i1..8 the tiles' slots (-1 none), x * 4 + y * 2 + z
+    Args* A = pc.a;
+    GUARD
+    int3 l = local_of(int(lt));
+    int rows[8];
+    float b[8];
+    for (int t = 0; t < 8; t++)
+    {
+        int slot = A.i[1 + t];
+        rows[t] = slot < 0 ? 0 : ((int*)A.p[0])[slot * 512 + int(lt)];
+        b[t] = slot < 0 ? 0.0 : A.p[1][slot * 512 + int(lt)];
+        int3 v = int3(t >> 2, (t >> 1) & 1, t & 1) * 8 + l;
+        box_x[0][(v.x << 8) + (v.y << 4) + v.z] = 0.0;
+        box_x[1][(v.x << 8) + (v.y << 4) + v.z] = 0.0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (int pass = 0; pass < A.i[0]; pass++)
+    {
+        int from = pass & 1;
+        for (int t = 0; t < 8; t++)
+        {
+            int row = rows[t];
+            if ((row >> 8) == 0) continue;
+            int3 v = int3(t >> 2, (t >> 1) & 1, t & 1) * 8 + l;
+            int at = (v.x << 8) + (v.y << 4) + v.z;
+            float s = 0.0;
+            for (int q = 0; q < 6; q++)
+                if ((row & (1 << q)) != 0)
+                    s += box_x[from][at + ((q & 1) != 0 ? 1 : -1) * (q < 2 ? 256 : (q < 4 ? 16 : 1))];
+            float x = box_x[from][at], diag = row_diag(row);
+            box_x[1 - from][at] = x + A.s[0] * (b[t] - (diag * x - s)) / diag;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    for (int t = 0; t < 8; t++)
+    {
+        int slot = A.i[1 + t];
+        int3 v = int3(t >> 2, (t >> 1) & 1, t & 1) * 8 + l;
+        if (slot >= 0) A.p[2][slot * 512 + int(lt)] = box_x[A.i[0] & 1][(v.x << 8) + (v.y << 4) + v.z];
+    }
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void pg_apply_dot(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // out = A x and each tile's x . out (one group a tile): p0 rows, p1 x, p2 out, p3 [tile]
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    int slot = g.active[t];
+    float acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int n = slot * 512 + int(lt.x) * 8 + e, row = ((int*)A.p[0])[n];
+        float x = A.p[1][n], y = 0.0;
+        if ((row & ROW_FLUID) != 0) y = row_diag(row) * x - row_sum(g, row, A.p[1], n);
+        A.p[2][n] = y;
+        acc = acc + x * y;
+    }
+    float r = tree(lt.x, acc, 0);
+    if (lt.x == 0) A.p[3][t] = r;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void pg_advance(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // x += sc[i0] q, r -= sc[i0] Aq and each tile's max |r|: p0 q, p1 x, p2 Aq, p3 r, p4 [tile]
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    int slot = g.active[t];
+    float a = A.sc[A.i[0]], acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int n = slot * 512 + int(lt.x) * 8 + e;
+        A.p[1][n] = A.p[1][n] + a * A.p[0][n];
+        float r = A.p[3][n] - a * A.p[2][n];
+        A.p[3][n] = r;
+        acc = max(acc, abs(r));
+    }
+    float m = tree(lt.x, acc, 1);
+    if (lt.x == 0) A.p[4][t] = m;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void pg_reduce(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0[0:i0] per-tile values to one, then the scalar work that waits for it (as pg_scalar). i1:
+    // 0 their sum is sc[i2]; sc[i4] = sc[i3] / sc[i2] (the step size)
+    // 1 their maximum is sc[i2]; count the iteration, flag when it is at most sc[i3] or the count reaches i4
+    // 2 their sum is sc[i2]; sc[i4] = sc[i2] / sc[i3], then sc[i3] = sc[i2] (the next direction)
+    Args* A = pc.a;
+    GUARD
+    int what = A.i[1], op = what == 1 ? 1 : 0;
+    float acc = 0.0;
+    for (int t = int(lt.x); t < A.i[0]; t += 64)
+        acc = op == 0 ? acc + A.p[0][t] : max(acc, A.p[0][t]);
+    float r = tree(lt.x, acc, op);
+    if (lt.x != 0) return;
+    A.sc[A.i[2]] = r;
+    if (what == 0) A.sc[A.i[4]] = r == 0.0 ? 0.0 : A.sc[A.i[3]] / r;
+    else if (what == 1)
+    {
+        int it = A.it[0] + 1;
+        A.it[0] = it;
+        if (r <= A.sc[A.i[3]] || it >= A.i[4]) A.flag[0] = 1;
+    }
+    else
+    {
+        float d = A.sc[A.i[3]];
+        A.sc[A.i[4]] = d == 0.0 ? 0.0 : r / d;
+        A.sc[A.i[3]] = r;
+    }
 }
 
 [shader("compute")][numthreads(1, 1, 1)]
