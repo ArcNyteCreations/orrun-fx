@@ -23,6 +23,7 @@ mod cache;
 mod chunks;
 mod concat;
 mod edges;
+mod fbx;
 mod gen;
 mod images;
 mod lodsel;
@@ -464,6 +465,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;
     m.add_function(wrap_pyfunction!(quadfield::quad_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(fbx::fbx_scene, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())
