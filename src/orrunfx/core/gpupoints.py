@@ -276,8 +276,6 @@ def size_of(a) -> int:
 def apply(g, code: str, ctx=None, mask=None, **params):
     """A copy of ``g`` with point code run on it. ``mask``: a boolean array, or the name of a point group, to change only
     those points; ``params``: what ``$name`` stands for."""
-    from .geometry import GeometryError
-
     n = g.count("point")
     out = g.copy()
     A = out.attribs["point"]
@@ -293,6 +291,18 @@ def apply(g, code: str, ctx=None, mask=None, **params):
         if n:
             raise
         return out  # no points yet, so not their attributes either (a source before its first particle)
+    return _applied(g, out, t, params, ctx, mask)
+
+
+def apply_typed(g, t: PP.Typed, params: dict, ctx=None, mask=None):
+    """:func:`apply` for a program that is ready (``core/values.py`` writes them)."""
+    return _applied(g, g.copy(), t, {k: np.asarray(v, np.float64) for k, v in params.items()}, ctx, mask)
+
+
+def _applied(g, out, t: PP.Typed, params: dict, ctx, mask):
+    from .geometry import GeometryError
+
+    n, A = g.count("point"), out.attribs["point"]
     glob = {"time": float(getattr(ctx, "time", 0.0)), "frame": float(getattr(ctx, "frame", 0.0)), "dt": float(getattr(ctx, "step", 0.0))}
     if not n or not t.writes:
         for k, s in t.writes.items():

@@ -194,6 +194,12 @@ def native(name: str, size: int, ints: tuple, *args, kind: str = "") -> Value:
     return Value("native", size, (name, tuple(ints), *(a if isinstance(a, Value) else lit(a) for a in args)), kind)
 
 
+def host(size: int, fn, kind: str = "") -> Value:
+    """A step that needs the whole geometry it is used on: ``fn(here)`` gives (n,) or (n, size) numbers, ``here`` a
+    :class:`orrunfx.core.value_use.Here`. It runs in NumPy, so materials can't hold one."""
+    return Value("host", size, (fn,), kind)
+
+
 def call(name: str, *args, kind: str = "") -> Value:
     d = PP.DEFINED[name]
     return Value("call", d.size, (name, *(to(a, s) for (_n, s), a in zip(d.args, args, strict=True))), kind)
@@ -206,7 +212,7 @@ def mix(a, b, t) -> Value:
 
 # -- walking and changing formulas -------------------------------------------------------------------------------
 def parts(v: Value) -> list[Value]:
-    """The values a step reads."""
+    """The values a step reads (what a :func:`host` step reads is its own affair)."""
     return [a for a in v.args if isinstance(a, Value)]
 
 
@@ -310,6 +316,8 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "") -> 
             ir = keep(("table", 1, name, now[id(a[1])]))
         elif op == "comp":
             ir = ("comp", 1, now[id(a[0])], a[1])
+        elif op == "host":
+            raise ValueError_("this value looks at whole geometry; put it on the geometry with Set Attribute and read it with Attribute")
         elif op == "native":
             ir = keep(("native", size, a[0], a[1], *(now[id(x)] for x in a[2:])))
         elif op == "call":
@@ -317,8 +325,11 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "") -> 
         else:
             ir = keep((op, size, *(now[id(x)] for x in a)))
         now[id(v)] = ir
-    for name, v in outs.items():
-        body.append(("set", "A", name, None, now[id(v)]))
+    last = [now[id(v)] for v in roots]
+    if len(last) > 1:  # none may see what another one just wrote
+        last = [ir if ir[0] in ("local", "num", "param") else keep(ir) for ir in last]
+    for name, ir in zip(outs, last, strict=True):
+        body.append(("set", "A", name, None, ir))
     t = PP.Typed(body, reads, {k: v.size for k, v in outs.items()}, {k: len(v) for k, v in params.items()}, local)
     return t, params
 
