@@ -200,7 +200,8 @@ def build(a: argparse.Namespace) -> dict:
         raise RuntimeError(f"none of the frames {a.frames!r} were written; the folder has {sorted(files)}")
     vol = bpy.data.volumes.new("Pyro")
     vol.filepath = files[frames[0]]
-    vol.materials.append(pyro_material(float(man["ambient"]), a.density, a.flame, man.get("look", "soot")))
+    vol.materials.append(pyro_material(float(man["ambient"]), a.density,
+                                       a.flame * float(man.get("flame_brightness", 1.0)), man.get("look", "soot")))
     obj = bpy.data.objects.new("Pyro", vol)
     scn.collection.objects.link(obj)
     studio(man["lo"], man["hi"], a.key)

@@ -142,6 +142,12 @@ class StageButton(QToolButton):
         self.kind = kind  # "slab": chamfered, on the main L; "flat": inside the view (bible "Controls")
         self.vertical = False  # sideways label reading bottom to top (the L legs; bible "Layout", owner: kept)
 
+    def setMenu(self, menu) -> None:  # noqa: N802 - Qt's name
+        """The menu opens at a click: Qt's own default is a long press, and a click did nothing."""
+        super().setMenu(menu)
+        if self.popupMode() == QToolButton.ToolButtonPopupMode.DelayedPopup:
+            self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+
     def set_vertical(self, on: bool) -> None:
         if on != self.vertical:
             self.vertical = on

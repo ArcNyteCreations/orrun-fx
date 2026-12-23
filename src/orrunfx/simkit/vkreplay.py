@@ -156,7 +156,8 @@ class _Api:
         self.CmdWriteTimestamp = gd(b"vkCmdWriteTimestamp", None, _VP, _U32, _U64, _U32)
         self.CreatePipelineLayout = gd(b"vkCreatePipelineLayout", i, _VP, C.POINTER(_PlCI), _VP, C.POINTER(_U64))
         self.DestroyPipelineLayout = gd(b"vkDestroyPipelineLayout", None, _VP, _U64, _VP)
-        self.QueueSubmit = gd(b"vkQueueSubmit", i, _VP, _U32, C.POINTER(_SubmitI), _U64)
+        # Python's lock is kept for the submit alone: SlangPy submits to the same queue from other threads with it held
+        self.QueueSubmit = C.PYFUNCTYPE(i, _VP, _U32, C.POINTER(_SubmitI), _U64)(lib.vkGetDeviceProcAddr(self.dev, b"vkQueueSubmit"))
         self.CreateFence = gd(b"vkCreateFence", i, _VP, C.POINTER(_FenceCI), _VP, C.POINTER(_U64))
         self.DestroyFence = gd(b"vkDestroyFence", None, _VP, _U64, _VP)
         self.WaitForFences = gd(b"vkWaitForFences", i, _VP, _U32, C.POINTER(_U64), _U32, _U64)
@@ -188,8 +189,6 @@ class ReadBack:
         self._copy = gd(b"vkCmdCopyBuffer", None, _VP, _U64, _U64, _U32, C.POINTER(_Copy))
         self._destroy = gd(b"vkDestroyBuffer", None, _VP, _U64, _VP)
         self._free = gd(b"vkFreeMemory", None, _VP, _U64, _VP)
-        # Python's lock is kept for the submit alone: SlangPy submits to the same queue from other threads with it held
-        self._submit = C.PYFUNCTYPE(i, _VP, _U32, C.POINTER(_SubmitI), _U64)(lib.vkGetDeviceProcAddr(a.dev, b"vkQueueSubmit"))
         self._pool = self._fence = self._buf = self._mem = 0
         try:
             self._make(gd, i)
@@ -242,8 +241,8 @@ class ReadBack:
             a.CmdPipelineBarrier(self._cb, 0x1000, 0x4000, 0, 1, C.byref(b), 0, None, 0, None)
             _ok("vkEndCommandBuffer", a.EndCommandBuffer(self._cb))
             cbs = (_VP * 1)(self._cb)
-            _ok("vkQueueSubmit", self._submit(a.queue, 1, C.byref(_SubmitI(4, None, 0, None, None, 1, cbs, 0, None)),
-                                              self._fence))
+            _ok("vkQueueSubmit", a.QueueSubmit(a.queue, 1, C.byref(_SubmitI(4, None, 0, None, None, 1, cbs, 0, None)),
+                                               self._fence))
             fence = _U64(self._fence)
             _ok("vkWaitForFences", a.WaitForFences(a.dev, 1, C.byref(fence), 1, 2**63 - 1))
             _ok("vkResetFences", a.ResetFences(a.dev, 1, C.byref(fence)))

@@ -269,7 +269,7 @@ class CutMode(QObject):
         st = self.win.field_tool_settings
         if cut.cutter is None:
             st["mode"] = cut.chosen
-            if not through:
+            if not through and cut.mode == cut.chosen:  # not a block's height, pulled up from a cut
                 st["cut_depth"] = cut.depth  # the next cut starts as deep
             args = {"node": cut.node, "params": cut.params(), "mode": cut.mode, "depth": cut.depth,
                     "inset_width": cut.inset_width}  # fmt: skip

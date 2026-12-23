@@ -123,14 +123,16 @@ WHITE_LOOKS = ("cloud", "haze")  # media that absorb nothing ("haze": falling ra
 CLOUD_BOUNCES = 1024  # nothing is absorbed: a path scatters until it leaves (some 20 times on average, a few 500)
 
 
-def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot") -> Volume:
+def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot",
+                brightness: float = 1.0) -> Volume:
     """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
-    flame) over a gas cache's grids (``read_vdb`` output)."""
+    flame times ``brightness``, the Gas Domain's) over a gas cache's grids (``read_vdb`` output)."""
     color, absorption = GAS_LOOKS[look]
     density, anisotropy = LOOK_MEDIUM.get(look, (density, 0.3))
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
                   color=color, absorption_color=absorption, anisotropy=anisotropy,
-                  blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro", look=look)
+                  blackbody=flame * brightness if "flame" in grids else 0.0, temperature=float(ambient), name="pyro",
+                  look=look)
 
 
 def _bb_table() -> np.ndarray:

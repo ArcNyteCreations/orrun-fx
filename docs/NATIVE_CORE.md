@@ -191,7 +191,7 @@ frame and checkpoint to the crash-safe frame cache, so:
   open scene stay up, the result says `crashed` with the log tail, and baking again carries on from the last
   checkpoint, bit for bit;
 - **running out of memory** never happens silently. `core/memguard.py` checks once a frame for free RAM
-  (keeps 1 GB or 5% free), the bake's own size (`memory_limit_gb`) and free GPU memory (keeps 512 MB). When
+  (keeps 1 GB or 5% free, or `ORRUNFX_RAM_RESERVE_GB`), the bake's own size (`memory_limit_gb`) and free GPU memory (keeps 512 MB). When
   one runs short, the bake writes a checkpoint and stops with the reason (`stopped`), so you can free memory
   and bake on;
 - a changed scene bakes from the start, never on top of another scene's frames.
