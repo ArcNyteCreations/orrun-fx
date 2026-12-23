@@ -215,6 +215,9 @@ def test_overdue_is_relative_to_the_usual_time():
     assert d.is_overdue(job, 12.0, NOW)  # usual 12 min -> limit 60 (the floor)
     assert not d.is_overdue(job, 27.0, NOW)  # usual 27 min -> limit 67.5
     assert not d.is_overdue({**job, "status": "queued"}, 1.0, NOW)
+    # the merge queue's Linux parts may run 80 minutes (tests.yml), so the doctor leaves them alone until then
+    part = {"name": "ubuntu-latest / Python 3.13 part 4", "status": "in_progress"}
+    assert not d.is_overdue({**part, "started_at": _iso(79)}, 25.0, NOW) and d.is_overdue({**part, "started_at": _iso(90)}, 25.0, NOW)
     assert d.overdue_limit(None) == d.OVERDUE_DEFAULT
     # PR 225 (December 2026): a healthy 24-minute full run was cancelled next to a usual time of 3.6 min
     assert not d.is_overdue({"status": "in_progress", "started_at": _iso(24)}, 3.6, NOW)

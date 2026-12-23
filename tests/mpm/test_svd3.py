@@ -53,7 +53,7 @@ def test_svd3_matches_numpy():
     from orrunfx.simkit.vkreplay import Replay
 
     try:
-        dev = device.make_device()
+        dev = device.sim_device()
     except Exception as e:  # no Vulkan driver at all
         pytest.skip(f"no Vulkan device: {e}")
     rp = Replay(dev)
