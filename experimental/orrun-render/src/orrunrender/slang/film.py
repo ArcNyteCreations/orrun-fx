@@ -1082,16 +1082,18 @@ class FilmRenderer(SlangRenderer):
         tint = bool(getattr(self, "vol_tint", False))
         # (rays bend near a black hole and jump at a portal: there a light sample and a ray don't mean the same way)
         gas = bool(getattr(self, "vol_light", False)) and not getattr(self, "has_hole", False) and not getattr(self, "has_portals", False)
-        if not (hair or shells or sph or vols > 1 or glow or tint or gas) and fields:
+        blur = bool(getattr(self, "_mo_copies", None))  # (mesh copies that move over the shutter)
+        if not (hair or shells or sph or vols > 1 or glow or tint or gas or blur) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
             f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
-            f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n")
+            f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n"
+            f"export static const bool COPY_BLUR = {b[blur]};\n")
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

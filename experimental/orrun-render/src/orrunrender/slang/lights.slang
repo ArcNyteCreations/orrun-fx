@@ -60,10 +60,12 @@ float3 copy_dir(int cp, float3 v)
     if (r < 0) return v;
     return float3(dot(R.g_cp_m[3 * r].xyz, v), dot(R.g_cp_m[3 * r + 1].xyz, v), dot(R.g_cp_m[3 * r + 2].xyz, v));
 }
+// Link-time switch (FilmRenderer.scene_constants): mesh copies are in the scene that change shape or place over the shutter
+extern static const bool COPY_BLUR = false;
 // motion blur: how far the copy is from its place at the path's moment
 float3 copy_way(int cp)
 {
-    if (R.g_cp_mo == 0 || cp < 0) return float3(0.0);
+    if (!COPY_BLUR || R.g_cp_mo == 0 || cp < 0) return float3(0.0);
     return R.g_cp_v[R.g_cp_i[cp].y].xyz * (clamp(g_time, 0.0, 1.0) - 0.5);
 }
 float3 copy_v(int t, int k, int cp)

@@ -173,7 +173,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
                     }
                     continue;
                 }
-                if (inst >= R.g_cp_first)  // the same of a mesh copy, in the mesh's own space
+                if (COPY_BLUR && inst >= R.g_cp_first)  // the same of a mesh copy, in the mesh's own space
                 {
                     int tri = R.g_cp_i[inst - R.g_cp_first].x + int(q.CandidatePrimitiveIndex());
                     float3 co = q.CandidateObjectRayOrigin();
@@ -241,7 +241,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             h.kind = 1;
             h.prim = best_tri;
             h.cp = best_cp;
-            h.normal = copy_normal(best_tri, best_cp);
+            h.normal = COPY_BLUR ? copy_normal(best_tri, best_cp) : tri_normal(best_tri);
         }
         else if (SCENE_FIELDS && q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
         {
