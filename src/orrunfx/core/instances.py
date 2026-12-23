@@ -149,6 +149,19 @@ def real(g):
     return g.real
 
 
+def _number(g: Geometry, rows: np.ndarray) -> np.ndarray:
+    return np.asarray(g.read("point", "id"), float).reshape(-1)[rows] if g.has_attrib("point", "id") else rows.astype(float)
+
+
+def _random(g: Geometry, rows: np.ndarray) -> np.ndarray:
+    """A number from 0 to 1 for each copy, the same in every frame."""
+    return np.modf(np.abs(np.sin((_number(g, rows) + 1.0) * 12.9898)) * 43758.5453)[0]
+
+
+def _middle(g: Geometry, rows: np.ndarray) -> np.ndarray:
+    return np.asarray(g.P, float)[rows]
+
+
 def _spread(g: Geometry, src: Geometry, rows: np.ndarray, A: np.ndarray, P: np.ndarray, given) -> Geometry:
     """``src`` once for each of ``rows``, turned, scaled and moved."""
     k, n, nv = len(rows), src.count("point"), src.count("vertex")
@@ -190,6 +203,11 @@ def _spread(g: Geometry, src: Geometry, rows: np.ndarray, A: np.ndarray, P: np.n
     for i in given:  # what the copy's point says goes onto its geometry, unless that says it itself
         if not any(src.has_attrib(c, i.name) for c in ("point", "vertex", "prim")):
             out.attribs["point"][i.name] = np.repeat(np.asarray(g.read("point", i.name))[rows], n, axis=0)
+    asked = " ".join(str(v) for name, v in dict.items(src.attribs["detail"]) if str(name).startswith("look_")) if src.has_attrib("prim", "look") else ""
+    for name, of in (("obj_random", _random), ("obj_index", _number), ("obj_place", _middle)):
+        if f'"{name}"' in asked:  # what a look asks of its object is each copy's own
+            a = np.repeat(of(g, rows), n, axis=0)
+            out.attribs["point"][name] = (a + np.asarray(out.attribs["point"][name])) % 1.0 if name == "obj_random" and name in out.attribs["point"] else a
     for name in g.groups["point"]:
         if name not in out.groups["point"]:
             out.groups["point"][name] = np.repeat(g._read_group("point", name)[rows], n)

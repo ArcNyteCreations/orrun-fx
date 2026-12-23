@@ -2077,6 +2077,7 @@ from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
 from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
+from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
 from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)

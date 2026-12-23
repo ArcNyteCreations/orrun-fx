@@ -191,7 +191,8 @@ def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0, switches: di
 def _build(device, desc, kind):
     sizes = device.get_acceleration_structure_sizes(desc)
     scratch = device.create_buffer(size=max(sizes.scratch_size, 256), usage=spy.BufferUsage.unordered_access)
-    acc = device.create_acceleration_structure(kind=kind, size=sizes.acceleration_structure_size)
+    # (lavapipe reads a triangle's node as long as a box's, 56 bytes: past the end, and into no memory, when the last one ends a page)
+    acc = device.create_acceleration_structure(kind=kind, size=sizes.acceleration_structure_size + 64)
     enc = device.create_command_encoder()
     enc.build_acceleration_structure(desc=desc, dst=acc, src=None, scratch_buffer=scratch)
     device.submit_command_buffer(enc.finish())

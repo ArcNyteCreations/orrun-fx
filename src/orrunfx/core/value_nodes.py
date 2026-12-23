@@ -128,7 +128,7 @@ def setting(spec: In, v):
         x, y, z = (0.5 * float(a) for a in v)
         cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
         return V.const((cx * cy * cz + sx * sy * sz, sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz, cx * cy * sz - sx * sy * cz), "rotation")
-    return V.const(v, spec.kind)
+    return V.const(v, "" if spec.kind == "any" else spec.kind)
 
 
 def read_inputs(ctx, sockets: dict[str, In], inputs: dict, p: dict) -> dict:

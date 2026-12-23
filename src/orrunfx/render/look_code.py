@@ -97,7 +97,7 @@ def matgraph(s: looks.Shader, sizes: dict[str, int], lamps=(), field: bool = Fal
         roots |= {f"{i}.weight": x.weight, **{f"{i}.{k}": v for k, v in x.has.items()}}
     zero = V.lit(0.0)
     roots |= {"emit": s.emit if s.emit is not None else zero, "through": s.through if s.through is not None else zero}
-    vals = V.with_attrs(list(roots.values()), {k: V.const(v) for k, v in (given or {}).items()}) if given else list(roots.values())
+    vals = V.with_attrs(list(roots.values()), {k: V.const(v) for k, v in (given or {}).items() if k not in sizes}) if given else list(roots.values())
     r = dict(zip(roots, vals, strict=True))
     own = {**SEEN, **(FIELD if field else {"Cd": FIELD["Cd"]} if "Cd" not in sizes else {})}
     wants = {k[:-4] if k.endswith(("__du", "__dv")) else k for k in V.attrs_of(vals)}
