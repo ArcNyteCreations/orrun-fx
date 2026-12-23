@@ -216,26 +216,43 @@ def test_a_3d_pair(shot, tmp_path, how, shape):
     assert imgs[0].shape[:2] == shape and (len(imgs) == 1 or np.abs(imgs[0] - imgs[1]).max() > 0.05)
 
 
-def test_the_rendered_view_shows_the_same_colour(shot):
-    """post.slang against ``to_display``, on a plain sky."""
+def test_the_rendered_view_shows_the_same_colour():
+    """The Rendered view's display pass (post.slang) against ``to_display``. The pass alone: building the whole view would
+    also compile its path tracer, which some versions of the software Vulkan driver take half an hour over."""
     spy = pytest.importorskip("slangpy")
-    from orrunrender.scene import Camera, Scene
-    from orrunrender.slang.viewport import SlangViewport
+    from types import SimpleNamespace
 
-    sky = (0.62, 0.31, 0.08)
-    sv = SlangViewport(Scene(camera=Camera((0, -4, 1), (0, 0, 1), fov_deg=40.0, width=32, height=24), environment=sky), view="standard", warm=0)
-    try:
-        for g in ({}, {"gamma": 1.4, "curve_blue": "0:0.2 1:0.8"}, {"look": "punchy", "white_balance": True, "temperature": 4000.0}):
-            sv.set_view("Standard", 0.5, "sRGB")
-            sv.set_grade(P.grade_table(g))
-            enc = sv.dev.create_command_encoder()
-            sv.encode(enc)
-            sv.dev.submit_command_buffer(enc.finish())
-            sv.dev.wait()
-            got = sv.image_texture.to_numpy()[4, 4, :3] / 255.0
-            assert np.allclose(got, P.to_display(np.array([[sky]]), "Standard", 0.5, "sRGB", g)[0, 0], atol=0.006), (g, spy.__name__)
-    finally:
-        sv.release()
+    from orrunrender.scene import Camera
+    from orrunrender.slang.realtime import RealtimeFrame, _buf, _zeros
+    from orrunrender.slang.renderer import shared_device, shared_kernel
+
+    w, h = 32, 24
+    light = np.random.default_rng(3).uniform(0, 1.2, (h, w, 3)).astype(np.float32)
+    _, dev = shared_device()
+    prog, kernel = shared_kernel(dev, "post.slang", ["display"])
+    f = RealtimeFrame.__new__(RealtimeFrame)
+    f.dev, f.dn, f.prev_cam, f.exposure = dev, dict.fromkeys(("max_history", "plane_tol", "sigma_n", "sigma_p", "sigma_l", "hot"), 1.0), None, 0.5
+    f.r = SimpleNamespace(width=w, height=h, samples=1, scene=SimpleNamespace(camera=Camera((0, -4, 1), (0, 0, 1), fov_deg=40.0, width=w, height=h)))
+    f.k_post, f._k_display_plain = {"display": kernel}, kernel
+    f.set_view("Standard", "sRGB")
+    f.post = dev.create_shader_object(spy.ReflectionCursor(prog)["PR"])
+    cur = spy.ShaderCursor(f.post)
+    cur["width"], cur["height"] = w, h
+    sizes = {"gb_ins": 4, "o_mv": 8}
+    names = ("accum", "u_sum", "gb_pos", "gb_nrm", "gb_alb", "gb_ins", "h_irr", "h_alb", "h_pos", "h_nrm", "o_irr", "o_alb", "o_mv", "dem", "tmp", "to_prev")
+    held = {k: _zeros(dev, w * h, sizes.get(k, 16)) for k in names}
+    held["out"] = _buf(dev, np.dstack([light, np.ones((h, w), np.float32)]).reshape(-1, 4))
+    for k, v in held.items():
+        cur[k] = v
+    f.img = dev.create_texture(format=spy.Format.rgba8_unorm, width=w, height=h, usage=spy.TextureUsage.unordered_access | spy.TextureUsage.copy_source)
+    for g in ({}, {"gamma": 1.4, "curve_blue": "0:0.2 1:0.8"}, {"look": "punchy", "white_balance": True, "temperature": 4000.0}):
+        f.set_grade(P.grade_table(g))
+        enc = dev.create_command_encoder()
+        f._pass(enc, "display", src=2)
+        dev.submit_command_buffer(enc.finish())
+        dev.wait()
+        got = f.img.to_numpy()[..., :3] / 255.0
+        assert np.abs(got - P.to_display(light, "Standard", 0.5, "sRGB", g)).max() < 0.006, g
 
 
 def test_every_file_of_a_frame_is_marked(shot, tmp_path):

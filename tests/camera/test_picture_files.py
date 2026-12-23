@@ -169,9 +169,7 @@ def test_a_jpeg_carries_its_texts(tmp_path):
     b = (tmp_path / "a.jpg").read_bytes()
     at = b.index(b"\xff\xfe")
     assert b[at + 4 : at + 2 + int.from_bytes(b[at + 2 : at + 4], "big")] == b"Camera: Wide"
-    from PIL import Image
-
-    assert Image.open(tmp_path / "a.jpg").convert("RGB").size == (16, 16)
+    assert read(tmp_path / "a.jpg")[0].shape == (16, 16, 3)
 
 
 def test_the_rendered_views_table_is_the_same_colour():
