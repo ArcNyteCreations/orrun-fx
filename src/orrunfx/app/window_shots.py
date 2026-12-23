@@ -95,7 +95,11 @@ def shot(name: str) -> int:
             _emit(w.grab().toImage(), f"{tag}_window")
         if name == "status" and os.environ.get("ORRUNFX_SHOT_RENDERED", "0" if os.environ.get("ORRUNFX_SHOT_LOCAL") else "1") == "1":
             w.set_shading("rendered")
-            still = lambda: getattr(getattr(w.viewport._rendered, "info", None), "film_spp", 0) >= 64  # noqa: E731
+
+            def still() -> bool:
+                w.viewport.request_frame()  # (a window on no screen may not draw by itself)
+                return getattr(getattr(w.viewport._rendered, "info", None), "film_spp", 0) >= 64
+
             _wait(app, 1200.0, lambda: failures or still())  # (its programs are built the first time)
             if not still():
                 failures.append("the still Rendered view never came")
