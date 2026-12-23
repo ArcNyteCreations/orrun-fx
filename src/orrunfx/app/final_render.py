@@ -177,7 +177,7 @@ def _display_mesh(shot: O.Shot, m) -> None:
             from ..render.look_scene import meshes
 
             shot.effects.append((m.label or "geometry", m.geo))
-            shot.meshes += meshes(m.label or "geometry", m.geo, O.MeshItem)
+            shot.meshes += meshes(m.label or "geometry", m.geo)
             return
         shot.effects.append((m.label or "geometry", m.geo))
     tris = np.asarray(getattr(m, "tris", ()), np.int64).reshape(-1, 3)

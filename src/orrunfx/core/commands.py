@@ -1008,7 +1008,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
         top,bottom, weld_strength in N per metre of seam (0 = never lets go), velocity; rigid boxes hit it).
         gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
-        combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; see describe_params);
+        combustion: ignition, burn_rate, heat, soot, flame_lifetime, flame_brightness, expansion, turbulence; see describe_params);
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
@@ -1910,6 +1910,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
+                        "flame_brightness": d.flame_brightness,
                         "fps": self.scene.settings.fps,
                         "burns": "flame" in sim.solvers["gas"].gas.channels, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -3213,6 +3214,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
+                        "flame_brightness": d.flame_brightness,
                         "fps": self.scene.settings.fps,
                         "burns": _burns(baked[picked[-1]]), "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")

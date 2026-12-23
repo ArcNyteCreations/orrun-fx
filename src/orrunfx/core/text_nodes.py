@@ -48,7 +48,9 @@ def listed(texts, name: str = "text") -> Geometry:
 
 
 def typed(text: str) -> str:
-    """A typed text with \\n and \\t as a new line and a tab."""
+    """A typed text with \\n and \\t as a new line and a tab. A Windows path (C:\\new\\t.csv, \\\\server\\share) stays as it is."""
+    if re.match(r'\s*"?([A-Za-z]:\\|\\\\\w[^\\\n]*\\)', text):
+        return text
     return re.sub(r"\\([nt\\])", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}[m[1]], text)
 
 

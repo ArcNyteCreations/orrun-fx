@@ -2419,6 +2419,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -2465,6 +2466,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -2511,6 +2513,7 @@
    "dissipation": 0.0,
    "drag": 1.0,
    "expansion": 1.2,
+   "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
    "heat": 1600.0,
    "hi": [
@@ -5339,6 +5342,23 @@
   }
  },
  "pyro_preset@3": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "detail": 1.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "preset": "campfire",
+   "scale": 1.0
+  }
+ },
+ "pyro_preset@4": {
   "inputs": [],
   "outputs": [
    "objects"

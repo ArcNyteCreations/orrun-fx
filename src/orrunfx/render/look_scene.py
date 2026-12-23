@@ -9,7 +9,7 @@ import zlib
 
 import numpy as np
 
-from ..core import nodegraph as _G  # noqa: F401  (first: it loads the node modules in their right order)
+from ..core import nodegraph as _G  # noqa: F401  (first: the node modules load through it)
 from ..core import looks as L
 from ..core import value_use as U
 from ..core import values as V
@@ -91,9 +91,11 @@ def uv_tangents(P: np.ndarray, uv: np.ndarray, tris: np.ndarray, N: np.ndarray) 
     return U.unit(T, (1.0, 0.0, 0.0)), np.where(s < 0, -1.0, 1.0)
 
 
-def meshes(name: str, geo, item) -> list:
-    """The surfaces of ``geo`` as ``item``s (orrun.MeshItem), one for each material and look."""
+def meshes(name: str, geo) -> list:
+    """The surfaces of ``geo`` as orrun.MeshItems, one for each material and look. Faces with no look of their own go
+    through orrun._by_material: the scene's materials, or an imported file's."""
     from ..core.effects import effect_prims
+    from .orrun import MeshItem, _by_material
 
     corners, prim = corner_triangles(geo)
     fx = effect_prims(geo)
@@ -112,7 +114,6 @@ def meshes(name: str, geo, item) -> list:
             continue
         label = f"{name}.{m}" if m else name
         if key not in text:
-            out.append(item(label, P, vp[c], m or "plastic"))
             continue
         s, _more = L.load(text[key])
         used, tris = np.unique(c, return_inverse=True)  # each corner on its own: an attribute may differ across an edge
@@ -134,7 +135,10 @@ def meshes(name: str, geo, item) -> list:
         uv = here.find("uv")
         if uv is not None and need & {"sh_tangent", "sh_tangent_sign"}:
             attrs["sh_tangent"], attrs["sh_tangent_sign"] = uv_tangents(P[vp[used]], np.asarray(uv, float)[used], tris, U.normals(geo, "vertex")[used])
-        out.append(item(f"{label}.{key[:6]}", P[vp[used]], tris, m or "plastic", look=text[key], attrs=attrs))
+        out.append(MeshItem(f"{label}.{key[:6]}", P[vp[used]], tris, m or "plastic", look=text[key], attrs=attrs))
+    bare = np.array([key not in text for _m, key in pair])[which.reshape(-1)[prim]]
+    if bare.any():
+        out += _by_material(name, P, vp[corners[bare]], geo, prim[bare])
     return out
 
 

@@ -45,6 +45,9 @@ class Settings:
     # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
     # False in files saved before format 20: those groups stay on VBD, as saved.
     cloth_unified: bool = True
+    # with it: also groups where a free piece of hardware hangs on the cloth (a buckle at a strap's end). False in
+    # files saved before format 29: those stay on VBD, as saved.
+    cloth_unified_hung: bool = True
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 24: there they pass through each other, as saved.
     sims_together: bool = True
@@ -789,6 +792,9 @@ class GasDomain:
     # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
     # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
     look: str = "soot"
+    # how brightly flames glow, times the look's own. A flame's glow adds up through its depth, so one a centimetre
+    # thick is far dimmer than a bonfire at the same heat; real small flames are not (docs/PYRO.md "Small flames")
+    flame_brightness: float = 1.0
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
     # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.

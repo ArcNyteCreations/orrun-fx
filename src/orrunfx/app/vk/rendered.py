@@ -159,7 +159,8 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
     if gas is not None:
         from orrunrender.volume import pyro_volume
 
-        sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15)), look=gas.get("look", "soot")))
+        sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15)), look=gas.get("look", "soot"),
+                                  brightness=float(gas.get("flame_brightness", 1.0))))
         notes.append("smoke and fire: in the film preview once the view is still (not in the moving frames)")
     return sc, notes
 
