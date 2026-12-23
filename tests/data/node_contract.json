@@ -2717,7 +2717,6 @@
    "geometry"
   ],
   "params": {
-   "apart": true,
    "pick": -1,
    "rotation": [
     0.0,
@@ -2728,7 +2727,8 @@
     1.0,
     1.0,
     1.0
-   ]
+   ],
+   "together": false
   }
  },
  "instance_realize@1": {
