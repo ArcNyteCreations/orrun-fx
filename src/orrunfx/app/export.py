@@ -13,6 +13,8 @@ from .names import EXPORT as N
 
 # kind -> (dialog filter, default file name, the engine command)
 KINDS = {
+    "scene": ("USD scene (*.usdc *.usda *.usd);;Alembic (*.abc);;glTF, one file (*.glb *.gltf);;FBX (*.fbx)", "shot.usdc",
+              "export_scene"),
     "cache": ("USD scene (*.usda);;USD binary, smaller and faster (*.usdc *.usd)", "shot.usda", "export_cache"),
     "cache_hero": ("USD scene (*.usda);;USD binary, smaller and faster (*.usdc *.usd)", "shot_closeup.usda", "export_cache"),
     "gas": ("OpenVDB volume (*.vdb)", "smoke.vdb", "export_gas_vdb"),
@@ -41,6 +43,18 @@ def recorded_frames(w) -> int:
     return max(n, int(getattr(w, "_baked_frames", 0) or 0))
 
 
+def play_range(w) -> tuple[int, int]:
+    """The play range, cut to the frames that are recorded when the scene is a simulation."""
+    lo, hi = int(w.slider.range_in), int(w.slider.range_out)
+    rec = getattr(w.engine, "recorder", None)
+    if w.engine.scene.object_names() and rec is not None and rec.frames:
+        first, last = int(rec.frames[0]["frame"]), int(rec.frames[-1]["frame"])
+        lo, hi = max(lo, first), min(hi, last)
+        if hi < lo:  # none of it was baked: all that was
+            return first, last
+    return lo, hi
+
+
 def fibre_node(w) -> str | None:
     """The selected node when it outputs fibres (Groom Fibres, Fibre Solver...), else None."""
     from ..core.nodegraph import GraphError, node_type
@@ -60,6 +74,11 @@ def why_not(w, kind: str) -> str:
     """Why an export cannot run now, in a few plain words ("" when it can)."""
     if getattr(w, "_baking", None) is not None:
         return N["wait_bake"]
+    if kind == "scene":
+        s = w.engine.scene
+        if s.object_names():
+            return "" if recorded_frames(w) else N["need_bake"]
+        return "" if (s.graph or {}).get("display") or s.render.camera else N["need_scene"]
     if kind in ("cache", "cache_hero"):
         return "" if recorded_frames(w) else N["need_bake"]
     if kind == "gas":
@@ -119,6 +138,8 @@ def export(w, kind: str, path: str | None = None) -> bool:
     args: dict = {"path": path}
     if kind == "gas_seq":  # the play range of what was baked; the bake process wrote the files, nothing steps
         args = {"folder": path, "start": int(w.slider.range_in), "end": int(w.slider.range_out)}
+    elif kind == "scene":
+        args.update(zip(("start", "end"), play_range(w), strict=True))
     elif kind == "cache_hero":
         args["hero"] = True
     elif kind == "textured":  # the field as it is on screen
@@ -157,7 +178,8 @@ _USD = (".usda", ".usdc", ".usd")
 
 def done_text(name: str, result) -> str | None:
     """The hint line after an export finished (None for any other command)."""
-    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair", "field_export") \
+    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair", "field_export",
+                    "export_scene") \
             or not isinstance(result, dict):
         return None
     if name == "field_export":
@@ -176,6 +198,12 @@ def done_text(name: str, result) -> str | None:
         size = f", {b / 1e6:.1f} MB" if b >= 1e6 else f", {max(1, round(b / 1e3))} KB"
     except OSError:
         pass
+    if name == "export_scene":
+        a, b = result.get("start"), result.get("end")
+        n = len(result.get("objects", []))
+        left = "".join(f"  ·  {t}" for t in result.get("notes", [])[:3])
+        return (f"Exported {n} object{'s' * (n != 1)}, " + (f"frames {a} to {b}" if a != b else f"frame {a}")
+                + f", to {p.name}{size}{left}")
     what = {"export_cache": f"{result.get('frames', '')} frames".strip(),
             "export_gas_vdb": f"smoke and fire at frame {result.get('frame', '?')}",
             "export_hair": "hair"}[name]

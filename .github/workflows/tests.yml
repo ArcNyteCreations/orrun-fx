@@ -141,9 +141,9 @@ jobs:
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid|flesh)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)|^src/orrunfx/(anim/|character/motion\.py$)' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields|flesh)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/|^src/orrunfx/(anim/|character/motion\.py$)' zozo
-          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling)/|blender|^src/orrunfx/(anim/|character/motion\.py$)' blender
+          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling|interchange)/|blender|^src/orrunfx/(anim/|character/motion\.py$)' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
-          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
+          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified|interchange)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Test impact map from main
@@ -576,7 +576,7 @@ jobs:
       ORRUNFX_REQUIRE_NATIVE: "1"
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       QT_QPA_PLATFORM: offscreen
-      CORE_TESTS: tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py
+      CORE_TESTS: tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange
     defaults:
       run:
         shell: bash
@@ -745,7 +745,9 @@ jobs:
       - name: Install
         run: python -m pip install "bpy==5.3.*" numpy scipy usd-core pytest pytest-rerunfailures pytest-timeout && python -m pip install --no-deps -e .
       - name: Render tests
-        run: python -m pytest -q --reruns 1 --timeout=600 tests/render tests/core/test_cache.py
+        run: python -m pytest -q --reruns 1 --timeout=600 tests/render tests/core/test_cache.py tests/interchange/test_blender.py
+        env:
+          ORRUNFX_BLENDER_PYTHON: python  # the second reader of the files we write (docs/INTERCHANGE.md)
 
   audio:
     # Set acoustics with the real engines: Steam Audio (pinned, fetched and cached) and Blender's bpy module

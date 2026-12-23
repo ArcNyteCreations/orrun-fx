@@ -166,3 +166,16 @@ def test_old_scene_opens_with_blur_off_and_agx():
     e.load_scene(str(Path(__file__).resolve().parents[1] / "data" / "scenes" / "format13-prop-crate.orrun"))
     rs = e.scene.render
     assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (False, 0.5, "AgX", "sRGB")
+
+
+def test_displayed_faces_keep_the_materials_they_are_tagged_with():
+    from orrunfx.core.geometry import Geometry
+
+    P = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    g = Geometry.from_polys(P, [[0, 1, 2], [0, 2, 3]])
+    tri, prim = g.triangles()
+    assert [m.material for m in O._by_material("a", P, tri, g, prim)] == ["plastic"]
+    g.set_attrib("prim", "material", ["steel", ""])
+    out = {m.material: m for m in O._by_material("a", P, tri, g, prim)}
+    assert set(out) == {"steel", "plastic"} and all(len(m.triangles) == 1 for m in out.values())
+    assert set(np.ravel(out["steel"].triangles)) == {0, 1, 2}
