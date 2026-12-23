@@ -93,3 +93,7 @@ primitives (Blender export keeps what it had).
   could start before its inputs (`core/evaluator.py`, fixed, test added).
 - **App finals on an RTX 4080** (9; `app/effects_shot_gpu.py`, 1600 x 900, 512 samples): black hole 33 s, lightning 43 s, spell 43 s,
   shockwave 44 s, force field 92 s, beam 98 s, portal 103 s.
+- **A million particles** (6; `app/effects_speed_gpu.py`, RTX 4080, 958,334 points; source, turbulence, drag, move, kill): median 22.9 ms a
+  frame, worst 38.9 (limit 33 for the median). Before new particles were made on the card and buffers were reused: 82, then 56.5.
+  **Not solved:** a simulation remembers its frames on the card, and once that memory is full (a quarter of the card's, at most 4 GB)
+  every new frame first moves an old one to main memory. That case took 106 ms (median, budget set to 512 MB); moving is 57 of it.
