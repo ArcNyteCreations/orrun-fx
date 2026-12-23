@@ -238,3 +238,37 @@ def test_a_texture_seam_stays_shut():
     i = np.nonzero(np.abs(a[:, 0] - 0.06) < 1e-9)[0]
     j = len(a) + np.nonzero(np.abs(c[:, 0] - 0.06) < 1e-9)[0]
     assert len(i) == len(j) > 30 and np.allclose(p[i], p[j]) and np.abs(q[i] - q[j]).max() < 1e-9
+
+
+def test_smoothing_a_sharp_fold_does_not_tear_it():
+    """A skin with fine detail, folded flat on itself round 1 mm: its detail, laid back on the smoothed fold, pulled edges apart."""
+    from orrunfx.flesh.check import shown
+
+    p, f = _plate(0, 0.12, 0.001, 0.0)
+    p[:, 2] += 0.0008 * np.sin(p[:, 0] * 2500) * np.sin(p[:, 1] * 2100)
+    u, r, most = p[:, 0] - 0.06, 0.001, np.radians(178)
+    a = np.clip(u / r, 0, most)
+    along, up = np.stack([np.cos(a), 0 * a, np.sin(a)], 1), np.stack([-np.sin(a), 0 * a, np.cos(a)], 1)
+    q = np.stack([np.where(u < 0, u, r * np.sin(a)), p[:, 1], r * (1 - np.cos(a))], 1) + np.maximum(u - r * most, 0)[:, None] * along + p[:, 2:] * up
+    relax = Relax(p, f, reach=0.015)
+    out = relax(q)
+    assert shown(p, f, q)["shown_torn"] == shown(p, f, out)["shown_torn"] == 0
+    assert np.allclose(out[:10], q[:10], atol=1e-12)  # far from the fold nothing moves
+    relax._hold = lambda x: 0 * x
+    assert shown(p, f, relax(q))["shown_torn"] > 20  # what it did before
+
+
+def test_a_bent_shin_rolls_on_the_thigh_bone(body):
+    from orrunfx.flesh.pose import _end, _roller, rot
+    from orrunfx.flesh.tissue import inside, sample
+
+    shape = body[0].shapes
+    for side in ("Left", "Right"):
+        thigh, shin = shape[f"{side} femur"], sample(shape[f"{side} tibia"], 20000)[::5]
+        v = np.asarray(thigh[0], float)
+        shin = shin[shin[:, 2] > shin[:, 2].max() - 0.06]
+        low = _end(v, v[v[:, 2].argmax()], 0.04)
+        axis = _roller(v, low, np.array([0.0, 0, -1]), np.array([0.0, 1, 0]))
+        sunk = lambda at, deg: inside(thigh, (shin - at) @ rot((1.0, 0, 0), np.radians(deg)).T + at).mean()  # noqa: B023, E731
+        assert sunk(low, 110) > 0.08  # about the middle of the whole end, as it was
+        assert max(sunk(axis, deg) for deg in (30, 70, 110, 130)) < 0.01

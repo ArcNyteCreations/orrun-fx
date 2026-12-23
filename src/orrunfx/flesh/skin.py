@@ -11,6 +11,9 @@ import scipy.sparse as sp
 from scipy.spatial import KDTree
 
 
+LONGEST = 2.5  # times its own length an edge of the shown skin may be pulled
+
+
 class Bind:
     """Points carried by the tissue pieces round them. Each piece moves a point as if the point were part of it; the pieces
     near a point share it, more for the nearer ones, so neighbouring points move alike however fine the skin is."""
@@ -101,6 +104,10 @@ class Relax:
         n = len(self.rest)
         e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
         ln = np.linalg.norm(self.rest[e[:, 0]] - self.rest[e[:, 1]], axis=1)
+        self.edges, first = np.unique(np.sort(e, 1), axis=0, return_index=True)
+        self.longest = LONGEST * ln[first]
+        k = np.arange(len(self.edges))
+        self.of = sp.csr_matrix((np.ones(2 * len(k), np.int8), (self.edges.T.ravel(), np.r_[k, k])), shape=(n, len(k)))  # a point's edges
         A = sp.coo_matrix((1 / np.maximum(np.r_[ln, ln], 1e-4), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
         size = np.asarray(A.sum(1)).ravel()
         self.S = sp.diags(0.5 / np.maximum(size, 1e-12)) @ A + sp.diags(np.where(size > 0, 0.5, 1.0))
@@ -142,4 +149,25 @@ class Relax:
             return moved
         w = self._smooth(w, self.steps // 4 + 1)  # the ground round a fold takes part, so the smoothing has no edge
         w = amount * np.minimum(2 * w, 1)
-        return moved + ((w * w * (3 - 2 * w))[:, None] * shift)[self.weld]
+        shift *= (w * w * (3 - 2 * w))[:, None]
+        return moved + (shift + self._hold(p + shift))[self.weld]
+
+    def _hold(self, p, rounds: int = 100) -> np.ndarray:
+        """What brings the edges that are too long back to ``LONGEST``: at the bottom of a deep fold the smoothed skin turns so
+        fast from point to point that its own detail, laid back on it, would tear it. Both ends give way, and the next edges
+        take a share if they must, so it spreads out."""
+        out, look = p.copy(), np.arange(len(self.edges))
+        for _ in range(rounds):
+            e = self.edges[look]
+            d = out[e[:, 1]] - out[e[:, 0]]
+            ln = np.linalg.norm(d, axis=1)
+            w = ln > 1.001 * self.longest[look]
+            if not w.any():
+                break
+            bad, e = look[w], e[w]
+            d = (0.5 * (1 - self.longest[bad] / ln[w]))[:, None] * d[w]
+            at, back = np.unique(e.T.ravel(), return_inverse=True)
+            d, back = np.concatenate([d, -d]), back.ravel()
+            out[at] += np.stack([np.bincount(back, d[:, k]) for k in range(3)], 1) / np.bincount(back)[:, None]
+            look = np.unique(self.of[at].indices)
+        return out - p
