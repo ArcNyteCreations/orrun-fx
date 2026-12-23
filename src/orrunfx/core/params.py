@@ -269,7 +269,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "radius": ParamSpec("Radius", "m", 0.001, 100_000.0, 0.05, 10.0, 0.01, 3,
                             help="Of the beam at its start, the ball, the vortex's core or the magnet"),
         "reach": ParamSpec("Reach", "m", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2,
-                           help="How far it goes before it has faded away; 0: no end"),
+                           help="How far a beam, vortex or magnet goes before it has faded away; 0: no end"),
         "spread": ParamSpec("Spread", "°", 0.0, 80.0, 0.0, 45.0, 0.5, 1,
                             help="Beam: how fast it widens (a free jet of air: 7)"),
         "height": ParamSpec("Height", "m", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2,
@@ -301,7 +301,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "sand": ParamSpec("Sand and snow", toggle=True, help="Sand, snow, mud and jelly feel it"),
         "water": ParamSpec("Water", toggle=True, help="Water feels it: its spray flies with the wind"),
         "smoke": ParamSpec("Smoke and fire", toggle=True, help="Smoke and fire feel it"),
-        "particles": ParamSpec("Particles", toggle=True, help="Particles of a Scene Forces node feel it"),
+        "particles": ParamSpec("Particles", toggle=True, help="Particles of a Feel Forces node feel it"),
     },
     "weather": {
         "clouds": ParamSpec("Clouds", toggle=True, help="Simulate the air: clouds form, grow and rain by themselves"),

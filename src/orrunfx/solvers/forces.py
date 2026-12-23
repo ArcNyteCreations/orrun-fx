@@ -219,12 +219,25 @@ class ForceSolver:
         return {"forces": len(self.field.recs), "deaf": list(self.deaf)}
 
 
-def wanted(scene: Scene) -> bool:
-    """Whether the scene has a force that is on (with none, nothing about its simulations changes)."""
-    return any(f.on for f in getattr(scene, "forces", ()))
+def wanted(scene: Scene, solvers) -> bool:
+    """Whether any of the scene's simulations feels a force that is on (if none does, nothing about them changes: the
+    rigid solver, for one, takes other steps when it is coupled to something)."""
+    on = [f for f in getattr(scene, "forces", ()) if f.on]
+    if any(getattr(f, sim) for f in on for name, sim in SIMS.items() if name in solvers) or {"fluid", "metal"} & set(solvers):
+        return bool(on)
+    return "rigid" in solvers and _solids_feel(scene)
+
+
+def _solids_feel(scene: Scene) -> bool:
+    """A wind for solid bodies, or a magnet and something it pulls."""
+    on = [f for f in scene.forces if f.on and f.solids]
+    if any(f.type != "magnet" for f in on):
+        return True
+    field = ForceField(on, scene.settings.fps)
+    return any(field.magnets(o) for o in (*scene.rigid_boxes, *scene.breakables))
 
 
 def default_rules(solvers: dict, scene: Scene) -> list[dict]:
-    if "force" in solvers and "rigid" in solvers and any(f.on and f.solids for f in scene.forces):
+    if "force" in solvers and "rigid" in solvers and _solids_feel(scene):
         return [{"source": "rigid", "target": "force", "mode": "lagged"}]
     return []

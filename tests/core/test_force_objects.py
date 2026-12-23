@@ -169,3 +169,52 @@ def test_a_referenced_magnet_keeps_what_it_rides_on_and_pulls():
              "m": {"type": "force", "params": {"attach_to": "hook", "pulls": "sand, else"}}}
     p = _namespace({"graph": {"nodes": nodes, "links": []}}, "ref")["graph"]["nodes"]["ref:m"]["params"]
     assert p == {"attach_to": "ref:hook", "pulls": "ref:sand, else"}
+
+
+def test_an_arrays_copies_play_the_keyframes_too():
+    e = Engine()
+    e.create_force("wind", "w")
+    e.set_keyframe("w", "speed", 0, 0.0)
+    e.set_keyframe("w", "speed", 10, 20.0)
+    e.create_node("array", "a", params={"count": 3, "offset": [0.0, 1.0, 0.0]})
+    solver = next(n for n, d in e.scene.graph["nodes"].items() if d["type"] == "force_solver")
+    e.disconnect("w", "objects", solver, "objects")
+    e.connect("w", "objects", "a", "objects")
+    e.connect("a", "objects", solver, "objects")
+    from orrunfx.coupling.forces import at_frame
+
+    assert [at_frame(f, 10)["speed"] for f in e.scene.forces] == [20.0] * 3
+
+
+@pytest.mark.parametrize("preset", list(FORCE_PRESETS))
+def test_a_force_alone_in_a_scene_plays(preset):
+    e = Engine()
+    e.create_force(preset, "f")
+    e.step(2)
+    assert e.sim.frame == 2
+
+
+@pytest.mark.parametrize("change", [{"type": "magnet"}, {"solids": False}])
+def test_solids_that_feel_no_force_move_as_without_it(change):
+    ends = []
+    for forced in (False, True):
+        e = Engine()
+        e.create_object("rigid_box", "b", position=[0, 0, 0.5], half_extents=[0.1] * 3, density=20.0, sound_material="wood")
+        if forced:
+            e.create_force("magnet" if "type" in change else "wind", "f")
+            for k, v in change.items():
+                e.set_param("f", k, v)
+        e.step(5)
+        ends.append(e.sim.solvers["rigid"].body_transforms())
+    assert np.array_equal(*ends)
+
+
+def test_code_mode_makes_keys_and_removes_a_force():
+    pytest.importorskip("pydantic_monty")
+    e = Engine()
+    e.run_script("""create_force("wind", "w")
+set_param("w", "speed", 4.0)
+set_keyframe("w", "speed", 10, 9.0)""")
+    assert e.scene.forces[0].anim
+    e.run_script('delete_object("w")')
+    assert not e.scene.forces

@@ -6,14 +6,14 @@ It is an object like any other: move and turn it with its handles, keyframe its 
 A force points along its own Z, drawn as an arrow in the viewport; it never shows in a render.
 
 In the network it is a **Force** node wired into a **Force Solver**; particles in a simulation zone take the same Force
-nodes through **Feel Forces**. In code: `create_force`, `list_force_presets`, then `set_param` and `set_keyframe`.
+nodes through **Feel Forces** (there a force that rides on a box stands where its own position says). In code: `create_force`, `list_force_presets`, then `set_param` and `set_keyframe`.
 
 | Setting | What it does |
 |---|---|
 | Ride on | A rigid or animated box it moves with; position and rotation are then in the box's own frame |
 | Shape | Wind only. everywhere; beam: a jet that keeps its momentum, so it slows as it widens; ball |
 | Speed | Of the air. A vortex has it at its radius; negative turns the other way |
-| Reach | Where it has faded to nothing (0: no end) |
+| Reach | Beam, vortex and magnet: where it has faded to nothing (0: no end) |
 | Gusts | Share of the speed that comes and goes, in swirls of Gust size |
 | Grip | 1 is real drag. More moves heavy things too |
 | Stir | Carries the body of water or sand along, which no real air can: a whirlpool |
@@ -58,7 +58,7 @@ Falling rain and snow (they have the weather's wind), flesh, metal sheets and th
 | Box in steady wind against the exact speed under quadratic drag (both rigid solvers) | 3 % |
 | Magnet far off against two point poles | 2 % |
 | Hanging cloth leans as drag against weight says (both cloth solvers) | 10 % of the angle |
-| Loose grains in an updraft: the wind less their terminal speed; inside of a heap moves | 10 %; 1 mm |
+| Loose grains in an updraft: the wind less their terminal speed; inside of a 12 cm heap moves in 3 m/s (stronger wind wears it away) | 10 %; 1 mm |
 | Whirlpool: water turns the right way and keeps its volume | 2 % |
 | Smoke in a fan's beam against the fan's speed | 15 % |
 | Wind on a crate under water against the same crate on dry land | 5 % |

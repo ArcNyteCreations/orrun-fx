@@ -1708,6 +1708,10 @@ class Graph:
         """A force with its node's keyframes on it, which it plays while the simulation runs."""
         maker = res.makers[f.name]
         n = self.nodes.get(maker, {})
+        root = f.name
+        while n.get("type") != "force" and root.rpartition(".")[2].isdigit():  # an array's copy (wind.001) plays the first one's
+            root = root.rpartition(".")[0]
+            n = self.nodes.get(root, {})
         if n.get("type") != "force":
             return f
         if n.get("expr"):

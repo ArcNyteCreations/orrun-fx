@@ -23,7 +23,7 @@ Object, Weather). This adds one kind of object, placed in the scene, that every 
 1. Scene object `ForceObject` (`scene.forces`), node **Force** and **Force Solver**, format migration, validation.
 2. One evaluator in numpy and one in Slang reading the same records (`coupling/forces.py`, `forces.slang`).
 3. Who feels it: rigid bodies and breakable pieces, cloth (unified and VBD), hair, sand / snow / mud, water (spray in
-   the air; "stir" turns the body of water), smoke and fire, particle zones (node **Scene Forces**). Switches per force.
+   the air; "stir" turns the body of water), smoke and fire, particle zones (node **Feel Forces**). Switches per force.
 4. It can ride on a rigid or animated box, and its numbers can be keyframed while the sim runs.
 5. App: Add menu (Wind, Fan, Whirlwind, Whirlpool, Magnet), outliner group, properties, drawn in the viewport, moved with
    the usual tools; palette, code mode, Library, docs/FORCES.md.
@@ -37,12 +37,12 @@ solver, a pinned one says so).
 | # | Gate | Pass |
 |---|---|---|
 | 1 | numpy and Slang evaluators agree | 1e-4 of the peak |
-| 2 | A scene whose forces are off, or that nothing feels | same result as without them, bit for bit |
+| 2 | A scene whose forces are off, or that no simulation in it feels | same result as without them, bit for bit |
 | 3 | Vortex: peak swirl at its radius, equal to its speed; gusts' divergence | 1 %; 1e-3 |
 | 4 | Box in a steady wind against the exact speed of quadratic drag | 3 % |
 | 5 | Magnet's pull against the far-field dipole-pair formula; lifts iron where pull > weight, leaves wood | 2 % |
 | 6 | Hanging cloth in wind leans as drag against weight says | 10 % |
-| 7 | Loose sand reaches the wind's speed less its terminal lag; the inside of a heap does not move | 10 %; < 1 mm |
+| 7 | Loose sand reaches the wind's speed less its terminal lag; the inside of a heap does not move in a 3 m/s wind | 10 %; < 1 mm |
 | 8 | Whirlpool turns the water; the water keeps its volume | right way round; 2 % |
 | 9 | Smoke follows a fan | 15 % of its speed in the beam |
 | 10 | Twice the handovers | results within 5 % |
