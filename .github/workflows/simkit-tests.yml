@@ -71,6 +71,8 @@ jobs:
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev]" ./experimental/orrun-render
       - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen  # the runner has no screen
         run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.part.tests }}
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
         if: startsWith(matrix.part.name, 'kit')
