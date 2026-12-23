@@ -156,7 +156,10 @@ def _mouth_doubts(match: dict) -> list[dict]:
             continue
         middle, across = (at["left_corner"] + at["right_corner"]) / 2, at["left_corner"] - at["right_corner"]
         wide = max(float(np.linalg.norm(across)), 1e-9)
-        if float(np.cross(across, at["nose_tip"] - at["chin"]) @ (at["nose_tip"] - middle)) < 0:
+        # which way is front: on any face, also one with a weak chin, the nose's tip stands before the line from the chin
+        # up to just under the nose
+        under = at.get("under_nose")
+        if under is not None and float(np.cross(across, under - at["chin"]) @ (at["nose_tip"] - under)) < 0:
             out.append({"side": side, "point": "", "off_mm": None,
                         "why": "Left and right look swapped: left is the body's own left"})
         for k, p in at.items():

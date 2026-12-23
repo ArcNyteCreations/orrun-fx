@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Nipples, then lips, from one body onto another without a window, for bodies that must stay on their owner's PC.
+
+    python scripts/match_nipples_lips.py <scene.orrun with a finished chest match> <folder> <name for the new files>
+
+Reads the chest match in the scene, writes ``<name>-nipples.obj`` and, from that, ``<name>-nipples-lips.obj``. The 7 lip
+points are found by the script (``find_points``), so nobody clicks them; it stops before the lips when the proportions it
+finds are not a face's. Prints numbers only, makes no pictures and never overwrites a file."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from orrunfx.character.match import mesh as MM  # noqa: E402
+from orrunfx.character.match import surface as S  # noqa: E402
+from orrunfx.core.commands import Engine  # noqa: E402
+
+STEP = 0.0003  # m between the rays down the middle of the face
+# where a point lies between two others, the middle over 40 free faces: the upper lip's edge from the line to the nose's
+# foot, the lower lip's edge and the chin between the line and the jaw
+UPPER, LOWER, CHIN = 0.65, 0.28, 0.38
+
+
+def _front(q, x, y, z: float) -> np.ndarray:
+    """How far forward the skin is at (x, y), seen from ``z`` in front; nan where there is none."""
+    o = np.stack([x, y, np.full(len(x), z)], 1)
+    t, f, _ = q.ray(o, np.tile([0.0, 0.0, -1.0], (len(o), 1)), 0.4)
+    return np.where(f >= 0, z - t, np.nan)
+
+
+def find_points(q, x0: float, low: float, high: float, z: float) -> dict[str, np.ndarray]:
+    """The 7 points of a lips match, and ``_line`` and ``_jaw``, on an upright face: metres, y up, z to the front, ``x0``
+    its middle, the nose's tip and the chin between ``low`` and ``high``. On 16 free faces the median error was
+    0.4 to 2 mm for each point but the lower lip's edge (3.5 to 5 mm)."""
+    y = np.arange(low, high, STEP)
+    d = _front(q, np.full(len(y), x0), y, z)
+    d = np.where(np.isnan(d), np.nanmin(d) - 0.05, d)
+    nose = int(np.argmax(d))
+    # the jaw: below it nothing within 4 mm up or down is less than 5 cm behind the nose
+    a, b, w = max(nose - int(0.085 / STEP), 0), nose - int(0.012 / STEP), int(0.004 / STEP)
+    near = np.array([d[max(k - w, 0):k + w + 1].max() for k in range(a, nose)])
+    far = np.flatnonzero(near < d[nose] - 0.05)
+    jaw = a + (int(far[-1]) + 1 if len(far) else 0)
+    # the line between the lips: the deepest narrow groove, over five columns
+    w, groove = int(0.0035 / STEP), np.zeros(b - jaw)
+    for off in (-0.006, -0.003, 0.0, 0.003, 0.006):
+        e = _front(q, np.full(len(y), x0 + off), y, z)
+        e = np.where(np.isnan(e), -9.0, e)
+        up = np.array([e[k:k + w].max() - e[k] for k in range(jaw, b)])
+        down = np.array([e[max(k - w, 0):k + 1].max() - e[k] for k in range(jaw, b)])
+        groove += np.minimum(np.minimum(up, down), 0.004)
+    line = jaw + int(np.argmax(np.convolve(groove, np.ones(5) / 5, "same")))
+    # under the nose: furthest behind the straight line from the upper lip's front to the nose's tip
+    lip = line + int(np.argmax(d[line:line + int(0.010 / STEP)]))
+    P = np.stack([y, d], 1)
+    k = np.arange(lip + 1, nose)
+    t, v = P[nose] - P[lip], P[k] - P[lip]
+    under = int(k[np.argmax(np.abs(v[:, 0] * t[1] - v[:, 1] * t[0]))])
+    rows = {"nose_tip": nose, "under_nose": under, "upper_lip": line + int(UPPER * (under - line)),
+            "lower_lip": line - int(LOWER * (line - jaw)), "chin": jaw + int(CHIN * (line - jaw)), "_line": line, "_jaw": jaw}
+    out = {name: np.array([x0, y[i], d[i]]) for name, i in rows.items()}
+    for name, side in (("left_corner", 1), ("right_corner", -1)):  # follow the groove outwards until it is gone
+        at, trail = y[line], []
+        for x in np.arange(0.0005, 0.042, 0.0005):
+            h = np.arange(at - 0.009, at + 0.00901, 0.0002)
+            e = _front(q, np.full(len(h), x0 + side * x), h, z)
+            e = np.where(np.isnan(e), -1e3, e)
+            deep = np.minimum(np.maximum.accumulate(e[::-1])[::-1], np.maximum.accumulate(e)) - e
+            m = np.flatnonzero(np.abs(h - at) < 0.0014)
+            i = int(m[np.argmax(np.minimum(deep[m], 0.004))])
+            trail.append((x, h[i], e[i], deep[i]))
+            if deep[i] > 0.0002:
+                at = 0.6 * at + 0.4 * h[i]
+        r = np.array(trail)
+        gone = r[:, 3] < 0.00025
+        j = next((i for i in range(20, len(r) - 4) if gone[i:i + 4].all()), len(r) - 1)
+        out[name] = np.array([x0 + side * r[j, 0], r[j - 1, 1], r[j, 2]])
+    return out
+
+
+def proportions(p: dict[str, np.ndarray]) -> dict:
+    """Sizes in mm of the face the points describe, and whether they can be a grown person's."""
+    up = {k: 1e3 * v[1] for k, v in p.items()}
+    mouth = 1e3 * float(np.linalg.norm(p["left_corner"] - p["right_corner"]))
+    nose, jaw, under = up["nose_tip"] - up["_line"], up["_line"] - up["_jaw"], up["under_nose"] - up["_line"]
+    uneven = 1e3 * abs(float((p["left_corner"] + p["right_corner"])[0] / 2 - p["nose_tip"][0]))
+    ok = 35 < mouth < 70 and 18 < nose < 48 and 28 < jaw < 62 and 9 < under < 30 and uneven < 4
+    return {"mouth": round(mouth, 1), "nose_to_line": round(nose, 1), "line_to_jaw": round(jaw, 1),
+            "under_nose_to_line": round(under, 1), "uneven": round(uneven, 1), "ok": bool(ok)}
+
+
+class Side:
+    """One body of the chest match, turned so that y is up and z the front, in metres."""
+
+    def __init__(self, m: dict, side: str):
+        self.at = {k: np.array(p[side], float) for k, p in m["points"].items() if side in p}
+        self.path, self.scale = m[side]["path"], m[side]["scale"]
+        x, y = (self._axis(self.at[p] - self.at[q]) for p, q in (("left_nipple", "right_nipple"), ("neck_notch", "navel")))
+        self.turn = np.stack([x, y, np.cross(x, y)])
+
+    @staticmethod
+    def _axis(d: np.ndarray) -> np.ndarray:
+        k = int(np.argmax(np.abs(d)))
+        return np.eye(3)[k] * np.sign(d[k])
+
+    def point(self, name: str) -> np.ndarray:
+        return self.turn @ (self.at[name] * self.scale)
+
+    def skin(self, path=None) -> tuple[np.ndarray, np.ndarray]:
+        b = MM.load_body(Path(path or self.path))
+        first, wid = MM.weld(b.V)
+        V, F = b.V[first] * self.scale @ self.turn.T, wid[b.F]
+        return V, F[MM.parts_under(V, F, S.query(V, F).closest(self.point("left_nipple")[None])[1])]
+
+    def nipples(self, size: float, path=None) -> list[float]:
+        """How far each nipple stands out of the ring of skin round it, mm."""
+        V, F = self.skin(path)
+        X, out = V[np.unique(F)], []
+        for w in ("left", "right"):
+            r = np.linalg.norm(X - self.point(f"{w}_nipple"), axis=1)
+            ring = X[np.abs(r - 0.0145 * size) < 0.0015]
+            n = np.linalg.svd(ring - ring.mean(0), full_matrices=False)[2][2]
+            out.append(round(1e3 * float(np.abs((X[r < 0.009 * size] - ring.mean(0)) @ n).max()), 1))
+        return out
+
+    def face(self) -> tuple[dict, dict]:
+        V, F = self.skin()
+        X, neck = V[np.unique(F)], self.point("neck_notch")
+        X = X[(X[:, 1] > neck[1] + 0.06) & (X[:, 1] < neck[1] + 0.30) & (np.abs(X[:, 0] - neck[0]) < 0.04)]
+        nose = X[np.argmax(X[:, 2])]
+        p = find_points(S.query(V, F), nose[0], nose[1] - 0.10, nose[1] + 0.04, nose[2] + 0.1)
+        return {k: self.turn.T @ v / self.scale for k, v in p.items() if k[0] != "_"}, proportions(p)
+
+
+def say(what: str, value) -> None:
+    if isinstance(value, dict) and "check" in value:
+        c = value["check"]
+        value = {**value, "check": {k: c[k] for k in ("worst_mm", "passed", "unchecked", "doubts")}}
+    print(what, json.dumps(value, default=float), flush=True)
+
+
+def main(scene: str, folder: str, name: str, size: float = 0.85) -> None:
+    nipples, lips = (Path(folder) / f"{name}-{x}.obj" for x in ("nipples", "nipples-lips"))
+    for p in (nipples, lips):
+        if p.exists():
+            sys.exit(f"{p} exists already")
+    e = Engine()
+    e.load_scene(scene)
+    m = next(x for x in e.scene.matches if x["list"] == "chest")
+    keep, take = Side(m, "a"), Side(m, "b")
+    t = time.time()
+    say("nipples", e.match_transfer(m["name"], str(nipples), part="nipples", size=size, smooth=2))
+    say("nipple heights mm, source and new", [take.nipples(1.0), keep.nipples(size, nipples)])
+    say("seconds", round(time.time() - t))
+    faces = {}
+    for s, side in (("a", keep), ("b", take)):
+        faces[s], sizes = side.face()
+        say(f"face {s}", sizes)
+        if not sizes["ok"]:
+            sys.exit("these are not a face's proportions: no lips, the nipple file is written")
+    t = time.time()
+    e.match_start("lips", str(nipples), take.path, points="mouth")
+    e.scene.matches[-1]["a"]["scale"], e.scene.matches[-1]["b"]["scale"] = keep.scale, take.scale
+    for s, points in faces.items():
+        for k, p in points.items():
+            e.match_set_point("lips", k, s, p.tolist())
+    say("lips", e.match_transfer("lips", str(lips)))
+    say("seconds", round(time.time() - t))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:4])

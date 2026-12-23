@@ -110,3 +110,14 @@ def test_swapped_corners_are_doubted(pair):
     pts = {k: dict(p) for k, p in m["points"].items()}
     pts["upper_lip"]["a"] = [0.012, *pts["upper_lip"]["a"][1:]]
     assert [x["point"] for x in PT.doubts({**m, "points": pts})] == ["upper_lip"]
+
+
+def test_a_weak_chin_is_not_taken_for_swapped_corners():
+    """Points found on a free face: a nose well before the mouth over a chin far behind it."""
+    mm = {"nose_tip": (0, 545.3, 142.9), "under_nose": (0, 535.4, 132.9), "upper_lip": (0, 528.8, 135.5),
+          "lower_lip": (0, 505.7, 131.1), "chin": (0, 491.9, 108.2), "left_corner": (21.5, 516.9, 125.0),
+          "right_corner": (-21.5, 516.9, 125.0)}
+    at = {k: np.array(v) / 1e3 for k, v in mm.items()}
+    assert PT.doubts(B.match(at, at, "mouth")) == []
+    at["left_corner"], at["right_corner"] = at["right_corner"], at["left_corner"]
+    assert [d["side"] for d in PT.doubts(B.match(at, at, "mouth"))] == ["a", "b"]
