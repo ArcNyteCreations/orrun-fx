@@ -63,6 +63,9 @@ class Settings:
     # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
     # False in files saved before format 32: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
+    # sand cannot creep out at a tank's corners, and an empty cell inside wet sand is not taken for air (it kicked the
+    # bed). False in files saved before format 33: there the sand lies as it was saved.
+    tight_beds: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False

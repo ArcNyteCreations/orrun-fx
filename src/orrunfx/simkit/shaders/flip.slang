@@ -2094,7 +2094,9 @@ void fls_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 // A cell of wet sand holds three water particles, not eight, so now and then one deep in the bed runs out of them. Read
 // as air it would be open to the sky for a substep: the pressure round it halves and kicks the grains. So a cell among
 // grains is water too if it is full enough with what its particles spread into the walls beside it (off 0: at a wall
-// that is where most of them run low), or if water or walls close it in on all six sides (off 1).
+// that is where most of them run low), or if water or walls close it in on every side but at most one, and that one
+// is an empty cell among grains too (off 1 marks it with -1, off 2 fills it: two such cells side by side both go,
+// whatever order they are read in).
 [shader("compute")][numthreads(64, 1, 1)]
 void fls_fill(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
@@ -2102,16 +2104,20 @@ void fls_fill(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     int bi = int(group_flat(gid));
     if (bi >= int(s.counts[C_PREV])) return;
     int ci = bi * 64 + int(lt.x);
+    if (pc.off == 2) { if (s.phi[ci] < 0.0) s.phi[ci] = 0.5; return; }
     if (s.phi[ci] >= 0.5 || s.sed->f[SFL * ci + 12] > 0.95 || centre_solid(s, ci)) return;
     float v = s.phi[ci];
+    int open = 0;
     for (int d = 0; d < 6; d++)
     {
         int nb = cell_nbr(s, ci, d);
         if (pc.off == 0) { if (centre_solid(s, nb)) v += phi_of(s, nb); }
-        else if (phi_of(s, nb) < 0.5 && !face_solid(s, (d & 1) != 0 ? nb : ci, d >> 1)) return;
+        else if (phi_of(s, nb) < 0.5 && !face_solid(s, (d & 1) != 0 ? nb : ci, d >> 1))
+        {
+            if (nb < 0 || s.sed->f[SFL * nb + 12] > 0.95 || ++open > 1) return;
+        }
     }
-    // (no two cells side by side change in the second pass, so the order they are read in does not matter)
-    if (pc.off != 0) s.phi[ci] = 0.5;
+    if (pc.off != 0) s.phi[ci] = -1.0;
     else if (v >= 0.5) s.phi[ci] = min(v, 1.0);
 }
 

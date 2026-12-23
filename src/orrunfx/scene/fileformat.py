@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 32
+FORMAT_VERSION = 33
 
 
 class FormatError(ValueError):
@@ -334,6 +334,16 @@ def _v31_to_v32(d: dict) -> dict:
     return d
 
 
+def _v32_to_v33(d: dict) -> dict:
+    """Format 33: sand stays inside a tank's corners, and a wet bed has no false air pockets (``settings.tight_beds``).
+    Older files keep the sand they were saved with."""
+    if d.get("settings") is None:
+        d["settings"] = {}
+    if isinstance(d["settings"], dict):
+        d["settings"].setdefault("tight_beds", False)
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -367,6 +377,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     29: ("value and material nodes (none in older files)", _v29_to_v30),
     30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
     31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
+    32: ("sand in older files lies as it was saved", _v32_to_v33),
 }
 
 

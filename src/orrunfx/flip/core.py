@@ -137,6 +137,7 @@ class FlipCore:
         self.sheet_by_mass = True  # cloth's push spreads by the water there; False: scenes before format 24
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
+        self.fill_pores = True  # no false air pockets in a wet bed (scene.settings.tight_beds)
         self._sed_solid = False
         self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
         self._idle: tuple | None = None  # (boxes, cloth points, grains) told that there is no water round them
@@ -590,7 +591,7 @@ class FlipCore:
             self._cells(rec, "fl_faces", h, C_GRID)
             if self.n_sed:
                 self._cells(rec, "fls_faces", h, C_GRID)
-                for off in (0, 1):
+                for off in (0, 1, 2) if self.fill_pores else ():
                     self._cells(rec, "fls_fill", h, C_GRID, off)
             if self.tension > 0:
                 for off in self.ten_passes:

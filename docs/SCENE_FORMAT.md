@@ -55,6 +55,7 @@ Every `.orrun` file starts with its format:
 | 30 | Value, text and material nodes and their wires ([VALUES.md](VALUES.md)); `graph.view`: the render camera, kept only while a node of the graph reads it. Older files have none |
 | 31 | `forces`: force objects ([FORCES.md](FORCES.md)). Older files have none |
 | 32 | `settings.open_water`: the sea's full water places itself round the things in it, nothing solid lies at sea level, and water takes the faster pressure solve ([LIQUID.md](LIQUID.md) "Open water"). `ocean_reach` and `whitecaps` on Water, and `flow`, `flow_rate`, `roughness` and `map_cell` for rivers; the waves' shape (`ocean_height`, `ocean_chop` ...), foam, step and surface settings. Older files get it off: the Water's box is the piece of sea simulated, on the ground at z = 0, as saved, with round waves (`ocean_chop` 0) and no limit on steps (`most_steps` 0) |
+| 33 | `settings.tight_beds`: sand cannot creep out at a tank's corners, and an empty cell inside wet sand is not taken for air. Older files get it off: their sand lies as it was saved |
 
 ## Node versions
 

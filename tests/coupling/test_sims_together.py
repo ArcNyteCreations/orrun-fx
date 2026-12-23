@@ -73,8 +73,11 @@ def test_sand_in_an_old_shot_lies_as_it_was_saved(vulkan):
     e = load(False)
     e.step(12)
     x, w = (e.sim.solvers[k].c.read("x") for k in ("mpm", "liquid"))
-    assert np.allclose(x.mean(0), [0.30166, 0.18454, -0.00472], atol=1e-3)
-    assert np.allclose(x.std(0), [0.16438, 0.14911, 0.01294], atol=1e-3)
+    # Rounding decides which side of the leaking wall a grain lands on, so the sand has two answers: the software
+    # driver's and an NVIDIA card's (the same twice on a 4080).
+    sand = (([0.30166, 0.18454, -0.00472], [0.16438, 0.14911, 0.01294]),
+            ([0.30155, 0.19948, -0.00353], [0.16353, 0.14026, 0.01151]))
+    assert any(np.allclose(x.mean(0), m, atol=1e-3) and np.allclose(x.std(0), s, atol=1e-3) for m, s in sand)
     assert np.allclose(w.mean(0), [0.30131, 0.19975, 0.11842], atol=1e-3)
 
 
