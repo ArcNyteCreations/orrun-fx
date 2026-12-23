@@ -28,16 +28,16 @@ def _err(a, ref) -> float:
 
 
 @pytest.fixture(scope="module")
-def live():
+def live(view_dev):
     from orrunrender.bench.scenes import live_lights
     from orrunrender.slang import FilmRenderer, SlangRenderer
 
     sc = live_lights(32)
-    with FilmRenderer(sc, "vulkan") as f:
+    with FilmRenderer(sc, "vulkan", device=view_dev) as f:
         film = f.render(256, seed=5)
-    with FilmRenderer(sc, "vulkan") as f:
+    with FilmRenderer(sc, "vulkan", device=view_dev) as f:
         film2 = f.render(256, seed=9)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, "vulkan", device=view_dev) as r:
         still = r.render(256, seed=3)
     return sc, film, film2, still
 
@@ -51,27 +51,27 @@ def test_still_render_matches_film_mode(live):
     assert _err(still, film) < 1.15 * floor, (_err(still, film), floor)
 
 
-def test_lamps_scene_matches_film_mode():
+def test_lamps_scene_matches_film_mode(view_dev):
     """Blender's four lamp kinds over Principled balls (light tree past 64 emitting triangles)."""
     from orrunrender.bench import scenes as S
     from orrunrender.slang import FilmRenderer, SlangRenderer
 
     sc = S.lamps(32, 24, 4)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, "vulkan", device=view_dev) as r:
         s = r.render(64, seed=3)
-    with FilmRenderer(sc, "vulkan") as f:
+    with FilmRenderer(sc, "vulkan", device=view_dev) as f:
         a, b = f.render(64, seed=5), None
-    with FilmRenderer(sc, "vulkan") as f:
+    with FilmRenderer(sc, "vulkan", device=view_dev) as f:
         b = f.render(64, seed=9)
     assert abs(s.mean() - a.mean()) / a.mean() < 0.015
     assert _err(s, a) < 1.15 * _err(b, a), (_err(s, a), _err(b, a))
 
 
-def _moving(sc, restir: bool, ref):
+def _moving(sc, restir: bool, ref, view_dev):
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang.realtime import RealtimeFrame
 
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, "vulkan", device=view_dev) as r:
         rf = RealtimeFrame(r, restir=restir)
         rf.frame()
         first = (_err(rf.noisy(), ref), _err(rf.linear(), ref))
@@ -81,10 +81,10 @@ def _moving(sc, restir: bool, ref):
     return out
 
 
-def test_moving_frame_holds_the_lamps_light_and_restir_cuts_noise(live):
+def test_moving_frame_holds_the_lamps_light_and_restir_cuts_noise(live, view_dev):
     sc, film, _, _ = live
-    (n_rs, d_rs), last_rs, mean_rs, on = _moving(sc, True, film)
-    (n_pl, d_pl), last_pl, _, _ = _moving(sc, False, film)
+    (n_rs, d_rs), last_rs, mean_rs, on = _moving(sc, True, film, view_dev)
+    (n_pl, d_pl), last_pl, _, _ = _moving(sc, False, film, view_dev)
     assert on == 1
     # the cache + ReSTIR frame keeps the light (ReSTIR's 1/M reuse may shade a little low at shadow edges)
     assert abs(mean_rs - film.mean()) / film.mean() < 0.03, (mean_rs, film.mean())
@@ -94,7 +94,7 @@ def test_moving_frame_holds_the_lamps_light_and_restir_cuts_noise(live):
     assert last_rs <= last_pl, (last_rs, last_pl)
 
 
-def test_skin_tiles_by_diffusion_match_the_random_walk():
+def test_skin_tiles_by_diffusion_match_the_random_walk(view_dev):
     """Biophysical skin per surface (FR6 skin tiles: dark skin over a fair-skin material) on a 7 mm-radius field ball
     under a white sky: the real-time core's Burley diffusion (diffusion.slang) against film mode's random walk, still
     and in the moving viewport frame. (Plain subsurface materials whose radius is a sizeable part of the object let
@@ -122,9 +122,9 @@ def test_skin_tiles_by_diffusion_match_the_random_walk():
                     ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
         FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
     s.add_field("ball", bs, m)
-    with FilmRenderer(s, "vulkan") as f:
+    with FilmRenderer(s, "vulkan", device=view_dev) as f:
         film = f.render(64, seed=5)
-    with SlangRenderer(s, "vulkan") as r:
+    with SlangRenderer(s, "vulkan", device=view_dev) as r:
         still = r.render(64, seed=3)
         rf = RealtimeFrame(r)
         live = []
@@ -186,7 +186,7 @@ def test_viewport_takes_a_new_shot():
         v.close()
 
 
-def test_thin_glass_panes_match_film_mode():
+def test_thin_glass_panes_match_film_mode(view_dev):
     """A tank of thin glass panes (OpenPBR thin_walled, the app's fluid tank) around the object: light passes the
     panes straight, tinted, on path and shadow rays alike, as in film mode; no solid glass block."""
     from orrunrender.bench.scenes import box, live_lights
@@ -197,7 +197,7 @@ def test_thin_glass_panes_match_film_mode():
     pane = sc.add_material((0.85, 0.95, 0.9), name="tank",
                            bsdf=Principled(roughness=0.02, transmission_weight=1.0, thin_walled=True))
     sc.add_mesh("tank", *box((-0.6, -0.6, -0.49), (0.6, 0.6, 0.7)), pane)
-    with SlangRenderer(sc, "vulkan") as r:
+    with SlangRenderer(sc, "vulkan", device=view_dev) as r:
         assert r.flags["g_thin"] == 1
         s = r.render(128, seed=3)
         from orrunrender.slang.realtime import RealtimeFrame
@@ -208,9 +208,9 @@ def test_thin_glass_panes_match_film_mode():
             rf.frame()
             if i >= 10:
                 live.append(rf.linear().mean())
-    with FilmRenderer(sc, "vulkan") as f:
+    with FilmRenderer(sc, "vulkan", device=view_dev) as f:
         a = f.render(128, seed=5)
-    with FilmRenderer(sc, "vulkan") as f:
+    with FilmRenderer(sc, "vulkan", device=view_dev) as f:
         b = f.render(128, seed=9)
     assert abs(s.mean() - a.mean()) / a.mean() < 0.02, (s.mean(), a.mean())
     assert _err(s, a) < 1.2 * _err(b, a), (_err(s, a), _err(b, a))

@@ -30,7 +30,7 @@ denoiser, with the picture unchanged within noise.
    (default: where slicing is, i.e. Windows; `ORRUNRENDER_WALK_GUARD`): Russian roulette from step 32 (keep 0.9 a
    step, weight / 0.9: unbiased) and a cap of 96 steps (default elsewhere and in pt.slang: 256, no roulette). A plain
    64-step cap was tried first: same-seed body A/B red -0.07%, but it changed 5% of the pixels of the frozen Warp skin
-   test (`test_film_field_subsurface_and_skin_tiles`), so Linux keeps the frozen walks and Windows gets the unbiased guard.
+   test (`test_film_field_subsurface`), so Linux keeps the frozen walks and Windows gets the unbiased guard.
 3. Slice sizing (`FilmRenderer._sliced`): the 128k-pixel floor holds only while a floor-size slice fits the budget at
    the last slice's rate, and slices grow at most 1.5x a step (samples a dispatch up to 2x once whole frames are quick):
    GPU check 2 (50584818263) held body slices at the floor at 2.6-3 s. Slices interleave rows (`row_stride`, a

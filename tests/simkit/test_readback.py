@@ -51,4 +51,5 @@ def test_two_threads_read_at_once():
     r = subprocess.run([sys.executable, "-c", TWO_THREADS], capture_output=True, text=True, timeout=300, env=dict(os.environ))
     if r.stdout.startswith("skip"):
         pytest.skip(r.stdout)
-    assert r.returncode == 0 and r.stdout.split() == ["wrong", "0"], (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
+    # (the last line: an NVIDIA driver's own warnings come before it)
+    assert r.returncode == 0 and r.stdout.split()[-2:] == ["wrong", "0"], (r.returncode, r.stdout[-1500:], r.stderr[-1500:])

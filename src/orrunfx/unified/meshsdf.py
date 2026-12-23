@@ -112,29 +112,46 @@ def _closest(p, a, b, c):
 
 
 def distance_np(V: np.ndarray, T: np.ndarray, p: np.ndarray, normals=None, chunk: int = 262_144) -> np.ndarray:
-    """numpy twin of the core's mesh distance (welded V, T): exact, against every triangle."""
+    """numpy twin of the core's mesh distance (welded V, T): exact, against every triangle that can be nearest."""
     V = np.asarray(V, np.float64)
     T = np.asarray(T, np.int64)
     p = np.asarray(p, np.float64).reshape(-1, 3)
     fn, en, vn = normals if normals is not None else pseudonormals(V, T)
-    out = np.empty(len(p))
+    out = np.full(len(p), np.nan)
+    if not len(p):
+        return out
     a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
-    per = max(1, chunk // max(len(T), 1))
-    for s in range(0, len(p), per):
-        q = p[s:s + per]
-        k = len(q)
-        Q = np.repeat(q, len(T), 0)
-        cl, ft = _closest(Q, np.tile(a, (k, 1)), np.tile(b, (k, 1)), np.tile(c, (k, 1)))
-        d = Q - cl
-        d2 = _dot(d, d).reshape(k, len(T))
-        ti = np.argmin(d2, 1)  # ties: the lowest triangle index, as the core
-        r = np.arange(k) * len(T) + ti
-        f = ft[r]
-        n = np.where((f == 0)[:, None], fn[ti],
-                     np.where(((f >= 1) & (f <= 3))[:, None], en[ti, np.clip(f.astype(np.int64) - 1, 0, 2)],
-                              vn[T[ti, np.clip(f.astype(np.int64) - 4, 0, 2)]]))
-        sign = np.where(_dot(d[r], n) < 0, -1.0, 1.0)
-        out[s:s + per] = sign * np.sqrt(d2[np.arange(k), ti])
+    # only triangles that can be nearest: a ball around each, against the distance to the nearest corner. The slack
+    # is far above the rounding of either, so every triangle that ties for nearest is among them
+    from scipy.spatial import KDTree
+    from scipy.spatial.distance import cdist
+
+    mid = (a + b + c) / 3.0
+    size = np.sqrt(np.max([_dot(x - mid, x - mid) for x in (a, b, c)], 0))
+    near = KDTree(V[np.unique(T)]).query(p)[0]
+    slack = 1e-9 * (np.abs(V).max() + np.abs(p).max() + 1.0)
+    for s in range(0, len(p), 512):  # a brick's worth: points asked together lie together
+        q, reach = p[s:s + 512], near[s:s + 512] + slack
+        o = 0.5 * (q.min(0) + q.max(0))
+        r = np.sqrt(_dot(q - o, q - o).max())
+        some = np.flatnonzero(np.sqrt(_dot(mid - o, mid - o)) - size <= r + reach.max() + slack)
+        per = max(1, chunk // len(some))  # (far from the mesh that can be every triangle)
+        for k in range(0, len(q), per):
+            i, t = np.nonzero(cdist(q[k:k + per], mid[some]) <= size[some] + reach[k:k + per, None])
+            i, t = i + k, some[t]  # by point, then triangle
+            cl, ft = _closest(q[i], a[t], b[t], c[t])
+            d = q[i] - cl
+            d2 = _dot(d, d)
+            start = np.flatnonzero(np.r_[True, i[1:] != i[:-1]])
+            low = np.repeat(np.minimum.reduceat(d2, start), np.diff(np.r_[start, len(i)]))
+            hit = np.flatnonzero(d2 == low)
+            first = hit[np.unique(i[hit], return_index=True)[1]]  # ties: the lowest triangle index, as the core
+            f, tr = ft[first].astype(np.int64), t[first]
+            n = np.where((f == 0)[:, None], fn[tr],
+                         np.where(((f >= 1) & (f <= 3))[:, None], en[tr, np.clip(f - 1, 0, 2)],
+                                  vn[T[tr, np.clip(f - 4, 0, 2)]]))
+            sign = np.where(_dot(d[first], n) < 0, -1.0, 1.0)
+            out[s + i[first]] = sign * np.sqrt(d2[first])
     return out
 
 
