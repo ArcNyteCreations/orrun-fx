@@ -512,18 +512,22 @@ live number, so there is nothing to repair. The scope:
 
   | Key | While the cut is live |
   |---|---|
-  | mouse | what was picked last: the depth, or a size, place or turn (Shift fine, Ctrl whole millimetres) |
+  | mouse | what was picked last: the depth, or a size, place or turn (Shift fine, Ctrl whole millimetres). Pull the depth up past the face and the box rises as a block; push it back in and it cuts |
   | X, J, A | cut / slice / inset, join, make |
   | B, Q, C | corners, floor bevel, round or flat |
   | T, V, wheel | wall only, copies in a line or a ring, how many |
   | 1, 2 | mirror across the part's middle |
   | R, G, E | turn, move, depth again |
+  | O (or E twice) | raise only the cutter's top, to clear what stands above the face |
+  | Z | raise or sink the whole cutter |
+  | L | on a cutter pulled back up: the one before it |
   | Tab | pause, to look round |
   | click, Enter, Space | done; Space before any depth is set cuts right through |
   | Esc, right click | give up |
 
   While dragging the shape: C the next shape, X J A the mode, Alt from the centre, Shift square. With Draw Cut on, L
-  makes the picked (or last) cutter live again and Y takes its outline as the custom shape. Agents have
+  pulls a cutter back up: the one whose cut is under the mouse, else the picked one, else the last. Ctrl+double-click
+  puts the last cut in again where the mouse is, and Y takes its outline as the custom shape. Agents have
   `field_draw_cut` with `style` and `through`, `field_cut_open` and `field_cut_edit`.
 - **Edit Bevel** (built): point at any bevel or fillet we made. Drag changes its width, C switches round and flat,
   Delete takes it away (`field_bevel_at`, `field_bevel_edit`; `fields/bevel_edit.py` finds the owner by asking which

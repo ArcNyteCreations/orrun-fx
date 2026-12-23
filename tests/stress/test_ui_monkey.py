@@ -870,7 +870,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
-                   "window", "jobs", "render", "light"])
+                   "window", "jobs", "render", "light", "flesh"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -912,6 +912,29 @@ def a_benches(r, w):
                 else:
                     p.fog_vis.setValue(r.uniform(0.5, 100.0))
             elif p.remove_btn.isEnabled():
+                p.remove_btn.click()
+    elif op == "flesh":  # the Flesh verb's card: layers, sliders, Draft/Final, and Switch off (set-up takes minutes)
+        w._stage_verb("Flesh")
+        p = w.flesh_panel
+        if p.isVisible():
+            k = r.random()
+            if k < 0.4:
+                r.choice(list(p.layers.values())).click()
+            elif k < 0.8:
+                p.sliders[r.choice(list(p.sliders))].setValue(r.randint(0, 100))
+                if r.random() < 0.2:
+                    p.floor_box.click()
+            elif k < 0.85:
+                r.choice([p.draft_btn, p.final_btn]).click()
+            elif k < 0.95:  # one muscle or breast: pick it, move one of its sliders, or put it back
+                p.pick(r.choice([None, "Left breast", "Left gluteus maximus"]))
+                shown = [s for row in p.part_rows.values() for s in row[1:2] if s.isVisible()]
+                if shown:
+                    r.choice(shown).setValue(r.randint(0, 100))
+                p.both.click()
+                if p.usual_btn.isEnabled() and r.random() < 0.3:
+                    p.usual_btn.click()
+            else:
                 p.remove_btn.click()
     elif op == "group":
         st.group_buttons[r.choice(list(st.group_buttons))].click()

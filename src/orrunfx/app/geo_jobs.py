@@ -67,14 +67,28 @@ class GeoJobs:
                 if self._closed:
                     return
                 kind = next(iter(self._waiting))
-                gen, work, apply = self._waiting.pop(kind)
-            try:
-                result, ok = work(), True
-            except Exception:  # noqa: BLE001
-                result, ok = None, False
-            if not self._back.post(self._deliver, kind, gen, apply, result, ok):
-                with self._cv:
-                    self._busy = max(0, self._busy - 1)
+                job = self._waiting.pop(kind)
+            self._one(kind, *job)
+
+    def between(self, kind: str) -> bool:
+        """Inside a job's work, between two of its steps: run the waiting job of ``kind``, if there is one."""
+        with self._cv:
+            if self._closed or kind not in self._waiting:
+                return False
+            job = self._waiting.pop(kind)
+        self._one(kind, *job)
+        return True
+
+    def _one(self, kind: str, gen: int, work: Callable, apply: Callable) -> None:
+        from ..paint.quick import Superseded
+
+        try:
+            result, ok = work(), True
+        except (Exception, Superseded):  # noqa: BLE001
+            result, ok = None, False
+        if not self._back.post(self._deliver, kind, gen, apply, result, ok):
+            with self._cv:
+                self._busy = max(0, self._busy - 1)
 
     def _deliver(self, kind, gen, apply, result, ok) -> None:
         with self._cv:

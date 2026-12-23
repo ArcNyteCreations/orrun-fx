@@ -48,7 +48,8 @@ Every `.orrun` file starts with its format:
 | 23 | `graph.library`: which library asset and version each placed object came from ([LIBRARY.md](LIBRARY.md)): `{node or object name: {id, name, version}}`. Older files have none |
 | 24 | `settings.sims_together`: sand, snow, mud, jelly, water, smoke, bodies and cloth act on each other both ways; `sim_scene` holds a Sim Scene node's switches ([COUPLING_SIMS.md](COUPLING_SIMS.md)). Older files get it off: there they pass through each other, as saved. `settings.rigid_engine`: `slang` (the default) or `newton`, the solver older files were made with and keep ([DESTRUCTION.md](DESTRUCTION.md)). `settings.hair_engine`: `slang` or `warp`, likewise. Sand in a tank lies on sealed walls in new scenes only |
 | 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
-| 26 | `settings.open_water`: the sea's full water places itself round the things in it, nothing solid lies at sea level, and water takes the faster pressure solve ([LIQUID.md](LIQUID.md) "Open water"). `ocean_reach` and `whitecaps` on Water, and `flow`, `flow_rate`, `roughness` and `map_cell` for rivers. Older files get it off: the Water's box is the piece of sea simulated, on the ground at z = 0, as saved |
+| 26 | `characters[].tier` may be `"tissue"`: simulated muscle, fat and skin, with its settings in `flesh` ([FLESH.md](FLESH.md)). Older files have no such character: their tiers play as saved |
+| 27 | `settings.open_water`: the sea's full water places itself round the things in it, nothing solid lies at sea level, and water takes the faster pressure solve ([LIQUID.md](LIQUID.md) "Open water"). `ocean_reach` and `whitecaps` on Water, and `flow`, `flow_rate`, `roughness` and `map_cell` for rivers. Older files get it off: the Water's box is the piece of sea simulated, on the ground at z = 0, as saved |
 
 ## Node versions
 

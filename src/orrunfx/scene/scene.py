@@ -58,7 +58,7 @@ class Settings:
     # before format 24. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"
     # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
-    # False in files saved before format 26: there the Water's box is the piece of sea simulated, as saved.
+    # False in files saved before format 27: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
@@ -870,7 +870,7 @@ class LiquidBody:
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
     1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 makes it a
     wind-blown sea (flip/ocean.py): the box's top is still water's level, and full water places itself round the things
-    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 26
+    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 27
     (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
     the box, with ``whitecaps`` (1: as much of it as such a wind covers).

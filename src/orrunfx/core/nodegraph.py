@@ -1515,6 +1515,25 @@ class Graph:
         ev.store()
         return out
 
+    def values_of(self, node_id: str, cache: dict, frame: float = 0.0, fps: float = 24.0, again: str = "",
+                  known: str = "") -> dict:
+        """``evaluate`` on this thread alone, with no result put in ``cache``. ``again``: nodes of this type cook even when
+        ``cache`` has them (they are taken out of it). ``known``: GraphError when the field that goes into a node of
+        this type isn't in ``cache``, before anything cooks."""
+        self._node(node_id)
+        run = _Run(self, cache, Cooked(), frame, fps)
+        run.key(node_id)  # of all it hangs off too
+        for k in list(run.keys):
+            t = self.type_of(k)
+            if t.name == known and run.keys[k] not in cache:
+                ups = [e["from"] for s in t.inputs if s.type == "field" for e in run.incoming(k, s.name)]
+                if any(run.key(u) not in cache and self.type_of(u).name != known for u in ups):
+                    raise GraphError(f"node {k!r}: its field is not cooked yet")
+        for k in run.keys:
+            if self.type_of(k).name == again:
+                cache.pop(run.keys[k], None)
+        return run.value(node_id)
+
     def status(self, cache: dict | None = None, frame: float = 0.0, fps: float = 24.0,
                limit: int = 2000, story: bool = False, times: dict | None = None) -> dict[str, dict]:
         """Per node: whether it cooks (error message, or an error upstream of it) and whether it changes over
@@ -1544,7 +1563,7 @@ class Graph:
                 st["upstream_error"] = bad
             else:
                 try:
-                    run.value(k)
+                    cache[run.key(k)] = run.value(k)  # (at once: a newer change may stop the next node's cook)
                 except (GraphError, ValueError, TypeError, KeyError) as e:
                     st["error"] = str(e)
             out[k] = st

@@ -147,6 +147,9 @@ class ViewportControls:
         camera: Any
         update: Any
 
+    def rest_view(self, seconds: float) -> None:
+        """Rendered's still view stops refining for so long (the Vulkan view)."""
+
     def render_look(self):
         """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
@@ -217,6 +220,9 @@ class ViewportControls:
         self.show_tank = True
         self.show_particles = True
         self.show_bodies = True
+        # the Flesh panel's layers, per character: {"skin": shown?, "muscles" | "bones": (points, triangles)}
+        self.flesh_layers: dict[str, dict] = {}
+        self.on_flesh = None  # (origin, direction) -> bool: the Flesh panel took a click on what lies under the skin
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
@@ -942,6 +948,8 @@ class ViewportControls:
         from .picking import pick, ray_plane_z
 
         o, d = self._ray(e.position())
+        if self.flesh_layers and self.on_flesh is not None and self.tool == "select" and self.on_flesh(o, d):
+            return
         if self.arrange_points and self.on_arrange:
             hit = self.arrange_point_at(o, d)
             if hit is not None:

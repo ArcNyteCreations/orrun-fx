@@ -415,25 +415,39 @@ def _same_but_tiles(a, b) -> bool:
         for x, y in zip(a.fields, b.fields, strict=True))
 
 
-def _changed_tiles(a, b) -> dict | None:
+QUICK_R = 8  # side of the tiles a renderer keeps room for beside its own (``room``)
+
+
+def _same_layout(a, b) -> bool:
+    """Two brick stores with the same shape and the same bricks and facings that have tiles."""
+    return (all(_same(getattr(a, k), getattr(b, k)) for k in ("cell", "origin", "band", "top_box", "recipe_singular",
+                                                              "recipe_creases"))
+            and len(a.levels) == len(b.levels)
+            and all(_same(getattr(x, k), getattr(y, k)) for x, y in zip(a.levels, b.levels, strict=True)
+                    for k in ("coord", "sdf", "edge_cell", "edge_planes", "facing", "tile_first")))
+
+
+def _is_quick(a, b) -> bool:
+    """Whether ``b``'s tiles are ``QUICK_R`` a side where ``a``'s, of the same store, are finer."""
+    both = [n for n in b.channels if n in a.channels]
+    return (any(a.channels[n].r != b.channels[n].r for n in both)
+            and all(b.channels[n].r == QUICK_R for n in b.channels) and _same_layout(a, b))
+
+
+def _changed_tiles(a, b, undrawn=()) -> dict | None:
     """{channel: numbers of the level-0 tiles that differ} between two brick stores of the same shape and tile
-    layout; None when the shape, the layout or the channels differ."""
+    layout; None when the shape, the layout or the channels differ. ``undrawn``: channels that don't count."""
     from orrunrender import field_layout as G
 
     if a is b:
         return {}
-    for k in ("cell", "origin", "band", "top_box", "recipe_singular", "recipe_creases"):
-        if not _same(getattr(a, k), getattr(b, k)):
-            return None
-    if len(a.levels) != len(b.levels) or a.channels.keys() != b.channels.keys():
+    if a.channels.keys() - undrawn != b.channels.keys() - undrawn or not _same_layout(a, b):
         return None
-    for x, y in zip(a.levels, b.levels, strict=True):
-        if not all(_same(getattr(x, k), getattr(y, k)) for k in ("coord", "sdf", "edge_cell", "edge_planes", "facing",
-                                                                 "tile_first")):
-            return None
     x, y = a.levels[0], b.levels[0]
     out = {}
     for name in a.channels:
+        if name in undrawn:
+            continue
         if not _same(a.channels[name], b.channels[name]) or (name in x.tiles) != (name in y.tiles):
             return None
         if name not in x.tiles or x.tiles[name] is y.tiles[name]:
@@ -486,8 +500,11 @@ class SlangRenderer:
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
                  field_lod: bool = False, field_lod_px: float = 1.0, textures: str = "full",
-                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None, still: bool = False):
-        """``textures``: the surface tiles' memory tier. "full" (the default): texel tiles, 14 bytes a texel.
+                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None, still: bool = False,
+                 room: bool = False):
+        """``room``: keep room for every store's tiles at ``QUICK_R`` texels a side too, so that ``retile`` can show a
+        coarser picture of the paint at once and go back to the fine tiles (1/16 more texels for 32 a side).
+        ``textures``: the surface tiles' memory tier. "full" (the default): texel tiles, 14 bytes a texel.
         "neural": every store's colour, roughness/metal, occlusion and normal tiles as neural texture compression
         (ntc.py; ~0.9 bytes a texel), baked now where the cache has no model (minutes a store). "auto": full unless
         the texel tiles pass ``texture_budget`` bytes (default ``ORRUN_TEXTURE_BUDGET_MB``, else 2048 MB); then the
@@ -504,6 +521,10 @@ class SlangRenderer:
 
         self._check(scene)
         self.scene_in, self._field_in = scene, list(scene.fields)  # as given, for retile()
+        self._fine_in = list(scene.fields)  # whose tiles are in the stores' own place (``_field_in``: what is drawn)
+        self.room, self._retiles = bool(room), 0
+        self._fr6: tuple | None = None  # the instances' float channels: (sides, first texels), as uploaded
+        self._room_at: dict[int, dict[str, int]] = {}  # store -> channel -> where its QUICK_R tiles go (texels)
         self._still = still
         if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
             self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
@@ -609,6 +630,10 @@ class SlangRenderer:
                     continue
                 tex[name].append(FT.texels(bs, name, 0))
                 tex_n[name] += lv.ntiles * ch.r * ch.r
+                if self.room and ch.r > QUICK_R:
+                    self._room_at.setdefault(si, {})[name] = tex_n[name]
+                    tex[name].append(np.zeros((lv.ntiles * QUICK_R**2, tex[name][-1].shape[-1])))
+                    tex_n[name] += lv.ntiles * QUICK_R**2
             st_r[si], st_t0[si] = rs, t0s
             rows += n
         # where each store's tiles of a channel start (texels) and their side, for retile()
@@ -812,41 +837,86 @@ class SlangRenderer:
         self._chunk_cap: int | None = None  # most samples a dispatch, from the first render's timing
         self.seconds = 0.0
 
-    def retile(self, scene, enc) -> bool:
-        """Draw ``scene`` from now on, when it differs from the one drawn only in its fields' surface tiles (a brush
-        stroke): the changed tiles are decoded and uploaded in ``enc``, nothing else is made again. False, with
-        nothing changed, when it differs in more (make a new renderer)."""
+    def plan_retile(self, scene) -> dict | None:
+        """What ``retile`` has to upload for ``scene``, decoded; None when it can't take it. Reads only: on any thread."""
+        from orrunrender import field_layout as G
+
+        at = self._retiles
+        undrawn = frozenset(G.FCHANNELS if self._fr6 is None else ())  # this core holds none of them (no skin)
         if self.ntc_models or not _same_but_tiles(self.scene_in, scene):
-            return False
-        todo, seen = [], {}
-        for a, b in zip(self._field_in, scene.fields, strict=True):
+            return None
+        ups, seen, where, stores = [], {}, {}, {}
+        for a, f, b in zip(self._field_in, self._fine_in, scene.fields, strict=True):
             if id(a.bricks) in seen:
                 if seen[id(a.bricks)] is not b.bricks:
-                    return False  # instances of one store that now have a store each
+                    return None  # instances of one store that now have a store each
                 continue
             seen[id(a.bricks)] = b.bricks
-            si = self.stores[id(a.bricks)]
-            changed = _changed_tiles(a.bricks, b.bricks)
-            if changed is None:
-                return False
+            si = stores[id(b.bricks)] = self.stores[id(a.bricks)]
+            own, new = self._tile_at[si], b.bricks
+            if new is a.bricks:
+                continue
+            if si in self._room_at and _is_quick(f.bricks, new):
+                room = self._room_at[si]
+                now = [n for n in own if n in new.channels and n in room]  # (one the fine tiles lack waits for them)
+                changed = {n: np.arange(new.levels[0].ntiles) for n in now}
+                where[si] = {**{n: own[n] for n in own if n in G.CHANNELS}, **{n: (QUICK_R, room[n]) for n in now}}
+            else:
+                changed = _changed_tiles(f.bricks, new, undrawn)
+                if changed is None or any(n not in own for n in changed):
+                    return None
+                where[si] = own
             for name, ti in changed.items():
-                if name not in self._tile_at[si]:
-                    return False
-                todo.append((name, *self._tile_at[si][name], ti, b.bricks))
-        if len({id(b) for b in seen.values()}) != len(seen):
+                r, t0 = where[si][name]
+                buf, data = _tile_bytes(new, name, ti)
+                size = data.shape[1]
+                cut = np.nonzero(np.diff(ti) != 1)[0] + 1  # runs of neighbouring tiles go up together
+                ups += [(buf, t0 * (size // (r * r)) + int(run[0]) * size, np.ascontiguousarray(rows).reshape(-1))
+                        for run, rows in zip(np.split(ti, cut), np.split(data, cut), strict=True)]
+        if len(stores) != len(seen):
+            return None
+        return {"at": at, "scene": scene, "ups": ups, "where": where, "stores": stores}
+
+    def retile(self, scene, enc, plan: dict | None = None) -> bool:
+        """Draw ``scene`` from now on, when it differs from the one drawn only in its fields' surface tiles (a brush
+        stroke, or with ``room`` all of them at ``QUICK_R``): the changed tiles are decoded and uploaded in ``enc``,
+        nothing else is made again. ``plan``: ``plan_retile``'s, made ahead. False, with nothing changed, when it
+        differs in more (make a new renderer)."""
+        if plan is None or plan["at"] != self._retiles or plan["scene"] is not scene:
+            plan = self.plan_retile(scene)
+        if plan is None:
             return False
-        for name, r, t0, ti, bs in todo:
-            buf, data = _tile_bytes(bs, name, ti)
-            size = data.shape[1]
-            cut = np.nonzero(np.diff(ti) != 1)[0] + 1  # runs of neighbouring tiles go up together
-            for run, rows in zip(np.split(ti, cut), np.split(data, cut), strict=True):
-                enc.upload_buffer_data(self.bufs[buf], t0 // (r * r) * size + int(run[0]) * size,
-                                       np.ascontiguousarray(rows).reshape(-1))
-        self.stores = {id(seen[k]) if k in seen else k: v for k, v in self.stores.items()}
+        for buf, start, data in plan["ups"]:
+            enc.upload_buffer_data(self.bufs[buf], start, data)
+        self._point(plan["where"], plan["stores"], scene, enc)
+        self._retiles += 1
+        self.stores = {**{k: v for k, v in self.stores.items() if v not in plan["stores"].values()}, **plan["stores"]}
+        fine = {si for si, w in plan["where"].items() if w is self._tile_at[si]}
+        self._fine_in = [b if plan["stores"][id(b.bricks)] in fine else f
+                         for f, b in zip(self._fine_in, scene.fields, strict=True)]
         self.scene_in, self._field_in = scene, list(scene.fields)
         self.scene = _with_fields(self.scene, scene.fields)
         self._geo.scene = _with_fields(self._geo.scene, scene.fields)
         return True
+
+    def _point(self, where: dict, stores: dict, scene, enc) -> None:
+        """The instances of each store read their tiles at ``where[store][channel]`` = (side, first texel)."""
+        from orrunrender import field_layout as G
+
+        if not self._room_at:
+            return
+        sides, firsts = self._fr6 if self._fr6 is not None else (None, None)
+        for k, f in enumerate(scene.fields):
+            w = where.get(stores[id(f.bricks)])
+            if w is None:
+                continue
+            for c, name in enumerate(G.CHANNELS):
+                self.np_inst[k]["r"][c], self.np_inst[k]["t0"][c] = w.get(name, (0, 0))
+            for c, name in enumerate(G.FCHANNELS if sides is not None else ()):
+                sides[k, c], firsts[k, c] = w.get(name, (0, 0))
+        for name, v in (("g_inst", self.np_inst), ("g_f_r", sides), ("g_f_t0", firsts)):
+            if v is not None:
+                enc.upload_buffer_data(self.bufs[name], 0, np.ascontiguousarray(v).reshape(-1).view(np.uint8))
 
     def close(self) -> None:
         """Free the GPU device this renderer made (one passed in stays open). SlangPy keeps every device alive
