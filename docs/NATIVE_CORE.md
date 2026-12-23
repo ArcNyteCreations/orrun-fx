@@ -147,6 +147,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
 | `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
 | `rock_waves` (1M points, 4 octaves) | `rocks.noise` (rocks and terrain cliffs) | 125 vs 1561 ms |
+| `phasor_sums` (1M points) | `terrain.phasor` (ravines) | 114 vs 2269 ms |
 | `cliff_cut` (200k points near a wall) | `terrain.cliffs.carve` (terrain cliffs); within rounding | 115 vs 402 ms |
 | `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 

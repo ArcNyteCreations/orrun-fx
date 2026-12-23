@@ -238,7 +238,7 @@ def _solid_cases(scale: float) -> dict:
     rock = np.random.default_rng(1).uniform(-20, 20, (1_000_000, 3)).astype(np.float32)
     waves = [(2.0**k, 3.0 * k, 0.6**k, k, 0.5**k, k + 9) for k in range(4)]
 
-    from orrunfx.terrain import cliffs
+    from orrunfx.terrain import cliffs, phasor
     from orrunfx.terrain.core import Terrain
 
     ground = Terrain({"seed": 2, "size": 32, "cell": 20.0}, {"steps": 3, "thermal_iterations": 0, "base_relief": 900.0})
@@ -251,6 +251,7 @@ def _solid_cases(scale: float) -> dict:
     def cliff(u):
         return cl.carve(near, far, np.ones(len(near)), skin, 0.25, use_native=u)
 
+    rx, ry = np.random.default_rng(3).uniform(-3000, 3000, (2, max(int(1_000_000 * scale), 50)))
     tex = np.random.default_rng(0).random((2048, 2048, 4))
     at = np.linspace(0.0, 1.0, 1000)
     places = np.stack([np.repeat(at, 1000), np.tile(at, 1000), np.zeros(1_000_000)], 1)
@@ -260,6 +261,7 @@ def _solid_cases(scale: float) -> dict:
         "voxel_fill (40^3 cells, 40k triangles)": lambda u: tetmesh.inside_cells(v, f, lo, h, grid, use_native=u),
         "quad_positions (20k vertices, 10 sweeps)": sweeps,
         "rock_waves (1M points, 4 octaves)": lambda u: noise._waves(rock, waves, use_native=u),
+        "phasor_sums (1M points)": lambda u: phasor._sums(rx, ry, 0.6, 0.8, 0.1, 120.0, 1, 7000, use_native=u),
         "cliff_cut (200k points near a wall)": cliff,
         "triplanar_read (1M texels, a 2048 px image)": lambda u: _triplanar(tex, places, mix, use_native=u),
     }

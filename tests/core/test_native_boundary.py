@@ -98,6 +98,8 @@ calls = {
     "rock_waves short wave list": lambda: c.rock_waves(
         np.zeros((2, 3), np.float32), np.ones(2, np.float32), *(np.ones(1, np.float32) for _ in range(3)),
         np.zeros((2, 2), np.uint32)),
+    "phasor_sums lengths": lambda: c.phasor_sums(np.zeros(2), np.zeros(1), np.zeros(2), np.zeros(2), 1.0, 1.0, 0),
+    "phasor_sums radius": lambda: c.phasor_sums(*(np.zeros(2) for _ in range(4)), 1.0, 0.0, 0),
     "triplanar_read weights": lambda: c.triplanar_read(np.zeros((2, 2, 4)), np.zeros((3, 3)), np.zeros((2, 3))),
     "triplanar_read no image": lambda: c.triplanar_read(np.zeros((0, 2, 4)), np.zeros((3, 3)), np.zeros((3, 3))),
     "quad_positions falling offsets": lambda: c.quad_positions(
@@ -119,7 +121,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 30, r.stdout
+    assert len(lines) == 32, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

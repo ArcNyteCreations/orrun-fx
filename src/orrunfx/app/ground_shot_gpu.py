@@ -31,7 +31,7 @@ SHOTS = {
     "wide": ("red_canyon", ("over", 1500.0), "golden_hour", 42.0),
 }
 TILE = {"wide": (3072.0, 4.0), "cliff": (512.0, 1.0)}  # tile size and far cell, else 256 m at 2 m
-CLIP = 48  # frames
+CLIP = int(os.environ.get("ORRUNFX_CLIP_FRAMES", "48"))
 
 
 def _emit(img, name: str) -> None:
@@ -99,6 +99,7 @@ def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, **follow)
 
     if what.startswith("rock:"):
         w.send("library_place", ref=what)
+        done(w)
         f = w.engine.field(w.engine.scene.graph["display"])
         lo, hi = (np.asarray(v, float) for v in f.bounds())
         _, times, yaw, pitch = how
@@ -118,7 +119,15 @@ def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, **follow)
         w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 0.6})
         w.send("connect", source="stones", output="field", target="terrain_build", input="rocks")
         w.send("set_node_flag", node="terrain_build", flag="display", on=True)
+    done(w)
     return eye, target
+
+
+def done(w) -> None:
+    """Every command sent has run."""
+    from PySide6.QtWidgets import QApplication
+
+    _wait(QApplication.instance(), 600.0, lambda: not w.pending)
 
 
 def aim(cam, eye, target, fov: float) -> None:
@@ -185,6 +194,7 @@ def rendered(app, w, samples: float = 8.0, most: float = 1500.0) -> None:
 
 
 def close(w) -> int:
+    w.failures[:] = [f for f in w.failures if "scene is empty" not in f]  # there is nothing to simulate here
     print("failures", w.failures, flush=True)
     n = len(w.failures)
     w.stop()
@@ -233,7 +243,7 @@ def clip() -> int:
     key_camera(w.engine.scene, frames, [
         {"eye": [*map(float, way[f]), float(z[f]) + 0.6], "target": [*map(float, way[f] + 4.0 * d), float(z[f]) + 0.1],
          "up": [0.0, 0.0, 1.0], "fov": 45.0} for f in frames])
-    w.send("set_render_settings", samples=int(w.engine.scene.render.samples))  # any command: Follow Camera reads the keys
+    w.send("set_render_settings", camera=dict(w.engine.scene.render.camera))  # any command: Follow Camera reads the keys
     settled(app, w)
     path = w.engine.scene.graph["nodes"]["terrain_follow_camera"]["params"]["path"]
     print("clip: the way has", path.count(";") + 1, "points", flush=True)
@@ -255,13 +265,17 @@ def catch_up() -> int:
     eye, target = place(w, "rocky_highlands", ("walk", 1.6, 5.0), (256.0, 2.0), fine=0.02, follow_view=True)
     settled(app, w)
     took = []
+
+    def spot() -> str:
+        return w.engine.scene.graph["nodes"]["terrain_follow_camera"]["params"]["spot"]
+
     for k in range(5):
-        dx = 12.0 * (k + 1)
-        was = w.engine.scene.graph["nodes"]["terrain_follow_camera"]["params"]["spot"]
+        dx, was = 12.0 * (k + 1), spot()
         aim(w.viewport.camera, (eye[0] + dx, eye[1], eye[2]), (target[0] + dx, target[1], target[2]), 45.0)
         t0 = time.time()
-        _wait(app, 60.0, lambda was=was: w.engine.scene.graph["nodes"]["terrain_follow_camera"]["params"]["spot"] != was)
-        settled(app, w)
+        _wait(app, 60.0, lambda was=was: spot() != was)
+        shown = w.viewport.overlay_field
+        _wait(app, 300.0, lambda shown=shown: w.viewport.overlay_field is not shown and w.geo_jobs.idle)
         took.append(round(time.time() - t0, 1))
     print("CATCH_UP " + json.dumps({"seconds": took, "cell_m": 0.02}), flush=True)
     return close(w)
@@ -278,10 +292,10 @@ def main() -> int:
     from orrunfx.components import manifest, store
 
     store.activate()
-    if not os.environ.get("ORRUNFX_GROUND_DIR"):  # the scanned surfaces, where the app keeps them
-        why = store.install_many([manifest.load().get("ground-textures")])
-        print("ground textures:", why, flush=True)
-        store.activate()
+    m = manifest.load()
+    wanted = [m.get(k) for k in ("ground-textures", "hdri-overcast", "hdri-set")]  # surfaces and skies, where the app keeps them
+    print("downloads:", store.install_many([c for c in wanted if not store.status(c).installed]), flush=True)
+    store.activate()
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     parts = os.environ.get("ORRUNFX_SHOT_PARTS")
     codes = {}

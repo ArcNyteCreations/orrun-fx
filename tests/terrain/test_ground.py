@@ -296,3 +296,22 @@ def test_a_hero_tile_builds_in_ninety_seconds():
     a = time.perf_counter()
     TG.build(t, (-256, -256, 256, 256), 2.0, replace(spec), name="t")
     assert_fast(time.perf_counter() - a, 90.0, "512 m of ground, 1.6 cm fine")
+
+
+def test_a_moved_way_reuses_tiles_and_gives_the_ground_a_fresh_build_gives(monkeypatch):
+    t = TP.preset("rocky_highlands")  # it has cliffs
+    kw = {"near": 0.125, "radius": 3.0}
+    monkeypatch.setattr(TG, "TILES", TG._Tiles())
+    _built(t, path=[([[0.0, 0.0]], 0.0)], **kw)
+    made = []
+    one = TG._tile_bricks
+    monkeypatch.setattr(TG, "_tile_bricks", lambda *a, **k: made.append(1) or one(*a, **k))
+    warm = _built(t, path=[([[0.0, 0.0]], 0.0), ([[7.0, 3.0]], 0.0)], **kw)
+    n = len(made)
+    TG.TILES = TG._Tiles()
+    cold = _built(t, path=[([[0.0, 0.0]], 0.0), ([[7.0, 3.0]], 0.0)], **kw)
+    assert n < 0.8 * (len(made) - n)
+    for a, b in zip(warm.refs, cold.refs, strict=True):
+        for x, y in zip(a.levels, b.levels, strict=True):
+            assert np.array_equal(x.coord, y.coord) and np.array_equal(x.sdf, y.sdf)
+            assert np.array_equal(x.voxels["ground"], y.voxels["ground"])

@@ -724,6 +724,7 @@ TWINS: dict[str, tuple[str, str]] = {
     "voxel_fill": ("orrunfx.audio.modal.tetmesh.inside_cells", BIT_EXACT),
     "cliff_cut": ("orrunfx.terrain.cliffs.Cliffs", CLOSE),
     "rock_waves": ("orrunfx.rocks.noise._waves", BIT_EXACT),
+    "phasor_sums": ("orrunfx.terrain.phasor._sums", BIT_EXACT),
     "quad_positions": ("orrunfx.unified.quadmesh._pos_sweeps", BIT_EXACT),
 }
 # Kernels with no numpy twin: features built on them need the compiled core and say so without it (owner rule

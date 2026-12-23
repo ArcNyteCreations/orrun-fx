@@ -353,6 +353,16 @@ def _rock_waves():
     return [noise.facets(p, 3), noise.smooth(p, 4), noise.rough(p, 5, 2.0, 0.1, 0.7, 0.4)]
 
 
+def _phasor_sums():
+    from orrunfx.terrain import phasor
+
+    a = P64[:, 2] * 3.0
+    wx, wy = np.cos(a), np.sin(a)
+    x, y = P64[:, 0] * 900.0, P64[:, 1] * 900.0
+    x[:3], y[:3] = [0.0, -48.0, 1e5], [0.0, 48.0, -1e5]  # on the lattice, and far out
+    return [*phasor.phasor(x, y, wx, wy, 24.0, 7, 7001), *phasor.phasor(x.reshape(-1, 2), y.reshape(-1, 2), 1.0, 0.0, 8.0, 7)]
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -398,6 +408,7 @@ CALLS = {
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
     "rock_waves": lambda t: _rock_waves(),
+    "phasor_sums": lambda t: _phasor_sums(),
     "cliff_cut": lambda t: _cliff_cut(),
     "quad_positions": lambda t: _quad_positions(),
     "triplanar_read": lambda t: _triplanar_read(),

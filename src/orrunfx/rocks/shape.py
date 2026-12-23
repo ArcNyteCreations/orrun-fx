@@ -105,6 +105,10 @@ def fragment(seed: int, size, cuts: float, tilt: float = 13.0) -> tuple[np.ndarr
         n.append(v / ln)
         d.append(float((corner @ v - 1.0) / ln))
     n, d = np.array(n), np.array(d)
+    a = n[4]  # it lies on its underside: turned until that face is level (Rodrigues, from the face's normal to -z)
+    v = np.array([-a[1], a[0], 0.0])  # a x (0, 0, -1)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    n = n @ (np.eye(3) + K + K @ K / (1 - a[2])).T
     x = fragment_corners(n, d)[1]  # the leaning faces reach past the box: bring it to the size asked for
     lo, hi = x.min(0), x.max(0)
     grow = 2 * half / (hi - lo)

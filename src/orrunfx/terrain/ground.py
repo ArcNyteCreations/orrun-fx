@@ -15,10 +15,12 @@ What makes the rings one surface:
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -39,6 +41,9 @@ BASE = 0.2  # metres: under this cell the terrain's own height is read this fine
 OVERLAP = 3  # bricks (of the outer ring) two rings share
 SKIN_MOST = 6e6  # terrain samples one shared view of the cliffs may hold (about 0.5 GB)
 TILE = 64  # brick columns a side of one work tile
+CHUNK = 64  # terrain samples a side of one square read at once
+CHUNKS_KEPT = 1200  # squares one build holds (about 0.23 MB each)
+MOST_AT_ONCE = 24_000  # candidate bricks a thread weighs at a time (about 10 KB each)
 CARVE_SLOPE = 2.0
 STEEP_KEEP = 2.5  # a cliff's distance changes at most this fast (tests/terrain/test_ground.py measures it)
 SPAN = 512  # brick columns a side of one store (the renderer takes up to 1024)
@@ -72,6 +77,7 @@ class GroundSpec:
     relief: float = 0.12  # metres of bumps and hollows a few metres wide
     relief_size: float = 3.0
     layers: tuple = field(default_factory=lambda: FG.layers_of(TERRAIN_LAYERS))
+    patches: float = 0.4  # share of the grass and sand broken up by bare soil and stones
     tint: float = 0.35  # large soft patches of lighter and darker ground
     max_bricks: int = 160_000
 
@@ -103,7 +109,8 @@ class Sheet:
         self.lines = spec.lines() if spec.path is not None else None
         self.reach = [spec.radius * 2**k for k in range(len(cells) - 1)] + [np.inf]
         self.box = None  # the whole region being built (x0, y0, x1, y1), when known: its cliffs are then read once
-        self._skin, self._lock = None, threading.Lock()
+        self._skin, self._lock, self._content = None, threading.Lock(), None
+        self._read_here: OrderedDict[tuple, Future] = OrderedDict()
 
     def skin(self, x0, x1):
         """The cliffs' view of the ground round a box: one for every ring and level while that is not too much to hold."""
@@ -128,9 +135,46 @@ class Sheet:
                     return s
         return cl.skin((*x0, *x1))
 
+    def content(self) -> bytes:
+        """What every tile depends on besides its place and its distance to the way."""
+        if self._content is None:
+            sp = {k: v for k, v in vars(self.spec).items() if k not in ("path", "max_bricks")}
+            self._content = repr((VERSION, self.t.key(), sorted(sp.items()), self.cells, os.environ.get("ORRUNFX_GROUND_DIR"))).encode()
+        return self._content
+
     def away(self, x, y) -> np.ndarray:
         """How far points count as from the lines."""
         return np.min([polyline_query(p, x, y)[0] + off for p, off in self.lines], axis=0)
+
+    def _read(self, i0: int, j0: int, nx: int, ny: int, step: float) -> dict:
+        """``Terrain.raster``'s height and materials, put together from squares that are worked out once: tiles, levels and rings
+        read much of the same ground, and every sample is a function of its place alone."""
+        n = CHUNK
+        ci, cj = np.arange(i0 // n, (i0 + nx - 1) // n + 1), np.arange(j0 // n, (j0 + ny - 1) // n + 1)
+        rows = []
+        for j in cj:
+            row = []
+            for i in ci:
+                key = (step, int(i), int(j))
+                with self._lock:
+                    f = self._read_here.get(key)
+                    mine = f is None
+                    if mine:
+                        f = self._read_here[key] = Future()
+                        if len(self._read_here) > CHUNKS_KEPT:
+                            self._read_here.popitem(last=False)
+                if mine:
+                    try:
+                        R = self.t.raster(key[1] * n, key[2] * n, n, n, step)
+                        f.set_result((R["height"], R["materials"]))
+                    except BaseException as e:
+                        f.set_exception(e)
+                        raise
+                row.append(f.result())
+            rows.append(row)
+        at = (slice(j0 - int(cj[0]) * n, j0 - int(cj[0]) * n + ny), slice(i0 - int(ci[0]) * n, i0 - int(ci[0]) * n + nx))
+        return {name: np.concatenate([np.concatenate([c[m] for c in row], 1) for row in rows], 0)[at]
+                for m, name in enumerate(("height", "materials"))}
 
     # -- one lattice ------------------------------------------------------------------------------------------------
     def raw(self, k: int, i0: int, j0: int, nx: int, ny: int) -> dict:
@@ -143,19 +187,21 @@ class Sheet:
         s = 2 ** (b - k)
         cb = self.cells[b]
         if s == 1:
-            R = self.t.raster(i0 - 1, j0 - 1, nx + 2, ny + 2, c)
+            R = self._read(i0 - 1, j0 - 1, nx + 2, ny + 2, c)
             h = R["height"]
             W = R["materials"][1:-1, 1:-1]
         else:
             bi, bj = i0 // s - 3, j0 // s - 3
             bn, bm = nx // s + 9, ny // s + 9
-            R = self.t.raster(bi, bj, bn, bm, cb)
+            R = self._read(bi, bj, bn, bm, cb)
             gx = np.arange(i0 - 1, i0 + nx + 1) / s - bi
             gy = np.arange(j0 - 1, j0 + ny + 1) / s - bj
             GX, GY = np.meshgrid(gx, gy)
             h = bicubic(R["height"], GX, GY)
             W = np.stack([bilinear(R["materials"][..., m], GX[1:-1, 1:-1], GY[1:-1, 1:-1]) for m in range(6)], -1)
         X, Y = np.meshgrid(np.arange(i0 - 1, i0 + nx + 1) * c, np.arange(j0 - 1, j0 + ny + 1) * c)
+        if sp.patches > 0:
+            W = self._patches(W, X[1:-1, 1:-1], Y[1:-1, 1:-1], c)
         if sp.relief > 0:
             amt = np.pad((W * RELIEF).sum(-1), 1, mode="edge")
             h = h + sp.relief * amt * self._relief(X, Y, c)
@@ -178,13 +224,27 @@ class Sheet:
             out["D"] = d.reshape(h.shape)
         return out
 
+    def _patches(self, W, X, Y, c: float) -> np.ndarray:
+        """Grass and sand worn through to soil and stones in uneven spots, as the ground outdoors is."""
+        W, amount = W.copy(), self.spec.patches
+        for size, salt, into, share in ((5.0, 851, 2, 1.0), (2.2, 871, 1, 0.7)):  # soil, then stones
+            bare = smoothstep(0.62 - 0.6 * amount, 0.9 - 0.6 * amount, 0.5 + 1.1 * self._waves(X, Y, c, size, salt)) * share
+            for m in (3, 4):  # grass, sand
+                moved = W[..., m] * bare
+                W[..., m] -= moved
+                W[..., into] += moved
+        return W
+
     def _relief(self, X, Y, c: float) -> np.ndarray:
-        """Bumps and hollows of ``relief_size`` metres and down, without waves the cell can't hold."""
-        lam, amp, tot, out = self.spec.relief_size, 1.0, 0.0, np.zeros_like(X)
+        return self._waves(X, Y, c, self.spec.relief_size, 831)
+
+    def _waves(self, X, Y, c: float, lam: float, salt: int) -> np.ndarray:
+        """Bumps and hollows of ``lam`` metres and down, without waves the cell can't hold."""
+        amp, tot, out = 1.0, 0.0, np.zeros_like(X)
         for o in range(6):
             fade = float(np.clip(lam / (4 * c) - 1, 0, 1))
             if fade > 0:
-                out += amp * fade * gradient(X / lam + 7.7 * o, Y / lam - 3.1 * o, self.t.seed, 831 + o)
+                out += amp * fade * gradient(X / lam + 7.7 * o, Y / lam - 3.1 * o, self.t.seed, salt + o)
             tot += amp
             amp *= 0.55
             lam *= 0.5
@@ -246,9 +306,10 @@ def _columns(sh: Sheet, k: int, box, hole: bool = True) -> np.ndarray:
     return ij[keep]
 
 
-def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: np.ndarray | None = None) -> tuple:
+def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: np.ndarray | None = None,
+                 F: dict | None = None) -> tuple:
     """Bricks of the columns ``ij`` (all in one work tile) at level ``lv`` over ring ``k``: coords, distances, channel.
-    ``these``: just these bricks (column's row in ``ij``, height), whatever they hold."""
+    ``these``: just these bricks (column's row in ``ij``, height), whatever they hold. ``F``: the fields, when they are known."""
     from ..unified.bricks import KEEP
 
     c = sh.cells[k]
@@ -257,7 +318,9 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
     i0, j0 = int(a[0]) * BRICK * s, int(a[1]) * BRICK * s
     n = (b - a) * BRICK + 1
     e1 = 1 if sh.cliffs is not None else 0  # a sample more all round, for the bricks beside a cliff's jumps
-    if lv == 0:
+    if F is not None:
+        pass
+    elif lv == 0:
         F = sh.fields(k, i0 - e1, j0 - e1, int(n[0]) + 2 * e1, int(n[1]) + 2 * e1)
     else:  # a coarser look at the same surface: every s-th sample of it
         F = sh.sub(k, s, i0 - e1 * s, j0 - e1 * s, int(n[0]) + 2 * e1, int(n[1]) + 2 * e1)
@@ -293,6 +356,14 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
         r, kz = r[~far], kz[~far]
     if these is not None:
         r, kz = these[:, 0], these[:, 1]
+    elif len(r) > MOST_AT_ONCE and len(ij) > 16:  # a tall cliff in fine bricks: in parts, or it takes gigabytes
+        ax = int(np.argmax(np.ptp(ij, axis=0)))
+        left = ij[:, ax] < (int(ij[:, ax].min()) + int(ij[:, ax].max()) + 1) // 2
+        got = []
+        for g in (ij[left], ij[~left]):
+            q, m = (g.min(0) - a) * BRICK, (g.max(0) + 1 - g.min(0)) * BRICK + 1 + 2 * e1
+            got.append(_tile_bricks(sh, k, lv, g, z0, F={n_: v[q[1]:q[1] + m[1], q[0]:q[0] + m[0]] for n_, v in F.items()}))
+        return tuple(np.concatenate(v) for v in zip(*got, strict=True))
     e = np.arange(BRICK)
     at = (u[r, 1, None, None] + e[None, :, None], u[r, 0, None, None] + e[None, None, :])
     z = z0 + (kz[:, None] * BRICK + e[None]) * cl  # (m, 8)
@@ -363,6 +434,43 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
     return np.concatenate([ij[r], kz[:, None]], 1), q, ch
 
 
+class _Tiles:
+    """Built tiles kept for the next build of the same ground: when the camera's way changes, only the tiles whose place in the
+    rings changed are made again. Oldest out first; safe from the pool's threads."""
+
+    MOST = 400 << 20  # bytes
+
+    def __init__(self):
+        self.kept: OrderedDict[bytes, tuple] = OrderedDict()
+        self.size, self.lock = 0, threading.Lock()
+
+    def get(self, sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float) -> tuple:
+        h = hashlib.blake2b(sh.content(), digest_size=20)
+        h.update(repr((k, lv, z0)).encode())
+        h.update(ij.astype(np.int64).tobytes())
+        if lv == 0 and k < len(sh.cells) - 1:  # the finest level fades into the next ring by its distance to the way
+            c = sh.cells[k] * BRICK
+            a, b = ij.min(0) - 2, ij.max(0) + 4
+            d = sh.away(*np.meshgrid(np.arange(a[0], b[0]) * c, np.arange(a[1], b[1]) * c))
+            h.update(d.tobytes() if (d > 0.7 * sh.reach[k]).any() else b"inside")
+        key = h.digest()
+        with self.lock:
+            if key in self.kept:
+                self.kept.move_to_end(key)
+                return self.kept[key]
+        got = _tile_bricks(sh, k, lv, ij, z0)
+        with self.lock:
+            if key not in self.kept:
+                self.kept[key] = got
+                self.size += sum(a.nbytes for a in got)
+                while self.size > self.MOST:
+                    self.size -= sum(a.nbytes for a in self.kept.popitem(last=False)[1])
+        return got
+
+
+TILES = _Tiles()
+
+
 def _beside(sh: Sheet, F: dict, u, xyz, inside, cl: float, skin) -> np.ndarray:
     """Which bricks that hold no surface themselves have one right at a side: a sample just outside is on the other side."""
     t = np.arange(BRICK)
@@ -415,7 +523,7 @@ def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool) -> obj
         key = tile[:, 0] * (1 << 30) + tile[:, 1]
         order = np.argsort(key, kind="stable")
         cut = np.nonzero(np.diff(key[order]))[0] + 1
-        jobs.append([pool.submit(_tile_bricks, sh, k, lv, cols[g], z0) for g in np.split(order, cut)])
+        jobs.append([pool.submit(TILES.get, sh, k, lv, cols[g], z0) for g in np.split(order, cut)])
         cols = np.unique(cols >> 1, axis=0)
     below = None
     for lv, js in enumerate(jobs):
@@ -454,6 +562,21 @@ def reader(t: Terrain, cell: float):
     return lambda x, y: point_layers(t, x, y, cell)["height"]
 
 
+def _foot(st) -> float:
+    """The height in a rock where it is nearly as wide as anywhere: a stone lies on its broad side, not on a corner."""
+    lo, hi = (np.asarray(v, float) for v in st.bounds())
+    ij = np.asarray(st.levels[0].coord, np.int64) if st.levels else np.zeros((0, 3), np.int64)
+    if not len(ij):
+        return float(lo[2])
+    zs = np.unique(ij[:, 2])
+    wide = np.array([np.prod(np.ptp(ij[ij[:, 2] == z][:, :2], axis=0) + 1.0) for z in zs])
+    k = int(wide.argmax())
+    while k > 0 and wide[k - 1] >= 0.7 * wide.max():  # down to where it narrows, whatever foot is under that
+        k -= 1
+    z = st.origin[2] + (zs[k] + 0.5) * BRICK * st.cell
+    return float(np.clip(z, lo[2], lo[2] + 0.45 * (hi - lo)[2]))
+
+
 def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
     """Per rock model the (n, 3, 4) matrices Terrain Scatter gives it: each rock stands on the finished ground, sunk by the
     stage's share of its own height. Rocks too small for the ground's cell where they lie are left out."""
@@ -463,6 +586,7 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
     lo = np.array([st.bounds()[0] for st in stores], np.float64)
     hi = np.array([st.bounds()[1] for st in stores], np.float64)
     big = (hi - lo).max(1)
+    broad = np.array([_foot(st) for st in stores])
     out: list[list] = [[] for _ in stores]
     for si, s in enumerate(t.stages):
         if s["kind"] != "scatter":
@@ -499,12 +623,14 @@ def place_rocks(sh: Sheet, box, stores: list) -> list[np.ndarray]:
         c = np.array(sh.cells)[k]
         keep = big[which] * size >= 2 * c
         if sp.relief > 0:
-            z = z + sp.relief * (L["materials"] * RELIEF).sum(-1) * sh._relief(pos[:, 0], pos[:, 1], float(sh.cells[0]))
+            W = L["materials"]
+            W = sh._patches(W, pos[:, 0], pos[:, 1], float(sh.cells[0])) if sp.patches > 0 else W
+            z = z + sp.relief * (W * RELIEF).sum(-1) * sh._relief(pos[:, 0], pos[:, 1], float(sh.cells[0]))
         w, x, y, q = pts["orient"].T
         R = np.stack([1 - 2 * (y * y + q * q), 2 * (x * y - w * q), 2 * (x * q + w * y),
                       2 * (x * y + w * q), 1 - 2 * (x * x + q * q), 2 * (y * q - w * x),
                       2 * (x * q - w * y), 2 * (y * q + w * x), 1 - 2 * (x * x + y * y)], -1).reshape(-1, 3, 3)
-        foot = lo[which, 2] + float(s.get("sink", 0.1)) * (hi - lo)[which, 2]  # the level of the rock that meets the ground
+        foot = np.maximum(broad[which], lo[which, 2] + float(s.get("sink", 0.1)) * (hi - lo)[which, 2])  # the level of the rock that meets the ground
         mid = (lo + hi)[which] / 2
         mid[:, 2] = foot
         M = np.concatenate([R * size[:, None, None], np.zeros((len(pos), 3, 1))], 2)
