@@ -144,7 +144,7 @@ def fissure(out: Path) -> dict:
     e.create_object("breakable", "mark", position=[1.4, -9.2, 0.6], half_extents=[0.25, 0.25, 0.6], material="stone", pieces=30,
                     shards=600, dust_cloud=0.3, active_from=LAND)
     e.apply_light_preset("golden_hour", subject="figure")
-    return _clip(e, out, "fissure", 60, {"eye": [7.6, -6.4, 5.2], "target": [0.7, -4.9, 0.2], "fov": 44}, (8, 14, 18, 26, 40, 60))
+    return _clip(e, out, "fissure", 60, {"eye": [8.3, -6.9, 5.6], "target": [0.8, -5.3, 0.2], "fov": 46}, (8, 14, 18, 26, 40, 60))
 
 
 PARTS = {f.__name__: f for f in (wall, fissure, glass, plate, pieces)}
