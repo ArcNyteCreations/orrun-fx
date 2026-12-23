@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Nipples, then lips, from one body onto another without a window, for bodies that must stay on their owner's PC.
 
-    python scripts/match_nipples_lips.py <scene.orrun with a finished chest match> <folder> <name for the new files>
+    python scripts/match_nipples_lips.py <scene.orrun with a finished chest match> <folder> <name for the new files> [lips] [other.obj ...]
 
-Reads the chest match in the scene, writes ``<name>-nipples.obj`` and, from that, ``<name>-nipples-lips.obj``. The 7 lip
-points are found by the script (``find_points``), so nobody clicks them; it stops before the lips when the proportions it
+Reads the chest match in the scene, writes ``<name>-nipples.obj`` and, from that, ``<name>-nipples-lips.obj``. With the
+word ``lips`` it leaves the nipples out and writes only ``<name>-lips.obj``. Other files of the same body named after
+that get their lips judged by the same numbers. The 7 lip
+points are found by the script (``find_points``), so nobody clicks them; it writes nothing when the proportions it
 finds are not a face's. Prints numbers only, makes no pictures and never overwrites a file."""
 
 import json
@@ -23,13 +25,16 @@ STEP = 0.0003  # m between the rays down the middle of the face
 # where a point lies between two others, the middle over 40 free faces: the upper lip's edge from the line to the nose's
 # foot, the lower lip's edge and the chin between the line and the jaw
 UPPER, LOWER, CHIN = 0.65, 0.28, 0.38
+PAST = {1: 0.00005, -1: 0.0010}  # m behind its foremost place the upper and the lower lip have reached their edge
 
 
 def _front(q, x, y, z: float) -> np.ndarray:
     """How far forward the skin is at (x, y), seen from ``z`` in front; nan where there is none."""
-    o = np.stack([x, y, np.full(len(x), z)], 1)
-    t, f, _ = q.ray(o, np.tile([0.0, 0.0, -1.0], (len(o), 1)), 0.4)
-    return np.where(f >= 0, z - t, np.nan)
+    o, best = np.stack([x, y, np.full(len(x), z)], 1), np.full(len(x), np.nan)
+    for side in (0.0, 7e-5, -7e-5):  # a ray right along the middle edge of a mesh can slip through it
+        t, f, _ = q.ray(o + [side, 0.6 * side, 0.0], np.tile([0.0, 0.0, -1.0], (len(o), 1)), 0.4)
+        best = np.fmax(best, np.where(f >= 0, z - t, np.nan))
+    return best
 
 
 def find_points(q, x0: float, low: float, high: float, z: float) -> dict[str, np.ndarray]:
@@ -45,23 +50,32 @@ def find_points(q, x0: float, low: float, high: float, z: float) -> dict[str, np
     near = np.array([d[max(k - w, 0):k + w + 1].max() for k in range(a, nose)])
     far = np.flatnonzero(near < d[nose] - 0.05)
     jaw = a + (int(far[-1]) + 1 if len(far) else 0)
-    # the line between the lips: the deepest narrow groove, over five columns
-    w, groove = int(0.0035 / STEP), np.zeros(b - jaw)
-    for off in (-0.006, -0.003, 0.0, 0.003, 0.006):
+    # the line between the lips: the deepest narrow groove, by the middle of seven columns, so no single one decides
+    w, grooves = int(0.0035 / STEP), []
+    for off in (-0.009, -0.006, -0.003, 0.0, 0.003, 0.006, 0.009):
         e = _front(q, np.full(len(y), x0 + off), y, z)
         e = np.where(np.isnan(e), -9.0, e)
         up = np.array([e[k:k + w].max() - e[k] for k in range(jaw, b)])
         down = np.array([e[max(k - w, 0):k + 1].max() - e[k] for k in range(jaw, b)])
-        groove += np.minimum(np.minimum(up, down), 0.004)
-    line = jaw + int(np.argmax(np.convolve(groove, np.ones(5) / 5, "same")))
+        grooves.append(np.minimum(np.minimum(up, down), 0.004))
+    k, chin = int(0.002 / STEP), int(0.02 / STEP)  # the line may arch by 2 mm; no mouth is 2 cm from the jaw
+    near = np.array([[g[max(i - k, 0):i + k + 1].max() for i in range(len(g))] for g in grooves])
+    line = jaw + chin + int(np.argmax((np.median(near, 0) + np.mean(grooves, 0))[chin:]))
     # under the nose: furthest behind the straight line from the upper lip's front to the nose's tip
     lip = line + int(np.argmax(d[line:line + int(0.010 / STEP)]))
     P = np.stack([y, d], 1)
     k = np.arange(lip + 1, nose)
     t, v = P[nose] - P[lip], P[k] - P[lip]
     under = int(k[np.argmax(np.abs(v[:, 0] * t[1] - v[:, 1] * t[0]))])
-    rows = {"nose_tip": nose, "under_nose": under, "upper_lip": line + int(UPPER * (under - line)),
-            "lower_lip": line - int(LOWER * (line - jaw)), "chin": jaw + int(CHIN * (line - jaw)), "_line": line, "_jaw": jaw}
+    def edge(way: int, reach: int, share: float) -> int:
+        """Just past where the lip stands furthest out; by the face's proportions when it does not stand out."""
+        e = d[line + way * np.arange(reach)]
+        top = int(np.argmax(e))
+        past = np.flatnonzero(e[top:] < e[top] - PAST[way])
+        return line + way * (top + int(past[0]) if 2 < top < reach - 2 and len(past) else int(share * reach))
+
+    rows = {"nose_tip": nose, "under_nose": under, "upper_lip": edge(1, under - line, UPPER),
+            "lower_lip": edge(-1, int(0.42 * (line - jaw)), LOWER / 0.42), "chin": jaw + int(CHIN * (line - jaw)), "_line": line, "_jaw": jaw}
     out = {name: np.array([x0, y[i], d[i]]) for name, i in rows.items()}
     for name, side in (("left_corner", 1), ("right_corner", -1)):  # follow the groove outwards until it is gone
         at, trail = y[line], []
@@ -150,34 +164,49 @@ def say(what: str, value) -> None:
     print(what, json.dumps(value, default=float), flush=True)
 
 
-def main(scene: str, folder: str, name: str, size: float = 0.85) -> None:
-    nipples, lips = (Path(folder) / f"{name}-{x}.obj" for x in ("nipples", "nipples-lips"))
-    for p in (nipples, lips):
+def lips_look(m: dict, path) -> dict:
+    """The numbers of ``mouth.look`` for a body already written, against a lips match's own two faces."""
+    from orrunfx.character.match import mouth as MO
+
+    side = {s: {k: p[s] for k, p in m["points"].items()} for s in ("a", "b")}
+    a, b, new = (MO.Front(MM.load_body(Path(f), images=False), m[s]["scale"], side[s])
+                 for s, f in (("a", m["a"]["path"]), ("b", m["b"]["path"]), ("a", path)))
+    return MO.look(a, new, b)
+
+
+def main(scene: str, folder: str, name: str, *only: str, size: float = 0.85) -> None:
+    lips_only, others = "lips" in only, [x for x in only if x != "lips"]
+    nipples, lips = (Path(folder) / f"{name}-{x}.obj" for x in ("nipples", "lips" if lips_only else "nipples-lips"))
+    for p in (lips,) if lips_only else (nipples, lips):
         if p.exists():
             sys.exit(f"{p} exists already")
     e = Engine()
     e.load_scene(scene)
     m = next(x for x in e.scene.matches if x["list"] == "chest")
     keep, take = Side(m, "a"), Side(m, "b")
-    t = time.time()
-    say("nipples", e.match_transfer(m["name"], str(nipples), part="nipples", size=size, smooth=2))
-    say("nipples mm", {"source": take.nipples(1.0), "before": keep.nipples(size), "new": keep.nipples(size, nipples)})
-    say("seconds", round(time.time() - t))
     faces = {}
-    for s, side in (("a", keep), ("b", take)):
+    for s, side in (("a", keep), ("b", take)):  # first of all: this is what can fail
         faces[s], sizes = side.face()
         say(f"face {s}", sizes)
         if not sizes["ok"]:
-            sys.exit("these are not a face's proportions: no lips, the nipple file is written")
+            sys.exit("these are not a face's proportions: nothing is written")
     t = time.time()
-    e.match_start("lips", str(nipples), take.path, points="mouth")
-    e.scene.matches[-1]["a"]["scale"], e.scene.matches[-1]["b"]["scale"] = keep.scale, take.scale
+    if not lips_only:
+        say("nipples", e.match_transfer(m["name"], str(nipples), part="nipples", size=size, smooth=2))
+        say("nipples mm", {"source": take.nipples(1.0), "before": keep.nipples(size), "new": keep.nipples(size, nipples)})
+        say("seconds", round(time.time() - t))
+    t = time.time()
+    e.match_start("lips", keep.path if lips_only else str(nipples), take.path, points="mouth")
+    at = e.scene.matches[-1]
+    at["a"]["scale"], at["b"]["scale"] = keep.scale, take.scale
     for s, points in faces.items():
         for k, p in points.items():
             e.match_set_point("lips", k, s, p.tolist())
     say("lips", e.match_transfer("lips", str(lips)))
+    for f in others:
+        say(f"look of {Path(f).name}", lips_look(e.scene.matches[-1], f))
     say("seconds", round(time.time() - t))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:])

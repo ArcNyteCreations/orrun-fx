@@ -144,8 +144,18 @@ the two corners, the middle of the upper and lower lip's edge, under the nose, t
 - **The mouth still opens**: the skin inside stays the body's own and follows the lips, fading out 18 mm in.
 - The nose stays as it is; the change fades to nothing over the outer 30 % of the patch.
 
-On 26 pairs of free faces (MakeHuman, every mouth, nose, chin and cheek slider at random, clicks 2 mm off, seeds 20 to 31 used while
-building it, 40 to 53 not): the line check passes on all, worst 2.45 mm. Before and after, the median distance from the
-source's lip shape falls in 19 of the 26 (by a fifth in the
-middle pair) and rises in 7, by up to 45 %. **Not good yet:** every pair has turned-over triangles (1 to 1150), and the two lips press into each other by up to 0.75 mm (0.65 mm
-in the free faces themselves). Arc has not seen a result yet: the gate is Arc's eye on the CC4 body.
+**First CC4 result (Arc, 2026-12-23): "the lips though are a mess". Two faults, both fixed:**
+
+- *Wrong line.* FemFatal's mesh has an edge right down the middle of the face. Rays along it slipped through and saw the
+  back of the head, so the point finder took the crease under the lower lip (0.5 mm deep) for the mouth (3.1 mm deep,
+  18 mm higher). The lower lip landed under CC4's nose. The line check passed at 0.6 mm because the wrong crease is a
+  tidy line too. Now three close rays count as one, seven columns decide together, and the check also fails
+  when a deeper groove than the line runs across the face.
+- *Creases.* Every small triangle was pulled to the nearest place on the source by itself. Now the faces are compared at
+  places 2 mm apart and one smooth field moves both lips; the face's own triangles round the mouth are rounded first.
+  Fuller lips than the face has room for are made less tall instead of being pushed into the nose.
+
+`mouth.look` judges the result by numbers: creased skin, skin that faces backwards, the depth of the line, teeth that show.
+`match_transfer` writes nothing when it fails. On 8 pairs of free faces (seeds 20 to 23 and 40 to 43): no turned-over
+triangles (the old way: up to 138) and under 0.5 % of the edges bent sharply. Points put on the crease under the
+lower lip on purpose pass the old line check (0.5 to 3 mm) and fail the new one on 6 of 6. Fine wrinkles of the source's lips are not carried over.

@@ -183,7 +183,8 @@ class MatchCommands:
         """Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
         from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
         of the body that stays). Over 5 mm at any of them fails, and so does a breast with no clear fold, where nothing
-        can be checked (``unchecked``). Lips are checked the same way on the line between them, within 3 mm. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+        can be checked (``unchecked``). Lips are checked the same way on the line between them, within 3 mm,
+        and it must be the face's deepest groove. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
         smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles."""
         return copy.deepcopy(self._match_map(self._match(match))[2])
 
@@ -196,7 +197,8 @@ class MatchCommands:
         (0.4 to 1.25) makes them smaller or larger.
         A "mouth" match moves the lips and leaves both options alone; the skin inside the mouth stays the body's own.
         ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
-        skin matches the finer patch; fingers, toes and ears keep their triangles. Then every point has a new number. Refused when the check fails, unless ``even_if_off``."""
+        skin matches the finer patch; fingers, toes and ears keep their triangles. Then every point has a new number. Refused when the check fails, or new lips come out creased or without a clear
+        line between them, unless ``even_if_off``."""
         from ..character.match import mesh as MM
         from ..character.match import mouth as MO
         from ..character.match import transfer as TR
@@ -230,6 +232,9 @@ class MatchCommands:
                 body, report = MO.transfer(a, mp, m, smooth=smooth)
             else:
                 body, report = TR.transfer(a, mp, m, part=part, size=size, smooth=smooth)
+            if m["list"] == "mouth" and not report["look"]["passed"] and not even_if_off:
+                raise _err(f"the new lips do not look like clean lips, so nothing was written: {json.dumps(report['look'])}. "
+                           "Fix the points, or use even_if_off to look at it anyway")
             MM.write_obj(p, body, Path(m["a"]["path"]).parent)
         except (OSError, ValueError) as e:
             raise _err(str(e)) from None

@@ -246,15 +246,16 @@ def thin_parts(V: np.ndarray, F: np.ndarray, metre: float) -> np.ndarray:
     return near[G].any(1)
 
 
-def smoother(body: BodyMesh, steps: int, metre: float = 1.0) -> BodyMesh:
+def smoother(body: BodyMesh, steps: int, metre: float = 1.0, only: np.ndarray | None = None) -> BodyMesh:
     """The same body with its triangles cut into four, ``steps`` times, and rounded (Loop subdivision). Loop alone
     shrinks a body a little, so the coarse points are first moved out until the smooth skin passes through them.
     ``thin_parts`` stay as they are: rounded finger skin crosses itself by the nails, and in a fist finer triangles
-    there stretch more. ``metre``: the body's units in one metre."""
+    there stretch more. ``metre``: the body's units in one metre. ``only``: a mask of the triangles to round; all others
+    stay, thin or not, in the file's own polygons."""
     from ..scan_skin import loop_subdivide
     from . import surface as S
 
-    stay = thin_parts(body.V, body.F, metre) if steps else np.zeros(0, bool)
+    stay = ~only if only is not None else thin_parts(body.V, body.F, metre) if steps else np.zeros(0, bool)
     for _ in range(steps):
         pairs, inv = np.unique(np.stack([body.F.ravel(), body.FT.ravel()], 1), axis=0, return_inverse=True)
         key = np.asarray(pairs, np.int64)
@@ -283,8 +284,9 @@ def smoother(body: BodyMesh, steps: int, metre: float = 1.0) -> BodyMesh:
         plain = (body.FT.min(1) < 0)[src]
         # the next step leaves the triangles round these as they are too, so sizes change gradually
         stay = (~cut.all(1) | held[G].any(1))[src]
+        poly = None if only is None or body.poly is None else np.where(cut.any(1), -1, body.poly)[src]
         body = replace(body, V=V[used], VT=U[used] if len(body.VT) else body.VT, F=F,
-                       FT=np.where(plain[:, None], -1, F), M=body.M[src], poly=None)
+                       FT=np.where(plain[:, None], -1, F), M=body.M[src], poly=poly)
     return body
 
 
