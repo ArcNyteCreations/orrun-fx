@@ -3298,17 +3298,20 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         step (core/follow_nodes.py)."""
         from .follow_nodes import stale
 
-        todo = stale(self.scene)
+        self._follow_set("path", stale(self.scene))
+
+    def _follow_set(self, param: str, todo: dict[str, str]) -> None:
+        """Set ``param`` of Follow Camera nodes ({node: value}) without an undo step of its own."""
         if not todo:
             return
         redo = list(self._redo)
 
         def change(g):
             for k, way in todo.items():
-                g.set_param(k, "path", way)
+                g.set_param(k, param, way)
 
         self._edit("follow camera", change)
-        self._undo.pop()  # the command that moved the camera made the step
+        self._undo.pop()
         self._redo[:] = redo
 
     def _after_change(self) -> None:

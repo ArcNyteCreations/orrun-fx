@@ -589,6 +589,12 @@ class MainWindow(QMainWindow):
         self._live_timer.setInterval(30)
         self._live_timer.timeout.connect(self._flush_live)
 
+        self._follow_timer = QTimer(self)  # Follow Camera's "Also where you fly": asks for fine ground when the view rests
+        self._follow_timer.setInterval(500)
+        self._follow_timer.timeout.connect(self._follow_view)
+        self._follow_seen: tuple = (None, 0, None)  # (the view's place, checks it has rested, the place last asked for)
+        self._follow_timer.start()
+
         self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
         self._paint_idle = QTimer(self)
         self._paint_idle.setSingleShot(True)
@@ -2579,6 +2585,22 @@ class MainWindow(QMainWindow):
         self.stop()
         self.send("remove_coupling", source=source, target=target)
         self._scene_changed(target_frame)
+
+    def _follow_view(self) -> None:
+        """Fine ground where the view stopped, for terrains that follow it (core/follow_nodes.py)."""
+        from ..core.follow_nodes import live
+
+        if self.pending or self.play_timer.isActive() or not live(self.engine.scene):
+            return
+        cam = self.viewport.camera
+        at = cam._key()
+        was, rested, asked = self._follow_seen
+        self._follow_seen = (at, rested + 1 if at == was else 0, asked)
+        if at != was or rested < 1 or at == asked:
+            return
+        self._follow_seen = (at, 0, at)
+        self._graph_edit("terrain_follow_view", eye=[float(v) for v in cam.eye()], target=[float(v) for v in cam.target],
+                         fov=math.degrees(cam.fov))
 
     def _graph_edit(self, command: str, **args) -> None:
         target_frame = self.slider.value()

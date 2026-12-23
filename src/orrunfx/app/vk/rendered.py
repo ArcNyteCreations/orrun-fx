@@ -297,10 +297,11 @@ def film_worker_main() -> int:
     return serve()
 
 
-def warm_command(neural: bool, view: str, display: str) -> list[str]:
-    """The program warmer's process (``orrunrender.slang.warm``): the app's own entry, like the film preview's."""
+def warm_command(kind: int, view: str, display: str) -> list[str]:
+    """The program warmer's process (``orrunrender.slang.warm``, whose ``kind_of`` gives ``kind``): the app's own entry, like
+    the film preview's."""
     head = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "orrunfx.app"]
-    return [*head, "--warmrender", "1" if neural else "0", view, display]
+    return [*head, "--warmrender", str(int(kind)), view, display]
 
 
 def warm_main(argv: list[str]) -> int:
@@ -324,7 +325,7 @@ class _WarmRun:
 
 class ProgramWarmer:
     """Has the real-time view's GPU programs compiled in a helper process, once a session for each kind of scene
-    (texel or neural textures) and colour view, before the window binds them. A first compile takes the driver
+    (texel or neural textures, terrain and rock surfaces) and colour view, before the window binds them. A first compile takes the driver
     seconds to minutes, and SlangPy holds Python's lock all through it: anywhere in this process it would stop the
     window, and Windows then offers to close the app (docs/plans/rendered-first-compile.md). The helper fills
     the shader cache, which keeps the compiled pipelines, so the window's compile afterwards is a short read."""
@@ -766,11 +767,11 @@ class RenderedView:
     def _warmed(self, out: tuple, job: int, colour: tuple[str, str]) -> tuple:
         """``out`` (``_make``'s) once the programs its renderer binds are compiled, by a helper process (worker
         thread): the window's first path-traced frame must not wait for the driver."""
-        from orrunrender.slang.warm import colour_key, wants_neural
+        from orrunrender.slang.warm import colour_key, kind_of
 
         sc, notes, _ = out
         warmer = shared_warmer()
-        key = (wants_neural(sc, self.textures, self.texture_budget, self.ntc_settings), *colour_key(*colour))
+        key = (kind_of(sc, self.textures, self.texture_budget, self.ntc_settings), *colour_key(*colour))
         if not warmer.ready(key):
             assert self.results is not None
             self.results.post(self._say, "Preparing Rendered view: compiling for this graphics card, a minute or two the "

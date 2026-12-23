@@ -972,6 +972,7 @@ def a_benches(r, w):
         tp.detail_box.setCurrentIndex(tp.detail_box.count() - 1)
         tp.fine_box.setCurrentIndex(r.choice([0, 1]))  # off or the coarsest
         tp.follow_box.setChecked(r.random() < 0.5)
+        tp.fly_box.setChecked(r.random() < 0.3)
         if w.terrain_watch.terrain is None or r.random() < 0.2:
             tp.preset_btn.click()
         else:

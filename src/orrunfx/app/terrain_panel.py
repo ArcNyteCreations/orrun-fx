@@ -80,10 +80,14 @@ class TerrainBuildPanel(QWidget):
         self.follow_box = QCheckBox("Follow camera")
         self.follow_box.setToolTip("Keep the finest ground under the shot's camera, along its whole move "
                                    "(adds a Follow Camera node)")
+        self.fly_box = QCheckBox("Also where you fly")
+        self.fly_box.setToolTip("Fine ground where you look from in this window too: it is built once you stop moving, which "
+                                "takes a while on a large tile")
         self.fine_box.currentIndexChanged.connect(lambda _i: self.refresh())
         form.addRow("Far detail", self.detail_box)
         form.addRow("Fine ground", self.fine_box)
         form.addRow("", self.follow_box)
+        form.addRow("", self.fly_box)
         lay.addLayout(form)
         row = QHBoxLayout()
         self.build_btn = QPushButton("Build")
@@ -120,6 +124,7 @@ class TerrainBuildPanel(QWidget):
         for w in (self.build_btn, self.export_btn, self.tile_box, self.detail_box, self.fine_box):
             w.setEnabled(has)
         self.follow_box.setEnabled(has and self.fine() > 0)
+        self.fly_box.setEnabled(has and self.fine() > 0)
         if not has:
             why = f" ({self.watch.error})" if self.watch.error else ""
             self.status.setText("No terrain yet: start from a preset, or add a Terrain Macro node in the Graph" + why)
@@ -150,7 +155,8 @@ class TerrainBuildPanel(QWidget):
         if self.watch.terrain is None:
             return
         self.edit("terrain_build", size=self.tile(), cell=self.detail(), fine=self.fine(),
-                  follow_camera=self.fine() > 0 and self.follow_box.isChecked())
+                  follow_camera=self.fine() > 0 and self.follow_box.isChecked(),
+                  follow_view=self.fine() > 0 and self.fly_box.isChecked())
 
     def export_to(self, out_dir: str) -> None:
         if self.watch.terrain is None or not out_dir:

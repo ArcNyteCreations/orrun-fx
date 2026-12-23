@@ -196,6 +196,19 @@ def test_follow_camera_keeps_up_with_the_camera_and_undo():
     assert path() == first
 
 
+def test_the_ground_can_follow_the_view_without_undo_steps():
+    e = Engine()
+    e.create_node("follow_camera", "f")
+    view = {"eye": [1.0, 2.0, 9.0], "target": [3.0, 2.0, 0.0]}
+    assert e.terrain_follow_view(**view) == {"nodes": []}  # not asked to
+    e.set_node_param("f", "live", True)
+    steps = len(e._undo)
+    assert e.terrain_follow_view(**view) == {"nodes": ["f"]} and e.terrain_follow_view(**view) == {"nodes": []}
+    assert len(e._undo) == steps
+    runs = TF.parse(G.Graph(e.scene.graph).evaluate("f")["focus"]["path"])
+    assert runs[-1][0, 1:4] == pytest.approx([1, 2, 9])
+
+
 def test_scenes_saved_with_the_first_nodes_build_what_they_did():
     """format28-terrain-v1.orrun and its bricks were written by the last version without this ground."""
     from orrunfx.core.import_nodes import store_of

@@ -9,9 +9,11 @@ the board shows: what feeds a To Field Model node, else the end of the last terr
 
 from __future__ import annotations
 
+import math
+
 from typing import TYPE_CHECKING, Any
 
-TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export")
+TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view")
 TERRAIN_READS = ("terrain_info", "terrain_preview", "terrain_export")  # change nothing in the scene
 FOLLOW_NODE = "terrain_follow_camera"
 BUILD_NODE = "terrain_build"  # the node terrain_build makes (and then updates)
@@ -65,6 +67,19 @@ class TerrainCommands:
             out["height_range"] = [float(R["height"].min()), float(R["height"].max())]
         return out
 
+    def terrain_follow_view(self, eye: list, target: list, fov: float = 40.0) -> dict:
+        """Build the fine ground where a view looks from too: for Follow Camera nodes with Also where you fly on (the app
+        calls this when its view stops). No undo step. Returns the nodes it changed."""
+        from .commands import CommandError
+        from .follow_nodes import live, spot
+
+        if len(eye) != 3 or len(target) != 3 or not all(math.isfinite(float(v)) for v in (*eye, *target, fov)):
+            raise CommandError("eye and target are x, y, z in metres")
+        s = spot(eye, target, fov)
+        todo = {k: s for k, was in live(self.scene).items() if was != s}
+        self._follow_set("spot", todo)
+        return {"nodes": sorted(todo)}
+
     def terrain_preview(self, path: str, layer: str = "plan", node: str | None = None, size: int = 385) -> dict:
         """Write the map card's picture of the terrain as a PNG: layer plan (materials, hillshade, water, contours),
         height (a fixed-range ramp) or flow (where water runs). North is up."""
@@ -84,12 +99,13 @@ class TerrainCommands:
 
     def terrain_build(self, size: float = 512.0, cell: float = 2.0, center: list | None = None,
                       node: str | None = None, channels: bool = True, fine: float = 0.0, at: list | None = None,
-                      follow_camera: bool = False) -> dict:
+                      follow_camera: bool = False, follow_view: bool = False) -> dict:
         """Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
-        ``cell`` metres (the Build panel's Tile size and Near detail), and display it. Makes a Terrain To Field Model
+        ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain To Field Model
         node named terrain_build fed by the terrain, or updates it. ``fine`` (metres, 0: off) builds the ground down to that
         cell round ``at`` (x, y; default the centre), or with ``follow_camera`` along the shot camera's whole way (a Follow
-        Camera node, which then keeps up with the camera by itself). ``channels`` is for scripts that still build the
+        Camera node, which then keeps up with the camera by itself); ``follow_view`` builds it where the app's view stops too.
+        ``channels`` is for scripts that still build the
         first version of the node. One undo step."""
         from .commands import CommandError
 
@@ -104,6 +120,7 @@ class TerrainCommands:
         if not (float(fine) == 0.0 or 0.002 <= float(fine) <= 10.0):
             raise CommandError("fine must be 0 (off) or 0.002..10 m")
         spot = [float(v) for v in (at or c)][:2] + [0.0]
+        follow_camera = bool(follow_camera or follow_view)
         params = {"size": float(size), "cell": float(cell), "center": c, "hero": float(fine) > 0, "at": spot}
         if fine:
             params["near"] = float(fine)
@@ -130,6 +147,7 @@ class TerrainCommands:
                 pos = g.nodes[BUILD_NODE].get("pos", [0.0, 0.0])
                 if FOLLOW_NODE not in g.nodes:
                     g.add_node("follow_camera", FOLLOW_NODE, {}, pos=[pos[0] - 220.0, pos[1] + 140.0])
+                g.set_param(FOLLOW_NODE, "live", bool(follow_view))
                 if not any(ln["to"] == BUILD_NODE and ln["in"] == "focus" for ln in g.links):
                     g.connect(FOLLOW_NODE, "focus", BUILD_NODE, "focus")
             g.set_flag(BUILD_NODE, "display", True)

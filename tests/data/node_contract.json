@@ -1449,8 +1449,10 @@
   ],
   "params": {
    "follow": "camera",
+   "live": false,
    "look_at": true,
    "path": "",
+   "spot": "",
    "stretch": 0
   }
  },
