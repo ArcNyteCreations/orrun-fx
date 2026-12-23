@@ -84,6 +84,8 @@ def _p(kind, amplitude, scale, **kw):
 
 
 def _cliffs(rock, block=4.0, slope=42.0, **kw):
+    if rock in ("granite", "gneiss"):  # few cracks and no beds: without coarse faces its big blocks look like clay
+        kw.setdefault("rough", 2.4)
     return {"kind": "cliffs", "rock": rock, "block": block, "slope": slope, **kw}
 
 

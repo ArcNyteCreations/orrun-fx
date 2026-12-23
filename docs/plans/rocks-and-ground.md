@@ -116,7 +116,7 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
   takes at most a million places at a time.
 - **Arc's look at the third pictures:** boulders too smooth, and set down instead of grown in. The scattered ones were built with 3 cm
   cells, which hold no chips; boulders and slabs now have finer cells, rougher faces and deeper textures by default, and Terrain
-  presets place them at full detail. *Dirt round rocks* (terrain/banks.py) raises an uneven lip of earth and stones round each.
+  presets place them at full detail. Granite and gneiss cliffs have rougher faces too. *Dirt round rocks* (terrain/banks.py) raises an uneven lip of earth and stones round each.
 - **Studio floor:** a light preset's grey floor cut through terrain that crosses height zero; a shot with terrain has none now.
 - **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
 - **What the fresh check found** (acceptance 15): no broken feature. Tests were missing for the outline, shadows and contact of displaced
