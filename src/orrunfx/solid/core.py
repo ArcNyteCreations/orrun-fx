@@ -450,7 +450,8 @@ class SolidCore:
     def _record_redetect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
         """Contacts and bounds again, round where the solve has got to."""
         rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n))
-        self.smesh.record_refit(rec)
+        if self.smesh is not None:
+            self.smesh.record_refit(rec)
         self._record_detect(rec, h, s, n, nt, ne, 1)
 
     def _record_detect(self, rec, h: float, s: int, n: int, nt: int, ne: int, again: int = 0) -> None:

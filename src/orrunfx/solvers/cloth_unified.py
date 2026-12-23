@@ -220,6 +220,7 @@ class UnifiedClothSolver(ClothSolver):
                 continue
             self._held.append((m.add_pin(i), i, b, np.asarray(local, float)))
 
+        index: list[int] = []
         if ridden:
             self._refuse_shared(ridden, self._held)
             index = sorted({k for k, _, _ in ridden})
@@ -234,7 +235,7 @@ class UnifiedClothSolver(ClothSolver):
         for k, b in enumerate(self._shape_body):  # which piece each collider belongs to (solid.slang SHAPE)
             p = self._piece_index.get(int(b))
             if p is not None:
-                m.shapes[k, 19] = 2 + self.rides.index.index(p) if bodies[p].ridden else 1
+                m.shapes[k, 19] = 2 + index.index(p) if bodies[p].ridden else 1
 
     def _refuse_shared(self, ridden: list, held: list) -> None:
         """A cloth point a free piece holds is a point of that piece, so nothing else can hold it as well."""
@@ -353,7 +354,7 @@ class UnifiedClothSolver(ClothSolver):
         return contact_from_impulses(name, imp, dt, x, tris)
 
     def snapshot(self):
-        pieces = None
+        pieces: list | None = None
         if self.rigid is not None:
             pieces = [(b.x.copy(), b.q.copy(), b.v.copy(), b.w.copy()) for b in self.rigid.bodies]
             if self.rides is not None:
