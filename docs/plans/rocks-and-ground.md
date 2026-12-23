@@ -112,3 +112,4 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
   crumb rule doesn't count for them.
 - **Long moves:** the whole way is built at once until *Brick limit* says no; then *Build in stretches of* is set by hand. *Overlap*
   (60 m) keeps the place where the ground changes that far from the camera.
+- **Old scenes** (acceptance 8): a 48-pixel field scene without ground gives the same bytes as main in the path-traced view and in film.
