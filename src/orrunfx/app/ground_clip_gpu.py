@@ -9,4 +9,4 @@ import sys
 from orrunfx.app.ground_shot_gpu import main
 
 if __name__ == "__main__":
-    sys.exit(main(("catch_up", "clip")))
+    sys.exit(main(("cliff",)))
