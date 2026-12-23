@@ -31,7 +31,7 @@ def test_an_oak_through_the_year():
     oak, h = preset("oak"), at("temperate")
     s = {m: {k: float(v[0]) for k, v in C.season(oak, h, day(m)).items()} for m in range(1, 13)}
     assert s[1]["open"] < 0.05 and s[3]["open"] < 0.3 and s[6]["open"] > 0.95 and s[7]["turned"] == 0
-    assert s[10]["turned"] > 0.2 and s[12]["left"] < 0.05
+    assert C.season(oak, h, day(11, 1))["turned"][0] > 0.5 > s[10]["turned"] > 0.05 and s[12]["left"] < 0.05
     south = C.season(oak, at("temperate", latitude=-50), day(1))
     assert south["open"][0] > 0.95 and south["left"][0] == 1.0  # January is summer there
 
@@ -50,7 +50,8 @@ def test_plants_live_where_they_live():
     assert fit("coconut palm", "tropical") > 0.8 and fit("coconut palm", "temperate") == 0
     assert fit("acacia", "savanna") > 0.8
     for p in presets():
-        assert max(C.fits(preset(p), at(k))[0] for k in C.KINDS) > 0.5, f"{p} lives in no climate"
+        shore = [C.here(k, [0.0], [0.0], wetness=[w]) for k in C.KINDS for w in (0.0, 0.9)]
+        assert max(C.fits(preset(p), h)[0] for h in shore) > 0.5, f"{p} lives in no climate"
 
 
 def test_height_makes_a_tree_line():

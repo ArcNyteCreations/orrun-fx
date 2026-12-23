@@ -9,6 +9,8 @@ A node that doesn't know copies is given their real geometry (:func:`realize`); 
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from .geometry import GROUP_CLASSES, Geometry, GeometryError, _blank, _check_size
@@ -149,6 +151,101 @@ def real(g):
     return g.real
 
 
+@dataclass
+class Many:
+    """One thing with no copies of its own, drawn at many places."""
+
+    geo: Geometry
+    M: np.ndarray  # (k, 3, 4)
+    attrs: dict  # {name: a row a copy}: what the copies' points say, for what the thing does not say itself
+
+
+def light(g: Geometry, stays) -> tuple[Geometry | None, list[Many]]:
+    """``g`` for whoever can draw one thing many times: the part that has to be real, and the things that stay one.
+
+    ``stays(thing, how many)`` says which. Copies of copies come out as one thing at all its places, with the numbers
+    (``obj_random`` and so on) and attributes that :func:`realize` would have given them."""
+    if not g.refs or not is_copy(g).any():
+        return real(g), []
+    out: list[Many] = []
+
+    def walk(g, places, depth) -> list[tuple]:
+        """(thing, matrices, attributes) of everything ``g`` holds, once for each of ``places`` (M, attrs), or for the scene."""
+        m = is_copy(g)
+        found = []
+        if (~m).any() or g.count("prim"):
+            rest = without_copies(g.delete("point", m) if m.any() else g)
+            if rest.count("point"):
+                found.append((rest, *places))
+        which, A, P = g.read("point", REF), axes(g), np.asarray(g.P, float)
+        names = [i.name for i in g.attrib_info("point") if i.name not in OWN and i.name not in ("P", "N")]
+        M0, given = places
+        for k in np.unique(which[m]):
+            rows = np.flatnonzero(m & (which == k))
+            n, h = len(rows), len(M0)
+            M = np.zeros((h, n, 3, 4))
+            M[..., :3] = np.einsum("hij,njk->hnik", M0[:, :, :3], A[rows])
+            M[..., 3] = np.einsum("hij,nj->hni", M0[:, :, :3], P[rows]) + M0[:, None, :, 3]
+            own = {x: np.asarray(g.read("point", x))[rows] for x in names}
+            a = {x: np.tile(v, (h,) + (1,) * (v.ndim - 1)) for x, v in own.items() if v.dtype != object}
+            a |= {"obj_random": np.tile(_random(g, rows), h), "obj_index": np.tile(_number(g, rows), h), "obj_place": np.tile(_middle(g, rows), (h, 1))}
+            for x, v in given.items():  # the outer copy decides, as when it is made real from the inside out
+                v = np.repeat(v, n, axis=0)
+                if x == "obj_random":
+                    a[x] = (a[x] + v) % 1.0
+                elif x in ("obj_index", "obj_place") or x not in a:
+                    a[x] = v
+            src = g.refs[k]
+            place = (M.reshape(-1, 3, 4), a)
+            if src.refs and is_copy(src).any() and depth > 1:
+                found += walk(src, place, depth - 1)
+            elif src.count("point"):
+                found.append((without_copies(src) if src.refs else src, *place))
+        return found
+
+    first = np.zeros((1, 3, 4))
+    first[0, :, :3] = np.eye(3)
+    m = is_copy(g)
+    parts = []
+    loose = without_copies(g.delete("point", m)) if not m.all() or g.count("prim") else None
+    if loose is not None and loose.count("point"):
+        parts.append(loose)
+    held = g.delete("point", ~m) if not m.all() else g
+    by: dict[int, list] = {}
+    for thing, M, a in walk(held, (first, {}), MAX_DEPTH):
+        by.setdefault(id(thing), []).append((thing, M, a))
+    for rows in by.values():  # the same thing from different places
+        thing = rows[0][0]
+        M = np.concatenate([r[1] for r in rows])
+        a = {k: np.concatenate([r[2][k] for r in rows]) for k in rows[0][2] if all(k in r[2] for r in rows)}
+        if stays(thing, len(M)):
+            out.append(Many(thing, M, {k: v for k, v in a.items() if k.startswith("obj_") or not any(thing.has_attrib(c, k) for c in ("point", "vertex", "prim"))}))
+        else:
+            parts.append(_laid(thing, M, a))
+    if not out:
+        return real(g), []
+    if not parts:
+        return None, out
+    whole = Geometry.merge(_alike(parts)) if len(parts) > 1 else parts[0]
+    for name, a in dict.items(g.attribs["detail"]):
+        whole.attribs["detail"][name] = np.asarray(a).copy()
+    return whole, out
+
+
+def _laid(thing: Geometry, M: np.ndarray, attrs: dict) -> Geometry:
+    """``thing`` made real at every place of ``M``."""
+    for cls in ("point", "vertex", "prim"):
+        _check_size(thing.count(cls) * len(M))
+    pts = Geometry.from_points(M[:, :, 3])
+    out = _spread(pts, thing, np.arange(len(M)), M[:, :, :3], M[:, :, 3], [])
+    n = thing.count("point")
+    asked = " ".join(str(v) for name, v in dict.items(thing.attribs["detail"]) if str(name).startswith("look_"))
+    for k, v in attrs.items():
+        if f'"{k}"' in asked if k.startswith("obj_") else not any(thing.has_attrib(c, k) for c in ("point", "vertex", "prim")):
+            out.attribs["point"][k] = np.repeat(v, n, axis=0)
+    return out
+
+
 def _number(g: Geometry, rows: np.ndarray) -> np.ndarray:
     return np.asarray(g.read("point", "id"), float).reshape(-1)[rows] if g.has_attrib("point", "id") else rows.astype(float)
 
@@ -279,4 +376,4 @@ def need_copies(g: Geometry, node: str) -> None:
         raise GeometryError(f"{node} changes copies, and there are none here; make them with Copies on Points or Make a Copy")
 
 
-__all__ = ["TAKES", "axes", "bounds", "box_of", "each", "is_copy", "make", "matrices", "place", "real", "realize"]
+__all__ = ["TAKES", "axes", "bounds", "box_of", "each", "is_copy", "light", "make", "matrices", "place", "real", "realize"]

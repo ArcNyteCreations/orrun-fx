@@ -105,6 +105,7 @@ class Shot:
     # what is displayed or wired into an Effect Output: [(name, core.geometry.Geometry)]. Drawn from here are its points,
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
+    held: list = field(default_factory=list)  # geometries with copies as their nodes gave them, to know them again
     looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
     notes: list = field(default_factory=list)  # what could not be read, for the artist (build_scene hands them on)
@@ -1300,12 +1301,60 @@ def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarr
     return out
 
 
+LIGHT_FROM = 100_000  # triangles in all: below this, copies are simply laid out
+LAID_LIGHTS = 1_000_000  # things that give light are laid out up to here, because only then does the renderer aim at them
+
+
+def _stays_one(shot: Shot, thing, k: int) -> bool:
+    """Whether the renderer draws this thing at its ``k`` places from one mesh. Hair, points, curves and filled shapes are laid out."""
+    from ..core import looks as L
+    from ..core.effects import effect_prims
+    from ..core.look_nodes import looks_on
+
+    faces = thing.count("prim")
+    if k < 2 or not faces or not thing.prim_closed.all() or effect_prims(thing).any():
+        return False
+    tris = int(np.maximum(np.diff(thing.prim_start) - 2, 0).sum()) * k
+    if tris < LIGHT_FROM or thing.count("point") > len(np.unique(thing.vertex_point)):
+        return False
+    texts = list(looks_on(thing).values())
+    if thing.has_attrib("prim", "material"):
+        texts += [shot.looks[k] for k in {str(x) for x in np.unique(thing.read("prim", "material").astype(str))} & set(shot.looks)]
+    shaders = [L.load(t)[0] for t in texts]
+    if any(s.volume is not None for s in shaders):
+        return False
+    return tris > LAID_LIGHTS or not any(s.emit is not None for s in shaders)
+
+
+def _copies(shot: Shot, name: str, m) -> None:
+    """A thing that is drawn many times, as meshes with copies."""
+    alone = Shot(shot.scene)
+    geometry_items(alone, name, m.geo)
+    for item in alone.meshes:
+        item.copies = m.M
+        if item.look:
+            from ..core import looks as L
+            from .look_scene import wanted
+
+            need = wanted(L.load(item.look)[0]) - set(item.attrs)
+            item.copy_attrs = {k: np.asarray(v, float) for k, v in m.attrs.items() if k in need}
+            if "Cd" in item.copy_attrs:
+                item.copy_attrs["Cd"] = np.clip(item.copy_attrs["Cd"], 0.0, None) ** 2.2
+        shot.meshes.append(item)
+
+
 def geometry_items(shot: Shot, name: str, geo) -> None:
     """A node's geometry into ``shot``: its surfaces by material, its hair, and its particles, curves and effects."""
     from ..core.effects import fibre_segments, surface_triangles
-    from ..core.instances import real
+    from ..core.instances import light
 
-    geo = real(geo)
+    if geo is None or not geo.count("point"):
+        return
+    if geo.refs:
+        shot.held.append(geo)
+    geo, many = light(geo, lambda thing, k: _stays_one(shot, thing, k))
+    for i, m in enumerate(many):
+        _copies(shot, f"{name}.{i + 1}", m)
     if geo is None or not geo.count("point"):
         return
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
@@ -1365,7 +1414,6 @@ def shot_outputs(shot: Shot, engine) -> None:
 def displayed_items(shot: Shot, node: str, engine) -> None:
     """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
     from ..core.effects import carried
-    from ..core.instances import real
     from ..core.scene_view import final
 
     if any(k == node for k, _g in shot.effects):
@@ -1375,8 +1423,8 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
         shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
         return
     with final():
-        geo = real(engine.geometry(node, frame=shot.frame))
-    if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
+        geo = engine.geometry(node, frame=shot.frame)
+    if geo is not None and not carried(geo, [g for _k, g in shot.effects] + shot.held):
         geometry_items(shot, node, geo)
 
 
