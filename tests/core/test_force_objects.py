@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Force objects as nodes, commands and files (docs/FORCES.md, gate 12 of docs/plans/force-objects.md)."""
+
+import numpy as np
+import pytest
+
+from orrunfx.core import nodegraph as G
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.coupling.force_presets import FORCE_PRESETS
+
+
+@pytest.mark.parametrize("preset", list(FORCE_PRESETS))
+def test_every_preset_is_made_moved_saved_and_undone(preset, tmp_path):
+    e = Engine()
+    before = e.scene.to_dict()
+    got = e.create_force(preset, "f", position=[1.0, 2.0, 3.0])
+    assert got["kind"] == "force" and got["type"] == FORCE_PRESETS[preset].force.type
+    e.translate_object("f", [0.0, 0.0, 1.0])
+    e.set_param("f", "radius", 0.3)
+    e.move_handle("f", "position", "x", by=[1.0, 0.0, 0.0])
+    f = e.scene.forces[0]
+    assert np.allclose(f.position, (2.0, 2.0, 4.0)) and f.radius == 0.3
+    e.save_scene(str(tmp_path / "a.orrun"))
+    b = Engine()
+    b.load_scene(str(tmp_path / "a.orrun"))
+    assert b.scene.forces == e.scene.forces
+    e.delete_object("f")
+    assert not e.scene.forces
+    for _ in range(5):
+        e.undo()
+    assert e.scene.to_dict()["forces"] == before["forces"] == []
+
+
+def test_keyframes_travel_with_the_force_into_the_simulation():
+    e = Engine()
+    e.create_force("wind", "w")
+    e.set_keyframe("w", "speed", 0, 2.0)
+    e.set_keyframe("w", "speed", 10, 12.0)
+    e.set_keyframe("w", "position.x", 10, 5.0)
+    f = e.scene.forces[0]
+    assert set(f.anim) == {"speed", "position.x"} and f.speed == 2.0
+    e.create_object("rigid_box", "b", position=[0, 0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    e.step(5)
+    assert 2.0 < e.sim.solvers["force"].field.recs[0, 12] < 12.0
+    g = G.graph_from_scene(e.scene)  # a scene without a network gets the keys back on its node
+    assert set(g["nodes"]["w"]["anim"]) == {"speed", "position.x"}
+
+
+def test_a_moved_force_keeps_its_keys_but_those_of_its_place():
+    e = Engine()
+    e.create_force("fan", "w", position=[0, 0, 1])
+    e.set_keyframe("w", "speed", 10, 12.0)
+    e.set_keyframe("w", "position.x", 10, 5.0)
+    e.create_node("transform", "up", params={"translate": [0, 0, 1.0], "scale": 2.0})
+    solver = G.Graph(e.scene.graph).solver_node("force")
+    e.disconnect("w", "objects", solver, "objects")
+    e.connect("w", "objects", "up", "objects")
+    e.connect("up", "objects", solver, "objects")
+    f = e.scene.forces[0]
+    assert set(f.anim) == {"speed"} and f.position[2] == 4.0 / 2 + 1.0 and f.radius == 2 * FORCE_PRESETS["fan"].force.radius
+
+
+def test_an_array_copies_forces():
+    b = G.NODE_TYPES["array"]
+    assert b  # copies are named like every other object's
+    e = Engine()
+    e.create_force("fan", "w", position=[0, 0, 1])
+    e.create_node("array", "row", params={"count": 3, "offset": [1.0, 0, 0]})
+    solver = G.Graph(e.scene.graph).solver_node("force")
+    e.disconnect("w", "objects", solver, "objects")
+    e.connect("w", "objects", "row", "objects")
+    e.connect("row", "objects", solver, "objects")
+    assert [(f.name, f.position[0]) for f in e.scene.forces] == [("w", 0.0), ("w.001", 1.0), ("w.002", 2.0)]
+
+
+def test_what_cannot_be_is_refused():
+    e = Engine()
+    with pytest.raises(CommandError):
+        e.create_force("gale")
+    with pytest.raises(CommandError):
+        e.create_force("wind", "w", position=[0, 0, float("nan")])
+    with pytest.raises(CommandError, match="rides on"):
+        e.create_force("magnet", "m", attach_to="nobody")
+        e.build()
+
+
+def test_handles_hide_while_it_rides_on_a_box():
+    e = Engine()
+    e.create_object("rigid_box", "b", position=[0, 0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    e.create_force("magnet", "m", attach_to="b")
+    assert e.get_handles("m")["handles"] == []
+    e.set_param("m", "attach_to", "")
+    assert {h["name"] for h in e.get_handles("m")["handles"]} == {"position", "rotation", "radius"}
+
+
+def test_particles_feel_the_same_forces():
+    e = Engine()
+    e.create_force("wind", "w")
+    e.set_param("w", "gusts", 0.0)
+    for kind, name, params in (("line", "drops", {}), ("sim_begin", "sim", {}), ("force_objects", "feel", {"drag": 5.0}),
+                               ("particle_step", "fall", {}), ("sim_end", "state", {})):
+        e.create_node(kind, name, params=params)
+    for a, out, b, into in (("drops", "geometry", "sim", "geometry"), ("sim", "geometry", "feel", "geometry"), ("w", "objects", "feel", "forces"),
+                            ("feel", "geometry", "fall", "geometry"), ("fall", "geometry", "state", "geometry"), ("sim", "zone", "state", "zone")):
+        e.connect(a, out, b, into)
+    v = np.asarray(e.geometry("state", frame=24).read("point", "v"))
+    assert np.allclose(v[:, 0], 6.0 * (1.0 - np.exp(-5.0 * 24 / 24)), rtol=0.05)
+
+
+def test_the_outline_points_where_the_force_does():
+    from orrunfx.app.force_view import lines
+
+    e = Engine()
+    for k in FORCE_PRESETS:
+        e.create_force(k, k, position=[0, 0, 1.0])
+    seen = {n: pts for n, _on, pts in lines(e.scene, 0.0)}
+    assert set(seen) == set(FORCE_PRESETS) and all(len(p) % 2 == 0 and np.isfinite(p).all() for p in seen.values())
+    assert seen["fan"][:, 0].max() > 1.0 and seen["fan"][:, 0].min() > -0.01  # along +X from where it stands
+    assert not lines(e.scene, 0.0, hidden=set(FORCE_PRESETS))
