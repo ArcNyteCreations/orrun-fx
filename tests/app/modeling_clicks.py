@@ -33,6 +33,26 @@ class LostWindow(RuntimeError):
     """Another window came to the front: pressing on would land there."""
 
 
+def _watch(app):
+    """What the app has seen of the mouse and keyboard: ``at`` (the pointer, on the screen) and ``keys`` (a count)."""
+    from PySide6.QtCore import QEvent, QObject
+
+    class Seen(QObject):
+        at, keys = (-1e9, -1e9), 0
+
+        def eventFilter(self, _obj, e) -> bool:  # noqa: N802 - Qt's name
+            if e.type() == QEvent.Type.MouseMove:
+                g = e.globalPosition()
+                self.at = (g.x(), g.y())
+            elif e.type() == QEvent.Type.KeyPress:
+                self.keys += 1
+            return False
+
+    seen = Seen(app)
+    app.installEventFilter(seen)
+    return seen
+
+
 class Hand:
     """The PC's own mouse and keyboard over the app window."""
 
@@ -42,6 +62,7 @@ class Hand:
         self.at = (0, 0)
         self.held: set[int] = set()
         self.down = False
+        self.seen = _watch(app)
         if self.real:
             import ctypes
 
@@ -103,11 +124,16 @@ class Hand:
         if self.real:
             g = w.mapToGlobal(QPoint(round(at[0]), round(at[1])))
             s = w.devicePixelRatioF()
+            there = lambda: math.dist(self.seen.at, (g.x(), g.y())) <= 2  # noqa: E731
+            if there():
+                return
             origin = w.screen().geometry().topLeft()
             self.u.SetCursorPos(round(origin.x() + (g.x() - origin.x()) * s), round(origin.y() + (g.y() - origin.y()) * s))
         else:
             self._event("move")
         self.pump(0.015)
+        if self.real:  # Windows hands a move over when the app next asks: what follows must not run ahead of it
+            self.wait(there, f"the pointer's move to {g.x()}, {g.y()} (last seen at {self.seen.at})", 5)
 
     def _event(self, kind: str) -> None:
         from PySide6.QtCore import QEvent, QPointF, Qt
@@ -174,8 +200,10 @@ class Hand:
         code = KEYS.get(k) or ord(k)
         if self.real:
             self._mine()
+            n = self.seen.keys
             self.u.keybd_event(code, self.u.MapVirtualKeyW(code, 0), 0, 0)
             self.u.keybd_event(code, self.u.MapVirtualKeyW(code, 0), 2, 0)
+            self.wait(lambda: self.seen.keys > n, f"the {k} key to arrive", 5)
         else:
             from PySide6.QtCore import Qt
             from PySide6.QtTest import QTest
@@ -227,6 +255,8 @@ class Run:
                                "line": traceback.extract_tb(e.__traceback__)[1].lineno
                                if len(traceback.extract_tb(e.__traceback__)) > 1 else 0}  # fmt: skip
         self.h.let_go()
+        if not self.lost:
+            self.w.cut_mode.cancel()  # one part's failure must not leave a live cutter to the next
         self.rows[name]["s"] = round(time.perf_counter() - t, 1)
         print(f"  {name}: {json.dumps(self.rows[name])}", flush=True)
         self.shot(name)
