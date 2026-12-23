@@ -25,7 +25,7 @@ SHOTS: dict = {
     "status": ([("status", "modern", (0.0, 0.0, 1.15), 0, {})], *FRONT, (1,)),
     "skills": ([("skills", "fantasy", (0.0, 0.0, 1.15), 0, {})], *FRONT, (1,)),
     "looks": ([("level_up", "sci-fi", (-1.75, -0.35, 1.2), 24, {}), ("quest", "fantasy", (-0.62, 0.0, 1.2), 7, {}), ("item", "system", (0.52, 0.0, 1.2), -7, {}), ("warning", "warning", (1.65, -0.35, 1.2), -24, {})], *WIDE, (1,)),
-    "opening": ([("level_up", "system", (0.0, 0.0, 1.15), 0, OPEN)], *FRONT, (7, 14, 26, 60)),
+    "opening": ([("level_up", "system", (0.0, 0.0, 1.15), 0, OPEN)], *FRONT, tuple(range(1, 61))),  # every frame, small: a clip
 }
 
 
@@ -76,6 +76,9 @@ def shot(name: str) -> int:
     d = np.asarray(target, float) - np.asarray(eye, float)
     spp = int(os.environ.get("ORRUNFX_SHOT_SPP", "512"))
     width, height = (int(v) for v in os.environ.get("ORRUNFX_SHOT_SIZE", "1600,900").split(","))
+    clip = len(frames) > 8
+    if clip:
+        width, height, spp = width * 3 // 5, height * 3 // 5, spp // 4
     w.set_shading("lit")
     for frame in frames:
         w.cook_to(frame)
@@ -86,12 +89,16 @@ def shot(name: str) -> int:
         w.viewport.show_grid = False
         if frame == frames[0] and name != "status":  # (one shot keeps the Lens open, to show what can be changed)
             w._set_drawer("Lens", False)
-        _wait(app, 12.0 if frame == frames[0] else 3.0)  # (the first time: the fine bake of what stands there)
+        _wait(app, 12.0 if frame == frames[0] else 0.3 if clip else 3.0)  # (the first time: the fine bake of what stands there)
         tag = name if len(frames) == 1 else f"{name}_{frame:03d}"
-        _emit(w.grab().toImage(), f"{tag}_window")
+        if not clip:
+            _emit(w.grab().toImage(), f"{tag}_window")
         if name == "status" and os.environ.get("ORRUNFX_SHOT_RENDERED", "0" if os.environ.get("ORRUNFX_SHOT_LOCAL") else "1") == "1":
             w.set_shading("rendered")
-            _wait(app, 90.0)  # (its programs are built the first time)
+            still = lambda: getattr(getattr(w.viewport._rendered, "info", None), "film_spp", 0) >= 64  # noqa: E731
+            _wait(app, 1200.0, lambda: failures or still())  # (its programs are built the first time)
+            if not still():
+                failures.append("the still Rendered view never came")
             _emit(w.grab().toImage(), f"{tag}_rendered")
             w.set_shading("lit")
         if spp and not failures:
