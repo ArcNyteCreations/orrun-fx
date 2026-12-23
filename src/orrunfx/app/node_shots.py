@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The scenes of app/node_scenes.py in the app's own window: the graph with the view beside it, and the film render of that view.
+"""The scenes of app/node_scenes.py in the app's own window: the view, the graph, and the film render of that view.
 
-``QT_QPA_PLATFORM=offscreen python -m orrunfx.app.node_shots OUT [scene ...]`` writes OUT/<scene>_window.png and _film.png. Without a
+``QT_QPA_PLATFORM=offscreen python -m orrunfx.app.node_shots OUT [scene ...]`` writes OUT/<scene>_window.png, _graph.png and _film.png. Without a
 graphics card it runs on lavapipe. ``ORRUNFX_SHOT_SIZE`` (960,540) and ``ORRUNFX_SHOT_SPP`` (64; 0: no film) set the film render."""
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ def _wait(app, seconds: float, done=None) -> None:
 
 def shot(out: Path, name: str) -> int:
     import numpy as np
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
     from orrunfx.app import final_render as FR
@@ -47,10 +48,16 @@ def shot(out: Path, name: str) -> int:
     cam.target, cam.distance, cam.fov = np.asarray(s.target, float), float(np.linalg.norm(d)), math.radians(s.fov)
     cam.yaw, cam.pitch = math.atan2(d[1], d[0]), math.asin(-d[2] / cam.distance)
     w.viewport.show_grid = False
-    if hasattr(w, "graph_frame_btn"):
-        w.graph_frame_btn.click()
-    _wait(app, 8.0)
+    _wait(app, 4.0)
     w.grab().toImage().save(str(out / f"{name}_window.png"))
+    w.toggle_graph_full(True)
+    _wait(app, 2.0)
+    w.node_view.fitInView(w.node_view.items_rect().adjusted(-40, -40, 40, 40), Qt.AspectRatioMode.KeepAspectRatio)
+    _wait(app, 4.0)
+    w.grab().toImage().save(str(out / f"{name}_graph.png"))
+    w.toggle_graph_full(False)
+    w.toggle_drawer("Graph", False)
+    _wait(app, 2.0)
     spp = int(os.environ.get("ORRUNFX_SHOT_SPP", "64"))
     if spp and not failures:
         width, height = (int(v) for v in os.environ.get("ORRUNFX_SHOT_SIZE", "960,540").split(","))

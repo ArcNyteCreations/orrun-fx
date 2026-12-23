@@ -79,12 +79,12 @@ SCENES: dict[str, NodeScene] = {
         "gas.density thick.b", "thick.value filling.density", "curls.value tint.factor", "tint.colour filling.colour", "filling.shader look.shader",
         "look.geometry shown.geometry"), "thick.value filling.density", eye=(0.0, -5.0, 1.9), target=(0.0, 0.0, 1.1)),
     "curves": NodeScene({
-        "star": ("curve_shape", {"shape": "star", "radius": 1.0, "inner": 0.45, "points": 11, "axis": [0.0, 1.0, 0.0], "position": [0.0, 0.0, 1.15]}),
-        "round": ("curve_fillet", {"radius": 0.2}), "even": ("curve_resample", {"by": "count", "count": 400}),
+        "frame": ("curve_quad", {"width": 2.6, "height": 1.7}), "up": ("transform_geometry", {"rotate": [90.0, 0.0, 0.0], "translate": [0.0, 0.0, 1.1]}),
+        "round": ("curve_fillet", {"radius": 0.4}), "even": ("curve_resample", {"by": "count", "count": 400}),
         "sides": ("curve_normal", {"how": "least twist"}), "along": ("curve_info", {}), "turns": ("value_math", {"operation": "multiply", "b": 12.566371}),
-        "outline": ("curve_quad", {"width": 0.15, "height": 0.15}), "bar": ("curve_tube", {"radius": 1.0}),
+        "outline": ("curve_quad", {"width": 0.2, "height": 0.2}), "bar": ("curve_tube", {"radius": 1.0}),
         "gold": ("look_surface", {"colour": [1.0, 0.72, 0.3], "metallic": 1.0, "roughness": 0.2}), "look": ("look_output", {}), "shown": ("effect_output", {})}, (
-        "star.geometry round.geometry", "round.geometry even.geometry", "even.geometry sides.geometry", "along.share turns.a", "turns.value sides.tilt",
+        "frame.geometry up.geometry", "up.geometry round.geometry", "round.geometry even.geometry", "even.geometry sides.geometry", "along.share turns.a", "turns.value sides.tilt",
         "sides.geometry bar.geometry", "outline.geometry bar.outline", "bar.geometry look.geometry", "gold.shader look.shader", "look.geometry shown.geometry"),
         "turns.value sides.tilt", eye=(0.0, -4.6, 1.6), target=(0.0, 0.0, 1.1)),
     "scene": NodeScene({
@@ -123,10 +123,29 @@ SCENES: dict[str, NodeScene] = {
 }  # fmt: skip
 
 
+def _laid_out(s: NodeScene) -> dict:
+    """Where each node stands in the Graph: a column for each step on the way to the picture."""
+    after: dict[str, set] = {n: set() for n in s.nodes}
+    for w in s.wires:
+        a, b = (x.split(".")[0] for x in w.split())
+        after[a].add(b)
+
+    def steps(n: str) -> int:
+        return 1 + max(map(steps, after[n]), default=-1)
+
+    far = {n: steps(n) for n in s.nodes}
+    most, rows, out = max(far.values()), dict.fromkeys(far.values(), 0), {}
+    for n, k in far.items():
+        out[n] = [130.0 * (most - k), 105.0 * rows[k]]
+        rows[k] += 1
+    return out
+
+
 def build(send, name: str) -> NodeScene:
     s = SCENES[name]
-    for k, (node, (kind, settings)) in enumerate(s.nodes.items()):
-        send("create_node", type=kind, name=node, params=settings, pos=[220.0 * (k % 6), 170.0 * (k // 6)])
+    places = _laid_out(s)
+    for node, (kind, settings) in s.nodes.items():
+        send("create_node", type=kind, name=node, params=settings, pos=places[node])
     for w in s.wires:
         a, b = w.split()
         (n1, out), (n2, to) = a.split("."), b.split(".")
