@@ -236,6 +236,9 @@ def thin_parts(V: np.ndarray, F: np.ndarray, metre: float) -> np.ndarray:
     first, wid = weld(V)
     P, G = V[first], wid[F]
     n = S.vertex_normals(P, G)
+    Q = P - P.mean(0)
+    if np.einsum("ij,ij->", Q[G[:, 0]], np.cross(Q[G[:, 1]], Q[G[:, 2]])) < 0:  # wound inside out: the volume is negative
+        n = -n
     t = S.query(P, G).ray(P - n * (0.0005 * metre), -n, THIN * metre)[0]
     near = np.zeros(len(P), bool)
     if (t >= 0).any():
