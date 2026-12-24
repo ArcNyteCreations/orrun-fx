@@ -275,3 +275,52 @@ def test_floors_cover_the_floor_once(pattern):
     n = sum(((x > b[0, 0]) & (x < b[1, 0]) & (y > b[0, 1]) & (y < b[1, 1])).astype(int) for b in B)
     if pattern != "stepping":  # (that one lies askew: its boxes are larger than its pieces)
         assert (n == 0).mean() < 0.03 and (n > 1).mean() < 0.05
+
+
+@pytest.mark.parametrize("kind,style", [("cottage", "log"), ("house", "half timber")])
+def test_no_daylight_through_a_closed_house(kind, style):
+    """Rays from inside every room end on a wall, roof, floor, door or shutter; only the cracks round doors and shutters let a few by."""
+    wp = pytest.importorskip("warp")
+    d = D.design(kind, "human", style, 0.5, 3)
+    b = build(d, "hero")
+    points, faces, n = [], [], 0
+    for w, name in enumerate(b.names):
+        i = np.flatnonzero(b.which == w)
+        if len(i):
+            g = K.shape(name, 0.3)
+            p, t = np.asarray(g.P, float), triangles(g)
+            q = np.einsum("nij,vj->nvi", b.A[i], p) + b.P[i][:, None]
+            faces.append((t[None] + (n + np.arange(len(i)) * len(p))[:, None, None]).reshape(-1, 3))
+            points.append(q.reshape(-1, 3))
+            n += len(i) * len(p)
+    for s in b.sheets:
+        points.append(np.asarray(s.geo.P, float))
+        faces.append(triangles(s.geo) + n)
+        n += len(s.geo.P)
+    mesh = wp.Mesh(wp.array(np.concatenate(points).astype("f4"), dtype=wp.vec3, device="cpu"), wp.array(np.concatenate(faces).ravel().astype("i4"), dtype=int, device="cpu"))
+    rng, rays = np.random.default_rng(0), 50_000
+    for r in d.rooms:
+        z = d.parts[r.part].storeys[r.storey].z + 1.2
+        o = np.column_stack([rng.uniform(r.x0 + 0.3, r.x1 - 0.3, rays), rng.uniform(r.y0 + 0.3, r.y1 - 0.3, rays), np.full(rays, z)])
+        v = rng.normal(size=(rays, 3))
+        v /= np.linalg.norm(v, axis=1)[:, None]
+        hit = wp.zeros(rays, dtype=float, device="cpu")
+        wp.launch(_cast(wp), rays, [mesh.id, wp.array(o.astype("f4"), dtype=wp.vec3, device="cpu"), wp.array(v.astype("f4"), dtype=wp.vec3, device="cpu")], [hit], device="cpu")
+        out = hit.numpy() < 0
+        assert out.mean() < 2e-4, f"{r.use}: {out.sum()} of {rays} rays got out"
+        assert (np.abs(v[out, 2]) < 0.6).all(), f"{r.use}: daylight through the roof"
+
+
+def triangles(g) -> np.ndarray:
+    t = g.triangles()
+    return np.asarray(t[0] if isinstance(t, tuple) else t, int).reshape(-1, 3)
+
+
+def _cast(wp):
+    @wp.kernel(module="unique")
+    def cast(m: wp.uint64, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), hit: wp.array(dtype=float)):
+        i = wp.tid()
+        q = wp.mesh_query_ray(m, o[i], d[i], 200.0)
+        hit[i] = wp.where(q.result, q.t, -1.0)
+
+    return cast

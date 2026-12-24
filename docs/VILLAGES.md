@@ -60,15 +60,14 @@ goes after them, and rubble is laid on what lies under it. **Looked after** keep
 
 ## Numbers
 
-On four cores of a cloud machine, without a graphics card:
+Measured with the nodes' own settings on four cores of a cloud machine without a graphics card, both at the same time:
 
-| Place | Buildings | Pieces | Time to build | Memory for everything |
-|---|---|---|---|---|
-| Village | 34 | 270,000 | 22 s | 0.6 GB |
-| Town | 306 | 1.9 million | 78 s | 2.9 GB |
-| City (layout only) | 1,832 | | 20 s | |
+| Place | Buildings | Pieces | Layout | Build | Peak memory |
+|---|---|---|---|---|---|
+| Village of 100 people | 27 | 699,000 | 0.4 s | 44 s | 2.2 GB |
+| Town of 1,000 people | 251 | 2.1 million | 9 s | 87 s | 9.4 GB |
 
-Pieces are copies of shared shapes. Pictures in looks are kept packed, once for the whole scene.
+*Stones to* and *Fineness* bring the pieces and the memory down. Pieces are copies of shared shapes. Pictures in looks are kept packed, once for the whole scene.
 
 ## Next to Blender
 
