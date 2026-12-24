@@ -54,8 +54,12 @@ class ActingCommands:
 
         def _find(self, name: str) -> Any: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
-        def _map_proxies(self) -> list: ...
-        def shape_boxes(self) -> dict: ...
+        sim: Any
+        motion: Any
+
+        def brick_gen(self, name: str) -> Any: ...
+        def _note_motion(self) -> None: ...
+        def shape_boxes(self, frame: float = 0.0) -> dict: ...
 
     # -- reads ----------------------------------------------------------------------------------------------------
     def list_character_motions(self) -> dict[str, Any]:
@@ -191,7 +195,7 @@ class ActingCommands:
 
                 r = root_at(other, m.time) or (0.0, 0.0, 0.0, 0.0)
                 return np.asarray(other.position, float) + np.asarray(r[:3], float) - off, other
-            got = next((p for p in self._map_proxies() if p.name == what), None)
+            got = next((p for p in self._proxies_at(self._scene_frame(m)) if p.name == what), None)
             if got is None:
                 got = (places.shape(self, what, self._scene_frame(m)) or (None, None))[1]
             if got is None:
@@ -209,6 +213,50 @@ class ActingCommands:
 
     def _scene_frame(self, m: _Mover) -> float:
         return m.time * float(self.scene.settings.fps)
+
+    def _where(self, frame: float):
+        from ..core import nodegraph as G
+        from ..core.attach import Places
+
+        return Places(self.scene.graph or G.empty(), self.scene, frame, self.motion)
+
+    def _box_at(self, b, frame: float) -> np.ndarray | None:
+        """The corners of a box at a scene frame: where its keys and what it hangs on have it, or where the simulation
+        carried it, as far as that has run."""
+        from ..core.attach import quat_matrix
+        from ..scene.scene_map import oriented_box
+
+        if hasattr(b, "keys"):
+            at = self._where(frame).place(b.name) if b.keys else None
+            return None if at is None else oriented_box(at[:3, 3], at[:3, :3], b.half_extents)
+        start = b.start_pose()
+        x, q = self.motion.at(b.name, frame), self.motion.turn_at(b.name, frame)
+        return oriented_box(start[:3] if x is None else x, quat_matrix(start[3:] if q is None else q), b.half_extents)
+
+    def _proxies_at(self, frame: float) -> list:
+        """The scene map's things (scene/scene_map.py) where they are at a scene frame."""
+        from ..scene import scene_map as SM
+
+        if self.sim is not None and self.sim.frame not in self.motion.frames:
+            self._note_motion()
+        shown = {b.name: self._box_at(b, frame) for b in (*self.scene.rigid_boxes, *self.scene.animated_boxes)}
+        return SM.proxies(self.scene, {k: v for k, v in shown.items() if v is not None}, brick_gen=self.brick_gen)
+
+    def _box_path(self, name: str, frames: np.ndarray) -> np.ndarray | None:
+        """The corners (F, 8, 3) of a box that moves during ``frames``; None for what stands still."""
+        from ..core import nodegraph as G
+        from ..core.attach import last_frame
+
+        for b in self.scene.animated_boxes:
+            if b.name == name and b.keys:
+                if last_frame(self.scene, self.scene.graph or G.empty(), name) <= frames[0]:
+                    return None
+                return np.array([self._box_at(b, f) for f in frames])
+        rows = self.motion.frames
+        for b in self.scene.rigid_boxes:
+            if b.name == name and any(name in rows.get(int(f), ()) for f in frames[1:]):
+                return np.array([self._box_at(b, f) for f in frames])
+        return None
 
     def _facing(self, m: _Mover, facing, at: np.ndarray) -> float | None:
         """Radians for ``facing``: None, degrees, a point or an object seen from ``at``."""
@@ -310,7 +358,7 @@ class ActingCommands:
 
     def character_walk_to(self, name: str, target: list | str, frame: float | None = None, gait: str = "walk", speed: float = 1.0,
                           via: list | None = None, facing: float | list | str | None = None, distance: float | None = None) -> dict[str, Any]:  # fmt: skip
-        """Person ``name`` walks to ``target`` ([x, y] in metres, an object or another person) from ``frame`` (None: when
+        """Person ``name`` walks to ``target`` ([x, y] in metres, an object or another person, where it is then) from ``frame`` (None: when
         their motion so far ends), and stands there: the strides are fitted so that they arrive exactly. ``gait``: walk,
         run, sneak, limp... (the motions of ``list_character_motions`` with a speed); ``speed`` 0.5 to 2 times its own.
         ``via``: points to pass on the way. ``facing`` at the end: degrees (0 looks along -Y, 90 along +X), or a point,
@@ -349,9 +397,10 @@ class ActingCommands:
                 )
             yaw = self._facing(m, facing, spot)
         a = M.walk(m.body, m.was, np.array([*way, spot]), yaw, m.fps, gait, k)
-        out = self._move(m, a, f"{name} goes to {target if isinstance(target, str) else 'a place'}", release=True)
         skip = {name, *([target] if isinstance(target, str) else [])}
-        return {**out, "gait": gait, "credit": M.shelf()[gait]["credit"], "in_the_way": self._in_the_way(m, a, skip)}
+        met = self._in_the_way(m, a, skip)  # (before the edit, which drops what was simulated)
+        out = self._move(m, a, f"{name} goes to {target if isinstance(target, str) else 'a place'}", release=True)
+        return {**out, "gait": gait, "credit": M.shelf()[gait]["credit"], "in_the_way": met}
 
     def _in_the_way(self, m: _Mover, a: M.Acting, skip: set) -> list[str]:
         """Who and what someone walks through (objects higher than a step and lower than their head)."""
@@ -370,8 +419,13 @@ class ActingCommands:
             apart = at + np.asarray(other.position, float)[:2] - off[:2] - path
             if (np.linalg.norm(apart, axis=1) < 0.35).any():
                 out.append(other.name)
-        for p in self._map_proxies():
+        frames = self._scene_frame(m) + np.arange(len(a)) * float(self.scene.settings.fps) / m.fps
+        for p in self._proxies_at(frames[0]):
             if p.name in skip or p.name in people or p.kind in places.NOT_SOLID:
+                continue
+            if (moving := self._box_path(p.name, frames)) is not None:
+                if places.box_meets(moving - off, path, 0.12, m.body.height):
+                    out.append(p.name)
                 continue
             for box in p.boxes:
                 q = box - off
@@ -381,10 +435,17 @@ class ActingCommands:
                     out.append(p.name)
                     break
         from ..core import scene_objects as SO
+        from ..core.attach import last_frame
 
-        for key, (lo, hi) in self.shape_boxes().items():
+        for key, (lo, hi) in self.shape_boxes(frames[0]).items():
             label = SO.label(self.scene.graph, key)
             if key in skip or label in skip or max(hi - lo) > places.ENDLESS:
+                continue
+            if last_frame(self.scene, self.scene.graph, key) > frames[0]:
+                at = [self._where(f).place(key) for f in frames]
+                made = places.shape(self, key, frames[0]) if all(x is not None for x in at) else None
+                if made and places.shape_meets(made[0], off, np.array(at) @ np.linalg.inv(at[0]), path, 0.12, m.body.height):
+                    out.append(label)
                 continue
             a0, a1 = lo - off, hi - off
             near = ((line > a0[:2] - 0.05) & (line < a1[:2] + 0.05)).all(1).any()
@@ -470,9 +531,10 @@ class ActingCommands:
             a = M.chain(parts)
         except M.CantMove as e:
             raise _err(f"{name}: {e}") from None
+        met = self._in_the_way(m, a, {name, *([seat] if isinstance(seat, str) else [])})
         out = self._move(m, a, f"{name} sits down", release=True)
         return {**out, "seat": _nice(spot + np.asarray(m.c.position, float)), "seated_from": round(m.time * m.fps + sat, 4),
-                "in_the_way": self._in_the_way(m, a, {name, *([seat] if isinstance(seat, str) else [])})}  # fmt: skip
+                "in_the_way": met}  # fmt: skip
 
     def character_stand_up(self, name: str, frame: float | None = None) -> dict[str, Any]:
         """Person ``name`` gets up from their seat from ``frame`` (None: when their motion so far ends) and stands at
