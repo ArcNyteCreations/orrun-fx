@@ -1860,6 +1860,7 @@ static const int MAX_HEROES = 8;
 static const uint SCENE_MASK = 0x01u;
 static const uint LAMP_MASK = 0x08u;  // (0x02 is MASK_SHELL: FR9 posed bodies)
 static const uint HERO_MASK = 0x04u;
+static const uint SOLID_MASK = 0x20u;  // motion blur: solid pieces in their cells (scene.slang solid_hit only)
 static const uint MOTRI_MASK = 0x10u;  // motion blur: moving mesh triangles as swept boxes (scene_query only)
 
 float3 w2o_point(InstInfo ii, float3 x)

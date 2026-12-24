@@ -274,3 +274,73 @@ def test_scaled_to_nothing_stays_sharp_instead_of_failing():
     moved[0, 3] = 1.0
     keys = motion.transform_keys(m, gone, moved, 0.5)
     assert keys is not None and np.allclose(motion.at(keys, 0.0), m)
+
+
+def _rubble(n: int = 40, bent: int = 3, still: int = 6):
+    """Blocks that tumble over the shutter, as one mesh with ``parts``: the last ``bent`` bend too, ``still`` stay put."""
+    from orrunrender.scene import box
+
+    rng = np.random.default_rng(4)
+    v0, t0 = box((-0.5, -0.5, -0.5), (0.5, 0.5, 0.5))
+    v0, t0 = np.asarray(v0, float), np.asarray(t0)
+    sides, T, parts = {-1: [], 0: [], 1: []}, [], []
+    for i in range(n):
+        size, at = rng.uniform(0.08, 0.4, 3), rng.uniform(-1.2, 1.2, 3)
+        axis, turn, go = rng.normal(size=3), rng.uniform(0.3, 0.9), rng.normal(size=3) * 0.15
+        axis /= np.linalg.norm(axis)
+        start = np.r_[axis * math.sin(1.0), math.cos(1.0)]
+        for s in sides:
+            k = 0 if i < still else s
+            q = np.r_[axis * math.sin(1.0 + 0.5 * k * turn), math.cos(1.0 + 0.5 * k * turn)]
+            p = (v0 * size) @ M.quat_matrix(q if i >= still else start).T + at + k * go
+            if i >= n - bent and k:
+                p = p + 0.2 * k * v0[:, [1, 2, 0]] ** 2 * (v0[:, :1] > 0)
+            sides[s].append(p)
+        T.append(t0 + len(v0) * i)
+        parts.append(np.full(len(v0), 100 + i))
+    return {k: np.concatenate(v) for k, v in sides.items()}, np.concatenate(T), np.concatenate(parts)
+
+
+def test_solid_pieces_are_found_and_their_matrices_carry_them():
+    from types import SimpleNamespace as S
+
+    at, T, parts = _rubble()
+    m = S(vertices=at[0], vertices_prev=at[-1], vertices_next=at[1], triangles=T, parts=parts)
+    sh = M.Shutter(0.8)
+    so, mine = M.solids([(m, 1000, np.arange(6 * 12, len(T)))], sh)
+    assert set(np.unique(parts[T[mine - 1000][:, 0]])) == set(range(106, 137))  # not the bent ones
+    assert len(so.lo) == 31 and np.array_equal(np.sort(so.tris), mine[np.argsort(mine)])
+    keys = M.vertex_keys(at[0], at[-1], at[1], sh)
+    rows = so.rows.reshape(31, M.SOLID_F4, 4)
+    of = np.repeat(np.arange(31), 12)
+    local = so.rest - rows[of, None, -1, :3]
+    assert np.abs(local).max() < 0.5 + 1e-5  # each in its own cell
+    for k in range(M.KEYS):
+        L = rows[of, 3 * k:3 * k + 3]
+        np.testing.assert_allclose(np.einsum("nij,ncj->nci", L[..., :3], local) + L[:, None, :, 3], keys[k][T[so.tris - 1000]], atol=3e-6)
+    assert M.solids([(S(**{**vars(m), "parts": None}), 0, np.arange(len(T)))], sh)[0] is None
+
+
+@gpu
+def test_solid_pieces_render_as_triangle_by_triangle(monkeypatch):
+    from orrunrender.scene import Camera, Material, Mesh, Scene
+    from orrunrender.slang import FilmRenderer
+
+    at, T, parts = _rubble()
+    out, held = {}, {}
+    for solid in (False, True):
+        me = Mesh("rubble", at[0], T, 1, vertices_prev=at[-1], vertices_next=at[1], parts=parts)
+        floor = Mesh("floor", np.array([[-3, -3, -1.6], [3, -3, -1.6], [3, 3, -1.6], [-3, 3, -1.6]], float), np.array([[0, 1, 2], [0, 2, 3]]), 0)
+        sc = Scene(camera=Camera(position=(0, -5, 1.5), target=(0, 0, 0), up=(0, 0, 1), fov_deg=40, width=64, height=48),
+                   materials=[Material(albedo=(0.8, 0.8, 0.8)), Material(albedo=(0.7, 0.4, 0.2))], meshes=[floor, me],
+                   environment=(1.0, 1.0, 1.0), shutter=0.8)
+        monkeypatch.setattr(FilmRenderer, "solid_pieces", solid)
+        r = FilmRenderer(sc, "vulkan")
+        r.render(32, seed=3)
+        out[solid], held[solid] = r.image().astype(float), (r._solids is not None, len(r._mo_tris))
+        r.close()
+    assert held == {False: (False, 34 * 12), True: (True, 3 * 12)}  # (six blocks stand still)
+    assert out[True].std() > 0.02
+    d = np.abs(out[True] - out[False])
+    # the same paths but for a few that rounding sends the other way at an edge
+    assert d.mean() < 2e-3 * out[False].mean() and np.mean(d.max(2) > 0.02) < 0.01, (d.mean(), d.max())
