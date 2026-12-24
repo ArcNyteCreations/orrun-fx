@@ -25,6 +25,7 @@ on:
             "src/orrunfx/core/render_*.py", "src/orrunfx/core/camera_commands.py", "src/orrunfx/core/scene_view.py", "src/orrunfx/core/anime_nodes.py",
             "src/orrunfx/app/shot_view.py", "src/orrunfx/app/camera_view.py", "src/orrunfx/app/object_marks.py",
             "tests/camera/**", "tests/render/test_render_options.py", "tests/render/test_anime.py", "tests/render/test_object_settings.py",
+            "src/orrunfx/story/**", "tests/story/**",
             "tests/render/test_effects.py", "tests/core/test_effect*.py", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
 
@@ -58,7 +59,7 @@ jobs:
           - name: cameras and the anime look  # against the renderer itself (docs/CAMERAS.md)
             tests: >-
               tests/camera tests/render/test_render_options.py tests/render/test_anime.py tests/render/test_object_settings.py
-              tests/app/test_shot_view.py tests/app/test_camera_view.py tests/app/test_object_marks.py
+              tests/story tests/app/test_shot_view.py tests/app/test_camera_view.py tests/app/test_object_marks.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0

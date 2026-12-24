@@ -163,6 +163,8 @@ LOOKS = [k for k, o in O.PICTURE.items() if o.group in ("Picture", "Colour", "Co
 
 @pytest.mark.parametrize("name", LOOKS)
 def test_every_setting_of_the_picture_changes_it(engine, files, name):
+    if name in ("temperature", "tint"):
+        pytest.importorskip("orrunrender")  # the colours of light are the renderer's (simkit-tests.yml has it)
     tall = np.concatenate([number(90), number(180)])[:, :, ::-1]
     P.write_png(files / "tall.png", tall)
     e = engine

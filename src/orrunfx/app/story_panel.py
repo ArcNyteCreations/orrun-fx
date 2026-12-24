@@ -8,6 +8,7 @@ process of its own (``--story``), so the app stays free and a stopped film goes 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -822,7 +823,11 @@ class StoryWindow(QWidget):
         self.stop_file = Path(tempfile.mkdtemp(prefix="orrun-story-")) / "stop"
         cmd = worker_command([str(path), *([how] if how else []), "--stop-file", str(self.stop_file)])
         env = QProcessEnvironment()
-        for k, v in worker_env().items():
+        try:
+            own = worker_env()
+        except ImportError:  # no renderer here: a film of videos and pictures needs none
+            own = dict(os.environ)
+        for k, v in own.items():
             env.insert(k, v)
         self.job = QProcess(self)
         self.job.setProcessEnvironment(env)
@@ -924,7 +929,7 @@ class StoryWindow(QWidget):
         self.refresh(fresh=True)
         self.learn()
         self.watch.start()
-        QTimer.singleShot(0, self.fit)
+        QTimer.singleShot(0, self, self.fit)
 
     def hideEvent(self, e) -> None:
         super().hideEvent(e)
