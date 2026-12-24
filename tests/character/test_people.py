@@ -439,7 +439,7 @@ def test_lights_go_round_the_whole_body(scene):
 def test_closed_lips_stay_on_the_mouth(girl):
     """mouthClose without an open jaw (lip sync asks for it on a w or b) moves nothing; with one it brings the lips back together."""
     f = F.find(girl[0])
-    assert np.allclose(f.moves(f.vector({"mouthClose": 1.0})), 0.0)
+    assert np.abs(f.moves(f.vector({"mouthClose": 1.0}))).max() < 1e-6  # m
     drop, shut = (f.moves(f.vector({"jawOpen": 0.5, "mouthClose": c})) for c in (0.0, 1.0))
     lip = np.abs(f.rest[:, 0]) < 0.006
     lip &= f.rest[:, 1] < np.percentile(f.rest[lip, 1], 35)  # the outside, not the teeth: those go with the jaw

@@ -486,10 +486,18 @@ def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, 
     lut[used] = np.arange(len(used))
     size = np.linalg.norm(fine, axis=2).max(0)
     ids = np.nonzero((size > 1e-6) & (lut[: len(size)] >= 0))[0]
+    from .face import LID_GAP
+    from .person_eyes import clear
+
     lids = []
     skin_pts = np.unique(quads[body])
     for _i, c, r in eyes:
         near = skin_pts[np.linalg.norm(p[skin_pts] - c, axis=1) < 1.5 * r]
+        if growth > 1:  # the open lids lie over the clear cornea, which stands further out than the eyeball
+            x = P[near] - c
+            far = np.linalg.norm(x, axis=1)
+            over = clear(r, np.arccos(np.clip(-x[:, 1] / far, -1.0, 1.0))) + LID_GAP
+            P[near] += x * np.where(far > r, np.maximum(over / far, 1.0) - 1.0, 0.0)[:, None]
         lids.append(lut[near[lut[near] >= 0]])
     return Dressed(P[used], inv.reshape(-1, 3), WW[used], np.concatenate(mat), np.concatenate(uv), lut[ids], fine[:, ids],
                    [(lut[i], c, r) for i, c, r in eyes], lids)  # fmt: skip
