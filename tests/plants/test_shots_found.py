@@ -82,6 +82,24 @@ def test_a_single_tree_has_all_its_leaves_in_a_final():
         assert count() == view
 
 
+def test_a_fallen_tree_has_all_its_leaves_in_a_final():
+    e = Engine()
+    e.create_node("plant", "beech", {"species": "beech", "age": 40.0})
+    e.create_node("dead_wood", "down", {"stage": 1})
+    e.connect("beech", "plant", "down", "plant")
+
+    def leaf():
+        g = I.real(e.geometry("down"))
+        on = g.read("prim", "part_of") == "leaf"
+        at = g.P[g.vertex_point.reshape(-1, 3)[on]]
+        return on.sum(), np.linalg.norm(np.cross(at[:, 1] - at[:, 0], at[:, 2] - at[:, 0]), axis=1).mean()
+
+    few, large = leaf()
+    with SV.final():
+        many, small = leaf()
+    assert many > 3 * few and small < 0.3 * large
+
+
 def test_a_forest_is_drawn_without_wires_in_the_view():
     from orrunfx.app import geo_overlay as O
 

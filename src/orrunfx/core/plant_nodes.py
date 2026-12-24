@@ -23,7 +23,7 @@ from ..plants.grow import Around
 from ..plants.motion import ONE
 from ..plants.plant import State, plant, summer
 from ..plants.presets import preset, presets
-from ..plants.shape import LEVELS, geometry, most_leaves
+from ..plants.shape import LEVELS, NEEDLES, geometry, most_leaves
 from ..plants.skeleton import Skeleton
 from ..plants.species import PARTS, PlantError, Species
 from ..plants.stand import Mix, Now, grown, lay
@@ -590,7 +590,8 @@ def _dead(G, S, p, ctx):
         stage = p["stage"] if p["by"] == "stage" else SG.stage_of(p["years"], p["warm"], s.trunk(r.age) / 100)
         grows = {}
         if p["kind"] == "fallen tree":
-            f = SG.fallen(s, r.age, r.seed, stage, p["how"], p["break_at"], p["hung"], r.vigour)
+            leaves = 4000 if not ctx.final else 8000 if s.leaf.outline in NEEDLES else most_leaves(s)  # (needles: shoots of them)
+            f = SG.fallen(s, r.age, r.seed, stage, p["how"], p["break_at"], p["hung"], r.vigour, leaves)
             pieces, grows = f.pieces, f.grows
         elif p["kind"] == "stump":
             f = SG.stump(s, r.age, r.seed, stage, "cut" if p["how"] == "cut" else "snapped", p["break_at"])

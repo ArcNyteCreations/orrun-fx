@@ -261,9 +261,11 @@ def _moved(ps: list[Piece], M=None, by=(0, 0, 0)) -> list[Piece]:
     return [replace(q, P=q.P @ M.T + np.asarray(by, float)) for q in ps]
 
 
-def fallen(s: Species, age: float | None = None, seed: int = 0, stage: int = 1, how: str = "uprooted", break_at: float = 0.0, hung: float = 0.0, vigour: float = 1.0) -> Fallen:
+def fallen(s: Species, age: float | None = None, seed: int = 0, stage: int = 1, how: str = "uprooted", break_at: float = 0.0, hung: float = 0.0, vigour: float = 1.0,
+           leaves: int = 4000) -> Fallen:
     """A fallen tree, lying along +x from its foot at the origin. ``break_at``: height of the break, m (0: by chance).
-    ``hung``: degrees it leans on its stump or its neighbours instead of lying flat."""
+    ``hung``: degrees it leans on its stump or its neighbours instead of lying flat.
+    ``leaves``: how many a fresh one has at most; fewer than it would have are larger."""
     if stage not in STAGES:
         raise ValueError("the stage of rot is 1 (just fallen) to 5 (a mossy bank)")
     if how not in HOWS:
@@ -300,7 +302,7 @@ def fallen(s: Species, age: float | None = None, seed: int = 0, stage: int = 1, 
     # leaves on the last twigs, brown, of a tree that has just come down
     leafy: list[Piece] = []
     if stage == 1:
-        p = plant(q, age, seed, State(open=1.0, left=r.leaves, turned=0.3, flower=0.0, fruit=0.0, health=0.4, dry=0.6), 1, 4000, vigour)
+        p = plant(q, age, seed, State(open=1.0, left=r.leaves, turned=0.3, flower=0.0, fruit=0.0, health=0.4, dry=0.6), 1, leaves, vigour)
         from .mesh import pieces
 
         leafy = [x for x in pieces(p, thinner=0.0) if x.name != "wood"]

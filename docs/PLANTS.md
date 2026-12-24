@@ -87,7 +87,8 @@ rivers and lakes are wet anywhere.
   what is pinned stays.
 
 The result is light copies: one shape held once, drawn at many places, in the view and in final pictures. 1 km² of forest with grass is
-867,000 plants from under a hundred shapes, laid in under a minute in 4 GB.
+887,000 plants from a few hundred shapes. On an RTX 4090 the app takes 3.4 minutes from asking for it to showing it, holds 9.8 GB of memory at most,
+and then draws it in 35 ms a frame in Solid and 44 ms in Rendered (`tests/app/plant_shots.py`, 2026-12-24).
 
 ## Your own map
 
@@ -122,7 +123,8 @@ keyframed rushes its gusts past plants while it changes; the node's own keyframe
 
 In a final, trees within 2.5 times their height of the camera have leaves of their own, each at its true size. A layer of trees has about a
 million between them: the nearest keep every one and those behind them have a half, a quarter or an eighth as many, larger ones. Needles come by the shoot, some
-forty on each at their true size, and a shoot counts as one leaf. *Every leaf up close* turns that on in the view too, or off. A single tree from Grow Plant has all its leaves in a final (*Every leaf*).
+forty on each at their true size, and a shoot counts as one leaf. *Every leaf up close* turns that on in the view too, or off. A single tree from Grow Plant has all its leaves in a final (*Every leaf*), and so
+has a tree that has just come down (Dead Wood; needles are fewer there).
 
 Small plants that fade out (*Small plants to*, *Low plants to*) are only laid where the camera can see them, so grass over many square kilometres costs what the
 nearest few hundred metres do.
