@@ -251,7 +251,7 @@ class PersonPanel(QWidget):
         self.age_name = self._combo()
         self.age_name.activated.connect(lambda _i: self.age.setValue(float(self.age_name.currentData() or self.age.value())))
         self._row(g, "Age", self.age_name, "A usual age; the years below can be anything between")
-        self.age = self._spin(1, 90, 25, 1, 0, " years")
+        self.age = self._spin(1, 90, 25, 1, 1, " years")
         self._row(g, "Years", self.age, "1 to 90")
         self.sex = self._combo(("female", "male"))
         self._row(g, "Sex", self.sex)
@@ -591,6 +591,7 @@ class PersonPanel(QWidget):
         self._fill()
         names = [c.name for c in self.win.engine.scene.characters]
         if self.name not in names and self.name is not None or self.name is None and names and self.who.count() == 0:
+            self.cancel()  # a click it waits for was for someone else
             sel = self.win.selected
             self.name, fresh = sel if sel in names else names[0] if names else None, True
         c = self.person()
@@ -814,6 +815,8 @@ class PersonPanel(QWidget):
     # -- what the window tells the page ----------------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
         """A command that changes the scene finished."""
+        if name in ("step", "build", "reset"):  # frames, not edits: nothing here changed
+            return
         mine = name == self.busy
         if mine:
             self.busy = ""
@@ -901,6 +904,7 @@ class PersonPanel(QWidget):
             self.cancel()
             return
         if self.target.currentData() is not None:
+            self.cancel()  # another direction may be waiting for its click
             self._mark(None)
             self._go(command, self.target.currentData())
             return

@@ -816,9 +816,9 @@ def sit(b: Body, was: Acting, seat: np.ndarray, fps: float) -> Acting:
     """Down onto ``seat`` (x, y, height) from standing before it, facing away from it. The feet hang when it is high."""
     z = hips_over(b, float(seat[2]))
     if z > 1.08 * float(was.pel[0, 2]):
-        raise CantMove(f"that seat is {seat[2]:.2f} m high, too high to sit down on")
+        raise CantMove(f"that seat is {max(float(seat[2]), 0.0):.2f} m high, too high to sit down on")
     if z < b.ankle_z + 0.3 * b.leg:
-        raise CantMove(f"that seat is {seat[2]:.2f} m high, too low for the way they sit down")
+        raise CantMove(f"that seat is {max(float(seat[2]), 0.0):.2f} m high, too low for the way they sit down")
     c, cfps = carry(b, "sit_down")
     c = c.at(np.arange(0, (len(c) - 1) * fps / cfps * 1.15 + 1e-6) * cfps / fps / 1.15)
     a = follow(was, c, fps, 0.4)

@@ -244,3 +244,29 @@ def test_a_line_is_said_from_the_playhead(page, monkeypatch):
 def test_every_tab_lies_inside_the_sidebar(empty):
     bar = empty.person_panel.tabs.tabBar()
     assert bar.count() == 5 and bar.tabRect(4).right() <= empty.person_panel.tabs.width()
+
+
+def test_a_waiting_direction_never_goes_to_someone_else_or_keeps_the_mouse(page, monkeypatch):
+    w, p, v, sent = page, page.person_panel, page.viewport, []
+    w.send("create_object", kind="rigid_box", name="box", position=[1, -1, 0.25], half_extents=[0.3, 0.3, 0.25])
+    go(w)
+    p.tabs.setCurrentIndex(3)
+    p.go["character_walk_to"].click()
+    p.target.setCurrentIndex(p.target.findData("box"))
+    monkeypatch.setattr(p, "send", lambda c, word, **a: sent.append((c, a)))
+    p.go["character_turn_to"].click()
+    assert sent[0][0] == "character_turn_to" and sent[0][1]["target"] == "box" and v.on_spot is None and p.asked is None
+    p.target.setCurrentIndex(0)
+    p.go["character_walk_to"].click()
+    assert v.on_spot is not None
+    w.send("delete_object", name="Man")
+    go(w)
+    assert p.name is None and v.on_spot is None and p.asked is None
+
+
+def test_every_named_age_can_be_picked(empty):
+    p = empty.person_panel
+    for i in range(1, p.age_name.count()):
+        p.age_name.setCurrentIndex(i)
+        p.age_name.activated.emit(i)
+        assert p.age.value() == p.age_name.itemData(i) and p.age_name.currentIndex() == i
