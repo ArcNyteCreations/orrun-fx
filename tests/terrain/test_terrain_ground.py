@@ -252,6 +252,23 @@ def test_a_file_from_before_cliff_detail_keeps_its_look():
     assert old.nodes["ground"]["params"]["crags"] == 0.0
 
 
+def test_painted_ground_has_no_cracks():
+    """Field Paint bakes the field coarser than the fine ground: its stones must not be read as sharp edges."""
+    from orrunfx.unified.bricks import BrickStore
+
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 32, "cell": 2.0, "steps": 3, "uplift": 0.0, "base_relief": 1.5})
+    e.create_node("terrain_to_field", "ground", {"size": 8.0, "cell": 0.25, "near": 0.06, "radius": 2.0})
+    e.connect("land", "terrain", "ground", "terrain")
+    f = e.field("ground")
+    assert f.scanned_cell() < 0.0626
+    st = BrickStore.from_field(f, 0.19)
+    assert len(st.levels[0]) and not len(st.levels[0].edge_cell)
+    e.create_node("field_box", "box", {})
+    box = e.field("box")
+    assert box.scanned_cell() == np.inf and len(BrickStore.from_field(box, 0.1).levels[0].edge_cell)
+
+
 def test_scattered_rocks_stand_in_the_ground(hills):
     from orrunfx.rocks import presets as RP
     from orrunfx.rocks.bricks import build
