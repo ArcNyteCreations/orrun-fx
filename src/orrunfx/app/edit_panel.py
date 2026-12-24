@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Edit mode's edit box: the selection, its live readouts, the op it made and the Field Edit op list.
+"""Edit mode's sidebar panel: the selection, its live readouts, the op it made and the Field Edit op list.
 
 It sits on the sidebar's Tool page while Edit mode is on: the title says
 what is selected ("3 faces of hull"), the readouts under it are live values (wall thickness, inside-corner stress,
 size), drawn in signal cyan because they are live data; nothing else in the box is cyan. Under them the active op's
-value scrubs like any edit box field, with a Key button for the Timeline. The op list names every op of the Field
+value scrubs like any field, with a Key button for the Timeline. The op list names every op of the Field
 Edit node with its state as a word and a glyph (never colour alone): ok, moved, red, blocked, off, rolled back.
 A row's menu repairs it (rebind to the nearest feature, disable, move, remove, roll back to here, insert here).
 When an edit turned a primitive into a poly cage (M2), a badge says so and Back to Parametric turns that op off:

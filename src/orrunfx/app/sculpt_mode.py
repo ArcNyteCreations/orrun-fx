@@ -226,6 +226,7 @@ class SculptMode(QObject):
             box.hide()
 
     def _note(self, on: bool) -> None:
+        self.win._refresh_handles()  # they step aside for the brush
         st = getattr(self.win, "stage", None)
         if st is None:
             return

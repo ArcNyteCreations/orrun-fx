@@ -195,3 +195,33 @@ def test_a_scene_saved_without_an_ending_gets_one(app, win, monkeypatch, tmp_pat
     assert (tmp_path / "cake.orrun").exists() and not (tmp_path / "cake").exists()
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
     assert not w.save_scene()
+
+
+def test_search_offers_shapes_first_and_every_node(app, win):
+    from orrunfx.app.palette import rank
+
+    entries = win.palette_entries()
+    assert "Add array node" in {e.title for e in entries}
+    for typed, first in (("cube", "Add cube"), ("sphere", "Add sphere"), ("add plane", "Add plane"), ("torus", "Add torus")):
+        assert (rank(typed, entries)[0].title, rank(typed, entries)[0].category) == (first, "Shape")
+    assert any(e.title == "Add sphere" for e in rank("ball", entries))
+
+
+def test_a_cloth_sheet_drapes_over_a_shape_that_collides(app, win):
+    w = win
+    w.add_shape("field_sphere")
+    settle(app, w)
+    w.autocook_btn.setChecked(False)
+    w.add_object("garment")
+    settle(app, w)
+    assert "Collides" in w.notice_label.text() and "Sphere" in w.notice_label.text()
+    key = next(o["id"] for o in w.engine.list_objects()["objects"] if o["node"])
+    assert w.selected == "cloth1" or w.selected.startswith("cloth")
+    w.ops.collides(key, True)
+    settle(app, w)
+    w.engine.step(16)
+    x = w.engine.sim.solvers["cloth"].positions(w.selected)
+    f = w.engine.field(w.ops.end(key))
+    assert float(f.distance(x).min()) > -0.01  # nothing inside the ball
+    assert float(x[:, 2].max()) > 0.95  # it lies on top
+    assert float(x[:, 2].min()) < 0.95  # and hangs down round it

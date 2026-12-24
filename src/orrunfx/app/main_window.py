@@ -653,7 +653,7 @@ class MainWindow(QMainWindow):
         self.rig_mode = RigMode(self)  # Rig mode (R1): joints on the parts, gizmos to pose, Kinematic or Physical
         self.rig_mode.attach()
         self.rig_panel = None  # its box, made with the Stage frame
-        self.edit_panel = None  # its edit box, made with the Stage frame
+        self.edit_panel = None  # its sidebar panel, made with the Stage frame
         from .sculpt_mode import SculptMode
 
         self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
@@ -836,6 +836,8 @@ class MainWindow(QMainWindow):
         self.add_node_menu.aboutToShow.connect(self._fill_add_node_menu)
         self.act_add_sheet = A("Metal Sheet", lambda: self.add_object("metal_sheet"), None, "mesh_plane",
                                tip="A thin metal sheet that bends and crumples")
+        self.act_add_cloth = A("Cloth Sheet", lambda: self.add_object("garment"), None, "mod_cloth",
+                               tip="A square of cotton, 1.2 m wide, above what is selected: it falls and drapes over what collides")
         self.act_add_wall = A("Breakable Wall", lambda: self.add_object("breakable"), None, "mesh_grid",
                               tip="A wall glued from pieces that break apart when hit")
         self.add_pyro_menu = QMenu("Smoke and Fire")
@@ -891,7 +893,7 @@ class MainWindow(QMainWindow):
         for key, word, art, tip, _params, _up in self.SHAPES:
             self.add_shape_menu.addAction(icon(art), word, lambda k=key: self.add_shape(k)).setToolTip(tip)
         self.add_menu = menu("Add", [self.add_shape_menu, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
-                                     self.act_add_fluid, self.act_add_sheet,
+                                     self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
                                      self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
@@ -2718,13 +2720,13 @@ class MainWindow(QMainWindow):
         # Houdini: a node added with one selected follows it, wired in the same undo step
         self._graph_edit("create_wired_node", type=node_type, name=name, pos=pos, source=wire[0], output=wire[1])
 
-    SHAPES = (("field_box", "Box", "mesh_cube", "A box with sharp or rounded edges", {"size": (1.0, 1.0, 1.0)}, 0.5),
-              ("field_sphere", "Ball", "mesh_uvsphere", "A ball", {"radius": 0.5}, 0.5),
+    SHAPES = (("field_box", "Cube", "mesh_cube", "A cube or box with sharp or rounded edges", {"size": (1.0, 1.0, 1.0)}, 0.5),
+              ("field_sphere", "Sphere", "mesh_uvsphere", "A ball", {"radius": 0.5}, 0.5),
               ("field_cylinder", "Cylinder", "mesh_cylinder", "A round bar, a disc or a wheel", {"radius": 0.5, "height": 1.0}, 0.5),
               ("field_cone", "Cone", "mesh_cone", "A cone, or a tapered bar", {"bottom_radius": 0.5, "top_radius": 0.0, "height": 1.0}, 0.5),
-              ("field_torus", "Ring", "mesh_torus", "A ring (torus)", {"major_radius": 0.4, "minor_radius": 0.1}, 0.1),
+              ("field_torus", "Torus", "mesh_torus", "A ring", {"major_radius": 0.4, "minor_radius": 0.1}, 0.1),
               ("field_capsule", "Capsule", "mesh_capsule", "A bar with round ends", {"length": 0.6, "radius": 0.2}, 0.5),
-              ("floor", "Floor", "mesh_plane", "A flat floor, 10 m wide, its top at ground height", {"size": (10.0, 10.0, 0.1)}, -0.05))
+              ("floor", "Plane", "mesh_plane", "A flat floor, 10 m wide, its top at ground height", {"size": (10.0, 10.0, 0.1)}, -0.05))
 
     def add_shape(self, kind: str) -> None:
         """Add a plain shape as an object of its own, standing on the ground where the camera looks."""
@@ -2797,6 +2799,18 @@ class MainWindow(QMainWindow):
             self.show_props("object")
         self._refresh_handles()
 
+    def _bounds_of_picked(self) -> tuple | None:
+        """(lowest, highest corner) of the picked shape, else None."""
+        import numpy as np
+
+        got = self.ops.current()
+        try:
+            f = self.engine.field(self.ops.end(got[0]), frame=float(self.slider.value())) if got is not None and got[1] else None
+            lo, hi = f.bounds() if f is not None else (np.full(3, np.nan), np.full(3, np.nan))
+        except Exception:  # noqa: BLE001 - it does not cook: the sheet goes over the middle of the floor
+            return None
+        return (lo, hi) if np.all(np.isfinite([lo, hi])) else None
+
     def add_object(self, kind: str) -> None:
         if kind == "rigid_box":
             tank = self.engine.scene.tank
@@ -2805,6 +2819,20 @@ class MainWindow(QMainWindow):
                 self._on_add([c[0], c[1], tank.lo[2] + 0.85 * (tank.hi[2] - tank.lo[2])])
             else:
                 self._on_add([0.0, 0.0, 1.0])
+            return
+        if kind == "garment":
+            name = self._new_name("cloth")
+            box = self._bounds_of_picked()
+            at = [0.0, 0.0, 1.2] if box is None else [(box[0][0] + box[1][0]) / 2, (box[0][1] + box[1][1]) / 2, float(box[1][2]) + 0.3]
+            target = self.slider.value()
+            self.cancel_cook()
+            self.stop()
+            half = 0.6
+            self.send("create_object", kind="garment", name=name, resolution=0.04, sew_time=0.0, panels=[{
+                "name": "sheet", "outline": [[-half, -half], [half, -half], [half, half], [-half, half]],
+                "position": [round(float(x), 4) for x in at], "rotation": [0.0, 0.0, 0.0], "material": "cotton"}])
+            self._select_after = name
+            self._scene_changed(target)
             return
         if kind == "metal_sheet":
             name = self._new_name("plate")
@@ -4760,6 +4788,9 @@ class MainWindow(QMainWindow):
             Entry("Add fluid block node", "Node", lambda: self.add_object("fluid_block"), "Tab"),
             Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
             Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
+            Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
+            *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
+              for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "fluid_block", "breakable")],
             Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
             *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
@@ -5127,6 +5158,8 @@ class MainWindow(QMainWindow):
             self.anim_node = None
             self.selected = self.viewport.selected = None
             self.node_view.select_object(None)
+        if name in ("create_object", "create_pattern", "load_garment_preset") and origin == "UI":
+            self.ops.say_what_passes_through()
         if name == "create_window" and origin == "UI" and isinstance(result, dict):
             self._select_after = result["net"]
         if name in ("add_shape", "duplicate_object") and origin == "UI" and isinstance(result, dict):
@@ -6860,7 +6893,7 @@ class MainWindow(QMainWindow):
     def _stage_lift(self, px: int, animate: bool) -> None:
         """A bottom drawer opened or closed: the shot shifts up above it, or back (Gamma phase 4)."""
         self.viewport.set_view_lift(px, animate)
-        if getattr(self, "sel_layer", None) is not None:  # the marks and the edit box follow the moved shot
+        if getattr(self, "sel_layer", None) is not None:  # the marks follow the moved shot
             self.sel_layer.request_sync()
 
     def _place_handle_bar(self) -> None:
@@ -6887,6 +6920,10 @@ class MainWindow(QMainWindow):
             if k and k in nodes:
                 return k
         return None
+
+    def _brushing(self) -> bool:
+        """Sculpt or Paint mode: a brush works on the shape, and a handle under it would catch the stroke."""
+        return any(getattr(getattr(self, m, None), "active", False) for m in ("sculpt_mode", "paint_mode"))
 
     def set_handle(self, name: str) -> None:
         node = self.handle_target()
@@ -6928,7 +6965,7 @@ class MainWindow(QMainWindow):
         scene = self.engine.scene
         graph = scene.graph
         rig = self.rig.gizmos()  # Pose tool on a selected character: its controls replace node handles
-        node = self.handle_target(graph) if self.handles_on and not rig else None
+        node = self.handle_target(graph) if self.handles_on and not rig and not self._brushing() else None
         gizmos, names, active, t = [], [], None, None
         if node is not None:
             t = graph["nodes"][node]["type"]

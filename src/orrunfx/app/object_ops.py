@@ -38,6 +38,7 @@ class ObjectOps(QObject):
     def __init__(self, win):
         super().__init__(win)
         self.win = win
+        self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
         self.kind: str | None = None  # the move, turn or scale that follows the mouse now
 
     # -- which object ---------------------------------------------------------------------------------
@@ -112,6 +113,15 @@ class ObjectOps(QObject):
     def collides(self, key: str, on: bool, friction: float | None = None) -> None:
         self.win._graph_edit("object_collides", object=key, on=on, **({} if friction is None else {"friction": friction}))
 
+    def say_what_passes_through(self) -> None:
+        """Something simulated was added: which shapes it would fall through, said once a scene."""
+        g = self.graph
+        off = [k for k, r in SO.records(g).items() if r.get("node") in g["nodes"] and "collides" not in r and k not in SO.parents(g)]
+        if off and self._told != (self.win.scene_path,):
+            self._told = (self.win.scene_path,)
+            names = ", ".join(self.label(k) for k in off[:3]) + ("..." if len(off) > 3 else "")
+            self.win.notice(f"It passes through {names} until you tick Collides (select the shape, then Physics in the sidebar)", 9000)
+
     def shown(self, key: str, what: str = "view") -> bool:
         return bool(SO.records(self.graph).get(key, {}).get(what, True))
 
@@ -124,7 +134,7 @@ class ObjectOps(QObject):
         frame = float(w.slider.value())
         if not got[1]:
             w.notice(f"{self.label(got[0])} is moved by the simulation, so its place can't be keyed. Key a shape instead "
-                     "(Add > Box)", 6000)  # fmt: skip
+                     "(Add > Cube)", 6000)  # fmt: skip
             return
         w._graph_edit("key_object", object=got[0], frame=frame, what=what)
         w.notice(f"Keyed {self.label(got[0])}'s {'location, rotation and scale' if what == 'all' else what} at frame {frame:g}", 4000)

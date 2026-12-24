@@ -74,7 +74,7 @@ def at(w, p):
 
 def test_two_shapes_stay_and_the_list_names_them(app, w):
     a, b = add(app, w, "field_box"), add(app, w, "field_sphere")
-    assert rows(w) == {a: "Box", b: "Ball"}
+    assert rows(w) == {a: "Cube", b: "Sphere"}
     assert w._shape_items()[b].isSelected() and not w._shape_items()[a].isSelected()
     assert len(w.viewport.shown_fields()) == 2, "both are drawn"
     assert w.stage.side_page() == "Lens", "its settings show in the sidebar"
@@ -242,7 +242,7 @@ def test_undo_history_goes_back_several_steps(app, w):
     add(app, w, "field_box")
     add(app, w, "field_sphere")
     m = w.undo_history()
-    assert [a.text() for a in m.actions()][:2] == ["Undo add Ball", "Undo add Box"]
+    assert [a.text() for a in m.actions()][:2] == ["Undo add Sphere", "Undo add Cube"]
     m.actions()[1].trigger()
     m.close()
     settle(app, w)

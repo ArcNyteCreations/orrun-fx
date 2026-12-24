@@ -173,7 +173,7 @@ class ViewportControls:
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
         # Stage (Gamma phase 3): on_hover(name | None) when the object under the mouse changes; on_painted() after
-        # every frame drawn, so the selection marks and the edit box follow the camera and the sim
+        # every frame drawn, so the selection marks follow the camera and the sim
         self.on_hover = self.on_painted = None
         self._hover_name: str | None = None
         # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
@@ -1357,7 +1357,7 @@ class ViewportControls:
         return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
 
     def _keep_anchor(self, name, o, d) -> None:
-        """Remember where the click met the object (bible v3: the edit box's x-ray leader starts there), as an
+        """Remember where the click met the object, as an
         offset from the middle of its box so it rides along when the object moves."""
         self._anchor = None
         if name is None:
@@ -1393,7 +1393,7 @@ class ViewportControls:
         return QPointF(x0 + float(xy[0][0]), float(xy[0][1]))
 
     def frame_object(self, name: str) -> bool:
-        """Frame one object (the edit box's Frame); False when it has no shape in this frame."""
+        """Frame one object (Frame Selected); False when it has no shape in this frame."""
         pts = self.object_corners(name)
         if pts is None:
             return False
