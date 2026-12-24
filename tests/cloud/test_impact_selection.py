@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -136,3 +140,23 @@ def test_test_data_runs_the_tests_that_name_it(repo):
 def test_changed_lines_from_a_patch():
     patch = "@@ -10,3 +10,4 @@ def f():\n a\n-b\n+c\n+d\n e\n\\ No newline at end of file\n"
     assert ti._changed_lines(patch) == [11, 11, 12]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on Linux")
+@pytest.mark.parametrize("event", ["merge_group", "pull_request"])
+def test_a_change_whose_files_cannot_be_listed_runs_every_test(tmp_path, event):
+    """A queue compare over 300 files (PR 703) failed the step, and with it the queue run, instead."""
+    yaml = pytest.importorskip("yaml")
+    root = Path(__file__).resolve().parents[2]
+    jobs = yaml.safe_load((root / ".github/workflows/tests.yml").read_text(encoding="utf-8"))["jobs"]
+    run = next(s["run"] for j in jobs.values() for s in j.get("steps", []) if s.get("id") == "impact")
+    run = re.sub(r"\$\{\{ *(.*?) *\}\}", lambda m: event if m[1] == "github.event_name" else "x", run)
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\necho 'error: too many files' >&2\nexit 1\n")
+    gh.chmod(0o755)
+    out = tmp_path / "out"
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
+           "RUNNER_TEMP": str(tmp_path), "DEPS_ACTIONS": "false"}
+    r = subprocess.run(["bash", "-e", "-c", run], env=env, cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert out.read_text() == "tests=all\n"

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Icons: Blender's GPL icon set (see icons/blender/README.md), tinted with theme colours."""
+"""Icons: Blender's GPL icon set (see icons/blender/README.md) and a few of our own (icons/orrun), tinted with
+theme colours."""
 
 from __future__ import annotations
 
@@ -13,10 +14,11 @@ from PySide6.QtSvg import QSvgRenderer
 from .theme import TOKENS
 
 ICON_DIR = Path(__file__).parent / "icons" / "blender"
+OWN_DIR = Path(__file__).parent / "icons" / "orrun"  # tools Blender draws as coloured art, and view controls
 
 
 def available() -> list[str]:
-    return sorted(p.stem for p in ICON_DIR.glob("*.svg"))
+    return sorted(p.stem for d in (ICON_DIR, OWN_DIR) for p in d.glob("*.svg"))
 
 
 def pixmap(name: str, colour: str, size: int = 16, ratio: float = 2.0) -> QPixmap:
@@ -28,6 +30,8 @@ def pixmap(name: str, colour: str, size: int = 16, ratio: float = 2.0) -> QPixma
 @lru_cache(maxsize=512)
 def _pixmap(name: str, colour: str, size: int, ratio: float) -> QPixmap:
     path = ICON_DIR / f"{name}.svg"
+    if not path.exists():
+        path = OWN_DIR / f"{name}.svg"
     if not path.exists():
         raise KeyError(f"no icon named {name!r}")
     px = round(size * ratio)

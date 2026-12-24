@@ -831,7 +831,7 @@ class ZozoClothSolver:
         if not np.all((shrink >= 0.3) & (shrink <= 1.5)):
             raise ValueError(f"garment {g.name!r}: shrink {shrink.tolist()} is outside 0.3 to 1.5")
         shrinks = bool(np.any(shrink != 1.0))
-        fabrics = [mats.sheet(p.material) for p in g.panels]
+        fabrics = [mats.of_panel(p) for p in g.panels]
         needs_uv = shrinks or any(f.bend_weft_scale != f.bend_warp_scale for f in fabrics)
         if g.pressure:
             if g.pressure < 0:

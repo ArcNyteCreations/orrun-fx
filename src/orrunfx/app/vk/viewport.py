@@ -530,13 +530,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for i, b in enumerate(self.scene.rigid_boxes):
             if b.name in self.undrawn:
                 continue
-            xf = bodies[i] if bodies is not None and i < len(bodies) else np.array([*b.position, 0, 0, 0, 1.0])
+            xf = bodies[i] if bodies is not None and i < len(bodies) else np.array(b.start_pose())
             m = np.eye(4)
             m[:3, :3] = quat_to_matrix(xf[3:]) * np.array(b.half_extents)
             m[:3, 3] = xf[:3]
             off = self.ghost_offset(b.name)
             if off is not None:
                 m[:3, 3] = m[:3, 3] + off
+            if self.ghost_form is not None and self.ghost_form[0] == b.name:  # R or S: it follows the mouse
+                m[:3, :3] = self.ghost_form[1] @ m[:3, :3] * self.ghost_form[2]
             out.append((b.name, m))
         return out
 
@@ -550,7 +552,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             return
         v, n = self._cube
         for name, m in self._boxes():
-            self._mesh(v, n, base=self._colour(base, "rigid", name), model=m, keep=("cube", (v, n)),
+            self._mesh(v, n, base=self._colour(self.object_rgb(name, base), "rigid", name), model=m, keep=("cube", (v, n)), **self._film_look(name),
                        thermal=("rigid:" + name, np.asarray(v) @ m[:3, :3].T + m[:3, 3]) if self.shading == "heatmap" else None)
 
     def _piece_meshes(self, b, mine, serial):
@@ -654,10 +656,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for name, (pts, tris) in sheets.items():
             if name in self.undrawn:
                 continue
-            base = SHEET_METAL
+            base = self.object_rgb(name, SHEET_METAL)
             if name == self.selected:
                 base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-            steel = self._film_material("sheet_steel")
+            steel = self._film_look(name) or self._film_material("sheet_steel")
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                        base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
 
@@ -758,14 +760,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
                     continue
-                base = ClothV.shade_rgb(fabric)
+                base = self.object_rgb(name, ClothV.shade_rgb(fabric))
                 if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
                 self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
-                           **self._film_material(fabric, "cotton"))
+                           **(self._film_look(name) or self._film_material(fabric, "cotton")))
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue
@@ -807,10 +809,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_field(self) -> bool:
         live = self.traced_field()
-        if live is None:
-            return False
-        self._trace(live, _rgb("geo.display"), "geo")
-        return True
+        for lv in (live, *self.overlay_object_fields):
+            if lv is not None:
+                self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
+        return live is not None
 
     def _trace(self, live, display, kind: str, look=None) -> None:
         """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""
@@ -979,7 +981,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._drop_cached("overlay_faces")
             return
         nrm = O.shading_normals(m)
-        display = _rgb("geo.display")
+        display = self.object_rgb(m.label, _rgb("geo.display"))
         st = self._mesh_state
         if not st.blend and not st.wire and self._film is None:
             st = State(bias=1.0)  # edges drawn later sit on top of the faces
@@ -1127,6 +1129,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._thick(rungs, (rr, rg, rb, alpha * 0.85), 1.5, depth=depth)
 
     def _draw_handles(self):
+        if self.plain:
+            return
         self.follow_handles()
         for g in self.handles:
             if g.node in self.unseen:
@@ -1227,6 +1231,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return True
 
     # -- Lit ---------------------------------------------------------------------------------------------------
+    def _film_look(self, name: str) -> dict:
+        """Roughness and metalness of an object's own look for the Lit pass ({}: it has none, or outside Lit)."""
+        d = self.object_material(name) if self._film is not None and self._film_pass is not None else None
+        return {} if d is None else {"rough": d["roughness"], "metallic": d["metallic"]}
+
     def _film_material(self, name, fallback=None) -> dict:
         """Roughness and metalness of a library material for the Lit pass ({} outside Lit)."""
         if self._film is None or self._film_pass is None:
@@ -1304,6 +1313,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (w, h)
+        if not self.floor_seen():  # the floor has the grid on it; without it the see-through one shows where it was
+            self._paint_grid()
         tank = self.scene.tank if self.scene is not None else None
         if tank is not None and self.show_tank:
             lo, hi = np.array(tank.lo, float), np.array(tank.hi, float)
@@ -1445,7 +1456,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
         return bool(len(self.views()) > 1 or self.looking_through() or self.side_cameras or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
-                    or self.rendered_status())
+                    or self.rendered_status() or (self.picture_ratio is not None and self.picture_ratio()))
 
     def rendered_status(self) -> str | None:
         """The line over Rendered while its scene is prepared, or why it couldn't start (None otherwise)."""
@@ -1530,6 +1541,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if e.key() == Qt.Key.Key_Escape and self.cancel_rendered():
             return
         if self.groom_key(e) or self.cloth_key(e):
+            return
+        if self.on_view_key is not None and self.on_view_key(e):
             return
         if e.key() == Qt.Key.Key_F:
             self.frame_all()

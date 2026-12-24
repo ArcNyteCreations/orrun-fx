@@ -127,7 +127,7 @@ def ground_of(G: dict, on: str = "surface", box=None, detail: float = 0.5, maps=
             raise ScatterError("'terrain' needs a terrain wire")
         if on != "surface":
             raise ScatterError("a terrain only has a surface to scatter on")
-        return Land(t, box, detail, maps)
+        return Land(t, box, detail, maps, getattr(t, "stand", None))  # (Terrain To Field Model knows its finer ground)
     if g is None:
         raise ScatterError("nothing to stand on: wire a terrain or a surface in")
     g = I.real(g)

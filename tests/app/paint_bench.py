@@ -181,7 +181,7 @@ def main() -> dict:
     start = json.dumps(w.engine.scene.graph, sort_keys=True)
     steps_before = len(w.engine.get_history()["undo"])
     w.stage.set_note("Empty scene · stale")  # what the Stage said before the object was made
-    w.stage.mode_buttons["paint"].click()
+    w.stage.mode_actions["paint"].trigger()
     inputs.append("mode row: Paint")
     wait(w)
     pm = w.paint_mode

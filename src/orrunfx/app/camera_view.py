@@ -14,6 +14,7 @@ from ..core import render_options as RO
 from ..core import view_options as VO
 from ..core.nodegraph import GraphError
 from ..core.render_camera import camera_at, camera_of
+from .final_render import render_shape
 from .shot_view import ShotCamera
 
 IN_USE = ""  # look through whichever camera the shot uses, cuts included
@@ -194,20 +195,34 @@ class CameraView:
         args = {"camera": node, "eye": [round(float(x), 5) for x in cam.eye()], "target": [round(float(x), 5) for x in cam.target]}
         self.win.send("aim_camera", **args, frame=self.frame())
 
+    def place(self, node: str) -> None:
+        """Put a camera where the view is, turned to the middle of what a render of the view takes."""
+        w, h = render_shape(self.scene)
+        at = self.vp.view_aim(w / h)
+        self.win.send("aim_camera", camera=node, eye=at["eye"], target=at["target"], frame=self.frame())
+
     def view_to_camera(self) -> None:
         """Ctrl+Alt+Numpad 0: put the camera where the view is now; with no camera, make one there."""
         v = self.vp
-        cam = v.free_camera if v.looking_through() else v.camera
+        w, h = render_shape(self.scene)
+        at = v.view_aim(w / h)
         known = self.cameras()
         use = self.through or camera_of(self.scene, self.frame()) or next(iter(known), "")
         self.through = IN_USE
         if use:
-            self._aim(use, cam)
+            self.place(use)
             if not camera_of(self.scene, self.frame()):
                 self.win.send("use_camera", camera=use)
         else:
-            self.win.send("create_camera", eye=[round(float(x), 5) for x in cam.eye()], target=[round(float(x), 5) for x in cam.target],
-                          fov=round(math.degrees(cam.fov), 3))
+            self.win.send("create_camera", **at)
+
+    def add(self) -> None:
+        """Add > Camera: a new camera that sees what the view shows now, and look through it."""
+        w, h = render_shape(self.scene)
+        self.show_new = True
+        self.win.send("create_camera", **self.vp.view_aim(w / h))
+
+    show_new = False  # the next camera made is looked through: a person asked for it here
 
     def _moved(self, shot, orbit, final: bool) -> None:
         """With the lock on: the camera follows the drag, and its place is set once it ends."""
@@ -260,6 +275,9 @@ class CameraView:
         if name in ("new_scene", "load_scene"):
             self.through, self._path_key = None, ()
             self.vp.look_through(None)
+        if name == "create_camera" and self.show_new and isinstance(result, dict):
+            self.show_new, self.through = False, result["camera"]
+            self.win.notice(f"Looking through {result['name']}. Orbit to leave it, Numpad 0 to come back", 6000)
         self.sync()
         self._told()
 

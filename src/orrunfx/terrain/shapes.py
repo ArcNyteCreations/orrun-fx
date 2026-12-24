@@ -34,6 +34,10 @@ def shape_profile(s: dict, x, y) -> np.ndarray:
     H = float(s["height"])
     ddx = np.asarray(x, np.float64) - cx
     ddy = np.asarray(y, np.float64) - cy
+    rag = float(s.get("ragged", 0.0))
+    if rag > 0:  # a natural outline: bays and spurs of every size, each place its own
+        salt = int(abs(cx) * 7 + abs(cy) * 13) % 9973
+        ddx, ddy = (d + rag * 0.55 * R * fbm(x, y, salt, 0.75 * R, 5, gain=0.55, salt=n) for d, n in ((ddx, 2101), (ddy, 2201)))
     r = np.sqrt(ddx * ddx + ddy * ddy)
     u = r / R
     k = s["shape"]

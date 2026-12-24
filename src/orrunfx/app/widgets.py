@@ -8,11 +8,16 @@ import re
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QAbstractSpinBox,
+    QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
+    QSlider,
     QStyle,
     QStyleOptionComboBox,
     QToolButton,
@@ -319,3 +324,24 @@ class LinesEdit(QPlainTextEdit):
             self.commit()
             return
         super().keyPressEvent(e)
+
+
+class WheelScrolls(QObject):
+    """The wheel over a number, a list or a slider in a scrolling panel scrolls the panel and never changes the value
+    (Ctrl+wheel does), as in Blender: a scroll down the sidebar must not edit what passes under the mouse."""
+
+    def eventFilter(self, obj, e) -> bool:
+        if e.type() != QEvent.Type.Wheel or e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            return False
+        field = obj.parent() if isinstance(obj, QLineEdit) else obj
+        if not isinstance(field, (QAbstractSpinBox, QComboBox, QSlider)):
+            return False
+        area = field.parentWidget()
+        while area is not None and not isinstance(area, QAbstractScrollArea):
+            area = area.parentWidget()
+        if area is None:
+            return False
+        bar = area.verticalScrollBar()
+        if bar.maximum() > bar.minimum():
+            QApplication.sendEvent(bar, e)
+        return True

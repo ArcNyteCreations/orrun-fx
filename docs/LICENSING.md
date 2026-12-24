@@ -81,7 +81,10 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 11. **People** (`src/orrunfx/character/data`, NOTICE.md there): body, age and face shapes by the MakeHuman team and its ARKit
    face set, all CC0-1.0; the standing motion is cut from the 100STYLE dataset (Ian Mason, Sebastian Starke, Taku Komura;
    CC-BY-4.0, credited in `motions.json`, which `list_character_motions` shows). The NOTICE ships in the app.
-12. **Ready motions** (`src/orrunfx/character/data/motions/shelf.*`, same NOTICE): walks, runs and standing idles from 100STYLE
+12. **Stars and the Moon** (`experimental/orrun-render/src/orrunrender/data`): the Moon from NASA's CGI Moon Kit (public domain);
+   `stars.npz`: positions, brightness and colours from the d3-celestial
+   catalogue (BSD-3-Clause, Olaf Frohn). The `NOTICE.md` beside it holds the licence and ships in the app.
+13. **Ready motions** (`src/orrunfx/character/data/motions/shelf.*`, same NOTICE): walks, runs and standing idles from 100STYLE
    (CC-BY-4.0, credited); actions from the CMU Graphics Lab Motion Capture Database, free for all uses, commercial products
    included, but the motion data itself may not be resold, converted or not. So nobody may sell the shelf file on its own.
    The hug is ours.

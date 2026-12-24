@@ -21,6 +21,7 @@ from ..destruction.rebar import GROUP as REBAR
 from ..destruction.rebar import LOOSE, STRETCH
 from ..rigid.bonds import BondTable
 from ..rigid.core import GONE, MAX_EVENTS, WAITS, Part, Plane, RigidCore
+from ..rigid.field_parts import field_statics
 from ..rigid.hull import box, convex_hull
 from ..rigid.sleep import SlangRigidSleep, island_labels
 from ..scene.scene import Scene
@@ -132,7 +133,7 @@ class SlangRigidSolver:
             weld = getattr(o, "weld", "")
             if weld and (weld not in index or getattr(boxes[index[weld]], "weld", "")):
                 raise ValueError(f"rigid box {o.name!r} is welded to {weld!r}, which is not a free rigid box")
-            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, velocity=o.velocity,
+            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, rotation=np.array(o.start_turn()), velocity=o.velocity,
                               asleep=len(parts) if o.asleep else -1, **_motion(o, o.friction)))
             self._com.append(np.zeros(3))
             half.append(list(o.half_extents))
@@ -172,7 +173,7 @@ class SlangRigidSolver:
         self._easy = table is None and n > 0 and not (fine or rounds) and bool(mass.max() <= LIKE_MASSES * mass.min())
         if self._easy:
             iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
-        self.core = RigidCore(parts, ground_statics(scene), table, skip, self._gravity, iterations, room=room,
+        self.core = RigidCore(parts, ground_statics(scene) + field_statics(scene), table, skip, self._gravity, iterations, room=room,
                               bond_room=BONDS_PER_BODY * room, yields=any(br.bend > 0 for br, _ in again))
         self._com = np.array(self._com, float).reshape(-1, 3)
         self._half = np.array(half, np.float32).reshape(-1, 3)
@@ -377,7 +378,7 @@ class SlangRigidSolver:
         from ..destruction import build as D
         from ..destruction import joints as J
 
-        parts = {o.name: [J.box_part(i, o.position, o.half_extents)] for i, o in enumerate(boxes)
+        parts = {o.name: [J.box_part(i, o.position, o.half_extents, o.start_turn())] for i, o in enumerate(boxes)
                  if o in scene.rigid_boxes}
         for built in self.breakables:
             parts[built.name] = [J.hull_part(built.first_body + p.index, p.hull_vertices + p.centre)

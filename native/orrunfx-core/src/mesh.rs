@@ -21,8 +21,8 @@ struct Node {
 }
 
 pub struct Mesh {
-    v: Vec<[f64; 3]>,
-    t: Vec<[u32; 3]>,
+    pub(crate) v: Vec<[f64; 3]>,
+    pub(crate) t: Vec<[u32; 3]>,
     /// unit face normals, edge pseudonormals per triangle edge (v0v1, v1v2, v2v0), vertex pseudonormals
     fnrm: Vec<[f64; 3]>,
     enrm: Vec<[[f64; 3]; 3]>,

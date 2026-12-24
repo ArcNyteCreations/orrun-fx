@@ -36,6 +36,7 @@ else reads that list:
 | `oidn` | Intel Open Image Denoise 2.5.1 (RenderKit/oidn release): `OpenImageDenoise` + core, CPU, CUDA and HIP devices, oneTBB | film mode's denoiser (`orrunrender.oidn`, `FilmRenderer.denoised`): a clean picture from a few dozen samples a pixel, guided by the first hit's albedo and normal (`ORRUNFX_OIDN_DIR`) | Apache-2.0 | inside the installer (Windows); a download on Linux | 57 MB download (Windows), 67 MB (Linux); about 70 MB installed |
 | `hdri-overcast` | Kloofendal Overcast (Pure Sky) 2k, Radiance .hdr (Poly Haven, Greg Zaal) | film mode's default HDRI world (`orrunrender.envmap.default_hdri`, `Scene.set_env_map`): soft outdoor light for photographic look checks (`ORRUNFX_HDRI_DIR`) | CC0-1.0 | inside the installer | 4.3 MB |
 | `hdri-set` | Kloofendal 48d Partly Cloudy (Pure Sky), Qwantani Dusk 2 (Pure Sky), Studio Small 09, Photo Studio Loft Hall; 2k Radiance .hdr (Poly Haven: Greg Zaal, Jarod Guest, Sergej Majboroda) | the lighting presets' HDRI worlds (`orrunfx.look.lighting.HDRIS`; partly cloudy, dusk, small studio, loft studio; `ORRUNFX_HDRI_DIR`) | CC0-1.0 | downloaded on demand | 22.8 MB |
+| `ground-textures` | 15 photo-scanned surfaces and 2 whole cliff faces, 2k JPEG colour, normal, roughness and height (Poly Haven) | what terrain and rocks are made of, drawn and built into their bricks as real depth (`orrunrender.ground`, `ORRUNFX_GROUND_DIR`); without them plain procedural ones of the same colour | CC0-1.0 | downloaded on demand | 155 MB |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
 manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
@@ -68,7 +69,7 @@ Orrun Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH
 runs the trained network with numpy, so users never download PyTorch for it. The weights are ours; they get
 an entry here (shipped inside the installer) in the change that first ships them.
 
-Not yet in the list, because no code uses them yet: Audio2Face-3D and the other models in the film audio
+Not yet in the list, because no code uses them yet: the other models in the film audio
 plan. Each gets an entry in the same change that starts using it.
 
 **Python tools** (`source = "python-tool"`): the audio tools pin clashing PyTorch versions, so each gets
@@ -92,6 +93,10 @@ before 0.1 (owner decision): the AI character painter will run its chosen model 
 Poly Haven and ambientCG (both CC0) and downloads a material's maps only when someone picks it, into
 `~/.orrunfx/paint/library` (`ORRUNFX_PAINT_LIBRARY` overrides). Nothing is fetched before that. The code is
 `orrunfx.paint.library`, under `[network]` in `components.toml`.
+
+**Ready-made models** (Library > Models: furniture, household things, tools, food, building parts) are content too: CC0 models from Poly
+Haven and Grab3D (animals and monsters), listed with every file's address, size and sha256 in `src/orrunfx/library/props.json`. One is downloaded when it is first placed, into
+`orrun-fx/models` in the app data folder (`ORRUNFX_PROPS_DIR` overrides). The code is `orrunfx.library.props`.
 
 ## Where things go
 

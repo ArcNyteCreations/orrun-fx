@@ -47,7 +47,7 @@ def _model(name: str):
             import torch
             from qwen_tts import Qwen3TTSModel
         except ImportError as e:
-            raise TTSError("Qwen3-TTS is not installed: pip install qwen-tts (needs a CUDA GPU)") from e
+            raise TTSError("Qwen3-TTS is not installed: orrunfx-components install qwen3-tts, or pip install qwen-tts (needs a CUDA GPU)") from e
         kw = {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
         _MODELS[name] = Qwen3TTSModel.from_pretrained(_source(name), **kw)
     return _MODELS[name]

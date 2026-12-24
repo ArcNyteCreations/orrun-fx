@@ -19,6 +19,7 @@ until animated meshes and mocap come in).
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import time
@@ -141,6 +142,7 @@ class RigidBox:
     solver: str = "rigid"
     sound_material: str = "auto"  # acoustic material for the sound engine; auto = nearest by density
     weld: str = ""  # name of another rigid box this one is welded to (they move as one solid)
+    rotation: Vec3 = (0.0, 0.0, 0.0)  # XYZ Euler, degrees, when the shot starts
     # how it moves and meets others (Slang rigid solver; docs/DESTRUCTION.md, "Next to Blender")
     friction: float = 0.5
     bounce: float = 0.0  # share of the speed it comes back with; of two, the bouncier decides
@@ -148,6 +150,17 @@ class RigidBox:
     move_damping: float = 0.0  # share of its speed it loses each second
     turn_damping: float = 0.0  # share of its spin it loses each second
     asleep: bool = False  # at rest, whatever holds it up, until something touches it
+
+    def start_turn(self) -> tuple[float, float, float, float]:
+        """Its turn when the shot starts, as a quaternion (x, y, z, w)."""
+        x, y, z = (math.radians(a) / 2.0 for a in self.rotation)
+        cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+        return (sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz, cx * cy * sz - sx * sy * cz,
+                cx * cy * cz + sx * sy * sz)
+
+    def start_pose(self) -> tuple[float, ...]:
+        """Where it is when the shot starts: position, then quaternion (x, y, z, w)."""
+        return (*self.position, *self.start_turn())
 
 
 @dataclass
@@ -281,6 +294,7 @@ class Panel:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     wrap_radius: float = 0.0
     material: str = "cotton"
+    stiffness: float = 1.0  # how many times its fabric's own stiffness against bending
     cone_apex: float | None = None
     rings: list[tuple[float, ...]] | None = None
     spine: list[tuple[float, float, float, float]] | None = None
@@ -575,6 +589,7 @@ class FieldCollider:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     keys: list[Keyframe] = field(default_factory=list)
     solver: str = "field"
+    solid: bool = False  # rigid bodies stop at it too, where it is at the first frame (an object's Collides switch)
 
 
 @dataclass
@@ -699,7 +714,7 @@ class Character:
     layers: list[dict] = field(default_factory=list)
     contacts: list[dict] = field(default_factory=list)
     live: list[dict] = field(default_factory=list)
-    # format 36 (docs/plans/talking-character.md): lines the character says, [{name, sound (a WAV), start (frame at
+    # format 37 (docs/plans/talking-character.md): lines the character says, [{name, sound (a WAV), start (frame at
     # ``fps``), volume, text}]; the face that goes with one is the layer of the same name
     speech: list[dict] = field(default_factory=list)
     # and the hair on a person's head, as numbers (character.hairdo.settings_of); {}: none

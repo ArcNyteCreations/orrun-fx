@@ -43,19 +43,21 @@ def build(speak: bool = False, light: str = "golden_hour", skin_mm: float = 0.0,
 def main() -> None:
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("out", type=Path)
-    a.add_argument("--stills", default="", help="frames to render as pictures instead of the video")
+    a.add_argument("--stills", default="", help="frames to render as pictures instead of the video (0,70,100-102)")
+    a.add_argument("--size", default="1280x720")
     a.add_argument("--spp", type=int, default=64)
     a.add_argument("--light", default="golden_hour")
     a.add_argument("--speak", action="store_true")
     a = a.parse_args()
     t = time.time()
     e = build(a.speak, a.light)
+    width, height = map(int, a.size.split("x"))
+    e.set_render_settings(width=width, height=height)
     a.out.mkdir(parents=True, exist_ok=True)
     e.save_scene(str(a.out / "talking_girl.orrun"))
     print(f"scene {time.time() - t:.0f} s", flush=True)
     if a.stills:
-        for f in a.stills.split(","):
-            print(e.render_final(f, str((a.out / f"{a.light}_{f}.png").resolve()), spp=a.spp), flush=True)
+        print(e.render_final(a.stills, str((a.out / f"{a.light}_####.png").resolve()), spp=a.spp), flush=True)
     else:
         print(e.render_final(f"0-{FRAMES - 1}", str((a.out / "talking_girl.mp4").resolve()), spp=a.spp), flush=True)
     print(f"all {time.time() - t:.0f} s", flush=True)

@@ -20,11 +20,12 @@ binding system.
   operations in the same order, with no fused multiply-add (Rust never contracts `a * b + c` on its own).
   `tests/core/test_native.py` compares them with `np.array_equal`.
 - **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
-  - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
+  - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but the few below.
   - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
     says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
     below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
-    order depends on the CPU, so no fixed order gives its bits; "Brick core" below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+    order depends on the CPU, so no fixed order gives its bits; "Brick core" below) and `cliff_cut` (terrain cliffs: the twin turns points with a BLAS
+    matmul and mixes 32-bit grid values into 64-bit sums a whole array at a time; they agree to 1e-6 m). A new kernel joins this tier only when same bits would cost its speed, and says why here.
   Twins run only where `native.twins_allowed()`: in tests (pytest loaded, or `ORRUNFX_ALLOW_TWINS=1`, which
   tests/conftest.py sets for the worker processes a test starts) or when `ORRUNFX_NATIVE=0` asks for them.
   Anywhere else a missing or too-old wheel raises `NativeCoreMissing` at the first kernel call (owner 2026-12-21:
@@ -145,6 +146,10 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `winding_inside` (500 points, 40k triangles) | `fracture.winding_inside` (fracture seeds); same answers off the surface | 66 vs 4762 ms |
 | `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
 | `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
+| `rock_waves` (1M points, 4 octaves) | `rocks.noise` (rocks and terrain cliffs) | 125 vs 1561 ms |
+| `ground_heights` (1M points, 2048 and 1024 px levels) | `look.ground.layer_height` (texture depth in terrain and rocks); within rounding | 102 vs 1151 ms |
+| `phasor_sums` (1M points) | `terrain.phasor` (ravines) | 114 vs 2269 ms |
+| `cliff_cut` (200k points near a wall) | `terrain.cliffs.carve` (terrain cliffs); within rounding | 115 vs 402 ms |
 | `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints

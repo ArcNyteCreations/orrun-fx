@@ -50,6 +50,7 @@ from ..library import sources as SRC
 from ..library import store as S
 from ..library.commands import MODELS, SKIES, uses_in
 from ..library.files import size_text
+from ..library.props import bytes_of
 from . import icons
 from .glass_tokens import qcolor
 from .theme import TOKENS
@@ -345,6 +346,12 @@ class LibraryPanel(QWidget):
         c.addLayout(row)
         self.card.hide()
         lay.addWidget(self.card)
+        self.library_missing_btn = _tool("libraryMissing", "", "Download the models that this scene uses and this computer lacks", self.get_missing)
+        self.library_missing_btn.hide()
+        lay.addWidget(self.library_missing_btn)
+        self.look_missing = QTimer(self)  # (a scene may open while the drawer is)
+        self.look_missing.setInterval(1500)
+        self.look_missing.timeout.connect(self._show_missing)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
@@ -416,6 +423,12 @@ class LibraryPanel(QWidget):
     def showEvent(self, e) -> None:  # noqa: N802
         super().showEvent(e)
         self.reload()
+        self._show_missing()
+        self.look_missing.start()
+
+    def hideEvent(self, e) -> None:  # noqa: N802
+        super().hideEvent(e)
+        self.look_missing.stop()
 
     def reload(self) -> None:
         """Read what changed in the library's folders (another program or an agent may have saved), then list again."""
@@ -569,9 +582,9 @@ class LibraryPanel(QWidget):
         if r["tags"]:
             lines.append("Tags: " + ", ".join(r["tags"][:10]))
         self.version.clear()
-        web = r["ref"].startswith("web:")
+        web = r["ref"].startswith(("web:", "prop:"))  # fetched when it is used
         if web:
-            lines.append(f"{r['size_m']:g} m across" + (" · downloaded" if r["here"] else ""))
+            lines.append((f"{r['size_m']:g} m across" if "size_m" in r else size_text(bytes_of(r["ref"][5:], self.res.currentText()))) + (" · downloaded" if r["here"] else ""))
         if r["saved"]:
             try:
                 a = S.get(r["ref"][6:])
@@ -675,17 +688,19 @@ class LibraryPanel(QWidget):
         elif prefix == "start":
             w.load_preset(key)
             S.used(ref)
+        elif prefix == "prop":
+            self._download(ref, key, "", position)
         else:
             args = {"ref": ref} if position is None else {"ref": ref, "position": [float(x) for x in position]}
             w.cancel_cook()
             w.stop()
             w.send_args("library_place", args)
 
-    def _download(self, ref: str, key: str, node: str) -> None:
+    def _download(self, ref: str, key: str, node: str, position: list[float] | None = None) -> None:
         if self.busy:
             self.says.setText("One download at a time: the last one is still coming")
             return
-        site, name = key.split("/", 1)
+        site, _, name = key.rpartition("/")
         res = self.res.currentText()
         self.busy = ref
         self.bar.setValue(0)
@@ -695,22 +710,78 @@ class LibraryPanel(QWidget):
 
         def get():
             from ..paint import library as L
+            from ..library import props as P
+
+            def moved(d, t):
+                self.results.post(self.bar.setValue, int(1000 * d / t) if t else 0)
 
             try:
-                L.fetch(site, name, res, lambda d, t: self.results.post(self.bar.setValue, int(1000 * d / t) if t else 0),
-                        self.stop)
-                self.results.post(self._fetched, ref, node, res, "")
+                if site:
+                    L.fetch(site, name, res, moved, self.stop)
+                else:
+                    P.fetch(name, res, moved, self.stop)
+                self.results.post(self._fetched, ref, node, res, "", position)
             except Exception as e:  # noqa: BLE001 - said in the panel
-                self.results.post(self._fetched, ref, node, res, str(e))
+                self.results.post(self._fetched, ref, node, res, str(e), position)
 
         self.pool.submit(get)
 
-    def _fetched(self, ref: str, node: str, res: str, error: str) -> None:
+    def _missing(self) -> list[tuple[str, str]]:
+        from ..library import props as P
+
+        return P.missing(self.win.engine.scene.graph)
+
+    def _show_missing(self) -> None:
+        n = len(self._missing())
+        self.library_missing_btn.setText(f"Get {n} missing model{'' if n == 1 else 's'}")
+        self.library_missing_btn.setVisible(n > 0 and not self.busy)
+
+    def get_missing(self) -> None:
+        """Download what the open scene uses and this computer lacks, one after the other; the shot then shows it."""
+        from ..library import props as P
+
+        want = self._missing()
+        if not want or self.busy:
+            return
+        self.busy = "missing"
+        self.bar.setValue(0)
+        self.bar.show()
+        self._show_missing()
+
+        def get():
+            error = ""
+            for i, (key, res) in enumerate(want):
+                self.results.post(self.says.setText, f"Getting {P.prop(key)['name']} ({i + 1} of {len(want)})…")
+                try:
+                    P.fetch(key, res, lambda d, t, i=i: self.results.post(self.bar.setValue, int(1000 * (i + d / t) / len(want)) if t else 0), self.stop)
+                except Exception as e:  # noqa: BLE001 - said in the panel
+                    error = str(e)
+                if self.stop.is_set():
+                    return
+            self.results.post(self._got_missing, error)
+
+        self.pool.submit(get)
+
+    def _got_missing(self, error: str) -> None:
+        self.busy = ""
+        self.bar.hide()
+        self._picked()
+        self._show_missing()
+        self.says.setText(error or "This scene has all its models")
+        self.win._refresh_scene()  # its nodes cook again: which files are here is in their key
+
+    def _fetched(self, ref: str, node: str, res: str, error: str, position: list[float] | None = None) -> None:
         self.busy = ""
         self.bar.hide()
         self._picked()
         if error:
             self.says.setText(error)
+            return
+        if ref.startswith("prop:"):
+            self.says.setText("")
+            self.win.cancel_cook()
+            self.win.stop()
+            self.win.send_args("library_place", {"ref": ref, "resolution": res, **({"position": [float(x) for x in position]} if position is not None else {})})
             return
         site, name = ref[4:].split("/", 1)
         self.win.send_args("paint_library_add", {"node": node, "source": site, "material": name, "resolution": res})

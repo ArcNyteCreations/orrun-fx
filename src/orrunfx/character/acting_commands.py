@@ -18,10 +18,10 @@ from . import moves as M
 from . import places
 from .perform import LOOK, POSTURE, _err, _number
 
-MOVE_READS = ("list_character_motions", "list_character_poses")
-MOVE_EDITS = ("character_motion", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
+ACT_READS = ("list_character_motions", "list_character_poses")
+ACT_EDITS = ("character_motion", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
               "character_stand_up")  # fmt: skip
-MOVE_COMMANDS = MOVE_READS + MOVE_EDITS
+ACT_COMMANDS = ACT_READS + ACT_EDITS
 SETTLE = 8  # frames over which what the fitting can't take over from the pose before goes
 PERSONAL = 0.9  # metres between two people who walk up to each other
 CLEAR = 0.45  # metres kept from an object walked up to
@@ -46,7 +46,7 @@ def _nice(x) -> list[float]:
     return [round(float(v), 4) for v in x]
 
 
-class MoveCommands:
+class ActingCommands:
     """Mixed into the Engine before PerformCommands."""
 
     if TYPE_CHECKING:
@@ -178,7 +178,7 @@ class MoveCommands:
                 worst = max(worst, float(np.linalg.norm(p - np.median(p, axis=0), axis=1).max()))
         return round(1000 * worst, 1)
 
-    def _place(self, m: _Mover, what, label: str = "target") -> tuple[np.ndarray, Any]:
+    def _place_person(self, m: _Mover, what, label: str = "target") -> tuple[np.ndarray, Any]:
         """(x, y, z) in the character's own space of a point or an object, and the object's proxy (None for a point)."""
         off = np.asarray(m.c.position, float)
         if isinstance(what, str):
@@ -209,7 +209,7 @@ class MoveCommands:
             return None
         if isinstance(facing, int | float) and not isinstance(facing, bool):
             return math.radians(_number("facing", facing, -3600.0, 3600.0))
-        d = self._place(m, facing, "facing")[0][:2] - at[:2]
+        d = self._place_person(m, facing, "facing")[0][:2] - at[:2]
         if np.linalg.norm(d) < 0.05:
             return None
         return float(np.arctan2(d[0], -d[1]))
@@ -314,8 +314,8 @@ class MoveCommands:
         k = _number("speed", speed, 0.5, 2.0)
         m = self._mover(name, frame)
         here = m.was.pel[0, :2]
-        to, obj = self._place(m, target)
-        way = [self._place(m, p, "via")[0][:2] for p in (via or [])]
+        to, obj = self._place_person(m, target)
+        way = [self._place_person(m, p, "via")[0][:2] for p in (via or [])]
         come = way[-1] if way else here
         if obj is not None:
             boxed = hasattr(obj, "lo")
@@ -399,7 +399,7 @@ class MoveCommands:
         stay = _number("seconds", seconds, 0.0, 3600.0)
         m = self._mover(name, frame)
         b, here = m.body, m.was.pel[0, :2]
-        to, obj = self._place(m, seat, "seat")
+        to, obj = self._place_person(m, seat, "seat")
         lowest, highest = (
             b.ankle_z + 0.3 * b.leg - 0.05 * b.height,
             1.08 * float(M.stand_at(b, "stand", (0, 0), 0.0).pel[0, 2]) - 0.05 * b.height,
@@ -463,4 +463,4 @@ class MoveCommands:
         return self._move(m, M.rise(m.body, m.was, m.fps), f"{name} stands up")
 
 
-__all__ = ["MOVE_COMMANDS", "MOVE_EDITS", "MOVE_READS", "MoveCommands"]
+__all__ = ["ACT_COMMANDS", "ACT_EDITS", "ACT_READS", "ActingCommands"]

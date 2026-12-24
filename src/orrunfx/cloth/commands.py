@@ -22,7 +22,7 @@ from . import edit as E
 from . import pattern as PT
 
 PATTERN_COMMANDS = (
-    "describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
+    "describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "duplicate_panel", "transform_panel",
     "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
@@ -191,6 +191,22 @@ class PatternCommands:
 
         warns = self._pattern_edit(garment, f"edit panel {panel}", fn)
         return self._panel_result(garment, name or panel, warns)
+
+    def set_fabric(self, garment: str, material: str | None = None, stiffness: float | None = None) -> dict:
+        """The fabric of a whole garment or cloth sheet, every panel at once (see list_materials), and its ``stiffness``:
+        how many times its fabric's own stiffness against bending (1 = as the fabric is, 0.01 to 1000). One undo step."""
+        if stiffness is not None and (isinstance(stiffness, bool) or not isinstance(stiffness, int | float) or not 0.01 <= stiffness <= 1000.0):
+            raise _err("stiffness is a number from 0.01 to 1000 (1 = as the fabric is)")
+
+        def fn(g, _att, _sn):
+            for p in g.panels:
+                if material is not None:
+                    p.material = material
+                if stiffness is not None:
+                    p.stiffness = float(stiffness)
+            return []
+
+        return self._panel_result(garment, None, self._pattern_edit(garment, f"fabric of {garment}", fn))
 
     def duplicate_panel(self, garment: str, panel: str, name: str, mirror: str = "none") -> dict:
         """Copy a panel (seams are not copied). mirror "u" flips it left to right (a left sleeve from a right
@@ -1015,6 +1031,7 @@ def _describe_panel(g, p) -> dict:
     return {
         "name": p.name,
         "material": p.material,
+        "stiffness": _r(p.stiffness),
         "outline": [[_r(u), _r(v)] for u, v in p.outline],
         "edges": [{"index": i, "length": _r(L), "curved": i in curved, "sewn": sewn.get(i, [])}
                   for i, L in enumerate(lengths)],  # fmt: skip

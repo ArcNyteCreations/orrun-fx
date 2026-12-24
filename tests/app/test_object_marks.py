@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An object's display settings in the viewport (app/object_marks.py, docs/BLENDER_OBJECT_PROPS.md)."""
 
+import math
+import time
+
 import numpy as np
 import pytest
 
@@ -84,7 +87,10 @@ def win():
     w.send("create_object", kind="rigid_box", name="crate", position=[0.0, 0.0, 0.5], half_extents=[0.3, 0.3, 0.3])
     w.send("create_object", kind="rigid_box", name="wall", position=[0.0, -1.0, 0.5], half_extents=[0.8, 0.05, 0.5])
     go(w)
-    w.viewport.camera.look_at((0.0, -5.0, 0.5), (0.0, 0.0, 0.5)) if hasattr(w.viewport.camera, "look_at") else None
+    end = time.monotonic() + 0.4  # the first object added is framed a moment later
+    wait_until(lambda: time.monotonic() > end, 5, pump=app.processEvents, step=0.01)
+    c = w.viewport.camera  # over the wall, so that it hides only the lower half of the crate
+    c.target, c.yaw, c.pitch, c.distance = np.array([0.0, 0.0, 0.5]), math.radians(60.0), 0.55, 6.0
     yield w
     w.close()
 

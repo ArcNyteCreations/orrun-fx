@@ -29,11 +29,11 @@ def test_pause_outranks_the_step_still_cooking(stage):
     w.play_timer.start()
     w.stop()
     w._stage_sync()
-    text = w.stage.cook_label.text()
+    text = w.stage.status_text
     assert "Paused · finishing frame" in text and "Step" not in text  # no step timer counting on
     w.pending = 0
     w._stage_sync()
-    assert "Paused" not in w.stage.cook_label.text()
+    assert "Paused" not in w.stage.status_text
 
 
 def test_one_cancel_stops_a_bake_even_before_it_starts(stage, monkeypatch):
@@ -54,12 +54,12 @@ def test_the_pill_names_baked_frames_apart_from_cooked_ones(stage):
     w = stage
     w.frames = {0: None, 1: None}
     w._bake_finished({"status": "cancelled", "frames": 21, "checkpoint": 20})
-    text = w.stage.cache_label.text()
+    text = w.stage.cache_text
     assert "baked 21" in text and "cached to 1" in text
     assert "21 frames are baked" in w.notice_label.text()
     w._clear_cache()
     w._stage_sync()
-    assert "baked" not in w.stage.cache_label.text()
+    assert "baked" not in w.stage.cache_text
 
 
 def test_a_new_scene_drops_the_old_selection(stage):
@@ -67,7 +67,7 @@ def test_a_new_scene_drops_the_old_selection(stage):
     w.selected_node = "merge1"
     w._on_done("new_scene", {})
     w._stage_sync()
-    assert "MERGE1" not in w.stage.drawers["Lens"].caption.text()
+    assert "merge1" not in w.stage.view_text.text() and w.stage.selection_text == ""
     assert w.selected_node is None and w.selected is None
 
 
@@ -126,11 +126,11 @@ def test_empty_find_says_what_to_do_and_dump_lists_rows(stage):
     w._refresh_scene()
     if w.engine.scene.object_names():
         pytest.skip("scene not empty")
-    assert "Add (Shift+A)" in w.outliner.topLevelItem(0).text(0)
+    assert "Shift+A" in w.outliner.topLevelItem(0).text(0)
     from orrunfx.app.ui_dump import _row_lines
 
     text = "\n".join(_row_lines(w.outliner, None, 0))
-    assert "row 'Nothing here yet" in text and "[heading]" in text
+    assert "row 'Empty scene" in text and "[heading]" in text
 
 
 def test_ctrl_k_toggles_the_palette_closed(stage, app):
@@ -155,7 +155,7 @@ def test_play_after_pause_drops_the_paused_word(stage):
     w.stop()
     w.toggle_play()
     w._stage_sync()
-    assert "Paused" not in w.stage.cook_label.text()
+    assert "Paused" not in w.stage.status_text
     w.stop()
     w.pending = 0
 
@@ -176,21 +176,31 @@ def test_g_arrow_keys_nudge_and_lens_follows_live(stage):
     import numpy as np
     from PySide6.QtCore import Qt
 
+    import math
+
+    from PySide6.QtTest import QTest
+
     w = stage
     vp = w.viewport
     seen = []
     vp.on_grab_move = lambda n, off: seen.append((n, np.array(off)))
-    vp._grabbing, vp.ghost, vp._tool_drag = True, ("box", np.zeros(3)), ("box", np.zeros(3), None)
-    import math
-
     vp.camera.yaw = math.radians(90.0)  # looking along +Y: Up moves +Y, Right moves +X
-    vp.nudge_grab(Qt.Key_Right)
-    vp.nudge_grab(Qt.Key_Up, fine=True)
-    assert np.allclose(seen[-1][1], [0.1, 0.01, 0.0])
+    w.add_object("rigid_box")
+    for _ in range(400):
+        QTest.qWait(5)
+        if w.selected and w.pending == 0:
+            break
+    w.grab_selected()
+    assert w.ops.moving
+    w.ops.press = w.ops.at  # the arrows alone, wherever the mouse is
+    base = w.ops.amounts()[0]
+    QTest.keyClick(vp, Qt.Key_Right)
+    QTest.keyClick(vp, Qt.Key_Up, Qt.ShiftModifier)
+    assert np.allclose(seen[-1][1] - base, [0.1, 0.01, 0.0])
     vp.camera.yaw = 0.0  # looking along +X: Up moves +X
-    vp.nudge_grab(Qt.Key_Up)
-    assert np.allclose(seen[-1][1], [0.2, 0.01, 0.0])
-    vp._grabbing, vp.ghost, vp._tool_drag = False, None, None
+    QTest.keyClick(vp, Qt.Key_Up)
+    assert np.allclose(seen[-1][1] - base, [0.2, 0.01, 0.0])
+    w.ops.cancel()
     vp.on_grab_move = w._grab_moved
     from orrunfx.app.main_window import ScrubSpinBox
 
@@ -210,7 +220,8 @@ def test_f6_cycles_areas_and_f10_opens_the_menus(stage, app):
     w = stage
     w.toggle_drawer("Find", True)
     app.processEvents()
-    assert w.cycle_area() == "Lens"  # Find is the Lens card's page
+    w.viewport.setFocus()
+    assert w.cycle_area() == "Lens"  # the sidebar
     assert w.stage.drawers["Lens"].focused
     nxt = w.cycle_area()
     assert nxt in w.stage_open or nxt == "viewport"

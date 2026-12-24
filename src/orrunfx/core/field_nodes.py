@@ -262,13 +262,18 @@ _unary("field_displace", "Field Surface Pattern",
 @node("field_transform", "Field Transform", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"translate": ParamSpec("Move", **_V), "rotate": _ROT,
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3, help="Uniform scale (fields keep exact "
-                                                                                  "distances only with one scale)")},
-      defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0},
+                                                                                  "distances only with one scale)"),
+              "pivot": ParamSpec("Pivot", **{**_V, "help": "The point it turns and scales about"})},
+      defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0, "pivot": (0.0, 0.0, 0.0)},
       summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}×")  # fmt: skip
 def _transform(ctx, inputs, p):
-    """Moves, turns and scales a whole field (scale first, then rotation, then move)."""
+    """Moves, turns and scales a whole field about its pivot (scale first, then rotation, then move)."""
     f = _need(ctx, inputs)
-    t = {"translate": [float(v) for v in p["translate"]], "rotate": [float(v) for v in p["rotate"]],
+    move = [float(v) for v in p["translate"]]
+    if any(p["pivot"]):
+        c = np.array([float(v) for v in p["pivot"]])
+        move = [float(v) for v in np.array(move) + c - float(p["scale"]) * _rot([float(v) for v in p["rotate"]]) @ c]
+    t = {"translate": move, "rotate": [float(v) for v in p["rotate"]],
          "scale": float(p["scale"])}
     return _build(ctx, {"kind": "union", "children": [f.root], "transform": t}, [f])
 
@@ -1288,7 +1293,10 @@ def view_bricks(f: FieldModel, cells: int, edges: bool):
 
         st = store_of(f)
         if st is not None and getattr(st, "terrain_tile", None) is not None:
-            return st  # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size
+            # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size (one with fine
+            # ground round the camera: its whole tile at the far cell)
+            view = getattr(st, "view_store", None)  # made when the Solid view asks: a final render never does
+            return st if view is None else view()
         lo, hi = f.bounds()
         ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
         if not np.isfinite(ext) or ext <= 0:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Where people can go and sit: an object's outline on the ground, the way round it, and the seat on it. All in metres,
-from above unless a height is named. Used by ``move_commands.py``."""
+from above unless a height is named. Used by ``acting_commands.py``."""
 
 from __future__ import annotations
 

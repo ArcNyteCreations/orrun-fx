@@ -225,6 +225,7 @@ def tray() -> int:
     e = Engine()
     for name in COVERS:
         e.new_scene()
+        e.set_render_settings(floor=True)
         t = time.time()
         e.set_sky_cover(cover=name)
         e.set_param("weather", "darkness", 0.15 if name in ("storm", "pouches", "grey") else 0.0)

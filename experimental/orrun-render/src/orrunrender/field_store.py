@@ -27,7 +27,7 @@ gives what ``Scene.add_field`` takes.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -461,8 +461,12 @@ def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
         if len(old.edge_cell):
             ec, ep = _kept_edges(st, bs, old, coord, row_old, lv)
         levels.append(F.BrickLevel(coord.astype(np.int32), sdf, facing, tile_first, tiles, ec, ep))
+    ground = None
+    if bs.ground is not None and len(bs.levels[0]):  # a brick a layer added takes the first brick's surface
+        ground = replace(bs.ground, weights=bs.ground.weights[np.maximum(bs.levels[0].find(levels[0].coord), 0)])
     return F.BrickSet(cell=bs.cell, origin=bs.origin, levels=levels, band=bs.band, channels=dict(bs.channels),
-                      top_box=top_box, recipe_singular=bs.recipe_singular, recipe_creases=bs.recipe_creases)
+                      top_box=top_box, recipe_singular=bs.recipe_singular, recipe_creases=bs.recipe_creases,
+                      ground=ground)
 
 
 def _same_grid(a: F.BrickSet, b: F.BrickSet) -> bool:

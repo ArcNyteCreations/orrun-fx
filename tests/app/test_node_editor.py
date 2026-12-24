@@ -245,8 +245,8 @@ def test_window_builds_a_row_of_boxes_with_nodes(app, window):
     # a copy points back at the node that made it, and its fields are locked
     window.select("heavy.001")
     assert any("Made by node" in lab.text() for lab in shown(window, QLabel))
-    spins = shown(window, QDoubleSpinBox)
-    assert spins and not any(s.isEnabled() for s in spins)
+    spins = [s for s in shown(window, QDoubleSpinBox) if s.accessibleName() not in ("Roughness", "Metallic")]
+    assert spins and not any(s.isEnabled() for s in spins), "only its look is its own"
     # X deletes the selected node; the row goes with it
     window.node_view.select_node("array1")
     window._on_graph_node("array1")
