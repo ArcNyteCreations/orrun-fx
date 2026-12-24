@@ -99,3 +99,11 @@ Goal: skin that reads as skin from a hand's width to a portrait. The first versi
 - **Definition** (D1 to D3): the first try, deeper lines and face colors alone, barely changed a render at 0.25 mm a pixel, though its colors
   swing as the scans do (about 1.5 % in green from 1 to 4 mm). What was missing was pore width: the recipe held pores at 0.25 mm and real
   cheek pores are 0.45 to 0.53. With that they show clearly at 0.15 mm a pixel (CPU, 288 px, 32 passes).
+
+## Skin that reads as human (asked 2026-12-24: "It could be the lighting but this doesn't look like human skin")
+
+- Causes found: the test picture had one hard sun, a grey sky and rough color handling of its own; creator bodies have no hair or brows;
+  and the people who do (`new_person`) had flat painted skin with one roughness and no relief.
+- In: `new_person` bakes the creator's skin (`character/person_skin.py`); redder lips with Definition. Look check: three grown faces in the
+  portrait light on the 4090 (`examples/talking_character/faces.py`), shown to Arc before it merges.
+- Out: skin nodes on these people, new clothes or hair, the light presets (the talking clip's work).
