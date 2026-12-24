@@ -159,3 +159,12 @@ def test_a_point_that_is_no_place_is_refused(bad):
             with pytest.raises(CommandError, match="three numbers|must be list"):
                 e.curve_edit("c", **op)
     assert e.curve_points("c") == before
+
+
+@pytest.mark.parametrize("points", ["[[0, 0], [1, 0, 0]]", "[null]", "[[NaN, 0, 0]]", '[{"left": [0, 0, 0]}]'])
+def test_a_nodes_bad_point_is_a_graph_error(points):
+    from orrunfx.core.curve_nodes import curve_points
+    from orrunfx.core.nodegraph import GraphError
+
+    with pytest.raises(GraphError, match="spline"):
+        curve_points("spline", points)

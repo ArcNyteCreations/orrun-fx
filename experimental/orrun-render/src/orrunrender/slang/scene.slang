@@ -110,14 +110,20 @@ float solid_hit(int s, float3 o, float3 d, float t_min, float tmax, uint flags, 
     ray.Direction = ld;
     ray.TMin = max(t_min, max(tn.x, max(tn.y, tn.z)));
     ray.TMax = min(tmax, min(tf.x, min(tf.y, tf.z)));
-    if (!(ray.TMin < ray.TMax)) return -1.0;
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(R.g_tlas, flags | RAY_FLAG_FORCE_OPAQUE, SOLID_MASK, ray);
-    while (q.Proceed()) {}
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
-    tri = R.g_so_tri[int(q.CommittedPrimitiveIndex())];
-    float t = tri_hit(tri, o, d);  // (to the last digit, as the triangle's normal and place are read)
-    return t > 0.0 ? t : q.CommittedRayT();
+    // a triangle the ray starts on can lie a hair ahead here and behind in tri_hit: it is passed over, not the rest of the piece
+    for (int go = 0; go < 4 && ray.TMin < ray.TMax; go++)
+    {
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(R.g_tlas, flags | RAY_FLAG_FORCE_OPAQUE, SOLID_MASK, ray);
+        while (q.Proceed()) {}
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
+        tri = R.g_so_tri[int(q.CommittedPrimitiveIndex())];
+        float t = tri_hit(tri, o, d);  // (to the last digit, as the triangle's normal and place are read)
+        if (t == -1.0) t = q.CommittedRayT();  // past its edge by rounding
+        if (t > t_min) return t;
+        ray.TMin = max(q.CommittedRayT() * 1.00001, q.CommittedRayT() + 1.0e-6);
+    }
+    return -1.0;
 }
 
 // render.py's trace (shadow = 0: nearest hit in (t_min, tmax)) and transmittance (shadow = 1: any hit; kind != 0 means

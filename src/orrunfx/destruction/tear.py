@@ -42,6 +42,10 @@ SETTLE_EVERY = 8  # small steps
 MOST_CORNERS = 60_000  # in all sheets together; past this they still tear, but refine no further
 
 
+def _made_for(groups: int) -> SimpleNamespace:
+    return SimpleNamespace(groups=groups, frames=None, parts=None, longest=None)
+
+
 class TearingSheets(CrumpleSheets):
     """``CrumpleSheets`` whose specs may carry ``tear`` (times the material's tear strain; 0: never) and ``tear_size``
     (m, the smallest triangle side splitting makes)."""
@@ -85,7 +89,7 @@ class TearingSheets(CrumpleSheets):
         self.topology = 0  # counts changes of the mesh; 0: as built
         # what is worked out from the mesh, with the ``topology`` it was worked out for. In a type checkpoints don't walk
         # into: a sim put back a frame must not take these for its own
-        self._made_for = SimpleNamespace(groups=0, frames=None, parts=None, longest=None)
+        self._made_for = _made_for(0)
         self._sides()
         self._home = {k: getattr(self, k) for k in ("ranges", "count", "faces", "edges", "quads", "v_sheet", "f_sheet", "made", "crack",
                                                     "e_col", "b_col", "fe", "qe", "count")}
@@ -499,7 +503,7 @@ class TearingSheets(CrumpleSheets):
         for k, a in self._home_arrays.items():
             setattr(self, k, wp.array(a, dtype=self._home_types[k], device=self.device))
         if self.topology:
-            self.topology, self._made_for = 0, SimpleNamespace(groups=-1, frames=None, parts=None)
+            self.topology, self._made_for = 0, _made_for(-1)
         self.lost_fold[:] = 0
         self.lost_work[:] = 0
         super().reset()
