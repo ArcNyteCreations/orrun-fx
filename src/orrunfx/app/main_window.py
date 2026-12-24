@@ -96,7 +96,7 @@ from ..weather.presets import WEATHER_PRESETS
 from ..coupling.force_presets import FORCE_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
-from . import rig_lens
+from . import look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
@@ -3556,6 +3556,11 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
                                               self.scene_path or str(self._folder("paths.scenes") / "scene.orrun"),
                                               SCENE_FILTER)
+        if path and not Path(path).suffix:  # typed "cake": a scene file, which Open lists
+            path += ".orrun"
+            if Path(path).exists() and QMessageBox.question(
+                    self, "Save Scene As", f"{Path(path).name} is already there. Replace it?") != QMessageBox.StandardButton.Yes:
+                return False
         if path:
             self._save_to(path)
             SS.add_recent(self.settings, path, self.view_thumbnail())
@@ -5575,8 +5580,9 @@ class MainWindow(QMainWindow):
                     it.addChild(out)
                 it.setExpanded(True)
             g.setExpanded(True)
-        if scene.field_colliders:  # Use Field As Collider (FS4): liquid, smoke and cloth collide with the field itself
-            group("Field Colliders", [c.name for c in scene.field_colliders], "anim", "mod_physics",
+        own = [c.name for c in scene.field_colliders if not c.name.endswith(SO.COLLIDER)]  # not a Collides switch's
+        if own:  # Use Field As Collider (FS4): liquid, smoke and cloth collide with the field itself
+            group("Field Colliders", own, "anim", "mod_physics",
                   "a field that liquid, smoke and cloth collide with")
         if scene.hair:  # made by the Hair Object node (H7b)
             group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
@@ -5821,12 +5827,17 @@ class MainWindow(QMainWindow):
 
             fr = self._final_render = FinalRender(self)
             fr.progress.connect(lambda text: self.notice(text, 0))
+            fr.share.connect(self.render_panel.box.step)
             fr.finished.connect(self._render_finished)
         return fr
 
     def render_image(self) -> bool:
         """Final render of the frame on screen (F12)."""
-        return self._final().start()
+        return self._render_ready() and self._final().start()
+
+    def _render_ready(self) -> bool:
+        """What was typed in the open Render panel is used without pressing Apply."""
+        return not self.render_panel.isVisible() or self.render_panel.commit()
 
     def render_animation(self) -> bool:
         """Final render of every cooked frame in the play range (Ctrl+F12)."""
@@ -5837,7 +5848,7 @@ class MainWindow(QMainWindow):
         if not frames:
             self.notice("Cook the play range first: Render Animation renders cooked frames", 5000)
             return False
-        return self._final().start(frames)
+        return self._render_ready() and self._final().start(frames)
 
     def render_settings(self) -> None:
         from .final_render import RenderSettingsDialog
@@ -5855,14 +5866,18 @@ class MainWindow(QMainWindow):
         ok = [r for r in res if "error" not in r]
         bad = [r for r in res if "error" in r]
         if out["stopped"]:
-            self.notice(f"Render stopped: {len(ok)} of {len(out['jobs'])} frames written", 6000)
+            said = f"Render stopped: {len(ok)} of {len(out['jobs'])} frames written"
+            self.notice(said, 6000)
+            self.render_panel.box.done(said, ok[-1]["png"] if ok else "")
             return
         if bad or not ok:
             why = bad[0]["error"] if bad else f"the render process ended (code {out['code']})"
             self.notice(f"Render failed: {why}", 10000)
+            self.render_panel.box.done(f"Render failed: {why}")
             return
         last = ok[-1]
         self.notice(f"Rendered {len(ok)} frame{'s' if len(ok) > 1 else ''} to {Path(last['png']).parent}", 6000)
+        self.render_panel.box.done(f"Saved {last['png']}" if len(ok) == 1 else f"Saved {len(ok)} frames in {Path(last['png']).parent}", last["png"])
         if getattr(self, "_quiet_render", False):  # tests and MCP-driven runs skip the result window
             return
         RenderResult(self, last["png"], last.get("exr"), out["notes"], sum(r.get("seconds", 0.0) for r in ok),
@@ -6563,6 +6578,8 @@ class MainWindow(QMainWindow):
             self._rows(panel, kind, name, obj, keys)
             panel.body.setEnabled(maker == name)
             self.params_layout.addWidget(panel)
+        if kind in look_panel.KINDS:
+            self.params_layout.addWidget(look_panel.panel(self, name, look_panel.KINDS[kind]))
         rig_lens.fill(self, name, obj)  # Pose section for a character
         live = PropPanel("Live")
         self.live_label = QLabel("–")

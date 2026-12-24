@@ -552,6 +552,7 @@ class FieldCollider:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     keys: list[Keyframe] = field(default_factory=list)
     solver: str = "field"
+    solid: bool = False  # rigid bodies stop at it too, where it is at the first frame (an object's Collides switch)
 
 
 @dataclass

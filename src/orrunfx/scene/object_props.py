@@ -161,7 +161,8 @@ COMMON: tuple[PropDef, ...] = (
        options=("TEXTURED", "SOLID", "WIRE", "BOUNDS"), effect="stored; the viewport will read it"),
     _p("bounds_type", "Bounds shape", "DISPLAY", "Look", "enum", "BOX", "display_bounds_type",
        options=("BOX", "SPHERE", "CYLINDER", "CONE", "CAPSULE")),
-    _p("colour", "Object colour", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="stored; the viewport will read it"),
+    _p("colour", "Object colour", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color",
+       effect="stored; the object's colour is in its Look section"),
 )
 CUSTOM_KEY = "custom"  # custom properties: {name: number | text}
 COMMON_BY_KEY = {p.key: p for p in COMMON}

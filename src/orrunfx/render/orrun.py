@@ -216,6 +216,18 @@ class _Builder:
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
 
+    def object_material(self, name: str, own: str = "plastic") -> int | None:
+        """The material of an object that was given a look (core/scene_objects.py), else None. ``own``: what it is made of
+        where the look names no material."""
+        from ..core import scene_objects as SO
+
+        lk = SO.look(getattr(self.shot.scene, "graph", None), name)
+        if not lk:
+            return None
+        colour = lk.get("colour")
+        return self.material(lk.get("material", own), colour=None if colour is None else _linear(colour),
+                             roughness=lk.get("roughness"), **({"metallic": lk["metallic"]} if "metallic" in lk else {}))
+
     def look(self, text: str, name: str, lo, hi, sizes: dict | None = None, field: bool = False, matrix=None, like: int | None = None) -> int:
         """A material with a look made of nodes for the object ``name`` between ``lo`` and ``hi``; ``like``: the material it
         takes over from."""
@@ -362,6 +374,10 @@ def _tank(b: _Builder) -> None:
     b.mesh("tank", v, tris, b.material(TANK_MATERIAL, thin_walled=True))
 
 
+def _first(mat: int | None, other) -> int:
+    return other() if mat is None else mat
+
+
 def _boxes(b: _Builder) -> None:
     sc, snap = b.shot.scene, b.shot.snap
     bodies = getattr(snap, "bodies", None)
@@ -370,7 +386,7 @@ def _boxes(b: _Builder) -> None:
             continue
         xf = bodies[i] if bodies is not None and i < len(bodies) else np.array(box.start_pose())
         m = _quat_matrix(xf[3:]) * np.asarray(box.half_extents, float)
-        b.mesh(box.name, _CUBE_V @ m.T + np.asarray(xf[:3], float), _CUBE_T, b.material(BOX_MATERIAL))
+        b.mesh(box.name, _CUBE_V @ m.T + np.asarray(xf[:3], float), _CUBE_T, _first(b.object_material(box.name), lambda: b.material(BOX_MATERIAL)))
 
 
 def _pieces(b: _Builder) -> None:
@@ -408,7 +424,8 @@ def _sheets(b: _Builder) -> None:
     mats = {s.name: s.material for s in getattr(b.shot.scene, "metal_sheets", ())}
     for name, (pts, tris) in sheets.items():
         if name not in b.shot.hidden:
-            b.mesh(name, pts, tris, b.material(mats.get(name, "sheet_steel")))
+            b.mesh(name, pts, tris, _first(b.object_material(name, mats.get(name, "sheet_steel")),
+                                           lambda name=name: b.material(mats.get(name, "sheet_steel"))))
 
 
 def _cloth(b: _Builder) -> None:
@@ -420,7 +437,8 @@ def _cloth(b: _Builder) -> None:
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)
             if len(ids):
-                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids], b.material(fabric or "cotton"))
+                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids],
+                       _first(b.object_material(name, fabric or "cotton"), lambda fabric=fabric: b.material(fabric or "cotton")))
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
@@ -574,14 +592,16 @@ def _fields(b: _Builder) -> None:
                 else:
                     b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True, look=f.look)
             continue
-        mat = b.material(f.material or "clay", colour=None if f.material else _linear(f.colour),
-                         roughness=f.roughness)
+        mat = b.object_material(f.name)
+        if mat is None:
+            mat = b.material(f.material or "clay", colour=None if f.material else _linear(f.colour), roughness=f.roughness)
         b.field(f.name, f.store, mat, look=f.look)
 
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs)
+        mat = b.object_material(m.name) if m.material == "plastic" and m.colour is None and not m.look else None
+        b.mesh(m.name, m.points, m.triangles, _first(mat, lambda m=m: b.material(m.material, colour=m.colour, **m.values)), m.look, m.attrs)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 

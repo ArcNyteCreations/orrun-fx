@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The objects a scene's nodes make: which node each one is, its name, and whether it is seen (docs/SCENE_OBJECTS.md).
 
-``graph["objects"] = {id: {"node": node id, "label": text, "view": bool, "render": bool}}``, only what differs from the
+``graph["objects"] = {id: {"node": node id, "label": text, "view": bool, "render": bool, "look":
+{...}}}``, only what differs from the
 default (label = id, view and render on). An object is the *end* of a chain of nodes: when an edit goes on from that end
 (a bevel, a sculpt layer, a transform) the object moves along, so its id and its name last. A simulated object (a rigid
 box, a garment) is one by itself; it has a record only when it was renamed, and that record has no ``node``.
@@ -16,7 +17,12 @@ from collections.abc import Iterable
 
 KEY = "objects"
 SHOWN = ("field", "geometry", "objects")
-FIELDS = {"node", "label", "view", "render"}
+FIELDS = {"node", "label", "view", "render", "look", "collides"}
+COLLIDER = "/collides"  # ends the name of the Field Collider that an object's Collides switch keeps in the scene
+# what an object is made of to look at: a base material, and its colour (sRGB), roughness and metal in place of the material's
+LOOK = {"material", "colour", "roughness", "metallic"}
+LOOK_MATERIALS = ("plastic", "clay", "rubber", "concrete", "brick", "stone", "wood", "steel", "aluminium", "copper", "gold", "brass",
+                  "glass", "ice")
 MAX_LABEL = 64
 
 
@@ -53,6 +59,52 @@ def drop(data: dict, keys: Iterable[str]) -> None:
 
 def label(data: dict | None, key: str) -> str:
     return records(data).get(key, {}).get("label") or key
+
+
+def look(data: dict | None, name: str | None) -> dict:
+    """The look of the object that ``name`` is or ends ({} when it was given none)."""
+    rec = records(data)
+    if name in rec and rec[name].get("look"):
+        return rec[name]["look"]
+    if name is None or not any(r.get("look") for r in rec.values()):
+        return {}
+    key = of_node(data, name) if data else None
+    return rec.get(key, {}).get("look") or {}
+
+
+def looks(data: dict | None) -> tuple:
+    """Every object's look as one value to compare."""
+    return tuple((k, tuple(sorted((a, tuple(v) if isinstance(v, list) else v) for a, v in r["look"].items())))
+                 for k, r in records(data).items() if r.get("look"))
+
+
+def check_look(v) -> None:
+    """Raises ValueError for a look that is not one."""
+    if not isinstance(v, dict) or set(v) - LOOK:
+        raise ValueError(f"a look is {{{', '.join(sorted(LOOK))}}}")
+    if "material" in v and v["material"] not in LOOK_MATERIALS:
+        raise ValueError(f"material is one of {list(LOOK_MATERIALS)}")
+    c = v.get("colour", [0.0] * 3)
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and 0.0 <= x <= 1.0  # noqa: E731
+    if not isinstance(c, (list, tuple)) or len(c) != 3 or not all(num(x) for x in c):
+        raise ValueError("colour is [red, green, blue], each 0 to 1")
+    if not all(num(v.get(k, 0.0)) for k in ("roughness", "metallic")):
+        raise ValueError("roughness and metallic are 0 to 1")
+
+
+def sync_colliders(scene) -> None:
+    """One solid Field Collider for each object that collides, always at the end of its chain (scene: the one being made)."""
+    data = scene.graph
+    want = {k + COLLIDER: (r["node"], float(r["collides"])) for k, r in records(data).items()
+            if "collides" in r and r.get("node") in (data or {}).get("nodes", {})}
+    have = {c.name: (c.node, c.friction) for c in scene.field_colliders if c.name.endswith(COLLIDER)}
+    if want == have:
+        return
+    from ..scene.scene import FieldCollider
+
+    kept = [c for c in scene.field_colliders if not c.name.endswith(COLLIDER) or want.get(c.name) == have[c.name]]
+    names = {c.name for c in kept}
+    scene.field_colliders = kept + [FieldCollider(n, node, friction=mu, solid=True) for n, (node, mu) in want.items() if n not in names]
 
 
 def _feeds(data: dict) -> dict[str, list[str]]:
@@ -218,10 +270,19 @@ def check(data: dict) -> None:
             raise GraphError(f"object {k!r}: its name is a text of 1 to {MAX_LABEL} letters")
         if not all(isinstance(r.get(f, True), bool) for f in ("view", "render")):
             raise GraphError(f"object {k!r}: view and render are true or false")
+        if "collides" in r:
+            v = r["collides"]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.0 <= v <= 2.0:
+                raise GraphError(f"object {k!r}: collides is its friction, 0 to 2")
+        if "look" in r:
+            try:
+                check_look(r["look"])
+            except ValueError as e:
+                raise GraphError(f"object {k!r}: {e}") from None
     kept = {k: r for k, r in rec.items() if "node" not in r or r["node"] in data["nodes"]}
     if len(kept) != len(rec):
         _write(data, kept)
 
 
-__all__ = ["KEY", "MAX_LABEL", "adopt", "check", "display_shown", "drop", "end_of", "follow", "fresh", "fresh_label", "label",
-           "of_node", "parents", "put", "records", "shown", "upstream"]
+__all__ = ["KEY", "LOOK_MATERIALS", "MAX_LABEL", "adopt", "check", "check_look", "display_shown", "drop", "end_of", "follow", "fresh", "fresh_label", "label", "look", "looks",
+           "of_node", "parents", "put", "records", "shown", "sync_colliders", "upstream"]

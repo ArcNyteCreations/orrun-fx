@@ -72,6 +72,12 @@ def blackbody_table() -> np.ndarray:
 gas_grids = volume_grids  # the snapshot's gas volume as orrunrender.volume grids (render/orrun.py)
 
 
+def _looks(viewport) -> tuple:
+    from ...core.scene_objects import looks
+
+    return looks(getattr(getattr(viewport, "scene", None), "graph", None))
+
+
 def _window(viewport):
     return viewport.window() if callable(getattr(viewport, "window", None)) else None
 
@@ -87,8 +93,8 @@ def render_colour(viewport, look) -> tuple[str, str]:
 
 
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
-    """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB), lit by
-    ``look``'s sun and world, with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
+    """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB, or one for each), lit by
+    ``look``'s sun and world (``colour`` may hold a look material's dict in place of a colour), with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
     preview draws it (the real-time core has no volumes). Returns (scene, notes)."""
     from orrunrender.look import apply_look
     from orrunrender.scene import Material, Scene
@@ -103,15 +109,18 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
         look, extra = render_dict(look)
     _, notes = apply_look(sc, look, names=[])
     notes = [*extra, *notes]
-    lin = tuple(float(c) ** 2.2 for c in colour)
-    sc.materials = [Material(albedo=lin)]  # textured stores: their colour tiles replace it
+    each = list(colour) if len(colour) and not isinstance(colour[0], (int, float)) else [colour] * max(1, len(lives))
+    from orrunrender.look import material_from_look
+
+    sc.materials = [material_from_look(c) if isinstance(c, dict) else Material(albedo=tuple(float(x) ** 2.2 for x in c)) for c in each]
+    lin = sc.materials[0].albedo  # textured stores: their colour tiles replace it
     sets: dict[int, object] = {}  # one BrickSet a store, shared by its instances
     skin = None  # the scanned skins' material
     tiled = None  # the textured stores' material: Principled, whose colour, roughness and metal the tiles replace
     for i, live in enumerate(lives):
         parts = textured(live)
         if parts is None:
-            sc.add_field(f"field{i}", brickset_from_store(live.store, tiles=False), material=0)
+            sc.add_field(f"field{i}", brickset_from_store(live.store, tiles=False), material=i)
             continue
         for j, (st, m) in enumerate(parts):
             if id(st) not in sets:
@@ -620,7 +629,7 @@ class RenderedView:
             glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()), tuple(getattr(viewport, "overlay_object_fields", ())),
-                   look, frozenset(getattr(viewport, "hidden", ()) or ()), frozenset([glare] if glare else ()))
+                   look, _looks(viewport), frozenset(getattr(viewport, "hidden", ()) or ()), frozenset([glare] if glare else ()))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
@@ -643,14 +652,14 @@ class RenderedView:
             return None
         look = viewport.render_look()
         gas = viewport.gas_volume() if hasattr(viewport, "gas_volume") else None
-        key = ("fields", *(lv.store for lv in lives), *(painted(lv) for lv in lives), look, gas)
+        key = ("fields", *(lv.store for lv in lives), *(painted(lv) for lv in lives), look, gas, _looks(viewport))
 
         def make():
             from .viewport import _rgb
 
             for lv in lives:
                 textured(lv)  # the field's cache is filled here, on the window's thread
-            colour, camera = _rgb("geo.display"), copy_camera(viewport.camera)
+            colour, camera = [viewport.object_material(lv.node) or _rgb("geo.display") for lv in lives], copy_camera(viewport.camera)
 
             def build():
                 return build_scene(lives, look, colour, camera, width, height, gas)

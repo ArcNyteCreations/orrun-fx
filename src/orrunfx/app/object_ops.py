@@ -100,10 +100,17 @@ class ObjectOps(QObject):
     def rename(self, key: str, text: str) -> None:
         text = text.strip()
         if text and text != self.label(key):
-            self.win._graph_edit("rename_object", object=key, name=text)
+            self.win.send("rename_object", object=key, name=text)
 
     def show(self, key: str, view: bool | None = None, render: bool | None = None) -> None:
-        self.win._graph_edit("show_object", object=key, **{k: v for k, v in (("view", view), ("render", render)) if v is not None})
+        self.win.send("show_object", object=key, **{k: v for k, v in (("view", view), ("render", render)) if v is not None})
+
+    def look(self, key: str, **values) -> None:
+        """Colour and material: the shot's frames stay, since only the picture changes."""
+        self.win.send("object_look", object=key, **values)
+
+    def collides(self, key: str, on: bool, friction: float | None = None) -> None:
+        self.win._graph_edit("object_collides", object=key, on=on, **({} if friction is None else {"friction": friction}))
 
     def shown(self, key: str, what: str = "view") -> bool:
         return bool(SO.records(self.graph).get(key, {}).get(what, True))

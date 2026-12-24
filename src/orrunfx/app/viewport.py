@@ -348,6 +348,31 @@ class ViewportControls:
             return VM.nodata_colour()
         return None
 
+    def object_rgb(self, name: str | None, default: tuple) -> tuple:
+        """An object's colour (sRGB) as its look says, for every mode that shows objects in their own colours."""
+        from ..core import scene_objects as SO
+
+        lk = SO.look(getattr(self.scene, "graph", None), name) if self.scene is not None else {}
+        if "colour" in lk:
+            return tuple(float(c) for c in lk["colour"])
+        if "material" in lk:
+            return tuple(float(c) ** (1 / 2.2) for c in self.render_look().material(lk["material"]).base_color)
+        return default
+
+    def object_material(self, name: str | None) -> dict | None:
+        """The material (``look.Material`` as a dict, its colour linear) of an object that was given a look, else None."""
+        from dataclasses import asdict
+
+        from ..core import scene_objects as SO
+
+        lk = SO.look(getattr(self.scene, "graph", None), name) if self.scene is not None else {}
+        if not lk:
+            return None
+        d = asdict(self.render_look().material(lk.get("material", "plastic")))
+        if "colour" in lk:
+            d["base_color"] = tuple(float(c) ** 2.2 for c in lk["colour"])
+        return d | {k: float(lk[k]) for k in ("roughness", "metallic") if k in lk}
+
     def object_index(self, kind: str, name: str) -> int:
         """Where an object sits among the objects of its kind (Color's shade per object). The names are listed
         once per scene and frame, not per draw."""
@@ -1537,7 +1562,8 @@ class Viewport(ViewportControls, QWidget):
         for live in self.overlay_template_fields:
             self._draw_field(p, w, h, live, tc)
         for live in self.shown_fields():
-            self._draw_field(p, w, h, live, QColor(TOKENS["geo.display"]))
+            c = QColor(TOKENS["geo.display"])
+            self._draw_field(p, w, h, live, QColor.fromRgbF(*self.object_rgb(live.node, (c.redF(), c.greenF(), c.blueF()))))
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair
@@ -1660,7 +1686,7 @@ class Viewport(ViewportControls, QWidget):
             visible = (z[tris] > 0.01).all(1)
             flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = flat or ClothV.shade_rgb(fabric)
+                rgb = flat or self.object_rgb(name, ClothV.shade_rgb(fabric))
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
@@ -1874,7 +1900,8 @@ class Viewport(ViewportControls, QWidget):
             return
         eye = self.camera.eye()
         flat = self.mode_colour("rigid", box.name)
-        base = QColor.fromRgbF(*flat) if flat else QColor(TOKENS["solver.rigid"])
+        own = QColor(TOKENS["solver.rigid"])
+        base = QColor.fromRgbF(*(flat or self.object_rgb(box.name, (own.redF(), own.greenF(), own.blueF()))))
         selected = box.name == self.selected
         mode = self.shading
         if mode == "wire":  # a collider as its outline: twelve edges

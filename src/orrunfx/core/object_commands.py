@@ -12,7 +12,7 @@ from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
 
-OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "activate_object", "transform_object",
+OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
                    "object_place", "place_object", "duplicate_object", "remove_object", "key_object")
 OBJECT_READS = ("list_objects", "object_place")
 # a transform node for each kind of result: (its type, the wire's name)
@@ -74,6 +74,8 @@ class ObjectCommands:
         if lone in data["nodes"] and SO.of_node(data, lone) is None:
             out.append({"id": lone, "name": lone, "node": lone, "kind": self._kind_of(data, lone), "view": True, "render": True, "inside": None})
         for k in self.scene.object_names():
+            if k.endswith(SO.COLLIDER):  # a shape's own Collides switch
+                continue
             r = rec.get(k, {})
             out.append({"id": k, "name": SO.label(data, k), "node": None, "kind": "simulated", "view": r.get("view", True),
                         "render": r.get("render", True), "inside": None})  # fmt: skip
@@ -168,6 +170,62 @@ class ObjectCommands:
             self._edit(f"{'show' if all(now.values()) else 'hide'} {SO.label(self.scene.graph, key)}", change)
         r = SO.records(self.scene.graph).get(key, {})
         return {"id": key, "view": r.get("view", True), "render": r.get("render", True)}
+
+    def object_look(self, object: str, colour: list | None = None, material: str | None = None, roughness: float | None = None,
+                    metallic: float | None = None, clear: bool = False) -> dict:
+        """What an object looks like, the same in the view and in every render: a base ``material``, with its ``colour`` ([red,
+        green, blue], 0 to 1, sRGB), ``roughness`` and ``metallic`` in place of the material's. What is left out stays;
+        ``clear`` starts from nothing. With no arguments it only answers. One undo step."""
+        from .commands import CommandError
+
+        key = self._any(object)
+        was = {} if clear else dict(SO.records(self.scene.graph).get(key, {}).get("look") or {})
+        now = {**was, **{k: v for k, v in (("material", material), ("roughness", roughness), ("metallic", metallic)) if v is not None}}
+        if material is not None and colour is None and material != was.get("material"):  # another material: in its own colours
+            now = {"material": material, **{k: v for k, v in (("roughness", roughness), ("metallic", metallic)) if v is not None}}
+        if colour is not None:
+            now["colour"] = list(colour) if isinstance(colour, (list, tuple)) else colour
+        try:
+            SO.check_look(now)
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+
+        def change(g: G.Graph) -> None:
+            if key not in self.scene.object_names():
+                SO.adopt(g, key if key in g.nodes else None)
+            SO.put(g.data, key, look=now or None)
+
+        if clear or now != was:
+            self._edit(f"look of {SO.label(self.scene.graph, key)}", change)
+        return {"id": key, **now}
+
+    def object_collides(self, object: str, on: bool = True, friction: float | None = None) -> dict:
+        """Whether cloth, liquid, smoke and rigid bodies stop at a shape. It follows every later change of the shape. Rigid
+        bodies meet a keyed shape where it is at the first frame; the others follow it as it moves. One undo step."""
+        from .commands import CommandError, _check
+
+        if not isinstance(on, bool):
+            raise CommandError("on is true or false")
+        key, node = self._shape(object)
+        was = SO.records(self.scene.graph).get(key, {}).get("collides")
+        mu = (0.5 if was is None else was) if friction is None else _check(V.check_number, friction, "friction", 0.0, 2.0)
+        now = float(mu) if on else None
+        if on:
+            outs = [s.type for s in G.type_for(self.scene.graph["nodes"][node]).outputs]
+            if "field" not in outs:
+                raise CommandError(f"{SO.label(self.scene.graph, key)} is a mesh, and only field shapes can collide so far. Use a shape "
+                                   "from Add > Shape")
+            lo, hi = self.field(node, frame=0.0).bounds()
+            if not np.all(np.isfinite([lo, hi])) or not np.all(hi > lo):
+                raise CommandError(f"{SO.label(self.scene.graph, key)} is empty or endless, so nothing can stop at it")
+
+        def change(g: G.Graph) -> None:
+            SO.adopt(g, node)
+            SO.put(g.data, SO.of_node(g.data, node), collides=now)
+
+        if now != was:
+            self._edit(f"{SO.label(self.scene.graph, key)} {'collides' if on else 'lets things through'}", change)
+        return {"id": SO.of_node(self.scene.graph, node) or key, "collides": on, "friction": now}
 
     def activate_object(self, object: str) -> dict:
         """Make a shape the active one, which the modelling tools work on. Picking is not an edit: no undo step."""
@@ -508,12 +566,13 @@ class ObjectCommands:
                 props = (g.data.get("props") or {}).get(object)
                 if props:
                     g.data["props"] = {**g.data["props"], new: dict(props)}
-                SO.put(g.data, new, label=text)
+                SO.put(g.data, new, label=text, look=SO.records(g.data).get(object, {}).get("look"))
                 return new, new
             SO.adopt(g, g.data.get("display"))
             SO.adopt(g, end)
             k = SO.fresh(g.data, new)
-            SO.put(g.data, k, node=new, label=text)
+            SO.put(g.data, k, node=new, label=text, look=SO.look(g.data, end) or None,
+                   collides=SO.records(g.data)[SO.of_node(g.data, end)].get("collides"))
             g.data["display"] = new
             return k, new
 

@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The sidebar's Look: what an object is made of to look at (its material, colour, roughness and metal), the same in the
+view and in every render (core/scene_objects.py keeps it)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QColorDialog, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton
+
+from ..core import scene_objects as SO
+from .widgets import PropPanel
+
+KINDS = {"rigid_box": "plastic", "garment": None, "metal_sheet": "sheet_steel"}  # simulated objects with a look, and their own material
+OWN = "Its own"
+
+
+def panel(win, key: str, default: str | None) -> PropPanel:
+    """The Look section of the object ``key``; ``default``: the library material it has while none is chosen (None: its own)."""
+    from .main_window import ScrubSpinBox
+
+    look = SO.look(win.engine.scene.graph, key)
+    base = win.viewport.render_look().material(look.get("material", default) or "plastic")
+    box = PropPanel("Look")
+    grid = QGridLayout()
+    grid.setHorizontalSpacing(8)
+    grid.setVerticalSpacing(4)
+    grid.setColumnStretch(1, 1)
+    widgets = win._look_widgets = {"object": key}
+
+    def row(word: str, tip: str, *what) -> None:
+        r = grid.rowCount()
+        lab = QLabel(word)
+        lab.setObjectName("fieldLabel")
+        lab.setToolTip(tip)
+        grid.addWidget(lab, r, 0)
+        line = QHBoxLayout()
+        for w in what:
+            w.setToolTip(tip)
+            line.addWidget(w, 1 if isinstance(w, (QLineEdit, QComboBox, ScrubSpinBox)) else 0)
+        grid.addLayout(line, r, 1)
+
+    pick = widgets["material"] = QComboBox()
+    pick.setAccessibleName("Material")
+    pick.addItem(OWN, None)
+    for m in SO.LOOK_MATERIALS:
+        pick.addItem(m.capitalize(), m)
+    pick.setCurrentIndex(max(0, pick.findData(look.get("material"))))
+    pick.activated.connect(lambda _i: win.ops.look(key, material=pick.currentData()) if pick.currentData() else win.ops.look(key, clear=True))
+    row("Material", "What it is made of. Choosing one brings its own colour", pick)
+
+    now = win.viewport.object_rgb(key, _own_rgb(win, key))
+    colour = QColor.fromRgbF(*now)
+    swatch = widgets["colour"] = QToolButton()
+    swatch.setObjectName("lookSwatch")
+    swatch.setAccessibleName("Colour")
+    swatch.setFixedSize(34, 20)
+    swatch.setCursor(Qt.PointingHandCursor)
+    swatch.setStyleSheet(f"QToolButton#lookSwatch {{ background: {colour.name()}; border: 1px solid rgba(255,255,255,60); border-radius: 3px; }}")
+    text = widgets["hex"] = QLineEdit(colour.name())
+    text.setAccessibleName("Colour as #RRGGBB")
+
+    def put(c: QColor) -> None:
+        if c.isValid() and c.name() != colour.name():
+            win.ops.look(key, colour=[round(c.redF(), 4), round(c.greenF(), 4), round(c.blueF(), 4)])
+
+    def typed() -> None:
+        c = QColor(text.text().strip())
+        if c.isValid():
+            put(c)
+        else:
+            text.setText(colour.name())
+            win.notice("A colour is #RRGGBB, or a name such as red", 4000)
+
+    swatch.clicked.connect(lambda: put(QColorDialog.getColor(colour, win, "Object colour")))
+    text.editingFinished.connect(typed)
+    row("Colour", "Its colour in the view and in the render: click the box to pick one, or type #RRGGBB or a name such as red", swatch, text)
+
+    for word, prop, tip in (("Roughness", "roughness", "0 is a mirror-smooth surface, 1 is chalky"),
+                            ("Metallic", "metallic", "1 is bare metal, 0 is anything else")):
+        s = widgets[prop] = ScrubSpinBox()
+        s.setRange(0.0, 1.0)
+        s.setDecimals(2)
+        s.setSingleStep(0.01)
+        s.setValue(float(look.get(prop, getattr(base, prop))))
+        s.setButtonSymbols(ScrubSpinBox.NoButtons)
+        s.setAlignment(Qt.AlignCenter)
+        s.setAccessibleName(word)
+        was = s.value()
+        s.editingFinished.connect(lambda s=s, prop=prop, was=was: win.ops.look(key, **{prop: s.value()}) if s.value() != was else None)
+        row(word, f"{tip}. It shows in Lit, Rendered and the final render", s)
+    box.body_layout.addLayout(grid)
+    if look:
+        b = widgets["reset"] = QPushButton("Reset look")
+        b.setToolTip("Back to the look it came with")
+        b.clicked.connect(lambda: win.ops.look(key, clear=True))
+        box.body_layout.addWidget(b)
+    return box
+
+
+def _own_rgb(win, key: str) -> tuple:
+    from .theme import TOKENS
+
+    c = QColor(TOKENS["solver.rigid" if key in win.engine.scene.object_names() else "geo.display"])
+    return c.redF(), c.greenF(), c.blueF()
+
+
+__all__ = ["KINDS", "panel"]

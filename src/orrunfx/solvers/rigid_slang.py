@@ -18,6 +18,7 @@ from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_pla
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
 from ..rigid.bonds import BondTable
 from ..rigid.core import MAX_EVENTS, Part, Plane, RigidCore
+from ..rigid.field_parts import field_statics
 from ..rigid.hull import box, convex_hull
 from ..rigid.sleep import SlangRigidSleep, island_labels
 from ..scene.scene import Scene
@@ -125,7 +126,7 @@ class SlangRigidSolver:
         self._easy = table is None and n > 0 and bool(mass.max() <= LIKE_MASSES * mass.min())
         if self._easy:
             iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
-        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, iterations)
+        self.core = RigidCore(parts, tank_statics(scene) + field_statics(scene), table, skip, self._gravity, iterations)
         self._com = np.array(self._com, float).reshape(-1, 3)
         self._half = np.array(half, np.float32).reshape(-1, 3)
         self._radii = np.array([np.linalg.norm(p.hull.verts, axis=1).max() for p in parts])

@@ -772,6 +772,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         scene = _with_graph(old, g.data)
         if cooked is not None:
             cooked.apply(scene)
+        scene_objects.sync_colliders(scene)
         self.scene = scene
         self._forked = g.data
         self._trim_undo()  # after publishing: brick generations the new graph names (sculpt layers) are live
@@ -3494,8 +3495,14 @@ _GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to 
 def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
-    keys = _SIM_KEYS + (("graph",) if reads else ())
-    return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
+    if reads and not _same(_cooks(a.graph), _cooks(b.graph)):
+        return True
+    return not all(_same(getattr(a, k), getattr(b, k)) for k in _SIM_KEYS)
+
+
+def _cooks(graph: dict | None) -> dict:
+    """The graph without what only says how objects are named, shown and coloured."""
+    return {k: v for k, v in (graph or {}).items() if k not in ("objects", "display", "templates")}
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
@@ -3507,7 +3514,7 @@ def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = _SIM_KEYS
     if d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ()):
-        keys += ("graph",)  # these read their fields from the graph
+        return {**{k: d.get(k) for k in keys}, "graph": _cooks(d.get("graph"))}  # these read their fields from the graph
     return {k: d.get(k) for k in keys}
 
 

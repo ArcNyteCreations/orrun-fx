@@ -111,3 +111,87 @@ def test_undoing_the_first_move_keeps_it_picked(app, win):
     w.undo()
     settle(app, w)
     assert w.ops.current() == (key, True) and (key, "location", "y") in w._lens_spins
+
+
+# -- Look and Physics ---------------------------------------------------------------------------------------------
+def test_a_colour_typed_in_the_sidebar_is_the_view_s(app, win):
+    w = win
+    w.add_shape("field_sphere")
+    settle(app, w)
+    key = w.ops.current()[0]
+    text = w._look_widgets["hex"]
+    text.setText("red")
+    text.editingFinished.emit()
+    settle(app, w)
+    assert w.viewport.object_rgb(key, (0, 0, 0)) == pytest.approx((1.0, 0.0, 0.0), abs=1e-3)
+    assert w._look_widgets["hex"].text() == "#ff0000"
+    pick = w._look_widgets["material"]
+    pick.setCurrentIndex(pick.findData("gold"))
+    pick.activated.emit(pick.currentIndex())
+    settle(app, w)
+    assert w.viewport.object_material(key)["metallic"] == 1.0
+    assert w._look_widgets["metallic"].value() == 1.0
+    w._look_widgets["reset"].click()
+    settle(app, w)
+    assert w.viewport.object_material(key) is None and "reset" not in w._look_widgets
+
+
+def test_a_rigid_box_takes_a_colour_and_keeps_its_frames(app, win):
+    w = win
+    w.send("create_object", kind="rigid_box", name="crate", position=[0, 0, 1.0], half_extents=[0.1, 0.1, 0.1])
+    settle(app, w)
+    w.select("crate")
+    settle(app, w)
+    n = len(w.frames)
+    text = w._look_widgets["hex"]
+    assert w._look_widgets["object"] == "crate"
+    text.setText("#3366cc")
+    text.editingFinished.emit()
+    settle(app, w)
+    assert w.viewport.object_rgb("crate", (0, 0, 0)) == pytest.approx((0.2, 0.4, 0.8), abs=1e-3)
+    assert len(w.frames) >= n
+
+
+def test_the_collides_switch(app, win):
+    w = win
+    w.add_shape("field_box")
+    settle(app, w)
+    assert not w._collides.isChecked()
+    w._collides.click()
+    settle(app, w)
+    assert w._collides.isChecked() and w.engine.scene.field_colliders[0].solid
+    w.undo()
+    settle(app, w)
+    assert not w._collides.isChecked() and not w.engine.scene.field_colliders
+
+
+def test_the_render_panel_starts_a_render_and_says_where_it_went(app, win, monkeypatch, tmp_path):
+    w = win
+    w.render_dock.show()
+    p = w.render_panel
+    p.setVisible(True)
+    app.processEvents()
+    began = []
+    monkeypatch.setattr(w._final(), "start", lambda frames=None: began.append(w.engine.scene.render.width) or True)
+    p.width_box.setValue(640)  # typed, not applied: Render uses it
+    p.box.image.click()
+    assert began == [640]
+    w._final().jobs, w._final().spp = [{"frame": 1}, {"frame": 2}], 10
+    w._final()._report(1, 5)
+    assert p.box.bar.value() == 750 and not p.box.stop.isHidden() and p.box.image.isHidden()
+    w._quiet_render = True
+    png = str(tmp_path / "a.png")
+    w._render_finished({"results": [{"png": png}], "jobs": [{}], "notes": [], "code": 0, "stopped": False})
+    assert png in p.box.state.text() and not p.box.open.isHidden() and not p.box.image.isHidden()
+
+
+def test_a_scene_saved_without_an_ending_gets_one(app, win, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    w = win
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "cake"), ""))
+    assert w.save_scene()
+    settle(app, w)
+    assert (tmp_path / "cake.orrun").exists() and not (tmp_path / "cake").exists()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    assert not w.save_scene()

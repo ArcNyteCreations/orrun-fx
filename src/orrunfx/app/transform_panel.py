@@ -5,8 +5,9 @@ one shows its edge in the key colour, and an edit keys it at the frame on screen
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton
 
+from ..core import scene_objects as SO
 from ..core.commands import CommandError
 from .widgets import PropPanel
 
@@ -17,7 +18,7 @@ KEYED = "#7bd88f"
 
 
 def fill(win, key: str) -> str | None:
-    """Add the title and the Transform section of a shape to the sidebar. Returns the node that holds the shape's own
+    """Add the title, the Transform and the Look sections of a shape to the sidebar. Returns the node that holds the shape's own
     settings, or None when it has no place of its own (points, a curve set)."""
     try:
         at = win.engine.object_place(key, float(win.slider.value()))
@@ -51,7 +52,45 @@ def fill(win, key: str) -> str | None:
     b.clicked.connect(lambda: win.ops.key())
     panel.body_layout.addWidget(b)
     win.params_layout.addWidget(panel)
+    from . import look_panel
+
+    win.params_layout.addWidget(look_panel.panel(win, key, None))
+    if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
+        win.params_layout.addWidget(_physics(win, key))
     return at["base"]
+
+
+def _physics(win, key: str) -> PropPanel:
+    """The Collides switch, and how much a shape that collides grips."""
+    from .main_window import ScrubSpinBox
+
+    mu = SO.records(win.engine.scene.graph).get(key, {}).get("collides")
+    panel = PropPanel("Physics")
+    tick = QCheckBox("Collides")
+    tick.setChecked(mu is not None)
+    tick.setToolTip("Cloth, liquid, smoke and rigid boxes stop at it instead of passing through.\n"
+                    "Rigid boxes meet a keyed shape where it is at the first frame")
+    tick.clicked.connect(lambda on: win.ops.collides(key, bool(on)))
+    panel.body_layout.addWidget(tick)
+    win._collides = tick
+    if mu is not None:
+        line = QHBoxLayout()
+        lab = QLabel("Friction")
+        lab.setObjectName("fieldLabel")
+        line.addWidget(lab)
+        s = ScrubSpinBox()
+        s.setRange(0.0, 2.0)
+        s.setDecimals(2)
+        s.setSingleStep(0.01)
+        s.setValue(mu)
+        s.setButtonSymbols(ScrubSpinBox.NoButtons)
+        s.setAlignment(Qt.AlignCenter)
+        s.setAccessibleName("Friction")
+        s.setToolTip("How much it grips what lies on it: 0 is ice, 1 is rubber")
+        s.editingFinished.connect(lambda: win.ops.collides(key, True, s.value()) if abs(s.value() - mu) > 1e-9 else None)
+        line.addWidget(s, 1)
+        panel.body_layout.addLayout(line)
+    return panel
 
 
 def _field(win, key: str, what: str, i: int | None, at: dict, unit: str, step: float, places: int, tip: str):

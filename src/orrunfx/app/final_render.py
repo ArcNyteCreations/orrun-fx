@@ -236,6 +236,7 @@ class FinalRender(QObject):
     """Render Image / Render Animation for a main window: builds each frame's scene, runs the worker, reports."""
 
     progress = Signal(str)
+    share = Signal(str, float)  # the same words, and how much of the whole job is done (0 to 1)
     finished = Signal(dict)
     _line = Signal(str)
 
@@ -306,7 +307,7 @@ class FinalRender(QObject):
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      encoding="utf-8", errors="replace")  # native code writes here too
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
-        self.progress.emit(self._status(0, 0))
+        self._report(0, 0)
         return True
 
     def _read(self, proc) -> None:
@@ -318,6 +319,11 @@ class FinalRender(QObject):
             proc.wait()
             self._line.emit("RENDER_EXIT " + json.dumps({"code": proc.returncode}))
 
+    def _report(self, job: int, done: int) -> None:
+        text = self._status(job, done)
+        self.progress.emit(text)
+        self.share.emit(text, (job + min(1.0, done / max(1, self.spp))) / max(1, len(self.jobs)))
+
     def _status(self, job: int, done: int) -> str:
         n = len(self.jobs)
         frame = self.jobs[min(job, n - 1)]["frame"] if n else 0
@@ -328,7 +334,7 @@ class FinalRender(QObject):
         kind, _, rest = line.partition(" ")
         if kind == "RENDER_PROGRESS":
             job, done, _spp = (int(x) for x in rest.split())
-            self.progress.emit(self._status(job, done))
+            self._report(job, done)
         elif kind in ("RENDER_DONE", "RENDER_FAILED"):
             self.results.append(json.loads(rest))
         elif kind == "RENDER_EXIT":
@@ -370,6 +376,12 @@ class RenderSettingsDialog(QDialog):
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
         form = QFormLayout(self)
+        self.box = None
+        if embedded:
+            from .render_box import RenderBox
+
+            self.box = RenderBox(window)
+            form.addRow(self.box)
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)
         size = QHBoxLayout()
@@ -491,7 +503,7 @@ class RenderSettingsDialog(QDialog):
             self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
             self.apply_btn.setObjectName("renderApply")
             self.apply_btn.setToolTip("Use these settings for the next render (one undo step)")
-            self.apply_btn.clicked.connect(self.apply)
+            self.apply_btn.clicked.connect(lambda: self.apply())
             self.revert_btn = buttons.button(QDialogButtonBox.StandardButton.Reset)
             self.revert_btn.setText("Revert")
             self.revert_btn.setObjectName("renderRevert")
@@ -499,7 +511,7 @@ class RenderSettingsDialog(QDialog):
             self.revert_btn.clicked.connect(self.reload)
         else:
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-            buttons.accepted.connect(self.apply)
+            buttons.accepted.connect(lambda: self.apply())
             buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
@@ -580,18 +592,24 @@ class RenderSettingsDialog(QDialog):
                 "glare_size": round(self.glare_size_box.value(), 4), "glare_streaks": self.streak_box.value(),
                 "glare_angle": round(self.streak_angle_box.value(), 1)}
 
-    def apply(self) -> None:
+    def commit(self) -> bool:
+        """Before a render: what was typed here counts, applied or not. False: a value was refused (and said)."""
+        rs = self.win.engine.scene.render
+        return all(getattr(rs, k) == v for k, v in self.values().items()) or self.apply()
+
+    def apply(self) -> bool:
         from ..core.commands import CommandError
 
         try:
             self.win.engine.set_render_settings(**self.values())
         except CommandError as e:
             self.win.notice(str(e), 6000)
-            return
+            return False
         if self.embedded:
             self.win.notice("Render settings applied", 2500)
-            return
+            return True
         self.accept()
+        return True
 
 
 class RenderResult(QDialog):
