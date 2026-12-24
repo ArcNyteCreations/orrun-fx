@@ -26,7 +26,7 @@ import library_pictures as LP  # noqa: E402  (also keeps the person's own Librar
 from vk_gate import _log_shot  # noqa: E402
 
 QUICK = bool(os.environ.get("PROPS_QUICK"))
-W, H, SPP = (240, 136, 4) if QUICK else (1600, 900, 192)
+W, H, SPP = (240, 136, 4) if QUICK else tuple(int(x) for x in os.environ.get("PROPS_SIZE", "1600,900,192").split(","))
 DETAIL = "1k" if QUICK else "2k"
 
 # item, x, y (metres), turned (degrees), height above the ground or the table it stands on, then other settings
@@ -75,7 +75,7 @@ def view(e, floor: float, eye, target, fov: float, light: str) -> None:
     e.apply_light_preset(light)
 
 
-SCENES = {"yard": (YARD, (2.2, -6.2, 2.0), (-0.2, 1.0, 0.75), 42.0, "golden_hour"),
+SCENES = {"yard": (YARD, (1.6, -5.2, 1.9), (-0.1, 1.0, 0.75), 46.0, "partly_cloudy"),
           "animals": (ANIMALS, (0.0, -7.5, 1.9), (0.0, 2.4, 0.9), 50.0, "partly_cloudy"),
           "monsters": (MONSTERS, (0.0, -7.0, 1.7), (0.0, 2.0, 1.5), 48.0, "partly_cloudy")}
 
@@ -122,7 +122,7 @@ def window(name: str, out: Path) -> None:
     try:
         LP.earth(w.engine, 0.5, 0.35)
         floor = lay(w.engine, YARD)
-        w.engine.apply_light_preset("golden_hour")
+        w.engine.apply_light_preset("partly_cloudy")
         w._refresh_scene()
         quiet(w)
         c = w.viewport.camera
