@@ -62,8 +62,8 @@ def final(e, name: str, out: Path, rep: dict, **settings) -> None:
 
 
 # the workflow gives a script no arguments: what to make when it is given none
-ONLY = ("app_forest", "app_kilometre", "windfall", "library")  # () for all of them
-LIBRARY = ("life:burrows", "life:old_logs", "life:felled_trees", "life:fresh_windfall")  # ("growth:", "life:") for all of them
+ONLY: tuple = ()  # such as ("app_forest", "library"); () for all of them
+LIBRARY = ("growth:", "life:")  # or single ones, such as "life:burrows"
 
 
 def gap_in(e, node: str, clear: float = 1.0) -> tuple[np.ndarray, float]:

@@ -77,3 +77,21 @@ def test_what_gives_light_is_laid_out(monkeypatch):
     s = O.Shot(SimpleNamespace())
     O.geometry_items(s, "g", spread(5, [t]))
     assert [m.copies for m in s.meshes] == [None] and len(s.meshes[0].triangles) == 5
+
+
+def test_leaves_keep_their_colour_while_the_view_moves():
+    """The moving view runs no material graphs: things that share one still show each its own colour, not black."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.render.orrun import build_scene, shot_from_engine
+    from orrunrender.slang.renderer import core_scene
+
+    e = Engine()
+    for kind in ("one oak", "one birch"):
+        e.plants_add(kind)
+    sc = build_scene(shot_from_engine(e), 32, 24)[0]
+    before = [m.material for m in sc.meshes]
+    core = core_scene(sc)[0]
+    assert [m.material for m in sc.meshes] == before  # the shot itself is as it was
+    leaves = [np.asarray(core.materials[m.material].albedo) for m in core.meshes if "reflect" in (m.attrs or {}) or "reflect" in (m.copy_attrs or {})]
+    assert leaves and all(c[1] > 0.05 for c in leaves)
+    assert len(core.materials) < len(sc.materials) + len(sc.meshes) + 1

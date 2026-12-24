@@ -94,21 +94,3 @@ def test_a_forest_is_drawn_without_wires_in_the_view():
     assert np.allclose(m.box, m.copies.box)
     e.create_node("box_mesh", "crate", {})
     assert len(O.build(e.geometry("crate")).edges) and not O.build(e.geometry("crate")).fine
-
-
-def test_leaves_keep_their_colour_while_the_view_moves():
-    """The moving view runs no material graphs: things that share one still show each its own colour, not black."""
-    from orrunfx.core.commands import Engine
-    from orrunfx.render.orrun import build_scene, shot_from_engine
-    from orrunrender.slang.renderer import core_scene
-
-    e = Engine()
-    for kind in ("one oak", "one birch"):
-        e.plants_add(kind)
-    sc = build_scene(shot_from_engine(e), 32, 24)[0]
-    before = [m.material for m in sc.meshes]
-    core = core_scene(sc)[0]
-    assert [m.material for m in sc.meshes] == before  # the shot itself is as it was
-    leaves = [np.asarray(core.materials[m.material].albedo) for m in core.meshes if "reflect" in (m.attrs or {}) or "reflect" in (m.copy_attrs or {})]
-    assert leaves and all(c[1] > 0.05 for c in leaves)
-    assert len(core.materials) < len(sc.materials) + len(sc.meshes) + 1
