@@ -76,7 +76,8 @@ def _sound(path) -> np.ndarray:
         import av.audio.resampler as AR
 
         with av.open(str(p)) as f:
-            rs = AR.AudioResampler(format="fltp", rate=RATE)  # (channels are kept: FFmpeg makes mono quieter as it doubles it)
+            # channels are kept: FFmpeg makes mono quieter as it doubles it
+            rs = AR.AudioResampler(format="fltp", layout=f.streams.audio[0].codec_context.layout, rate=RATE)
             got = [a.to_ndarray().T for frame in f.decode(audio=0) for a in rs.resample(frame)]
             got += [a.to_ndarray().T for a in rs.resample(None)]
     except ImportError:

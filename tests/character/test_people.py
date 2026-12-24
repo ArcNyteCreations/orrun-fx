@@ -282,7 +282,7 @@ def test_a_sound_that_is_not_there_stops_the_render_before_it_starts(scene, tmp_
     av = pytest.importorskip("av")
     flac = tmp_path / "song.flac"
     with av.open(str(flac), "w") as f:
-        st = f.add_stream("flac", rate=48_000)
+        st = f.add_stream("flac", rate=48_000, layout="mono")
         a = av.AudioFrame.from_ndarray((8000 * np.sin(np.arange(48_000) / 20)).astype(np.int16)[None], format="s16", layout="mono")
         a.rate = 48_000
         for x in (a, None):
