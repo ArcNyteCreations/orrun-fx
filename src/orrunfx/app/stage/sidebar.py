@@ -49,6 +49,9 @@ TABS = {
     "Build": ("export", "Build: the terrain's build and export"),
     "Agent": ("info", "Agent: what agents did on this scene"),
 }
+# what each tab is about, in colour (mockup v4; Blender tints its tabs the same way)
+TINTS = {"Lighting": "tint.lamp", "Scene": "tint.scene", "Lens": "tint.shape", "Person": "tint.data", "Flesh": "tint.data", "Build": "tint.data",
+         "TRANSFORM": "tint.shape", "VISIBILITY": "tint.sim", "DISPLAY": "tint.sim", "PHYSICS": "tint.sim", "NODES": "tint.data"}
 TITLES = {"Lens": "Object", "Agent": "Agent activity"}  # a page's title where its name is not the word
 SPLIT = 0.30  # the object list's usual share of the sidebar's height
 LIST_MIN, PROPS_MIN = 96, 160  # px each part keeps when the grip is dragged
@@ -236,7 +239,9 @@ class Sidebar(QWidget):
             b = StageButton("", tip, checkable=True, kind="slab")
             b.setObjectName(f"sideTab_{name}")
             b.setAccessibleName(tip.split(":")[0])
-            b.setIcon(icon(icon_name, size=18))
+            tint = TINTS.get(name, "text")
+            b.setIcon(icon(icon_name, tint, tint, size=18))
+            b.setProperty("tag", "left")
             b.setIconSize(QSize(18, 18))
             b.setProperty("quiet", True)
             b.clicked.connect(lambda _=False, n=name: self._pick(n))
@@ -290,10 +295,14 @@ class Sidebar(QWidget):
         for k in keys:
             if k not in self.tray_tabs:
                 src = trays.tabs[k]
+                from ..lens_trays import TRAY_ICONS
+
                 b = StageButton("", f"{src.toolTip()} settings of the selected object", checkable=True, kind="slab")
                 b.setObjectName(f"sideTray_{k}")
                 b.setAccessibleName(src.toolTip())
-                b.setIcon(src.icon())
+                tint = TINTS.get(k, "text")
+                b.setIcon(icon(TRAY_ICONS.get(k, "properties"), tint, tint, size=18))
+                b.setProperty("tag", "left")
                 b.setIconSize(QSize(18, 18))
                 b.setProperty("quiet", True)
                 b.clicked.connect(lambda _=False, key=k: self._pick_tray(key))

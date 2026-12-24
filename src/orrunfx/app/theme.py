@@ -185,16 +185,16 @@ TOKENS = {
     "glass.textbed.worst": "#1b1c1d",  # the text bed over a pure white shot (obsidian: neutral, no blue-grey) (contrast checks use the worst case)
     # the glass rim (Rafe's re-judge: glass catching light, never steel; three lines and a pale band)
     "rim.outer": "rgba(255, 252, 246, 0.58)",  # bright outer line on the lit edges (top, left)
-    "rim.outer.shade": "rgba(255, 255, 255, 0.09)",  # the same line on the edges away from the light
+    "rim.outer.shade": "rgba(168, 186, 201, 0.46)",  # the same line on the edges away from the light: cool, never gone (mockup v4)
     "rim.dark": "rgba(0, 0, 0, 0.55)",  # a dark line just inside it, so the rim reads over a bright shot
-    "rim.band": "rgba(205, 208, 212, 0.05)",  # the pale band: the thickness of the glass
-    "rim.inner": "rgba(240, 240, 242, 0.24)",  # thin inner line where the band meets the text bed
+    "rim.band": "rgba(120, 146, 168, 0.15)",  # the pale band: the thickness of the glass
+    "rim.inner": "rgba(146, 166, 182, 0.42)",  # thin inner line where the band meets the text bed
     "rim.width": 6,  # px of band on panels; bars and small parts use rim.width.small
     "rim.width.small": 3,
     # cut-glass chamfers (top left lit, bottom right in shade): a facet band, its edge line, its inner line
     "facet.lit": "rgba(236, 236, 240, 0.14)", "facet.lit.edge": "rgba(255, 253, 248, 0.85)",
     "facet.lit.inner": "rgba(245, 245, 248, 0.28)",
-    "facet.shade": "rgba(230, 230, 236, 0.05)", "facet.shade.edge": "rgba(245, 245, 248, 0.30)",
+    "facet.shade": "rgba(230, 230, 236, 0.05)", "facet.shade.edge": "rgba(196, 210, 222, 0.55)",
     "facet.shade.inner": "rgba(245, 245, 248, 0.12)",
     "facet.width": 5,
     # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
@@ -241,7 +241,13 @@ TOKENS = {
     "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
     # Warnings moved to yellow and always carry their mark and word, so the two never read alike.
-    "latch.fill": "#3a444c", "latch.mark": "#ff9f2e", "latch.mark.size": 8,
+    # latched is steel with a lit edge (Arc's mockup v4, 2026-12-23): latch.top falls to latch.fill
+    "latch.fill": "#2b3c4b", "latch.top": "#41566a", "latch.edge": "#8ba0b2",
+    "row.pick": "#33475a", "row.stripe": "rgba(255, 255, 255, 0.025)", "band.head": "rgba(150, 175, 195, 0.12)",
+    # what an icon in the sidebar stands for: a shape, something cut out of one, the scene, simulation, data, a lamp
+    "tint.shape": "#ffb765", "tint.cut": "#a9d5ff", "tint.scene": "#ff9d96", "tint.sim": "#7db6ff", "tint.data": "#79dd9b",
+    "tint.lamp": "#ffd08a",
+    "latch.mark": "#ff9f2e", "latch.mark.size": 8,
     "latch.mark.edge": "rgba(0, 0, 0, 0)",  # Light glass rims the amber square so it holds on a pale fill
     "focus.ring": "#ff9f2e", "focus.outline": "#ffffff",
     "chamfer.button": 6,  # slab corner cut
@@ -348,7 +354,11 @@ LIGHT_GLASS = {
     "flat.rule": "rgba(40, 70, 100, 0.28)", "flat.hover": "rgba(255, 255, 255, 0.45)",
     "flat.hover.edge": "rgba(30, 75, 120, 0.55)", "flat.down": "rgba(56, 92, 128, 0.28)",
     # on and focused: the same amber, a darker blue-grey latch and a dark outline round the ring (white vanishes)
-    "latch.fill": "#9fb4c5", "latch.mark.edge": "#3d2600", "focus.outline": "#0c1721",
+    "latch.fill": "#9fb4c5", "latch.top": "#b9cad8", "latch.edge": "#5f7a90",
+    "row.pick": "#b4c7d6", "row.stripe": "rgba(20, 60, 100, 0.05)", "band.head": "rgba(20, 60, 100, 0.10)",
+    "tint.shape": "#6a3a00", "tint.cut": "#084981", "tint.scene": "#881d15", "tint.sim": "#124781", "tint.data": "#0b532c",
+    "tint.lamp": "#604100",
+    "latch.mark.edge": "#3d2600", "focus.outline": "#0c1721",
     "border.focus": "#9a4f00",  # the stylesheet's focus edge: the amber's own hue, deep enough for 3:1
     # panels, menus and dialogs the stylesheet draws
     "bg.app": "#d3dee8", "bg.header": "#e2eaf1", "bg.panel": "#e7eef4", "bg.raised": "#f0f5f9",
@@ -406,7 +416,8 @@ CONTRAST_PAIRS = [
 ] + [("field.edge", "glass.textbed.worst", 3.0), ("signal", "glass.textbed.worst", 3.0),
       # the amber passes on its own, or (Light glass) through the dark edge drawn round it: 4th item = that edge
       ("latch.mark", "glass.textbed.worst", 3.0, "latch.mark.edge"), ("focus.ring", "glass.textbed.worst", 3.0, "focus.outline"),
-    ("latch.mark", "latch.fill", 3.0, "latch.mark.edge"), ("text.value", "latch.fill", 4.5)] + NODE_CONTRAST + STAGE_PAIRS  # fmt: skip
+    ("latch.mark", "latch.fill", 3.0, "latch.mark.edge"), ("text.value", "latch.fill", 4.5), ("text.value", "latch.top", 4.5), ("text.value", "row.pick", 4.5)] + [
+    (f"tint.{k}", "glass.textbed.worst", 4.5) for k in ("shape", "cut", "scene", "sim", "data", "lamp")] + NODE_CONTRAST + STAGE_PAIRS  # fmt: skip
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
 SPACING = (2, 4, 8, 12, 16, 24, 32)
@@ -514,6 +525,10 @@ QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]};
 QMainWindow::separator:hover {{ background: {t["rim.outer"]}; }}
 QFrame#viewportFrame {{ border: none; }}  /* the view is frameless: the shot runs edge to edge (Gamma) */
 QFrame#stageDrawer QTreeWidget::item:selected:!first {{ border-left: none; }}
+QWidget#sideObjects QTreeWidget {{ alternate-background-color: {t["row.stripe"]}; }}
+QWidget#sideObjects QTreeWidget::item:selected {{ background: {t["row.pick"]}; color: {t["text.hi"]}; border-left: 3px solid {t["latch.mark"]}; }}
+QWidget#sideObjects QTreeWidget::item:selected:!first {{ border-left: none; }}
+QWidget#sideObjects QTreeView::branch:selected {{ background: {t["row.pick"]}; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
 QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border.strong"]}; }}
 QFrame#stageDrawer QDoubleSpinBox:focus, QFrame#stageDrawer QSpinBox:focus, QFrame#stageDrawer QLineEdit:focus,
