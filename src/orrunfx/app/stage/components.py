@@ -158,7 +158,7 @@ class NameTag(QLabel):
             tip = tip[len(name) + 1:].strip()
         more = more and bool(tip)
         if more:
-            words += f"<br><span style='font-weight:400; color:{TOKENS['text.secondary']}'>{escape(tip[0].upper() + tip[1:])}</span>"
+            words += f"<br><span style='font-weight:400; color:{TOKENS['text.dim']}'>{escape(tip[0].upper() + tip[1:])}</span>"
         self.of = b
         self.setFont(ui_font("size.sm"))
         self.setStyleSheet(f"QLabel#nameTag {{ background: {TOKENS['glass.menu']}; color: {TOKENS['text.value']}; "
