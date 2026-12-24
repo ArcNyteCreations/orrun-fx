@@ -315,7 +315,7 @@ class ObjectCommands:
                 ds = np.ones(3)
             else:
                 ds = s
-            end = self._transform_node(g, node, kind)
+            end = self._transform_node(g, node, kind, self._origin(node, at))
             self._apply(g, end, kind, d, dR, ds, P, at)
             return end
 
@@ -376,7 +376,7 @@ class ObjectCommands:
         n = data["nodes"][node]
         if n["type"] == MOVER[kind][0]:
             now = self._place(node, frame)
-            piv = self._object_channels(G.Graph(data), node, "pivot", frame) if kind == "geometry" else np.zeros(3)
+            piv = self._object_channels(G.Graph(data), node, "pivot", frame)
             L = piv + np.array(now["location"]) + (_matrix(now["rotation"]) * np.array(now["scale"])) @ (c - piv)
             out.update(location=[round(float(x), 9) for x in L], rotation=now["rotation"], scale=now["scale"],
                        keyed=[w for w in ("location", "rotation", "scale") if any(a.split(".")[0] == KEYED[w][0] for a in n.get("anim", {}))])
@@ -403,9 +403,9 @@ class ObjectCommands:
         c = self._origin(node, at)
 
         def change(g: G.Graph) -> str:
-            end = self._transform_node(g, node, kind)
+            end = self._transform_node(g, node, kind, self._origin(node, at))
             t0, r0, s0 = (self._object_channels(g, end, p, at) for p in ("translate", "rotate", "scale"))
-            piv = self._object_channels(g, end, "pivot", at) if kind == "geometry" else np.zeros(3)
+            piv = self._object_channels(g, end, "pivot", at)
             self._put(g, end, "translate", t0, L - piv - (_matrix(r) * s) @ (c - piv), at)
             self._put(g, end, "rotate", r0, r, at)
             self._put(g, end, "scale", s0, s, at)
@@ -415,8 +415,9 @@ class ObjectCommands:
         return self.object_place(key if key in SO.records(self.scene.graph) else SO.of_node(self.scene.graph, node) or key, at)
 
     @staticmethod
-    def _transform_node(g: G.Graph, node: str, kind: str) -> str:
-        """The transform step at the end of a chain, added when there is none."""
+    def _transform_node(g: G.Graph, node: str, kind: str, origin) -> str:
+        """The transform step at the end of a chain, added when there is none. It turns and scales about ``origin``, the
+        shape's own centre, so it also stays in place between two keys of a turn."""
         type_, wire = MOVER[kind]
         if g.nodes[node]["type"] == type_:
             return node
@@ -424,7 +425,7 @@ class ObjectCommands:
         out = next(s.name for s in g.type_of(node).outputs if s.type == kind)
         SO.adopt(g, node)
         key = SO.of_node(g.data, node)
-        new = g.add_node(type_, g.unique_id(f"{node}_place"), None, [x + 220.0, y])
+        new = g.add_node(type_, g.unique_id(f"{node}_place"), {"pivot": [float(v) for v in origin]}, [x + 220.0, y])
         if g.nodes[node].get("net"):
             g.edit_node(new)["net"] = g.nodes[node]["net"]
         g.connect(node, out, new, wire)
@@ -442,7 +443,7 @@ class ObjectCommands:
 
     def _apply(self, g: G.Graph, node: str, kind: str, d, dR, s, P, at: float) -> None:
         t, r, sc = (self._object_channels(g, node, p, at) for p in ("translate", "rotate", "scale"))
-        piv = self._object_channels(g, node, "pivot", at) if kind == "geometry" else np.zeros(3)
+        piv = self._object_channels(g, node, "pivot", at)
         R = _matrix(r)
         A = R * sc  # its matrix now; p' = piv + t + A (p - piv)
         q = np.linalg.solve(A, P - t - piv)  # the point of the shape that is at the pivot
@@ -599,7 +600,7 @@ class ObjectCommands:
             raise CommandError(f"{SO.label(self.scene.graph, key)} can't be keyed as a whole; key the nodes that make it")
 
         def change(g: G.Graph) -> str:
-            end = self._transform_node(g, node, kind)
+            end = self._transform_node(g, node, kind, self._origin(node, float(frame)))
             for p in KEYED[what]:
                 vector = isinstance(g.nodes[end]["params"][p], (list, tuple))
                 v = self._object_channels(g, end, p, float(frame))

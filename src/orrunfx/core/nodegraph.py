@@ -49,7 +49,7 @@ from .params import ParamSpec
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
-ADDED_PARAMS = {"rigid_box": ("sound_material", "rotation"), "fluid_block": ("velocity", *_HEAT_PARAMS),
+ADDED_PARAMS = {"field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation"), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),

@@ -121,7 +121,8 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "field_half_space": _field_shape(_length("offset", 2, "Drag to slide the cutting plane", signed=True)),
     "field_profile": _field_shape(),
     "field_lattice": _field_shape(),
-    "field_transform": (_move("translate", "Drag to move the whole field"), _turn("rotate", ("translate",))),
+    "field_transform": (HandleSpec("translate", "move", ("translate",), "Drag to move the whole field", origin=("pivot",)),
+                        _turn("rotate", ("pivot", "translate"))),
     "transform_geometry": (
         HandleSpec("translate", "move", ("translate",), "Drag to move the geometry", origin=("pivot",)),
         HandleSpec("rotate", "rotate", ("rotate",), "Drag a ring to turn about that axis",

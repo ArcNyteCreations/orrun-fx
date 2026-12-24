@@ -227,3 +227,60 @@ def test_a_cloth_sheet_drapes_over_a_shape_that_collides(app, win, monkeypatch):
     assert float(f.distance(x).min()) > -0.01  # nothing inside the ball
     assert float(x[:, 2].max()) > 0.95  # it lies on top
     assert float(x[:, 2].min()) < 0.95  # and hangs down round it
+
+
+def test_typing_down_the_panel_keeps_the_keyboard_and_the_words(app, win):
+    """Bots, 2026-12-24: each number typed rebuilt the panel; the next typing went to the object filter or was lost."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    w = win
+    w.activateWindow()
+    w.add_shape("field_box")
+    settle(app, w)
+    key = w.ops.current()[0]
+
+    def spin(a, what="location"):
+        return w._lens_spins[(key, what, a)]
+
+    QTest.mouseClick(spin("x").lineEdit(), Qt.MouseButton.LeftButton)
+    QTest.keyClicks(QApplication.focusWidget(), "1.5")  # a click picks the whole number, typing replaces it
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+    assert QApplication.focusWidget() is spin("y")
+    QTest.keyClicks(QApplication.focusWidget(), "0.")  # the first number is still being taken
+    settle(app, w)
+    f = QApplication.focusWidget()
+    assert f is spin("y") and f.lineEdit().text().startswith("0. "), "the panel was built again under the typing"
+    QTest.keyClicks(f, "7")
+    QTest.keyClick(f, Qt.Key.Key_Return)
+    settle(app, w)
+    assert w.engine.object_place(key)["location"][:2] == pytest.approx([1.5, 0.7])
+    assert QApplication.focusWidget() is w.viewport, "Return leaves the field: the next key is a tool again"
+    assert not w.find_edit.text()
+    QTest.mouseClick(spin("z").lineEdit(), Qt.MouseButton.LeftButton)
+    was = spin("z").value()
+    QTest.keyClicks(QApplication.focusWidget(), "9")
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
+    settle(app, w)
+    assert w.engine.object_place(key)["location"][2] == pytest.approx(was, abs=1e-3)
+
+
+def test_a_new_panel_is_drawn_whole_at_once(app, win):
+    w = win
+    w.add_shape("field_box")
+    settle(app, w)
+    w._fill_props()  # no event loop in between: the app is busy
+    assert w._look_widgets["roughness"].isVisible() and w.params.height() > 300
+
+
+def test_a_click_in_adds_first_submenu_adds_the_shape(app, win):
+    """The first item is lit without opening its submenu: Qt drops the clicks in a submenu opened that way."""
+    from orrunfx.app.main_window import _light_first
+
+    w = win
+    w.add_menu.popup(w.mapToGlobal(w.rect().center()))
+    app.processEvents()
+    _light_first(w.add_menu)
+    app.processEvents()
+    assert w.add_menu.activeAction().text() == "Shape" and not w.add_shape_menu.isVisible()
+    w.add_menu.hide()

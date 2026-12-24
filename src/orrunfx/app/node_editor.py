@@ -1714,14 +1714,16 @@ class NodeView(QGraphicsView):
     MIN_FRAME = 0.9
     MIN_FRAME_FAR = 0.75
 
-    def frame_all(self) -> None:
+    def frame_all(self, whole: bool = False) -> None:
+        """Fit the nodes in the view. By itself it stays readable (never below MIN_FRAME); ``whole``, the Frame all
+        button and its keys, shows every node however small, as asked."""
         r = self.items_rect().adjusted(-40, -40, 40, 40)
         if r.isValid():
             self._update_lod()  # the level framing will show (a drawer: far), so the frame fits its sizes
             r = self.items_rect().adjusted(-40, -40, 40, 40)
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             s = self.transform().m11()
-            least = self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
+            least = 0.0 if whole else self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
             if s > 1.2 or s < least:  # stay readable (never bigger than 120 % either)
                 self.resetTransform()
                 k = min(max(s, least), 1.2)
@@ -2575,7 +2577,7 @@ class NodeView(QGraphicsView):
         if e.key() == Qt.Key.Key_Home or (e.key() in (Qt.Key.Key_A, Qt.Key.Key_H) and not e.modifiers()) or (
                 e.key() == Qt.Key.Key_F and not self.selected_nodes()):
             self.user_view = False
-            self.frame_all()
+            self.frame_all(whole=True)
         elif e.key() == Qt.Key.Key_F:
             self.user_view = True
             self.frame_selected()

@@ -184,3 +184,20 @@ def test_records_are_saved_and_checked(tmp_path):
     f = Engine()
     f.load_scene(p)
     assert rows(f) == rows(e)
+
+
+def test_a_keyed_turn_stays_on_the_spot_between_its_keys():
+    """Bots, 2026-12-24: a cube away from the origin swung sideways halfway through a keyed quarter turn."""
+    e = Engine()
+    made = e.add_shape("field_box", "Cube")
+    key = made["id"]
+    e.set_node_param(made["node"], "center", [0.2, -0.3, 0.5])
+    e.place_object(key, location=[2.0, -0.3, 0.5])
+    e.key_object(key, 0.0)
+    e.key_object(key, 24.0)
+    e.place_object(key, rotation=[0.0, 0.0, 90.0], frame=24.0)
+    node = SO.records(e.scene.graph)[key]["node"]
+    for f in (0.0, 6.0, 12.0, 18.0, 24.0):
+        assert e.object_place(key, f)["location"] == pytest.approx([2.0, -0.3, 0.5], abs=1e-6), f
+        assert middle(e, node, f) == pytest.approx([2.0, -0.3, 0.5], abs=0.02), f
+    assert 1.0 < e.object_place(key, 12.0)["rotation"][2] < 89.0

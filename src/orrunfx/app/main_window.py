@@ -32,10 +32,11 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
+    QAbstractSpinBox,
     QApplication,
     QButtonGroup,
     QCheckBox,
@@ -390,6 +391,13 @@ def badge(text: str, colour: str) -> QLabel:
     return b
 
 
+def _to_the_view(field: QWidget) -> None:
+    """The keyboard goes from a field of the main window back to the view (a dialog's field keeps it)."""
+    view = getattr(field.window(), "viewport", None)
+    if isinstance(view, QWidget):
+        view.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
 class ScrubSpinBox(QDoubleSpinBox):
     """Number field you can drag left/right to scrub, like studio apps.
 
@@ -401,6 +409,8 @@ class ScrubSpinBox(QDoubleSpinBox):
         super().__init__()
         self._press = None
         self.dragging = False
+        self._fresh = False
+        self._came_with = 0.0
         self.lineEdit().installEventFilter(self)
         self.lineEdit().setCursor(QCursor(Qt.SizeHorCursor))
 
@@ -429,7 +439,28 @@ class ScrubSpinBox(QDoubleSpinBox):
             if was:
                 self.editingFinished.emit()
                 return True
+            if self._fresh:  # the click that enters the field picks the whole number, as Blender's fields do
+                self._fresh = False
+                self.selectAll()
+                return True
         return super().eventFilter(obj, e)
+
+    def focusInEvent(self, e):
+        self._fresh = e.reason() == Qt.FocusReason.MouseFocusReason
+        self._came_with = self.value()
+        super().focusInEvent(e)
+
+    def keyPressEvent(self, e):
+        """Return takes the number and Escape puts the old one back; both leave the field, so the next key is a tool
+        of the view again and not text in some other field."""
+        if e.key() == Qt.Key.Key_Escape:
+            self.setValue(self._came_with)
+        elif e.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            super().keyPressEvent(e)
+            return
+        else:
+            super().keyPressEvent(e)
+        _to_the_view(self)
 
 
 def _fmt_value(v) -> str:
@@ -439,11 +470,11 @@ def _fmt_value(v) -> str:
 
 
 def _light_first(menu: QMenu) -> None:
-    """Open a menu with its first item lit, so arrow keys and Return start from a visible place."""
+    """Open a menu with its first item lit, so arrow keys and Return start from a visible place. The Down key lights
+    it: ``setActiveAction`` also opens the item's submenu, and Qt then drops every click made in that submenu (Add >
+    Shape > Cube did nothing, bots 12-24)."""
     if menu.isVisible() and menu.activeAction() is None:
-        first = next((a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.isVisible()), None)
-        if first is not None:
-            menu.setActiveAction(first)
+        QApplication.sendEvent(menu, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier))
 
 
 # What the status says while a command runs: the job by name, never a bare "Working".
@@ -6167,6 +6198,69 @@ class MainWindow(QMainWindow):
                 _clear_layout(it.layout())
 
     def _fill_props(self) -> None:
+        """Build the settings again. What the user is doing in them stays: the field with the keyboard, what is typed
+        in it so far, and how far the panel is scrolled."""
+        room = self._params_scroll.widget()
+        held = self._hold_field(room)
+        bar = self._params_scroll.verticalScrollBar()
+        thing = self.ops.current() if self.selected_node and hasattr(self, "ops") else None  # one object, though a
+        at = bar.value()  # move gives it a new last node
+        about = (self.prop_tab, self.selected, thing[0] if thing and thing[1] else self.selected_node)
+        self._build_props()
+        for w in room.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if not w.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide):
+                w.show()  # now, not on a later turn of the event loop: a busy app showed an empty panel meanwhile
+        self.params_layout.activate()
+        if about == getattr(self, "_props_about", None):
+            room.adjustSize()
+            bar.setValue(at)
+            self._give_field_back(room, held)
+        self._props_about = about
+
+    _FIELDS = (QAbstractSpinBox, QLineEdit, QComboBox)
+
+    def _fields(self, room: QWidget) -> list[QWidget]:
+        return [w for w in room.findChildren(QWidget) if isinstance(w, self._FIELDS) and not isinstance(w.parent(), self._FIELDS)
+                and w.isVisibleTo(room)]
+
+    def _hold_field(self, room: QWidget) -> tuple | None:
+        f = QApplication.focusWidget()
+        if f is None or not room.isAncestorOf(f):
+            return None
+        fields = self._fields(room)
+        if f not in fields:
+            self._params_scroll.setFocus(Qt.FocusReason.OtherFocusReason)
+            return None
+        line = f.lineEdit() if isinstance(f, QAbstractSpinBox) else f if isinstance(f, QLineEdit) else None
+        typed = (line.text(), line.cursorPosition()) if line is not None and line.isModified() else None
+        held = (fields.index(f), len(fields), type(f), f.accessibleName(), typed)
+        f.blockSignals(True)  # it goes away half typed: that is not a value to take
+        if line is not None:
+            line.blockSignals(True)
+        self._params_scroll.setFocus(Qt.FocusReason.OtherFocusReason)  # never on to the object filter
+        return held
+
+    def _give_field_back(self, room: QWidget, held: tuple | None) -> None:
+        if held is None:
+            return
+        i, n, kind, name, typed = held
+        fields = self._fields(room)
+        same = [w for w in fields if type(w) is kind and w.accessibleName() == name]
+        f = fields[i] if len(fields) == n and fields[i] in same else same[0] if len(same) == 1 else None
+        if f is None:
+            return
+        f.setFocus(Qt.FocusReason.OtherFocusReason)
+        line = f.lineEdit() if isinstance(f, QAbstractSpinBox) else f if isinstance(f, QLineEdit) else None
+        if line is None:
+            return
+        if typed is None:
+            line.selectAll()
+        else:
+            line.setText(typed[0])
+            line.setModified(True)
+            line.setCursorPosition(typed[1])
+
+    def _build_props(self) -> None:
         self._clear_params()
         if getattr(self, "cloth_tool", None):
             self._fill_tool_props()
@@ -8361,9 +8455,9 @@ class MainWindow(QMainWindow):
         v.user_view = True  # keep this spot when the graph refreshes
         QTimer.singleShot(0, v, v.frame_selected)
 
-    def _frame_graph(self) -> None:
+    def _frame_graph(self, whole: bool = False) -> None:
         self.node_view.user_view = False
-        self.node_view.frame_all()
+        self.node_view.frame_all(whole)
 
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
@@ -8428,7 +8522,7 @@ class MainWindow(QMainWindow):
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
-            self.graph_frame_btn.clicked.connect(self._frame_graph)
+            self.graph_frame_btn.clicked.connect(lambda _=False: self._frame_graph(True))
             self.stage.drawers["Graph"].add_header_button(self.graph_frame_btn)
             self.graph_full_btn = StageButton("Full view", "The Graph fills the stage, the shot in an inset  "
                                                            "(Ctrl+Space over the graph)")

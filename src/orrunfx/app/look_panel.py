@@ -17,7 +17,7 @@ OWN = "Its own"
 
 def panel(win, key: str, default: str | None) -> PropPanel:
     """The Look section of the object ``key``; ``default``: the library material it has while none is chosen (None: its own)."""
-    from .main_window import ScrubSpinBox
+    from .main_window import ScrubSpinBox, _to_the_view
 
     look = SO.look(win.engine.scene.graph, key)
     base = win.viewport.render_look().material(look.get("material", default) or "plastic")
@@ -74,6 +74,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
 
     swatch.clicked.connect(lambda: put(QColorDialog.getColor(colour, win, "Object colour")))
     text.editingFinished.connect(typed)
+    text.returnPressed.connect(lambda: _to_the_view(text))
     row("Colour", "Its colour in the view and in the render: click the box to pick one, or type #RRGGBB or a name such as red", swatch, text)
 
     for word, prop, tip in (("Roughness", "roughness", "0 is a mirror-smooth surface, 1 is chalky"),
