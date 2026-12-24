@@ -375,3 +375,27 @@ def test_fasteners_follow_their_panel_through_transforms_renames_copies_and_remo
     w = e.remove_panel(g, "chest")["warnings"]
     assert any("fastener" in x for x in w)
     assert [f.panel for f in e.scene.garments[0].fasteners] == ["chest2"]  # the rivet tied to chest went too
+
+
+def test_set_fabric_changes_every_panel_and_how_stiffly_it_bends():
+    from orrunfx.cloth import materials as M
+    from orrunfx.core.commands import CommandError, Engine
+    from orrunfx.scene.scene import Scene
+
+    e = Engine()
+    e.new_scene()
+    sq = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    e.create_object("garment", name="g", panels=[{"name": n, "outline": sq, "material": "cotton"} for n in ("a", "b")])
+    assert M.of_panel(e.scene.garments[0].panels[0]) == M.sheet("cotton")
+    e.set_fabric("g", material="denim", stiffness=10)
+    panels = e.scene.garments[0].panels
+    assert [(p.material, p.stiffness) for p in panels] == [("denim", 10.0)] * 2
+    assert M.of_panel(panels[0]).bend == pytest.approx(10 * M.sheet("denim").bend)
+    assert M.of_panel(panels[0]).stretch == M.sheet("denim").stretch
+    back = Scene.from_dict(e.scene.to_dict())
+    assert back.garments[0].panels[1].stiffness == 10.0
+    e.undo()
+    assert e.scene.garments[0].panels[0].material == "cotton"
+    for bad in (0, -1, float("nan"), True, "stiff"):
+        with pytest.raises(CommandError):
+            e.set_fabric("g", stiffness=bad)

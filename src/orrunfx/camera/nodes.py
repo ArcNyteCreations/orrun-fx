@@ -283,15 +283,33 @@ def _output(ctx, inputs, p):
 
 KINDS = ("camera_body", "camera_lens", "camera_focus", "camera_rig", "camera_operator", "camera_shake", "camera_impact", "camera_move",
          "camera_stereo", "camera_output")  # fmt: skip
+LOOKS: set[str] = set()  # other nodes no simulation sees (the skin nodes add theirs)
 
 
 def without(graph: dict | None) -> dict | None:
-    """The graph as a simulation sees it: no camera nodes and none of their wires, and no small settings of objects."""
+    """The graph as a simulation sees it: no camera or skin nodes and none of their wires, and no small settings of objects.
+    A skin node that something else reads (a groom's colour) stays."""
     if graph and graph.get("props"):
         graph = {k: v for k, v in graph.items() if k != "props"}
-    if not graph or not any(k.get("type") in KINDS for k in graph.get("nodes", {}).values()):
+    if not graph:
         return graph
-    gone = {k for k, v in graph["nodes"].items() if v.get("type") in KINDS}
+    gone = {k for k, v in graph.get("nodes", {}).items() if v.get("type") in KINDS or v.get("type") in LOOKS}
+    if not gone:
+        return graph
+    links = [e for e in graph.get("links", ()) if e["from"] in gone and graph["nodes"][e["from"]]["type"] not in KINDS]
+    while read := {e["from"] for e in links if e["to"] not in gone} & gone:
+        gone -= read
+    skins = {k for k in gone if graph["nodes"][k]["type"] in LOOKS}
+    if skins:  # what only feeds them (a mask's noise) is looks as well, unless an expression reads it
+        said = " ".join(str(x) for k, v in graph["nodes"].items() if k not in gone for x in (v.get("expr") or {}).values())
+        while more := {k for k, v in graph["nodes"].items() if k not in gone and graph.get("display") != k and k not in said
+                       and (to := {e["to"] for e in graph.get("links", ()) if e["from"] == k}) and to <= skins}:  # fmt: skip
+            gone, skins = gone | more, skins | more
+    nets = graph.get("nets") or {}
+    held = {i: {v.get("net") for k, v in graph["nodes"].items() if (k in gone) == lost} for i, lost in ((0, False), (1, True))}
+    empty = {i for i in nets if i in held[1] and i not in held[0] and not any(r.get("net") == i for r in nets.values())}
+    if empty:
+        graph = {k: v for k, v in graph.items() if k != "nets"} | ({"nets": left} if (left := {i: r for i, r in nets.items() if i not in empty}) else {})
     return {**graph, "nodes": {k: v for k, v in graph["nodes"].items() if k not in gone},
             "links": [e for e in graph.get("links", ()) if e["from"] not in gone and e["to"] not in gone]}
 

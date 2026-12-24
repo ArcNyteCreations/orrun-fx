@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 37
+FORMAT_VERSION = 40
 
 
 class FormatError(ValueError):
@@ -375,12 +375,29 @@ def _v34_to_v35(d: dict) -> dict:
 
 
 def _v35_to_v36(d: dict) -> dict:
-    """Format 36: ``characters[].speech``, the lines a character says, ``hairstyle``, and ``face:`` channels. Older files have none."""
+    """Format 36: several shapes in the scene at once, each with a name and a look (``graph.objects``), shapes that collide, boxes
+    that start turned, cloth stiffness, and a switch for the floor. Older files have none of them: they show the one node they
+    showed, and keep their floor."""
     return d
 
 
 def _v36_to_v37(d: dict) -> dict:
-    """Format 37: ``characters[].outfit``, a ready outfit's choices, and more hairstyles, brows and beards in ``hairstyle``.
+    """Format 37: ``characters[].speech``, the lines a character says, ``hairstyle``, and ``face:`` channels. Older files have none."""
+    return d
+
+
+def _v37_to_v38(d: dict) -> dict:
+    """Format 38: ``lighting.night`` (moons, stars and the milky band) and the Move nodes. Older files have neither."""
+    return d
+
+
+def _v38_to_v39(d: dict) -> dict:
+    """Format 39 is kept for attaching and grouping objects, which lands on its own."""
+    return d
+
+
+def _v39_to_v40(d: dict) -> dict:
+    """Format 40: ``characters[].outfit``, a ready outfit's choices, and more hairstyles, brows and beards in ``hairstyle``.
     Older files have none."""
     return d
 
@@ -421,8 +438,11 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
     33: ("sand in older files lies as it was saved", _v33_to_v34),
     34: ("taps, hoses and drains for water (none in older files)", _v34_to_v35),
-    35: ("lines that characters say, and hairstyles (none in older files)", _v35_to_v36),
-    36: ("characters' ready outfits (none in older files)", _v36_to_v37),
+    35: ("objects with names and looks, shapes that collide, cloth stiffness (none in older files); the floor stays on", _v35_to_v36),
+    36: ("lines that characters say, and hairstyles (none in older files)", _v36_to_v37),
+    37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
+    38: ("kept for attaching and grouping objects (nothing yet)", _v38_to_v39),
+    39: ("characters' ready outfits (none in older files)", _v39_to_v40),
 }
 
 

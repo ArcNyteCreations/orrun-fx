@@ -413,6 +413,8 @@ def garment(p, quads, normal, W, under, trunk, gap: float, over: list):
 def base_layer(p, quads, W, names, joints):
     """(skin quads left to show, [(points, quads, weights, material)], the skin points): a T-shirt and shorts. Skin deeper under them
     than a hem's width is dropped."""
+    from scipy.spatial import KDTree
+
     shirt, shorts = covered(p, W, names, joints)
     normal = quad_normals(p, quads)
     ring, _ = _umbrella(quads, len(p))
@@ -428,6 +430,13 @@ def base_layer(p, quads, W, names, joints):
     inner = a[0][: len(a[0]) - len(_umbrella(a[1], len(a[0]))[1])]  # without its folded edges
     b = garment(p, quads, normal, W, shirt, trunk, SHIRT_GAP, [(*bare, 0.7 * SHIRT_GAP), (inner, quad_normals(*a[:2])[: len(inner)], HEM)])
     tucked = p - TUCK * (shirt | shorts)[:, None] * normal  # the skin left under the hems lies a little deeper, so none comes through
+    low = left[shorts[left]]  # between the thighs the skin's own way in runs along the cloth: there it goes in from the cloth
+    out = quad_normals(*a[:2])[: len(inner)]
+    tree = KDTree(inner)
+    for _ in range(3):
+        at = tree.query(tucked[low])[1]
+        over = np.einsum("ij,ij->i", tucked[low] - inner[at], out[at]) + TUCK
+        tucked[low] -= np.maximum(over, 0.0)[:, None] * out[at]
     return show, [(*b, 4), (*a, 5)], tucked
 
 

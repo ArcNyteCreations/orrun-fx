@@ -119,7 +119,7 @@ def hatch(w) -> dict:
     vp, rm = w.viewport, w.rig_mode
     vp.setFocus()
     inputs.append("Rig")
-    w.stage.mode_buttons["rig"].click()
+    w.stage.mode_actions["rig"].trigger()
     wait(w)
     assert rm.active and rm.pose_node, rm.describe()
     rm.refresh()
@@ -176,7 +176,7 @@ def excavator(w) -> dict:
     frame_view(w, "exc_pose", yaw=float(os.environ.get("ORRUNFX_RIG_YAW", "-62")), pitch=14.0)
     vp, rm = w.viewport, w.rig_mode
     vp.setFocus()
-    w.stage.mode_buttons["rig"].click()
+    w.stage.mode_actions["rig"].trigger()
     wait(w)
     rm.refresh()
     assert rm.active and rm.pose_node == "exc_pose", rm.describe()

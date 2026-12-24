@@ -13,17 +13,20 @@ spectral, bounces, output and camera (one undo step; never part of the simulatio
 
 from __future__ import annotations
 
+from typing import Any
+
 import json
 import math
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
@@ -38,17 +41,34 @@ from ..render import orrun as O
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
-def view_camera(viewport) -> O.ShotCamera:
+def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
+    """The free view's camera. ``size``: for a picture of that size, which takes the part of the view the panels leave
+    (``viewport.view_picture``): the same lens, its picture slid to there, so nothing in it leans or moves."""
     cam = viewport.free_camera if hasattr(viewport.camera, "pose") else viewport.camera  # (a camera's own view is wider than its picture)
-    return O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
-                        float(cam.fov))
+    out = O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
+                       float(cam.fov))
+    if size is None or not hasattr(viewport, "view_picture"):
+        return out
+    x, y, w, h = viewport.view_picture(size[0] / size[1])
+    W, H = float(max(1, viewport.width())), float(max(1, viewport.height()))
+    out.fov = 2.0 * math.atan(h / H * math.tan(0.5 * out.fov))
+    sx, sy = (x + 0.5 * w - 0.5 * W) / w, (0.5 * H - y - 0.5 * h) / w  # in picture widths
+    if max(abs(sx), abs(sy)) > 1e-4:
+        out.lens = {"shift_x": round(sx, 5), "shift_y": round(sy, 5)}
+    return out
 
 
-def neighbour_snaps(frames: dict, frame: int, on: bool) -> tuple:
+def render_shape(scene) -> tuple[int, int]:
+    """(width, height) of a render without a camera node, wider for pixels that aren't square."""
+    w, h = RO.picture_size(scene.render)
+    return max(1, round(w * float(RO.of(scene.render)["pixel_aspect"]))), h
+
+
+def neighbour_snaps(frame_at, frame: int, on: bool) -> tuple:
     """(previous, next) recorded snapshots of ``frame`` for motion blur (None where not recorded or blur is off)."""
     if not on:
         return None, None
-    return frames.get(frame - 1), frames.get(frame + 1)
+    return frame_at(frame - 1), frame_at(frame + 1)
 
 
 def render_look(viewport):
@@ -69,7 +89,7 @@ def textured_parts(live) -> list | None:
     def make():
         from ..core.import_nodes import store_instances, textured_parts as parts_of
 
-        parts = parts_of(f)
+        parts = parts_of(f, ground=True)
         if parts is None:
             return None
         return [x for st, m in parts for x in store_instances(st, m)]
@@ -86,13 +106,15 @@ def display_colour(viewport) -> tuple:
         return (0.62, 0.60, 0.58)
 
 
-def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True) -> O.Shot:
+def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True, objects: bool = True) -> O.Shot:
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids). ``fine``: paint shown
-    as a quick picture is cooked in full first (not for the view's own frames)."""
+    as a quick picture is cooked in full first (not for the view's own frames). ``objects``: with the scene's other objects."""
     snap = getattr(viewport, "snapshot", None)
     from ..core.effects import carried
+    from ..core.move_nodes import unmoved
     from ..weather.cover import adapted
+    from .field_store import VIEW_CELLS, bake
 
     shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
                   camera=camera if camera is not None else view_camera(viewport),
@@ -108,8 +130,14 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             raise ValueError("the paint could not be worked out in full detail; its node says why")
     if live is not None:
         parts = textured_parts(live)
+        store, matrix = live.store, None
+        if parts is None and live.fine:  # what Move carries is baked once for the whole shot and placed at each frame
+            still, matrix = unmoved(live.field)
+            if matrix is not None:
+                store = bake(still, VIEW_CELLS, True)
         shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
-                                       store=live.store if parts is None else None, parts=parts,
+                                       store=store if parts is None else None, parts=parts, matrix=matrix,
+                                       near=O.field_near(engine, live.node, shot.frame) if matrix is not None and engine is not None else None,
                                        colour=display_colour(viewport)))
     else:
         m = getattr(viewport, "overlay_display", None)
@@ -118,6 +146,10 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             _display_mesh(shot, m)
     for m in getattr(viewport, "overlay_effects", ()):
         _display_mesh(shot, m)
+    if objects:
+        for lv in getattr(viewport, "overlay_object_fields", ()):
+            parts = textured_parts(lv)
+            shot.fields.append(O.FieldItem(str(lv.node), store=lv.store if parts is None else None, parts=parts, colour=display_colour(viewport)))
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
         if name not in shot.hidden and name not in (getattr(snap, "characters", None) or {}):  # (a character brings its own)
             st = O.strands_from_segments(segs, name=name)
@@ -143,10 +175,39 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
 
 
 def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
+    """What a final render takes (:func:`_shown_at`), with the scene's other objects in full: the ones that are on for the
+    render, whatever the view shows (core/scene_objects.py)."""
+    from ..core import scene_objects as SO
+
+    shot = _shown_at(viewport, engine, camera if camera is not None else view_camera(viewport, render_shape(engine.scene)), frame)
+    g = engine.scene.graph or {}
+    if not SO.records(g):
+        return _coloured(shot, viewport)
+    disp = g.get("display")
+    if disp and not SO.display_shown(g, "render"):
+        shot.fields = [f for f in shot.fields if f.name.split(".")[0] != disp]
+        shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] != disp]
+    elif disp and disp in g["nodes"] and not SO.display_shown(g):  # hidden in the view only
+        O.object_items(shot, disp, engine)
+    for k in SO.shown(g, "render"):
+        O.object_items(shot, k, engine)
+    return _coloured(shot, viewport)
+
+
+def _coloured(shot: O.Shot, viewport) -> O.Shot:
+    """Fields without a material of their own in the view's colour, whether the view or the engine made them."""
+    for f in shot.fields:
+        f.colour = display_colour(viewport)
+    return shot
+
+
+def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     """:func:`shot_from_view` with the displayed geometry and the effects cooked for the shot's own frame, not as the view
     last drew them (they reach it a moment later): what a final render takes. ``frame``: another frame than the view's, for
     a scene without a simulation."""
-    shot = shot_from_view(viewport, engine, camera)
+    from ..core import scene_objects as SO
+
+    shot = shot_from_view(viewport, engine, camera, objects=False)
     disp = (engine.scene.graph or {}).get("display")
     seen = shot.frame
     if frame is not None:
@@ -154,17 +215,21 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     live = getattr(viewport, "overlay_field", None)
     was = {getattr(m, "label", "") for m in (getattr(viewport, "overlay_display", None), *getattr(viewport, "overlay_effects", ()))
            if m is not None}
-    if live is not None and disp and shot.frame != seen:
+    if disp and SO.display_shown(engine.scene.graph):
         g = engine.scene.graph
-        if engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):  # a field that moves
+        if live is None:  # the view has nothing of it yet: a field's geometry is only the dots of its preview
             shot.fields = O.field_items(engine, disp, shot.frame) or []
+        elif not live.fine and live.finer is None:  # the view still has its quick bake
+            shot.fields = O.field_items(engine, disp, shot.frame) or shot.fields
+        elif shot.frame != seen and engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):
+            shot.fields = O.field_items(engine, disp, shot.frame) or []  # a field that moves
     if not was and not engine.effect_outputs() and (live is not None or not disp):
         return shot
     shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]
     shot.strands = [s for s in shot.strands if s.name not in was]
     shot.effects = []
     O.shot_outputs(shot, engine)
-    if disp and live is None:
+    if disp and live is None and not shot.fields and SO.display_shown(engine.scene.graph):
         try:
             O.displayed_items(shot, disp, engine)
         except Exception:  # noqa: BLE001 - a node without geometry: nothing to draw
@@ -205,6 +270,7 @@ def _display_mesh(shot: O.Shot, m) -> None:
     if len(fib):
         st = O.strands_from_segments(fib, name=m.label or "hair")
         if st is not None:
+            O.own_pigment(st, m.geo)
             shot.strands.append(st)
 
 
@@ -220,6 +286,8 @@ class FinalRender(QObject):
     """Render Image / Render Animation for a main window: builds each frame's scene, runs the worker, reports."""
 
     progress = Signal(str)
+    refused = Signal()  # nothing was started after all
+    share = Signal(str, float)  # the same words, and how much of the whole job is done (0 to 1)
     finished = Signal(dict)
     _line = Signal(str)
 
@@ -227,6 +295,7 @@ class FinalRender(QObject):
         super().__init__(window)
         self.win = window
         self.proc: subprocess.Popen | None = None
+        self._pace: tuple[float, float] | None = None
         self.jobs: list[dict] = []
         self.results: list[dict] = []
         self.tmp: tempfile.TemporaryDirectory | None = None
@@ -242,6 +311,13 @@ class FinalRender(QObject):
     def start(self, frames: list[int] | None = None, camera: str = "", take: str = "") -> bool:
         """Render the frame on screen (``frames`` None) or these cooked frames, through ``camera`` (a Camera node) or the
         scene's own choice. ``take``: a name added to the files' names. False when nothing was started."""
+        try:
+            return self._start(frames, camera, take)
+        finally:
+            if not self.busy():
+                self.refused.emit()
+
+    def _start(self, frames: list[int] | None, camera: str, take: str) -> bool:
         win = self.win
         if self.busy():
             win.notice("A render is running: Esc stops it", 4000)
@@ -270,10 +346,14 @@ class FinalRender(QObject):
         self.jobs, self.results = [], []
         notes: set[str] = set()
         stills: list[str] = []
+        something = False
         try:
-            for number, f in pairs:
-                if f is not None and f in win.frames:  # a scene without a simulation has no cooked frames
-                    win._show(win.frames[f])
+            for i, (number, f) in enumerate(pairs):
+                if len(pairs) > 1:  # each frame's scene is built here first: say so, and keep the window drawn
+                    self.share.emit(f"Preparing frame {f} ({i + 1} of {len(pairs)})", 0.0)
+                    QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+                if f is not None and win.has_frame(f):  # a scene without a simulation has no cooked frames
+                    win._show(win.frame_at(f))
                 try:
                     now = f if f is not None else float(win.slider.value())
                     look, beside = shot_cameras(scene, now, camera or None, motion)
@@ -285,7 +365,7 @@ class FinalRender(QObject):
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
                 # without a simulation nothing recorded moves, and the frame's own snapshot stands on both sides
-                near = (neighbour_snaps(win.frames, shot.frame, settings.motion_blur) if scene.object_names()
+                near = (neighbour_snaps(win.frame_at, shot.frame, settings.motion_blur) if scene.object_names()
                         else (shot.snap, shot.snap))
                 w, h = RO.picture_size(rs, look.size if look is not None else None)
                 opened, position = O.shutter_for(settings, look)
@@ -297,9 +377,7 @@ class FinalRender(QObject):
                     continue
                 built, n = O.build_motion_scene(shot, w, h, opened, *near, position)
                 notes.update(n)
-                if not O.has_content(built):
-                    win.notice("Nothing to render: the scene shows nothing", 5000)
-                    return False
+                something = something or O.has_content(built)  # (one empty frame of an animation is a picture too)
                 use = camera or camera_of(scene, now)
                 whole = (w, h) if RO.region(rs, w, h) and not g["region_crop"] else None
                 per_frame = replace(settings, seed=settings.seed + (shot.frame if number is None else number)) if g["animate_seed"] else settings
@@ -316,6 +394,9 @@ class FinalRender(QObject):
         finally:
             if keep is not None:
                 win._scrub(keep)
+        if not something:
+            win.notice("Nothing to render: the scene shows nothing", 5000)
+            return False
         if not self.jobs:
             win.notice("Nothing to render: every frame is there already (Render Settings > Files > Replace)", 6000)
             return False
@@ -326,7 +407,7 @@ class FinalRender(QObject):
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      encoding="utf-8", errors="replace")  # native code writes here too
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
-        self.progress.emit(self._status(0, 0))
+        self._report(0, 0)
         return True
 
     def _read(self, proc) -> None:
@@ -338,17 +419,41 @@ class FinalRender(QObject):
             proc.wait()
             self._line.emit("RENDER_EXIT " + json.dumps({"code": proc.returncode}))
 
+    def _report(self, job: int, done: int) -> None:
+        text = self._status(job, done)
+        share = (job + min(1.0, done / max(1, self.spp))) / max(1, len(self.jobs))
+        if (left := self._left(share)) is not None:
+            text += f". About {left} left"
+        self.progress.emit(text)
+        self.share.emit(text, share)
+
+    def _left(self, share: float) -> str | None:
+        """How long the rest takes, from the pace since the first samples came back (the start-up before them is not counted)."""
+        now = time.monotonic()
+        if share <= 0.0:
+            self._pace = None
+            return None
+        if self._pace is None:
+            self._pace = (now, share)
+            return None
+        t0, s0 = self._pace
+        if now - t0 < 3.0 or share - s0 < 0.01:
+            return None
+        return took((1.0 - share) * (now - t0) / (share - s0))
+
     def _status(self, job: int, done: int) -> str:
         n = len(self.jobs)
         frame = self.jobs[min(job, n - 1)]["frame"] if n else 0
         what = f"frame {frame}" if n == 1 else f"frame {frame} ({job + 1} of {n})"
+        if job == 0 and done == 0:
+            return f"Preparing {what}. The first render after the app starts can take a few minutes"
         return f"Rendering {what}: {done} of {self.spp} samples"
 
     def _on_line(self, line: str) -> None:
         kind, _, rest = line.partition(" ")
         if kind == "RENDER_PROGRESS":
             job, done, _spp = (int(x) for x in rest.split())
-            self.progress.emit(self._status(job, done))
+            self._report(job, done)
         elif kind in ("RENDER_DONE", "RENDER_FAILED"):
             self.results.append(json.loads(rest))
         elif kind == "RENDER_EXIT":
@@ -371,6 +476,15 @@ class FinalRender(QObject):
         self._stopped = True
         p.kill()
         return True
+
+
+def took(seconds: float) -> str:
+    """A length of time as a person says it: 40 seconds, 12 minutes, 2 h 5 min."""
+    s = max(1, round(seconds))
+    if s < 90:
+        return f"{s} second{'' if s == 1 else 's'}"
+    m = round(s / 60)
+    return f"{m} minutes" if m < 90 else f"{m // 60} h {m % 60} min"
 
 
 def _three(v) -> tuple[float, float, float]:
@@ -402,6 +516,12 @@ class RenderSettingsDialog(QDialog):
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
         outer = QVBoxLayout(self)
+        self.box: Any = None
+        if embedded:
+            from .render_box import RenderBox
+
+            self.box = RenderBox(window)
+            outer.addWidget(self.box)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("renderTabs")
         outer.addWidget(self.tabs, 1)
@@ -412,9 +532,9 @@ class RenderSettingsDialog(QDialog):
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)
         size = QHBoxLayout()
-        size.addWidget(self.width_box)
+        size.addWidget(self.width_box, 1)
         size.addWidget(QLabel("×"))
-        size.addWidget(self.height_box)
+        size.addWidget(self.height_box, 1)
         form.addRow("Resolution", size)
         self.spp_box = self._spin(rs.spp, 1, 65536)
         form.addRow("Samples a pixel", self.spp_box)
@@ -439,12 +559,16 @@ class RenderSettingsDialog(QDialog):
                                        "darker). Off: no cap")
         self.clamp_i_box = self._dspin(rs.clamp_indirect, 0.0, 1.0e6, 1.0, 2, "Off",
                                        "The most light one sample takes after its first bounce (Cycles' default 10)")
-        clamp = QHBoxLayout()
-        clamp.addWidget(QLabel("Direct"))
-        clamp.addWidget(self.clamp_d_box, 1)
-        clamp.addWidget(QLabel("Indirect"))
-        clamp.addWidget(self.clamp_i_box, 1)
-        form.addRow("Clamping", clamp)
+        if embedded:  # a sidebar is narrow: one value a row, nothing cut off
+            form.addRow("Clamp direct", self.clamp_d_box)
+            form.addRow("Clamp indirect", self.clamp_i_box)
+        else:
+            clamp = QHBoxLayout()
+            clamp.addWidget(QLabel("Direct"))
+            clamp.addWidget(self.clamp_d_box, 1)
+            clamp.addWidget(QLabel("Indirect"))
+            clamp.addWidget(self.clamp_i_box, 1)
+            form.addRow("Clamping", clamp)
         self.denoise_box = QCheckBox("Denoise (Open Image Denoise; the EXR keeps the raw image too)")
         self.denoise_box.setChecked(rs.denoise)
         form.addRow("", self.denoise_box)
@@ -458,11 +582,15 @@ class RenderSettingsDialog(QDialog):
         self.shutter_box.setSingleStep(0.05)
         self.shutter_box.setValue(float(rs.shutter))
         self.shutter_box.setToolTip("How long the shutter is open, in frames (0.5 = a 180 degree film shutter)")
-        blur = QHBoxLayout()
-        blur.addWidget(self.blur_box, 1)
-        blur.addWidget(QLabel("Shutter"))
-        blur.addWidget(self.shutter_box)
-        form.addRow("", blur)
+        if embedded:
+            form.addRow("", self.blur_box)
+            form.addRow("Shutter", self.shutter_box)
+        else:
+            blur = QHBoxLayout()
+            blur.addWidget(self.blur_box, 1)
+            blur.addWidget(QLabel("Shutter"))
+            blur.addWidget(self.shutter_box)
+            form.addRow("", blur)
         self.glare_box = self._dspin(rs.glare, 0.0, 1.0, 0.05, 2, "Off",
                                      "Glare: how much light a lens spreads round very bright things (0.1 a clear lens, "
                                      "0.3 a misty one). It adds no light, so ordinary things stay as they are")
@@ -472,16 +600,21 @@ class RenderSettingsDialog(QDialog):
         self.streak_box.setSpecialValueText("None")
         self.streak_box.setToolTip("Points of the star round bright things (an iris with 6 blades gives 6)")
         self.streak_angle_box = self._dspin(rs.glare_angle, -360.0, 360.0, 5.0, 1, "", "The star's turn in degrees")
-        glare = QHBoxLayout()
-        glare.addWidget(self.glare_box, 1)
-        glare.addWidget(QLabel("Size"))
-        glare.addWidget(self.glare_size_box, 1)
-        form.addRow("Glare", glare)
-        star = QHBoxLayout()
-        star.addWidget(self.streak_box, 1)
-        star.addWidget(QLabel("Turn"))
-        star.addWidget(self.streak_angle_box, 1)
-        form.addRow("Glare star", star)
+        if embedded:
+            for word, box in (("Glare", self.glare_box), ("Glare size", self.glare_size_box), ("Star points", self.streak_box),
+                              ("Star turn", self.streak_angle_box)):  # fmt: skip
+                form.addRow(word, box)
+        else:
+            glare = QHBoxLayout()
+            glare.addWidget(self.glare_box, 1)
+            glare.addWidget(QLabel("Size"))
+            glare.addWidget(self.glare_size_box, 1)
+            form.addRow("Glare", glare)
+            star = QHBoxLayout()
+            star.addWidget(self.streak_box, 1)
+            star.addWidget(QLabel("Turn"))
+            star.addWidget(self.streak_angle_box, 1)
+            form.addRow("Glare star", star)
         from ..core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
         self.view_combo = QComboBox()
         self.view_combo.addItems(list(RENDER_VIEWS))
@@ -491,11 +624,18 @@ class RenderSettingsDialog(QDialog):
         self.display_combo = QComboBox()
         self.display_combo.addItems(list(RENDER_DISPLAYS))
         self.display_combo.setCurrentText(rs.display)
-        colour = QHBoxLayout()
-        colour.addWidget(self.view_combo, 1)
-        colour.addWidget(QLabel("for"))
-        colour.addWidget(self.display_combo, 1)
-        form.addRow("Colour", colour)
+        if embedded:
+            for c in (self.view_combo, self.display_combo):  # as narrow as the card, not as its longest name
+                c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                c.setMinimumContentsLength(6)
+            form.addRow("Colour", self.view_combo)
+            form.addRow("Screen", self.display_combo)
+        else:
+            colour = QHBoxLayout()
+            colour.addWidget(self.view_combo, 1)
+            colour.addWidget(QLabel("for"))
+            colour.addWidget(self.display_combo, 1)
+            form.addRow("Colour", colour)
         self.output_edit = QLineEdit(rs.output)
         self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
                                     "folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx "
@@ -509,13 +649,17 @@ class RenderSettingsDialog(QDialog):
         self.camera_label.setObjectName("faint")
         self.camera = rs.camera
         cam_row = QHBoxLayout()
+        if embedded:
+            self.camera_label.setWordWrap(True)
+            form.addRow("Camera", self.camera_label)
         lock = QPushButton("Use This View")
         lock.setToolTip("Renders always use the viewport's camera as it is now")
         lock.clicked.connect(self._lock)
         free = QPushButton("Follow Viewport")
         free.setToolTip("Renders use the viewport's camera at the time of each render")
         free.clicked.connect(self._free)
-        cam_row.addWidget(self.camera_label, 1)
+        if not embedded:
+            cam_row.addWidget(self.camera_label, 1)
         cam_row.addWidget(lock)
         cam_row.addWidget(free)
         cam_row.insertWidget(0, QLabel("Camera"))
@@ -537,7 +681,7 @@ class RenderSettingsDialog(QDialog):
             self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
             self.apply_btn.setObjectName("renderApply")
             self.apply_btn.setToolTip("Use these settings for the next render (one undo step)")
-            self.apply_btn.clicked.connect(self.apply)
+            self.apply_btn.clicked.connect(lambda: self.apply())
             self.revert_btn = buttons.button(QDialogButtonBox.StandardButton.Reset)
             self.revert_btn.setText("Revert")
             self.revert_btn.setObjectName("renderRevert")
@@ -545,7 +689,7 @@ class RenderSettingsDialog(QDialog):
             self.revert_btn.clicked.connect(self.reload)
         else:
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-            buttons.accepted.connect(self.apply)
+            buttons.accepted.connect(lambda: self.apply())
             buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
@@ -611,8 +755,8 @@ class RenderSettingsDialog(QDialog):
                                   "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
 
     def _lock(self) -> None:
-        c = view_camera(self.win.viewport)
-        self.camera = {"eye": list(c.eye), "target": list(c.target), "fov": math.degrees(c.fov)}
+        w, h = render_shape(self.win.engine.scene)
+        self.camera = self.win.viewport.view_aim(w / h)
         self._show_camera()
 
     def _free(self) -> None:
@@ -632,18 +776,25 @@ class RenderSettingsDialog(QDialog):
                 "glare_size": round(self.glare_size_box.value(), 4), "glare_streaks": self.streak_box.value(),
                 "glare_angle": round(self.streak_angle_box.value(), 1), **self.options_form.values()}
 
-    def apply(self) -> None:
+    def commit(self) -> bool:
+        """Before a render: what was typed here counts, applied or not. False: a value was refused (and said)."""
+        rs = self.win.engine.scene.render
+        now = RO.of(rs)
+        return all((now[k] if k in now else getattr(rs, k)) == v for k, v in self.values().items()) or self.apply()
+
+    def apply(self) -> bool:
         from ..core.commands import CommandError
 
         try:
             self.win.engine.set_render_settings(**self.values())
         except CommandError as e:
             self.win.notice(str(e), 6000)
-            return
+            return False
         if self.embedded:
             self.win.notice("Render settings applied", 2500)
-            return
+            return True
         self.accept()
+        return True
 
 
 class RenderResult(QDialog):

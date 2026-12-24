@@ -2,13 +2,13 @@
 """Rig mode's box: the picked joint (or body), its live value, limits and physical strength, the Kinematic /
 Physical switch and every joint with its state as a glyph and a word (never colour alone).
 
-The same glass and leader as Edit mode's box. Live values (the joint's value, room left, force) are signal cyan;
+It sits on the sidebar's Tool page, like Edit mode's box. Live values (the joint's value, room left, force) are signal cyan;
 nothing else in the box is.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..core.params import ParamSpec
@@ -16,7 +16,6 @@ from ..rig import spec as S
 from .rig_mode import STATE_GLYPH
 from .stage.components import GlassFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
-from .stage.selection import leader, place_box
 from .theme import TOKENS
 
 MAX_ROWS = 10
@@ -164,7 +163,6 @@ class RigPanel(GlassFrame):
         soft.addStretch(1)
         lay.addLayout(soft)
         self._key = None
-        self.line = None
         self.hide()
 
     # -- showing ---------------------------------------------------------------------------------------------
@@ -200,7 +198,6 @@ class RigPanel(GlassFrame):
         self.dq_btn.setChecked(sk.get("deform") == "dq")
         self.adjustSize()
         self.show()
-        self.place()
 
     def _fill_joint(self) -> None:
         m = self.mode
@@ -344,24 +341,6 @@ class RigPanel(GlassFrame):
             self.rows_lay.addWidget(b)
 
     # -- placing --------------------------------------------------------------------------------------------
-    def place(self) -> None:
-        st = self.stage
-        v = self.viewport
-        if st is not None:
-            free = QRect(QPoint(st.left_x(), st.top_y()), QPoint(st.right_x(), st.floor_y()))
-            blocked = [r.adjusted(-8, -8, 8, 8) for r in st.slots().values()]
-        else:
-            free, blocked = v.rect().adjusted(8, 8, -8, -8), []
-        target = self.mode.selection_rect()
-        pl = place_box(target, self.size(), free, blocked)
-        if self.pos() != pl.rect.topLeft():
-            self.move(pl.rect.topLeft())
-        self.raise_()
-        a = QPointF(self.geometry().left(), self.geometry().center().y())
-        if target is not None and target.center().x() > self.geometry().center().x():
-            a = QPointF(self.geometry().right() + 1, self.geometry().center().y())
-        self.line = leader(a, target, QRectF(self.geometry())) if target is not None else None
-
     # -- acting ---------------------------------------------------------------------------------------------
     def _pick(self, jid: str) -> None:
         self.mode.joint = jid

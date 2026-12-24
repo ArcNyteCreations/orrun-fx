@@ -202,7 +202,7 @@ def test_every_effect_changes_the_picture(engine):
 
     everything(engine)
     engine.create_node("gas_volume", "air", {"size": [0.8, 0.8, 0.8], "voxel": 0.1})
-    engine.create_node("gas_emit", "puff", {"center": [0.0, 0.0, 0.4], "size": [0.3, 0.3, 0.3]})
+    engine.create_node("gas_emit", "puff", {"center": [0.0, 0.0, 1.0], "size": [0.3, 0.3, 0.3]})
     engine.connect("air", "geometry", "puff", "geometry")
     engine.create_node("effect_output", "puff_out")
     engine.connect("puff", "geometry", "puff_out", "geometry")

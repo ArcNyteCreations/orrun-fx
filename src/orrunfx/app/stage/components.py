@@ -8,7 +8,7 @@ field, Lens section and table arrive with the Lens (S2).
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPolygon, QRegion
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygon, QPolygonF, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
 
 from ..theme import MIN_TARGET, TOKENS
@@ -20,7 +20,7 @@ SEGMENTS = ("first", "mid", "last")  # a StageButton's place in a joined strip (
 # Every state has its own colour AND shape, so colour never carries meaning alone.
 STATES = {
     "cooked": ("state.cached", "■"),
-    "cooking": ("state.cooking", "▲"),
+    "cooking": ("state.cooking", "◐"),
     "stale": ("state.stale", "◇"),
     "asleep": ("state.asleep", "○"),
     "warning": ("state.warning", "!"),
@@ -84,6 +84,7 @@ class GlassFrame(QFrame):
         self.backdrop = None  # glass.Backdrop: the blurred shot behind this panel
         self.adapt = True  # thicken the frost where the shot is bright, so labels on the glass stay readable
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation, True)  # a click between two fields stays here: the view behind would deselect
         self.setAutoFillBackground(False)
 
     def set_focused(self, on: bool) -> None:
@@ -92,6 +93,8 @@ class GlassFrame(QFrame):
             self.update()
 
     def paintEvent(self, _event) -> None:
+        if self.property("docked"):  # inside another pane's glass: no second pane
+            return
         p = QPainter(self)
         behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(
@@ -167,8 +170,8 @@ class StageButton(QToolButton):
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self.text_font())
-        w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3" if self.kind == "slab" else "space.2"]
-        if self.isCheckable() and self.text():  # room for the latch square: a button never grows when it latches
+        w = fm.horizontalAdvance(self.text()) + 2 * self._pad()
+        if self.isCheckable() and self.text() and not self.property("tab"):  # room for the latch square: a button never grows when it latches
             w += TOKENS["latch.mark.size"]
         if self.hint:
             w += QFontMetrics(self.hint_font()).horizontalAdvance(self.hint) + TOKENS["space.2"]
@@ -177,6 +180,10 @@ class StageButton(QToolButton):
         if self.vertical:
             return QSize(side, max(w, side))
         return QSize(max(w, side), side)
+
+    def _pad(self) -> int:
+        """Room each side of the words; "dense" (a mode's settings in the sidebar) keeps them close."""
+        return int(TOKENS["space.1" if self.property("dense") else "space.3" if self.kind == "slab" else "space.2"])
 
     def face(self, r: QRectF) -> QRectF:
         """The visible obsidian face of a flat button: a little bigger than its words (owner, 2026-12-14), centred
@@ -264,6 +271,10 @@ class StageButton(QToolButton):
             if hover:
                 p.fillRect(QRectF(self.rect()).adjusted(1, 5, -1, -5), _c("flat.hover"))
             on = down = False
+        elif self.property("quiet") and not (on and self.property("tab")):
+            # an icon or a word straight on the L's glass (Blender's tool column): a face only when it says something
+            if down or on or hover:
+                p.fillPath(path, _c("slab.down" if down else "latch.fill" if on else "flat.hover"))
         elif slab:
             p.fillPath(path, _c("slab.base"))
             fill, edge = "slab.fill", "slab.edge"
@@ -318,14 +329,16 @@ class StageButton(QToolButton):
             p.translate(r.left(), r.bottom())
             p.rotate(-90)
             r = QRectF(0, 0, r.height(), r.width())
-        if on and not down:  # latched (owner, 2026-12-14): grey fill and an amber square at the leading edge
+        if on and self.property("tab"):  # the open workspace: lit, with an amber edge along its foot
+            p.fillRect(QRectF(r.left() + 1, r.bottom() - 2, r.width() - 2, 2), _c("latch.mark"))
+        elif on and not down:  # latched (owner, 2026-12-14): grey fill and an amber square at the leading edge
             m = _px("latch.mark.size")
             if self.text():
                 latch_square(p, QRectF(r.left() + 5, r.center().y() - m / 2, m, m))
             else:  # icon only: the square sits in the top-left corner, clear of the icon
                 latch_square(p, QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2))
-        pad = _px("space.3" if slab else "space.2")
-        lead = pad if not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)
+        pad = self._pad()
+        lead = pad if self.property("tab") or not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)
         body = r.adjusted(lead, 0, -pad, 0)
         A = Qt.AlignmentFlag
         if self.hint:
@@ -337,7 +350,8 @@ class StageButton(QToolButton):
         if self.text():
             lead_text = (self.hint or self.property("lead")) and not self.vertical  # sideways labels centre
             align = A.AlignLeft if lead_text else A.AlignHCenter
-            p.drawText(body, align | A.AlignVCenter, self.text())
+            words = QFontMetrics(p.font()).elidedText(self.text(), Qt.TextElideMode.ElideRight, int(body.width()) + 2)
+            p.drawText(body.adjusted(-2, 0, 2, 0), align | A.AlignVCenter, words)
         elif not self.icon().isNull():
             s = self.iconSize()
             self.icon().paint(p, QRectF(r.center().x() - s.width() / 2, r.center().y() - s.height() / 2,
@@ -547,7 +561,7 @@ class MiniRuler(QWidget):
         super().__init__(parent)
         self.setObjectName("stageRuler")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Frame ruler")
         self.setToolTip("Drag to scrub; arrow keys step a frame (Shift: ten)")
@@ -601,24 +615,64 @@ class MiniRuler(QWidget):
             return
         super().keyPressEvent(e)
 
+    def set_keys(self, frames) -> None:
+        """Frames that hold a key of what is selected: a diamond each."""
+        frames = tuple(sorted({round(float(f)) for f in frames}))
+        if frames != self.keys:
+            self.keys = frames
+            self.update()
+
+    keys: tuple[int, ...] = ()
+
+    def step(self) -> int:
+        """Frames between two numbers: 1, 2 or 5 times a power of ten, at least 52 px apart."""
+        per = max(1, self.end) / max(1, self.width() - 12)
+        k = 1
+        while True:
+            for m in (1, 2, 5):
+                if m * k / per >= 52:
+                    return m * k
+            k *= 10
+
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         h = self.height()
-        base = h - 8
-        n = max(1, (self.width() - 12) // 6)
-        for i in range(n + 1):  # a tick every 6 px, a taller one every fifth
-            x = round(6 + (self.width() - 12) * i / n)
-            tall = i % 5 == 0
-            p.fillRect(x, base - (8 if tall else 4), 1, 8 if tall else 4, _c("text.tertiary" if tall else "rim.outer.shade"))
+        base = h - 7
+        step = self.step()
+        p.setFont(ui_font("size.xs", mono=True))
+        fm = p.fontMetrics()
+        flag = f"{self.frame}"
+        fw = fm.horizontalAdvance(flag) + 8
+        fx = round(self._x(self.frame))
+        flag_r = QRectF(min(max(0, fx - fw / 2), self.width() - fw), 0, fw, fm.height() + 1)
+        minor = max(1, step // 5)
+        for f in range(0, self.end + 1, minor):
+            x = round(self._x(f))
+            tall = f % step == 0
+            p.fillRect(x, base - (7 if tall else 4), 1, 7 if tall else 4, _c("text.tertiary" if tall else "rim.outer.shade"))
+            if tall:
+                w = fm.horizontalAdvance(str(f)) + 2
+                r = QRectF(min(max(0, x - w / 2), self.width() - w), 0, w, fm.height() + 1)
+                if not r.intersects(flag_r.adjusted(-3, 0, 3, 0)):
+                    p.setPen(_c("text.dim"))
+                    p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(f))
         p.fillRect(6, base, self.width() - 12, 1, _c("rim.outer.shade"))
         if self.cached is not None and self.end:  # the cache range: live data, so cyan
-            p.fillRect(QRectF(6, base + 1, self._x(self.cached) - 6, 3), _c("signal"))
-        x = round(self._x(self.frame))
-        p.fillRect(x, 4, 2, base - 3, _c("signal"))  # the playhead
-        p.setBrush(_c("signal"))
+            p.fillRect(QRectF(6, base + 2, self._x(self.cached) - 6, 3), _c("signal"))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawPolygon(QPolygon([QPoint(x - 4, 3), QPoint(x + 5, 3), QPoint(x + 1, 8)]))
+        p.setBrush(_c("latch.mark"))
+        for k in self.keys:
+            if 0 <= k <= self.end:
+                x = self._x(k)
+                p.drawPolygon(QPolygonF([QPointF(x, base - 5), QPointF(x + 4, base - 1), QPointF(x, base + 3),
+                                         QPointF(x - 4, base - 1)]))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.fillRect(QRectF(fx, flag_r.bottom(), 2, h - flag_r.bottom()), _c("signal"))  # the playhead
+        p.fillRect(flag_r, _c("signal"))
+        p.setPen(QColor("#06090c" if _c("signal").lightness() > 110 else "#ffffff"))
+        p.drawText(flag_r, Qt.AlignmentFlag.AlignCenter, flag)
         if self.hasFocus():  # focus: amber inside white, like every control
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c("focus.outline"), 2))
@@ -696,6 +750,7 @@ class HeatScale(QWidget):
         from PySide6.QtGui import QColor, QLinearGradient
 
         from ..view_modes import ramp
+        from .hud import halo_text
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
@@ -704,12 +759,12 @@ class HeatScale(QWidget):
         p.setFont(ui_font("size.xs"))
         p.setPen(_c("text.tertiary"))
         fm = p.fontMetrics()
-        p.drawText(QRectF(x, 0, fm.horizontalAdvance(self.word.upper()) + 1, h), Qt.AlignmentFlag.AlignVCenter, self.word.upper())
+        halo_text(p, QRectF(x, 0, fm.horizontalAdvance(self.word.upper()) + 1, h), Qt.AlignmentFlag.AlignVCenter, self.word.upper())
         x += fm.horizontalAdvance(self.word.upper()) + 6
         p.setFont(ui_font("size.xs", mono=True))
         fm = p.fontMetrics()
         p.setPen(_c("text.value"))
-        p.drawText(QRectF(x, 0, fm.horizontalAdvance(lo) + 1, h), Qt.AlignmentFlag.AlignVCenter, lo)
+        halo_text(p, QRectF(x, 0, fm.horizontalAdvance(lo) + 1, h), Qt.AlignmentFlag.AlignVCenter, lo)
         x += fm.horizontalAdvance(lo) + 6
         bar = QRectF(x, h / 2 - 4, self.BAR, 8)
         if self.range is not None:
@@ -723,7 +778,7 @@ class HeatScale(QWidget):
             p.drawRect(bar.adjusted(0.5, 0.5, -0.5, -0.5))
         x += self.BAR + 6
         p.setPen(_c("text.value"))
-        p.drawText(QRectF(x, 0, fm.horizontalAdvance(hi) + 1, h), Qt.AlignmentFlag.AlignVCenter, hi)
+        halo_text(p, QRectF(x, 0, fm.horizontalAdvance(hi) + 1, h), Qt.AlignmentFlag.AlignVCenter, hi)
         if self.hasFocus():  # focus: amber inside white, like every control
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(_c("focus.outline"), 2))

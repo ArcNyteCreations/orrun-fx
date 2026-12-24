@@ -448,6 +448,7 @@ it covers the part of gaps 1, 2, 3, 4 and 5 that the clip needs. Still open ther
 4. **Ready motions:** shipped free clips, plus "walk to", "sit on", "turn to".
 5. **Voices and sound** in the app, on the timeline and in the movie.
 6. **A story out of shots:** a strip of shots across scenes, titles, subtitles, one video. Editing only.
+   **Built** (Render > Story, docs/STORY.md).
 7. **Things and animals to place:** free (CC0) props and creatures in the Library.
 8. **Attach and group:** parenting (including to a hand), groups, multi-select.
 9. **Night sky and simple movement:** a moon and stars in the sky settings; "animate move" from A to B.

@@ -170,6 +170,14 @@ class ShotCamera(OrbitCamera):
 
 
 # -- what is drawn over the picture ------------------------------------------------------------------------------------
+def outline(p, x: float, y: float, w: float, h: float, line: QColor, alpha: float) -> None:
+    """A thin box: what a render of the free view takes."""
+    c = QColor(line)
+    c.setAlphaF(alpha)
+    for a, b, a1, b1 in ((x, y, x + w, y), (x + w, y, x + w, y + h), (x + w, y + h, x, y + h), (x, y + h, x, y)):
+        draw_line(p, a, b, a1, b1, c, 1.0)
+
+
 def paint_frame(p, cam: ShotCamera, w: float, h: float, x0: float = 0.0, y0: float = 0.0, line: QColor | None = None) -> None:
     """Surround, outline, guides, safe areas, crop, sensor and the name over one view of a camera. ``p`` is a QPainter or the
     GPU text painter (both draw these calls)."""

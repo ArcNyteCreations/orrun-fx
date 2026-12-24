@@ -324,6 +324,96 @@ class Atmosphere:
             raise ValueError("fog box: lo and hi are both empty or both three numbers")
 
 
+MOON_SURFACES = ("moon", "cratered", "smooth", "banded", "ice", "lava")
+STAR_CATALOGS = ("invented", "earth")
+
+
+@dataclass(frozen=True)
+class Moon:
+    """A moon in the night sky (orrunrender.night draws it). ``azimuth``: degrees clockwise from +Y, as the sky's Sun
+    Rotation; ``elevation`` above the horizon; ``size``: how wide it looks in degrees (ours is 0.52); ``phase``: 0 new,
+    0.25 the right half lit, 0.5 full, 0.75 the left half; ``tilt``: turns the lit side, ``roll`` the whole face
+    (degrees anticlockwise), ``surface_turn`` which side it shows. ``surface``: "moon" is ours (NASA's map), the others
+    are made from ``seed``; ``color2`` is their darker plains, bands, cracks or lava. ``brightness``: how bright it is
+    drawn; ``light``: what it throws on the scene when it is up (W/m^2 on a surface facing it, whatever its phase; a sun
+    lamp of 3 is a normal key), in ``light_color``. ``glow``: the soft halo, ``glow_size`` degrees wide; ``dark_side``:
+    how much of the unlit part shows."""
+
+    name: str = "Moon"
+    azimuth: float = 0.0
+    elevation: float = 25.0
+    size: float = 0.52
+    phase: float = 0.5
+    tilt: float = 0.0
+    color: RGB = (1.0, 0.98, 0.94)
+    color2: RGB = (0.5, 0.42, 0.36)
+    brightness: float = 2.0
+    surface: str = "moon"
+    seed: int = 0
+    contrast: float = 1.0
+    relief: float = 1.0
+    surface_turn: float = 0.0
+    roll: float = 0.0
+    glow: float = 0.3
+    glow_size: float = 3.0
+    dark_side: float = 0.01
+    light: float = 0.0
+    light_color: RGB = (0.72, 0.82, 1.0)
+    enabled: bool = True
+
+    def __post_init__(self):
+        if self.surface not in MOON_SURFACES:
+            raise ValueError(f"moon surface {self.surface!r} is not one of {MOON_SURFACES}")
+
+    def towards(self) -> tuple[float, float, float]:
+        a, e = math.radians(self.azimuth), math.radians(self.elevation)
+        return (math.cos(e) * math.sin(a), math.cos(e) * math.cos(a), math.sin(e))
+
+
+@dataclass(frozen=True)
+class Night:
+    """Stars, a milky way and moons, drawn behind everything on top of any world. ``catalog``: "invented" stars from
+    ``seed`` (as many as a real sky has, times ``density``) or "earth", the real ones; ``faintest``: the faintest
+    magnitude shown (6 is a dark night's limit for the eye, 8 the most there is); ``size``: a star's width in degrees
+    (never under a pixel); ``saturation`` of the stars' colours; ``twinkle`` 0..1; ``latitude`` and ``turn`` (the local
+    sidereal time in degrees) set which part of the star map is up, ``turn_speed`` turns it (degrees a second; the real
+    sky does 0.0042); ``haze``: how much the air dims and reddens what is low; ``below_horizon``: also draw what is under
+    the horizon (space, a scene high up). ``fade_in_daylight``: stars go out as a physical sky's sun comes up."""
+
+    stars: bool = True
+    catalog: str = "invented"
+    seed: int = 0
+    density: float = 1.0
+    brightness: float = 1.0
+    faintest: float = 7.0
+    size: float = 0.02
+    saturation: float = 1.0
+    twinkle: float = 0.0
+    latitude: float = 45.0
+    turn: float = 0.0
+    turn_speed: float = 0.0
+    haze: float = 0.5
+    below_horizon: bool = False
+    fade_in_daylight: bool = True
+    milky_way: float = 1.0
+    milky_way_color: RGB = (1.0, 0.96, 0.92)
+    milky_way_dust: float = 1.0
+    milky_way_tilt: float = 60.0
+    milky_way_turn: float = 0.0
+    moons: tuple[Moon, ...] = ()
+    enabled: bool = True
+
+    def __post_init__(self):
+        if self.catalog not in STAR_CATALOGS:
+            raise ValueError(f"star catalog {self.catalog!r} is not one of {STAR_CATALOGS}")
+
+    def lit_moons(self) -> list[Moon]:
+        """The moons that throw light, strongest first."""
+        up = [m for m in self.moons if m.enabled and m.light > 0.0
+              and (self.below_horizon or m.elevation + 0.5 * m.size > 0.0)]
+        return sorted(up, key=lambda m: -m.light) if self.enabled else []
+
+
 @dataclass
 class Look:
     """Everything a renderer needs besides geometry: colour settings, lights, world, materials."""
@@ -340,6 +430,7 @@ class Look:
     preset: str = ""  # the lighting preset this look came from (look/lighting.py; "" = made by hand)
     backdrop: Backdrop | None = None  # a seamless studio sweep behind the subject (replaces the floor)
     atmosphere: Atmosphere | None = None  # fog, height fog, light shafts (None = clear air)
+    night: Night | None = None  # stars, a milky way and moons behind everything (None = none)
 
     def __post_init__(self):
         if self.working_space not in WORKING_SPACES:
@@ -364,7 +455,7 @@ class Look:
         """(direction towards the light, colour x irradiance at ``point``) of the light that puts the most light on
         ``point``, any kind (Lit's one shadowed key light); None without enabled lights."""
         best = None
-        for li in self.lights:
+        for li in [*self.lights, *self.moon_lights()]:
             if not li.enabled:
                 continue
             e = li.irradiance_at(point)
@@ -380,6 +471,11 @@ class Look:
             n = math.sqrt(sum(x * x for x in v)) or 1.0
             d = (v[0] / n, v[1] / n, v[2] / n)
         return d, _rgb(c * e for c in li.effective_color())
+
+    def moon_lights(self) -> list[Light]:
+        """The moons' light as sun lamps (what the light and exposure sums need; renderers place their own)."""
+        return [Light(f"moon {m.name}", "sun", power=m.light, color=m.light_color, size=max(m.size, 0.05),
+                      direction=_rgb(-x for x in m.towards())) for m in (self.night.lit_moons() if self.night else ())]
 
     def exposure_scale(self) -> float:
         return 2.0**self.exposure
@@ -419,6 +515,7 @@ def look_from_dict(d: dict) -> Look:
         preset=str(d.get("preset", "")),
         backdrop=_backdrop(d["backdrop"]) if d.get("backdrop") else None,
         atmosphere=_atmosphere(d["atmosphere"]) if d.get("atmosphere") else None,
+        night=night_from_dict(d["night"]) if d.get("night") else None,
     )
 
 
@@ -426,6 +523,12 @@ def _atmosphere(d: dict) -> Atmosphere:
     a = _build(Atmosphere, d)
     return replace(a, color=tuple(float(x) for x in a.color), lo=tuple(float(x) for x in a.lo),
                    hi=tuple(float(x) for x in a.hi))
+
+
+def night_from_dict(d: dict) -> Night:
+    d = dict(d)
+    moons = tuple(_build(Moon, m) for m in d.pop("moons", None) or ())
+    return replace(_build(Night, d), moons=moons)
 
 
 def _backdrop(d: dict) -> Backdrop:

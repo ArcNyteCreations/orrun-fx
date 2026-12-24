@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
@@ -305,7 +305,7 @@ class EditMode(QObject):
         self.pivot = "median"
         self.modal: Modal | None = None
         self.insert_at = -1  # Insert at N (op list): the next op goes here; -1 = at the end
-        self.active_op: int | None = None  # the op the edit box shows (the last one made or picked)
+        self.active_op: int | None = None  # the op the sidebar shows (the last one made or picked)
         self._shown: list[Shown] = []
         self._key = None
         self._drag = None  # (kind, press pos, points) of a box, lasso or paint drag
@@ -337,26 +337,15 @@ class EditMode(QObject):
             if self.mode == "edit" and self.overlay is not None:
                 self.overlay.setGeometry(self.view.rect())
                 self._repaint()
-                box = getattr(self.win, "edit_panel", None)
-                if box is not None and box.isVisible() and not self._place_queued:
-                    self._place_queued = True  # never move widgets mid-paint: on the next turn of the loop
-                    QTimer.singleShot(0, self, self._place_box)
 
         self.view.on_painted = painted
-
-    _place_queued = False
 
     def _repaint(self) -> None:
         if self.overlay is not None:
             self.overlay.update()
+
     _noted = False
     _note_before = ""
-
-    def _place_box(self) -> None:
-        self._place_queued = False
-        box = getattr(self.win, "edit_panel", None)
-        if box is not None and box.isVisible():
-            box.place()
 
     def node(self) -> str | None:
         """The field node Edit mode works on: the displayed one."""
@@ -1435,7 +1424,7 @@ class EditMode(QObject):
             if result.get("promoted"):
                 names = ", ".join(result["promoted"])
                 self.win.notice(f"{names} {'is' if len(result['promoted']) == 1 else 'are'} now a poly cage "
-                                "(Ctrl+Z keeps the primitive; Back to Parametric in the edit box)", 6000)  # fmt: skip
+                                "(Ctrl+Z keeps the primitive; Back to Parametric in the sidebar)", 6000)  # fmt: skip
             if result.get("selection"):
                 self.selection = list(result["selection"])
             elif pend and pend[0] in ("extrude", "inset") and result.get("ids"):
@@ -1519,7 +1508,7 @@ class EditMode(QObject):
             self._send_op("bridge", sel, None)
             self.selection = []
 
-    # -- the edit box and status ------------------------------------------------------------------------------
+    # -- the panel and status ----------------------------------------------------------------------------------
     def summary(self) -> str:
         if not self.selection:
             return f"Edit · {self.select_mode}"
@@ -1547,7 +1536,7 @@ class EditMode(QObject):
             return set()
 
     def selection_rect(self):
-        """The selection's screen rect (the edit box sits beside it), or None."""
+        """The selection's screen rect (the cage tools aim at it), or None."""
         from PySide6.QtCore import QRectF
 
         pts = []
@@ -1611,7 +1600,7 @@ class EditMode(QObject):
                 st.set_note(self._note_before)
                 self._noted = False
         sel = getattr(w, "sel_layer", None)
-        if sel is not None:  # the object edit box and marks step aside while Edit mode has its own
+        if sel is not None:  # the object panel and marks step aside while Edit mode has its own
             on = self.mode not in ("edit", "sculpt", "rig", "paint")
             if sel.enabled != on:
                 sel.enabled = on

@@ -240,22 +240,6 @@ class Shelf(QFrame):
     _max_width: int | None = None
     compact = False
 
-    flyout = False
-
-    def set_flyout(self, on: bool) -> None:
-        """Stage: the tools fly out beside the active verb as a tooth of the verb leg (panels round, owner): the
-        verb picks the tab, so the title row (grip, tabs, tear-off, close) goes; the leg's foot shows and hides it."""
-        if on == self.flyout:
-            return
-        self.flyout = on
-        for w in (self.grip, self.tabs, self.float_btn, self.close_btn):
-            w.setVisible(not on)
-        lay = self.layout()
-        assert lay is not None
-        lay.setContentsMargins(0, 4 if on else 0, 0, 8)
-        lay.activate()
-        self.adjustSize()
-
     def set_compact(self, on: bool) -> None:
         """Icon-only tiles (40 px, still over the 32 px floor) for 1366 x 768, like the folded legs: each tile keeps
         its word as its name (tooltip, accessible name, and the tooltip on keyboard focus)."""
@@ -292,8 +276,6 @@ class Shelf(QFrame):
     def _fit_tabs(self, px: int | None) -> None:
         """Narrow tabs (less padding, a point smaller) when the tab row would not fit ``px``: wider system fonts
         (Windows) otherwise push "Fields" behind scroll arrows."""
-        if self.flyout:  # no tabs in the fly-out: the verb picks them
-            return
         tabs = self.tabs
 
         def compact(on: bool) -> None:
@@ -418,6 +400,10 @@ class Shelf(QFrame):
             self.tabs.setCurrentIndex(next(k for k in range(len(TABS)) if self.tabs.isTabVisible(k)))
         px, self._max_width = self._max_width, -1  # the tab row changed width: fit it again
         self.set_max_width(px)
+
+    def has_tab(self, name: str) -> bool:
+        """Whether the tab belongs to the work at hand (Rig: only where posing does)."""
+        return self.tabs.isTabVisible(TABS.index(name))
 
     def current_tab(self) -> str:
         return TABS[self.tabs.currentIndex()]

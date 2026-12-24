@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import QPoint, QRect, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..core.params import ParamSpec
@@ -320,20 +320,6 @@ class SculptPanel(GlassFrame):
         h = lay.totalHeightForWidth(self.width()) if lay is not None else 0
         if h > 0 and h != self.height():
             self.setFixedHeight(h)
-        self.place()
-
-    def place(self) -> None:
-        st = self.stage
-        v = self.viewport
-        if st is not None:
-            free = QRect(QPoint(st.left_x(), st.top_y()), QPoint(st.right_x(), st.floor_y()))
-        else:
-            free = v.rect().adjusted(8, 8, -8, -8)
-        x = free.right() - self.width() - 8
-        y = free.top() + 8
-        if self.pos() != QPoint(x, y):
-            self.move(x, y)
-        self.raise_()
 
     # -- acting --------------------------------------------------------------------------------------------
     def mask_menu(self) -> QMenu:

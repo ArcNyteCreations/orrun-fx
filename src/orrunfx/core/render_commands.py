@@ -272,19 +272,28 @@ class RenderCommands:
         return self._render_shot(frames, spp, width, height, [(camera, output)])[0]
 
     def _render_shot(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
+        """:meth:`_render_takes`, all its pictures on one graphics device."""
+        from importlib.util import find_spec
+
+        from .commands import CommandError
+
+        if find_spec("orrunrender") is None:
+            raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
+        from ..render import orrun as O
+
+        with O.one_card():
+            return self._render_takes(frames, spp, width, height, takes, numbers)
+
+    def _render_takes(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
         """One pass of the simulation, every frame rendered through each of ``takes``: [(Camera node or "" for the one in use,
         output or "" for the settings' own)]. ``numbers``: only the files with these numbers. Returns render_final's answer for each."""
         from dataclasses import replace
-
-        from importlib.util import find_spec
 
         from ..render import orrun as O
         from . import nodegraph as G
         from . import progress
         from .commands import CommandError
 
-        if find_spec("orrunrender") is None:
-            raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
         rs = self.scene.render
         over = {k: v for k, v in (("spp", spp), ("width", width), ("height", height)) if v}
         rs = replace(rs, **over)
@@ -419,7 +428,7 @@ class RenderCommands:
                 w, h = RO.picture_size(rs, own_size(look_through, width, height))
                 opened, position = O.shutter_for(settings, look_through)
                 scene, notes = O.build_motion_scene(shot, w, h, opened, snaps.get(frame - 1), nxt, position)
-                if not O.has_content(scene):
+                if len(todo) < 2 and not O.has_content(scene):  # (one empty frame of an animation is a picture too)
                     raise CommandError("nothing to render: the scene is empty")
                 for number in files:
                     exr, png = O.output_paths(out, number, many, base)

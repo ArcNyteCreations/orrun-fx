@@ -260,7 +260,7 @@ def test_growing_up_keeps_the_rest(scene, monkeypatch, tmp_path):
 
 def test_older_scenes_open_undressed():
     e = Engine()
-    assert e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format36-character-before-outfits.orrun"))["upgraded"]
+    assert e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format38-character-before-outfits.orrun"))["upgraded"]
     c = _who(e, "hero")
     assert c.outfit == {} and H.settings_of(c.hairstyle)["style"] == "bob"
 

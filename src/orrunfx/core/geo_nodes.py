@@ -182,6 +182,9 @@ def bundle_to_geometry(b: Bundle | None) -> Geometry:
         g.set_attrib("point", "name", names, type="string")
         g.set_attrib("point", "kind", kinds, type="string")
         g.set_attrib("point", "sound_material", snd, type="string")
+        turns = [tuple(o.rotation) for o in b.rigid_boxes]
+        if any(any(t) for t in turns):  # (only where a box is turned: other scenes' points stay as they were)
+            g.set_attrib("point", "rotation", np.array(turns + [(0.0, 0.0, 0.0)] * len(b.fluids), dtype=float))
     return g
 
 
@@ -734,6 +737,7 @@ def _copy_to_points(ctx, inputs, p):
             he *= a[:, None] if size == 1 else a
     dens = attr("density", 1)
     vel = attr("v", 3)
+    turn = attr("rotation", 3)
     names = g.read("point", "name")[idx] if g.has_attrib("point", "name") else None
     sounds = g.read("point", "sound_material")[idx] if g.has_attrib("point", "sound_material") else None
     he = np.clip(np.abs(he), 0.005, 50.0)
@@ -755,6 +759,7 @@ def _copy_to_points(ctx, inputs, p):
             except ValueError as e:
                 raise GraphError(f"node {ctx.node_id!r}: point {int(i)}: {e}") from None
         boxes.append(RigidBox(nm, values["position"], values["half_extents"], d, values["velocity"],
-                              sound_material=values["sound_material"]))
+                              sound_material=values["sound_material"],
+                              rotation=(float(turn[j][0]), float(turn[j][1]), float(turn[j][2])) if turn is not None else (0.0, 0.0, 0.0)))
         makers.append((nm, ctx.node_id))
     return {"objects": Bundle(rigid_boxes=tuple(boxes), makers=tuple(makers))}

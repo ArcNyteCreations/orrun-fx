@@ -92,6 +92,26 @@ class Leftover:
         )
 
 
+def _shapes(graph) -> tuple[int, int]:
+    """(shapes, nodes) of a saved graph: a shape is a field node that no other field node reads."""
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(nodes, dict):
+        return 0, 0
+    fields = {
+        n
+        for n, v in nodes.items()
+        if isinstance(v, dict)
+        and str(v.get("type", "")).startswith("field_")
+        and v["type"] != "field_to_mesh"
+    }
+    read = {
+        link.get("from")
+        for link in graph.get("links") or ()
+        if isinstance(link, dict) and link.get("to") in fields
+    }
+    return len(fields - read), len(nodes)
+
+
 def leftovers(folder: Path | None = None) -> list[Leftover]:
     """Autosaves whose app is no longer running (a crash), newest first. Unreadable files are skipped."""
     folder = folder or autosave_dir()
@@ -120,6 +140,10 @@ def leftovers(folder: Path | None = None) -> list[Leftover]:
             if isinstance(v, list)
             and k not in ("markers", "coupling", "snaps", "attachments", "joints")
         )
+        shapes, nodes = _shapes(scene.get("graph"))
+        objects += shapes
+        if not objects and not nodes and not scene.get("lighting"):
+            continue  # nothing was made: asking to recover an empty scene is only in the way
         frame = data.get("frame") if isinstance(data.get("frame"), int) else 0
         out.append(
             Leftover(

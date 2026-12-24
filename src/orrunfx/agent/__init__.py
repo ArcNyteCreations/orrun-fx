@@ -37,7 +37,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
     "library": ("library_search", "library_info", "library_place", "library_save", "library_edit", "library_remove",
-                "library_restore", "library_export", "library_import", "library_folders", "library_uses"),
+                "library_restore", "library_export", "library_import", "library_folders", "library_uses", "library_fetch"),
     "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
@@ -45,7 +45,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
     "cloth": ("plan_outfit", "dress", "import_character", "attach", "drag", "detach", "list_materials"),
-    "pattern": ("describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
+    "pattern": ("describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "duplicate_panel", "transform_panel",
                 "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
                 "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
                 "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
@@ -96,6 +96,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "files": ("describe_file", "import_scene", "export_scene"),
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
+    "move": ("animate_move",),  # from here to there, without keys (docs/MOVE.md)
     "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
@@ -104,7 +105,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
-    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
+    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view"),  # the terrain generator
     "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
@@ -112,10 +113,12 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
                "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person"),
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
+    "objects": ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
+                "object_place", "place_object", "duplicate_object", "combine_objects", "remove_object", "key_object"),
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
-                 "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+                 "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
@@ -130,6 +133,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "foley": ("foley_spot", "foley_render", "foley_build_dataset", "foley_train_plan"),
     "voice": ("voice_fx", "voice_clean", "voice_profiles", "voice_lines", "voice_design_reference", "voice_a2f_importer"),
     "assembly": ("assembly_new", "assembly_elements", "assembly_render", "assembly_change", "assembly_edit", "assembly_undo"),
+    # shots of any scenes, videos, pictures and titles as one film with sound and subtitles (docs/STORY.md)
+    "story": ("story_new", "story_open", "story_save", "story_info", "story_options", "story_add", "story_text", "story_sound", "story_subtitle", "story_read_subtitles",
+              "story_set", "story_change", "story_exchange", "story_move", "story_split", "story_duplicate", "story_remove", "story_undo", "story_redo",
+              "story_picture", "story_export"),
     # anatomical characters (packages/splatchar): body, look (appearance, painting) and field modeling
     **CHAR_GROUPS,
 }  # fmt: skip

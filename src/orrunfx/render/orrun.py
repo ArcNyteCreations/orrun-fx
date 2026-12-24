@@ -28,6 +28,7 @@ import copy
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,9 @@ class FieldItem:
     material: str | None = None
     roughness: float | None = None
     look: str = ""  # a look made of nodes (core/looks.py dump)
+    land: bool = False  # terrain: the ground is there already
+    matrix: Any = None  # (4, 4) where the store stands, for a field that moves as a whole (core/move_nodes.py)
+    near: tuple | None = None  # its matrices a frame before and a frame after, for motion blur
 
 
 @dataclass
@@ -218,6 +222,22 @@ def tile_channels(store) -> dict:
             for k, ch in store.tile_channels.items()}
 
 
+def store_ground(store, bs):
+    """The store's ground surface (its ``ground`` palette and the voxel channel of the same name) for the renderer's
+    copy ``bs`` of it, or None."""
+    from ..fields.ground import CHANNEL
+    from ..look.ground import Ground, corner_weights
+
+    pal = getattr(store, "ground", None)
+    if pal is None or not store.levels or CHANNEL not in store.levels[0].voxels:
+        return None
+    lv = bs.levels[0]
+    shift = np.rint((bs.origin - np.asarray(store.origin, np.float64)) / (8 * bs.cell)).astype(np.int64)
+    rows = store.levels[0].find(lv.coord + shift)  # the renderer's own order of the same bricks
+    q = np.asarray(store.levels[0].voxels[CHANNEL]).reshape(-1, 4, 4, 4, 8)[rows]
+    return Ground(pal.layers, corner_weights(q, lv.coord.astype(np.int64), lv.find), pal.cell)
+
+
 def brickset_from_store(store, tiles: bool = True):
     """A U1 BrickStore (``orrunfx.unified.bricks``) as the renderer's ``orrunrender.field.BrickSet``: the same
     arrays (levels' coords, distances, sharp-edge records and, with ``tiles``, level 0's surface tiles), no
@@ -249,6 +269,7 @@ def brickset_from_store(store, tiles: bool = True):
     chans = tile_channels(store) if tiles and levels and levels[0].facing is not None else {}
     bs = F.BrickSet(cell=float(store.cell), origin=origin, levels=levels, band=float(store.band), top_box=top,
                     channels=chans)
+    bs.ground = store_ground(store, bs) if tiles else None
     bs.source_folder = getattr(store, "folder", None)  # the neural bake (NtcBaker) bakes from this saved folder
     return bs
 
@@ -269,6 +290,7 @@ class _Builder:
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
+        self.worn: list = []  # the skin stores characters wear, kept while this builds
         self.width, self.height = int(width), int(height)
         self.aspect = self.width / max(self.height, 1)
         self.lo = np.full(3, np.inf)
@@ -297,6 +319,19 @@ class _Builder:
         self.sc.materials.append(mat)
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
+
+    def object_material(self, name: str, own: str = "plastic", colour=None, roughness=None) -> int | None:
+        """The material of an object that was given a look (core/scene_objects.py), else None. ``own``: what it is made of
+        where the look names no material, with its own ``colour`` (linear) and ``roughness``."""
+        from ..core import scene_objects as SO
+
+        lk = SO.look(getattr(self.shot.scene, "graph", None), name)
+        if not lk:
+            return None
+        if "material" in lk:
+            colour = roughness = None  # another material brings its own
+        return self.material(lk.get("material", own), colour=_linear(lk["colour"]) if lk.get("colour") is not None else colour,
+                             roughness=lk.get("roughness", roughness), **({"metallic": lk["metallic"]} if "metallic" in lk else {}))
 
     def look(self, text: str, name: str, lo, hi, sizes: dict | None = None, field: bool = False, matrix=None, like: int | None = None) -> int:
         """A material with a look made of nodes for the object ``name`` between ``lo`` and ``hi``; ``like``: the material it
@@ -474,15 +509,19 @@ def _tank(b: _Builder) -> None:
     b.mesh("tank", v, tris, b.material(TANK_MATERIAL, thin_walled=True))
 
 
+def _first(mat: int | None, other) -> int:
+    return other() if mat is None else mat
+
+
 def _boxes(b: _Builder) -> None:
     sc, snap = b.shot.scene, b.shot.snap
     bodies = getattr(snap, "bodies", None)
     for i, box in enumerate(getattr(sc, "rigid_boxes", ())):
         if box.name in b.shot.hidden:
             continue
-        xf = bodies[i] if bodies is not None and i < len(bodies) else np.array([*box.position, 0, 0, 0, 1.0])
+        xf = bodies[i] if bodies is not None and i < len(bodies) else np.array(box.start_pose())
         m = _quat_matrix(xf[3:]) * np.asarray(box.half_extents, float)
-        b.mesh(box.name, _CUBE_V @ m.T + np.asarray(xf[:3], float), _CUBE_T, b.material(BOX_MATERIAL))
+        b.mesh(box.name, _CUBE_V @ m.T + np.asarray(xf[:3], float), _CUBE_T, _first(b.object_material(box.name), lambda: b.material(BOX_MATERIAL)))
 
 
 def _pieces(b: _Builder) -> None:
@@ -529,7 +568,7 @@ def _sheets(b: _Builder) -> None:
     for name, (pts, tris) in sheets.items():
         if name in b.shot.hidden:
             continue
-        mat = b.material(mats.get(name, "sheet_steel"))
+        mat = _first(b.object_material(name, mats.get(name, "sheet_steel")), lambda name=name: b.material(mats.get(name, "sheet_steel")))
         if name in vels:  # it can tear: drawn with its thickness, or a rip would have paper edges
             from .broken import torn_sheet
 
@@ -548,8 +587,10 @@ def _cloth(b: _Builder) -> None:
             ids = np.asarray(ids, np.int64)
             if len(ids):
                 own = (c.get("colours") or {}).get(panel)  # a ready outfit's, as picked (sRGB)
-                mat = b.material(fabric or "cotton", colour=None if own is None else _linear(own))
-                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids], mat)
+                own = None if own is None else _linear(own)
+                mat = b.object_material(name, fabric or "cotton", colour=own)
+                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids],
+                       b.material(fabric or "cotton", colour=own) if mat is None else mat)
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
@@ -576,7 +617,7 @@ def _characters(b: _Builder) -> None:
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):
                 continue
             if c.get("look_error"):
-                b.notes.append(f"{name}: drawn without its textures ({c['look_error']})")
+                b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
         elif c.get("surfels") is not None:
             b.notes.append(f"{name}: surfels only (splats are import/export only); not rendered")
@@ -606,6 +647,45 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
+def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
+    """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
+    from orrunrender.principled import Principled
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+
+    try:
+        store, shell = look.posed(points, ShellMap, hidden)
+    except (OSError, ValueError, KeyError) as e:
+        b.notes.append(f"{name}: drawn without its skin ({e})")
+        return False
+    b.worn.append(store)  # sets go by the store's id, which a store let go of would give away
+    m = look.material()
+    mat = b.sc.add_material(albedo=(1.0, 1.0, 1.0), subsurface=1.0, skin=SkinParams(**m["skin"]), name=f"{name}.skin",
+                            bsdf=Principled(**m["bsdf"]))
+    key = (id(store), True)
+    if key not in b.sets:
+        b.sets[key] = brickset_from_store(store, tiles=True)
+    b.sc.add_field(f"{name}.skin"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
+    b._grow(shell.posed_shell)
+    ball, places = look.eyes()
+    if places:
+        from ..character.skin_eyes import cornea
+
+        b.worn.append(ball)
+
+        if (id(ball), True) not in b.sets:
+            b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
+        eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(
+            roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336))
+        clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
+            roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
+        P, T, N = cornea()
+        for j, m in enumerate(places):
+            b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
+            b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+    return True
+
+
 def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
     shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
@@ -613,6 +693,10 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     from orrunrender.shell import ShellMap
     from orrunrender.skin import SkinParams
 
+    from ..character.skin_look import SkinLook
+
+    if isinstance(look, SkinLook):
+        return _worn_skin(b, name, look, points, hidden)
     try:
         parts = look.posed_parts(points, ShellMap, hidden)
     except (OSError, ValueError, KeyError) as e:
@@ -632,8 +716,10 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
                 e in part.lower() for e in EYE) else {}
             mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.{part}", bsdf=Principled(**wet))
         key = (id(store), True)
-        if key not in b.sets:
-            b.sets[key] = brickset_from_store(store, tiles=True)
+        if key not in b.sets:  # a look's stores never change: its bricks' edges are worked out once, not for every picture
+            if store.drawn is None:
+                store.drawn = brickset_from_store(store, tiles=True)
+            b.sets[key] = store.drawn
         b.sc.add_field(f"{name}.{j}.{part}"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
         if kind == "skin":
             _scan_hair(b, store, np.eye(4), shell)
@@ -730,14 +816,17 @@ def _fields(b: _Builder) -> None:
                 else:
                     b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True, look=f.look)
             continue
-        mat = b.material(f.material or "clay", colour=None if f.material else _linear(f.colour),
-                         roughness=f.roughness)
-        b.field(f.name, f.store, mat, look=f.look)
+        own, colour = f.material or "clay", None if f.material else _linear(f.colour)
+        mat = b.object_material(f.name, own, colour, f.roughness)
+        if mat is None:
+            mat = b.material(own, colour=colour, roughness=f.roughness)
+        b.field(f.name, f.store, mat, matrix=f.matrix, look=f.look)
 
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, copies=m.copies, copy_attrs=m.copy_attrs,
+        mat = b.object_material(m.name) if m.material == "plastic" and m.colour is None and not m.look else None
+        b.mesh(m.name, m.points, m.triangles, _first(mat, lambda m=m: b.material(m.material, colour=m.colour, **m.values)), m.look, m.attrs, copies=m.copies, copy_attrs=m.copy_attrs,
                speed=m.speed, copy_speed=m.copy_speed)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
@@ -1001,6 +1090,12 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
+    if any(f.land for f in b.shot.fields):
+        return  # (terrain: a floor at zero would cut through its hills and cover its valleys)
+    from ..core import render_options as RO
+
+    if not RO.of(getattr(b.shot.scene, "render", None))["floor"]:
+        return
     from ..solvers.liquid import SEA, body_of
 
     if any(n.endswith(SEA) and body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):
@@ -1040,6 +1135,9 @@ def _look(b: _Builder) -> None:
         from ..look.lighting import render_dict
 
         look_d, more = render_dict(look)
+        if look_d["night"]:  # the stars turn and twinkle with the shot
+            fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+            look_d["night"]["time"] = b.shot.frame / max(fps, 1e-6)
         b.notes += more
         _, notes = apply_look(b.sc, look_d, names=[])
     else:
@@ -1195,14 +1293,18 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
         # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
-    if shutter <= 0.0 or (prev_snap is None and next_snap is None):
+    carried = any(f.near is not None for f in shot.fields)  # what Move carries moves without a simulation too
+    if shutter <= 0.0 or (prev_snap is None and next_snap is None and not carried):
         return scene, notes
     sides = []
     for snap, df in ((prev_snap, -1), (next_snap, 1)):
-        if snap is None:
+        if snap is None and carried:
+            snap = shot.snap
+        elif snap is None:
             sides.append(None)
             continue
-        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
+        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap) if snap is not None else None,
+                                    fields=[replace(f, matrix=f.near[(df + 1) // 2]) if f.near is not None else f for f in shot.fields], frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
@@ -1214,7 +1316,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
 
 def has_content(scene) -> bool:
     return bool(scene.fields or scene.meshes or scene.volumes or scene.strands or scene.glows or scene.energy
-                or scene.portals or scene.hole or scene.stars)
+                or scene.portals or scene.hole or scene.stars or scene.night)
 
 
 # -- rendering ------------------------------------------------------------------------------------------------------
@@ -1269,6 +1371,40 @@ def glare_of(settings):
                  angle=float(settings.glare_angle))
 
 
+_CARD: list | None = None  # inside one_card(): [the graphics device], or [] before the first picture
+
+
+@contextmanager
+def one_card():
+    """The pictures rendered inside share one graphics device, so the programs the first one compiled serve the rest."""
+    global _CARD
+    if _CARD is not None:
+        yield
+        return
+    _CARD = []
+    try:
+        yield
+    finally:
+        drop_card()
+        _CARD = None
+
+
+def drop_card() -> None:
+    """Close the shared device: the next picture makes a new one (after a failure this one may be lost)."""
+    while _CARD:
+        _CARD.pop().close()
+
+
+def _card():
+    if _CARD is None:
+        return None
+    if not _CARD:
+        from orrunrender.slang.renderer import make_device
+
+        _CARD.append(make_device("vulkan"))
+    return _CARD[0]
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
                  display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None) -> dict:
@@ -1303,7 +1439,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
-    r = FilmRenderer(scene, "vulkan", device=device, passes=layers_wanted,
+    r = FilmRenderer(scene, "vulkan", device=device or _card(), passes=layers_wanted,
                      spectral=spectral)
     r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
@@ -1416,6 +1552,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         out["alpha"] = cover
     finally:
         r.close()
+        r.__dict__.clear()  # on a shared device: what this picture had on the card goes now, not when Python gets to it
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
     return out
 
@@ -1527,7 +1664,7 @@ def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.nd
             sc = copy.copy(scene)
             sc.materials = [replace(dark, name=m.name, graph=mats[i][k]) if i in mats else replace(dark, name=m.name, opacity=m.opacity)
                             for i, m in enumerate(scene.materials)]
-            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars = [], [], [], [], [], None, None
+            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars, sc.night = [], [], [], [], [], None, None, None
             sc.environment, sc.env_map, sc.sky, sc.wet, sc.max_bounces = (0.0, 0.0, 0.0), None, None, None, -1  # (nothing past the first hit)
             r = FilmRenderer(sc, "vulkan", device=device)
             try:
@@ -1658,6 +1795,17 @@ def strands_from_segments(segs, width: float = 7.0e-5, name: str = "hair"):
     return Strands(pts, np.asarray(counts), np.full(len(pts), float(width)), basis="linear", name=name)
 
 
+def own_pigment(strands, geo) -> None:
+    """Gives fibres the pigment and shine a Hair Color node set (fibres without one keep the renderer's own hair)."""
+    from ..character.skin_nodes import HAIR_ATTRS
+
+    if geo is None or not all(geo.has_attrib("prim", k) for k in HAIR_ATTRS):
+        return
+    of = np.stack([np.asarray(geo.read("prim", k), float).reshape(-1) for k in HAIR_ATTRS], 1)
+    if len(of) == len(strands.counts):
+        strands.hair = of
+
+
 # -- headless: the engine's own state ---------------------------------------------------------------------------------
 def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256,
                      frame: int | None = None) -> Shot:
@@ -1690,23 +1838,42 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
         st = strands_from_segments(segs, name=name)
         if st is not None:
             shot.strands.append(st)
+    from ..core import scene_objects as SO
+
     shot_outputs(shot, engine)
-    if disp:
-        items = field_items(engine, disp, shot.frame, field_cells)
+    if disp and SO.display_shown(engine.scene.graph, "render"):
+        object_items(shot, disp, engine, field_cells)
+    for k in SO.shown(engine.scene.graph or {"nodes": {}}, "render"):
+        object_items(shot, k, engine, field_cells)
+    return shot
+
+
+def object_items(shot: Shot, node: str, engine, field_cells: int = 256) -> None:
+    """What one node of the scene makes, into ``shot``: its field's full bake, or its geometry."""
+    try:
+        items = field_items(engine, node, shot.frame, field_cells)
         if items is not None:
             shot.fields.extend(items)
         else:
-            try:
-                displayed_items(shot, disp, engine)
-            except Exception:  # noqa: BLE001 - nothing to draw
-                pass
-    return shot
+            displayed_items(shot, node, engine)
+    except Exception as e:  # noqa: BLE001 - one broken object: the rest still renders, and the notes say which
+        shot.notes.append(f"{node}: missing from the picture ({e})")
+
+
+def night_picture(night: dict, sun_taken: bool, width: int = 4096) -> tuple[list[dict], np.ndarray]:
+    """What a renderer without our night sky needs of it: (the moons' light as lamps of a look, the sky as an equirect
+    picture (h, w, 3) in linear light, rows from the top)."""
+    from orrunrender import night as N
+
+    n = N.plain(night)
+    return N.lamps(n, sun_taken), N.picture(n, width)
 
 
 def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:
     """The field that ``node`` makes at ``frame`` (its full bake); None when it makes none."""
     from ..core.field_nodes import view_bricks
     from ..core.import_nodes import store_instances, textured_parts
+    from ..core.move_nodes import unmoved
     from ..paint.export import whole_picture
 
     try:
@@ -1715,10 +1882,24 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
         return None
     if f is None:
         return None
-    parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
+    parts = textured_parts(f, ground=True)  # imports and painted fields: their own tiles, as the app's Render Image
     if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
-        return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
-    return [FieldItem(node, store=view_bricks(f, field_cells, True))]
+        return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)],
+                          land=any(getattr(st, "terrain_tile", None) is not None for st, _m in parts))]
+    f, matrix = unmoved(f)  # what Move carries is baked once and placed, not baked again at every frame
+    near = field_near(engine, node, frame) if matrix is not None else None
+    return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix, near=near)]
+
+
+def field_near(engine, node: str, frame: float) -> tuple | None:
+    """Where Move has the node's field a frame before and a frame after ``frame``."""
+    from ..core.move_nodes import unmoved
+
+    try:
+        a, b = (unmoved(engine.field(node, frame=float(frame) + d))[1] for d in (-1.0, 1.0))
+    except Exception:  # noqa: BLE001 - it doesn't cook there: drawn sharp
+        return None
+    return None if a is None or b is None else (a, b)
 
 
 def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:
@@ -1813,6 +1994,7 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
         st = strands_from_segments(fibre_segments(geo, geo.count("point"))[0], name=name)
         if st is not None:
+            own_pigment(st, geo)
             shot.strands.append(st)
     elif geo.count("prim"):
         if geo.has_attrib("prim", "look"):
@@ -1907,6 +2089,11 @@ def worker_main(argv: list[str]) -> int:
     """Render the job files named in ``argv`` one after another, on this process's own GPU device (SlangPy holds
     Python's lock while it waits on the GPU, so the app renders in a child process). Prints ``RENDER_PROGRESS
     <job> <done> <spp>`` and ``RENDER_DONE <json>`` (or ``RENDER_FAILED <json>``) per job."""
+    with one_card():
+        return _work(argv)
+
+
+def _work(argv: list[str]) -> int:
     import json
     import pickle
     import sys
@@ -1940,5 +2127,6 @@ def worker_main(argv: list[str]) -> int:
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
             RO.unclaim(made)
+            drop_card()
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0

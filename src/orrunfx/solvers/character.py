@@ -140,7 +140,7 @@ def first_boxes(scene: Scene, origin) -> np.ndarray:
     MOST_BOXES nearest."""
     from scipy.spatial.transform import Rotation
 
-    out = [[*b.position, 0, 0, 0, 1, *b.half_extents] for b in scene.rigid_boxes]
+    out = [[*b.start_pose(), *b.half_extents] for b in scene.rigid_boxes]
     out += [[*b.keys[0].position, *Rotation.from_euler("xyz", b.keys[0].rotation, degrees=True).as_quat(), *b.half_extents] for b in scene.animated_boxes if b.keys]
     q = np.array(out, float).reshape(-1, 10)
     q[:, :3] -= origin
