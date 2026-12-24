@@ -103,9 +103,9 @@ def test_shelf_floats_hides_and_remembers(app, tmp_path):
     w.resize(1400, 900)
     w.show()
     try:
-        w.set_workspace("FX")  # Simulate: its tools float over the shot (Model's tools are the Add button)
+        w.set_workspace("FX")  # its tools are icons in the tool column; the labelled shelf is its own window
         app.processEvents()
-        assert w.shelf_visible() and w.shelf.parent() is w.viewport
+        assert not w.shelf_visible() and w.shelf.parent() is w.viewport
         assert set(w.shelf.buttons) == {t.key for t in SH.TOOLS}
         w.shelf.buttons["solid"].click()
         assert w.viewport.shading == "solid"

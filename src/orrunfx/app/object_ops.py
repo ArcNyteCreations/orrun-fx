@@ -274,6 +274,10 @@ class ObjectOps(QObject):
             self.win._refresh_flags()
             self.win.notice("Nothing changed", 1500)
             return
+        if kind == "move" and not self.shape:
+            self.win.viewport.on_move(key, [float(x) for x in d])
+            self.win.notice(f"Moved {self.label(key)}", 2500)
+            return
         from ..core.field_nodes import _euler
 
         args: dict = {"move": [float(x) for x in d]} if kind == "move" else \

@@ -176,21 +176,31 @@ def test_g_arrow_keys_nudge_and_lens_follows_live(stage):
     import numpy as np
     from PySide6.QtCore import Qt
 
+    import math
+
+    from PySide6.QtTest import QTest
+
     w = stage
     vp = w.viewport
     seen = []
     vp.on_grab_move = lambda n, off: seen.append((n, np.array(off)))
-    vp._grabbing, vp.ghost, vp._tool_drag = True, ("box", np.zeros(3)), ("box", np.zeros(3), None)
-    import math
-
     vp.camera.yaw = math.radians(90.0)  # looking along +Y: Up moves +Y, Right moves +X
-    vp.nudge_grab(Qt.Key_Right)
-    vp.nudge_grab(Qt.Key_Up, fine=True)
-    assert np.allclose(seen[-1][1], [0.1, 0.01, 0.0])
+    w.add_object("rigid_box")
+    for _ in range(400):
+        QTest.qWait(5)
+        if w.selected and w.pending == 0:
+            break
+    w.grab_selected()
+    assert w.ops.moving
+    w.ops.press = w.ops.at  # the arrows alone, wherever the mouse is
+    base = w.ops.amounts()[0]
+    QTest.keyClick(vp, Qt.Key_Right)
+    QTest.keyClick(vp, Qt.Key_Up, Qt.ShiftModifier)
+    assert np.allclose(seen[-1][1] - base, [0.1, 0.01, 0.0])
     vp.camera.yaw = 0.0  # looking along +X: Up moves +X
-    vp.nudge_grab(Qt.Key_Up)
-    assert np.allclose(seen[-1][1], [0.2, 0.01, 0.0])
-    vp._grabbing, vp.ghost, vp._tool_drag = False, None, None
+    QTest.keyClick(vp, Qt.Key_Up)
+    assert np.allclose(seen[-1][1] - base, [0.2, 0.01, 0.0])
+    w.ops.cancel()
     vp.on_grab_move = w._grab_moved
     from orrunfx.app.main_window import ScrubSpinBox
 

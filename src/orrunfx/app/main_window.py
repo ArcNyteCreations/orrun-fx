@@ -10,6 +10,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+import re
 import html
 import importlib.util
 import math
@@ -779,6 +780,8 @@ class MainWindow(QMainWindow):
         A("Select Tool", lambda: self.set_tool("select"), "W")
         A("Next Area", lambda: self.cycle_area(), "F6")  # the shot, then each open drawer (judges r12)
         A("Previous Area", lambda: self.cycle_area(back=True), "Shift+F6")
+        A("Undo History…", lambda: self.undo_history(), "Ctrl+Alt+Z")
+        A("Help for This", lambda: self.help_here(), "F1")
         A("Menus", lambda: self.open_menus(), "F10")  # the ☰ menu from the keyboard, as F10 opens a menu bar
         A("Move Tool", self.grab_selected, "G")  # Blender's G: the selection follows the mouse at once
         A("Add Box Tool", self.add_here, "Shift+A")  # Blender's Shift+A: the Add menu at the mouse
@@ -3690,6 +3693,44 @@ class MainWindow(QMainWindow):
             "The look follows Blender's default theme, and the icons are Blender's icon set "
             "(GPL-2.0-or-later, Blender Authors). orrun-fx is not affiliated with the Blender Foundation.",
         )
+
+    def undo_history(self) -> QMenu | None:
+        """Ctrl+Alt+Z: the last steps, newest first; picking one goes back to before it."""
+        h = self.engine.get_history()
+        steps = h["undo"][self._undo_floor(h):][::-1][:25]
+        if not steps:
+            self.notice("Nothing to undo yet", 3000)
+            return None
+        m = self._history_menu = QMenu(self)
+        for i, step in enumerate(steps):
+            m.addAction(f"Undo {plain_step(step)}", lambda n=i + 1: [self.undo() for _ in range(n)])
+        m.popup(QCursor.pos())
+        return m
+
+    def help_here(self) -> None:
+        """F1: what the control under the mouse does; over the shot, the keys of the mode."""
+        at = QApplication.widgetAt(QCursor.pos())
+        tip = at.toolTip() if at is not None else ""
+        self.notice(re.sub(r"<[^>]+>", "", tip) or "Shift+A adds, G moves, R rotates, S scales, Shift+D duplicates, I keys, Tab edits. "
+                    "Ctrl+K finds everything", 12000)  # fmt: skip
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        """A key nobody took. One the keymap lists as not built yet says so, never nothing (whole-app round, 2026-12-23:
+        six common keys did nothing at all)."""
+        from . import keymap as KM
+
+        mode = self.edit_mode.mode
+        context = "viewport." + ("pose" if self.rig.name else {"object": "model"}.get(mode, mode))
+        text = QKeySequence(e.keyCombination()).toString()
+        k = KM.lookup(context, text) if text and context in KM.CONTEXTS else None
+        if k is None or k.status != "planned":
+            super().keyPressEvent(e)
+            return
+        there = next((o for o in KM.KEYMAP if o.context == "viewport.edit" and o.status == "live" and o.keys == k.keys), None)
+        if there is not None and mode == "object":
+            self.notice(f"{k.action} ({text}) works in Edit mode: select a shape and press Tab first", 5000)
+        else:
+            self.notice(f"{k.action} ({text}) is not in the app yet", 4000)
 
     def undo(self) -> None:
         self._step_history("undo")

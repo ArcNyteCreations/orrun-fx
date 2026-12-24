@@ -454,18 +454,47 @@ def _test_scene_file() -> Path:
     return _SCENE_FILE[0]
 
 
+def objects_by_keys(r, w):
+    """While an object follows the mouse: axes, digits, arrows, another of G R S; then keep it or put it back."""
+    for _ in range(r.randint(0, 4)):
+        if w.ops.moving:
+            QTest.keyClick(w.viewport, r.choice([Qt.Key_X, Qt.Key_Y, Qt.Key_Z, Qt.Key_1, Qt.Key_2, Qt.Key_Minus, Qt.Key_Period, Qt.Key_Backspace,
+                                                 Qt.Key_Up, Qt.Key_Left, Qt.Key_G, Qt.Key_R, Qt.Key_S]))
+    if w.ops.moving:
+        w.ops.finish() if r.random() < 0.6 else w.ops.cancel()
+    assert not w.ops.moving
+
+
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
-                   "stage", "bake", "grab", "tab_menu", "export", "prop", "scan", "scene_file"])
+                   "stage", "bake", "grab", "shape", "shape", "tab_menu", "export", "prop", "scan", "scene_file"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
-        if w.viewport._grabbing:
-            for _ in range(r.randint(0, 3)):  # arrows nudge during G (Shift fine); the Lens follows live
-                w.viewport.nudge_grab(r.choice(list(w.viewport.NUDGE)), fine=r.random() < 0.5)
-            w.viewport.end_grab(keep=r.random() < 0.5)
+        objects_by_keys(r, w)
+    elif op == "shape":  # Add > Shape, then G, R or S on it, a copy, a key, another name, its two eyes
+        if len(w.engine.list_objects()["objects"]) < 6:
+            w.add_shape(r.choice([s[0] for s in w.SHAPES]))
+        for _ in range(r.randint(1, 3)):
+            do = r.choice(["turn", "scale", "move", "copy", "key", "rename", "view", "render", "pick", "delete"])
+            got = w.ops.current()
+            if do in ("turn", "scale", "move"):
+                w.ops.start(do)
+                objects_by_keys(r, w)
+            elif do == "copy" and len(w.engine.list_objects()["objects"]) < 8:
+                w.ops.duplicate()
+            elif do == "key":
+                w.ops.key(r.choice(["all", "location", "rotation", "scale"]))
+            elif do == "rename" and got:
+                w.ops.rename(got[0], r.choice(["Leg", "Leg", "  ", "a very long name " * 6]))
+            elif do in ("view", "render") and got and got[1]:
+                w.ops.show(got[0], **{do: r.random() < 0.5})
+            elif do == "pick" and w._shape_items():
+                w.outliner.setCurrentItem(r.choice(list(w._shape_items().values())))
+            elif do == "delete" and r.random() < 0.3:
+                w.delete_selected()
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
         m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))

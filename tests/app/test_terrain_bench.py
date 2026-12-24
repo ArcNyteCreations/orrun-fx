@@ -47,7 +47,7 @@ def _settle(app):
 def test_terrain_bench_big_shot_map_card_and_bottom_frame(app, win):
     from orrunfx.app.stage.window import VERBS
 
-    assert next(v for v in VERBS if v.name == "Terrain").group == "WORLD"
+    assert next(v for v in VERBS if v.name == "Terrain").group == "World"
     win._stage_verb("Terrain")
     _settle(app)
     st, card = win.stage, win.map_card

@@ -217,3 +217,33 @@ def test_nothing_picked_says_so(app, w):
     for k in (Qt.Key_R, Qt.Key_S, Qt.Key_I):
         key(w, k)
         assert not w.ops.moving and "Select an object" in said[-1]
+
+
+def test_no_listed_key_is_silent(app, w):
+    """Every key the keymap lists for the shot does something or says why not (plan B1)."""
+    from PySide6.QtGui import QKeySequence
+
+    from orrunfx.app import keymap as KM
+
+    said = []
+    real, w.notice = w.notice, lambda text, ms=0: said.append(text)
+    add(app, w, "field_box")
+    for k in KM.KEYMAP:
+        if k.status != "planned" or k.context not in ("window", "viewport", "viewport.model") or KM.lookup("window", k.keys) not in (None, k):
+            continue
+        combo = QKeySequence(k.keys)[0]
+        said.clear()
+        key(w, combo.key(), combo.keyboardModifiers())
+        assert said and (k.action in said[-1]), f"{k.keys} ({k.action}) said {said}"
+    w.notice = real
+
+
+def test_undo_history_goes_back_several_steps(app, w):
+    add(app, w, "field_box")
+    add(app, w, "field_sphere")
+    m = w.undo_history()
+    assert [a.text() for a in m.actions()][:2] == ["Undo add Ball", "Undo add Box"]
+    m.actions()[1].trigger()
+    m.close()
+    settle(app, w)
+    assert rows(w) == {}
