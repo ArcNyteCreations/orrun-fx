@@ -409,7 +409,8 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
 
 
 def cave(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
-    """A cavern with a hole in its roof: daylight falls through it onto mossy boulders beside a dark pool."""
+    """A cavern with a hole in its roof: daylight falls through it onto mossy boulders beside a dark pool, and a fire out of sight
+    warms the passage to the side."""
     e, k = _start(seed, device), _Set()
     rock = k.stuff("cave_rock", (0.1, 0.085, 0.07), (0.27, 0.235, 0.195), scale=0.9, roughness=0.72, bump=0.09, vary=0.15, detail=10.0)
     # the rock, and the rooms cut out of it, run together
@@ -456,13 +457,14 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     e.connect("boulders", "field", "boulders_placed", "field")
     e.set_node_flag("boulders_placed", "display", True)
     lights = [
-        _light("daylight", "spot", (2.3, 9.6, 15.5), (0.9, 7.0, -0.4), 16000.0, 0.35, (1.0, 0.94, 0.82), spot_angle=26.0, spot_blend=0.3, volume=1.6),
-        _light("sky_through_the_hole", "area", (0.6, 7.4, 9.0), (0.6, 7.4, 0.0), 260.0, 2.4, (0.62, 0.8, 1.0), shape="disk", camera=False, volume=0.4),
-        _light("from_the_entrance", "area", (-1.4, -6.6, 2.4), (0.0, 4.0, 1.0), 150.0, 2.4, (0.6, 0.76, 1.0), camera=False, volume=0.0),
+        _light("daylight", "spot", (2.3, 9.6, 15.5), (0.9, 7.0, -0.4), 28000.0, 0.35, (1.0, 0.94, 0.82), spot_angle=26.0, spot_blend=0.3, volume=1.6),
+        _light("sky_through_the_hole", "area", (0.6, 7.4, 9.0), (0.6, 7.4, 0.0), 160.0, 2.4, (0.62, 0.8, 1.0), shape="disk", camera=False, volume=0.4),
+        _light("from_the_entrance", "area", (-6.4, -5.0, 3.4), (2.0, 3.0, 0.0), 60.0, 1.6, (0.6, 0.76, 1.0), camera=False, volume=0.0),
+        _light("fire_in_the_passage", "point", (6.6, 10.6, 0.9), (0.0, 6.0, 0.5), 240.0, 0.3, (1.0, 0.52, 0.2), camera=False, volume=0.6),
     ]
     _shot(e, (-1.4, -5.0, 1.4), (0.3, 6.0, 2.5), 70.0, Look(
-        exposure=1.7, lights=lights, world=World(kind="const", color=(0.002, 0.003, 0.004)),
-        atmosphere=Atmosphere(visibility=75.0, color=(0.93, 0.95, 0.95), anisotropy=0.55, noise=0.3, noise_scale=2.0,
+        exposure=1.3, lights=lights, world=World(kind="const", color=(0.002, 0.003, 0.004)),
+        atmosphere=Atmosphere(visibility=130.0, color=(0.93, 0.95, 0.95), anisotropy=0.55, noise=0.3, noise_scale=2.0,
                               lo=(-10.0, -8.0, -1.4), hi=(11.0, 18.0, 10.0))), spp=512)
     return _done(e)
 
