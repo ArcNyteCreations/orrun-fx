@@ -114,7 +114,8 @@ def _field(win, key: str, what: str, i: int | None, at: dict, unit: str, step: f
     def commit() -> None:
         if s.value() == was:
             return
-        new = float(s.value()) if i is None else win.typed_over(key, what, at[what], i, s.value())
+        now = at if win.pending else win.engine.object_place(key, float(win.slider.value()))  # (the panel may be a step behind)
+        new = float(s.value()) if i is None else win.typed_over(key, what, now[what], i, s.value())
         win._graph_edit("place_object", object=key, frame=float(win.slider.value()), **{what: new})
 
     s.editingFinished.connect(commit)

@@ -21,7 +21,8 @@ def api_info() -> dict:
 
 def new_scene(preset: str | None = None, **options) -> dict:
     """
-    Start an empty scene, or one of the presets (see list_presets).
+    Start an empty scene, or one of the presets (see list_presets). An empty scene starts without the lighting's solid
+    floor, so nothing under height zero is hidden: set_render_settings(floor=True) puts it in. The presets have theirs.
 
     [group: scene; changes the scene (undoable)]
     """
@@ -887,6 +888,115 @@ def take_from_window(node: str) -> dict:
     """
 
 
+# --- other -----------------------------------------------------------------------------------------------
+
+def list_objects() -> dict:
+    """
+    Every object of the scene in the order of the list: {id, name, node (the end of its chain, for a shape), kind,
+    view, render, inside (the object it is a part of)}. ``active`` is the one the tools work on.
+
+    [group: other; reads only]
+    """
+
+def add_shape(type: str, name: str | None = None, params: dict | None = None, pos: list | None = None) -> dict:
+    """
+    Add a shape as an object of its own, beside what is there (create_node adds a loose node instead). ``type``
+    is any node that needs no input and makes a field or geometry (field_box, field_sphere, box_mesh...); it
+    becomes the active object. ``name`` is what the list calls it. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def rename_object(object: str, name: str) -> dict:
+    """
+    Give an object another name in the list. Commands go on using its id, so nothing that refers to it breaks.
+    A name that is taken gets a number, as in Blender (Leg.001).
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def show_object(object: str, view: bool | None = None, render: bool | None = None) -> dict:
+    """
+    Show or hide an object in the view, and in the final render (None: as it is).
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def object_look(object: str, colour: list | None = None, material: str | None = None, roughness: float | None = None, metallic: float | None = None, clear: bool = False) -> dict:
+    """
+    What an object looks like, the same in the view and in every render: a base ``material``, with its ``colour`` ([red,
+    green, blue], 0 to 1, sRGB), ``roughness`` and ``metallic`` in place of the material's. What is left out stays;
+    ``clear`` starts from nothing. With no arguments it only answers. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def object_collides(object: str, on: bool = True, friction: float | None = None) -> dict:
+    """
+    Whether cloth, liquid, smoke and rigid bodies stop at a shape. It follows every later change of the shape. Rigid
+    bodies meet a keyed shape where it is at the first frame; the others follow it as it moves. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def activate_object(object: str) -> dict:
+    """
+    Make a shape the active one, which the modelling tools work on. Picking is not an edit: no undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def transform_object(object: str, move: list | None = None, turn: list | None = None, scale: Any = None, pivot: list | None = None, frame: float | None = None) -> dict:
+    """
+    Move an object by ``move`` [m], turn it by ``turn`` (degrees about the world's X, then Y, then Z) and scale it by
+    ``scale`` (a number, or [x, y, z] along its own axes), about ``pivot`` (none: its middle), all relative to
+    how it is now. A shape gets one transform step that later calls go on using. On an object whose place is
+    already keyed, this keys it at ``frame``. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def object_place(object: str, frame: float = 0.0) -> dict:
+    """
+    Where a shape is at a frame: ``location`` [m] of the centre of the shape it starts from, ``rotation`` (degrees, XYZ)
+    and ``scale``, with ``even`` when it scales by one number, ``keyed`` (which of them have keys) and ``base`` (the
+    node that holds its size).
+
+    [group: other; reads only]
+    """
+
+def place_object(object: str, location: list | None = None, rotation: list | None = None, scale: Any = None, frame: float | None = None) -> dict:
+    """
+    Put a shape at a ``location`` [m], ``rotation`` (degrees, XYZ) and ``scale`` (a number, or [x, y, z]), as the sidebar's
+    Transform does; what is left out stays. It turns and scales about its own centre. Keyed ones are keyed at
+    ``frame``. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def duplicate_object(object: str, move: list | None = None) -> dict:
+    """
+    A copy of an object, with its own steps, beside it by ``move`` [m] (none: in the same place, as in Blender,
+    ready to be moved). It becomes the active one. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def remove_object(object: str) -> dict:
+    """
+    Delete an object: a simulated one, or a shape with every step that made it and that nothing else uses.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def key_object(object: str, frame: float, what: str = 'all') -> dict:
+    """
+    Key an object's place at a frame: ``what`` is location, rotation, scale or all. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+
 # --- history ---------------------------------------------------------------------------------------------
 
 def undo() -> dict:
@@ -968,6 +1078,14 @@ def set_panel(garment: str, panel: str, name: str | None = None, material: str |
     Change a panel: rename it (every seam and pin follows), its fabric (see list_materials), where it
     sits in the 2D window (layout), where it starts in 3D (position, rotation in XYZ degrees, wrap_radius
     to roll it around the body), or its layer (0 next to the body, higher outside; -1 = the garment's).
+
+    [group: pattern; changes the scene (undoable)]
+    """
+
+def set_fabric(garment: str, material: str | None = None, stiffness: float | None = None) -> dict:
+    """
+    The fabric of a whole garment or cloth sheet, every panel at once (see list_materials), and its ``stiffness``:
+    how many times its fabric's own stiffness against bending (1 = as the fabric is, 0.01 to 1000). One undo step.
 
     [group: pattern; changes the scene (undoable)]
     """

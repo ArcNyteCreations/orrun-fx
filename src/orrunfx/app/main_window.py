@@ -97,7 +97,7 @@ from ..weather.presets import WEATHER_PRESETS
 from ..coupling.force_presets import FORCE_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
-from . import look_panel, rig_lens
+from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
@@ -951,8 +951,13 @@ class MainWindow(QMainWindow):
         self.act_show_all = A("Show All", self.show_all, "Alt+H", "hide_off")
         self.act_props = A("Properties", lambda: (self.params_dock.show(), self.show_props("object")), None,
                            "properties", tip="Open the selected object's properties")
-        self.object_menu = menu("Object", [self.act_move, self.act_delete, None, self.act_hide, self.act_show_all,
-                                           None, self.act_props])
+        self.act_turn = A("Rotate", lambda: self.ops.start("turn"), None, "tool_rotate", tip="Rotate the selection  (R)")
+        self.act_scale = A("Scale", lambda: self.ops.start("scale"), None, "tool_scale", tip="Scale the selection  (S)")
+        self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
+        self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
+        self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
+        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, None, self.act_duplicate, self.act_rename, self.act_key,
+                                           self.act_delete, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -1303,6 +1308,9 @@ class MainWindow(QMainWindow):
         self.outliner.itemChanged.connect(self._row_changed)
         self.outliner.itemSelectionChanged.connect(self._on_select)
         self.outliner.itemClicked.connect(self._on_outliner_click)
+        self.outliner.installEventFilter(self)  # its keys are the view's (Shift+D, G, X ...), not a search for a row
+        self.outliner.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.outliner.customContextMenuRequested.connect(self._row_menu)
         # Find's filter text (the scene map uses the same: docs/plans/scene-map.md); shown above the list in Stage
         self.find_edit = QLineEdit(self)  # a child from the start: a parentless widget outlives the app at exit
         self.find_edit.setObjectName("findFilter")
@@ -3364,7 +3372,7 @@ class MainWindow(QMainWindow):
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
-            st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
+            st.set_status("cooking", self._work_text(), self.slider.value(), self.slider.range_out)
         self.command.emit(command, args)
 
     def send_args(self, command: str, args: dict, origin: str = "UI") -> None:
@@ -3376,7 +3384,7 @@ class MainWindow(QMainWindow):
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
         if st is not None:
-            st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
+            st.set_status("cooking", self._work_text(), self.slider.value(), self.slider.range_out)
         self.command.emit(command, args)
 
     # commands that leave a typed value as it was sent (any other may change it: then the engine's own is read again)
@@ -4792,6 +4800,9 @@ class MainWindow(QMainWindow):
         card.setVisible(show)
 
     def eventFilter(self, obj, e):
+        if e.type() == QEvent.KeyPress and obj is self.outliner and e.key() not in self.ROW_KEYS:
+            QApplication.sendEvent(self.viewport, e)
+            return True
         if e.type() == QEvent.Resize and obj is self.timeline.header:  # its panel opened, or got a neighbour
             self._fit_headers()
         if obj is self.viewport and e.type() == QEvent.Resize:
@@ -5906,6 +5917,16 @@ class MainWindow(QMainWindow):
             self._set_drawer("Lens", True)
         self._rename_row(it)
 
+    ROW_KEYS = (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown)
+
+    def _row_menu(self, at) -> None:
+        """A right click on a row: the row is picked, and what can be done with it."""
+        it = self.outliner.itemAt(at)
+        if it is None or not (it.data(0, SHAPE_ROW) or it.data(0, Qt.UserRole)):
+            return
+        self.outliner.setCurrentItem(it)
+        self.object_menu.popup(self.outliner.viewport().mapToGlobal(at))
+
     def _find_row(self, name: str):
         todo = [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
         while todo:
@@ -6125,6 +6146,7 @@ class MainWindow(QMainWindow):
         Path(folder).mkdir(parents=True, exist_ok=True)
         out, keep, box = [], self.slider.value(), self.render_panel.box
         self._flipping, self._flip_stop, self.viewport.plain = True, False, True
+        self._set_drawer("Render", True)  # how far it is, and Stop
         self.notice(f"Flipbook: {len(frames)} frames. Esc stops it", 0)
         try:
             for i, f in enumerate(frames):
@@ -6909,6 +6931,8 @@ class MainWindow(QMainWindow):
             self._rows(panel, kind, name, obj, keys)
             panel.body.setEnabled(maker == name and not preset)
             self.params_layout.addWidget(panel)
+        if kind == "garment" and any(g.name == name and g.panels for g in self.engine.scene.garments):
+            self.params_layout.insertWidget(0, fabric_panel.panel(self, name))
         if kind in look_panel.KINDS:
             self.params_layout.addWidget(look_panel.panel(self, name, look_panel.KINDS[kind]))
         rig_lens.fill(self, name, obj)  # Pose section for a character
@@ -7212,12 +7236,11 @@ class MainWindow(QMainWindow):
         bar.move(x, y)
 
     def handle_target(self, graph: dict | None = None) -> str | None:
-        """The node whose handles the viewport shows: the selected node, or the selected object's node."""
+        """The node whose handles the viewport shows: the selected object's node, or the selected node. An object with no
+        node (a cloth, a character) has none, and the node picked before it must not keep its own."""
         nodes = (graph if graph is not None else self.engine.scene.graph)["nodes"]
-        for k in (self.selected_node, self.selected):
-            if k and k in nodes:
-                return k
-        return None
+        k = self.selected or self.selected_node
+        return k if k and k in nodes else None
 
     def _brushing(self) -> bool:
         """Sculpt or Paint mode: a brush works on the shape, and a handle under it would catch the stroke."""
@@ -9355,20 +9378,20 @@ class MainWindow(QMainWindow):
         frame = self.slider.value()
         self.stage.set_cancel(self.cooking is not None or getattr(self, "_baking", None) is not None)
         if self.cooking is not None:
-            self.stage.set_status("cooking", f"Cooking to {self.cooking['target']}", frame, self.end_frame)
+            self.stage.set_status("cooking", f"Cooking to {self.cooking['target']}", frame, self.slider.range_out)
         elif self.busy and getattr(self, "_paused_busy", False):  # Pause outranks the step it is waiting on
             self.stage.set_status("stale", f"Paused · finishing frame {self.last_cooked + 1}", frame,
-                                  self.end_frame)
+                                  self.slider.range_out)
         elif self.busy:  # a command is queued or running: name it, so no click looks ignored or stuck
-            self.stage.set_status("cooking", self._work_text(), frame, self.end_frame)
+            self.stage.set_status("cooking", self._work_text(), frame, self.slider.range_out)
         elif self.play_timer.isActive():
-            self.stage.set_status("cooking", "Playing", frame, self.end_frame)
+            self.stage.set_status("cooking", "Playing", frame, self.slider.range_out)
         elif self.frames and frame > self.last_cooked:  # past the cache: say the shot shows an older frame
             self.stage.set_status("stale", f"Not cooked yet · showing frame {self.last_cooked}", frame,
-                                  self.end_frame)
+                                  self.slider.range_out)
         else:
             self.stage.set_status("cooked" if self.frames else "stale", "Ready" if self.frames else "Not cooked",
-                                  frame, self.end_frame)
+                                  frame, self.slider.range_out)
         self.stage.set_playing(self.play_timer.isActive())
 
     def _leg_tools(self) -> list:

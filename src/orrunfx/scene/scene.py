@@ -263,6 +263,7 @@ class Panel:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     wrap_radius: float = 0.0
     material: str = "cotton"
+    stiffness: float = 1.0  # how many times its fabric's own stiffness against bending
     cone_apex: float | None = None
     rings: list[tuple[float, ...]] | None = None
     spine: list[tuple[float, float, float, float]] | None = None

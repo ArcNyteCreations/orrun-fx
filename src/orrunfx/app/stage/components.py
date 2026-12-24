@@ -561,7 +561,7 @@ class MiniRuler(QWidget):
         super().__init__(parent)
         self.setObjectName("stageRuler")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Frame ruler")
         self.setToolTip("Drag to scrub; arrow keys step a frame (Shift: ten)")

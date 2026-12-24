@@ -1083,6 +1083,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._thick(rungs, (rr, rg, rb, alpha * 0.85), 1.5, depth=depth)
 
     def _draw_handles(self):
+        if self.plain:
+            return
         self.follow_handles()
         for g in self.handles:
             if g.node in self.unseen:

@@ -272,7 +272,7 @@ class ViewportControls:
         self.view_options: dict = {}
         self.free_camera = self.camera
         self.one_view = lambda: False  # True while a mode (edit, sculpt, paint ...) needs the whole view
-        self.plain = False  # True while the view is taken as pictures: no camera frames and names over it
+        self.plain = False  # True while the view is taken as pictures: no handles, camera frames or names over it
         self.picture_area = None  # set by the Stage: () -> QRect of the view that nothing covers
         self.picture_ratio = None  # set by the window: () -> width / height of a render to outline in the free view, or None
         self.shot_area = None  # set by the Stage: () -> QRect its pinned panels leave free

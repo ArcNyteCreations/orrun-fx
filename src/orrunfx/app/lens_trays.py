@@ -188,6 +188,11 @@ class LensTrays(QWidget):
         self.filter.setPlaceholderText("Filter settings  ( / )")
         self.filter.setClearButtonEnabled(True)
         outer.addWidget(self.filter)
+        self.none = QLabel("")
+        self.none.setObjectName("faint")
+        self.none.setWordWrap(True)
+        self.none.hide()
+        outer.addWidget(self.none)
         mid = QHBoxLayout()
         mid.setSpacing(4)
         self.tab_bed = QWidget()
@@ -344,6 +349,9 @@ class LensTrays(QWidget):
                     panel.setVisible(any(not w.isHidden() for w in inner))
         for k, b in self.tabs.items():
             b.setEnabled(not (text or only) or hits.get(k, 1) > 0 or k == "DATA")
+        self.none.setText(f"No setting here is called “{self.filter.text().strip()}”. Clear the box to see them all" if text else
+                          "Nothing here is changed from its default")
+        self.none.setVisible(bool(text or only) and not any(hits.values()))
         if (text or only) and hits.get(self.state.get("tray"), 0) == 0:
             first = next((k for k in self.rows if hits.get(k)), None)
             if first:

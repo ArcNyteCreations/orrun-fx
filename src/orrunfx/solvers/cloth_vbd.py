@@ -565,7 +565,8 @@ class ClothSolver:
             lo, hi = offs[i], offs[i + 1]
             flat[lo:hi] = place(gm.rest[lo:hi], p.position, p.rotation, 0.0)
             ranges[p.name] = (lo, hi)
-        tri_mat = [mats.sheet(g.panels[i].material) for i in gm.tri_panel]
+        fabrics = [mats.of_panel(p) for p in g.panels]
+        tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, gm.positions, gm.triangles, tri_mat, ranges, edges,
                                 offset=g.contact_offset)  # fmt: skip

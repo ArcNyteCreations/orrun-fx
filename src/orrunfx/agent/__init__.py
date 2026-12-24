@@ -45,7 +45,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
     "cloth": ("plan_outfit", "dress", "import_character", "attach", "drag", "detach", "list_materials"),
-    "pattern": ("describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",
+    "pattern": ("describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "duplicate_panel", "transform_panel",
                 "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
                 "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
                 "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
