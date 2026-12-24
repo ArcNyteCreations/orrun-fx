@@ -636,12 +636,13 @@ class RenderedView:
     def scene_spec(self, viewport, width: int, height: int):
         """(key, make, settle_s, exposure) for what ``viewport`` shows now, or None for nothing to draw. Read on the
         window's thread each frame (cheap); ``make()`` (window's thread, once a job starts) reads what the scene
-        needs from the view and returns ``build``, which makes the scene, (scene, notes), on any thread. With a frame (a snapshot), Rendered
+        needs from the view and returns ``build``, which makes the scene, (scene, notes), on any thread. With a frame (a snapshot) or geometry, Rendered
         draws the whole shot (``orrunfx.render.orrun``: characters, cloth, boxes, sim output, smoke, every lamp,
         the gradient sky), as Render Image would; the real-time core takes what it can draw (``core_scene``: all
-        but smoke and splats) and the still view's film preview all of it. Without one, the displayed fields."""
+        but smoke and splats) and the still view's film preview all of it. With neither, the displayed fields."""
         snap = getattr(viewport, "snapshot", None)
-        if snap is not None:
+        geometry = getattr(viewport, "overlay_display", None) is not None or bool(getattr(viewport, "overlay_effects", ()))
+        if snap is not None or geometry:  # a scene with nothing simulated has no snapshot, but its meshes are drawn too
             from .. import final_render as FR
 
             from ...render.orrun import glare_of

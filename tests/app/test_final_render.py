@@ -142,6 +142,29 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     w.close()
 
 
+def test_rendered_draws_the_meshes_of_a_scene_without_a_simulation(app):
+    """No simulation, so no snapshot: Rendered still draws the meshes, alone and beside a field (it drew the field only)."""
+    pytest.importorskip("orrunrender")
+    from types import SimpleNamespace
+
+    from orrunfx.app.vk.rendered import RenderedView
+
+    w = _tank(app)
+    vp = w.viewport
+    vp.set_snapshot(None)
+    tri = SimpleNamespace(geo=None, label="crate", tris=np.array([[0, 1, 2]]), points=np.eye(3))
+    rv = RenderedView(None, film_preview=True)
+    vp.overlay_field, vp.overlay_display, vp.overlay_effects = None, None, (tri,)
+    key, make, _, _ = rv.scene_spec(vp, 64, 48)
+    with_it = make()()[0]
+    assert key[0] == "shot" and any("crate" in m.name for m in with_it.meshes)
+    vp.overlay_display, vp.overlay_effects = tri, ()
+    assert any("crate" in m.name for m in rv.scene_spec(vp, 64, 48)[1]()()[0].meshes)
+    vp.overlay_display = None
+    assert rv.scene_spec(vp, 64, 48) is None  # nothing to draw
+    w.close()
+
+
 def test_render_settings_keep_the_sim(app):
     """Render settings never change the simulation: the play process and the cooked frames stay."""
     w = _tank(app)
