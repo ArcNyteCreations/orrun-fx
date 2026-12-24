@@ -515,6 +515,8 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
 
     # watchdog
     for r in [r for r in runs if r["status"] == "in_progress"]:
+        if nightly.started_by_nightly(r):
+            continue  # hours long by design: their jobs' own limits and nightly.py's 08:50 stop end them
         for j in gh.jobs(r["id"]):
             u = usual.get(job_key(r["name"], j["name"]))
             if is_overdue(j, u, now):
