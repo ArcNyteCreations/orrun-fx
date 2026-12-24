@@ -13,7 +13,7 @@ import numpy as np
 # L* about 78 and a little yellow.
 WHITE = (0.56, 0.52, 0.47)
 PUPIL_MM = 4.4  # under a cloudy sky; a child's are wider than a grown-up's
-LIFT = 1.15  # an iris painted as it looks on a face, shade of the lids and all, against its own colour
+LIFT = 0.95  # an iris painted as it looks on a face, shade of the lids and all, against its own colour
 
 
 def iris_colour(eyes: str) -> tuple[float, float, float]:

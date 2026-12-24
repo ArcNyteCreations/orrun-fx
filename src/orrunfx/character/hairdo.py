@@ -195,12 +195,13 @@ class Hairdo:
     neck: tuple  # (skin point ids, triangles into them) of the head and neck
     lash_from: int = 0  # the face hairs from here on are the lashes
     beard_from: int = 0  # and from here on the beard
+    lash: float = LASH  # the least melanin of the lashes
 
     @property
     def darker(self) -> np.ndarray:
         """(F,) more melanin than the brows': grey or fair people's lashes stay darker."""
         out = np.zeros(len(self.face))
-        out[self.lash_from : self.beard_from] = max(0.0, LASH - self.pigment[0])
+        out[self.lash_from : self.beard_from] = max(0.0, self.lash - self.pigment[0])
         return out
 
     @property
@@ -491,7 +492,7 @@ def _lashes(coarse, m: Marks, rng, growth: int = 2):
         rel = x[mine] - centre
         out_by = np.linalg.norm(rel, axis=1) / radius
         root = rel[out_by < np.quantile(out_by, 0.4)]
-        for upper, count in ((True, 95), (False, 55)) if growth < 2 else ((True, 130), (False, 50)):
+        for upper, count in ((True, 95), (False, 55)) if growth < 2 else ((True, 160), (False, 55)):
             r = root[(root[:, 2] > np.median(root[:, 2])) == upper]
             r = r[np.argsort(r[:, 0])]
             lo, hi = r[0, 0], r[-1, 0]
@@ -509,7 +510,7 @@ def _lashes(coarse, m: Marks, rng, growth: int = 2):
     hairs = np.concatenate(out)
     if growth < 2:
         return hairs, np.full(len(hairs), 7.0e-5)
-    return hairs, np.tile(np.repeat([8.5e-5, 5.5e-5], [130, 50]), 2)  # the lower ones are finer
+    return hairs, np.tile(np.repeat([1.05e-4, 6.5e-5], [160, 55]), 2)  # the lower ones are finer
 
 
 def _resample(h: np.ndarray, n: int) -> np.ndarray:
@@ -608,7 +609,7 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
     else:
         colour = COLOURS["grey" if spec.age >= GREY_AGE else "dark brown"]
     return Hairdo(s, guides, roots, near, weight, detail, lock, face, np.concatenate([bw, lw, dw]), near_face[at], share,
-                  colour, (sp, st), _neck(ch.body, m), len(brows), len(face) - len(beard))  # fmt: skip
+                  colour, (sp, st), _neck(ch.body, m), len(brows), len(face) - len(beard), LASH if spec.growth < 2 else 0.93)  # fmt: skip
 
 
 def _neck(body, m: Marks) -> tuple[np.ndarray, np.ndarray]:
@@ -804,7 +805,7 @@ class HairPose:
         h = self.hairdo
         a, b = h.lash_from, h.beard_from
         melanin, redness = h.pigment
-        parts = [(self.face[:a], melanin, redness), (self.face[a:b], max(melanin, LASH), redness), (self.face[b : b + BEARD_VIEW], melanin, redness)]
+        parts = [(self.face[:a], melanin, redness), (self.face[a:b], max(melanin, h.lash), redness), (self.face[b : b + BEARD_VIEW], melanin, redness)]
         if h.has_hair:
             parts.append((self.hairs(slice(None, most))[:, [0, 1, 3, 5, 7, 9, 11, 13, 15, 17]], h.settings["melanin"], h.settings["redness"]))
         seg, rgb = [], []
