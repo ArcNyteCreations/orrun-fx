@@ -57,7 +57,7 @@ from .ui_results import UiResults
 
 MIME = "application/x-orrunfx-library"  # a library ref, dragged out of the panel
 ICONS = {"object": "object_data", "model": "outliner_ob_mesh", "material": "shading_texture", "lighting": "radiobut_on",
-         "sky": "shading_rendered", "effect": "particles", "terrain": "mesh_grid", "plant": "outliner_data_curve", "scene": "scene_data", "node": "nodetree"}
+         "sky": "shading_rendered", "effect": "particles", "terrain": "mesh_grid", "plant": "outliner_data_curve", "building": "mesh_cube", "scene": "scene_data", "node": "nodetree"}
 VIEWS = (("All", ""), ("Favourites", "favourites"), ("Recent", "recent"), ("My library", "mine"))
 WEB = 60  # free materials listed for one search
 SIZES = (84, 200)  # tile width in px, smallest and largest

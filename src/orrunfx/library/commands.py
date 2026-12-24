@@ -305,6 +305,24 @@ class LibraryCommands:
         r = SRC.lookup(f"life:{key}")
         return r["name"], self.life_add(key.replace("_", " "), on=target or None, center=pos)
 
+    def _place_place(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """A village, town or ruined place, on ``target`` or the terrain or surface shown."""
+        from ..village.sets import PLACES
+
+        p = PLACES[key]
+        return p.label, self.village_add(p.people, p.count, p.size, p.work, p.settings, target or None, list(pos[:2]) if pos is not None and any(pos) else None, p.age, p.cause, p.style, name=key)
+
+    def _place_house(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """One building, standing at ``pos``."""
+        r = SRC.lookup(f"house:{key}")
+        return r["name"], self.building_add(key.replace("_", " "), at=pos)
+
+    def _place_ruin(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        from ..village.sets import RUINS
+
+        r = RUINS[key]
+        return r.label, self.building_add(r.kind, r.people, pos, 0.0, r.age, r.cause, r.style, settings=r.settings, name=key)
+
     def _place_start(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"start:{key}")
         self.new_scene(key)

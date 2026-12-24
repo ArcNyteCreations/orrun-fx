@@ -426,9 +426,33 @@ def life(e: Engine, key: str) -> None:
         crowd(e, node, 24.0, 26.0, 9.0)
 
 
+def house(e: Engine, key: str) -> None:
+    earth(e, 0.7)
+    e.library_place(f"house:{key}")
+    seen(e, newest(e, "building"), -32.0, 11.0, 1.25)
+
+
+def ruin(e: Engine, key: str) -> None:
+    earth(e, 0.8)
+    e.library_place(f"ruin:{key}")
+    seen(e, newest(e, "building"), -32.0, 14.0, 1.15)
+
+
+def place(e: Engine, key: str) -> None:
+    """Over the roofs, from outside the last houses."""
+    from orrunfx.village.sets import PLACES
+
+    e.library_place(f"place:{key}")
+    node = newest(e, "village_build")
+    r = e.village_read(node)["radius"]
+    e.set_node_param(node, "near", 160.0 if PLACES[key].count < 400 else 110.0)
+    look(e, (0.0, 0.0, 2.0), 1.05 * r + 18.0, -38.0, 21.0)
+    e.apply_light_preset("partly_cloudy")
+
+
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force,
-        "plant": plant, "growth": growth, "life": life}  # the quick ones first
+        "plant": plant, "growth": growth, "life": life, "house": house, "ruin": ruin, "place": place}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

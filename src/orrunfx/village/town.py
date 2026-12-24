@@ -188,7 +188,7 @@ def floor(k: Kit, pattern, wide, deep, tile=0.3, ratio=1.0, gap=0.004, thick=0.0
             for i in range(-m // q - 2, m // q + 3):
                 x0, y0 = (j + 2 * q * i) * b, j * b
                 put(x0 + 0.5 * tile, y0 + 0.5 * b, tile, b)
-                put(x0 - 0.5 * b, y0 - 0.5 * tile + b, tile, b, 0.5 * math.pi)
+                put(x0 - 0.5 * b, y0 + 0.5 * tile, tile, b, 0.5 * math.pi)
     elif pattern == "basket":
         q = max(2, round(ratio)) if ratio > 1.5 else 2
         b = tile / q

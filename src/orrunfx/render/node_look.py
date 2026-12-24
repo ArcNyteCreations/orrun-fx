@@ -54,7 +54,7 @@ NODE_TOKENS = {
     "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
     "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.value": "#b7c4cf", "wire.shader": "#5fe08a",
     "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0", "wire.camera": "#c3a6ff",
-    "wire.plant": "#5cc46a", "wire.climate": "#79b8e8", "wire.own_map": "#c58cff", "wire.scatter_rule": "#d8b36a",
+    "wire.plant": "#5cc46a", "wire.settlement": "#e8b06a", "wire.buildings": "#d99a5b", "wire.village": "#c9824f", "wire.building_style": "#e3c9a0", "wire.climate": "#79b8e8", "wire.own_map": "#c58cff", "wire.scatter_rule": "#d8b36a",
     "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
     # data type stays on the socket shapes and colours at each end
@@ -95,7 +95,7 @@ LODS = ("far", "mid", "near")
 SPREAD = (2.0, 2.4)
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
 FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "value": "mod", "text": "mod", "windows": "geo", "material": "fld", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",
-          "particles": "emi", "effects": "emi", "plants": "geo", "scatter": "geo", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair", "camera": "mod",
+          "particles": "emi", "effects": "emi", "plants": "geo", "village": "geo", "scatter": "geo", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair", "camera": "mod",
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
                "out": "Output"}

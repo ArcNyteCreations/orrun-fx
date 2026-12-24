@@ -2701,7 +2701,7 @@ class NodeView(QGraphicsView):
                                 ("value", "Values and maths"), ("texture", "Textures"), ("nearby", "Look at geometry"),
                                 ("camera", "Cameras"), ("scene", "Scene info, bones and sound"), ("text", "Text"), ("function", "Functions, lists and bundles"),
                                 ("material", "Materials"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"),
+                                ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"), ("village", "Villages and buildings"),
                                 ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
                                 ("gas", "Gas"), ("effects", "Energy and light effects"), ("windows", "Windows in the scene"), ("solver", "Solvers"), ("output", "Output")):
