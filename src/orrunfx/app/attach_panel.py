@@ -58,14 +58,14 @@ def panel(win, key: str) -> PropPanel | None:
         joints = ops.joints(at["to"])
         if joints:
             grid.addWidget(_label("Part"), row, 0)
-            part = _combo()
+            combo = part = _combo()
             part.setAccessibleName("Part")
             part.addItem("The whole character", "")
             near = common_joints(joints)
             for j in [*near, *(j for j in joints if j not in near)]:
                 part.addItem(joint_word(j), j)
             part.setCurrentIndex(max(0, part.findData(at["part"])))
-            part.activated.connect(lambda _i: _attach(win, key, at["to"], part.currentData()))
+            part.activated.connect(lambda _i: _attach(win, key, at["to"], combo.currentData()))
         else:
             grid.addWidget(_label("Points", "On 1 or 3 points of its mesh, by number, so that it follows a bend. Empty: on all of it"), row, 0)
             part = QLineEdit(at["part"])

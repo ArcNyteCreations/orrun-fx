@@ -98,7 +98,7 @@ def _box_mesh(ctx, inputs, p):
 
 
 @node("empty", "Empty", "geometry", "geometry", outputs=[GEO_OUT],
-      params={"center": ParamSpec("Center", **_V, help="Where it is"),
+      params={"center": ParamSpec("Center", unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True, help="Where it is"),
               "size": ParamSpec("Size", "m", 0.001, 10_000.0, 0.01, 5.0, 0.01, help="How large its mark is drawn in the view"),
               "show": ParamSpec("Drawn as", choices=("axes", "cube", "sphere", "circle", "arrow"), help="Its mark in the view")},
       defaults={"center": (0.0, 0.0, 0.0), "size": 0.25, "show": "axes"},

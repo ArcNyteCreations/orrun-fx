@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -41,15 +41,23 @@ def common_joints(joints: list[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _app() -> QCoreApplication:
+    app = QApplication.instance()
+    assert app is not None
+    return app
+
+
 class Picks:
     """The several-objects half of ObjectOps."""
 
     if TYPE_CHECKING:
         win: Any
-        graph: dict
         current: Any
         picked: Any
         label: Any
+
+        @property
+        def graph(self) -> dict: ...
         end: Any
         select: Any
 
@@ -108,7 +116,7 @@ class Picks:
             return node
         key = SO.of_node(g, node)
         if key is None and node in g["nodes"]:
-            lone = g.get("display")
+            lone = g.get("display") or ""
             key = lone if lone in g["nodes"] and (node == lone or node in SO.upstream(g, lone)) else None
         return key
 
@@ -257,7 +265,7 @@ class Picks:
         on = [k for k in self.meant() if AT.stages((self.graph.get("props") or {}).get(k))]
         for word, how in (("Detach (Stays Where It Is)", {}), (f"Detach From Frame {self.win.slider.value()} On", {"from_here": True}),
                           ("Detach and Go Back", {"keep": False})):
-            m.addAction(word, lambda how=how: self.detach(**how)).setEnabled(bool(on))
+            m.addAction(word, lambda how=how: self.detach(keep=how.get("keep", True), from_here=how.get("from_here", False))).setEnabled(bool(on))
 
     def fill_group(self, m: QMenu) -> None:
         m.clear()
@@ -382,7 +390,7 @@ class BoxPick(QObject):
         if self.on:
             return
         self.on, self.start = True, at
-        QApplication.instance().installEventFilter(self)
+        _app().installEventFilter(self)
         v = self.ops.win.viewport
         if at is None:
             v.setFocus()
@@ -394,7 +402,7 @@ class BoxPick(QObject):
             return
         was = self.start
         self.on, self.start = False, None
-        QApplication.instance().removeEventFilter(self)
+        _app().removeEventFilter(self)
         v = self.ops.win.viewport
         v.unsetCursor()
         self._show(None)

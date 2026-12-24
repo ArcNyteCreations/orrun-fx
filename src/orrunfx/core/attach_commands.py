@@ -130,6 +130,7 @@ class AttachCommands:
         on = to if to in self.scene.object_names() else self._child(to)[0]
         type_ = self._part(on, part)
         stage = {"parent": on, "parent_type": type_, "parent_part": part if type_ != "OBJECT" else "", "parent_takes": list(takes or (True,) * 3)}
+        moves, turns, scales = stage["parent_takes"]
         kids = [k for k in kids if k != on or len(kids) == 1]  # what they go on may be among what is picked
         for k in kids:
             self._can_hang(k, on, stage, frame, from_here)
@@ -138,7 +139,7 @@ class AttachCommands:
         there = where.place(on, type_, part)
         if there is None:
             raise CommandError(f"{self._name(on)} has no place to attach to" + (f" at {part!r}" if part else ""))
-        there = AT._taking(there, tuple(stage["parent_takes"]))
+        there = AT._taking(there, (bool(moves), bool(turns), bool(scales)))
         if abs(np.linalg.det(there[:3, :3])) < 1e-12:
             raise CommandError(f"{self._name(on)} is scaled to nothing, so nothing can be attached to it")
         for k in kids:
@@ -162,7 +163,8 @@ class AttachCommands:
             if key in self.scene.graph["nodes"]:  # a camera
                 from .render_camera import camera_at
 
-                at = AT.camera_frame(camera_at(self.scene, frame, key, self.motion))
+                cam = camera_at(self.scene, frame, key, self.motion)
+                at = AT.camera_frame(cam) if cam else np.eye(4)
             else:
                 at = np.eye(4)
         return np.linalg.inv(F) @ at
