@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core.limits import index32
+
 FILE = "face.npz"
 VERSION = 1
 TURN = {"In": 32.0, "Out": 32.0, "Up": 25.0, "Down": 30.0}  # degrees of the eyeball at a full eyeLook weight
@@ -20,7 +22,7 @@ LID_OVER = 1.02  # of the eyeball's radius: the lids ride over the cornea too
 
 
 def save(package: str | Path, names: list[str], mesh) -> None:
-    arrays = {"version": VERSION, "names": np.array(names), "ids": mesh.face_ids.astype(np.int32),
+    arrays = {"version": VERSION, "names": np.array(names), "ids": index32(mesh.face_ids, "face points"),
               "moves": mesh.face.astype(np.float32), "points": len(mesh.points)}  # fmt: skip
     for k, ((ids, centre, radius), lids) in enumerate(zip(mesh.eyes, mesh.lids, strict=True)):
         arrays |= {f"eye{k}": ids.astype(np.int32), f"centre{k}": centre, f"radius{k}": radius, f"lids{k}": lids.astype(np.int32)}

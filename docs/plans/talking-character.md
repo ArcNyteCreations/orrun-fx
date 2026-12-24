@@ -23,15 +23,16 @@ and says a typed line with matching mouth and sound, rendered to a video.
 | Voice | Qwen3-TTS 1.7B VoiceDesign (already a component) | Apache-2.0 | Makes a new voice from words; runs on a GPU or slowly on the processor |
 | Motion | 100STYLE "Neutral" idle, one cut | CC BY 4.0 (credit Mason, Starke, Komura) | Real standing: weight shift and breath. Quaternius (CC0) clips are game-styled. The look up is made by our own look-at |
 | Clothes | Our `dress` command on the character, cloth solver as is | ours | Already drafts tunics and trousers; needed: take a character by name, and fit a child |
-| Hair | Our groom tools: a saved hairstyle grown on the head, guides simulated | ours | MakeHuman's hair is textured cards |
+| Hair | Styles laid out by our own code (`character/hairdo.py`), guides moved by our hair solver | ours | MakeHuman's hair is textured cards |
 | Skin | The skin store the import look already bakes, coloured from traits | ours | Joins the skin-traits work when that lands |
 
 ## Scope
 1. `new_person(name, age, sex, weight, ...)`: a posable character package with face, eyes, teeth, base layer.
 2. Face channels `face:<ARKit name>` on a character, keyed like any channel; `face_expression`, `face_blink`, `look_at`.
 3. `character_say(name, text or file, frame)`: voice, mouth, and the sound in the rendered video.
-4. `set_hairstyle(name, style, length, colour)`.
-5. `dress(..., character=name)`: an outfit on a character that moves.
+4. `character_hair(name, style, colour, settings)`: bob and short, with brows and lashes, moved by the hair solver.
+5. Clothes: the built-in T-shirt and shorts, in any colour. An outfit from the cloth solver on a character is **left for later**: the
+   clip doesn't need it, and `dress` only takes imported bodies today.
 6. `character_motion(name, clip)`: a small shelf with a standing idle.
 7. The clip itself, from a script of these commands kept in `examples/`.
 
@@ -46,7 +47,7 @@ The cast in full, a creature editor, walking and sitting clips, joining shots, r
 | Shape key vertex groups, relative keys, corrective drivers | not yet: shapes are fixed to the ARKit 52 |
 | Damped Track / Track To on head and eyes: target, influence | `look_at`: target point or object, start, how much of it the head takes, hold, release |
 | Sound strip: file, start, volume, mute | `character_say`: file or text, start, volume, mute |
-| Hair curves: length, density, clump, curl, noise, profile | hairstyle options; every groom setting stays reachable through the groom nodes |
+| Hair curves: length, density, clump, curl, noise, profile | length, count, fringe, parting, wave, volume, pigment, seed. Less than Blender: no combing of these styles by hand; the groom nodes do that for Hair Objects, which don't ride a character yet |
 | Cloth: material, pressure, collision | unchanged, `docs/CLOTH.md` |
 
 ## Acceptance
@@ -55,6 +56,6 @@ The cast in full, a creature editor, walking and sitting clips, joining shots, r
 - **P3** each of the 52 shapes moves its own region only; closed lids cover the eye (no eye point outside the lid); lips meet for M, B, P within 1.5 mm.
 - **P4** lip sync: jaw opening follows the voice's loudness (correlation above 0.5 on the test line), and the mouth is within 40 ms of the sound.
 - **P5** look-at: eyes land within 1 degree of the target, eyes lead the head, neck stays inside its limits.
-- **P6** cloth: no garment point inside the body by more than 2 mm in the clip; feet slide under 5 mm.
+- **P6** no skin shows through the shirt and shorts in the clip; hair stays out of the head and off the face.
 - **P7** the video has a sound track whose line starts on the asked frame (within one frame).
 - **P8** a fresh check against this file, and Arc's look at real app pictures, before merging.
