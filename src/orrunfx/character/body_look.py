@@ -106,12 +106,12 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
             pick = sel[np.linspace(0, len(sel) - 1, min(len(sel), 4000)).astype(int)]
             c = _read(m.colour, look.uv[pick])[:, 0]
             P, feat = SS.cached_grid()
-            from scipy.spatial import KDTree  # ty: ignore[missing-module-member]
+            from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
             near = np.array([SKIN_LIGHT, 1.0, 1.0, 1.0])
             lab = np.c_[SS.srgb_to_lab(c), np.zeros(len(c))]
-            d, _ = KDTree(feat * near).query(lab * near, workers=-1)
-            _d, fit = KDTree(feat).query(lab, workers=-1)  # as the bake fits it
+            d, _ = cKDTree(feat * near).query(lab * near, workers=-1)
+            _d, fit = cKDTree(feat).query(lab, workers=-1)  # as the bake fits it
             off = float(np.median(lab[:, 0] - feat[fit, 0]))
             if np.median(d) > SKIN_FIT_DE:
                 skin = False
