@@ -159,6 +159,7 @@ class Preset:
     label: str
     description: str
     build: Callable[..., Scene]
+    group: str = "Simulations"
 
 
 # Display order is the order of the preset strip.

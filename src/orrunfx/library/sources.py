@@ -111,10 +111,11 @@ def _plants() -> list[dict]:
 
 
 def _starts() -> list[dict]:
+    from ..core.places import GROUP, PLACES
     from ..scene.presets import PRESETS
 
-    return [row(f"start:{k}", "scene", p.label, p.description, tags=["start"], group="Start scenes")
-            for k, p in PRESETS.items()]
+    return [row(f"start:{k}", "scene", p.label, p.description, tags=["start", *(["place"] if p.group == GROUP else [])],
+                group=GROUP if p.group == GROUP else "Start scenes") for k, p in {**PLACES, **PRESETS}.items()]
 
 
 def _smart() -> list[dict]:
