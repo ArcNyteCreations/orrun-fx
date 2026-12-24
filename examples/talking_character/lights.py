@@ -22,8 +22,8 @@ out.mkdir(exist_ok=True)
 t = time.time()
 e = clip.build()
 e.create_camera("Face", eye=clip.EYE, target=[0.0, -0.02, 1.28], fov=11.0)
-with O.one_card():
-    for light, frame in (("overcast", 8), ("overcast", 60), ("portrait", 8), ("window", 8), ("golden_hour", 8), ("book_light", 8)):
+with O.one_card():  # (frames in order: a scene plays forwards)
+    for light, frame in (("overcast", 8), ("window", 8), ("portrait", 8), ("golden_hour", 8), ("book_light", 8), ("overcast", 60)):
         e.apply_light_preset(light, subject="Girl", eye=clip.EYE)
         got = e.render_final(str(frame), str(out / f"face_{light}_{frame}.png"), spp=64, camera="Face")
         print(f"[{time.time() - t:5.0f} s] {light} {frame}: {got['seconds']} s {got['notes']}", flush=True)
