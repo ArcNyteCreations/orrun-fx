@@ -90,6 +90,12 @@ def check_object_params(kind: str, values: dict) -> None:
         P.validate(kind, k, v)
 
 
+def _on_off(v) -> str:
+    if not isinstance(v, bool):
+        raise ValueError(f"asleep must be true or false, got {v!r}")
+    return "on" if v else "off"
+
+
 def particle_estimate(fluid) -> int:
     """Particles a fluid block will be filled with (same lattice as the SPH solver)."""
     n = 1
@@ -124,7 +130,8 @@ def validate_scene(scene, known: set | None = None) -> None:
 
     s = scene.settings
     P.validate("settings", "fps", s.fps)
-    P.validate("settings", "gravity", s.gravity)
+    for k in ("gravity", "rigid_substeps", "rigid_iterations"):
+        P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
     check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
@@ -170,7 +177,10 @@ def validate_scene(scene, known: set | None = None) -> None:
                                    for v in r) for r in rows):
                     raise ValueError(f"fluid {o.name!r}: emit must be a list of [t, x, y, z, mass] rows")
             spec = "fluid_emitter" if getattr(o, "emit", ()) else kind  # poured liquid has its own limits
-            check_object_params(spec, {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[spec]})
+            vals = {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[spec]}
+            if "asleep" in vals:
+                vals["asleep"] = _on_off(o.asleep)
+            check_object_params(spec, vals)
             check_choice(o.solver, SOLVERS, "solver")
             if kind == "fluid_block":
                 check_box(o.lo, o.hi, f"fluid {o.name!r}")
@@ -208,6 +218,7 @@ def validate_scene(scene, known: set | None = None) -> None:
         vals["density"] = vals["density"] or 0.0
         vals["glue"] = "on" if vals["glue"] else "off"
         vals["anchored"] = "on" if vals["anchored"] else "off"
+        vals["asleep"] = _on_off(b.asleep)
         for k in ("impact", "grain"):
             if vals[k] is None:
                 vals.pop(k)

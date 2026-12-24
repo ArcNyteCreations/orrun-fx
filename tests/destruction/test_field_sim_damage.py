@@ -93,3 +93,28 @@ def test_without_simulated_parts_it_says_what_to_do():
     e.connect("part", "field", "dmg", "field")
     with pytest.raises(CommandError, match="field_to_physical"):
         e.field_damage_from_sim("dmg")
+
+
+def test_a_piece_that_breaks_again_leaves_damage_of_its_parts_only(vulkan):
+    """The bake follows a cut piece into its parts: nothing is left standing where it was for others to hit."""
+    from orrunfx.fields.sim_damage import damage_from_sim
+    from orrunfx.scene.scene import Breakable, RigidBox, Scene
+
+    s = Scene()
+    s.settings.gravity = (0.0, 0.0, 0.0)
+    s.breakables.append(Breakable("slab", (0, 0, 1), (0.4, 0.05, 0.3), pieces=1, breaks=1, anchored=False, seed=3))
+    s.rigid_boxes.append(RigidBox("ball", (0.02, -0.3, 1.02), (0.06,) * 3, density=7000.0, velocity=(0.0, 20.0, 0.0)))
+    seen = {}
+    import orrunfx.destruction.sound as sound
+
+    real = sound.bake
+
+    def bake(*a, **k):
+        seen["objects"] = (out := real(*a, **k)).objects
+        return out
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(sound, "bake", bake)
+        damage_from_sim(s, {"slab": "part"}, 0.2)
+    names = [o.name for o in seen["objects"] if o.name.startswith("slab/")]
+    assert len(names) >= 2 and "slab/0" not in names

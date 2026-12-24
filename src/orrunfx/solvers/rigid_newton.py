@@ -266,10 +266,13 @@ class NewtonRigidSolver:
             return None
         from ..destruction.debris import Debris
 
-        chunks, dust, size = debris_table(scene, self.breakables, n_bonds)
+        chunks, dust, size = debris_table(scene, self.breakables, n_bonds, plain=True)
         if not chunks.any() and not dust.any():
             return None
-        return Debris(chunks, dust, size, device, D_floor(scene), scene.settings.gravity)
+        kind = np.zeros(n_bonds, np.int32)
+        for i, bb in enumerate(self.breakables):
+            kind[bb.bonds.start:bb.bonds.stop] = i
+        return Debris(chunks, dust, size, device, D_floor(scene), scene.settings.gravity, kind=kind)
 
     def _add_tank(self, b, scene: Scene) -> None:
         add_static_colliders(b, scene, mu=0.5)

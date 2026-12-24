@@ -139,6 +139,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
                  "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
+JOINT_OWNER = "__joint__:"  # ... when it edits a joint of the selected solid
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -248,18 +249,22 @@ SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_gri
 # Object properties grouped into panels, as Blender groups Transform, Physics...
 PANELS = {
     "rigid_box": (("Transform", ("position", "half_extents")), ("Rigid Body", ("density", "velocity")),
+                  ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Sound", ("sound_material",))),
     "fluid_block": (("Domain", ("lo", "hi")), ("Fluid", ("spacing", "density", "viscosity"))),
     "breakable": (("Transform", ("position", "half_extents", "rotation")),
                   ("Material", ("material", "density", "velocity")),
+                  ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
-                  ("Glue", ("glue", "strength", "anchored")), ("Debris", ("debris", "dust")),
+                  ("Breaks Again", ("breaks", "max_pieces")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "fissure")),
+                  ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
     "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
     "metal_sheet": (("Transform", ("position", "size", "rotation")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
-                    ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
+                    ("Welds", ("welded", "weld_strength")), ("Tearing", ("tear", "tear_size")), ("Sound", ("sound_material",))),
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling",
                             "gravity_scale", "time_scale")),
@@ -933,6 +938,13 @@ class MainWindow(QMainWindow):
         self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
                                     tip="Turn the selected field node's material parts into breakables of their "
                                         "real materials, joined where they touch (Field Material tags the parts)")
+        self.act_join = A("Join to Nearest Solid", self.join_nearest, None, "mod_physics",
+                          tip="Hold the selected solid to the one it touches, the nearest one, or the ground. Its kind, "
+                              "limits, motor and strength are then in its Joints section")
+        self.act_fissure = A("Ground Fissure from This Frame", self.ground_fissure, None, "mod_physics",
+                             tip="A crack that runs through the ground along a curve, starting on the frame on screen "
+                                 "(put it where the foot lands). Uses the selected Field Spline, or makes a curve across "
+                                 "the ground to bend in Curve mode")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -944,7 +956,7 @@ class MainWindow(QMainWindow):
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
-                                               self.act_field_collider])
+                                               self.act_field_collider, None, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -4964,6 +4976,65 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def ground_fissure(self) -> None:
+        """Simulate > Ground Fissure from This Frame: along the selected Field Spline, or a new curve over the ground."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        picked = self.selected_node or self.selected
+        args: dict = {"start": float(self.slider.value())}
+        if picked in nodes and nodes[picked]["type"] == "field_spline":
+            args["curve"] = picked
+        else:
+            blocks = [b for b in self.engine.scene.breakables if b.shape == "box" and b.name in nodes and not b.fissure]
+            ground = next((b for b in blocks if b.name == picked), None)
+            if ground is None:
+                args.update(origin=[-2.0, 0.0, 0.0], target=[2.0, 0.0, 0.0])
+            else:  # along its longer side, from near one end to near the other
+                import numpy as np
+
+                from ..destruction.build import world_mesh
+
+                v = world_mesh(ground)[0]
+                lo, hi = v.min(0), v.max(0)
+                mid, k = 0.5 * (lo + hi), int(np.argmax((hi - lo)[:2]))
+                a, b = ([float(mid[0]), float(mid[1]), float(hi[2])] for _ in range(2))
+                a[k], b[k] = float(mid[k] - 0.35 * (hi - lo)[k]), float(mid[k] + 0.35 * (hi - lo)[k])
+                args.update(ground=ground.name, origin=a, target=b, width=round(float((hi - lo)[:2].min()) / 12, 3))
+        self.send_args("create_fissure", args)
+
+    def join_nearest(self) -> None:
+        """Simulate > Join to Nearest Solid, on the selected rigid box or breakable."""
+        scene = self.engine.scene
+        if self.selected not in {o.name for o in (*scene.rigid_boxes, *scene.breakables)}:
+            self.notice("Select a rigid box or a breakable first: it is joined to what it touches")
+            return
+        self.send("join_nearest", name=self.selected)
+
+    def _fill_joints(self, name: str) -> None:
+        """A section for each joint that holds a solid."""
+        for j in [j for j in self.engine.scene.joints if name in (j.a.split("/")[0], j.b.split("/")[0])]:
+            keys = ["enabled", "kind"]
+            if j.kind == "weld":
+                keys += ["force_per_metre", "spacing"]
+            elif j.kind in ("bolt", "nail"):
+                keys += ["fasteners", "spacing", "break_force", "break_torque"]
+            else:
+                keys += ["pass_through"] * (j.kind not in ("fixed", "glue"))
+                if j.kind in ("hinge", "slider", "piston"):
+                    keys += ["axis", "limited", *["lower", "upper"] * j.limited, "motor_force",
+                             *["motor_speed"] * (j.motor_force > 0)]
+                keys += ["stiffness", "damping"] * (j.kind == "spring")
+                keys += ["break_force", *["break_torque"] * (j.kind not in ("ball", "spring"))]
+            panel = PropPanel(f"Joint: {j.name}")
+            who = QLabel(f"{j.a} to {'the ground' if j.b == 'world' else j.b}")
+            who.setObjectName("faint")
+            panel.body_layout.addWidget(who)
+            self._rows(panel, "joint", JOINT_OWNER + j.name, {**vars(j), "axis": list(j.axis)}, keys)
+            drop = QPushButton("Remove joint")
+            drop.setObjectName("flat")
+            drop.clicked.connect(lambda _=False, n=j.name: self.send("remove_joint", name=n))
+            panel.body_layout.addWidget(drop)
+            self.params_layout.addWidget(panel)
+
     def field_to_hardware(self) -> None:
         """Simulate > Make Cloth Hardware from Field, on the selected field node."""
         node = self.selected_node or self.selected
@@ -5040,7 +5111,8 @@ class MainWindow(QMainWindow):
             self._select_after = result["net"]
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure",
+                    "set_joint", "join_nearest", "remove_joint",
                     "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
@@ -5074,7 +5146,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "create_force", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -5115,6 +5187,10 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "create_fissure" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
+                        "node", 8000)
         if name == "field_to_hardware" and isinstance(result, dict) and result.get("name"):
             self._scene_changed(self.slider.value())
             self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
@@ -6233,6 +6309,11 @@ class MainWindow(QMainWindow):
         panel.body_layout.addLayout(row)
         self.params_layout.addWidget(panel)
 
+    @staticmethod
+    def _shot_rows(s) -> tuple[dict, tuple]:
+        keys = ("fps", "gravity", "rigid_substeps", "rigid_iterations")
+        return {k: list(v) if isinstance(v := getattr(s, k), tuple) else v for k in keys}, keys
+
     def _fill_solver_lens(self, node_id: str) -> None:
         """A solver node has no settings of its own: the Lens shows what it simulates (each wired in node, a click
         selects it) and the shot's simulation settings that every solver shares (frame rate, gravity)."""
@@ -6253,7 +6334,7 @@ class MainWindow(QMainWindow):
         self.params_layout.addWidget(sims)
         s = self.engine.scene.settings
         shot = PropPanel("Shot simulation")
-        self._rows(shot, "settings", "__settings__", {"fps": s.fps, "gravity": list(s.gravity)}, ("fps", "gravity"))
+        self._rows(shot, "settings", "__settings__", *self._shot_rows(s))
         note = QLabel("Shared by every solver in the shot")
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
@@ -6358,13 +6439,12 @@ class MainWindow(QMainWindow):
         if kind == "breakable":
             if node is not None and node["type"] == "breakable":
                 obj = {**obj, **node["params"]}  # the node's own values (on/off, 0 = the material's)
-            else:  # a modeled solid from a file: changed by command (set_param) for now
-                panels = ()
-                note = QLabel(f"A modeled {obj['material']} solid in {obj['pieces']} pieces. Change it with "
-                              "set_param from the agent panel or a script.")
-                note.setObjectName("faint")
-                note.setWordWrap(True)
-                self.params_layout.addWidget(note)
+            else:  # a modeled solid: its shape is the mesh's
+                obj = {**obj, **{k: "on" if obj[k] else "off" for k in ("glue", "anchored", "asleep")},
+                       "density": obj["density"] or 0.0}
+                panels = [(t, [k for k in keys if k != "half_extents"]) for t, keys in panels]
+        elif kind == "rigid_box":
+            obj = {**obj, "asleep": "on" if obj["asleep"] else "off"}
         for title, keys in panels:
             panel = PropPanel(title)
             if self._anim_node_of(name):  # an animated object shows its values on the current frame
@@ -6373,6 +6453,8 @@ class MainWindow(QMainWindow):
             self._rows(panel, kind, name, obj, keys)
             panel.body.setEnabled(maker == name and not preset)
             self.params_layout.addWidget(panel)
+        if kind in ("rigid_box", "breakable"):
+            self._fill_joints(name)
         rig_lens.fill(self, name, obj)  # Pose section for a character
         live = PropPanel("Live")
         self.live_label = QLabel("–")
@@ -6394,7 +6476,7 @@ class MainWindow(QMainWindow):
         s = self.engine.scene.settings
         self._title_row("scene_data", "text", self.scene_label.text(), "")
         sim = PropPanel("Simulation")
-        self._rows(sim, "settings", "__settings__", {"fps": s.fps, "gravity": list(s.gravity)}, ("fps", "gravity"))
+        self._rows(sim, "settings", "__settings__", *self._shot_rows(s))
         dev = QLabel(f"Device: {s.device or 'best available (RTX if present)'}   ·   "
                      f"{'repeatable runs' if s.repeatable else 'fast runs'}")
         dev.setObjectName("faint")
@@ -7891,16 +7973,21 @@ class MainWindow(QMainWindow):
             self.cloth_settings.setdefault(name[len(TOOL_OWNER):], {})[key] = float(value)
             return
         settings = name == "__settings__"
+        joint = name[len(JOINT_OWNER):] if name.startswith(JOINT_OWNER) else None
         node = name[len(NODE_OWNER):] if name.startswith(NODE_OWNER) else None
         try:  # the field may belong to an object or node that a queued command (undo, delete) just removed
-            if node:
+            if joint is not None:
+                current = getattr(next(j for j in self.engine.scene.joints if j.name == joint), key)
+                spec = P.spec("joint", key)
+                value = int(round(value)) if spec is not None and spec.integer else value
+            elif node:
                 current = self.engine.get_node(node)["params"][key]
                 if self._spec("", name, key).integer:
                     value = int(round(value))
             else:
                 current = getattr(self.engine.scene.settings, key) if settings else self.engine.get_object(name)[key]
-        except (CommandError, KeyError):
-            self.notice(f"{node or name} no longer exists")
+        except (CommandError, KeyError, StopIteration):
+            self.notice(f"{joint or node or name} no longer exists")
             return
         if axis:
             new = list(current) if current is not None else [0.0, 0.0, 0.0]  # an unset point (an impact) starts at 0
@@ -7926,7 +8013,9 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.stop()
         if settings:
-            self.send("set_settings", **{key: new})
+            self.send("set_settings", **{key: int(round(new)) if isinstance(current, int) else new})
+        elif joint is not None:
+            self.send("set_joint", name=joint, settings={key: new})
         elif node:
             self.send("set_node_param", name=node, param=key, value=new)
         else:

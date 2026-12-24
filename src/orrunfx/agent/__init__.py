@@ -53,7 +53,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
                 "pattern_image", "auto_sew", "trace_pattern"),
     "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull"),
-    "destruction": ("add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
+    "destruction": ("create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),
     "fields": ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list", "field_damage_remove",
                "field_damage_from_sim", "field_pull", "field_bevel", "field_slot", "field_loopcut",

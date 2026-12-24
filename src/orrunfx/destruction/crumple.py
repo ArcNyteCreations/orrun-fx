@@ -756,7 +756,7 @@ class CrumpleSheets:
             wp.launch(_embedded, self.count, [self._x_start, origin, 3.0 * pad + 0.002, self.n_box, self.box_q, self.planes,
                                               self.prange, self.ignore], device=d)
             self._embed_pending = False
-            if self.sub_coupled and self.weld_v.shape[0]:
+            if self.sub_coupled and self.held_by_solids and self.weld_v.shape[0]:
                 wp.launch(_holders, self.weld_v.shape[0], [self.weld_v, self._x_start, origin, 3.0 * pad + 0.002, 0.03,
                                                            self.n_box, self.box_q, self.planes, self.prange,
                                                            self.box_inv_mass, self.weld_body, self.weld_local],
@@ -814,6 +814,7 @@ class CrumpleSheets:
     def welds_broken(self) -> int:
         return int(self.weld_broken.numpy().sum())
 
+    held_by_solids = True  # with sub_coupled: held points follow the solid they start in or by
     carried: np.ndarray | None = None  # per collider: mass of sheet it holds [kg] (None: holds none)
 
     def reaction(self) -> tuple[np.ndarray, np.ndarray]:

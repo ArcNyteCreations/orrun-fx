@@ -144,7 +144,7 @@ protection requires only the checks every pull request reports; a skipped instal
 
 ## Running fast
 
-CI runs the suite in parallel with pytest-xdist, one worker per core. Tests marked `serial` measure time or
+CI runs the suite in parallel with pytest-xdist: 3 workers with 2 lavapipe threads each on Linux, one per real core elsewhere. Tests marked `serial` measure time or
 speed (soak, huge scenes, "the UI never blocks"), so they run alone afterwards where nothing else slows them.
 On pull requests their speed limits only warn (see "Self-healing CI").
 ZOZO tests share one worker, because ZOZO runs one simulation per machine at a time. Coverage is measured on

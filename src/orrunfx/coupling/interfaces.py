@@ -41,6 +41,20 @@ class BoxColliders:
     # gases give per volume charred [J/m^3], char depth at which it is burned through [m]); char rate 0 =
     # does not burn. A gas solver lights the ones its hot gas reaches and burns their gases (F3c-3).
     burn: wp.array | None = None
+    # pieces that broke again (rigid/breaker.py): how many colliders at the end are parts that came later, and those gone
+    late: int = 0
+    gone: tuple = ()
+
+    def first_only(self) -> BoxColliders:
+        """Only the colliders there were from the start, those gone since far out of the way."""
+        n = self.count - self.late
+        q = self.transform.numpy()[:n].copy()
+        q[[i for i in self.gone if i < n], 2] = -1.0e4
+        d = self.transform.device
+        return BoxColliders(n, wp.array(q, dtype=wp.transform, device=d), self.half_extents[:n], self.velocity[:n], self.body[:n],
+                            self.mass[:n] if self.mass is not None else None, self.planes,
+                            self.plane_range[:n] if self.plane_range is not None else None,
+                            self.burn[:n] if self.burn is not None else None)  # fmt: skip
 
 
 @dataclass

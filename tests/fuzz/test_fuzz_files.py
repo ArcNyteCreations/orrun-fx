@@ -127,9 +127,20 @@ def test_every_setting_refuses_what_it_is_not():
             d["settings"][key] = bad
             _load_bytes(json.dumps(d).encode())
     e = Engine()
-    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("cloth_unified_hung", 1), ("rigid_engine", "warp"), ("hair_engine", 0)):
+    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("cloth_unified_hung", 1), ("tight_beds", 1), ("rigid_engine", "warp"), ("hair_engine", 0)):
         with pytest.raises(CommandError):
             e.set_settings(**{key: bad})
+
+
+def test_every_part_of_an_old_file_refuses_what_it_is_not():
+    """A migration step meets a number, text or an object where a list belongs: the file is refused or read, no crash."""
+    good = json.loads(GOOD)
+    assert "format" not in good  # (so every migration step runs)
+    for key in good:
+        for bad in (1, "x", {"a": 1}, [1]):
+            _load_bytes(json.dumps({**good, key: bad}).encode())
+    for nodes in (1, "x", [1], {"a": 1}):
+        _load_bytes(json.dumps({**good, "graph": {"nodes": nodes}}).encode())
 
 
 def test_missing_or_odd_paths(tmp_path):
