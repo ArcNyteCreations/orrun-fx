@@ -368,7 +368,7 @@ def _boxes(b: _Builder) -> None:
     for i, box in enumerate(getattr(sc, "rigid_boxes", ())):
         if box.name in b.shot.hidden:
             continue
-        xf = bodies[i] if bodies is not None and i < len(bodies) else np.array([*box.position, 0, 0, 0, 1.0])
+        xf = bodies[i] if bodies is not None and i < len(bodies) else np.array(box.start_pose())
         m = _quat_matrix(xf[3:]) * np.asarray(box.half_extents, float)
         b.mesh(box.name, _CUBE_V @ m.T + np.asarray(xf[:3], float), _CUBE_T, b.material(BOX_MATERIAL))
 

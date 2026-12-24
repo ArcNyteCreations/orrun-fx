@@ -46,7 +46,7 @@ from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, movi
 from ..gas.grid import GridView
 from ..gas.grid import velocity as gas_velocity
 from ..cloth.hardware import hardware_boxes, mesh_surface
-from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Scene, Strap
+from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, RigidBox, Scene, Strap
 from .statics import add_static_colliders
 
 from ..core import determinism  # noqa: E402  (fast or repeatable; sets this module's option)
@@ -471,7 +471,7 @@ class ClothSolver:
 
             p, q = sample(o, 0.0)
             return wp.vec3(*p), wp.quat(*q)
-        return wp.vec3(*o.position), wp.quat_identity()
+        return wp.vec3(*o.position), wp.quat(*o.start_turn()) if isinstance(o, RigidBox) else wp.quat_identity()
 
     def _add_sheet(self, b, name, kind, rest_uv, flat, placed, tris, tri_mat, panel_ranges=None, edges=None, offset=0.0):
         """Add one sheet object. ``flat`` positions give the rest shape; ``placed`` the start pose."""

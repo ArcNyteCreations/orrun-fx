@@ -445,7 +445,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for i, b in enumerate(self.scene.rigid_boxes):
             if b.name in self.hidden:
                 continue
-            xf = bodies[i] if bodies is not None and i < len(bodies) else np.array([*b.position, 0, 0, 0, 1.0])
+            xf = bodies[i] if bodies is not None and i < len(bodies) else np.array(b.start_pose())
             m = np.eye(4)
             m[:3, :3] = quat_to_matrix(xf[3:]) * np.array(b.half_extents)
             m[:3, 3] = xf[:3]

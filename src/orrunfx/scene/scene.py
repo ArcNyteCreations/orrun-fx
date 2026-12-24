@@ -19,6 +19,7 @@ until animated meshes and mocap come in).
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import time
@@ -130,6 +131,18 @@ class RigidBox:
     solver: str = "rigid"
     sound_material: str = "auto"  # acoustic material for the sound engine; auto = nearest by density
     weld: str = ""  # name of another rigid box this one is welded to (they move as one solid)
+    rotation: Vec3 = (0.0, 0.0, 0.0)  # XYZ Euler, degrees, when the shot starts
+
+    def start_turn(self) -> tuple[float, float, float, float]:
+        """Its turn when the shot starts, as a quaternion (x, y, z, w)."""
+        x, y, z = (math.radians(a) / 2.0 for a in self.rotation)
+        cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+        return (sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz, cx * cy * sz - sx * sy * cz,
+                cx * cy * cz + sx * sy * sz)
+
+    def start_pose(self) -> tuple[float, ...]:
+        """Where it is when the shot starts: position, then quaternion (x, y, z, w)."""
+        return (*self.position, *self.start_turn())
 
 
 @dataclass

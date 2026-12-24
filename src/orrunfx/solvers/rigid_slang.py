@@ -95,7 +95,8 @@ class SlangRigidSolver:
             weld = getattr(o, "weld", "")
             if weld and (weld not in index or getattr(boxes[index[weld]], "weld", "")):
                 raise ValueError(f"rigid box {o.name!r} is welded to {weld!r}, which is not a free rigid box")
-            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, velocity=o.velocity))
+            parts.append(Part(box(o.half_extents), np.array(o.position, float), density=o.density, rotation=np.array(o.start_turn()),
+                              velocity=o.velocity))
             self._com.append(np.zeros(3))
             half.append(list(o.half_extents))
             self._planes.append(box_planes(o.half_extents))
@@ -196,7 +197,7 @@ class SlangRigidSolver:
         from ..destruction import build as D
         from ..destruction import joints as J
 
-        parts = {o.name: [J.box_part(i, o.position, o.half_extents)] for i, o in enumerate(boxes)
+        parts = {o.name: [J.box_part(i, o.position, o.half_extents, o.start_turn())] for i, o in enumerate(boxes)
                  if o in scene.rigid_boxes}
         for built in self.breakables:
             parts[built.name] = [J.hull_part(built.first_body + p.index, p.hull_vertices + p.centre)

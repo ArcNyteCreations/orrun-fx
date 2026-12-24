@@ -48,7 +48,7 @@ from .params import ParamSpec
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
+ADDED_PARAMS = {"rigid_box": ("sound_material", "rotation"), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
@@ -304,13 +304,13 @@ def _check_box(ctx, lo, hi) -> None:
 # -- sources ---------------------------------------------------------------------------------
 @node("rigid_box", "Rigid Box", "source", "geometry", outputs=[OBJ_OUT], makes="rigid_box",
       params=P.SPECS["rigid_box"],
-      defaults={"position": (0.0, 0.0, 0.5), "half_extents": (0.06, 0.06, 0.06), "density": 800.0,
-                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto"},
+      defaults={"position": (0.0, 0.0, 0.5), "rotation": (0.0, 0.0, 0.0), "half_extents": (0.06, 0.06, 0.06),
+                "density": 800.0, "velocity": (0.0, 0.0, 0.0), "sound_material": "auto"},
       summary="One {half_extents*2} rigid box, {density}")  # fmt: skip
 def _rigid_box(ctx, inputs, p):
     """One rigid box, named after the node."""
     box = RigidBox(ctx.node_id, p["position"], p["half_extents"], p["density"], p["velocity"],
-                   sound_material=p["sound_material"])
+                   sound_material=p["sound_material"], rotation=tuple(p["rotation"]))
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -2064,7 +2064,7 @@ def graph_from_scene(scene: Scene) -> dict:
     for b in scene.rigid_boxes:
         g.add_node("rigid_box", b.name, {"position": b.position, "half_extents": b.half_extents,
                                          "density": b.density, "velocity": b.velocity,
-                                         "sound_material": b.sound_material}, [0.0, 0.0])
+                                         "sound_material": b.sound_material, "rotation": b.rotation}, [0.0, 0.0])
     graph_breakables = [b for b in scene.breakables if b.shape == "box"]
     for b in graph_breakables:
         g.add_node("breakable", b.name, breakable_params(b), [0.0, 0.0])

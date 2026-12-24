@@ -85,7 +85,7 @@ def _field_shape(*more):
 
 # node type -> its handles. Add an entry when a node gets a position, size or direction worth dragging.
 HANDLES: dict[str, tuple[HandleSpec, ...]] = {
-    "rigid_box": (_move("position"), _box_centre("position", "half_extents", half=True)),
+    "rigid_box": (_move("position"), _turn("rotation", ("position",)), _box_centre("position", "half_extents", half=True, frame="rotation")),
     "fluid_block": (_box_corners(),),
     "tank": (_box_corners(),),
     "force": (_move("position"), _turn("rotation", ("position",)),

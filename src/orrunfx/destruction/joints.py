@@ -56,10 +56,17 @@ def hull_part(body: int, points: np.ndarray) -> Part:
     return Part(body, pts, eq[:, :3], -eq[:, 3])
 
 
-def box_part(body: int, centre, half) -> Part:
+def box_part(body: int, centre, half, turn=(0.0, 0.0, 0.0, 1.0)) -> Part:
     c, h = np.asarray(centre, dtype=float), np.asarray(half, dtype=float)
-    corners = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) * h + c
+    corners = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) * h
     n = np.vstack([np.eye(3), -np.eye(3)])
+    if tuple(turn) != (0.0, 0.0, 0.0, 1.0):
+        from scipy.spatial.transform import Rotation
+
+        r = Rotation.from_quat(turn).as_matrix()
+        corners, n = corners @ r.T + c, n @ r.T
+        return Part(body, corners, n, n @ c + np.concatenate([h, h]))
+    corners = corners + c
     return Part(body, corners, n, np.concatenate([c + h, -(c - h)]))
 
 

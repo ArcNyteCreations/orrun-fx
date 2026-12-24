@@ -1708,7 +1708,7 @@ class Viewport(ViewportControls, QWidget):
             for b in [b for b in self.scene.rigid_boxes if b.name not in self.hidden]:  # not built: start positions
                 pos = np.array(b.position)
                 zc = (pos - self.camera.eye()) @ self.camera.basis()[0]
-                items.append((zc, 1, (b, np.array([*b.position, 0, 0, 0, 1.0]))))
+                items.append((zc, 1, (b, np.array(b.start_pose()))))
         items.sort(key=lambda it: -it[0])
         fluid = QColor(TOKENS["solver.fluid"])
         s = 0.5 * h / math.tan(0.5 * self.camera.fov)
