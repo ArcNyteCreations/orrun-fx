@@ -20,19 +20,23 @@ from .skin_surface import CharacterSource, SkinSurface
 
 # A child's oil glands are at rest until about 8 and at work from the late teens, so its pores hardly show. (years), (pore size)
 PORES = ((8.0, 18.0), (0.35, 1.0))
+# Judged in the first studio picture: at the creator's 0.5 with full oiliness a nose and forehead shone in sharp-edged patches, like
+# plastic, and full unevenness with many freckles looked like dirt.
+SHEEN = {"roughness": 0.56, "oiliness": 0.5}
+UNEVEN = 0.7
 MOLES = 0.9  # a year up to 30: about 25 to 30 on a grown body
 PART = 200_000  # points at a time
 
 
 def recipe(tone: float, age: float) -> R.Skin:
     """A person's skin: their tone, a few freckles where it is light, moles that come with the years, full definition."""
-    lay = [R.Layer("tone", {**R.TONE, "tone": float(tone), "age": float(age)})]
-    freckles = 0.8 * max(0.0, 1.0 - tone / 0.4) * float(np.clip((age - 3.0) / 6.0, 0.0, 1.0))
+    lay = [R.Layer("tone", {**R.TONE, "tone": float(tone), "age": float(age), "unevenness": UNEVEN})]
+    freckles = 0.8 * max(0.0, 1.0 - tone / 0.3) * float(np.clip((age - 3.0) / 6.0, 0.0, 1.0))
     if freckles > 0:
         lay.append(R.Layer("freckles", {**R.MARK["freckles"], "density": freckles}))
     if n := round(MOLES * min(age, 30.0)):
         lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n}))
-    return R.Skin(tuple(lay), {"definition": 1.0})
+    return R.Skin(tuple(lay), {"definition": 1.0, **SHEEN})
 
 
 def source(points, tris, names, joints, weights, masks: dict) -> CharacterSource:
