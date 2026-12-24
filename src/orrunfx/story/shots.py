@@ -99,15 +99,21 @@ def last_frame(scene) -> int:
     return max(1, min(end, 10**7)) if end > 0 else max(1, int(round(4.0 * fps)) - 1)
 
 
-def facts(path, scene=None) -> dict:
-    """What a story keeps about a scene: its rate and size, and what is said in it."""
+def facts(path, scene=None, camera: str = "") -> dict:
+    """What a story keeps about a scene: its rate, its size (that of ``camera``, else of the one in use), and what is said in it."""
     from ..camera.solve import cameras
     from ..core import render_options as RO
     from ..core.render_camera import camera_of
 
     scene = scene or read_scene(path)
     r = scene.render
-    p = cameras(scene).get(camera_of(scene, 0.0), {})
+    known = cameras(scene)
+    if camera and camera not in known:
+        named = [k for k, p in known.items() if p.get("name") == camera]
+        if not named:
+            raise M.StoryError(f"{Path(path).name} has no camera {camera!r}; it has {', '.join(known) or 'none'}")
+        camera = named[0]
+    p = known.get(camera or camera_of(scene, 0.0), {})
     w, h = (p["width"], p["height"]) if p.get("width") and p.get("height") else (r.width, r.height)
     words = said(scene)
     under = str(RO.of(r)["video_sound"]).strip()
@@ -126,13 +132,24 @@ def _strings(x):
             yield from _strings(v)
 
 
+def _layers(data: dict, folder: Path) -> list[Path]:
+    """The scene files a scene is put together from (scene/compose.py)."""
+    block = data.get("compose")
+    if not isinstance(block, dict):
+        return []
+    subs, refs = block.get("sublayers"), block.get("references")
+    named = [*(subs if isinstance(subs, list) else ()), *(r.get("asset") for r in (refs if isinstance(refs, list) else ()) if isinstance(r, dict))]
+    return [M.full_path(s, folder) for s in named if isinstance(s, str) and s]
+
+
 def _stamp(p: Path) -> str:
     s = p.stat()
     return f"{s.st_size}:{s.st_mtime_ns}"
 
 
-def scene_mark(path) -> str:
-    """A name for what a scene file and the files it uses hold now."""
+def scene_mark(path, samples: bool = False, inside: tuple = ()) -> str:
+    """A name for what a scene file and the files it uses hold now, the scenes it is put together from with theirs. ``samples``: its own
+    number of samples counts too."""
     path = Path(path)
     try:
         data = json.loads(path.read_text("utf-8"))
@@ -142,7 +159,7 @@ def scene_mark(path) -> str:
         raise M.StoryError(f"{path.name} is not a scene")
     data = {**data, "format": (data.get("format") or {}).get("version") if isinstance(data.get("format"), dict) else None}
     if isinstance(data.get("render"), dict):
-        data["render"] = {k: v for k, v in data["render"].items() if k not in _OWN}
+        data["render"] = {k: v for k, v in data["render"].items() if k not in _OWN or (samples and k == "spp")}
     data.pop("node_layout", None)
     h = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
     for s in sorted({s for s in _strings(data) if "." in s and len(s) < 1000 and "\n" not in s and "\0" not in s}):
@@ -158,6 +175,9 @@ def scene_mark(path) -> str:
                 h.update(f"{f.name}={_stamp(f)};".encode())
         except (OSError, ValueError, RuntimeError):
             continue
+    for p in _layers(data, path.parent):
+        if p not in inside and len(inside) < 32:  # (a circle is refused when it is opened)
+            h.update((scene_mark(p, samples, (*inside, path)) if p.is_file() else f"no {p.name}").encode())
     from ..unified.genstore import folder_for
 
     bricks = folder_for(path)
@@ -203,7 +223,7 @@ class Shots:
         key = (scene, s["camera"], self.size(card))
         if key not in self._folders:
             if scene not in self._marks:
-                self._marks[scene] = scene_mark(scene)
+                self._marks[scene] = scene_mark(scene, samples=not self.samples)
             text = json.dumps([self._marks[scene], s["camera"], key[2], self.samples, self.bits])
             stem = re.sub(r"[^A-Za-z0-9_-]+", "-", scene.stem)[:40] or "scene"
             self._folders[key] = self.root / f"{stem}-{'draft-' if self.height else ''}{hashlib.sha256(text.encode()).hexdigest()[:16]}"
@@ -248,9 +268,13 @@ class Shots:
         new.mkdir(parents=True)
         made = 0
 
-        def keep() -> None:
+        doubtful: set[int] = set()  # frames where some node did not cook: not kept before the render says that nothing is missing in them
+
+        def keep(all_of_them: bool = True) -> None:
             nonlocal made
             for p in sorted(new.glob("*.png")):
+                if not all_of_them and int(re.sub(r"\D", "", p.stem) or 0) in doubtful:
+                    continue
                 right = p.stem.endswith("_R")  # of a 3D pair the left eye is the film's
                 if right:
                     p.unlink()
@@ -258,19 +282,21 @@ class Shots:
                 os.replace(p, folder / f"{p.stem.removesuffix('_L')}.png")
                 made += 1
 
-        def say(_done: int, _total: int, _message: str) -> None:
-            keep()
+        def say(_done: int, _total: int, message: str) -> None:
+            if (m := re.match(r"frame (\d+):", message)) and e._not_cooked(int(m[1])):
+                doubtful.add(int(m[1]))
+            keep(False)
             if progress is not None:
                 progress(before + made, total, f"{scene.name}: {made} of {len(frames)} frames rendered")
             if stopped is not None and stopped():
                 raise _Stop
 
+        e = Engine()
         if stopped is not None and stopped():
             raise Stopped("stopped")
         if progress is not None:
             progress(before, total, f"opening {scene.name}")
         try:
-            e = Engine()
             if broken := e.load_scene(str(scene)).get("broken"):
                 raise M.StoryError(f"{card['id']}: nodes of {scene.name} do not cook: " + "; ".join(f"{k}: {v}" for k, v in broken.items()))
             e.set_render_settings(percent=100, region=False, frame_step=1, time_old=100, time_new=100, burn_in=False, overwrite=True, placeholders=False,
@@ -327,5 +353,5 @@ def middle(slot: M.Slot, fps: float) -> list[int]:
     return [a, b] if mix > 0.0 else [a]
 
 
-def file_facts(path, kind: str) -> dict:
-    return facts(path) if kind == "scene" else sources.facts(path, kind)
+def file_facts(path, kind: str, camera: str = "") -> dict:
+    return facts(path, camera=camera) if kind == "scene" else sources.facts(path, kind)

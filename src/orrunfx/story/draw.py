@@ -81,6 +81,12 @@ def resize(img: np.ndarray, w: int, h: int, sx: float, sy: float, x: float, y: f
     return np.clip(a, 0.0, 1.0), cover
 
 
+def _some_left(a: float, b: float, n: int) -> tuple[float, float]:
+    """A crop from both sides (it can move) that leaves one of ``n`` pixels at least."""
+    k = (1.0 - 1.0 / n) / (a + b) if a + b > 1.0 - 1.0 / n else 1.0
+    return a * k, b * k
+
+
 def place(img: np.ndarray, w: int, h: int, s: dict, pixel: float = 1.0, own: float = 1.0) -> tuple[np.ndarray, np.ndarray | None]:
     """A card's picture in the story's frame by its settings: (colour, coverage or None for all of it). ``pixel``: how wide a pixel of
     the picture is, for squeezed video; ``own``: how large its own size is drawn, for drafts."""
@@ -89,7 +95,9 @@ def place(img: np.ndarray, w: int, h: int, s: dict, pixel: float = 1.0, own: flo
         img = img[:, ::-1]
     if s["flip_y"]:
         img = img[::-1]
-    crop = (s["crop_left"] * W, s["crop_top"] * H, W - s["crop_right"] * W, H - s["crop_bottom"] * H)
+    left, right = _some_left(s["crop_left"], s["crop_right"], W)
+    top, bottom = _some_left(s["crop_top"], s["crop_bottom"], H)
+    crop = (left * W, top * H, W - right * W, H - bottom * H)
     cw, ch = (crop[2] - crop[0]) * pixel, crop[3] - crop[1]  # what is left of it is what gets fitted
     fx, fy = w / cw, h / ch
     if s["fit"] == "fit":

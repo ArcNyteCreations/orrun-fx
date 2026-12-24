@@ -76,6 +76,9 @@ class Composer:
             self._kept.popitem(last=False)
         return got
 
+    def _font(self, s: dict) -> dict:
+        return {**s, "font": M.font_of(s["font"], self.base)}
+
     def _source(self, slot: M.Slot, k: int) -> np.ndarray:
         """The card's picture number ``k`` (model.picked), as its file has it."""
         card = slot.card
@@ -131,7 +134,7 @@ class Composer:
         s = M.at(slot.card, t)
         if slot.card["kind"] == "title":
             img = self._background(s)
-            patch, solid = words.shown(s, t, slot.n / fps, self.w, self.h)
+            patch, solid = words.shown(self._font(s), t, slot.n / fps, self.w, self.h)
             img = words.onto(img, patch, solid)
         else:
             src, pixel = self._picture(slot, j)
@@ -163,11 +166,11 @@ class Composer:
         t = i / self.lay.fps + 1e-6
         for x, a, b in self.texts:
             if a <= t < b:
-                patch, solid = words.shown(M.at(x, t - a), t - a, b - a, self.w, self.h)
+                patch, solid = words.shown(self._font(M.at(x, t - a)), t - a, b - a, self.w, self.h)
                 img = words.onto(img, patch, solid)
         rows = [r for r in self.said if r[0] <= t < r[1]]
         if rows:
             a, b = min(r[0] for r in rows), max(r[1] for r in rows)
-            patch, solid = words.shown({**self.look, "text": "\n".join(r[2] for r in rows)}, t - a, b - a, self.w, self.h)
+            patch, solid = words.shown(self._font({**self.look, "text": "\n".join(r[2] for r in rows)[:words.MOST]}), t - a, b - a, self.w, self.h)
             img = words.onto(img, patch, solid)
         return img

@@ -144,7 +144,7 @@ class StoryWindow(QWidget):
         if seen == self.seen and not again and not fresh:
             return
         if self.seen and self.seen[0] != id(e):  # another story altogether
-            self.selected, self.at, self.film = "", 0.0, None
+            self.selected, self.at, self.film, fresh = "", 0.0, None, True
             self.strip.pictures.clear()
             self.strip.waves.clear()
         self.seen = seen
@@ -260,6 +260,7 @@ class StoryWindow(QWidget):
         self.moves: QLineEdit | None = None
         self.moves_of: QComboBox | None = None
         self.shown: tuple = ()
+        self.looks = False  # the form shows how subtitles look
         upper.addWidget(side)
         upper.setStretchFactor(0, 3)
         upper.setStretchFactor(1, 1)
@@ -338,8 +339,11 @@ class StoryWindow(QWidget):
         """The form for the selected thing; kept, with its tab, while it shows the same kind of thing."""
         got = self.item()
         if got is None:
-            shown, name = ("story",), "Story"
-            tables = [("story", O.STORY, {k: self.now.setting(k) for k in O.STORY})]
+            shown, name = ("look" if self.looks else "story",), "Subtitles" if self.looks else "Story"
+            if self.looks:
+                tables = [("look", O.SUBTITLE, {**O.defaults(O.SUBTITLE), **self.now.subtitle_look})]
+            else:
+                tables = [("story", O.STORY, {k: self.now.setting(k) for k in O.STORY})]
         else:
             what, x = got
             shown = (what, x["id"], x.get("kind", ""))
@@ -384,7 +388,7 @@ class StoryWindow(QWidget):
                 self.stay.activated.connect(self._stays)
                 self.form_lay.addWidget(self.stay)
         _, table, values = tables[0]
-        self.form = OptionForm(table, values, self._changed, "storyForm")
+        self.form = OptionForm(table, values, self._changed_look if shown == ("look",) else self._changed, "storyForm")
         self.form_lay.addWidget(self.form, 1)
         movable = [k for k in table if k in O.MOVES] if got is not None and got[0] != "subtitles" else []
         if movable:
@@ -408,6 +412,7 @@ class StoryWindow(QWidget):
         if got is None:
             look = QPushButton("How Subtitles Look")
             look.setCheckable(True)
+            look.setChecked(self.looks)
             look.toggled.connect(self._look)
             self.form_lay.addWidget(look)
         self._load_rest(got)
@@ -438,19 +443,11 @@ class StoryWindow(QWidget):
 
     def _look(self, on: bool) -> None:
         """The story's own settings, or how all its subtitles look."""
-        assert self.form is not None
-        old = self.form
-        values = {**O.defaults(O.SUBTITLE), **self.now.subtitle_look} if on else {k: self.now.setting(k) for k in O.STORY}
-        self.form = OptionForm(O.SUBTITLE if on else O.STORY, values, self._changed_look if on else self._changed, "storyForm")
-        self.form_lay.replaceWidget(old, self.form)
-        old.hide()
-        old.deleteLater()
-        self.shown = ("look",) if on else ("story",)
+        self.looks = on
+        self._settings()
 
     def _changed_look(self, key: str, value) -> None:
-        look = {**O.defaults(O.SUBTITLE), **self.now.subtitle_look, key: value}
-        if self.do(self.editor.subtitle_look, **{key: value}) and self.form is not None:
-            self.form.load(look)
+        self.do(self.editor.subtitle_look, **{key: value})
 
     def _changed(self, key: str, value) -> None:
         if self.selected:
@@ -500,6 +497,7 @@ class StoryWindow(QWidget):
     def pick(self, id: str) -> None:
         self.flush()
         self.selected = self.strip.selected = id
+        self.looks = False
         self.strip.update()
         self._settings()
         self._chosen()
@@ -638,13 +636,15 @@ class StoryWindow(QWidget):
         """Asks about a story that has no file yet. True: go on."""
         self.flush()
         e = self.editor
-        if e.path is not None or not e.unsaved or not (e.story.cards or e.story.sounds or e.story.texts or e.story.subtitles):
+        if e.path is not None and e.unsaved:  # a script changed it while the window was closed
+            return bool(self.do(e.save)) or self.ask() == "discard"
+        if not e.unsaved or not (e.story.cards or e.story.sounds or e.story.texts or e.story.subtitles):
             return True
         choice = self.ask()
         return choice == "discard" or (choice == "save" and self.save_as())
 
     def ask(self) -> str:
-        box = QMessageBox(QMessageBox.Icon.Question, "Save Story", "Save this story? It has no file yet.", parent=self)
+        box = QMessageBox(QMessageBox.Icon.Question, "Save Story", "Save this story?" if self.editor.path else "Save this story? It has no file yet.", parent=self)
         save = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
         drop = box.addButton("Don't Save", QMessageBox.ButtonRole.DestructiveRole)
         box.setEscapeButton(box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
@@ -882,6 +882,7 @@ class StoryWindow(QWidget):
             self.stop_file.parent.rmdir()
             self.stop_file = None
         self.refresh(fresh=True)
+        self.learn()
 
     def stop_job(self) -> None:
         if self.job is not None and self.stop_file is not None:
@@ -889,10 +890,39 @@ class StoryWindow(QWidget):
             self.stop_btn.setEnabled(False)
             self.say("Stopping after this frame…")
 
+    def learn(self) -> None:
+        """Scenes and files may have changed: how long and large they are, and what is said in them, is read again."""
+        e, story, job = self.editor, self.editor.copy(), self.results.job("facts")
+        if not story.cards and not story.sounds:
+            return
+        base = e.base
+
+        def work():
+            from ..story.export import refresh
+
+            try:
+                ids = refresh(story, base)
+            except Exception as err:  # noqa: BLE001 - said in the window
+                self.results.post(self.say_trouble, str(err), kind="facts", job=job)
+                return
+            found = {}
+            for id in ids:
+                x = story.find(id)[1]
+                found[id] = (x["file"], x["facts"])
+            if found:
+                self.results.post(self._learned, e, found, kind="facts", job=job)
+
+        threading.Thread(target=work, name="story-facts", daemon=True).start()
+
+    def _learned(self, e: Editor, found: dict) -> None:
+        e.learn(found)
+        self.refresh(fresh=True)
+
     # -- the window -------------------------------------------------------------------------------------------------
     def showEvent(self, e) -> None:
         super().showEvent(e)
         self.refresh(fresh=True)
+        self.learn()
         self.watch.start()
         QTimer.singleShot(0, self.fit)
 

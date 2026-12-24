@@ -25,6 +25,13 @@ MOST_CARDS, MOST_ITEMS, MOST_BYTES = 10_000, 100_000, 64 * 2**20
 MOST_FRAMES = 10_000_000
 FACTS = ("fps", "frames", "seconds", "width", "height", "sound", "said")  # what is known of a card's file, kept so a missing file loses no timing
 _ID = re.compile(r"[a-z]+[0-9]+\Z")
+_MAY_LACK: dict[str, dict] = {
+    "cards": {"name": "", "file": "", "settings": {}, "keys": {}, "facts": {}},
+    "texts": {"card": "", "settings": {}, "keys": {}},
+    "sounds": {"card": "", "name": "", "settings": {}, "keys": {}, "facts": {}},
+    "subtitles": {"card": ""},
+}
+FONTS = (".ttf", ".otf", ".ttc", ".woff", ".woff2")
 MIGRATIONS: dict[int, Callable[[dict], dict]] = {}  # old version -> what turns it into the next
 
 
@@ -96,6 +103,11 @@ class Story:
             v += 1
         if bad := set(data) - {"settings", "subtitle_look", "cards", "texts", "sounds", "subtitles"}:
             raise StoryError(f"the story holds {sorted(map(str, bad))}, which this version doesn't know")
+        for what, rest in _MAY_LACK.items():  # written by hand or by a script: what is left out is empty
+            for x in data.get(what) or () if isinstance(data.get(what), list) else ():
+                if isinstance(x, dict):
+                    for k, v in rest.items():
+                        x.setdefault(k, copy.deepcopy(v))
         s = cls(**data)
         s.check()
         return s
@@ -105,14 +117,21 @@ class Story:
         from ..scene.scene import atomic_write_text
 
         path = Path(path).expanduser().absolute()
-        d = self.to_dict()
-        for x in (*d["cards"], *d["sounds"]):
-            if x.get("file"):
-                x["file"] = relative(full_path(x["file"], base), path.parent)
-        atomic_write_text(path, json.dumps(d, indent=1, ensure_ascii=False, allow_nan=False))
-        for mine, theirs in zip((*self.cards, *self.sounds), (*d["cards"], *d["sounds"]), strict=True):
-            if mine.get("file"):
-                mine["file"] = theirs["file"]
+        there = copy.deepcopy(self)
+        there.rename(base, path.parent)
+        atomic_write_text(path, json.dumps(there.to_dict(), indent=1, ensure_ascii=False, allow_nan=False))
+        self.rename(base, path.parent)
+
+    def files(self) -> list[tuple[dict, str]]:
+        """Every place that names a file: (the dict, its key)."""
+        out = [(x, "file") for x in (*self.cards, *self.sounds) if x.get("file")]
+        looks = [self.subtitle_look, *(x.get("settings", {}) for x in (*self.cards, *self.texts))]
+        return out + [(s, "font") for s in looks if is_font_file(s.get("font", ""))]
+
+    def rename(self, old, new) -> None:
+        """Files named from the folder ``old`` get named from ``new``."""
+        for x, k in self.files():
+            x[k] = relative(full_path(x[k], old), new)
 
     @classmethod
     def load(cls, path) -> Story:
@@ -185,8 +204,8 @@ class Story:
             _anchor(t, cards)
             O.TEXT["start"].spec.check(f"{t['id']}: start", t.get("start"))
             O.TEXT["seconds"].spec.check(f"{t['id']}: seconds", t.get("seconds"))
-            if not isinstance(t.get("text"), str) or len(t["text"]) > 10_000:
-                raise StoryError(f"{t['id']}: a subtitle is a text")
+            if not isinstance(t.get("text"), str) or len(t["text"]) > 2000:
+                raise StoryError(f"{t['id']}: a subtitle is a text of at most 2,000 letters")
         layout(self)
 
 
@@ -242,6 +261,17 @@ def relative(path, folder) -> str:
 def full_path(file: str, base) -> Path:
     p = Path(file).expanduser()
     return p if p.is_absolute() or base is None else Path(os.path.normpath(Path(base) / p))
+
+
+def is_font_file(name) -> bool:
+    """Whether a font setting names a file, and not one of the app's own fonts."""
+    return isinstance(name, str) and name.strip().strip('"').lower().endswith(FONTS)
+
+
+def font_of(name: str, base) -> str:
+    """The font as core/letters.py finds it from anywhere."""
+    name = name.strip().strip('"')
+    return str(full_path(name, base)) if is_font_file(name) else name
 
 
 # -- settings and their keys -----------------------------------------------------------------------------------------

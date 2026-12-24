@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 import pytest
-from conftest import H, W, number, which
+from orrunfx_story import H, W, number, which
 
 from orrunfx.render import picture as P
 from orrunfx.story import draw as D

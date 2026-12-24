@@ -105,6 +105,8 @@ class Painter:
                 want, self.want = self.want, None
                 if self.fresh:
                     drawn.clear()
+                    waved.clear()
+                    waves.clear()
                 self.fresh = False
             try:
                 if new is not None:

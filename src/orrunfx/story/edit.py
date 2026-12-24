@@ -8,7 +8,7 @@ import functools
 import threading
 from pathlib import Path
 
-from . import captions, shots, sources
+from . import captions, shots, sources, words
 from . import model as M
 from . import options as O
 
@@ -83,9 +83,7 @@ class Editor:
             raise M.StoryError(f"could not write {to}: {e.strerror or e}") from None
         if old != to.parent:  # the steps back name their files from the old place
             for _, s in (*self.done, *self.undone):
-                for x in (*s.cards, *s.sounds):
-                    if x.get("file"):
-                        x["file"] = M.relative(M.full_path(x["file"], old), to.parent)
+                s.rename(old, to.parent)
         self.path, self.saved = to, self.changes
         return to
 
@@ -144,7 +142,7 @@ class Editor:
                 if not path.is_file():
                     raise M.StoryError(f"there is no file {str(path)!r}")
                 scene = shots.read_scene(path)
-                facts = shots.facts(path, scene)
+                facts = shots.facts(path, scene, str(settings.get("camera", "")))
                 settings.setdefault("last", max(shots.last_frame(scene), int(settings.get("first", 0)) if isinstance(settings.get("first", 0), int) else 0))
                 r = scene.render.options
                 if r.get("time_old", 100) != r.get("time_new", 100):  # a shot set to play slower does so here
@@ -163,12 +161,20 @@ class Editor:
     def _set(self, x: dict, settings: dict, keys: dict | None = None) -> None:
         table = M.table_of(x)
         O.check(table, settings, x["id"])
+        settings = self._font(settings)
         x["settings"] = O.slim(table, {**x.get("settings", {}), **settings})
         if keys is not None:
             if not isinstance(keys, dict):
                 raise M.StoryError("keys are {setting: 'seconds:value ...'}")
             O.check_keys(table, {k: v for k, v in keys.items() if v != ""}, x["id"])
             x["keys"] = {k: v for k, v in {**x.get("keys", {}), **keys}.items() if v != ""}
+
+    def _font(self, settings: dict) -> dict:
+        """A font that is there, its file named like the others."""
+        if not settings.get("font"):
+            return settings
+        words.check_font(M.font_of(settings["font"], self.base))
+        return {**settings, "font": self._file(settings["font"].strip().strip('"'))[1]} if M.is_font_file(settings["font"]) else settings
 
     def _card(self, id: str) -> str:
         """The id of a card, given that or its name; "" stays the story itself."""
@@ -225,6 +231,7 @@ class Editor:
     @_step("change how subtitles look")
     def subtitle_look(self, **values) -> None:
         O.check(O.SUBTITLE, values, "the subtitles' look")
+        values = self._font(values)
         self.story.subtitle_look = O.slim(O.SUBTITLE, {**self.story.subtitle_look, **values})
 
     @_step("change")
@@ -241,6 +248,8 @@ class Editor:
             x.update(settings)
         else:
             self._set(x, settings, keys)
+            if "camera" in settings and x.get("kind") == "scene":  # each camera has a size of its own
+                x["facts"] = shots.facts(M.full_path(x["file"], self.base), camera=settings["camera"])
         if name is not None:
             if "name" not in x:
                 raise M.StoryError(f"{x['id']} has no name")
@@ -260,7 +269,7 @@ class Editor:
         path, short = self._file(file)
         if kind != "sound" and sources.kind_of(file) != kind:
             raise M.StoryError(f"{x['id']} is a {kind}; {path.name} is a {sources.kind_of(file)}: add it as a card of its own")
-        x["facts"] = shots.file_facts(path, kind)
+        x["facts"] = shots.file_facts(path, kind, str(M.full(x).get("camera", "")))
         x["file"] = short
 
     @_step("move")
@@ -298,7 +307,10 @@ class Editor:
             s = x if what == "subtitles" else M.full(x)
             long = float(s["seconds"])
             if what == "sounds" and not long:
-                long = max(float(x.get("facts", {}).get("seconds", 0.0)) - s["from"], 0.0) / s["speed"]
+                begin, lay = None, M.layout(self.story)
+                if s["repeat"]:  # it plays to the end of the story
+                    begin = M.starts(x, lay)
+                long = lay.seconds - begin if begin is not None else max(float(x.get("facts", {}).get("seconds", 0.0)) - s["from"], 0.0) / s["speed"]
             by = max(min(by, long - 1.0 / fps), -s["from"] / s["speed"] if what == "sounds" else -LONG) if start else max(by, 1.0 / fps - long)
             new = {"seconds": round(long + (-by if start else by), 6)}
             if start:
@@ -361,12 +373,48 @@ class Editor:
                 y["id"] = self.story.new_id(w[:-1])
                 rows.append(y)
             elif start < later - 1e-9:
+                if w == "texts" and start + M.full(y)["seconds"] > later + 1e-9:  # it goes on over the cut
+                    self._over(y, b, later, later - start)
                 continue
             y["card"] = b
             if w == "subtitles":
                 y["start"] = round(start - later, 6)
             else:
                 self._set(y, {"start": round(start - later, 6)})
+
+    def _over(self, y: dict, b: str, later: float, shown: float) -> None:
+        """A text that stands ``shown`` seconds before the cut goes on after it, on the card ``b``."""
+        new = copy.deepcopy(y)
+        new.update(id=self.story.new_id("text"), card=b, keys={n: _later(text, shown) for n, text in y.get("keys", {}).items()})
+        self._set(new, {"start": 0.0, "seconds": round(M.full(y)["seconds"] - shown, 6), "appear": "at once"})
+        self._set(y, {"seconds": round(shown, 6), "leave_seconds": 0.0})
+        self.story.texts.append(new)
+
+    def learn(self, found: dict[str, tuple[str, dict]]) -> None:
+        """What was read again of files that changed: {id: (its file, facts)}. No step of its own, and true of the steps back too."""
+        with self.lock:
+            for s in (self.story, *(s for _, s in (*self.done, *self.undone))):
+                for x in (*s.cards, *s.sounds):
+                    if x["id"] in found and found[x["id"]][0] == x["file"]:
+                        x["facts"] = copy.deepcopy(found[x["id"]][1])
+            self.changes += 1
+
+    def state(self) -> tuple:
+        """For :meth:`back_to` and :meth:`one_step`: a script is all or nothing, and one step."""
+        with self.lock:
+            return self.copy(), list(self.done), list(self.undone), self.path, self.changes
+
+    def back_to(self, state: tuple) -> None:
+        with self.lock:
+            if self.changes != state[4]:
+                story, self.done, self.undone, self.path, _ = state
+                self.story = story
+                self.changes += 1
+
+    def one_step(self, state: tuple, label: str) -> None:
+        with self.lock:
+            if self.changes != state[4] and self.story != state[0]:
+                self.done, self.undone = [*state[1], (label, state[0])][-UNDO:], []
 
     @_step("split")
     def split(self, id: str, at: float) -> str:

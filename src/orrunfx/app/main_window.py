@@ -9136,6 +9136,8 @@ class MainWindow(QMainWindow):
         if not self._may_close():
             e.ignore()
             return
+        if self.ask_to_save and self.story_window is None and getattr(self.engine.story, "unsaved", False):
+            self.show_story()  # a script's story nobody has seen yet: ask in its own window
         if self.story_window is not None:
             if self.ask_to_save and not self.story_window.may_leave():
                 e.ignore()

@@ -80,7 +80,7 @@ def test_split_carries_what_is_on_the_card_and_its_keys(engine):
     e = engine
     e.story_add("a.png", seconds=4)
     e.story_change("card1", keys={"zoom": "0:1 4:3"})
-    e.story_text("early", card="card1", start=0.5)
+    e.story_text("early", card="card1", start=0.5, seconds=1.5)
     e.story_text("late", card="card1", start=3)
     e.story_sound("tone.wav", card="card1", start=3.5)
     e.story_subtitle("said", 2.5, card="card1")

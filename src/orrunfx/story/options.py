@@ -153,7 +153,7 @@ _SOUND_FADES = {
 
 # -- text ------------------------------------------------------------------------------------------------------------
 _TEXT = {
-    "text": Option("Text", LinesSpec("Text", text=True, max_len=10000, help="[b]bold[/b], [i]italic[/i], [u]underlined[/u] and [sc]small capitals[/sc] work"), "", "Text"),
+    "text": Option("Text", LinesSpec("Text", text=True, max_len=2000, help="[b]bold[/b], [i]italic[/i], [u]underlined[/u] and [sc]small capitals[/sc] work"), "", "Text"),
     "font": Option("Text", words("Font", "Inter, Rajdhani, Cinzel, EB Garamond, or a font file", 4096), "", "Font"),
     "bold": Option("Text", yes("Bold"), False, "Bold"),
     "italic": Option("Text", yes("Italic"), False, "Italic"),

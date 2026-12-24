@@ -13,6 +13,7 @@ import numpy as np
 
 from ..core import letters as L
 from . import options as O
+from .model import StoryError
 
 UP = 4  # looks this many times per pixel each way
 MOST = 2000  # letters drawn at once
@@ -53,11 +54,20 @@ def _rings(face, ch: str, steps: int, slant: float, thicker: float) -> tuple[np.
     return () if c is None else tuple(np.asarray(r, float) / L.SCALE for r in c.to_polygons())
 
 
+def check_font(name: str) -> None:
+    """StoryError when there is no such font."""
+    try:
+        L.face(name.strip())
+    except ValueError as e:
+        raise StoryError(f"{e}; a font is one of the app's own (empty: Inter) or a .ttf, .otf, .ttc or .woff file") from None
+
+
 def _page(s: dict, W: int, H: int):
     text, marks = L.marked(s["text"].replace("\r\n", "\n").replace("\r", "\n"))
     if len(text) > MOST:
-        raise ValueError(f"a text holds {len(text):,} letters; {MOST:,} is the most in one picture")
+        raise StoryError(f"a text holds {len(text):,} letters; {MOST:,} is the most in one picture")
     name = s["font"].strip()
+    check_font(name)
     f = L.face(name)
     own = L.own_files(name) is not None
     heavy = None

@@ -248,3 +248,36 @@ def test_hurried_hands(app, s, seed):
         sys.excepthook = old
     assert not wrong
     assert M.Story.load(s.editor.path).to_dict() == s.editor.story.to_dict()
+
+
+def test_the_look_of_subtitles_stays_open_while_it_is_changed(app, s):
+    s.pick("")
+    next(b for b in s.form_box.findChildren(QPushButton) if b.text() == "How Subtitles Look").click()
+    s.form._set("size", 9.0)
+    s.form._set("outline", 0.1)
+    assert s.title.text() == "Subtitles" and s.editor.story.subtitle_look == {"size": 9.0, "outline": 0.1}
+    s.pick("card1")
+    s.pick("")
+    assert s.title.text() == "Story"
+
+
+def test_another_story_with_the_same_cards_gets_its_pictures(app, s, files):
+    s.save_as(str(files / "film"))
+    s.add_files([str(files / "tone.wav")])
+    assert s.open(str(files / "film.orrstory"))
+    drawn(app, s)
+    assert set(s.strip.pictures) == {"card1", "card2"} and set(s.strip.waves) == {"sound1"}
+
+
+def test_a_changed_file_is_read_again_when_the_window_comes_back(app, s, files):
+    s.close()
+    P.write_png(files / "red.png", np.zeros((64, 36, 3), np.uint8))
+    s.show()
+    wait_until(lambda: s.editor.story.cards[0]["facts"]["width"] == 36, 30.0, pump=app.processEvents)
+
+
+def test_changes_made_while_it_is_closed_are_saved_on_leaving(app, s, files):
+    s.save_as(str(files / "film"))
+    s.close()
+    s.win.engine.story_add("", text="late")
+    assert s.may_leave() and len(M.Story.load(files / "film.orrstory").cards) == 3
