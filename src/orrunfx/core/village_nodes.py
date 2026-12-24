@@ -210,7 +210,7 @@ def _ways(o) -> Geometry:
           "uneven": num("Ages differ", 0.3, 0.0, 1.0, (0.0, 1.0), help="0: all as old; 1: some new among ruins"), "open": OPEN, "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0), help="How finely the stones, boards and straw are made", dec=2),
           "ground": pick("Ground", ("patch", "whole", "none"), "patch", "patch: the trodden earth of streets and yards on top of your land; whole: all the ground of the village; none"),
           "props": flag("Things about", True, "Casks, wood, troughs and benches at the houses"), "furnished": flag("Furnished", True, "Rooms one goes into get their furniture"),
-          "models": flag("Library models", False, "Jugs, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)")},
+          "models": flag("Library models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)")},
           geos=(VILLAGE,), category="village", cls="geometry", copies=True, summary="{detail}, age {age}")  # fmt: skip
 def _build_village(G, S, p, ctx):
     """Builds the whole village as copies of a few hundred shapes. Each piece knows its building (the point attribute ``building``)."""
@@ -286,7 +286,7 @@ _AUTO = ("as it comes", "yes", "no")
           "roof": pick("Roof", ("as it comes", *VS.ROOFS), "as it comes"), "cover": pick("Roof cover", ("as it comes", *VS.COVERS), "as it comes"), "pitch": num("Roof pitch", 0.0, 0.0, 75.0, (0.0, 70.0), "°", "0: what suits the cover", 1.0, 0),
           **{k: pick(n, _AUTO, "as it comes") for k, n in (("wing", "Wing"), ("shed", "Lean-to"), ("loft", "Loft"), ("chimney", "Chimney"))},
           "detail": pick("Detail", ("hero", "village", "far"), "village", "hero: rooms, stairs and furniture inside; village: every stone outside; far: plain walls and roofs"), "furnished": flag("Furnished", True, "With Detail at hero"),
-          "models": flag("Library models", False, "Jugs, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)"),
+          "models": flag("Library models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)"),
           "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0)), "open": num("Doors and shutters", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 shut, 1 wide open; can be animated"), **AGE,
           "at": vec("At", (0.0, 0.0, 0.0), "m", "Where it stands", (-100.0, 100.0)), "turn": num("Turned", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", "0: its front looks along -Y", 1.0, 1)},
           geos=(STYLE,), outs=(GEO, Socket("plan", "geometry")), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {people}, age {age}")  # fmt: skip

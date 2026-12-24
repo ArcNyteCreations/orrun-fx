@@ -117,7 +117,8 @@ def shape(name: str, fine: float = 1.0) -> Geometry:
 
 
 # the Library's free models that can stand for a shape of ours; "": it is part of the model beside it
-MODELS = {"cask": "wooden_barrels_01_barrel01", "caskhoop": "", "jar": "jug_01", "bowl": "wooden_bowl_01", "plate": "carved_wooden_plate"}
+MODELS = {"cask": "wooden_barrels_01_barrel01", "caskhoop": "", "jar": "ceramic_vase_02", "bowl": "wooden_bowl_01", "plate": "carved_wooden_plate"}
+MODEL_TINT = {"jar": (0.52, 0.27, 0.14)}  # white glaze to brown clay
 MODEL_DETAIL = "1k"  # they are small and there are many of them
 
 
@@ -137,7 +138,7 @@ def stand_ins() -> dict[str, Geometry | None]:
             a, b = extent(name)
             s = min(max(b[0] - a[0], b[1] - a[1]) / max(hi[0] - lo[0], hi[1] - lo[1]), (b[2] - a[2] + 0.02) / (hi[2] - lo[2]))
             g.attribs["point"]["P"] = ((P - [*(0.5 * (lo + hi)[:2]), lo[2]]) * s + [0.0, 0.0, a[2]]).astype(np.asarray(g.P).dtype)
-            out[name] = dressed(m, g)
+            out[name] = dressed(m, g, MODEL_TINT.get(name, (1.0, 1.0, 1.0)))
     if "cask" in out:
         out["caskhoop"] = None
     return out
@@ -381,7 +382,7 @@ def _about(axis, a) -> np.ndarray:
 
 def assemble(items, fine: float = 1.0, models: bool = False) -> Geometry:
     """Buildings as one geometry of copies. ``items``: (built, turn 3x3, place) each; ``fine``: how detailed the shared shapes are;
-    ``models``: jugs, bowls, plates and casks are the Library's models where those are on this computer."""
+    ``models``: jars, bowls, plates and casks are the Library's models where those are on this computer."""
     swap = stand_ins() if models else {}
     refs, number = [], {}
     A, P, tone, dims, which, org, bld = [], [], [], [], [], [], []

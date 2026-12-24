@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What people keep in their rooms, set by rules: beds along walls, a table where there is light, room to walk to every door.
 
-Everything is made from the same boards, beams and pots as the house, sized for the people who use it. The Library's free jugs, bowls,
+Everything is made from the same boards, beams and pots as the house, sized for the people who use it. The Library's free jars, bowls,
 plates and barrels can stand in for ours (kit.MODELS)."""
 
 from __future__ import annotations
