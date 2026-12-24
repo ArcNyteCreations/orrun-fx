@@ -23,7 +23,8 @@ else reads that list:
 | `nedo` | NeDO (NVIDIA's learned cloth optimizer, pinned commit with its weights), in its own Python 3.13 environment with PyTorch (cu128) and Triton (triton-windows on Windows) | Orrun FX cloth: fast previews of soft garments (`solvers/cloth_nedo.py`; VBD takes over for the rest) | Apache-2.0 | optional download (Windows, Linux); runs as a subprocess, so the app carries no PyTorch | about 4 GB with PyTorch |
 | `blender` | Blender 5.3.1 (official build from blender.org) | compositing, reference renders (Cycles) in tests, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
 | `uv` | uv (Astral): makes the audio tools' private Python environments | Orrun FX film audio | MIT or Apache-2.0 | inside the installer | about 25 MB |
-| `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base, in its own environment | Orrun FX film audio (background voices) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install qwen3-tts` still works; otherwise an optional download | about 12 GB with PyTorch |
+| `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base (pinned revisions), in its own environment | Orrun FX: what characters say (`character_say`, docs/PEOPLE.md), background voices | Apache-2.0 | optional download | about 12 GB with PyTorch |
+| `audio2face` | NVIDIA Audio2Face-3D v3.0: the network and the face it was made on, run with ONNX Runtime on the processor | Orrun FX: lip sync (`character_say`, docs/PEOPLE.md) | NVIDIA Open Model License (commercial use allowed; use rules: you tick "I accept") | optional download | 741 MB |
 | `humaneness-vc` | LAION Humaneness Voice Converter (0.3B), in its own Python 3.13 environment | Orrun FX film audio (the default voice converter) | CC-BY-4.0 (credit LAION), Chatterbox parts MIT | **hidden for now** (paused with film audio, B12): `orrunfx-components install humaneness-vc` still works; otherwise an optional download | about 5 GB with PyTorch |
 | `meanvc` | MeanVC voice conversion (pinned commit) with its checkpoints | Orrun FX film audio (optional, for non-English lines) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install meanvc` still works; otherwise an optional download; one file (`wavlm_large_finetune.pth`) you fetch from Google Drive and add with "Add file…" | about 6 GB with PyTorch |
 | `stable-audio-3-sfx` | Stable Audio 3 Small SFX, in its own environment | Orrun FX film audio (foley) | Stability AI Community License (free under US$1M revenue; you tick "I accept") | **hidden for now** (paused with film audio, B12): `orrunfx-components install stable-audio-3-sfx` still works; otherwise an optional download; gated, so it needs a Hugging Face token from an account that accepted the licence | about 8 GB with PyTorch |
@@ -68,7 +69,7 @@ Orrun Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH
 runs the trained network with numpy, so users never download PyTorch for it. The weights are ours; they get
 an entry here (shipped inside the installer) in the change that first ships them.
 
-Not yet in the list, because no code uses them yet: Audio2Face-3D and the other models in the film audio
+Not yet in the list, because no code uses them yet: the other models in the film audio
 plan. Each gets an entry in the same change that starts using it.
 
 **Python tools** (`source = "python-tool"`): the audio tools pin clashing PyTorch versions, so each gets
@@ -81,7 +82,7 @@ an "Add file…" button. For gated models, give the window a Hugging Face read t
 
 **Hidden components** (`hidden = "why"`) belong to paused work: the setup window, the installer, the
 first-run offer and `orrunfx-components list` leave them out, but `orrunfx-components install <id>` still
-installs one and the app still uses one that is installed. For 0.1 the four film-audio models are hidden
+installs one and the app still uses one that is installed. For 0.1 three film-audio models are hidden
 (their Hugging Face requirements are not pinned yet, backlog B12).
 
 ComfyUI and the SDXL painting set (RealVisXL, ControlNet Union, IP-Adapter Plus, CLIP ViT-H) were dropped

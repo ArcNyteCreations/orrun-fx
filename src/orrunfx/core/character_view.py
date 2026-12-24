@@ -21,6 +21,7 @@ from .limits import index32
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None,
 #              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
 # An imported body with its file's textures also has "look" (character.body_look.BodyLook), or "look_error" (why not).
+# A person with hair, brows or lashes has "hair" (character.hairdo.HairPose).
 
 
 def triangulate_faces(counts, indices) -> np.ndarray:
@@ -92,6 +93,10 @@ def gather(engine) -> dict[str, dict]:
                                      "triangles": triangulate_faces(*faces)}  # fmt: skip
                     _add_look(entry, getattr(c, "package", ""))
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
+                pass
+            try:
+                entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None
+            except Exception:  # noqa: BLE001 - hair that can't be posed isn't drawn
                 pass
             try:  # the compact store (32 bytes a splat): the GL viewport decodes its records on the GPU
                 entry["surfels"] = solver.splat_store(c.name) if hasattr(solver, "splat_store") else None

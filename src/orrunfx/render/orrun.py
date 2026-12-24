@@ -28,6 +28,7 @@ import copy
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -599,6 +600,10 @@ def _characters(b: _Builder) -> None:
         if bricks is not None:
             _character_bricks(b, name, bricks)
             continue
+        if c.get("hair") is not None:
+            from orrunrender.strands import Strands
+
+            b.sc.add_strands(Strands(*c["hair"].curves(), basis="linear", name=name))
         m = c.get("mesh")
         if m and len(m["triangles"]):
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
@@ -647,6 +652,10 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False
     for j, (part, kind, store, shell) in enumerate(parts):
+        if kind == "cloth":
+            pts, normals = creased(*shell)
+            b.mesh(f"{name}.{part}", pts, np.arange(len(pts)).reshape(-1, 3), b.material("cotton", colour=store), normals=normals)
+            continue
         if kind == "skin":  # a weak coat: a body lit by one hard lamp looked like plastic under the scans' stronger one
             mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(), name=f"{name}.{part}",
                                     bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.05, coat_roughness=0.5,
@@ -656,13 +665,32 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
                 e in part.lower() for e in EYE) else {}
             mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.{part}", bsdf=Principled(**wet))
         key = (id(store), True)
-        if key not in b.sets:
-            b.sets[key] = brickset_from_store(store, tiles=True)
+        if key not in b.sets:  # a look's stores never change: its bricks' edges are worked out once, not for every picture
+            if store.drawn is None:
+                store.drawn = brickset_from_store(store, tiles=True)
+            b.sets[key] = store.drawn
         b.sc.add_field(f"{name}.{j}.{part}"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
         if kind == "skin":
             _scan_hair(b, store, np.eye(4), shell)
         b._grow(shell.posed_shell)
     return True
+
+
+def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray]:
+    """(points, normals) a triangle corner: smooth across the sheet, sharp where it folds more than ``degrees``."""
+    import scipy.sparse as sp
+
+    p, t = np.asarray(points, np.float64), np.asarray(tris, np.int64)
+    flat = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    unit = flat / np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-30)
+    n = 3 * len(t)
+    at = sp.csr_matrix((np.ones(n), (np.arange(n), t.ravel())), (n, len(p)))
+    near = (at @ at.T).tocoo()  # corners at one point
+    same = np.einsum("ij,ij->i", unit[near.row // 3], unit[near.col // 3]) >= np.cos(np.radians(degrees))
+    i, j = near.row[same], near.col[same] // 3
+    out = np.stack([np.bincount(i, flat[j, k], n) for k in range(3)], 1)
+    size = np.linalg.norm(out, axis=1, keepdims=True)
+    return p[t].reshape(-1, 3), np.where(size > 1e-30, out / np.maximum(size, 1e-30), unit.repeat(3, 0))
 
 
 def _posed_strands(strands, shell) -> None:
@@ -1285,6 +1313,40 @@ def glare_of(settings):
                  angle=float(settings.glare_angle))
 
 
+_CARD: list | None = None  # inside one_card(): [the graphics device], or [] before the first picture
+
+
+@contextmanager
+def one_card():
+    """The pictures rendered inside share one graphics device, so the programs the first one compiled serve the rest."""
+    global _CARD
+    if _CARD is not None:
+        yield
+        return
+    _CARD = []
+    try:
+        yield
+    finally:
+        drop_card()
+        _CARD = None
+
+
+def drop_card() -> None:
+    """Close the shared device: the next picture makes a new one (after a failure this one may be lost)."""
+    while _CARD:
+        _CARD.pop().close()
+
+
+def _card():
+    if _CARD is None:
+        return None
+    if not _CARD:
+        from orrunrender.slang.renderer import make_device
+
+        _CARD.append(make_device("vulkan"))
+    return _CARD[0]
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
                  display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None) -> dict:
@@ -1319,7 +1381,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
-    r = FilmRenderer(scene, "vulkan", device=device, passes=layers_wanted,
+    r = FilmRenderer(scene, "vulkan", device=device or _card(), passes=layers_wanted,
                      spectral=spectral)
     r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
@@ -1432,6 +1494,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         out["alpha"] = cover
     finally:
         r.close()
+        r.__dict__.clear()  # on a shared device: what this picture had on the card goes now, not when Python gets to it
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
     return out
 
@@ -1580,18 +1643,32 @@ def video_path(pattern: str, base=None) -> str | None:
     return str(p if p.is_absolute() else Path(base if base else Path.home()) / p)
 
 
-def join_video(path, pngs: list[str], fps: float, options: dict | None = None, texts: dict | None = None) -> str:
+def join_video(path, pngs: list[str], fps: float, options: dict | None = None, texts: dict | None = None, lines=()) -> str:
     """The rendered frames ``pngs`` as one video; the frames go once the video is written. A 3D pair kept in separate files
-    makes two, name_L and name_R; the left one is returned."""
+    makes two, name_L and name_R; the left one is returned. ``lines``: what characters say in it (audio.voice.onto_video.lines_of)."""
     from . import picture as P
 
     if pngs and not Path(pngs[0]).exists() and Path(_tagged(pngs[0], "_L")).exists():
-        return [join_video(_tagged(path, tag), [_tagged(p, tag) for p in pngs], fps, options, texts) for tag in ("_L", "_R")][0]
+        return [join_video(_tagged(path, tag), [_tagged(p, tag) for p in pngs], fps, options, texts, lines) for tag in ("_L", "_R")][0]
 
     def on_black(a):  # a video has no see-through part
         return a[..., :3] if a.shape[-1] < 4 else a[..., :3] * a[..., 3:]
 
-    P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
+    voices = None
+    if lines:
+        from ..audio.voice.onto_video import mix
+
+        options = dict(options or {})
+        voices = Path(path).with_name(Path(path).stem + "_voices.wav")
+        try:
+            options["video_sound"] = str(mix(lines, len(pngs) / fps, voices, options.get("video_sound", "")))
+        except (OSError, ValueError) as e:
+            raise P.PictureError(f"the video's sound can't be put together: {e}") from None
+    try:
+        P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
+    finally:
+        if voices is not None:
+            voices.unlink(missing_ok=True)
     for p in pngs:
         Path(p).unlink(missing_ok=True)
     for d in {Path(p).parent for p in pngs}:
@@ -1687,6 +1764,8 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
                     for e in engine.scene.graph["links"]):
         disp = None  # the line a crack follows is a guide to edit, not a thing in the picture
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():  # simulated hair
+        if name in (snap.characters or {}):  # a character's own: _characters draws all of it
+            continue
         st = strands_from_segments(segs, name=name)
         if st is not None:
             shot.strands.append(st)
@@ -1917,6 +1996,11 @@ def worker_main(argv: list[str]) -> int:
     """Render the job files named in ``argv`` one after another, on this process's own GPU device (SlangPy holds
     Python's lock while it waits on the GPU, so the app renders in a child process). Prints ``RENDER_PROGRESS
     <job> <done> <spp>`` and ``RENDER_DONE <json>`` (or ``RENDER_FAILED <json>``) per job."""
+    with one_card():
+        return _work(argv)
+
+
+def _work(argv: list[str]) -> int:
     import json
     import pickle
     import sys
@@ -1945,10 +2029,11 @@ def worker_main(argv: list[str]) -> int:
                 res.pop(k, None)
             if job.get("video"):  # the last frame of a video: put it together
                 v = job["video"]
-                res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"))
+                res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"), v.get("lines", ()))
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
             RO.unclaim(made)
+            drop_card()
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0

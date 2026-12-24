@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 36
+FORMAT_VERSION = 37
 
 
 class FormatError(ValueError):
@@ -381,6 +381,11 @@ def _v35_to_v36(d: dict) -> dict:
     return d
 
 
+def _v36_to_v37(d: dict) -> dict:
+    """Format 37: ``characters[].speech``, the lines a character says, ``hairstyle``, and ``face:`` channels. Older files have none."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -418,6 +423,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     33: ("sand in older files lies as it was saved", _v33_to_v34),
     34: ("taps, hoses and drains for water (none in older files)", _v34_to_v35),
     35: ("objects with names and looks, shapes that collide, cloth stiffness (none in older files); the floor stays on", _v35_to_v36),
+    36: ("lines that characters say, and hairstyles (none in older files)", _v36_to_v37),
 }
 
 

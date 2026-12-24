@@ -339,6 +339,7 @@ class BrickStore:
     voxel_channels: dict[str, VoxelChannel] = field(default_factory=dict)
     layers: list[Layer] = field(default_factory=list)
     refs: list[BrickStore] = field(default_factory=list)
+    drawn: object = field(default=None, init=False, repr=False, compare=False)  # the renderer's own form of it, kept for a store that never changes
     inst_ref: np.ndarray = field(default_factory=lambda: np.zeros(0, np.uint32))
     inst_xf: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 4), np.float32))
     inst_priority: np.ndarray = field(default_factory=lambda: np.zeros(0, np.uint8))  # 0: nearest-surface union

@@ -1038,8 +1038,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._thick(pts, (r, g, b, 0.45), 1.0, depth=False)
             self._thick(t.lines, (r, g, b, 0.45), 1.0, depth=False)
-        snap = self.snapshot
-        for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
+        for seg, rgb in self.hair_lines():
             eye = self.camera.eye()
             light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
             for pts, col in O.shade_fibres(seg, rgb, eye, light):

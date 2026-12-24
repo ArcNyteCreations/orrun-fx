@@ -35,6 +35,7 @@ from ..core import render_options as RO
 from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
+from ..audio.voice.onto_video import lines_of, problem
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
@@ -142,7 +143,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             parts = textured_parts(lv)
             shot.fields.append(O.FieldItem(str(lv.node), store=lv.store if parts is None else None, parts=parts, colour=display_colour(viewport)))
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
-        if name not in shot.hidden:
+        if name not in shot.hidden and name not in (getattr(snap, "characters", None) or {}):  # (a character brings its own)
             st = O.strands_from_segments(segs, name=name)
             if st is not None:
                 shot.strands.append(st)
@@ -324,7 +325,9 @@ class FinalRender(QObject):
         if clip:
             from ..render.picture import video_problem
 
-            if why := video_problem(clip, g) or video_sizes(scene, rs, [f for _, f in RO.frame_pairs(rs, frames or [])], camera):
+            shown = [f for _, f in RO.frame_pairs(rs, frames or [])]
+            if why := (video_problem(clip, g) or video_sizes(scene, rs, shown, camera)
+                       or problem(lines_of(scene, shown), str(g.get("video_sound") or ""))):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
@@ -374,7 +377,8 @@ class FinalRender(QObject):
                     more["files"] = files
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
-                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}
+                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps),
+                                     "lines": lines_of(scene, [f for _, f in pairs])}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
                 O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})

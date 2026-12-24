@@ -272,19 +272,28 @@ class RenderCommands:
         return self._render_shot(frames, spp, width, height, [(camera, output)])[0]
 
     def _render_shot(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
+        """:meth:`_render_takes`, all its pictures on one graphics device."""
+        from importlib.util import find_spec
+
+        from .commands import CommandError
+
+        if find_spec("orrunrender") is None:
+            raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
+        from ..render import orrun as O
+
+        with O.one_card():
+            return self._render_takes(frames, spp, width, height, takes, numbers)
+
+    def _render_takes(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
         """One pass of the simulation, every frame rendered through each of ``takes``: [(Camera node or "" for the one in use,
         output or "" for the settings' own)]. ``numbers``: only the files with these numbers. Returns render_final's answer for each."""
         from dataclasses import replace
-
-        from importlib.util import find_spec
 
         from ..render import orrun as O
         from . import nodegraph as G
         from . import progress
         from .commands import CommandError
 
-        if find_spec("orrunrender") is None:
-            raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
         rs = self.scene.render
         over = {k: v for k, v in (("spp", spp), ("width", width), ("height", height)) if v}
         rs = replace(rs, **over)
@@ -307,6 +316,10 @@ class RenderCommands:
                 for clip, (cam, _out) in zip(clips, takes, strict=True):
                     if clip and (why := video_problem(clip, g) or video_sizes(self.scene, rs, [f for _, f in pairs], cam, width, height)):
                         raise ValueError(why)
+                from ..audio.voice.onto_video import lines_of, problem
+
+                if why := problem(lines_of(self.scene, [f for _, f in pairs]), str(g.get("video_sound") or "")):
+                    raise ValueError(why)
         except (ValueError, TypeError) as e:
             raise CommandError(str(e)) from None
         many = len(pairs) > 1
@@ -444,10 +457,12 @@ class RenderCommands:
         for t, clip in enumerate(clips):
             last = rows[t][-1]
             if clip is not None:
+                from ..audio.voice.onto_video import lines_of
                 from ..render.picture import PictureError
 
                 try:
-                    last["video"] = O.join_video(clip, stills[t], float(self.scene.settings.fps), g)
+                    last["video"] = O.join_video(clip, stills[t], float(self.scene.settings.fps), g,
+                                                 lines=lines_of(self.scene, [f for _, f in pairs]))
                 except PictureError as e:
                     raise CommandError(str(e)) from None
             n = len(rows[t])

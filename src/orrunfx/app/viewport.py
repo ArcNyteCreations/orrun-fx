@@ -650,6 +650,13 @@ class ViewportControls:
                                  for n, c in live.items()}}
         return {n: c for n, c in chars.items() if n not in self.unseen}
 
+    def hair_lines(self) -> list:
+        """[(segments, colours)] of the hair in the shot; a character posed live brings its own."""
+        snap, live = self.snapshot, getattr(self, "live_characters", None) or {}
+        cooked = (getattr(snap, "hair", None) if snap is not None else None) or {}
+        hair = {**cooked, **{n: c["hair"] for n, c in live.items() if "hair" in c}}
+        return [h for n, h in hair.items() if h is not None and n not in self.unseen]
+
     def update_compare_labels(self) -> None:
         """Labels over each half in Compare: which output it shows, or why it is empty."""
         views = self.views()
@@ -1846,8 +1853,7 @@ class Viewport(ViewportControls, QWidget):
         for live in self.shown_fields():
             c = QColor(TOKENS["geo.display"])
             self._draw_field(p, w, h, live, QColor.fromRgbF(*self.object_rgb(live.node, (c.redF(), c.greenF(), c.blueF()))))
-        snap = self.snapshot
-        for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
+        for seg, rgb in self.hair_lines():
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair
             light = eye + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
             step = max(1, len(seg) // 40_000) * 2

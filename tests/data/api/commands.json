@@ -1,5 +1,5 @@
 {
- "api": "1.19",
+ "api": "1.21",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -59,6 +59,9 @@
    "material": "required"
   },
   "acoustics_status": {},
+  "activate_object": {
+   "object": "required"
+  },
   "add_dart": {
    "at": "optional",
    "depth": "optional",
@@ -163,6 +166,12 @@
    "b_edge": "required",
    "garment": "required",
    "reverse": "optional"
+  },
+  "add_shape": {
+   "name": "optional",
+   "params": "optional",
+   "pos": "optional",
+   "type": "required"
   },
   "add_size": {
    "base": "optional",
@@ -1169,8 +1178,48 @@
   "char_validate": {
    "path": "required"
   },
+  "character_face": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "character_hair": {
+   "colour": "optional",
+   "name": "required",
+   "settings": "optional",
+   "style": "optional"
+  },
+  "character_look_at": {
+   "blink": "optional",
+   "frame": "optional",
+   "head": "optional",
+   "hold": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "target": "required"
+  },
+  "character_motion": {
+   "frame": "optional",
+   "motion": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
   "character_presets": {},
+  "character_say": {
+   "feeling": "optional",
+   "frame": "optional",
+   "language": "optional",
+   "name": "required",
+   "sound": "optional",
+   "strength": "optional",
+   "text": "optional",
+   "voice": "optional",
+   "volume": "optional"
+  },
   "character_sliders": {
+   "name": "required"
+  },
+  "character_stop_saying": {
+   "line": "required",
    "name": "required"
   },
   "character_tiers": {
@@ -1187,6 +1236,11 @@
   "clear_node_cache": {},
   "cloth_plan": {
    "preview": "optional"
+  },
+  "combine_objects": {
+   "how": "optional",
+   "object": "required",
+   "other": "required"
   },
   "compare_images": {
    "after": "required",
@@ -1467,6 +1521,10 @@
    "at": "optional",
    "max_lines": "optional"
   },
+  "duplicate_object": {
+   "move": "optional",
+   "object": "required"
+  },
   "duplicate_panel": {
    "garment": "required",
    "mirror": "optional",
@@ -1529,6 +1587,27 @@
   },
   "export_usd_layers": {
    "folder": "required"
+  },
+  "face_blink": {
+   "at": "optional",
+   "end": "optional",
+   "every": "optional",
+   "name": "required",
+   "seed": "optional",
+   "start": "optional"
+  },
+  "face_expression": {
+   "amount": "optional",
+   "expression": "required",
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
+  "face_shapes": {
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "shapes": "required"
   },
   "field_acid": {
    "at": "optional",
@@ -2094,6 +2173,11 @@
    "kind": "optional",
    "name": "required"
   },
+  "key_object": {
+   "frame": "required",
+   "object": "required",
+   "what": "optional"
+  },
   "land_draw": {
    "at": "optional",
    "mark": "optional",
@@ -2180,15 +2264,19 @@
   "list_cameras": {
    "frame": "optional"
   },
+  "list_character_motions": {},
   "list_effects": {},
+  "list_face_expressions": {},
   "list_fastener_styles": {},
   "list_force_presets": {},
+  "list_hairstyles": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"
   },
   "list_markers": {},
   "list_materials": {},
+  "list_objects": {},
   "list_presets": {},
   "list_pyro_presets": {},
   "list_shots": {},
@@ -2283,6 +2371,22 @@
    "sex": "optional",
    "tier": "optional"
   },
+  "new_person": {
+   "age": "optional",
+   "base_layer": "optional",
+   "eyes": "optional",
+   "face": "optional",
+   "height_m": "optional",
+   "look": "optional",
+   "name": "required",
+   "position": "optional",
+   "sex": "optional",
+   "shirt": "optional",
+   "shorts": "optional",
+   "skin_mm": "optional",
+   "tone": "optional",
+   "weight": "optional"
+  },
   "new_scene": {
    "**": "optional",
    "preset": "optional"
@@ -2308,10 +2412,27 @@
   "nurbs_points": {
    "node": "required"
   },
+  "object_collides": {
+   "friction": "optional",
+   "object": "required",
+   "on": "optional"
+  },
+  "object_look": {
+   "clear": "optional",
+   "colour": "optional",
+   "material": "optional",
+   "metallic": "optional",
+   "object": "required",
+   "roughness": "optional"
+  },
   "object_modes": {
    "material": "optional",
    "max_modes": "optional",
    "name": "required"
+  },
+  "object_place": {
+   "frame": "optional",
+   "object": "required"
   },
   "own_map_add": {
    "join": "optional",
@@ -2603,6 +2724,13 @@
    "stiffness": "optional",
    "where": "required"
   },
+  "place_object": {
+   "frame": "optional",
+   "location": "optional",
+   "object": "required",
+   "rotation": "optional",
+   "scale": "optional"
+  },
   "plan_outfit": {
    "description": "required",
    "name": "optional"
@@ -2707,6 +2835,9 @@
   "remove_marker": {
    "frame": "required"
   },
+  "remove_object": {
+   "object": "required"
+  },
   "remove_panel": {
    "garment": "required",
    "panel": "required"
@@ -2734,6 +2865,10 @@
   "remove_tack": {
    "garment": "required",
    "index": "required"
+  },
+  "rename_object": {
+   "name": "required",
+   "object": "required"
   },
   "render_final": {
    "camera": "optional",
@@ -3109,6 +3244,11 @@
    "node": "required",
    "param": "required"
   },
+  "set_fabric": {
+   "garment": "required",
+   "material": "optional",
+   "stiffness": "optional"
+  },
   "set_fastener": {
    "at": "optional",
    "color": "optional",
@@ -3270,6 +3410,11 @@
    "source": "required",
    "target": "required"
   },
+  "show_object": {
+   "object": "required",
+   "render": "optional",
+   "view": "optional"
+  },
   "sim_health": {},
   "sim_report": {},
   "skel_export": {
@@ -3352,6 +3497,14 @@
    "name": "optional",
    "threshold": "optional",
    "width": "optional"
+  },
+  "transform_object": {
+   "frame": "optional",
+   "move": "optional",
+   "object": "required",
+   "pivot": "optional",
+   "scale": "optional",
+   "turn": "optional"
   },
   "transform_panel": {
    "flip": "optional",

@@ -437,6 +437,11 @@ except the release tag (only when every blocker is green). Nobody runs gates by 
 Three judges (a Blender veteran, a film art director and a storyteller's view) read the code and docs; they did not
 run the app. Nothing here is scheduled until the owner picks it. Order is the panel's merged ranking.
 
+**Picked by the owner, Dec 23, 8:29 PM Pacific: one short test clip.** A dressed girl stands, looks up and says one line
+with sound. Built as app features ([PEOPLE.md](../PEOPLE.md), plan [talking-character.md](../plans/talking-character.md)):
+it covers the part of gaps 1, 2, 3, 4 and 5 that the clip needs. Still open there: outfits on any character, long hair,
+"walk to" and the like, sound while the timeline plays, and buttons in the app.
+
 1. **Dressed people:** a clothes and hair tray on any character (`dress` exists as a command with no app button).
 2. **Children:** an age setting for the body.
 3. **Faces:** expressions, blinking, eye aim, lip-sync from a voice file.
