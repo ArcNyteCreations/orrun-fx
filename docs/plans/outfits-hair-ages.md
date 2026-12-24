@@ -11,7 +11,7 @@ nothing to sew, simulate or groom. Colour and fabric are one choice each.
 1. **Ages.** `new_person` at any age is as tall as people that age are, with a head of the published share of that height.
    `list_ages` names ready ages (toddler to elder); `change_person` gives an existing person another age, weight, face or
    colours and keeps their clothes, hair and animation.
-2. **Outfits.** `character_outfit(name, outfit, colours, fabrics, settings)`: ready sets of pieces (tops, trousers, skirts, dresses, robes,
+2. **Outfits.** `character_outfit(name, outfit, colours, fabrics, fit, without, pieces)`: ready sets of pieces (tops, trousers, skirts, dresses, robes,
    cloaks, belts, shoes, boots), each cut from the body it goes on, any piece recoloured, changed, added or left out.
    On people from `new_person`, creator bodies and imported bodies with our skeleton.
 3. **Hair.** More styles for `character_hair`, long ones included, which rest on the shoulders as the head turns; beards and
@@ -42,9 +42,18 @@ These are averages from published tables; no scan of a child and nobody's own me
 - It is not the cloth solver: no swing or fluttering. `dress` still makes sewn, simulated clothes on imported bodies.
 
 ## Blender's settings for this area, and ours
-Blender has no clothes, hairstyle or age presets of its own. Its pieces are Cloth (unchanged here, `docs/CLOTH.md`), Solidify (`thickness`),
-Shrinkwrap offset (`ease`), Data Transfer of weights (automatic), hair curves (length, density, clump, curl, noise, profile: `length`,
-`count`, `clump`, `curl`, `wave`, `volume`). Not here: combing these styles by hand, painting a fabric pattern on an outfit.
+Blender has no clothes, hairstyle or age presets of its own. The parts it has for making them:
+
+| Blender | Here |
+| --- | --- |
+| Cloth simulation | not on a ready outfit; the cloth solver and `dress` are unchanged (`docs/CLOTH.md`) |
+| Shrinkwrap offset | `ease`, and the outfit's `fit` |
+| Data Transfer of weights | automatic |
+| Solidify thickness | fixed: hems are folded in, not a setting |
+| Hair length, count (density), curl, wave, profile | `length`, `count`, `curl`, `wave`, `volume` |
+| Hair clump, noise, frizz | built into each style, not settings |
+| Combing hair by hand | not on these styles |
+| Fabric patterns painted or mapped on cloth | not on an outfit; one colour a piece |
 
 ## Acceptance
 - **A1** height within 1 % of the CDC median at 2 to 20 years, both sexes; heads tall within 0.35 of each row of the published table.
@@ -57,3 +66,18 @@ Shrinkwrap offset (`ease`), Data Transfer of weights (automatic), hair curves (l
   shoulders when the head turns 60 degrees.
 - **H2** a beard grows on the jaw, cheeks and lip only, and rides the jaw.
 - **P** a fresh check against this file; dressed test pictures looked at.
+
+## Results (2026-12-24)
+All 16 outfits on ages 3, 8, 14, 30 and 75, both sexes, in five poses (800 cases), share of cloth points over 1 mm inside drawn skin:
+
+| Pose | Worst | Cases at or over the limit |
+| --- | --- | --- |
+| At rest (limit 0.1 %) | 0.17 %, evening gown on a man of 30 | 4 of 160 |
+| Sitting (0.5 %) | under 0.5 % | 0 of 160 |
+| Arms raised (0.5 %) | 0.55 %, evening gown on a man of 75 | 2 of 160 |
+| Walk stride (0.5 %) | 1.64 %, T-shirt and shorts at 3 | 28 of 160 |
+| Arms hanging close (0.5 %) | 2.04 %, T-shirt and shorts at 3 | 33 of 160 |
+
+**O1 and O2 are missed in those 67 cases.** In the walk and hanging-arm cases looked at one by one (ages 3, 30 and 75), nearly all of it is a bare
+arm pressed against the side of the clothes: the body's own arm and trunk overlap in those poses too, undressed, because nothing makes them give
+way. The arm covers the cloth there. The few cases at rest are the gown and the summer dress on men.

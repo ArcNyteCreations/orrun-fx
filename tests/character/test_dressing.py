@@ -331,11 +331,11 @@ def test_change_person_keeps_what_was_not_said(scene, monkeypatch):
 def test_clothes_go_out_with_the_skeleton(scene):
     from orrunfx.interchange.gather import gather
 
-    scene.character_outfit("Man", "shirt and trousers", colours={"shirt": "red"})
+    scene.character_outfit("Man", "shirt and trousers", colours={"top": "red"})
     scene.step(1)
     doc = gather(scene, bones=True)
     by = {n.name: n for n in doc.nodes}
     whole = scene.sim.solvers["character"].skin_faces("Man")[0]
     assert len(by["Man_skin"].data.counts) < len(whole) and by["Man_skin"].data.skin is not None
-    red = next(m for m in doc.materials if m.name == "Man.shirt")
+    red = next(m for m in doc.materials if m.name == "Man.top")
     assert red.colour[0] > 2 * red.colour[1]
