@@ -44,6 +44,15 @@ def test_every_cloth_tool_is_an_icon_in_the_column(app, size):
     w.close()
 
 
+def test_a_verb_shows_its_tools_at_once(app):
+    """Not at the frame's next tick, up to 200 ms later (issues 704, 705: a fast machine asked before it came)."""
+    w = _window(app, 1440, 900, "Animate")
+    w._stage_timer.stop()
+    w._stage_verb("Dress")
+    assert set(w.shelf.order("Cloth")) <= set(w.stage.tool_buttons)
+    w.close()
+
+
 def test_an_icon_does_what_the_shelf_button_does(app):
     w = _window(app, 1440, 900, "Dress")
     hit = []

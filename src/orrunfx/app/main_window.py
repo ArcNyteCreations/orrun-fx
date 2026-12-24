@@ -9387,6 +9387,7 @@ class MainWindow(QMainWindow):
         if said and before:  # the first verb of a session opens drawers into an empty frame: nothing vanished
             self.notice(f"{name}: " + " · ".join(said), 5000)
         self._refresh_handles()  # the Light verb shows the picked lamp's handle; leaving it hides it
+        self._stage_sync()  # the column shows this verb's tools at once, not at the frame's next tick
 
     # -- benches (Stage with benches, bible v3): each verb remembers its pinned frame -----------------------
     def _verb_for(self, workspace: str):
