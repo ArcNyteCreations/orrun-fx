@@ -83,7 +83,10 @@ def test_places_are_picture_tiles_that_open(app, tmp_path):
             t = scr.new_buttons[key]
             assert t.isVisible() and not t.icon().isNull() and PLACES[key].label in t.toolTip()
             assert scr.card.rect().contains(t.mapTo(scr.card, t.rect().bottomRight()))
-            assert max(map(t.fontMetrics().horizontalAdvance, t.text().split("\n"))) <= t.width(), key  # the whole name shows
+            wide = t.fontMetrics().horizontalAdvance
+            assert max(map(wide, t.text().split("\n"))) <= t.width(), key  # nothing runs over the edge
+            if max(map(wide, t.lines)) <= t.width() - 6:  # Windows test machines draw in a font too wide for this
+                assert " ".join(t.text().split()) == PLACES[key].label  # the whole name shows
         scr.new_buttons["cottage_interior"].click()
         app.processEvents()
         assert not scr.isVisible() and w.preset == "cottage_interior" and "hearth" in w.engine.scene.graph["nodes"]

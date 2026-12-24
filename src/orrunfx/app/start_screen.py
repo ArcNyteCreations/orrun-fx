@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPixmap,
+    QShowEvent,
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
@@ -234,11 +235,19 @@ class _PlaceTile(QToolButton):
             pm = pm.scaled(*PLACE_SIZE, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
             self.setIcon(pm.copy(0, 0, *PLACE_SIZE))
         words = label.split()  # on two lines: five tiles stand beside each other
-        self.setText("\n".join(filter(None, (" ".join(words[:(len(words) + 1) // 2]), " ".join(words[(len(words) + 1) // 2:])))))
+        half = (len(words) + 1) // 2
+        self.lines = [t for t in (" ".join(words[:half]), " ".join(words[half:])) if t]
+        self.setText("\n".join(self.lines))
         self.setToolTip(f"{label}: {about}")
         self.setAccessibleName(label)
         self.setFixedSize(PLACE_SIZE[0] + 10, PLACE_SIZE[1] + 2 * self.fontMetrics().lineSpacing() + 24)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def showEvent(self, e: QShowEvent) -> None:
+        """With a wide font a line is cut with dots, never by the tile's edge (the whole name is in the tooltip)."""
+        m = self.fontMetrics()
+        self.setText("\n".join(m.elidedText(t, Qt.TextElideMode.ElideRight, self.width() - 6) for t in self.lines))
+        super().showEvent(e)
 
 
 class StartScreen(QWidget):
