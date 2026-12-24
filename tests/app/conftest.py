@@ -35,15 +35,17 @@ def _free_windows_made_here():
         return
     app = QApplication.instance()
     before = {id(w) for w in app.topLevelWidgets()} if app else set()
-    yield
-    app = QApplication.instance()
-    if app is None:
-        return
     was = gc.isenabled()
-    # Python collects on whichever thread allocates: a node preview or a flesh worker would take the closed windows' Qt
-    # objects apart off the GUI thread, which segfaults now and then (test_node_look, 2026-12-23). They wait for this thread.
+    # Python collects on whichever thread allocates: a node preview or a flesh worker would take a dropped window's Qt
+    # objects apart off the GUI thread, which segfaults now and then. So nothing is collected on its own from before the
+    # test: turning it off only at the teardown came too late for a collection a worker had already begun, and then
+    # gc.collect() here returns at once and does nothing (test_node_look, 2026-12-23 and 24).
     gc.disable()
     try:
+        yield
+        app = QApplication.instance()
+        if app is None:
+            return
         new = [w for w in app.topLevelWidgets() if id(w) not in before]
         for w in new:
             timer = getattr(w, "play_timer", None)
