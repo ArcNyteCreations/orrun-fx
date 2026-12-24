@@ -42,3 +42,20 @@ sun's Volume Scatter factor (the render says so when one is set), the stage UI, 
    behind it, and its darkest tenth is darker (numbers in *As built*).
 5. The other 28 presets build byte for byte what they built.
 6. Library pictures for the places and the four presets are real renders of them.
+
+## As built (2026-12-24)
+
+Lights, on the Library's plaster forms (480 x 320, 64 samples; mean display brightness of the ball and cone over that of what is behind
+them; the darkest tenth):
+
+| Preset | Subject / behind, before | after | Darkest tenth, before | after |
+|---|---|---|---|---|
+| God rays | 1.36 | 2.04 | 0.25 | 0.08 |
+| Stage beams | 1.75 | 2.49 | 0.12 | 0.10 |
+| Sci-fi hangar | 1.41 | 2.03 | 0.17 | 0.13 |
+| Stormy | 0.94 | 1.33 | 0.46 | 0.23 |
+
+- `cottage_interior`, `cave`, `old_ruin` and `night_lake` build their things as nodes in one edit; `mountain_morning` is the terrain,
+  rock and plant commands alone. Every place's nodes are laid out in columns towards the picture.
+- Reeds at the lake are scattered things, not a plant community: the lake is a sheet, so the ground there does not count as wet.
+- The lake, the pool and the terrain are separate: raising the water is moving one grid.
