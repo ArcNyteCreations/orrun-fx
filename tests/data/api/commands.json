@@ -1,5 +1,5 @@
 {
- "api": "1.16",
+ "api": "1.18",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -398,6 +398,18 @@
   "capture_view": {
    "path": "optional",
    "width": "optional"
+  },
+  "change_person": {
+   "age": "optional",
+   "eyes": "optional",
+   "face": "optional",
+   "height_m": "optional",
+   "look": "optional",
+   "name": "required",
+   "sex": "optional",
+   "skin_mm": "optional",
+   "tone": "optional",
+   "weight": "optional"
   },
   "char_add_muscle": {
    "blend_radius": "optional",
@@ -1169,8 +1181,64 @@
   "char_validate": {
    "path": "required"
   },
+  "character_face": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "character_facial_hair": {
+   "beard": "optional",
+   "brows": "optional",
+   "colour": "optional",
+   "length": "optional",
+   "name": "required"
+  },
+  "character_hair": {
+   "colour": "optional",
+   "name": "required",
+   "settings": "optional",
+   "style": "optional"
+  },
+  "character_look_at": {
+   "blink": "optional",
+   "frame": "optional",
+   "head": "optional",
+   "hold": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "target": "required"
+  },
+  "character_motion": {
+   "frame": "optional",
+   "motion": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
+  "character_outfit": {
+   "colours": "optional",
+   "fabrics": "optional",
+   "fit": "optional",
+   "name": "required",
+   "outfit": "optional",
+   "pieces": "optional",
+   "without": "optional"
+  },
   "character_presets": {},
+  "character_say": {
+   "feeling": "optional",
+   "frame": "optional",
+   "language": "optional",
+   "name": "required",
+   "sound": "optional",
+   "strength": "optional",
+   "text": "optional",
+   "voice": "optional",
+   "volume": "optional"
+  },
   "character_sliders": {
+   "name": "required"
+  },
+  "character_stop_saying": {
+   "line": "required",
    "name": "required"
   },
   "character_tiers": {
@@ -1518,6 +1586,27 @@
   },
   "export_usd_layers": {
    "folder": "required"
+  },
+  "face_blink": {
+   "at": "optional",
+   "end": "optional",
+   "every": "optional",
+   "name": "required",
+   "seed": "optional",
+   "start": "optional"
+  },
+  "face_expression": {
+   "amount": "optional",
+   "expression": "required",
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
+  "face_shapes": {
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "shapes": "required"
   },
   "field_acid": {
    "at": "optional",
@@ -2150,20 +2239,25 @@
    "folder": "optional",
    "ref": "optional"
   },
+  "list_ages": {},
   "list_assets": {},
   "list_bricks": {},
   "list_cameras": {
    "frame": "optional"
   },
+  "list_character_motions": {},
   "list_effects": {},
+  "list_face_expressions": {},
   "list_fastener_styles": {},
   "list_force_presets": {},
+  "list_hairstyles": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"
   },
   "list_markers": {},
   "list_materials": {},
+  "list_outfits": {},
   "list_presets": {},
   "list_pyro_presets": {},
   "list_shots": {},
@@ -2256,6 +2350,22 @@
    "seed": "optional",
    "sex": "optional",
    "tier": "optional"
+  },
+  "new_person": {
+   "age": "optional",
+   "base_layer": "optional",
+   "eyes": "optional",
+   "face": "optional",
+   "height_m": "optional",
+   "look": "optional",
+   "name": "required",
+   "position": "optional",
+   "sex": "optional",
+   "shirt": "optional",
+   "shorts": "optional",
+   "skin_mm": "optional",
+   "tone": "optional",
+   "weight": "optional"
   },
   "new_scene": {
    "**": "optional",

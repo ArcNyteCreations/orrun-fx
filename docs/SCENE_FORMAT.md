@@ -58,6 +58,7 @@ Every `.orrun` file starts with its format:
 | 33 | Cameras ([CAMERAS.md](CAMERAS.md)): camera nodes and wires, `render.active_camera` (the Camera node in use), `render.options` and `render.viewing` (only what differs from the defaults), a render camera's `lens`. Renders now obey the object settings that decide which rays see an object, holdout, shadow catcher and "in renders"; older files stored those while nothing read them, so they are cleared on opening and the shot renders as it did |
 | 34 | `settings.tight_beds`: sand cannot creep out at a tank's corners, and an empty cell inside wet sand is not taken for air. Older files get it off: their sand lies as it was saved |
 | 35 | People ([PEOPLE.md](PEOPLE.md)): `characters[].speech` (the lines a character says: name, sound file, start frame, volume, text), `characters[].hairstyle` (a style and its numbers) and `face:` channels in `channels` and `layers`. Older files have none |
+| 36 | Ready outfits ([PEOPLE.md](PEOPLE.md)): `characters[].outfit` (an outfit's name and the choices made: colours, fabrics, fit, pieces changed or left out), and in `characters[].hairstyle` more styles, `curl`, `beard`, `beard_length` and `brows`. Older files have none |
 
 ## Node versions
 

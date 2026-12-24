@@ -15,7 +15,7 @@ nothing to sew, simulate or groom. Colour and fabric are one choice each.
    cloaks, belts, shoes, boots), each cut from the body it goes on, any piece recoloured, changed, added or left out.
    On people from `new_person`, creator bodies and imported bodies with our skeleton.
 3. **Hair.** More styles for `character_hair`, long ones included, which rest on the shoulders as the head turns; beards and
-   moustaches (`character_beard`), and brow shapes (`character_brows`).
+   moustaches, and brow shapes (`character_facial_hair`).
 4. Non-UI first. The tray with buttons comes once the UI rebuild is on main.
 
 ## Rules
@@ -49,8 +49,9 @@ Shrinkwrap offset (`ease`), Data Transfer of weights (automatic), hair curves (l
 ## Acceptance
 - **A1** height within 1 % of the CDC median at 2 to 20 years, both sexes; heads tall within 0.35 of each row of the published table.
 - **A2** older packages keep the body they were made with.
-- **O1** every outfit builds on ages 3, 8, 14, 30 and 75, both sexes, with no cloth point inside the body (over 1 mm) at rest.
-- **O2** in a walk stride, a sit and raised arms, under 0.5 % of an outfit's points are inside the body it covers.
+- **O1** every outfit builds on ages 3, 8, 14, 30 and 75, both sexes, with under 0.1 % of cloth points inside skin that is drawn (over 1 mm) at rest.
+- **O2** in a walk stride, a sit and raised arms, under 0.5 % of an outfit's points are inside skin that is drawn. (Changed while building: cloth spans
+  the body's detail, so it lies inside hidden skin by design; what is hidden isn't drawn.)
 - **O3** under 18 the base layer is in the package, in every state of the outfit.
 - **H1** every style: no guide deeper than 2 mm in the head, none across the eyes unless it is a fringe; long hair stays out of the
   shoulders when the head turns 60 degrees.

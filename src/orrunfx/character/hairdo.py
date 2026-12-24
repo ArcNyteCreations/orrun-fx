@@ -38,6 +38,7 @@ STYLES = {  # length: of a hair for the short ones and what is tied, else how fa
 }
 for _s in STYLES.values():
     _s.setdefault("curl", 0.0)
+PINNED = ("bun", "buzz cut")  # goes with the head as it is
 CUT = ("short", "buzz cut", "crew cut", "side part", "slicked back", "pixie", "short curls", "afro")  # short all over
 # where tied hair is gathered: (to the side, back from the ears, over the eyes), in eye-to-crown heights
 TIED = {"ponytail": (0.0, 1.0, 0.62), "low ponytail": (0.0, 0.86, -0.28), "pigtails": (0.72, 0.42, 0.12), "bun": (0.0, 0.92, 0.72)}
@@ -298,9 +299,15 @@ def _tie(roots, m: Marks, surface, s: dict, rng) -> np.ndarray:
     steps = 14
     path = [roots]
     lift = 0.03 * T * s["volume"]
-    for k in range(1, steps + 1):  # over the head: straight for the tie, held on the surface
+    middle = np.array([0.0, m.ear[1], m.eye[2] + 0.2 * T])
+    a, c = roots - middle, tie - middle
+    ra, rc = np.linalg.norm(a, axis=1), np.linalg.norm(c, axis=1)
+    a, c = a / ra[:, None], c / rc[:, None]
+    angle = np.arccos(np.clip((a * c).sum(1), -0.98, 0.9999))[:, None]
+    for k in range(1, steps + 1):  # round the head the short way, held on the surface
         t = k / steps
-        p = roots + t * (tie - roots)
+        way = _unit(np.sin((1 - t) * angle) * a + np.sin(t * angle) * c)
+        p = middle + (1.1 * ((1 - t) * ra + t * rc))[:, None] * way
         d, nn, on = surface.query(p)
         out = on + (0.006 * T + lift * np.sin(np.pi * min(t, 1.0)) ** 0.7) * nn
         path.append(out if k < steps else tie + 0.018 * T * rng.standard_normal((G, 3)))
@@ -558,6 +565,10 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
             i, j = np.unique(low, return_inverse=True)
             whole = MeshSurface(coarse[i], j.reshape(-1, 3))
         guides = _trace(g_root, m, whole, s, rng)
+        for on in (whole, surface):  # evening the points out along a guide cut corners through the head
+            q = guides[:, 1:].reshape(-1, 3)
+            deep, out, _ = on.query(q)
+            guides[:, 1:] = (q + (np.maximum(0.004 * m.tall - deep, 0.0) * (deep > -0.25 * m.tall))[:, None] * out).reshape(GUIDES, N - 1, 3)
         roots = rooted(s["count"])
         # the guides near a hair's root that go its way, so none is torn over the parting
         dist, near = cKDTree(g_root).query(roots, k=6)
@@ -620,7 +631,7 @@ class Mover:
         self.hairdo, self.fps = hairdo, float(fps)
         self.unbind = np.linalg.inv(bind)
         self.solver = None
-        if hairdo.has_hair:
+        if hairdo.has_hair and hairdo.settings["style"] not in PINNED:
             self._solver(gravity, device)
 
     def _solver(self, gravity, device) -> None:
@@ -675,7 +686,7 @@ class Mover:
                 trees.append((cKDTree(p[on]), p[on], n[on]))
         long = np.linalg.norm(np.diff(x, axis=1), axis=2)
         x = np.array(x, float)
-        for _ in range(3):
+        for turn in range(4):
             q = x[:, 3:].reshape(-1, 3)
             for tree, p, n in trees:
                 far, i = tree.query(q, distance_upper_bound=0.05)
@@ -683,6 +694,8 @@ class Mover:
                 up = np.einsum("ij,ij->i", q[hit] - p[i[hit]], n[i[hit]])
                 q[hit] += np.maximum(OFF_BODY - up, 0.0)[:, None] * n[i[hit]]
             x[:, 3:] = q.reshape(x[:, 3:].shape)
+            if turn == 3:
+                break
             for k in range(1, x.shape[1]):
                 x[:, k] = x[:, k - 1] + long[:, k - 1, None] * _unit(x[:, k] - x[:, k - 1])
         return x

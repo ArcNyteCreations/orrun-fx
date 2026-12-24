@@ -558,7 +558,7 @@ def skirt(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     near = _blend_weights(b, x, 48, b.arm > 0.2)
     got.weights[: len(x)] = (1 - top) * near + top * got.weights[: len(x)]
     got.weights[len(x):] = got.weights[_rim(rows, m, closed)]
-    got.loose = _smooth((hip + 0.05 * b.size - x[:, 2]) / (0.1 * b.size))
+    got.loose = _smooth((z0 - x[:, 2]) / (0.07 * b.size))
     return got
 
 
@@ -790,7 +790,7 @@ class Outfit:
             h = np.concatenate([piece.points, np.ones((len(piece.points), 1))], 1)
             x = np.einsum("nk,nkab,nb->na", jw, m[ji], h, optimize=True)
             if piece.loose is not None:
-                x = self._clear(piece, x, np.asarray(world, float))
+                x = self._clear(i, x, np.asarray(world, float))
             if moved is not None:
                 x = x + moved(i)
             out.append((x + np.asarray(offset, float)).astype(np.float32))
@@ -817,33 +817,49 @@ class Outfit:
 
         self.strong = [strongest(np.asarray(p.weights, float)) for p in self.pieces]
 
-    def _clear(self, piece: Made, x: np.ndarray, world: np.ndarray) -> np.ndarray:
-        """Hanging cloth out of the legs and arms."""
+    def _clear(self, i: int, x: np.ndarray, world: np.ndarray) -> np.ndarray:
+        """Hanging cloth ``i`` out of the legs and arms, what is next to it going along."""
+        piece = self.pieces[i]
         n = piece.outer
-        y = x[:n].copy()
-        room = 0.012 * np.linalg.norm(self.bind[self.names.index("c_neck"), :3, 3] - self.bind[self.names.index("root"), :3, 3]) / 0.5
-        for _ in range(2):
-            for a, b, ra, rb in self.capsules:
-                p, q = world[self.names.index(a), :3, 3], world[self.names.index(b), :3, 3]
+        rim, spread = self._hanging(i)
+        size = np.linalg.norm(self.bind[self.names.index("c_neck"), :3, 3] - self.bind[self.names.index("root"), :3, 3])
+        inside = sum(p.loose is not None for p in self.pieces[:i])  # the skirts it hangs over
+        room = (0.014 + 0.008 * inside) * size / 0.5
+        limbs = [(world[self.names.index(a), :3, 3], world[self.names.index(b), :3, 3], ra, rb) for a, b, ra, rb in self.capsules]
+        x0, y = x[:n], x[:n].copy()
+        for turn in range(ROUNDS):
+            for p, q, ra, rb in limbs:
                 u = q - p
                 t = np.clip((y - p) @ u / max(u @ u, 1e-12), 0.0, 1.0)
                 d = y - (p + t[:, None] * u)
                 far = np.linalg.norm(d, axis=1)
                 short = np.maximum((1 - t) * ra + t * rb + room - far, 0.0) * piece.loose
                 y += (short / np.maximum(far, 1e-6))[:, None] * d
-        shift = y - x[:n]
+            if turn == 0 and np.abs(y - x0).max(initial=0.0) < 1e-5:
+                return x
+            if turn < ROUNDS - 1:
+                move = y - x0
+                for _ in range(4):
+                    move = 0.4 * move + 0.6 * (spread @ move)
+                y = x0 + move * np.minimum(4.0 * piece.loose, 1.0)[:, None]
         x = x.copy()
-        rim = self._rims[id(piece)] if id(piece) in self._rims else None
-        if rim is None:
-            rim = _nearest(piece)
-            self._rims[id(piece)] = rim
+        x[n:] += (y - x0)[rim]
         x[:n] = y
-        x[n:] += shift[rim]
         return x
 
-    @property
-    def _rims(self) -> dict:
-        return self.__dict__.setdefault("_kept_rims", {})
+    def _hanging(self, i: int):
+        """(the outside point by each folded-in one, the mean of each outside point's neighbours as a matrix)"""
+        import scipy.sparse as sp
+
+        kept = self.__dict__.setdefault("_kept", {})
+        if i not in kept:
+            piece = self.pieces[i]
+            n = piece.outer
+            t = piece.tris[(piece.tris < n).all(1)]
+            e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+            m = sp.csr_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n))
+            kept[i] = _nearest(piece), sp.diags(1.0 / np.maximum(np.asarray(m.sum(1)).ravel(), 1.0)) @ m
+        return kept[i]
 
 
 @dataclass
@@ -869,11 +885,12 @@ class OutfitPose:
         return out
 
 
+ROUNDS = 4  # of pushing hanging cloth out of the limbs
 TRIM = {"shoes": ("sole", "rubber", (0.045, 0.04, 0.036)), "belt": ("buckle", "brass", (0.72, 0.52, 0.22))}
 
 
 def _capsules(b: Body) -> list:
-    """Limbs as tapered capsules: radii are the median distance of the limb's skin from its line."""
+    """Limbs as tapered capsules: radii reach most of the limb's skin from its line."""
     out = []
     for s in "lr":
         for a, c, t, share in (("upleg", "lowleg", b.down_leg, b.arm < 0.3), ("lowleg", "foot", b.down_leg - 1.0, b.arm < 0.3),
@@ -886,7 +903,7 @@ def _capsules(b: Body) -> list:
                 near = mine & (np.abs(t - at) < 0.08)
                 x = b.points[near]
                 d = x - (p + np.clip((x - p) @ u / (u @ u), 0, 1)[:, None] * u)
-                r.append(float(np.median(np.linalg.norm(d, axis=1))) if near.any() else 0.03 * b.scale)
+                r.append(float(np.quantile(np.linalg.norm(d, axis=1), 0.85)) if near.any() else 0.03 * b.scale)
             out.append((f"{s}_{a}", f"{s}_{c}", *r))
     return out
 
