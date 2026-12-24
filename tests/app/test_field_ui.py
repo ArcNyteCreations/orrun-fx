@@ -283,3 +283,30 @@ def test_the_bevel_tools_switch_between_round_and_chamfer(app, window):
     assert v.field_kind == "bevel"
     with pytest.raises(ValueError):
         window.set_bevel_mode("wavy")
+
+
+def test_a_click_takes_the_nearest_mesh_whichever_object_is_displayed(app):
+    """The displayed object's mesh used to win over a mesh in front of it (code review of PR 707, 2026-12-24)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from orrunfx.app.viewport import ViewportControls
+
+    def sheet(z, label, shapes=None):
+        pts = np.array([[-1.0, -1.0, z], [3.0, -1.0, z], [-1.0, 3.0, z]])
+        return SimpleNamespace(points=pts, tris=np.array([[0, 1, 2]]), label=label, tri_shape=shapes)
+
+    o, down = np.array([0.0, 0.0, 5.0]), np.array([0.0, 0.0, -1.0])
+
+    def at(displayed, other, near=None, locked=()):
+        v = SimpleNamespace(overlay_display=displayed, overlay_effects=(other,), overlay_field=None,
+                            _node_locked=lambda node, skip: node in skip)
+        return ViewportControls._mesh_at(v, o, down, near, locked)
+
+    low, high = sheet(0.0, "hull_mesh", ["hull"]), sheet(2.0, "cube")
+    assert at(low, high) == ("cube", 3.0)  # in front of the displayed one
+    assert at(sheet(3.0, "hull_mesh", ["hull"]), high) == ("hull", 2.0)  # the displayed one in front: the shape in it
+    assert at(low, high, locked=("cube",)) == ("hull", 5.0)  # a locked one lets the click through
+    assert at(low, high, near=1.0) == (None, 1.0)  # a scene object is nearer than both
+    assert at(sheet(3.0, "hull_mesh", ["bounds"]), high) == ("hull_mesh", 2.0)  # no shape is named: the whole object
