@@ -199,6 +199,7 @@ def test_a_line_sounds_at_its_frame(scene, tmp_path):
 
 
 def test_the_video_has_the_line(scene, tmp_path):
+    pytest.importorskip("orrunrender")
     av = pytest.importorskip("av")
     from orrunfx.audio.voice.onto_video import lines_of
     from orrunfx.render.orrun import _write_png, join_video
@@ -362,3 +363,33 @@ def test_folded_sheets_keep_their_edges():
     p = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [1, 0, 1], [1, 1, 1.0]])
     q, n = creased(p, [[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2]])
     assert len(q) == 12 and np.allclose(np.abs(n[:6]), [0, 0, 1]) and np.allclose(np.abs(n[6:]), [1, 0, 0])
+
+
+def test_no_hair_in_the_nape_when_she_looks_up(scene):
+    from scipy.spatial import KDTree
+
+    scene.character_hair("Girl", "bob")
+    scene.character_motion("Girl", "stand", seconds=3)
+    scene.character_look_at("Girl", [0.7, -3.0, 3.0], frame=5, seconds=0.5)
+    scene.step(40)
+    so = scene.sim.solvers["character"]
+    run, hair = so.runs[0], so.hair("Girl")
+    ids, _tris = run.hair.hairdo.neck
+    skin = so.skin_mesh("Girl")[0].astype(float)
+    h = hair.hairdo
+    p = ((h.guides + hair.guides) @ hair.head[:3, :3].T + hair.head[:3, 3])[:, 2:].reshape(-1, 3)
+    p = p[KDTree(skin[ids]).query(p, distance_upper_bound=0.015)[0] < 0.015]
+    assert len(p) > 100
+    t = np.asarray(so.skin_faces("Girl")[1]).reshape(-1, 3)
+    t = t[(np.abs(skin - p.mean(0)) < 0.25).all(1)[t].all(1)]
+    used, small = np.unique(t, return_inverse=True)
+    d = MeshSurface(skin[used], small.reshape(-1, 3)).query(p)[0]  # to the skin itself: 8 % are inside without the push
+    assert np.mean(d < -1e-3) < 0.01 and d.min() > -5e-3
+    assert hair.segments()[0].shape[1] == 3
+
+
+def test_a_child_changed_after_the_check_is_still_dressed(tmp_path):
+    s = P.Spec(age=10)
+    object.__setattr__(s, "base_layer", False)
+    with pytest.raises(ValueError):
+        P.build("x", s, tmp_path, look=False)

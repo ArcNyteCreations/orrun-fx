@@ -106,12 +106,12 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
             pick = sel[np.linspace(0, len(sel) - 1, min(len(sel), 4000)).astype(int)]
             c = _read(m.colour, look.uv[pick])[:, 0]
             P, feat = SS.cached_grid()
-            from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+            from scipy.spatial import KDTree  # ty: ignore[missing-module-member]
 
             near = np.array([SKIN_LIGHT, 1.0, 1.0, 1.0])
             lab = np.c_[SS.srgb_to_lab(c), np.zeros(len(c))]
-            d, _ = cKDTree(feat * near).query(lab * near, workers=-1)
-            _d, fit = cKDTree(feat).query(lab, workers=-1)  # as the bake fits it
+            d, _ = KDTree(feat * near).query(lab * near, workers=-1)
+            _d, fit = KDTree(feat).query(lab, workers=-1)  # as the bake fits it
             off = float(np.median(lab[:, 0] - feat[fit, 0]))
             if np.median(d) > SKIN_FIT_DE:
                 skin = False
@@ -398,7 +398,7 @@ class BodyLook:
 
     def _bare(self, k: int, shell, hidden: np.ndarray) -> np.ndarray:
         """Which of part ``k``'s shell is not under clothes (``hidden``: (P,) body points that are)."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         key = (k, hash(hidden.tobytes()))
         if key not in self._bared:
@@ -406,7 +406,7 @@ class BodyLook:
                 self._bared.clear()
             mid = np.asarray(shell.rest_shell, float)[shell.tets].mean(1)
             ids = self.arrays[f"ids{k}"]
-            self._bared[key] = ~hidden[ids[cKDTree(self.rest[ids]).query(mid, workers=-1)[1]]]
+            self._bared[key] = ~hidden[ids[KDTree(self.rest[ids]).query(mid, workers=-1)[1]]]
         return self._bared[key]
 
     def posed_parts(self, posed: np.ndarray, shell_map, hidden=None) -> list[tuple[str, str, Any, Any]]:

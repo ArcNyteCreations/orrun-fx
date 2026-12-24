@@ -74,6 +74,7 @@ N = 18  # points on a guide and on a film hair
 BEARD_VIEW = 4_000
 VIEW = 5_000  # hairs the viewport draws
 OFF_BODY = 6e-3  # metres from the shoulders' skin or cloth to the guides on them
+DEEP, CLEAR = 0.02, 0.001  # [m] how deep in the neck a guide is still found, how far off the skin it is put
 CARRIERS = 10  # skin points that carry a brow hair or a lash
 LASH = 0.6  # melanin a lash has at least
 GREY_AGE = 68  # brows nobody chose a colour for
@@ -191,6 +192,7 @@ class Hairdo:
     share: np.ndarray  # (F, K)
     pigment: tuple  # (melanin, redness) of the brows and lashes
     surface: tuple  # (points, triangles) of the head and neck, for the solver
+    neck: tuple  # (skin point ids, triangles into them) of the head and neck
     lash_from: int = 0  # the face hairs from here on are the lashes
     beard_from: int = 0  # and from here on the beard
 
@@ -514,7 +516,7 @@ def grow(package: str, settings: dict) -> Hairdo | None:
 
 @lru_cache(maxsize=6)
 def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
     from splatchar.package import read_character
 
     from ..hair.field import MeshSurface
@@ -547,7 +549,7 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
     reach = 1.6 * m.tall
     near_face = np.flatnonzero((np.abs(skin[:, 0]) < (reach if len(beard) else 2.2 * m.half)) & (skin[:, 1] < m.ear[1] + 0.1 * m.tall * (len(beard) > 0))
                                & (np.abs(skin[:, 2] - m.eye[2]) < (reach if len(beard) else 1.2 * m.tall)))  # fmt: skip
-    far, at = cKDTree(skin[near_face]).query(face[:, 0], k=CARRIERS)
+    far, at = KDTree(skin[near_face]).query(face[:, 0], k=CARRIERS)
     share = np.exp(-0.5 * (far / np.maximum(far.mean(1, keepdims=True), 1e-6)) ** 2)
     share /= share.sum(1, keepdims=True)
 
@@ -576,7 +578,7 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
             guides[:, 1:] = (q + (np.maximum(0.004 * m.tall - deep, 0.0) * (deep > -0.25 * m.tall))[:, None] * out).reshape(GUIDES, N - 1, 3)
         roots = rooted(s["count"])
         # the guides near a hair's root that go its way, so none is torn over the parting
-        dist, near = cKDTree(g_root).query(roots, k=6)
+        dist, near = KDTree(g_root).query(roots, k=6)
         goes = _unit(guides[:, N // 2] - guides[:, 0])
         same = np.einsum("hkc,hc->hk", goes[near], goes[near[:, 0]])
         weight = np.exp(-0.5 * (dist / (0.6 * dist[:, 2:3])) ** 2) * _step(same, 0.5, 0.9)
@@ -587,17 +589,24 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
     else:
         colour = COLOURS["grey" if spec.age >= GREY_AGE else "dark brown"]
     return Hairdo(s, guides, roots, near, weight, detail, lock, face, np.concatenate([bw, lw, dw]), near_face[at], share,
-                  colour, (sp, st), len(brows), len(face) - len(beard))  # fmt: skip
+                  colour, (sp, st), _neck(ch.body, m), len(brows), len(face) - len(beard))  # fmt: skip
+
+
+def _neck(body, m: Marks) -> tuple[np.ndarray, np.ndarray]:
+    p, t = np.asarray(body.points, float), np.asarray(body.face_indices).reshape(-1, 3)
+    near = (np.abs(p[:, 0]) < 1.1 * m.tall) & (np.abs(p[:, 2] - m.eye[2] + 0.8 * m.tall) < 0.9 * m.tall) & (p[:, 1] > m.ear[1])
+    ids, small = np.unique(t[near[t].all(1)], return_inverse=True)
+    return ids, small.reshape(-1, 3)
 
 
 def _detail(roots, guides, near, weight, m: Marks, s: dict, rng):
     """What sets a hair apart from the blend of its guides: its lock, its wave, a little frizz, a few strays."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     H = len(roots)
     u = np.linspace(0, 1, N)
     locks = roots[_spaced(roots[rng.choice(H, min(H, 12_000), replace=False)], min(1100, H // 8))] if H > 80 else roots[:1]
-    _, mine = cKDTree(locks).query(roots)
+    _, mine = KDTree(locks).query(roots)
     to_lock = locks[mine] - roots
     out = (0.62 * _step(u, 0.05, 0.9))[None, :, None] * to_lock[:, None]
     T = m.tall
@@ -684,14 +693,14 @@ class Mover:
     def _on_shoulders(self, x: np.ndarray, over: list) -> np.ndarray:
         """Guides (G, N, 3) laid on the body and clothes (``over``: (points, normals)) they would hang into, each as long as
         it was. The solver knows the head and neck only, which go with the head; the shoulders don't."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         lo, hi = x.min((0, 1)) - 0.03, x.max((0, 1)) + 0.03
         trees = []
         for p, n in over:
             on = ((p > lo) & (p < hi)).all(1)
             if on.sum() > 8:
-                trees.append((cKDTree(p[on]), p[on], n[on]))
+                trees.append((KDTree(p[on]), p[on], n[on]))
         long = np.linalg.norm(np.diff(x, axis=1), axis=2)
         x = np.array(x, float)
         for turn in range(4):
@@ -714,10 +723,11 @@ class Mover:
         a = head @ self.unbind
         guides = None
         if self.solver is not None:  # what the hair does beyond riding the head, in the head's own axes
-            x = self.solver.points()
+            x = _off_the_neck(self.solver.points(), np.asarray(skin, float)[self.hairdo.neck[0]], self.hairdo.neck[1])
+            x = x.reshape(self.hairdo.guides.shape)
             if over and self.hairdo.reaches_shoulders:
-                x = self._on_shoulders(x.reshape(self.hairdo.guides.shape), over)
-            guides = ((x - a[:3, 3]) @ a[:3, :3]).reshape(self.hairdo.guides.shape) - self.hairdo.guides
+                x = self._on_shoulders(x, over)
+            guides = (x - a[:3, 3]) @ a[:3, :3] - self.hairdo.guides
         h = self.hairdo
         r, q = rest[h.carriers], np.asarray(skin, float)[h.carriers]
         cr, cq = (h.share[..., None] * r).sum(1), (h.share[..., None] * q).sum(1)
@@ -728,6 +738,22 @@ class Mover:
         w[:, :, 2] *= flip[:, None]
         face = np.einsum("fij,fmj->fmi", w @ vt, h.face - cr[:, None]) + cq[:, None]
         return HairPose(h, a, None if guides is None else guides.astype(np.float32), face, np.asarray(offset, float))
+
+
+def _off_the_neck(x: np.ndarray, skin: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """The guides ``x`` (G, N, 3) moved out of the posed neck. The solver's body is the head and neck at rest, which a bent neck leaves."""
+    from scipy.spatial import KDTree
+
+    f = np.cross(skin[tris[:, 1]] - skin[tris[:, 0]], skin[tris[:, 2]] - skin[tris[:, 0]])
+    n = np.stack([np.bincount(tris.ravel(), f[:, k].repeat(3), len(skin)) for k in range(3)], 1)
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+    p = x[:, 2:].reshape(-1, 3)  # (the roots stay where they grow)
+    far, i = KDTree(skin).query(p, distance_upper_bound=DEEP)
+    on = np.isfinite(far)
+    up = np.einsum("ij,ij->i", p[on] - skin[i[on]], n[i[on]])
+    out = p.copy()
+    out[on] += np.maximum(CLEAR - up, 0.0)[:, None] * n[i[on]]
+    return np.concatenate([x[:, :2], out.reshape(len(x), -1, 3)], 1)
 
 
 @dataclass

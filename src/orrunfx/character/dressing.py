@@ -167,7 +167,7 @@ class DressCommands:
                       height_m: float | None = None, face: dict | None = None, tone: float | None = None, eyes: str = "",
                       skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
         """Make person ``name`` older, younger, heavier or otherwise different: ``age`` in years or by name (``list_ages``), the
-        rest as ``new_person`` takes them; what isn't given stays. A new body is made; the outfit is cut to it, and hair,
+        other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit is cut to it, and hair,
         animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
         only while the age stays. A beard goes when they get too young for one. About 15 s, and one to three minutes more
         for the look. One undo step."""

@@ -215,13 +215,13 @@ def body_of(package: str) -> Body:
     np.add.at(W, (np.arange(len(p))[:, None], np.asarray(ch.body.joint_indices)), np.asarray(ch.body.joint_weights, np.float32))
     spec = P.spec_of(package)
     if spec is not None:
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         S, quads, _corner, part = P._fine()
         d = P.data()
         body = quads[part == list(d["part_names"]).index("body")]
         q = S @ P.shape(spec)
-        far, near = cKDTree(p).query(q, k=6)
+        far, near = KDTree(p).query(q, k=6)
         k = 1.0 / np.maximum(far, 1e-5) ** 2
         k /= k.sum(1, keepdims=True)
         W = np.einsum("nk,nkj->nj", k.astype(np.float32), W[near])
@@ -238,7 +238,7 @@ def body_of(package: str) -> Body:
     if spec is not None and spec.base_layer:  # what is worn over it stays clear of it
         x = np.asarray(ch.body.points, float)
         n = vertex_normals(x, triangulate(ch.body.face_counts, ch.body.face_indices)).astype(float)
-        worn = (cKDTree(b.skin).query(x)[0] > 2.5e-4) & (x[:, 2] < joints["c_neck"][2] + 0.08 * b.size) & (x[:, 2] > joints["l_lowleg"][2])
+        worn = (KDTree(b.skin).query(x)[0] > 2.5e-4) & (x[:, 2] < joints["c_neck"][2] + 0.08 * b.size) & (x[:, 2] > joints["l_lowleg"][2])
         b.base = [(x[worn], n[worn], 2.0e-3 * b.scale)]
     return b
 
@@ -290,7 +290,7 @@ def _drop_scraps(tris: np.ndarray, n: int) -> np.ndarray:
 def layer(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     """A top or trousers. ``under``: (points, normals, gap) of the pieces it goes over."""
     import scipy.sparse as sp
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     from .person import _spreader, _umbrella
 
@@ -319,7 +319,7 @@ def layer(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     ij = np.r_[open_edge, open_edge[:, ::-1]]
     along = sp.csr_matrix((np.ones(len(ij)), (ij[:, 0], ij[:, 1])), (n, n))[rim][:, rim]
     along = sp.diags(1.0 / np.asarray(along.sum(1)).ravel()) @ along
-    tree = cKDTree(b.points)
+    tree = KDTree(b.points)
     edge = skin[rim]
     for _ in range(40):  # even hems: the open edge slides along the body until its steps are gone
         edge = 0.5 * edge + 0.5 * (along @ edge)
@@ -409,9 +409,9 @@ def _creases(b: Body, x, nrm, used, ease: float, spread, reach: float):
 
 def push_out(x: np.ndarray, over: list, k: float, spread=None, smooth: float = 0.0, rounds: int = 6) -> np.ndarray:
     """``x`` moved until it clears every (points, normals, gap) it lies right on (``k``: the body's scale)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    trees = [(cKDTree(a), a, m, g) for a, m, g in over if len(a)]
+    trees = [(KDTree(a), a, m, g) for a, m, g in over if len(a)]
     for r in range(rounds):
         if spread is not None and r % 2 == 0 and r:
             x = spread(x, smooth)
@@ -484,10 +484,10 @@ def _sheet(rows: int, sides: int, closed: bool) -> np.ndarray:
 
 
 def _blend_weights(b: Body, x: np.ndarray, k: int = 24, skip=None) -> np.ndarray:
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     ok = np.flatnonzero(~skip) if skip is not None else np.arange(len(b.points))
-    far, i = cKDTree(b.points[ok]).query(x, k=k)
+    far, i = KDTree(b.points[ok]).query(x, k=k)
     s = 1.0 / np.maximum(far, 1e-4)
     return np.einsum("nk,nkj->nj", (s / s.sum(1, keepdims=True)).astype(np.float32), b.W[ok[i]])
 
@@ -809,9 +809,9 @@ class Outfit:
     def near(self, skin: np.ndarray, k: int = 6) -> list:
         """Per piece the points of the resting ``skin`` next to each of its points, with their shares; what hangs free of the
         body takes less of its moves."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
-        tree, out = cKDTree(np.asarray(skin, float)), []
+        tree, out = KDTree(np.asarray(skin, float)), []
         for piece in self.pieces:
             far, at = tree.query(piece.points, k=k)
             share = 1.0 / np.maximum(far, 1e-3)
@@ -933,12 +933,12 @@ def _covers(b: Body, p: dict) -> np.ndarray | None:
 
 def _deep(b: Body, on: np.ndarray, margin: float = 0.022) -> np.ndarray:
     """The points of ``on`` further than ``margin`` from the body it leaves free."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     if on.all() or not on.any():
         return on.copy()
     out = on.copy()
-    out[on] = cKDTree(b.skin[~on]).query(b.skin[on], distance_upper_bound=margin * b.scale)[0] > margin * b.scale
+    out[on] = KDTree(b.skin[~on]).query(b.skin[on], distance_upper_bound=margin * b.scale)[0] > margin * b.scale
     return out
 
 
@@ -952,10 +952,10 @@ def make(package: str, settings: dict) -> Outfit | None:
 
 def _nearest(piece: Made) -> np.ndarray:
     """For each folded-in point of a piece, the outside point next to it."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     n = piece.outer
-    return cKDTree(piece.points[:n]).query(piece.points[n:])[1] if len(piece.points) > n else np.zeros(0, int)
+    return KDTree(piece.points[:n]).query(piece.points[n:])[1] if len(piece.points) > n else np.zeros(0, int)
 
 
 @lru_cache(maxsize=6)
@@ -1002,7 +1002,7 @@ def _make(package: str, stamp: int, settings: str) -> Outfit:
         arms = [i for i, name in enumerate(b.names) if name.startswith(("l_uparm", "r_uparm", "l_lowarm", "r_lowarm", "l_wrist", "r_wrist"))]
         under.append((got.points[: got.outer], n, LAYER * b.scale, got.weights[: got.outer][:, arms].sum(1)))
     ch = read_character(package)
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    hidden = _deep(b, everywhere)[cKDTree(b.skin).query(np.asarray(ch.body.points, float))[1]]
+    hidden = _deep(b, everywhere)[KDTree(b.skin).query(np.asarray(ch.body.points, float))[1]]
     return Outfit(s, made, list(ch.skeleton.joints), np.asarray(ch.skeleton.bind, float), _capsules(b), hidden)

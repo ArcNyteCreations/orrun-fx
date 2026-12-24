@@ -68,7 +68,7 @@ Orrun Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH
 runs the trained network with numpy, so users never download PyTorch for it. The weights are ours; they get
 an entry here (shipped inside the installer) in the change that first ships them.
 
-Not yet in the list, because no code uses them yet: Audio2Face-3D and the other models in the film audio
+Not yet in the list, because no code uses them yet: the other models in the film audio
 plan. Each gets an entry in the same change that starts using it.
 
 **Python tools** (`source = "python-tool"`): the audio tools pin clashing PyTorch versions, so each gets

@@ -26,6 +26,7 @@ GROWN = 18.0  # full height: on the straight line to 25 someone of 20 would stil
 SEXES = ("female", "male")
 FACES = ("african", "asian", "caucasian")
 SHIRT_GAP, SHORTS_GAP, HEM = 7e-3, 3e-3, 2e-3  # metres from the skin to the cloth, and how far its edges fold back
+TUCK = 0.0015  # [m]
 NEAR = 6e-3  # metres sideways to the point of the skin that a piece of cloth is held off
 SPAN = 0.05  # of a 1.7 m body, metres: how far the cloth spans it, so only the trunk's broad form is left
 CARRY = 0.012  # metres: how local the carrying of the face shapes from the base face to this one is
@@ -347,7 +348,7 @@ def garment(p, quads, normal, W, under, trunk, gap: float, over: list):
     none of its detail (the skin below is not kept, so nothing can poke through), has even hems, folded back. ``over``: (points, normals, gap) of what shows
     under it and must stay under it."""
     import scipy.sparse as sp
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     q = quads[under[quads].all(1)]
     used = np.unique(q)
@@ -364,7 +365,7 @@ def garment(p, quads, normal, W, under, trunk, gap: float, over: list):
     ij = np.r_[open_edge, open_edge[:, ::-1]]
     along = sp.csr_matrix((np.ones(len(ij)), (ij[:, 0], ij[:, 1])), (n, n))[rim][:, rim]
     along = sp.diags(1.0 / np.asarray(along.sum(1)).ravel()) @ along
-    tree = cKDTree(p)
+    tree = KDTree(p)
     edge = x[rim]
     for _ in range(40):
         edge = 0.5 * edge + 0.5 * (along @ edge)
@@ -388,7 +389,7 @@ def garment(p, quads, normal, W, under, trunk, gap: float, over: list):
 
     far = np.clip(spread(np.clip(3.0 * trunk[used] - 1.0, 0.0, 1.0), 0.5 * reach), 0.0, 1.0)[:, None]
     x = far * shaped(reach) + (1.0 - far) * shaped(0.2 * reach)
-    trees = [(cKDTree(a), a, b, g) for a, b, g in over]
+    trees = [(KDTree(a), a, b, g) for a, b, g in over]
     for k in range(6):
         if k % 2 == 0 and k:
             x = spread(x, 0.15 * reach)
@@ -410,7 +411,7 @@ def garment(p, quads, normal, W, under, trunk, gap: float, over: list):
 
 
 def base_layer(p, quads, W, names, joints):
-    """(skin quads left to show, [(points, quads, weights, material)]): a T-shirt and shorts. Skin deeper under them
+    """(skin quads left to show, [(points, quads, weights, material)], the skin points): a T-shirt and shorts. Skin deeper under them
     than a hem's width is dropped."""
     shirt, shorts = covered(p, W, names, joints)
     normal = quad_normals(p, quads)
@@ -426,7 +427,8 @@ def base_layer(p, quads, W, names, joints):
     a = garment(p, quads, normal, W, shorts, np.where(p[:, 2] > hips, 1.0, trunk), SHORTS_GAP, [(*bare, SHORTS_GAP)])
     inner = a[0][: len(a[0]) - len(_umbrella(a[1], len(a[0]))[1])]  # without its folded edges
     b = garment(p, quads, normal, W, shirt, trunk, SHIRT_GAP, [(*bare, 0.7 * SHIRT_GAP), (inner, quad_normals(*a[:2])[: len(inner)], HEM)])
-    return show, [(*b, 4), (*a, 5)]
+    tucked = p - TUCK * (shirt | shorts)[:, None] * normal  # the skin left under the hems lies a little deeper, so none comes through
+    return show, [(*b, 4), (*a, 5)], tucked
 
 
 def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, clothed: bool) -> Dressed:
@@ -438,7 +440,7 @@ def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, 
     show = np.ones(len(quads), bool)
     shells: list = []
     if clothed:
-        show_body, shells = base_layer(p, quads[body], w, names, joints)
+        show_body, shells, p = base_layer(p, quads[body], w, names, joints)
         show[np.nonzero(body)[0][~show_body]] = False
     mats = np.select([part == pn.index("teeth"), part == pn.index("tongue")], [2, 3], 0)
     tris, uv, mat = [triangles(quads[show])], [triangles(corner[show])], [np.repeat(mats[show], 2)]
@@ -516,8 +518,8 @@ def _points_colour(coarse: np.ndarray, spec: Spec, joints: dict) -> np.ndarray:
     mix(0.40 * blob(0.0, -1.35, 0.45), flush)  # nose
     mix(0.25 * blob(1.0, -0.45, 0.45), base * [0.93, 0.86, 0.86])  # under the eyes
     mix(0.5 * m["ears"], flush)
-    n1 = value_noise(coarse, 0.18 * head, 5) - 0.5
-    n2 = value_noise(coarse, 0.05 * head, 9) - 0.5
+    n1 = value_noise(coarse, float(0.18 * head), 5) - 0.5
+    n2 = value_noise(coarse, float(0.05 * head), 9) - 0.5
     c = c * (1.0 + 0.05 * n1[:, None]) * (1.0 + 0.06 * n2[:, None] * [0.2, 1.0, 1.0])
     mix(0.85 * m["lips"], base * [0.90, 0.62, 0.62])
     mix(0.6 * m["fingernails"] + 0.6 * m["toenails"], base * [1.03, 0.92, 0.92])
@@ -606,6 +608,7 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) ->
     from . import body_look, face
     from .import_body import build_character
 
+    spec.__post_init__()  # (it may have been changed since it was made)
     d = data()
     coarse = shape(spec)
     solid = d["part"] != list(d["part_names"]).index("lashes")

@@ -27,7 +27,8 @@ nothing to sew, simulate or groom. Colour and fabric are one choice each.
 | What | Source | Licence |
 | --- | --- | --- |
 | Height at 2 to 20 years | CDC 2000 growth charts, stature-for-age median | US government, public domain |
-| Head share of height, 2 to 15 years | Domljan, Iliev, Jurčević Lulić 2024, Applied Sciences 14(16) 7185, Table 4 (1,307 children) | CC BY 4.0, values cited |
+| Head share of height, 2 to 15 years | Domljan, Iliev, Jurčević Lulić 2024, Applied Sciences 14(16) 7185, Table 4 (a study of 1,307 children; the 13 rows used hold 1,244) | CC BY 4.0, values cited |
+| Height at 1 year | rounded from the usual length-for-age median, only to carry the curve below 2; not checked against the table | - |
 | Height lost after 30 | Sorkin, Muller, Andres 1999, Am J Epidemiol 150(9) | values cited |
 | Shapes | MakeHuman age targets, as in the talking character work | CC0 |
 

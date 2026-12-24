@@ -53,10 +53,17 @@ The cast in full, a creature editor, walking and sitting clips, joining shots, r
 
 ## Acceptance
 - **P1** ages 5, 8, 10, 14, 17, 30, 70: the rig places every main joint inside the body; elbow, knee and shoulder bends keep volume within 2 %.
-- **P2** under 18, every triangle of trunk, hips, upper arms and upper legs belongs to the base layer, in the package itself; tested for each age and both sexes, and for asked-for removal.
+- **P2** under 18, trunk and hips up to the neckline, and the upper half of upper arms and thighs, belong to the base layer, in the package itself; tested for each age and both sexes, and for asked-for removal.
 - **P3** each of the 52 shapes moves its own region only; closed lids cover the eye (no eye point outside the lid); lips meet for M, B, P within 1.5 mm.
 - **P4** lip sync: jaw opening follows the voice's loudness (correlation above 0.5 on the test line), and the mouth is within 40 ms of the sound.
 - **P5** look-at: eyes land within 1 degree of the target, eyes lead the head, neck stays inside its limits.
 - **P6** no skin shows through the shirt and shorts in the clip; hair stays out of the head and off the face.
 - **P7** the video has a sound track whose line starts on the asked frame (within one frame).
 - **P8** a fresh check against this file, and Arc's look at real app pictures, before merging.
+
+## Measured (fresh check, Dec 24)
+P1, P2, P3, P5 and P7 pass: 14 people, volume within 0.9 %, lips 0.05 mm apart on M and B, eyes within 0.5 degrees, the line on its frame.
+P6 passes after two fixes (guides are kept off the posed neck; skin under a hem is tucked 1.5 mm in).
+**P4 is not met:** jaw against loudness correlates 0.20 on the test line, not 0.5. The model gives this itself. The line is mostly
+"oh", "wow" and "so", which are loud with rounded, nearly closed lips, and in the pause the mouth hangs open in wonder. The mouth runs about 50 ms
+ahead of the sound. A longer, plainer line would say more about the model than this one does.

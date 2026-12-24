@@ -74,7 +74,7 @@ fringe, shoulder length, long straight, long wavy, long curls, ponytail, low pon
 
 420 guide hairs are moved by the hair solver (gravity, air, the head they rest on); film hairs follow the guides near them. Brows and
 lashes come with every person and ride the skin, so they follow blinks and frowns. The viewport shows 5,000 of the hairs.
-Long hair is laid on the shoulders, or on the clothes there, wherever the head turns.
+Long hair is laid on the shoulders, or on the clothes there, wherever the head turns. While a pose is dragged by hand, hair only rides the head.
 
 `character_facial_hair(name, beard, brows, length, colour)`: beards are stubble, short, full, long, goatee and moustache (from 16 years
 on), brows natural, thin, thick, straight, arched and bushy. A beard follows the jaw when the person talks.
