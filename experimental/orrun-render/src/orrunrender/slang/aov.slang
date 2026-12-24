@@ -8,6 +8,7 @@
 import res;
 import sampler;
 import field;
+import ground;
 import principled;
 import lights;
 import scene;
@@ -233,6 +234,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             float sssw = R.g_mat_sss[m].x;
             if (h.kind == 3)
             {
+                if (FIELD_GROUND) s_gd_foot = gd_foot(0, h.t, 2.0 * tan_half / float(width));
                 fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)  // FR9: a shell's map
                                 : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR2: the field's tiles
                 if (fs.ok == 1) alb = shade_colour(fs, alb);

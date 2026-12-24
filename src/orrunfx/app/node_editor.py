@@ -59,12 +59,14 @@ SOCKET_R = L.SOCKET / 2
 # socket and wire colours by data type
 SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
                  for k in ("objects", "solver", "coupling", "geometry", "field", "terrain", "terrain_feature",
+                           "terrain_focus",
                            "layers", "mask", "texture", "value", "shader", "text", "bundle", "plant", "climate", "own_map", "scatter_rule", "camera")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)",
              "terrain": "a terrain (a world, its erosion and its stages)",
              "terrain_feature": "a terrain feature (a shape, spline or mask that steers a terrain)",
+             "terrain_focus": "where a terrain's ground is finest (the camera's way)",
              "layers": "paint layers, bottom first", "mask": "a mask (where a paint layer shows)",
              "texture": "a texture (a value or colour for every point of the surface)",
              "value": "a value (a number, vector, colour, rotation or matrix, worked out where it is used)",

@@ -5,7 +5,8 @@ the ravines in its slopes, the scree under its cliffs, and the snow, grass and r
 graph (category **Terrain**), on the **Terrain** board of the Stage, and in code mode (`terrain_*` commands). The
 result is a field model on bricks, drawn and rendered directly; polygons only when you export.
 
-Plan and gates: `docs/plans/terrain.md`. Research behind the choices: project files `orrun-fx/terrain/`.
+Plans and gates: `docs/plans/terrain.md` and `docs/plans/rocks-and-ground.md` (materials, fine ground, cliffs). Rocks:
+[ROCKS.md](ROCKS.md). Blender's settings beside ours: [TERRAIN_ROCK_PARITY.md](TERRAIN_ROCK_PARITY.md). Research behind the choices: project files `orrun-fx/terrain/`.
 
 ## Using it
 
@@ -15,10 +16,13 @@ the section through the middle), by **HEIGHT** (a fixed colour ramp from the low
 **FLOW** (where water runs: brighter is more upstream area). The bottom frame holds the terrain Graph and, beside
 the Lens, the **Build** panel:
 
-- *Start from preset* adds a Terrain Preset node: Alpine range, Rolling hills, Canyon, Desert mesas, Volcanic
-  island.
-- *Tile size* and *Near detail* choose how much terrain becomes bricks round the origin and how fine (a 512 m tile
+- *Start from preset* adds a Terrain Preset node, one of 28: mountains, canyons, deserts, coasts, volcanoes, the Moon,
+  Mars, a forest floor and more. They are in the Library too, with pictures.
+- *Tile size* and *Far detail* choose how much terrain becomes bricks round the origin and how fine (a 512 m tile
   at 2 m builds in seconds; 1 m shows every ravine and takes longer).
+- *Fine ground* builds the ground down to a chosen cell (1 cm at the finest) where the camera is, so the stones and ripples of
+  the photo-scanned surfaces are real shapes there. *Follow the camera* keeps it along the camera's whole move; *Also where
+  you fly* adds the place where you stop the view.
 - *Build* bakes that tile into a field model (a Terrain To Field Model node, shown in the shot). One undo step.
 - *Export* writes the tile as EXR heights and OBJ / USD meshes with splat weights and scatter instances.
 
@@ -37,12 +41,15 @@ samples it, and every expensive step is cached by content, so changing a late st
 | Terrain Mask | Where something applies: by altitude, slope, flow, curvature, noise, painted strokes or an image; steers uplift, erodibility or a stage's strength |
 | Terrain Detail Erode | Close-up erosion on a fine grid (default 3.75 m), seamless across tiles |
 | Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
-| Terrain Strata | Rock layers and terraces on steep ground |
-| Terrain Noise | Plain fractal roughness |
+| Terrain Strata | Rock layers and terraces on steep ground; *Uneven* gives each its own thickness and hardness |
+| Terrain Noise | 21 patterns (fractals, ridges, dunes, ripples, craters, cracks, terraces, slickrock...) from 9 base noises, mixed in 10 ways |
+| Terrain Image | A height picture, placed, turned, repeated, blurred and mixed in |
+| Terrain Cliffs | Turns steep ground into real cliffs: blocks between cracks, ledges, overhangs, fallen blocks, by rock type |
 | Terrain Climate | Snow line and rain shadow from a prevailing wind |
 | Terrain Auto Material | Rock, scree, dirt, grass, sand and snow weights by slope, height, flow and climate |
-| Terrain Scatter | Rocks, trees or anything as instances, a pure function of world position |
-| Terrain To Field Model | Bakes a region into bricks with splat and flow channels |
+| Terrain Scatter | Places rocks (wire Rock or Rock Preset nodes in) or marks places for anything else, a pure function of world position |
+| Follow Camera | Keeps the finest ground along the shot camera's way (wire it into the field model's Focus) |
+| Terrain To Field Model | Bakes a region into bricks with its materials, fine ground near the camera, cliffs and scattered rocks |
 
 Features (shapes, splines, masks) wire into the Macro or Preset node's *features* input; a mask also wires into a
 stage's *mask* input to limit it.
@@ -53,6 +60,7 @@ stage's *mask* input to limit it.
 info = terrain_info(stats=True)            # which terrain the scene shows, its size, stages, slope/relief numbers
 terrain_preview("map.png", layer="flow")   # the map card's picture as a PNG (plan, height or flow)
 terrain_build(size=512, cell=1.0)          # bake a tile into a field model and show it (one undo step)
+terrain_build(size=512, cell=2.0, fine=0.02, follow_camera=True)   # 2 cm ground along the shot camera's move
 terrain_export("tiles/", size=2048, step=1.0, tile=512, formats=["exr", "usd"])
 ```
 
@@ -98,14 +106,46 @@ median and 90th percentile slope, relief, hypsometric integral, drainage density
 hold the Alpine and Rolling hills presets inside bands round those numbers, and check that erosion moves a terrain
 toward them. The DEM data is not shipped or fetched at run time.
 
+**Surface materials.** Each brick store carries a `ground` channel: how much of each of six layers lies at a voxel, a tint and
+a wetness. The renderer reads it and draws photo-scanned surfaces (CC0, Poly Haven; the *Ground textures* component) with
+hex tiling, which hides the repeat, on three axes so cliffs are not smeared. Layers blend by height: sand fills the gaps
+between stones instead of fading over them. Without the component the layers show simple made-up surfaces in the same colours.
+
+**Real depth.** The builder adds the same textures' height to the ground before it goes into bricks. Near the camera the
+stones therefore have outlines, cast shadows and touch what stands on them. The renderer adds a bump only for what is finer
+than a cell, so nothing counts twice. *Texture depth* 0 gives bump alone, *Bump strength* 0 gives shape alone.
+
+**Rings.** Bricks are finest near the hero point or the camera's way; each ring outward has twice the cell. Neighbouring rings
+blend to one height at their border, and the coarser one's rim tucks under the finer ground, so a low camera sees no gap.
+
+**Dirt round rocks.** Earth and small stones pile up against the foot of every scattered rock, uneven all round and higher on its
+uphill side, so it looks grown in and not set down. *Dirt round rocks* sets how high (0: none). It is part of the fine ground, so
+rocks far from the camera, where the cells are too big for it, have none.
+
+**Bare patches and rock bands.** *Bare patches* lets soil and stones through grass and sand; where two materials meet they run
+into each other in tufts and crumbs. *Rock bands* lays lighter and darker beds through bare sandstone, limestone and slate, which
+is what a canyon's walls show from far away. Other rocks have none.
+
+**Follow Camera** reads the shot camera's whole move ahead (the camera nodes in use and their cuts, or the render settings' own camera; *Last frame* says how far, 0 = to its last key or cut) and builds the fine ground along it once, so nothing changes while
+the shot plays. *Build in stretches of* splits a very long move: only that part of the way is held at a time, and bricks two
+stretches share are identical, and *Overlap* keeps the place where the ground changes that many metres from the camera. In free flight there is no way to read ahead: with *Also where you fly* the ground catches up
+after the view stops. It is a rebuild and not instant: 60 to 75 s at 2 cm on an RTX 4080 machine.
+
+**Cliffs** work on the terrain's own distance: where it is steep the rock is cut by its cracks into blocks, and blocks near the
+face stay, sink back or are gone. They are part of the ground and meet it without a join.
+
 ## Limits and next stages
 
 - One macro grid per world: a world is as big as its grid times its cell (7.7 km at 256 x 30 m; 2048 x 30 m is
   61 km). Paging a whole world into bricks as the camera moves is renderer work for later; Build makes one tile.
+- Fine ground costs memory: about 1 KB a brick, 10,000 or so bricks a ring. *Brick limit* stops a build that would not fit.
 - Not yet: meandering rivers, braids, deltas, coasts (T4); sims carving terrain (T5); a learned terrain prior (T6).
-- Canyon, Desert mesas and Volcanic island are look presets, not matched to DEM statistics.
-- The shot shows the built tile in the shading mode's clay: the viewport and renderer do not read the splat
-  channel yet. The map card and the exports (USD primvars, EXR layers) carry the materials.
+- Only Alpine and Rolling hills are matched to elevation data; the other presets are made by eye.
+- The Solid shading mode shows the tile and its scattered rocks in clay, at the far cell, without the fine ground. Rendered, final renders, the map card and exports show the materials.
+- Plants and scattered things (docs/PLANTS.md) stand on the built ground, its bumps and the dirt round its rocks included, when
+  they are wired to the node's *Terrain* output. *Grow* and the Library do that for you.
+- Files made before the fine ground keep the first Terrain To Field Model and look as they did. *Upgrade* on the node moves
+  it to the new one.
 
 ## Licences
 
