@@ -5,7 +5,7 @@
 head and falls from there, and a cut ends it. The film's hairs (50,000 and more) are blends of the guides near them,
 gathered into locks. ``Mover`` moves the guides with the head through the fibre solver (gravity, air, the head they
 rest on); brows and lashes ride the skin under them, so they follow the face. ``HairPose`` is one frame: ``segments``
-for the viewport, ``strands`` for a render."""
+for the viewport, ``curves`` for a render."""
 
 from __future__ import annotations
 
@@ -478,19 +478,17 @@ class HairPose:
             rgb.append(np.tile(c, (len(p), 1)))
         return np.concatenate(seg).astype(np.float32), np.concatenate(rgb).astype(np.float32)
 
-    def strands(self, name: str):
-        """Every hair as the renderer's curves."""
-        from orrunrender.strands import Strands
-
+    def curves(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Every hair for the renderer: points (P, 3), points per hair (H,), diameters (P,), and per hair (melanin, redness,
+        roughness, radial roughness, cuticle tilt). Straight between points."""
         h = self.hairdo
         sets = [_curves(self.face, h.face_width, *h.pigment, np.zeros(len(self.face)), 0.15)]
         if h.has_hair:
             p = self.hairs()
             wide = WIDTH * np.sqrt(COUNT / len(p)) if len(p) < COUNT else WIDTH
             sets.append(_curves(p, np.full(len(p), wide), h.settings["melanin"], h.settings["redness"], h.lock, 0.55))
-        out = Strands.concat(sets)
-        out.name = name
-        return out
+        points, counts, widths, hair = (np.concatenate(x) for x in zip(*sets, strict=True))
+        return points, counts, widths, hair
 
 
 def _halved(p: np.ndarray) -> np.ndarray:
@@ -504,12 +502,10 @@ def _halved(p: np.ndarray) -> np.ndarray:
 
 
 def _curves(p, width, melanin, redness, vary, tip: float):
-    from orrunrender.strands import Strands
-
     p = _halved(p)
     H, n = p.shape[:2]
     u = np.linspace(0, 1, n)
     hair = np.empty((H, 5))
     hair[:, 0], hair[:, 1] = np.clip(melanin + vary, 0.02, 0.98), redness
     hair[:, 2:] = (0.28, 0.35, 2.5)
-    return Strands(p.reshape(-1, 3), np.full(H, n), (width[:, None] * (1 - (1 - tip) * u**2)).ravel(), hair, basis="linear")
+    return p.reshape(-1, 3), np.full(H, n), (width[:, None] * (1 - (1 - tip) * u**2)).ravel(), hair

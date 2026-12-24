@@ -160,8 +160,8 @@ def test_hair_brows_and_lashes_follow_the_head_and_lids(girl):
     assert np.allclose(pose.face, h.face @ turn[:3, :3].T, atol=2e-3)
     root = pose.hairs()[:, 0]
     assert np.allclose(root, h.roots @ turn[:3, :3].T, atol=2e-3)
-    s = pose.strands("Girl")
-    assert len(s) == 2000 + len(h.face) and s.name == "Girl"
+    points, counts, widths, pigment = pose.curves()
+    assert len(counts) == len(pigment) == 2000 + len(h.face) and counts.sum() == len(points) == len(widths)
     seg, rgb = pose.segments(500)
     assert len(seg) == 2 * len(rgb)
 

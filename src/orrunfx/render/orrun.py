@@ -525,7 +525,9 @@ def _characters(b: _Builder) -> None:
             _character_bricks(b, name, bricks)
             continue
         if c.get("hair") is not None:
-            b.sc.add_strands(c["hair"].strands(name))
+            from orrunrender.strands import Strands
+
+            b.sc.add_strands(Strands(*c["hair"].curves(), basis="linear", name=name))
         m = c.get("mesh")
         if m and len(m["triangles"]):
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
