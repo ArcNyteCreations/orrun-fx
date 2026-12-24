@@ -1,6 +1,7 @@
 {
  "_doc": "tests/stress/test_monkey_coverage.py: UI actions the monkey test doesn't press. 'exempt' needs a reason; 'baseline' predates the check (2026-12-13) and may only shrink.",
  "exempt": {
+  "library_panel:library_missing_btn": "downloads models; shown only when a scene lacks some (tests/app/test_library_panel.py presses it)",
   "terrain_panel:export_btn": "opens a modal folder dialog, which blocks the monkey (export runs as terrain_export)",
   "main_window:act_open": "opens a modal file dialog, which blocks the monkey",
   "main_window:act_save": "opens a modal Save As dialog, which blocks the monkey",
