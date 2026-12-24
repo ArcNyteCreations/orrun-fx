@@ -27,7 +27,7 @@ from vk_gate import _log_shot  # noqa: E402
 
 QUICK = bool(os.environ.get("PROPS_QUICK"))
 W, H, SPP = (240, 136, 4) if QUICK else tuple(int(x) for x in os.environ.get("PROPS_SIZE", "1600,900,192").split(","))
-DETAIL = "1k" if QUICK else "2k"
+DETAIL = os.environ.get("PROPS_DETAIL", "1k" if QUICK else "2k")
 
 # item, x, y (metres), turned (degrees), height above the ground or the table it stands on, then other settings
 YARD = (

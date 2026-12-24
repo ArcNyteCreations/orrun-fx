@@ -19,6 +19,7 @@ import threading
 import urllib.parse
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 RESOLUTIONS = ("1k", "2k", "4k")
 DETAIL = "2k"
@@ -206,7 +207,7 @@ def pack(file: Path, into: Path, extra: dict | None = None) -> dict[str, dict]:
     for i, (raw, m) in enumerate(zip(g.get("materials", ()), doc.materials, strict=False)):
         ext = raw.get("extensions", {})
         of = lambda name, key, d, ext=ext: float(ext.get(f"KHR_materials_{name}", {}).get(key, d))  # noqa: E731
-        d = {"colour": list(m.colour), "metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity, "emission": list(m.emission),
+        d: dict[str, Any] = {"colour": list(m.colour), "metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity, "emission": list(m.emission),
              "transmission": of("transmission", "transmissionFactor", 0.0), "ior": of("ior", "ior", 1.5), "specular": 0.5 * of("specular", "specularFactor", 1.0),
              "coat": of("clearcoat", "clearcoatFactor", 0.0), "coat_roughness": of("clearcoat", "clearcoatRoughnessFactor", 0.0),
              "normal": float(raw.get("normalTexture", {}).get("scale", 1.0)), "alpha": {"MASK": "cut", "BLEND": "clear"}.get(raw.get("alphaMode", ""), "")}  # fmt: skip
