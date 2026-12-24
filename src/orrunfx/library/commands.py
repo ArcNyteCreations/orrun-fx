@@ -112,6 +112,14 @@ def note_use(graph: dict, names: list[str], a: dict, v: int) -> None:
                         **{n: {"id": a["id"], "name": a["name"], "version": v} for n in names}}
 
 
+def _plain_ground() -> dict:
+    """What to say when the scanned surfaces are not on this computer."""
+    from ..fields.ground import scanned
+
+    return {} if scanned() else {"notes": ["its scanned surfaces are not installed, so it has plain colours "
+                                           "(Preferences > Tools: Ground and rock surfaces)"]}
+
+
 class LibraryCommands:
     """Mixed into the Engine (core/commands.py)."""
 
@@ -274,24 +282,55 @@ class LibraryCommands:
         self.set_sky_cover(key, self._library_name("weather"))
         return r["name"], {"objects": [self.scene.weathers[0].name]}
 
+    def _place_rock(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        r = SRC.lookup(f"rock:{key}")
+        from ..rocks.presets import preset
+
+        half = preset(key)[0].size[2] / 2  # it stands on the spot
+        made: list[str] = []
+
+        def change(g):
+            n = g.add_node("rock_preset", g.unique_id(key), {"preset": key})
+            x, y = g.nodes[n]["pos"]
+            at = [float(v) for v in (pos if pos is not None else (0.0, 0.0, 0.0))]
+            m = g.add_node("field_transform", g.unique_id(f"{key}_place"), {"translate": [at[0], at[1], at[2] + 0.9 * half]},
+                           pos=[x + 220.0, y])
+            g.connect(n, "field", m, "field")
+            made.extend((n, m))
+            g.data["display"] = m
+
+        self._edit(f"add {key}", change)
+        return r["name"], {"nodes": made, **_plain_ground()}
+
     def _place_terrain(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"terrain:{key}")
+        from ..terrain import presets as TP
+
         made: list[str] = []
 
         def change(g):
             t = g.add_node("terrain_preset", g.unique_id(key), {"preset": key})
             x, y = g.nodes[t]["pos"]
-            f = g.add_node("terrain_to_field", g.unique_id(f"{key}_field"), pos=[x + 220.0, y])
+            f = g.add_node("terrain_to_field", g.unique_id(f"{key}_field"), {"near": 0.0625, "radius": 5.0},
+                           pos=[x + 220.0, y])  # quick to stand there; Build and the node make it finer
             g.connect(t, "terrain", f, "terrain")
             made.extend((t, f))
+            last = f
+            kind = TP.rocks_of(key)
+            if kind:  # the preset scatters rocks: a few different ones of its own stone
+                k = g.add_node("rock_preset", g.unique_id(f"{key}_rocks"), {"preset": kind, "count": 4, "variants": 4, "detail": 1.0},
+                               pos=[x, y + 160.0])
+                g.connect(k, "field", f, "rocks")
+                made.append(k)
             if pos is not None and any(pos):
                 m = g.add_node("field_transform", g.unique_id(f"{key}_place"), {"translate": pos}, pos=[x + 440.0, y])
                 g.connect(f, "field", m, "field")
                 made.append(m)
-            g.data["display"] = made[-1]
+                last = m
+            g.data["display"] = last
 
         self._edit(f"add {key}", change)
-        return r["name"], {"nodes": made}
+        return r["name"], {"nodes": made, **_plain_ground()}
 
     def _place_plant(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         """One plant, standing at ``pos``."""

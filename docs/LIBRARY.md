@@ -1,6 +1,6 @@
 # The Library
 
-One window for everything reusable, with pictures: what Orrun FX ships (lighting, smoke, fire and weather, moving clouds, terrains, scenes,
+One window for everything reusable, with pictures: what Orrun FX ships (lighting, smoke, fire and weather, moving clouds, terrains, rocks, scenes,
 smart materials), the free materials of Poly Haven and ambientCG, skies, node assets, and what you saved.
 
 ## In the app
