@@ -8341,6 +8341,7 @@
    "scree": "auto",
    "size": 512.0,
    "snow": "auto",
+   "stones": 1.0,
    "texture_size": 1.0,
    "tint": 0.35
   }

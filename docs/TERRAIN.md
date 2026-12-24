@@ -122,6 +122,10 @@ blend to one height at their border, and the coarser one's rim tucks under the f
 uphill side, so it looks grown in and not set down. *Dirt round rocks* sets how high (0: none). It is part of the fine ground, so
 rocks far from the camera, where the cells are too big for it, have none.
 
+**Stones under cliffs.** What breaks off a wall gathers at its foot. *Stones under cliffs* banks up gravel there and lays loose
+copies of the rocks wired into *Rocks* on it, the largest farthest out (0: none). Nothing lies on the walls themselves or on ground
+too steep to hold it. With no rocks wired in there is only the gravel. Scenes from before this setting open with it at 0.
+
 **Bare patches and rock bands.** *Bare patches* lets soil and stones through grass and sand; where two materials meet they run
 into each other in tufts and crumbs. *Rock bands* lays lighter and darker beds through bare sandstone, limestone and slate, which
 is what a canyon's walls show from far away. Other rocks have none.

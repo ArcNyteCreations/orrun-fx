@@ -35,9 +35,12 @@ from .core import MATERIALS, Terrain
 from .fmath import bicubic, bilinear, smoothstep
 from .noise import fbm, gradient
 from .shapes import polyline_query
+from .stones import Stones
 from .view import SolidView
 
-VERSION = 2  # of the built ground: bump when the same settings give other bricks
+MOST_PIECES = 40_000  # loose pieces a ring has under cliffs
+REST = 1.2  # the steepest ground (rise over run) a loose piece stays on
+VERSION = 3  # of the built ground: bump when the same settings give other bricks
 BRICK = 8
 BASE = 0.2  # metres: under this cell the terrain's own height is read this fine and curved between (the rest is
 #             relief and texture, which have their own detail)
@@ -85,6 +88,7 @@ class GroundSpec:
     tint: float = 0.35  # large soft patches of lighter and darker ground
     bands: float = 0.6  # lighter and darker beds across bare rock that has beds (BEDDED)
     banks: float = 1.0  # dirt piled up round the foot of the rocks (banks.py)
+    stones: float = 1.0  # loose stones banked up at the foot of cliffs (stones.py)
     max_bricks: int = 160_000
 
     def lines(self) -> list[tuple[np.ndarray, float]]:
@@ -114,6 +118,7 @@ class Sheet:
         self.cliffs: Any = Cliffs(t, cut[-1]) if cut else None
         self.lines = spec.lines() if spec.path is not None else []
         self.reach = [spec.radius * 2**k for k in range(len(cells) - 1)] + [np.inf]
+        self.stones = Stones(self.cliffs, spec.stones) if self.cliffs is not None and spec.stones > 0 else None
         self.banks: Banks | None = None  # the dirt round the rocks, once they are placed
         self.box = None  # the whole region being built (x0, y0, x1, y1), when known: its cliffs are then read once
         self._skin: Any = None  # (the region it covers, its skin); False: none fits
@@ -183,6 +188,8 @@ class Sheet:
                     n = L["normal"][bare]
                     d = displacement(sp.layers, L["materials"][bare], FG.up_of(n[:, 2]), np.stack([x, y, z], 1)[bare], n, GEO_CELLS * c)
                     z[bare] += d / np.maximum(n[:, 2], 0.2)
+            if self.stones is not None and (laid := self.stones.lay(x[on], y[on], c)) is not None:
+                z[on] += laid[0]
             if self.banks is not None:
                 z[on] += self.banks.lift_at(x[on], y[on], c)
         return z, k
@@ -246,6 +253,10 @@ class Sheet:
         if sp.relief > 0:
             amt = np.pad((W * RELIEF).sum(-1), 1, mode="edge")
             h = h + sp.relief * amt * self._relief(X, Y, c)
+        laid = self.stones.lay(X, Y, c) if self.stones is not None else None
+        if laid is not None:
+            h = h + laid[0]
+            W = self._broken(W, laid[1][1:-1, 1:-1], X[1:-1, 1:-1], Y[1:-1, 1:-1], c)
         dirt = self.banks.lift(X, Y, c) if self.banks is not None else None
         if dirt is not None:
             h = h + dirt[0]
@@ -305,6 +316,19 @@ class Sheet:
             W[..., m] -= moved
             W[..., 1] += moved * (stones if m != 4 else 1.0)
             W[..., 2] += moved * (1 - stones if m != 4 else 0.0)
+        return W
+
+    def _broken(self, W, much, X, Y, c: float) -> np.ndarray:
+        """Broken stone with earth between it, in place of everything but snow."""
+        waves = self._waves(X, Y, c, 2.0, 971)
+        stones = 0.2 + 0.5 * smoothstep(-0.25, 0.2, waves)
+        much = smoothstep(0.1, 0.9, much + 0.8 * waves * np.minimum(4 * much, 1))  # a ragged edge
+        W = W.copy()
+        for m in (0, 2, 3, 4):
+            moved = W[..., m] * much
+            W[..., m] -= moved
+            W[..., 1] += moved * stones
+            W[..., 2] += moved * (1 - stones)
         return W
 
     def beds(self, x, y, z, c: float) -> np.ndarray:
@@ -831,10 +855,84 @@ def place_rocks(sh: Sheet, box, stores: list) -> tuple[list[np.ndarray], list[np
             if on.any():
                 out[a].append(M[on])
                 lean[a].append(-pts["normal"][on, :2] / pts["normal"][on, 2:])
+    if sh.stones is not None:
+        _fallen(sh, box, lo, hi, broad, out, lean)
     got = [np.concatenate(m) if m else np.zeros((0, 3, 4)) for m in out]
     if sum(len(m) for m in got) > 200_000:
         raise ValueError("over 200,000 rocks on this tile: raise Terrain Scatter's Spacing or lower its Density")
     return got, [np.concatenate(m) if m else np.zeros((0, 2)) for m in lean]
+
+
+def _fallen(sh: Sheet, box, lo, hi, broad, out: list, lean: list) -> None:
+    """The loose pieces under cliffs, added to ``out`` and ``lean``: copies of the rock models with bounds ``lo``, ``hi``, each lying as
+    it came to rest. A ring holds the pieces its cells can show."""
+    assert sh.stones is not None
+    for k, c in enumerate(sh.cells):
+        if sh.cliffs.fade(c) <= 0:
+            break
+        region = np.array(box, np.float64)
+        if k < len(sh.cells) - 1:
+            on = [(p, sh.reach[k] - off) for p, off in sh.lines if off < sh.reach[k]]
+            if not on:
+                continue
+            region[:2] = np.maximum(region[:2], np.min([p.min(0) - r for p, r in on], axis=0))
+            region[2:] = np.minimum(region[2:], np.max([p.max(0) + r for p, r in on], axis=0))
+        if (region[2:] <= region[:2]).any():
+            continue
+        # square by square, and only squares the ring reaches: a long way's box is mostly empty
+        side = max(128 * c, 16.0)
+        a, b = np.floor(region[:2] / side).astype(int), np.ceil(region[2:] / side).astype(int)
+        I, J = (v.ravel() for v in np.meshgrid(np.arange(a[0], b[0]), np.arange(a[1], b[1])))
+        if sh.lines and k < len(sh.cells) - 1:
+            reached = sh.away((I + 0.5) * side, (J + 0.5) * side) < sh.reach[k] + 0.71 * side
+            I, J = I[reached], J[reached]
+        some = []
+        for i, j in zip(I, J, strict=True):
+            part = (max(i * side, region[0]), max(j * side, region[1]), min((i + 1) * side, region[2]), min((j + 1) * side, region[3]))
+            some.append(sh.stones.thrown(part, 1.5 * c, 1.5 * sh.cells[k - 1] if k else np.inf))
+        some = [g for g in some if g is not None]
+        if not some:
+            continue
+        got = {name: np.concatenate([g[name] for g in some]) for name in some[0]}
+        if len(got["id"]) > MOST_PIECES:  # the smallest are missed least
+            large = np.sort(np.argsort(-got["size"], kind="stable")[:MOST_PIECES])
+            got = {name: v[large] for name, v in got.items()}
+        z, at = sh.stand(got["x"], got["y"])
+        keep = got["size"] >= 1.5 * np.array(sh.cells)[at]  # the box's corners lie in coarser rings
+        P = np.stack([got["x"], got["y"], z], 1)
+        square = np.unique(np.floor(P[:, :2] / 256.0), axis=0, return_inverse=True)[1].ravel()
+        for q in range(square.max() + 1):
+            on = np.flatnonzero(square == q)
+            skin = sh.skin(P[on, :2].min(0), P[on, :2].max(0) + c)
+            if skin.any:  # where the cliff cuts blocks out, the ground a piece would lie on is gone
+                keep[on] &= skin.at(P[on])[:, 5] < 0.02
+        got, z = {name: v[keep] for name, v in got.items()}, z[keep]
+        if not len(z):
+            continue
+        x, y = got["x"], got["y"]
+        h = 0.5 * max(c, 0.25)
+        gx, gy = ((sh.stand(x + h * a, y + h * b)[0] - sh.stand(x - h * a, y - h * b)[0]) / (2 * h) for a, b in ((1, 0), (0, 1)))
+        rest = np.hypot(gx, gy) < REST
+        got, x, y, z, gx, gy = {name: v[rest] for name, v in got.items()}, x[rest], y[rest], z[rest], gx[rest], gy[rest]
+        which = got["id"] % len(out)
+        size = got["size"] / (hi - lo).max(1)[which]
+        # a turn about itself, then a lean with the ground and a little of its own
+        n = np.stack([-0.7 * gx + 0.7 * (got["a"] - 0.5), -0.7 * gy + 0.7 * (got["b"] - 0.5), np.ones(len(x))], 1)
+        n /= np.linalg.norm(n, axis=1)[:, None]
+        turn = 2 * np.pi * got["c"]
+        u = np.stack([np.cos(turn), np.sin(turn), np.zeros(len(x))], 1)
+        u -= (u * n).sum(1)[:, None] * n
+        u /= np.linalg.norm(u, axis=1)[:, None]
+        R = np.stack([u, np.cross(n, u), n], -1)
+        mid = (lo + hi)[which] / 2
+        mid[:, 2] = np.maximum(broad[which], lo[which, 2] + 0.15 * (hi - lo)[which, 2])
+        M = np.concatenate([R * size[:, None, None], np.zeros((len(x), 3, 1))], 2)
+        M[:, :, 3] = np.stack([x, y, z], 1) - np.einsum("nij,nj->ni", M[:, :, :3], mid)
+        for a in range(len(out)):
+            on = which == a
+            if on.any():
+                out[a].append(M[on])
+                lean[a].append(np.stack([gx, gy], 1)[on])
 
 
 def sheet_of(t: Terrain, box, cell: float, spec: GroundSpec, rocks=()) -> tuple[Sheet, bool, list, list]:
