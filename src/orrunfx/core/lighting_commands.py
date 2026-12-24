@@ -8,6 +8,7 @@ stay where they are like real lamps on a stage.
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import asdict, fields, replace
 from typing import TYPE_CHECKING, Any

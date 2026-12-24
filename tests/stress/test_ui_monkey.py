@@ -1005,6 +1005,10 @@ def a_benches(r, w):
                 elif n < 0.8 and t.moon():
                     b = t.boxes[("moon", r.choice(["size", "phase", "azimuth", "elevation"]))]
                     b.setValue(r.uniform(b.minimum(), b.maximum()))
+                elif n < 0.9:  # the real sky of some place and hour
+                    t.lat.setValue(r.uniform(-90.0, 90.0))
+                    t.lon.setValue(r.uniform(-180.0, 180.0))
+                    t.place_btn.click()
                 else:
                     t.stars_on.toggle()
             elif k < 0.75 and p.light_name:

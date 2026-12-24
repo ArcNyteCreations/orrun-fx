@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# ruff: noqa: F811 (the fixtures `app` and `w` are imported)
 """Several objects at once, attaching and groups by mouse, keys, menus, the list and the sidebar (docs/ATTACH.md)."""
 
 import numpy as np

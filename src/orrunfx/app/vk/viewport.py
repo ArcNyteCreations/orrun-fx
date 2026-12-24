@@ -1182,7 +1182,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.shading, self._film, self._mesh_state = "solid", None, State()
         bare: frozenset = frozenset()  # what draws nothing
         try:
-            for self._alone in self.outlined_each:
+            for alone in self.outlined_each:
+                self._alone = alone
                 before = R.draws
                 if self.show_bodies:
                     self._draw_boxes()
