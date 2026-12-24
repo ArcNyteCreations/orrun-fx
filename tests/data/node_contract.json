@@ -3079,6 +3079,7 @@
    "fibres"
   ],
   "params": {
+   "curl": 0.0,
    "grey": 0.0,
    "melanin": 0.5,
    "offset": 2.0,
@@ -6077,6 +6078,28 @@
    "tan": 0.0
   }
  },
+ "skin_details@1": {
+  "inputs": [
+   "skin",
+   "weight_1",
+   "weight_2",
+   "weight_3",
+   "amount"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "amount": 1.0,
+   "people_1": "orc",
+   "people_2": "",
+   "people_3": "",
+   "seed": 0,
+   "weight_1": 1.0,
+   "weight_2": 0.0,
+   "weight_3": 0.0
+  }
+ },
  "skin_eyes@1": {
   "inputs": [
    "skin",
@@ -6134,12 +6157,14 @@
   "inputs": [
    "skin",
    "melanin",
-   "redness"
+   "redness",
+   "curl"
   ],
   "outputs": [
    "skin"
   ],
   "params": {
+   "curl": 0.0,
    "melanin": 0.82,
    "redness": 0.2
   }
@@ -6228,7 +6253,11 @@
     0.62,
     0.27
    ],
+   "instead": false,
    "part": "whole body",
+   "patch_mm": 40.0,
+   "patches": 0.0,
+   "seed": 0,
    "strength": 1.0
   }
  },

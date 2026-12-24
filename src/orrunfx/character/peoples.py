@@ -16,13 +16,17 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from . import skin_recipe as R
 
 HERE = Path(__file__).parent / "data" / "peoples"
-SPREADS = ("tone", "undertone", "redness", "freckles", "moles")
+SPREADS = ("tone", "undertone", "redness", "freckles", "moles", "curl")
+STRAIGHT = {"mean": 0, "spread": 0, "low": 0, "high": 0}  # the curl of a file that doesn't say
+NODE_OF = {"pigment": "skin_pigment", "shine": "skin_shine", "freckles": "skin_freckles", "moles": "skin_moles",
+           "age spots": "skin_spots"}  # what a detail can be, and the node with its settings
 _ID = re.compile(r"[a-z0-9][a-z0-9_\-]{0,63}")
 
 
@@ -48,15 +52,30 @@ def _colour(v, what: str) -> tuple:
     return tuple(float(c) for c in v)
 
 
+def _detail(y) -> dict:
+    """A detail: a layer of skin on one part, with the settings of the node of its kind."""
+    from ..core.nodegraph import NODE_TYPES
+
+    if not isinstance(y, dict) or y.get("kind") not in NODE_OF or y.get("part", "whole body") not in R.PARTS:
+        raise ValueError(f"a detail has a kind ({', '.join(NODE_OF)}) and a part ({', '.join(R.PARTS)})")
+    known, spec = R.SETTINGS[y["kind"]], NODE_TYPES[NODE_OF[y["kind"]]].params
+    p = {k: v for k, v in y.items() if k not in ("kind", "part")}
+    for k, v in p.items():
+        if k not in known:
+            raise ValueError(f"details: {y['kind']} has no {k!r}; it has {', '.join(known)}")
+        spec[k].check(f"details: {k}", v)
+    return {"kind": y["kind"], "part": y.get("part", "whole body"), **p}
+
+
 def check(d) -> dict:
     """A people's data, or ValueError saying what is wrong with it."""
     from splatchar.grown.creator import SLIDERS
 
     if not isinstance(d, dict) or d.get("version") != 1:
         raise ValueError("not a people file (version 1)")
-    out = {"version": 1, "label": str(d.get("label", ""))[:64], "note": str(d.get("note", ""))[:1000]}
+    out: dict[str, Any] = {"version": 1, "label": str(d.get("label", ""))[:64], "note": str(d.get("note", ""))[:1000]}
     for k in SPREADS:
-        s = d.get(k)
+        s = d.get(k, STRAIGHT if k == "curl" else None)
         if not isinstance(s, dict):
             raise ValueError(f"{k} is missing")
         out[k] = {n: _number(s, n, k) for n in ("mean", "spread", "low", "high", *(("share",) if k == "freckles" else ()))}
@@ -74,6 +93,7 @@ def check(d) -> dict:
     p = d.get("pigment") or {"colour": [1, 1, 1], "mean": 0, "spread": 0}
     out["pigment"] = {"colour": _colour(p.get("colour"), "pigment"), "mean": _number(p, "mean", "pigment"),
                       "spread": _number(p, "spread", "pigment")}  # fmt: skip
+    out["details"] = [_detail(y) for y in d.get("details") or []]
     shape = d.get("shape") or {}
     known = {s[0] for s in SLIDERS}
     if not isinstance(shape, dict) or set(shape) - known:
@@ -134,7 +154,7 @@ def blend(mix: list[tuple[dict, float]]) -> dict:
         raise ValueError("a blend needs a people with a weight over 0")
     total = sum(w for _d, w in mix)
     mix = [(d, w / total) for d, w in mix]
-    out = {k: {n: sum(w * d[k][n] for d, w in mix) for n in mix[0][0][k]} for k in SPREADS}
+    out: dict[str, Any] = {k: {n: sum(w * d[k][n] for d, w in mix) for n in mix[0][0][k]} for k in SPREADS}
     for k in ("eyes", "hair"):
         out[k] = [{**r, "share": w * r["share"] / sum(q["share"] for q in d[k])} for d, w in mix for r in d[k]]
     strong = [(d["pigment"], w * max(d["pigment"]["mean"], 0.0)) for d, w in mix]
@@ -148,7 +168,19 @@ def blend(mix: list[tuple[dict, float]]) -> dict:
             a = shape.setdefault(k, [0.0, 0.0])
             a[0], a[1] = a[0] + w * m, a[1] + w * s
     out["shape"] = shape
+    out["details"] = [{**y, "amount": y.get("amount", 1.0) * w} for d, w in mix for y in d["details"]]
     return out
+
+
+def details(people: dict, seed: int = 0, amount: float = 1.0) -> tuple[R.Layer, ...]:
+    """A people's details as layers. ``detail`` in their settings tells them from the skin they go over."""
+    out = []
+    for i, y in enumerate(people.get("details", ())):
+        p = {**R.SETTINGS[y["kind"]], **{k: v for k, v in y.items() if k not in ("kind", "part", "amount")}, "detail": True}
+        if "seed" in p:
+            p["seed"] = (int(p["seed"]) + int(seed) + 101 * i) & 0x7FFFFFFF
+        out.append(R.Layer(y["kind"], {k: tuple(v) if isinstance(v, list) else v for k, v in p.items()}, y["part"], amount * y.get("amount", 1.0)))
+    return tuple(out)
 
 
 def draw(people: dict, seed: int = 0, variation: float = 1.0) -> dict:
@@ -175,14 +207,15 @@ def draw(people: dict, seed: int = 0, variation: float = 1.0) -> dict:
     shape = {k: float(np.clip(m + variation * s * rng.standard_normal(), -3, 3)) for k, (m, s) in sorted(people["shape"].items())}
     return {"tone": one("tone", z[0]), "undertone": one("undertone", z[1]), "redness": one("redness", z[2]),
             "freckles": one("freckles", z[3]) if has else 0.0, "moles": int(round(one("moles", z[4]))),
-            "eyes": tuple(eye["colour"]), "hair": {k: float(hair[k]) for k in ("melanin", "redness")},
+            "eyes": tuple(eye["colour"]), "hair": {**{k: float(hair[k]) for k in ("melanin", "redness")}, "curl": one("curl", z[6])},
             "pigment": {"colour": tuple(pig["colour"]),
                         "strength": float(np.clip(pig["mean"] + variation * pig["spread"] * z[5], 0, 1)) if pig["mean"] > 0 else 0.0},
-            "shape": shape}  # fmt: skip
+            "shape": shape, "details": people.get("details", [])}  # fmt: skip
 
 
 def draw_mix(mix: list[tuple[str, float]], seed: int = 0, variation: float = 1.0) -> dict:
-    return draw(blend([(load(n), w) for n, w in mix if n and w > 0]), seed, variation)
+    mix = [(n, float(w)) for n, w in mix if n and w > 0]
+    return {**draw(blend([(load(n), w) for n, w in mix]), seed, variation), "mix": [[n, w / sum(x for _n, x in mix)] for n, w in mix], "seed": int(seed)}
 
 
 def age_spots(age: float) -> int:
@@ -197,5 +230,6 @@ def skin_of(who: dict, seed: int = 0, age: float = 30.0) -> R.Skin:
         if n > 0:
             lay.append(R.Layer(kind, {**R.MARK[kind], key: n, "seed": int(seed)}))
     if who["pigment"]["strength"] > 0:
-        lay.append(R.Layer("pigment", dict(who["pigment"])))
+        lay.append(R.Layer("pigment", {**R.PIGMENT, **who["pigment"]}))
+    lay += details(who, seed)
     return R.Skin(tuple(lay), {}, {"colour": who["eyes"]}, dict(who["hair"]), dict(who))

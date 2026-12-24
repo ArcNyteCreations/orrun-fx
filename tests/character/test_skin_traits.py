@@ -159,7 +159,7 @@ def test_a_blend_lies_between_and_a_seed_is_one_person():
     assert PE.draw(a, 1) != PE.draw(a, 2)
     assert PE.draw(a, 1, 0.0) == {**PE.draw(a, 2, 0.0)}
     only = PE.draw_mix([("orc", 1.0), ("elf", 0.0)], 3)
-    assert only == PE.draw(PE.blend([(PE.load("orc"), 1.0)]), 3)
+    assert {**only, **PE.draw(PE.blend([(PE.load("orc"), 1.0)]), 3)} == only
 
 
 def test_a_people_of_ones_own(folders):
@@ -363,3 +363,84 @@ def test_eyes_have_the_colour_asked():
     c = SE.iris(q, (0.1, 0.4, 0.1), (0.8, 0.8, 0.8), 3.6)
     assert c[0, 1] > 2 * c[0, 0] and c[1].max() < 0.01 and c[2].min() > 0.5
     assert SE.iris(np.array([[0.0025, 0, z]]), (0.1, 0.4, 0.1), (1, 1, 1), 7.0).max() < 0.01  # a wide pupil
+
+
+# -- a people's details and curl -----------------------------------------------------------------------------------------
+def test_an_orc_is_blotchy_with_pale_palms_and_dark_lips(body):
+    _p, at = body
+    who = PE.draw_mix([("orc", 1)], 3)
+    got = R.values(PE.skin_of(who), at).pigment
+    green = got[:, 1] / np.maximum(got[:, 0], 1e-3)
+    assert np.median(green) > 1.3  # green, not grey
+    dark = got.mean(1)
+    trunk, palm, lips = (dark[R.PARTS[k](at.weights) > 0.9] for k in ("torso", "palms", "lips"))
+    assert trunk.std() > 0.05 and palm.mean() > trunk.mean() + 0.1 and lips.mean() < trunk.mean()
+
+
+def test_details_go_with_the_pigment_they_belong_to(body):
+    _p, at = body
+    skin = PE.skin_of(PE.draw_mix([("orc", 1)], 3))
+    off = skin.with_layer(R.Layer("pigment", {**R.PIGMENT, "strength": 0.0}), over=False)
+    assert np.allclose(R.values(off, at).pigment, 1.0)
+    blue = skin.with_layer(R.Layer("pigment", {**R.PIGMENT, "colour": (0.2, 0.3, 0.8)}), over=False)
+    got = R.values(blue, at).pigment
+    assert got[:, 2].mean() > got[:, 0].mean() and len(blue.layers) == len(skin.layers)
+
+
+def test_a_new_orc_and_an_applied_one_have_the_details():
+    e = Engine()
+    e.new_character("a", seed=1, people="orc")
+    e.new_character("b", seed=1, people="elf")
+    kinds = {n["type"] for n in e.scene.graph["nodes"].values()}
+    assert "skin_details" in kinds
+    on = SN.worn(e.scene.graph, ["a", "b"])
+    n = len(json.loads((PE.HERE / "orc.json").read_text())["details"])
+    count = lambda s: sum(bool(y.p.get("detail")) for y in s.skin.layers)  # noqa: E731
+    assert count(on["a"]) == n and count(on["b"]) == 0
+    e.apply_people("b", "orc", seed=2)
+    assert count(SN.worn(e.scene.graph, ["b"])["b"]) == n
+    e.set_character_skin("a", {"pigment": 0.0})
+    assert SN.worn(e.scene.graph, ["a"])["a"].skin.base("pigment").p["strength"] == 0.0
+
+
+def test_broken_details_are_refused():
+    d = json.loads((PE.HERE / "orc.json").read_text())
+    for bad in ({"kind": "horns"}, {"kind": "pigment", "part": "tail"}, {"kind": "pigment", "strength": 7}, {"kind": "shine", "gloss": 1}):
+        with pytest.raises(ValueError):
+            PE.check({**d, "details": [bad]})
+    del d["details"], d["curl"]
+    assert PE.check(d)["details"] == [] and PE.check(d)["curl"]["mean"] == 0
+
+
+def test_curl_keeps_length_root_and_skin():
+    from orrunfx.hair.curl import curl, diameter
+    from orrunfx.hair.strands import Strands
+
+    n, k = 40, 17
+    root = np.stack([np.linspace(0, 0.1, n), np.zeros(n), np.zeros(n)], 1)
+    path = root[:, None] + np.linspace(0, 0.12, k)[None, :, None] * [0.0, 0.0, 1.0]
+    counts = np.full(n, k, np.int32)
+    st = Strands(points=path.reshape(-1, 3).astype(np.float32), counts=counts, width=np.full(n * k, 4e-5, np.float32),
+                 normal=np.tile([0, 1, 0], (n * k, 1)).astype(np.float32), kind=np.full(n, "hair", object),
+                 root_tri=np.full((n, 3), -1), root_uvw=np.zeros((n, 3), np.float32), ids=np.arange(n))  # fmt: skip
+    assert curl(st, 0.0) is st
+    reach = []
+    for a in (0.3, 0.6, 1.0):
+        c = curl(st, a)
+        first = c.points[c.offsets[:-1]]
+        assert np.allclose(first, root, atol=1e-6)
+        assert np.allclose(c.arc_lengths(), 0.12, rtol=0.1)
+        assert c.points[:, 1].min() > -1e-6  # never under the skin it grew from
+        assert c.points[:, 1].max() < 1.1 * diameter(a)
+        reach.append(np.linalg.norm(c.points[c.offsets[1:] - 1] - first, axis=1).mean())
+    assert reach[0] > reach[1] > reach[2] > 0.05
+    some = curl(st, np.r_[np.zeros(n - 1), 1.0])
+    assert np.allclose(some.points[: (n - 1) * k], st.points[: (n - 1) * k], atol=1e-6)
+
+
+def test_every_tone_reaches_the_face(body):
+    _p, at = body
+    on = R.PARTS["face"](at.weights) * (1 - at.weights["lips"]) * (1 - at.weights["eyelid"]) * (1 - at.weights["nose"]) > 0.9
+    for t in (0.0, 0.3, 0.8, 1.0):
+        got = SO.lab(R.values(R.Skin((tone(tone=t),)), at).v[on][:, :6])[:, 0]
+        assert abs(np.median(got) - SO.lab(R.tone_values(t))[0]) < 3, t

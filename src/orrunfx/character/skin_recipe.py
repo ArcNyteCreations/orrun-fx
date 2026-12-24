@@ -149,12 +149,19 @@ class Skin:
     layers: tuple[Layer, ...] = ()
     surface: dict = field(default_factory=dict)  # SURFACE, over its defaults
     eyes: dict = field(default_factory=dict)  # EYES
-    hair: dict = field(default_factory=dict)  # melanin, redness
+    hair: dict = field(default_factory=dict)  # melanin, redness, curl
     who: dict = field(default_factory=dict)  # what a people drew (for the panel and for reading back)
 
     def with_layer(self, layer: Layer, over: bool = True) -> Skin:
         """``over`` False: in place of the earlier layers of its kind."""
-        return replace(self, layers=(*(y for y in self.layers if over or y.kind != layer.kind), layer))
+        if over:
+            return replace(self, layers=(*self.layers, layer))
+        own = [y for y in self.layers if y.kind == layer.kind and y.p.get("detail")]  # a people's details go over any base
+        return replace(self, layers=(*(y for y in self.layers if y.kind != layer.kind), layer, *own))
+
+    def base(self, kind: str) -> Layer | None:
+        """The whole body's own layer of a kind: the last one that is not a people's detail."""
+        return next((y for y in reversed(self.layers) if y.kind == kind and y.part == "whole body" and not y.p.get("detail")), None)
 
     @property
     def masked(self) -> bool:
@@ -183,18 +190,21 @@ class Skin:
 
 
 # what a layer's settings start at
-TONE = {"by": "tone", "tone": 0.3, "undertone": 0.0, "redness": 1.0, "tan": 0.3, "age": 30.0, "unevenness": 1.0, "veins": 1.0,
+TONE: dict[str, Any] = {"by": "tone", "tone": 0.3, "undertone": 0.0, "redness": 1.0, "tan": 0.3, "age": 30.0, "unevenness": 1.0, "veins": 1.0,
         "melanin": 0.049, "eumelanin": 0.7, "blood": 0.029, "oxygenation": 0.75, "epidermis_mm": 0.06, "scatter": 1.0}  # fmt: skip
 MARK = {"freckles": {"density": 2.0, "size": 1.6, "variation": 1.0, "darkness": 1.0, "clumping": 0.6, "sun": 1.0, "irregular": 0.3, "seed": 0},
         "moles": {"count": 28, "size": 2.8, "variation": 1.0, "darkness": 1.0, "clumping": 0.0, "sun": 0.0, "irregular": 0.12, "seed": 0},
         "age spots": {"count": 40, "size": 6.0, "variation": 1.0, "darkness": 1.0, "clumping": 0.3, "sun": 1.0, "irregular": 0.45,
                       "seed": 0}}  # fmt: skip
+PIGMENT = {"colour": (0.36, 0.62, 0.27), "strength": 1.0, "patches": 0.0, "patch_mm": 40.0, "seed": 0}
+SHINE = {"roughness": 0.4}
+SETTINGS: dict[str, dict] = {"tone": TONE, "pigment": PIGMENT, "shine": SHINE, **MARK}
 # the surface settings of the whole skin, with Blender's names where it has them
-SURFACE = {"roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
+SURFACE: dict[str, Any] = {"roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
            "anisotropic": 0.0, "coat": 0.05, "coat_roughness": 0.5, "coat_ior": 1.44, "coat_tint": (1.0, 1.0, 1.0),
            "sheen": 0.0, "sheen_roughness": 0.5, "sheen_tint": (1.0, 1.0, 1.0), "film": 0.0, "film_ior": 1.33,
            "scatter": 1.0}  # fmt: skip
-EYES = {"colour": (0.20, 0.11, 0.05), "white": (0.86, 0.82, 0.77), "pupil_mm": 3.6}
+EYES: dict[str, Any] = {"colour": (0.20, 0.11, 0.05), "white": (0.86, 0.82, 0.77), "pupil_mm": 3.6}
 
 
 # -- marks -----------------------------------------------------------------------------------------------------------
@@ -323,6 +333,16 @@ def _weight(layer: Layer, at: Points) -> np.ndarray:
     return w
 
 
+def _patches(p: dict, at: np.ndarray) -> np.ndarray:
+    """How much of a pigment is where: 1 everywhere, or blotches of ``patch_mm`` with soft, ragged edges."""
+    k = float(p.get("patches", 0.0))
+    if k <= 0:
+        return np.ones(len(at))
+    size, seed = max(float(p["patch_mm"]), 0.5) * 1e-3, int(p["seed"])
+    n = value_noise(at, size, seed, 71) + 0.5 * value_noise(at, size / 2.6, seed, 72) + 0.25 * value_noise(at, size / 6.5, seed, 73)
+    return 1 - k + k * smoothstep(-0.25, 0.45, n)
+
+
 def layer_skin(layer: Layer) -> SO.Skin:
     """The skin a tone layer asks for."""
     p = layer.p
@@ -368,13 +388,20 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
         for k, v in (("sun", y.p["tan"]), ("old", np.clip((y.p["age"] - 40.0) / 40.0, 0, 1)), ("uneven", y.p["unevenness"]),
                      ("veins", y.p["veins"])):  # fmt: skip
             extra[k] += (v - extra[k]) * t
-    sk = SO.Skin(*own.T)  # ty: ignore[invalid-argument-type]  (values_at takes one number a point)
+    # The anatomy sets how thick the epidermis is on the face, the lips, the eyelids and the nails. A darker skin's thicker
+    # epidermis stands for more pigment, so it scales those too; on palms and soles it goes into the melanin.
+    thick = own[:, 4] / SO.Skin().epidermis_mm
+    own[:, 4] = SO.Skin().epidermis_mm
+    sk = SO.Skin(*own.T)  # values_at takes one number a point
     v = values_at(sk, w, at.p, seed, extra["old"], extra["sun"], at.vein, 0.0, 0.0, extra["uneven"], extra["veins"]).base  # ty: ignore[invalid-argument-type]
     v = v.astype(np.float64)
     mel, eu, epi = v[:, 0], v[:, 1], v[:, 4]
+    pad = np.maximum(w["palm"], w["sole"])
+    epi *= thick ** (1 - pad)
+    mel *= thick**pad
     # palms and soles level off
     q = mel * epi
-    mel *= 1 + (1 / np.sqrt(1 + (q / PALM_PIGMENT) ** 2) - 1) * np.maximum(w["palm"], w["sole"])
+    mel *= 1 + (1 / np.sqrt(1 + (q / PALM_PIGMENT) ** 2) - 1) * pad
     # marks
     for kind in MARKS:
         add, share = MARK_LOOK[kind]
@@ -402,8 +429,14 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     for y in lay["shine"]:
         rough = rough + (y.p["roughness"] - rough) * _weight(y, at)
     pig = np.zeros((m, 3))
+    much = np.zeros(m)  # how much added pigment there is so far
     for y in lay["pigment"]:
-        t = _weight(y, at)[:, None] * float(y.p["strength"])
+        a = _weight(y, at) * float(y.p["strength"]) * _patches(y.p, at.p)
+        if y.p.get("detail"):  # what a people's pigment does here or there goes when that pigment goes
+            a = a * much
+        else:
+            much += (1 - much) * a
+        t = a[:, None]
         pig += (np.log(np.maximum(np.asarray(y.p["colour"], float), 0.004)) - pig) * t
     return Values(v.astype(np.float32), np.clip(rough, 0.05, 1.0).astype(np.float32), np.exp(pig).astype(np.float32))
 

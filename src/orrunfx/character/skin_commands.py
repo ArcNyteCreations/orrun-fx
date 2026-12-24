@@ -27,11 +27,12 @@ SLIDERS = {
     "eye_colour": ("skin_eyes", "colour", "Hair and eyes"), "eye_white": ("skin_eyes", "white", "Hair and eyes"),
     "pupil": ("skin_eyes", "pupil_mm", "Hair and eyes"),
     "hair_melanin": ("skin_hair", "melanin", "Hair and eyes"), "hair_redness": ("skin_hair", "redness", "Hair and eyes"),
+    "hair_curl": ("skin_hair", "curl", "Hair and eyes"),
     "pigment_colour": ("skin_pigment", "colour", "Pigment"), "pigment": ("skin_pigment", "strength", "Pigment"),
     **{k: ("skin_surface", k, "Advanced") for k in (
         "roughness", "oiliness", "ior", "specular", "specular_tint", "anisotropic", "scatter", "coat", "coat_roughness", "coat_ior",
         "coat_tint", "sheen", "sheen_roughness", "sheen_tint", "film", "film_ior")}}  # fmt: skip
-CHAIN = ("skin_tone", "skin_freckles", "skin_moles", "skin_spots", "skin_pigment", "skin_surface", "skin_eyes", "skin_hair")
+CHAIN = ("skin_tone", "skin_freckles", "skin_moles", "skin_spots", "skin_pigment", "skin_details", "skin_surface", "skin_eyes", "skin_hair")
 KIND = {"skin_tone": "tone", "skin_freckles": "freckles", "skin_moles": "moles", "skin_spots": "age spots", "skin_pigment": "pigment"}
 ON_NET = (("tone", "Tone"), ("undertone", "Undertone"), ("freckles", "Freckles"), ("moles", "Moles"), ("age_spots", "Age spots"),
           ("pigment", "Pigment"), ("hair_melanin", "Hair melanin"), ("eye_colour", "Eye color"))  # fmt: skip
@@ -50,11 +51,16 @@ def settings_of(skin, type_: str) -> dict:
 
     params = NODE_TYPES[type_].params
     if type_ in KIND:
-        y = next((y for y in reversed(skin.layers) if y.kind == KIND[type_] and y.part == "whole body"), None)
+        y = skin.base(KIND[type_])
         if y is None:
             return {"skin_freckles": {"density": 0.0}, "skin_moles": {"count": 0}, "skin_spots": {"count": 0},
                     "skin_pigment": {"strength": 0.0}}.get(type_, {})  # fmt: skip
         got = dict(y.p)
+    elif type_ == "skin_details":
+        mix = [(n, w) for n, w in skin.who.get("mix", ()) if PE.path_of(n) is not None]  # another computer may lack a people
+        got = {"weight_1": 0.0, "people_2": "", "weight_2": 0.0, "people_3": "", "weight_3": 0.0, "seed": skin.who.get("seed", 0)}
+        for i, (n, w) in enumerate(mix, 1):
+            got |= {f"people_{i}": n, f"weight_{i}": w}
     else:
         got = {"skin_surface": {**R.SURFACE, **skin.surface}, "skin_eyes": {**R.EYES, **skin.eyes}, "skin_hair": dict(skin.hair)}[type_]
     return {k: list(v) if isinstance(v, tuple) else v for k, v in got.items() if k in params}

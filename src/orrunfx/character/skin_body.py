@@ -26,7 +26,7 @@ from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 2  # of what the cache holds: raise it when the bake changes
+VERSION = 3  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
@@ -72,7 +72,7 @@ def reference() -> R.Reference:
     from splatchar.family.species import human_species
 
     sp = human_species()
-    rig = sp.rig
+    rig: Any = sp.rig
     src = CharacterSource.from_arrays("reference", sp.base, sp.faces, rig["joints"], np.asarray(rig["bind"])[:, :3, 3],
                                       rig["joint_indices"], rig["joint_weights"],
                                       masks={k: np.asarray(v, np.float64) for k, v in sp.masks.items()})  # fmt: skip
@@ -168,7 +168,7 @@ class SkinBody:
         # each texel's own place: the samples' places in their bricks, fitted like any other texture
         local = (smp.rel / side - np.floor(smp.rel / side)) * 200.0 + 25.0
         t = Tiles(side, TILE_R).fit(smp.rel, smp.facing, local.astype(np.float32), iters=8)
-        _open_eyes(src, st, xf)  # the solver's skin is closed over them; its shape there is the lids'
+        _open_eyes(src, st, xf)  # the solver's skin is closed over them; its shape there is the lids
         bp = t.keys >> 10
         coord = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
         facing, brick = (t.keys & 1023).astype(np.int64), st.levels[0].find(coord)
@@ -184,7 +184,7 @@ class SkinBody:
             ws.append(R.part_weights(src, src.probe(q, face, bary), n, nail_list))
             d, r = vein_field(vein_list, q)
             ps.append(q), ns.append(n), dv.append(d), rv.append(r)
-        out = {"p": np.concatenate(ps).astype(np.float32), "n": np.concatenate(ns).astype(np.float32),
+        out: dict[str, Any] = {"p": np.concatenate(ps).astype(np.float32), "n": np.concatenate(ns).astype(np.float32),
                "dv": np.concatenate(dv).astype(np.float32), "rv": np.concatenate(rv).astype(np.float32),
                "brick": brick, "facing": facing,
                **{f"w_{k}": np.round(np.clip(np.concatenate([w[k] for w in ws]), 0, 1) * 255).astype(np.uint8)

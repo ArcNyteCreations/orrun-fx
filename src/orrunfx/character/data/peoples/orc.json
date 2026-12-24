@@ -1,7 +1,7 @@
 {
  "version": 1,
  "label": "Orc",
- "note": "Made up: green skin over a middling tone, heavy marks, amber and red eyes.",
+ "note": "Made up: green over a middling tone, in dark and yellowish blotches, with pale palms, dark lips and nails, and amber or red eyes.",
  "tone": {
   "mean": 0.34,
   "spread": 0.1,
@@ -33,6 +33,12 @@
   "low": 0,
   "high": 200
  },
+ "curl": {
+  "mean": 0.3,
+  "spread": 0.2,
+  "low": 0,
+  "high": 1
+ },
  "eyes": [
   {
    "colour": [0.5, 0.27, 0.04],
@@ -60,6 +66,23 @@
   "mean": 0.85,
   "spread": 0.12
  },
+ "details": [
+  {"kind": "pigment", "colour": [0.16, 0.33, 0.13], "strength": 0.6, "patches": 1, "patch_mm": 45},
+  {"kind": "pigment", "colour": [0.55, 0.6, 0.2], "strength": 0.35, "patches": 1, "patch_mm": 9},
+  {"kind": "pigment", "part": "nose and cheeks", "colour": [0.5, 0.5, 0.24], "strength": 0.35},
+  {"kind": "pigment", "part": "ears", "colour": [0.5, 0.46, 0.22], "strength": 0.4},
+  {"kind": "pigment", "part": "knuckles", "colour": [0.2, 0.3, 0.14], "strength": 0.5},
+  {"kind": "pigment", "part": "palms", "colour": [0.68, 0.76, 0.45], "strength": 0.75},
+  {"kind": "pigment", "part": "soles", "colour": [0.68, 0.76, 0.45], "strength": 0.75},
+  {"kind": "pigment", "part": "lips", "colour": [0.3, 0.27, 0.17], "strength": 0.75},
+  {"kind": "pigment", "part": "nail beds", "colour": [0.3, 0.33, 0.2], "strength": 0.7},
+  {"kind": "freckles", "part": "all but the face", "density": 0.6, "size": 3.5, "darkness": 1.2, "irregular": 0.5},
+  {"kind": "freckles", "part": "face", "density": 1.2, "size": 2.2, "irregular": 0.5},
+  {"kind": "shine", "part": "elbows", "roughness": 0.7},
+  {"kind": "shine", "part": "knuckles", "roughness": 0.62},
+  {"kind": "shine", "part": "nose", "roughness": 0.36},
+  {"kind": "shine", "part": "lips", "roughness": 0.36}
+ ],
  "shape": {
   "height": [1.2, 0.6],
   "shoulder_width": [2, 0.5],

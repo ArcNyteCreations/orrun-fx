@@ -347,7 +347,7 @@ class CreatorCommands(SkinCommands):
         unknown = set(ranges) - {s[0] for s in SLIDERS}
         if unknown:
             raise _err(f"unknown sliders {sorted(unknown)} in ranges; sliders: {[s[0] for s in SLIDERS]}")
-        mix = self._draw(people, int(seed), 30.0) and mix_of(people)
+        mix = mix_of(people) if self._draw(people, int(seed), 30.0) else []
         taken = set(self.scene.object_names())
         before = len(self._undo)
         summaries = []
@@ -368,7 +368,7 @@ class CreatorCommands(SkinCommands):
             summaries.append({"name": name, "seed": int(seed) + i, "sex": g.sex,
                               "height_cm": round(100.0 * g.skeleton().stature, 1)})
         if mix:
-            self._crowd_skin([s["name"] for s in summaries], mix, int(seed), prefix)
+            self._crowd_skin([str(s["name"]) for s in summaries], mix, int(seed), prefix)
         self._one_step(before, f"batch of {count} characters")
         return {"summaries": summaries}
 

@@ -7,7 +7,7 @@ pale one painted over.
 ## The chain
 
 ```
-People > Skin Tone > Freckles > Moles > Age Spots > Skin Pigment > Skin Surface > Eyes > Natural Hair Color > Character Skin
+People > Skin Tone > Freckles > Moles > Age Spots > Skin Pigment > People's Details > Skin Surface > Eyes > Natural Hair > Character Skin
 ```
 
 Every node is optional and there can be several of each: later nodes go over earlier ones. **Character Skin** ends the chain and
@@ -20,11 +20,12 @@ fewer characters wins.
 | Skin Tone | Tone 0 (lightest) to 1 (darkest) in even steps of lightness, undertone, redness, tan, age, unevenness, veins. *Set by pigments* gives melanin, blood and the rest directly |
 | Freckles | Marks per square centimetre where they are densest; any tone |
 | Moles, Age Spots | A count: 30 is thirty |
-| Skin Pigment | A pigment people don't have (green, blue); tone, blood and marks show through it |
+| Skin Pigment | A pigment people don't have (green, blue), even or in patches; tone, blood and marks show through it |
+| People's Details | What a people has here or there: an orc's dark blotches, pale palms, dark lips and nails. A People node brings them by itself |
 | Skin Shine | Roughness of one part: an oily nose, dry elbows |
 | Skin Surface | Roughness, IOR, specular, anisotropy, coat, sheen, thin film and scatter distance of the whole skin |
-| Eyes, Natural Hair Color | Iris, white, pupil; the pigment of the hair |
-| Hair Color | Colours a groom's fibres. Wire the skin into it and the hair follows the person |
+| Eyes, Natural Hair | Iris, white, pupil; the pigment and the curl of the hair |
+| Hair Color and Curl | Colours and curls a groom's fibres. Wire the skin into it and the hair follows the person. Put it after a simulation |
 
 **Part.** The nodes that add a layer (tone, marks, pigment, shine) have a *Part*: whole body, all but the face, head, face,
 cheeks, nose, nose and cheeks, lips, eyelids, ears, scalp, neck, torso, chest and shoulders, arms, elbows, hands, backs of the hands, palms,
@@ -41,7 +42,10 @@ them. *Instead of the freckles so far* drops the ones an earlier node (a People)
 
 A people is a JSON file of means and spreads (`src/orrunfx/character/data/peoples`): african, east_asian, european,
 middle_eastern, south_asian, southeast_asian, human, elf, orc. Copy one into your own peoples folder (`list_peoples` names it), change it, and it is
-one more; under one of our names it replaces ours. `shape` moves body sliders, so an orc is broad.
+one more; under one of our names it replaces ours. `shape` moves body sliders, so an orc is broad. `details` are
+layers on one part or in patches, each with a `kind` (pigment, shine, freckles, moles, age spots), a `part` and the settings of that
+node; pigment in the details fades when the skin's own added pigment is taken away. How curly each people's hair is, is judged: no
+published table of it was used.
 
 Skin colour does not tell peoples apart: over 14,000 measurements of eight groups, nine in ten had a match nobody could tell apart in another group
 ([Lu 2026](https://doi.org/10.1111/srt.70343)). A people only gives starting values. The tones of the East Asian, European,

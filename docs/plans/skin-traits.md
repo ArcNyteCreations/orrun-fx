@@ -19,11 +19,14 @@ show the biophysical skin, not one painted colour.
 4. **Marks** are placed one by one on the skin, so a count is a count. The same seed keeps the same marks when the body
    or the amount changes. Freckles work on any tone.
 5. **Peoples**: spreads of values in editable JSON files (humans by measured tone range, elf, orc, own); three can be
-   blended by weight; a seed draws a person from the blend; any later node overrides it.
+   blended by weight; a seed draws a person from the blend; any later node overrides it. A people can have *details*:
+   layers on one part or in patches. The orc (asked 2026-12-24 02:38 UTC, "build a good orc skin") uses them.
 6. **Pigment** in the renderer: a colour over the epidermis. Off by default, and then old renders keep their bits.
 7. **Characters**: `new_character` and batches add the nodes; a published package carries its skin for other scenes; the
    live view shows the colours at once; a render bakes the skin once and keeps it.
 8. **Panel** (Skin, Marks, Hair and eyes, Advanced, Peoples): only after the new stage UI has merged.
+
+9. **Hair curl** beside its color: 0 straight to 1 tight coils, from the people, given to a groom by *Hair Color and Curl*.
 
 ## Out of scope
 Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair styles, painting masks on creator bodies.
@@ -47,7 +50,7 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 ## Acceptance
 - **A1** a new character's render shows its tone: the rendered skin within 3 dE of the color its nodes ask for.
 - **A2** the tone slider reaches L* 20 and 74, in even steps (each tenth within 1 L* of an even step).
-- **A3** palms on the measured pairs (below): mean error under 5 L*; light skin keeps today's values.
+- **A3** palms on the measured pairs (below): mean error under 5 L*; on light skin they stay within 2 L* of today's.
 - **A4** moles: the count asked for is the count placed; default counts in 12 to 58.
 - **A5** marks stay where they are when the amount rises or the body changes.
 - **A6** each part choice changes that part and leaves the rest alone.
@@ -55,7 +58,8 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 - **A8** a blend of peoples lies between them; the same seed gives the same person; a node after People overrides it.
 - **A9** save and reopen; package in another scene; a missing cache is baked again.
 - **A10** every Blender setting above is there or listed as missing.
-- **A11** Arc looks at real app pictures before it merges.
+- **A11** an orc reads as skin: blotches, paler palms and soles, darker lips and nails, not one flat green.
+- **A12** Arc looks at real app pictures before it merges.
 
 ## Sources
 - Palm and ventral forearm L*, 15 people, CR-400: J. Biomed. Opt. 27(3) 036002 (2022), table 1,

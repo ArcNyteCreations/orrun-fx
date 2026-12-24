@@ -55,7 +55,7 @@ class SkinLook:
     def material(self) -> dict:
         """The renderer's settings: ``skin`` (SkinParams) and ``bsdf`` (Principled), as keywords."""
         s = {**R.SURFACE, **self.on.skin.surface}
-        tone = next((y for y in reversed(self.on.skin.layers) if y.kind == "tone" and y.part == "whole body"), None)
+        tone = self.on.skin.base("tone")
         sk = R.layer_skin(tone) if tone is not None else R.SO.Skin()
         skin = {k: float(getattr(sk, k)) for k in R.SO.NAMES}
         skin["pigment"] = 1.0 if any(y.kind == "pigment" for y in self.on.skin.layers) else 0.0

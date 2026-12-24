@@ -170,10 +170,31 @@ def _spots(ctx, skin, p):
 
 
 @skin_node("skin_pigment", "Skin Pigment", {
-    "colour": (_colour("Color", "What the pigment lets through; the skin under it still shows"), (0.36, 0.62, 0.27)),
-    "strength": (_n("Strength", 0.0, 1.0), 1.0)}, wired=("colour", "strength"), layer="pigment", summary="{part}: {strength}")  # fmt: skip
+    "colour": (_colour("Color", "What the pigment lets through; the skin under it still shows"), R.PIGMENT["colour"]),
+    "strength": (_n("Strength", 0.0, 1.0), 1.0),
+    "patches": (_n("Patches", 0.0, 1.0, help="0 is even, 1 leaves it in blotches"), 0.0),
+    "patch_mm": (_n("Patch size", 1.0, 500.0, (3.0, 150.0), 1.0, 1, "mm"), R.PIGMENT["patch_mm"]),
+    "seed": (_whole("Seed", 0, _SEED, (0, 100), "Another number puts the patches elsewhere"), 0),
+    "instead": (_yes("Instead of the pigment so far", "Off goes over it"), False)}, wired=("colour", "strength"), layer="pigment", summary="{part}: {strength}")  # fmt: skip
 def _pigment(ctx, skin, p):
     """A pigment people don't have, in the outer skin: green, blue, violet. Tone, blood and marks show through it."""
+
+
+@skin_node("skin_details", "People's Details", {
+    "people_1": (_words("People", "A people, or a file of your own (list_peoples)", 64), "orc"), "weight_1": (_n("Share", 0.0, 1.0), 1.0),
+    "people_2": (_words("Mixed with", most=64), ""), "weight_2": (_n("Share of the second", 0.0, 1.0), 0.0),
+    "people_3": (_words("And with", most=64), ""), "weight_3": (_n("Share of the third", 0.0, 1.0), 0.0),
+    "amount": (_n("Amount", 0.0, 1.0), 1.0), "seed": (_whole("Seed", 0, _SEED, (0, 100)), 0),
+}, wired=("weight_1", "weight_2", "weight_3", "amount"), summary="{people_1}[ + {people_2}|people_2][ + {people_3}|people_3]")  # fmt: skip
+def _details(ctx, skin, p):
+    """What a people has here or there beyond its tone and marks: an orc's dark blotches, pale palms and dark lips. The People node
+    brings them by itself; this adds them to a skin made of separate nodes."""
+    mix = [(p[f"people_{i}"].strip(), p[f"weight_{i}"]) for i in (1, 2, 3)]
+    try:
+        who = PE.blend([(PE.load(n), w) for n, w in mix if n and w > 0]) if any(n and w > 0 for n, w in mix) else {"details": []}
+    except ValueError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    return replace(skin, layers=(*skin.layers, *PE.details(who, p["seed"], p["amount"])))
 
 
 @skin_node("skin_shine", "Skin Shine", {"roughness": (_n("Roughness", 0.05, 1.0, help="Lower is oilier"), 0.4)},
@@ -206,6 +227,7 @@ def _surface(ctx, skin, p):
 
 
 _E = R.EYES
+_CURL = "0 straight, 0.3 wavy, 0.6 curly, 1 tight coils"
 
 
 @skin_node("skin_eyes", "Eyes", {
@@ -217,11 +239,12 @@ def _eyes(ctx, skin, p):
     return replace(skin, eyes={**skin.eyes, **p})
 
 
-@skin_node("skin_hair", "Natural Hair Color", {
+@skin_node("skin_hair", "Natural Hair", {
     "melanin": (_n("Melanin", 0.0, 1.0, help="0 white, 0.2 blond, 0.5 brown, 0.9 black"), 0.82),
-    "redness": (_n("Redness", 0.0, 1.0, help="0 ash, 1 ginger"), 0.2)}, wired=("melanin", "redness"), summary="Melanin {melanin}, redness {redness}")  # fmt: skip
+    "redness": (_n("Redness", 0.0, 1.0, help="0 ash, 1 ginger"), 0.2),
+    "curl": (_n("Curl", 0.0, 1.0, help=_CURL), 0.0)}, wired=("melanin", "redness", "curl"), summary="Melanin {melanin}, redness {redness}, curl {curl}")  # fmt: skip
 def _hair(ctx, skin, p):
-    """The hair colour that goes with this skin. Wire the skin into Hair Color to give it to a groom."""
+    """The hair that goes with this skin. Wire the skin into Hair Color and Curl to give it to a groom."""
     return replace(skin, hair={**skin.hair, **p})
 
 
@@ -246,18 +269,22 @@ HAIR = {"melanin": (_n("Melanin", 0.0, 1.0, help="0 white, 0.2 blond, 0.5 brown,
         "roughness": (_n("Roughness", 0.0, 1.0), 0.3), "radial_roughness": (_n("Radial roughness", 0.0, 1.0), 0.3),
         "random_roughness": (_n("Random roughness", 0.0, 1.0), 0.0),
         "offset": (_n("Offset", -45.0, 45.0, (0.0, 10.0), 0.1, 1, "°", "How the scales on a hair tilt"), 2.0),
+        "curl": (_n("Curl", 0.0, 1.0, help=_CURL + ". A wired skin sets it. The hair keeps its length, so it reaches less far"), 0.0),
         "seed": (_whole("Seed", 0, _SEED, (0, 100)), 0)}  # fmt: skip
 
 
 HAIR_ATTRS = ("melanin", "melanin_redness", "hair_roughness", "hair_radial_roughness", "hair_tilt")  # as the renderer takes them
 
 
-@node("hair_colour", "Hair Color", "hair", "geometry", inputs=[Socket("fibres", "geometry"), SKIN_IN], outputs=[Socket("fibres", "geometry")],
+@node("hair_colour", "Hair Color and Curl", "hair", "geometry", inputs=[Socket("fibres", "geometry"), SKIN_IN], outputs=[Socket("fibres", "geometry")],
       params={k: s for k, (s, _d) in HAIR.items()}, defaults={k: d for k, (_s, d) in HAIR.items()},
       summary="Melanin {melanin}, redness {redness}")  # fmt: skip
 def _hair_colour(ctx, inputs, p):
-    """Colours grown fibres by their pigment, as Blender's Principled Hair does, and sets how they shine."""
+    """Colours grown fibres by their pigment, as Blender's Principled Hair does, sets how they shine and curls them. It goes after
+    a simulation."""
+    from ..hair.curl import curl
     from ..hair.pigment import preview_colour
+    from ..hair.strands import Strands
 
     g = inputs.get("fibres")
     if g is None:
@@ -268,6 +295,9 @@ def _hair_colour(ctx, inputs, p):
         return {"fibres": g}
     skin = inputs.get("skin")
     own = {**p, **(skin.hair if skin is not None else {})}
+    if own["curl"] > 0:
+        g = curl(Strands.from_geometry(g), own["curl"], int(p["seed"])).to_geometry()
+        n = g.count("prim")
     u = np.random.default_rng([int(p["seed"]), 0x4A1]).random((n, 4))
     mel = np.clip(own["melanin"] * (1 + p["random_colour"] * (2 * u[:, 0] - 1)), 0, 1)
     mel = np.where(u[:, 1] < p["grey"], 0.03 * mel, mel)
@@ -289,8 +319,8 @@ def _hair_colour(ctx, inputs, p):
     return {"fibres": g}
 
 
-KINDS = ("skin_people", "skin_tone", "skin_freckles", "skin_moles", "skin_spots", "skin_pigment", "skin_shine", "skin_surface",
-         "skin_eyes", "skin_hair", OUTPUT)  # fmt: skip
+KINDS = ("skin_people", "skin_tone", "skin_freckles", "skin_moles", "skin_spots", "skin_pigment", "skin_details", "skin_shine",
+         "skin_surface",          "skin_eyes", "skin_hair", OUTPUT)  # fmt: skip
 LOOKS.update(KINDS)
 
 
