@@ -230,6 +230,10 @@ class Body:
         foot = self.pair("ball") - self.pair("talocrural")
         self.sole = float(np.linalg.norm(foot, axis=1).mean())
         self.pitch = float(np.arcsin(_unit(foot)[:, 2]).mean())  # of ankle to ball with the foot flat
+        up = _unit(self.pair("lowleg") - self.pair("talocrural"))
+        self.sharp = float(np.arccos(np.clip((up * _unit(foot)).sum(1), -1, 1)).mean()) - np.radians(  # shin to foot at least
+            0.85 * lim.range_hi[lim.dofs.index(("l_talocrural", "dorsiflexion"))]
+        )
         self.ball_z = float(self.pair("ball")[:, 2].mean())
         self.ankle_z = float(self.pair("talocrural")[:, 2].mean())
         self.neck = self.t0[self.ix["c_neck"]]
@@ -322,11 +326,13 @@ def carry(b: Body, name: str) -> tuple[Acting, float]:
     pitch = np.arcsin(np.clip(d[..., 2], -1, 1)) - flat + b.pitch
     ahead = -R[:, :, 1]
     level = d[..., :2].copy()
-    weak = np.clip((np.linalg.norm(level, axis=-1, keepdims=True) - 0.1) / 0.25, 0, 1)  # a foot on its toes has no heading
+    weak = np.clip((np.linalg.norm(level, axis=-1, keepdims=True) - 0.35) / 0.35, 0, 1)  # a foot on its toes has no heading
     level = _unit(weak * _unit(level) + (1 - weak) * ahead[:, None, :2])
     rise = s * np.maximum(ball[..., 2], 0.0)
     v = np.linalg.norm(np.gradient(ball[..., :2], axis=0), axis=-1) * fps if len(p) > 1 else np.zeros(ball.shape[:2])
-    down = (ball[..., 2] < NEAR) & (v < STILL)
+    # running, a foot stands for a few frames only and is never quite still
+    fast = about.get("speed", 0.0) > 2.0
+    down = (ball[..., 2] < (0.06 if fast else NEAR)) & (v < (1.2 if fast else STILL))
     for k in (0, 1):  # a flicker isn't a step
         for a, e in _runs(~down[:, k]):
             if e - a < 2 and 0 < a and e < len(p) - 1:
@@ -428,7 +434,406 @@ def plant(a: Acting, fps: float, start: Acting | None = None) -> Acting:
     return a
 
 
+# -- one thing after another ------------------------------------------------------------------------------------------
+def _middle(a: Acting, f: int = 0) -> np.ndarray:
+    return a.ball[f, :, :2].mean(0)
+
+
+def follow(was: Acting, a: Acting, fps: float, blend: float) -> Acting:
+    """``a`` from where someone (``was``, one frame) stands and faces; its first frame is ``was``. ``blend``: seconds to go
+    over into it (longer when the hips have far to go)."""
+    a = a.moved(float(was.yaw[0] - a.yaw[0]), (0.0, 0.0, 0.0))
+    a = a.moved(0.0, (*(_middle(was) - _middle(a)), 0.0))
+    n = max(1.0, fps * max(blend, 0.8 * float(np.linalg.norm(a.pel[0] - was.pel[0]))))
+    if len(a) == 1:
+        a = a[np.zeros(int(np.ceil(n)) + 1, int)]
+    w = smooth(np.arange(len(a)) / n)
+    out = mix(was, a, w, skip=("ball", "down"))
+    out.ball[..., 2] = (1 - w)[:, None] * was.ball[0, :, 2] + w[:, None] * a.ball[..., 2]
+    return plant(out, fps, was)
+
+
+def stand_at(b: Body, name: str, xy, yaw: float) -> Acting:
+    """One frame of standing at ``xy`` facing ``yaw``."""
+    a = carry(b, name)[0][0]
+    a = a.moved(yaw - float(a.yaw[0]), (0, 0, 0))
+    return a.moved(0.0, (*(np.asarray(xy, float)[:2] - a.pel[0, :2]), 0.0))
+
+
+def _heading(v: np.ndarray) -> np.ndarray:
+    """The turn from -Y of level directions."""
+    return np.arctan2(v[..., 0], -v[..., 1])
+
+
+def _pitched(d: np.ndarray, flat: float, w) -> np.ndarray:
+    """Foot directions with their pitch taken from flat (w 0) to what it is (w 1)."""
+    p = np.arcsin(np.clip(d[..., 2], -1, 1))
+    p = flat + (p - flat) * np.asarray(w)
+    level = d[..., :2] / np.maximum(np.linalg.norm(d[..., :2], axis=-1, keepdims=True), 1e-6)
+    return np.concatenate([np.cos(p)[..., None] * level, np.sin(p)[..., None]], -1)
+
+
+def step_over(b: Body, was: Acting, xy, yaw: float, fps: float, stand: str = "stand") -> Acting:
+    """Turning on the spot, or a step or two: to ``xy`` and ``yaw`` with small steps, one foot after the other, ending at
+    ease."""
+    yaw0 = float(was.yaw[0])
+    turn = yaw - yaw0
+    p0, p1 = was.pel[0, :2], np.asarray(xy, float)[:2]
+    far = float(np.linalg.norm(p1 - p0))
+    rounds = max(1, int(np.ceil(abs(np.degrees(turn)) / 55.0)), int(np.ceil(far / (0.45 * b.leg))))
+    size = np.sqrt(b.leg / 0.85)
+    swing, gap = 0.36 * size, 0.07 * size
+    end = stand_at(b, stand, p1, yaw)
+    way = rz(-yaw0) @ np.r_[p1 - p0, 0.0]
+    lead = 0 if (turn > 0.15 or (abs(turn) <= 0.15 and way[0] >= 0)) else 1
+    total = gap + 2 * rounds * (swing + gap) + 0.1
+    t = np.arange(int(np.ceil(total * fps)) + 1) / fps
+    go = smooth(t / (total - 0.1))
+    a = end[np.zeros(len(t), int)]
+    back = yaw0 + turn * go - yaw
+    R = rz(back)
+    for n in VECTORS:
+        if n not in ("pel", "ball"):
+            setattr(a, n, np.einsum("fab,f...b->f...a", R, getattr(a, n)))
+    a.yaw = yaw + back
+    a.pel[:, :2] = p0 + go[:, None] * (p1 - p0)
+    a = mix(was, a, smooth(t / 0.45))
+    a.yaw = yaw + back
+    a.down[:] = True
+    rel = end.ball[0, :, :2] - p1
+    for i, k in enumerate((lead, 1 - lead)):
+        heading0 = float(_heading(was.foot[0, k]))
+        out = wrap(float(_heading(end.foot[0, k])) - yaw)  # how far the toes point out
+        place, turned = was.ball[0, k, :2], heading0
+        a.ball[:, k, :2], a.ball[:, k, 2] = place, b.ball_z
+        angle = np.full(len(t), turned)
+        for r in range(rounds):
+            at = gap + (2 * r + i) * (swing + gap)
+            part = (r + 1) / rounds
+            there = p0 + part * (p1 - p0) + (rz(turn * (part - 1)) @ np.r_[rel[k], 0.0])[:2]
+            to = turned + wrap(yaw0 + turn * part + out - turned)
+            u = (t - at) / swing
+            w = smooth(u)
+            on = u > 0
+            a.ball[on, k, :2] = place + w[on, None] * (there - place)
+            angle[on] = turned + w[on] * (to - turned)
+            mid = (u > 0) & (u < 1)
+            high = (0.035 + 0.12 * float(np.linalg.norm(there - place))) * b.leg / 0.85
+            a.ball[mid, k, 2] = b.ball_z + high * np.sin(np.pi * u[mid]) ** 1.5
+            a.down[mid, k] = False
+            place, turned = there, to
+        tip = b.pitch - 0.35 * np.clip((a.ball[:, k, 2] - b.ball_z) / 0.06, 0, 1)
+        a.foot[:, k] = np.stack([np.cos(tip) * np.sin(angle), -np.cos(tip) * np.cos(angle), np.sin(tip)], -1)
+    a.foot[0], a.ball[0, :, 2] = was.foot[0], was.ball[0, :, 2]
+    return a
+
+
+class Path2:
+    """A way on the ground by its length: rounded corners, the direction at every point."""
+
+    def __init__(self, points: np.ndarray, soft: float):
+        p = np.asarray(points, float)
+        keep = np.r_[True, np.linalg.norm(np.diff(p, axis=0), axis=1) > 1e-6]
+        p = p[keep]
+        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        n = max(int(s[-1] / 0.02), 8) + 1
+        x = np.stack([np.interp(np.linspace(0, s[-1], n), s, p[:, i]) for i in (0, 1)], 1)
+        if len(p) > 2:
+            k = min(soft / (s[-1] / (n - 1)), n / 4)
+            pad = min(n - 1, int(4 * k) + 1)
+            y = np.concatenate([2 * x[0] - x[pad:0:-1], x, 2 * x[-1] - x[-2 : -pad - 2 : -1]])
+            x = gaussian_filter1d(y, k, axis=0)[pad : pad + n]
+        self.x = x
+        self.s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(x, axis=0), axis=1))]
+        self.long = float(self.s[-1])
+        d = np.gradient(x, axis=0)
+        self.angle = np.unwrap(np.arctan2(d[:, 0], -d[:, 1]))
+
+    def at(self, u) -> tuple[np.ndarray, np.ndarray]:
+        """(places, headings); straight on before the start and past the end."""
+        u = np.asarray(u, float)
+        q = np.stack([np.interp(u, self.s, self.x[:, i]) for i in (0, 1)], -1)
+        h = np.interp(u, self.s, self.angle)
+        over = np.where(u < 0, u, np.maximum(u - self.long, 0.0))
+        return q + over[..., None] * np.stack([np.sin(h), -np.cos(h)], -1), h
+
+
+@dataclass
+class _Stand:
+    on: float  # phase (strides) at which the foot comes down
+    off: float
+    ahead: float  # metres along the way, counted from the hips at phase 0
+    side: float
+
+
+def _steps(g: Acting, D: float) -> list[list[_Stand]]:
+    """Per foot, where and when it stands in one round of a way of walking (phases 0 to 1)."""
+    n = len(g) - 1
+    out: list[list[_Stand]] = []
+    for k in (0, 1):
+        mask = np.tile(g.down[:n, k], 3)
+        for a, e in _runs(~mask):  # a flicker isn't a step
+            if e - a < 3 and a > 0:
+                mask[a : e + 1] = True
+        got = []
+        for a, e in _runs(mask):
+            if n <= a < 2 * n and e - a >= 1:
+                f = np.arange(a, e + 1)
+                ahead = -g.ball[f % n, k, 1] + (f // n) * D
+                got.append(_Stand(a / n - 1, e / n - 1, float(np.median(ahead)) - D, float(np.median(g.ball[f % n, k, 0]))))
+        if not got:
+            raise CantMove("this way of walking never puts a foot down")
+        out.append(got)
+    return out
+
+
+def walk(b: Body, was: Acting, points: np.ndarray, yaw: float | None, fps: float, gait: str = "walk", speed: float = 1.0) -> Acting:
+    """From where someone stands along ``points`` (K, 2) to the last of them, ending at ease with the hips over it and facing
+    ``yaw`` (None: the way they came). The strides stretch or shorten a little so that the last one lands there."""
+    stand = STAND.get(gait, "stand")
+    here = was.pel[0, :2]
+    way = Path2(np.concatenate([here[None], np.asarray(points, float).reshape(-1, 2)]), 0.45 * b.leg)
+    g, gfps = carry(b, gait)
+    n = len(g) - 1
+    D = float(g.pel[0, 1] - g.pel[-1, 1])
+    g = g.moved(0.0, (-g.pel[:, 0].mean(), -g.pel[0, 1], 0.0))
+    L = way.long
+    if L < 0.3 * D / max(len(_steps(g, D)[0]), 1):
+        return step_over(b, was, way.x[-1], float(was.yaw[0]) if yaw is None else yaw, fps, stand)
+    parts = []
+    first = wrap(float(way.angle[0]) - float(was.yaw[0]))
+    if abs(first) > np.radians(50):
+        parts.append(step_over(b, was, here, float(was.yaw[0]) + first, fps, stand))
+        was = parts[-1][-1]
+        first = 0.0
+    yaw0 = float(was.yaw[0])
+    turns = yaw0 + first - float(way.angle[0])  # whole turns between the two counts
+    final = float(way.angle[-1]) + turns
+    last = 0.0 if yaw is None else wrap(yaw - final)
+    more = abs(last) > np.radians(50)  # too far to turn in the last step: afterwards, on the spot
+    end = stand_at(b, stand, way.x[-1], final if more else final + last)
+    fwd = np.array([np.sin(final), -np.cos(final)])
+    reach = (end.ball[0, :, :2] - way.x[-1]) @ fwd
+    steps = _steps(g, D)
+    T = n / gfps * np.sqrt(b.leg / 0.85) / np.sqrt(speed)
+    stride = np.sqrt(speed)
+    # the foot further back goes first, at the moment it leaves the ground in the capture
+    back = (was.ball[0, :, :2] - here) @ [np.sin(yaw0), -np.cos(yaw0)]
+    k0 = 0 if back[0] < back[1] - 0.02 else 1
+    p0 = steps[k0][0].off
+    falls = sorted((s.on + m, k, s.ahead + m * D - D * p0, i) for k in (0, 1) for i, s in enumerate(steps[k])
+                   for m in range(-1, int(L / D / 0.5) + 4) if s.on + m > p0 + 0.02)  # fmt: skip
+    fits = [(abs(np.log((L + reach[k]) / x / stride)), j) for j, (_on, k, x, _i) in enumerate(falls) if x > 0.05]
+    j = min(fits)[1]
+    on_end, k_end, x, _i = falls[j]
+    r = (L + float(reach[k_end])) / x
+    # time and phase
+    dt = 1 / 240
+    rate, ph = [], p0
+    while ph < on_end:
+        q = len(rate) * dt
+        rate.append((0.3 + 0.7 * smooth(q / 0.45)) / T)
+        ph += rate[-1] * dt
+    clock = np.arange(len(rate) + 1) * dt
+    phase = p0 + np.r_[0.0, np.cumsum(rate)] * dt
+    when = lambda p: float(np.interp(p, phase, clock))  # noqa: E731
+    t_end = float(clock[-1])
+    left = L - r * D * (float(phase[-1]) - p0)
+    v = r * D * rate[-1]
+    ease = float(np.clip(1.8 * left / v, 0.35, 1.0))
+    # where each foot stands: (from, to, place, heading, phase it leaves at, phase it comes down at)
+    plants: list[list[tuple]] = [[], []]
+    toes = [float(np.median(_heading(g.foot[g.down[:, k], k]))) for k in (0, 1)]
+    for k in (0, 1):
+        now_, st = min(((s.off + m, s) for m in (-1, 0, 1, 2) for s in steps[k] if s.off + m >= p0 - 1e-9), key=lambda e: e[0])
+        # from standing this foot may not be where the stride has it: it leaves once it trails as far as it does there
+        trail = p0 + (float(back[k]) / r - (st.ahead - D * st.off)) / D
+        plants[k].append((-1.0, max(when(min(now_, trail)), 0.0 if k == k0 else 0.12), was.ball[0, k, :2], float(_heading(was.foot[0, k])) - toes[k], now_, None))
+    for on, k, x, i in falls[:j]:
+        s = steps[k][i]
+        place, h = way.at(r * x)
+        side = np.array([np.cos(h), np.sin(h)])
+        plants[k].append((when(on), when(on + s.off - s.on), place + s.side * side, float(h) + turns, on + s.off - s.on, on))
+    done = [end.ball[0, k, :2] for k in (0, 1)]
+    turned = [float(_heading(end.foot[0, k])) - toes[k] for k in (0, 1)]
+    turned = [h + 2 * np.pi * round((plants[k][-1][3] - h) / (2 * np.pi)) for k, h in enumerate(turned)]
+    k2 = 1 - k_end
+    off = plants[k2][-1][1] if plants[k2][-1][4] < on_end else t_end + 0.06
+    lift_at = plants[k2][-1][4]
+    nxt = min((s.on + m for m in range(-1, int(on_end) + 3) for s in steps[k2] if s.on + m > lift_at), default=lift_at + 0.4)
+    t2 = max(off + 0.85 * (nxt - lift_at) * T, t_end + 0.12)
+    plants[k2][-1] = (*plants[k2][-1][:1], off, *plants[k2][-1][2:])
+    plants[k_end].append((t_end, 1e9, done[k_end], turned[k_end], None, on_end))
+    plants[k2].append((t2, 1e9, done[k2], turned[k2], None, nxt))
+    total = max(t_end + ease, t2) + 0.15
+    t = np.arange(int(np.ceil(total * fps)) + 1) / fps
+    # after the last footfall the stride dies away while the hips come to rest over the place
+    tail = np.maximum(t - t_end, 0.0)
+    slow = rate[-1] * (np.minimum(tail, ease) - np.minimum(tail, ease) ** 2 / (2 * ease))
+    phi = np.interp(t, clock, phase) + slow
+    w = np.clip(tail / ease, 0, 1)
+    u0 = L - left
+    h10, h01 = w - 6 * w**3 + 8 * w**4 - 3 * w**5, 10 * w**3 - 15 * w**4 + 6 * w**5
+    u = np.where(t < t_end, r * D * (phi - p0), u0 + v * ease * h10 + left * h01)
+    f = (phi % 1.0) * n
+    a = g.at(f)
+    place, h = way.at(u)
+    into, out = smooth(t / 0.45), smooth((t - t_end + 0.12) / (total - t_end - 0.03))
+    h = h + turns + (yaw0 - float(way.angle[0]) - turns) * (1 - smooth(t / 0.6)) + (0.0 if more else last) * out
+    R = rz(h)
+    sway = np.stack([a.pel[:, 0], a.pel[:, 1] + D * (phi % 1.0)], 1)
+    for name in VECTORS:
+        if name not in ("pel", "ball"):
+            setattr(a, name, np.einsum("fab,f...b->f...a", R, getattr(a, name)))
+    a.pel[:, :2] = place + np.einsum("fab,fb->fa", R[:, :2, :2], sway)
+    a.yaw = a.yaw + h
+    was_, end_ = was[:], end[:]
+    end_.yaw = end_.yaw + 2 * np.pi * np.round((a.yaw[-1] - end_.yaw) / (2 * np.pi))
+    a = mix(mix(was_, a, into), end_, out)
+    raw = g.at(f)
+    for k in (0, 1):
+        xy, z, head = np.zeros((len(t), 2)), np.full(len(t), b.ball_z), np.zeros(len(t))
+        d = raw.foot[:, k].copy()
+        on_ground = np.ones(len(t), bool)
+        flat = np.ones(len(t))
+        for i, (lo, hi, where, way_, leaves, _on) in enumerate(plants[k]):
+            m = (t >= lo) & (t <= hi)
+            xy[m], head[m] = where, way_
+            if hi > 1e8:
+                flat[m] = 1 - smooth((t[m] - lo) / 0.3)
+                break
+            nlo, _nhi, nwhere, nway, _l, comes = plants[k][i + 1]
+            m = (t > hi) & (t < nlo)
+            if not m.any():
+                continue
+            q = (t[m] - hi) / (nlo - hi)
+            psi = leaves + q * (comes - leaves)
+            s = g.at((psi % 1.0) * n)
+            ahead = -s.ball[:, k, 1] + np.floor(psi) * D
+            e = g.at(np.array([leaves % 1.0, comes % 1.0]) * n)
+            a0, a1 = -e.ball[:, k, 1] + np.floor([leaves, comes]) * D
+            go = np.clip((ahead - a0) / max(a1 - a0, 1e-6), -0.05, 1.05)
+            line = nwhere - where
+            across = np.array([line[1], -line[0]]) / max(float(np.linalg.norm(line)), 1e-6)
+            wide = s.ball[:, k, 0] - (1 - q) * e.ball[0, k, 0] - q * e.ball[1, k, 0]
+            small = min(1.0, float(np.linalg.norm(line)) / max(r * (a1 - a0), 1e-6))
+            xy[m] = where + go[:, None] * line - (small * wide * np.sin(np.pi * q))[:, None] * across
+            z[m] = b.ball_z + np.maximum((s.ball[:, k, 2] - b.ball_z) * np.sqrt(small), 0.02 * np.sin(np.pi * q) * b.leg / 0.85)
+            head[m] = way_ + smooth(q) * (nway - way_)
+            d[m] = s.foot[:, k]
+            if i + 2 == len(plants[k]):
+                flat[m] = 1 - 0.7 * smooth(q)
+            on_ground[m] = False
+        flat = flat * into
+        d = _pitched(d, b.pitch, flat)
+        # heel over the floor
+        d = np.where((z - b.sole * d[:, 2] < b.ankle_z)[:, None], _pitched(d, b.pitch, 0.0), d)
+        a.foot[:, k] = np.einsum("fab,fb->fa", rz(head), d)
+        a.ball[:, k] = np.c_[xy, z]
+        a.down[:, k] = on_ground
+    a.foot[0] = was.foot[0]
+    parts.append(a)
+    if more:
+        parts.append(step_over(b, a[-1], way.x[-1], float(a.yaw[-1]) + last, fps, stand))
+    return chain(parts)
+
+
+def chain(parts: list[Acting]) -> Acting:
+    """Pieces that each start with the frame the one before ended on."""
+    return cat([parts[0], *[p[1:] for p in parts[1:]]])
+
+
+def seat_spot(b: Body, seat: np.ndarray, yaw: float) -> np.ndarray:
+    """Where to stand (hips, on the ground) to sit down with the hips over ``seat`` facing ``yaw``."""
+    end = stand_at(b, "stand", (0.0, 0.0), 0.0)
+    ahead = -float(end.ball[0, :, 1].mean())
+    far = 0.9 * b.thigh + 0.9 * b.sole - ahead
+    return np.asarray(seat, float)[:2] + far * np.array([np.sin(yaw), -np.cos(yaw)])
+
+
+def hips_over(b: Body, height: float) -> float:
+    """The hip joints' height of someone sitting on something ``height`` high."""
+    return height + 0.05 * b.height
+
+
+def sit(b: Body, was: Acting, seat: np.ndarray, fps: float) -> Acting:
+    """Down onto ``seat`` (x, y, height) from standing before it, facing away from it. The feet hang when it is high."""
+    z = hips_over(b, float(seat[2]))
+    if z > 1.08 * float(was.pel[0, 2]):
+        raise CantMove(f"that seat is {seat[2]:.2f} m high, too high to sit down on")
+    if z < b.ankle_z + 0.3 * b.leg:
+        raise CantMove(f"that seat is {seat[2]:.2f} m high, too low for the way they sit down")
+    c, cfps = carry(b, "sit_down")
+    c = c.at(np.arange(0, (len(c) - 1) * fps / cfps * 1.15 + 1e-6) * cfps / fps / 1.15)
+    a = follow(was, c, fps, 0.4)
+    fall = np.maximum.accumulate(np.clip((a.pel[0, 2] - a.pel[:, 2]) / max(float(a.pel[0, 2] - a.pel[-1, 2]), 1e-6), 0, 1))
+    a.pel = a.pel + fall[:, None] * (np.array([seat[0], seat[1], z]) - a.pel[-1])
+    hang = max(0.0, z - b.shin - b.ankle_z - 0.05 * b.leg)
+    if hang > 0:
+        rise = smooth((fall - 0.6) / 0.4)
+        a.ball[..., 2] += (hang * rise)[:, None]
+        a.down &= (rise <= 0)[:, None]
+    return a
+
+
+def stay_seated(b: Body, was: Acting, seconds: float, fps: float) -> Acting:
+    """Sitting on for ``seconds``, hands to the knees, breathing."""
+    c, cfps = carry(b, "sit")
+    c = repeat(c, max(seconds * cfps / (len(c) - 1), 1.0))
+    c = c.at(np.arange(round(seconds * fps) + 1) * cfps / fps)
+    a = follow(was, c, fps, 0.7)
+    a.pel = was.pel[0] + 0.0 * a.pel
+    a.ball, a.down = np.repeat(was.ball, len(a), 0), np.repeat(was.down, len(a), 0)
+    a.foot = np.repeat(was.foot, len(a), 0)
+    a.yaw = np.full(len(a), was.yaw[0])
+    return a
+
+
+def rise(b: Body, was: Acting, fps: float) -> Acting:
+    """Up from a seat, to standing at ease."""
+    c, cfps = carry(b, "stand_up")
+    c = c.at(np.arange(0, (len(c) - 1) * fps / cfps * 1.2 + 1e-6) * cfps / fps / 1.2)
+    c = c.moved(float(was.yaw[0] - c.yaw[0]), (0, 0, 0))
+    c = c.moved(0.0, (*(_middle(was) - _middle(c)), 0.0))
+    up = np.maximum.accumulate(np.clip((c.pel[:, 2] - c.pel[0, 2]) / max(float(c.pel[-1, 2] - c.pel[0, 2]), 1e-6), 0, 1))
+    a = mix(was, c, smooth(np.arange(len(c)) / (0.4 * fps)), skip=("ball", "down", "pel"))
+    a.pel = c.pel + (1 - up)[:, None] * (was.pel[0] - c.pel[0])
+    a.ball, a.down = np.repeat(was.ball, len(a), 0), np.ones((len(a), 2), bool)
+    floor = smooth(np.arange(len(a)) / (0.3 * len(a)))[:, None]
+    a.ball[..., 2] = (1 - floor) * was.ball[..., 2] + floor * b.ball_z
+    a.down &= a.ball[..., 2] < b.ball_z + 0.01
+    a.foot = mix(was, c, floor[:, 0]).foot
+    xy = _middle(a) - (_middle(stand_at(b, "stand", (0, 0), float(a.yaw[-1]))))
+    return chain([a, step_over(b, a[-1], xy, float(a.yaw[-1]), fps)])
+
+
 # -- into poses -------------------------------------------------------------------------------------------------------
+def _heels_up(b: Body, hips: np.ndarray, ball: np.ndarray, foot: np.ndarray, knee: np.ndarray, down: np.ndarray) -> np.ndarray:
+    """The feet's directions with the heel of a standing foot lifted as far as it takes for the leg to reach it and the
+    ankle to bend no further than it can."""
+    out = foot.copy()
+    turns = np.radians(np.arange(0.0, 56.0, 2.0))
+    pitch = np.arcsin(np.clip(foot[..., 2], -1, 1))
+    level = _unit(foot * [1.0, 1.0, 0.0])
+    for k in (0, 1):
+        p = np.maximum(pitch[:, k, None] - turns, np.radians(-88.0))
+        d = np.cos(p)[..., None] * level[:, k, None] + np.sin(p)[..., None] * Z
+        line = ball[:, k, None] - b.sole * d - hips[:, k, None]
+        far = np.linalg.norm(line, axis=2)
+        along = (b.thigh**2 - b.shin**2 + far**2) / (2 * far)
+        bend = np.sqrt(np.maximum(b.thigh**2 - along**2, 0.0))
+        at_knee = along[..., None] * _unit(line) + bend[..., None] * _across(np.broadcast_to(knee[:, k, None], line.shape), line)
+        ankle = np.arccos(np.clip((_unit(at_knee - line) * d).sum(-1), -1, 1))
+        ok = (far <= 0.995 * b.leg) & (ankle >= b.sharp)
+        n = np.where(ok.any(1), ok.argmax(1), (far / b.leg + np.maximum(b.sharp - ankle, 0.0)).argmin(1))
+        lift = np.where(down[:, k], turns[n], 0.0)
+        if len(lift) > 1 and lift.any():
+            lift = np.maximum(gaussian_filter1d(lift, 1.5, mode="nearest"), np.where(down[:, k], lift, 0.0))
+        p = np.maximum(pitch[:, k] - lift, np.radians(-88.0))
+        out[:, k] = np.cos(p)[:, None] * level[:, k] + np.sin(p)[:, None] * Z
+    return out
+
+
 def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(poses (F, D) degrees, roots (F, 4) x, y, z, yaw in degrees, which feet stand (F, 2)) of the character doing ``a``. ``first``: (the pose it is in
     before, frames over which what is left of it goes)."""
@@ -438,10 +843,11 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
     lim, F, ix = b.lim, len(a), b.ix
     G = lambda j, chain, weight=1.0, offset=(0.0, 0.0, 0.0): Goal(j, (0.0, 0.0, 0.0), tuple(float(x) for x in offset), None, weight, chain)  # noqa: E731
     R = rz(a.yaw)
-    ankle = a.ball - b.sole * a.foot
     pel = a.pel.copy()
     side = np.array([[b.half, 0, 0], [-b.half, 0, 0]])
     hips = pel[:, None] + np.einsum("fab,kb->fka", R, side)
+    soles = _heels_up(b, hips, a.ball, a.foot, a.knee, a.down)
+    ankle = a.ball - b.sole * soles
     held = a.down | (a.ball[..., 2] < b.ball_z + 0.04)
     far = np.where(held[..., None], ankle, hips - [0.0, 0.0, 0.5 * b.leg])  # a foot in the air doesn't pull the body down
     pel[:, 2] -= pelvis_drop(hips, far, np.full(2, 0.997 * b.leg))
@@ -557,9 +963,9 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
     bare, down = Q, a.down.copy()
     for turn_ in range(5):
         Q = bare
-        ankle = balls_at - b.sole * a.foot
+        ankle = balls_at - b.sole * soles
         ankles, balls = loc(ankle), loc(balls_at)
-        foot, knees = turn(a.foot), turn(a.knee)
+        foot, knees = turn(soles), turn(a.knee)
         for k, s in enumerate(SIDES):
             hip = b.hips[k]
             d = ankles[:, k] - hip
@@ -587,12 +993,12 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
                                          slide="joints")  # fmt: skip
             dof = b.dof.get((f"{s}_ball", "flexion"))
             if dof is not None:  # the toes stay on the floor while the heel is up
-                pitch = np.degrees(b.pitch - np.arcsin(np.clip(a.foot[:, k, 2], -1, 1)))
+                pitch = np.degrees(b.pitch - np.arcsin(np.clip(soles[:, k, 2], -1, 1)))
                 low = np.clip(1.0 - (a.ball[:, k, 2] - b.ball_z) / 0.05, 0.0, 1.0)
                 Q = _set(lim, Q, {dof: b.toes * pitch * low})
         if turn_ == 4:
             break
-        again, higher = _give_way(b, down, a.yaw, balls_at, Q, root, fps, first is not None)
+        again, higher = _give_way(b, down, a.yaw, balls_at, a.ball, Q, root, fps, first is not None)
         if not again:
             break
         if higher.any():
@@ -620,10 +1026,10 @@ def _room(b: Body, hips: np.ndarray, ankle: np.ndarray, down: np.ndarray) -> np.
     return np.maximum(gaussian_filter1d(maximum_filter1d(need, 5, mode="nearest"), 2, mode="nearest"), need)
 
 
-def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, Q: np.ndarray, root: np.ndarray, fps: float,
-              pinned: bool) -> tuple[bool, np.ndarray]:  # fmt: skip
+def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, first: np.ndarray, Q: np.ndarray, root: np.ndarray,
+              fps: float, pinned: bool) -> tuple[bool, np.ndarray]:  # fmt: skip
     """What to change where the solved legs miss a place in ``ball`` (F, 2, 3) a foot stands on by more than ``MISS``: at the
-    end of a step the foot leaves earlier (``down``), else the place moves to where the foot did get (``ball``), and a body
+    end of a step the foot leaves earlier (``down``), else the place moves to where the foot did get (``ball``; at most 12 cm from ``first``), and a body
     down too low comes up. Returns (anything changed, metres (F,) to come up). ``pinned``: the feet stood there before, so a
     foot steps over instead."""
     names = [b.ix["l_ball"], b.ix["r_ball"]]
@@ -648,9 +1054,13 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, Q: n
                     n, f = n + 1, f + way
         fix, held = np.zeros((F, 2)), []
         for lo, hi in _runs(down[:, k]):
-            bad = lo + np.flatnonzero(miss[lo : hi + 1] > max(MISS, 0.7 * miss[lo : hi + 1].max()))
+            aside = np.linalg.norm(off[lo : hi + 1, :2], axis=1)
+            bad = lo + np.flatnonzero(aside > max(MISS, 0.7 * aside.max()))
             by = np.median(off[bad, :2], axis=0) if len(bad) else np.zeros(2)
-            by *= min(1.0, 0.08 / max(float(np.linalg.norm(by)), 1e-9))
+            so_far = ball[lo, k, :2] - first[lo, k, :2]
+            whole = so_far + by
+            by = whole * min(1.0, 0.12 / max(float(np.linalg.norm(whole)), 1e-9)) - so_far
+            by = by if np.linalg.norm(by) > 0.002 else np.zeros(2)
             if pinned and lo == 0 and by.any():
                 f = int(np.argmax(miss[: hi + 1] > MISS))
                 f = min(max(f, quick + 1), hi)
