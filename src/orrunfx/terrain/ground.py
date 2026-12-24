@@ -180,16 +180,19 @@ class Sheet:
                 W = L["materials"][on]
                 W = self._patches(W, x[on], y[on], c) if sp.patches > 0 else W
                 z[on] += sp.relief * (W * RELIEF).sum(-1) * self._relief(x[on], y[on], c)
+            W = L["materials"][on]
+            if self.stones is not None and (laid := self.stones.lay(x[on], y[on], c)) is not None:
+                z[on] += laid[0]
+                W = self._broken(W, laid[1], x[on], y[on], c)
             if sp.depth > 0 and sp.layers[0].crag:  # bare rock's cracks and blocks are large enough to stand in
                 from ..look.ground import GEO_CELLS, displacement
 
-                bare = np.nonzero(on)[0][L["materials"][on][:, 0] > 0.05]
+                rock = W[:, 0] > 0.05
+                bare = np.nonzero(on)[0][rock]
                 if len(bare):
                     n = L["normal"][bare]
-                    d = displacement(sp.layers, L["materials"][bare], FG.up_of(n[:, 2]), np.stack([x, y, z], 1)[bare], n, GEO_CELLS * c)
+                    d = displacement(sp.layers, W[rock], FG.up_of(n[:, 2]), np.stack([x, y, z], 1)[bare], n, GEO_CELLS * c)
                     z[bare] += d / np.maximum(n[:, 2], 0.2)
-            if self.stones is not None and (laid := self.stones.lay(x[on], y[on], c)) is not None:
-                z[on] += laid[0]
             if self.banks is not None:
                 z[on] += self.banks.lift_at(x[on], y[on], c)
         return z, k
@@ -867,9 +870,9 @@ def _fallen(sh: Sheet, box, lo, hi, broad, out: list, lean: list) -> None:
     """The loose pieces under cliffs, added to ``out`` and ``lean``: copies of the rock models with bounds ``lo``, ``hi``, each lying as
     it came to rest. A ring holds the pieces its cells can show."""
     assert sh.stones is not None
-    for k, c in enumerate(sh.cells):
-        if sh.cliffs.fade(c) <= 0:
-            break
+    rings = [k for k, c in enumerate(sh.cells) if sh.cliffs.fade(c) > 0]  # the finest first
+    for k in rings:
+        c, most = sh.cells[k], 1.5 * sh.cells[k + 1] if k < rings[-1] else np.inf  # the next ring, which reaches farther, has the larger
         region = np.array(box, np.float64)
         if k < len(sh.cells) - 1:
             on = [(p, sh.reach[k] - off) for p, off in sh.lines if off < sh.reach[k]]
@@ -889,7 +892,7 @@ def _fallen(sh: Sheet, box, lo, hi, broad, out: list, lean: list) -> None:
         some = []
         for i, j in zip(I, J, strict=True):
             part = (max(i * side, region[0]), max(j * side, region[1]), min((i + 1) * side, region[2]), min((j + 1) * side, region[3]))
-            some.append(sh.stones.thrown(part, 1.5 * c, 1.5 * sh.cells[k - 1] if k else np.inf))
+            some.append(sh.stones.thrown(part, 1.5 * c, most))
         some = [g for g in some if g is not None]
         if not some:
             continue
@@ -901,7 +904,7 @@ def _fallen(sh: Sheet, box, lo, hi, broad, out: list, lean: list) -> None:
         keep = got["size"] >= 1.5 * np.array(sh.cells)[at]  # the box's corners lie in coarser rings
         P = np.stack([got["x"], got["y"], z], 1)
         square = np.unique(np.floor(P[:, :2] / 256.0), axis=0, return_inverse=True)[1].ravel()
-        for q in range(square.max() + 1):
+        for q in range(int(np.max(square)) + 1):
             on = np.flatnonzero(square == q)
             skin = sh.skin(P[on, :2].min(0), P[on, :2].max(0) + c)
             if skin.any:  # where the cliff cuts blocks out, the ground a piece would lie on is gone
