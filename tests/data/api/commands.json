@@ -1,5 +1,5 @@
 {
- "api": "1.18",
+ "api": "1.19",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1285,6 +1285,17 @@
    "nodes": "optional",
    "pos": "optional"
   },
+  "create_tap": {
+   "attach_to": "optional",
+   "cell": "optional",
+   "litres": "optional",
+   "name": "optional",
+   "position": "optional",
+   "preset": "required",
+   "rotation": "optional",
+   "size": "optional",
+   "speed": "optional"
+  },
   "create_weather": {
    "center": "optional",
    "name": "optional",
@@ -2184,6 +2195,7 @@
   "list_sky_covers": {},
   "list_sound_materials": {},
   "list_stitch_styles": {},
+  "list_tap_presets": {},
   "list_weather_presets": {},
   "list_windows": {},
   "load_scene": {
@@ -3477,6 +3489,14 @@
   },
   "voice_profiles": {
    "folder": "required"
+  },
+  "water_from_model": {
+   "cell": "optional",
+   "litres": "optional",
+   "name": "optional",
+   "node": "required",
+   "speed": "optional",
+   "use": "optional"
   },
   "weld_heat_tint": {
    "node": "required",

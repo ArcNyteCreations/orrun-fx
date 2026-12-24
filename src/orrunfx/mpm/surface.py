@@ -23,6 +23,7 @@ from ..simkit.readback import fetch
 from .core import CHUNK
 
 SUBMIT = 1 << 20  # most threads that search neighbours in one submit: Windows resets a GPU after 2 s on one
+PART = 1 << 19  # most bricks whose corners are held at once: 256 MB in each of two buffers
 SEARCH = ("surf_eval", "surf_rest", "surf_aniso", "bb_cull", "bb_corners")  # the kernels that do
 KERNEL_RADIUS = 2.0  # spacings
 PARTICLE_RADIUS = 0.6  # spacings: the surface sits this far out from the outer particles' centres
@@ -88,6 +89,8 @@ class ParticleSurface:
         self._rest = None
         self.evaluated = 0
         self._cap = 0  # candidates the build buffers hold
+        self._corners = 0  # bricks the corner buffers hold
+        self._ensure_corners(1)
         self._bargs = [buffer(core.dev, BUILD_BYTES) for _ in range(4)]
         self._count = buffer(core.dev, 16)
 
@@ -185,15 +188,22 @@ class ParticleSurface:
         dev = self.core.dev
         self._ca, self._cb = buffer(dev, 12 * cap), buffer(dev, 12 * cap)
         self._flags, self._offs, self._dmin = buffer(dev, 4 * cap), buffer(dev, 4 * cap), buffer(dev, 4 * cap)
-        self._sdf, self._sdf_out = buffer(dev, 512 * cap), buffer(dev, 512 * cap)
         self._scan = Scan(self.core.rp, cap)
         self._cap = cap
 
+    def _ensure_corners(self, m: int) -> None:
+        """Room for ``m`` bricks' corner values, PART at most: spray blown wide has millions of bricks to look at, and one
+        buffer for all of them is more than a graphics card hands out."""
+        if m > self._corners:
+            self._corners = min(max(m, 2 * self._corners, 4096), PART)
+            self._sdf, self._sdf_out = (buffer(self.core.dev, 512 * self._corners) for _ in range(2))
+
     def _bargs_for(self, slot: int, cand, out, n: int, cl: float, reach: float = 0.0, keep_d: float = 0.0,
-                   top=(0, 0, 0, 1, 1, 1)) -> int:
-        raw = struct.pack(BUILD_FMT, self.args.device_address, cand.device_address, out.device_address,
+                   top=(0, 0, 0, 1, 1, 1), at: int = 0, to: int = 0) -> int:
+        """``at``: the first candidate; ``to``: where in ``out`` the first kept one goes."""
+        raw = struct.pack(BUILD_FMT, self.args.device_address, cand.device_address + 12 * at, out.device_address + 12 * to,
                           self._flags.device_address, self._offs.device_address, self._sdf.device_address,
-                          self._sdf_out.device_address, self._dmin.device_address, self._count.device_address,
+                          self._sdf_out.device_address, self._dmin.device_address + 4 * at, self._count.device_address,
                           *[float(v) for v in self.origin], cl, BAND_CELLS, reach, keep_d, int(n),
                           *[int(v) for v in top], 0)
         b = self._bargs[slot]
@@ -257,14 +267,18 @@ class ParticleSurface:
                 reach = LIPSCHITZ * (math.sqrt(3) * 0.5 * BRICK * cl + KEEP * cl)
                 a = self._bargs_for(0, self._ca, self._cb, n, cl, reach=reach)
                 m = self._run([("bb_cull", n, a), ("scan", n), ("bb_compact", n, a), ("bb_last", 1, a)])
-            k = 0
-            if m:
-                a = self._bargs_for(1, self._cb, self._ca, m, cl, keep_d=KEEP * cl)
-                k = self._run([("bb_corners", 128 * m, a), ("bb_keep", m, a), ("scan", m), ("bb_gather", 128 * m, a),
-                               ("bb_last", 1, a)])
-            # only what this level kept: the buffers have room for the largest level of any frame so far
+            k, sdfs = 0, []
+            self._ensure_corners(m)
+            for at in range(0, m, PART):
+                q = min(PART, m - at)
+                a = self._bargs_for(1, self._cb, self._ca, q, cl, keep_d=KEEP * cl, at=at, to=k)
+                got = self._run([("bb_corners", 128 * q, a), ("bb_keep", q, a), ("scan", q), ("bb_gather", 128 * q, a),
+                                 ("bb_last", 1, a)])
+                # only what was kept: the buffers have room for the largest level of any frame so far
+                sdfs.append(fetch(self.core.dev, self._sdf_out, 512 * got).reshape(got, 512).copy())
+                k += got
             coord = fetch(self.core.dev, self._ca, 12 * k).view(np.int32).reshape(k, 3).copy()
-            sdf = fetch(self.core.dev, self._sdf_out, 512 * k).reshape(k, 512).copy()
+            sdf = sdfs[0] if len(sdfs) == 1 else np.concatenate([np.zeros((0, 512), np.uint8), *sdfs])
             order = np.argsort(morton(coord), kind="stable")
             built.append(Level(coord[order], sdf[order]))
             n = 8 * k if lv else 0
