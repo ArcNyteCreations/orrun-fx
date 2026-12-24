@@ -122,7 +122,9 @@ from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from .stage.window import drawer_slot
+from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
+from ..render.object_settings import gone
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from ..interchange import READS as SCENE_READS
@@ -993,6 +995,14 @@ class MainWindow(QMainWindow):
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
                                   tip="Spheres of each library material in front of the scene, in Lit: check that "
                                       "materials shade as they should")
+        self.act_look_through = A("Look Through Camera", lambda: self.camera_view.toggle(), "Num+0", "view_perspective",
+                                  tip="See the shot through its camera, and back  (Numpad 0)")
+        self.act_camera_to_view = A("Camera to View", lambda: self.camera_view.view_to_camera(), "Ctrl+Alt+Num+0", "view_perspective",
+                                    tip="Put the shot's camera where the view is now, or make one there  (Ctrl+Alt+Numpad 0)")
+        self.act_camera_lock = A("Lock Camera to View", self.set_camera_lock, None, None, checkable=True,
+                                 tip="While looking through a camera, orbit, pan and zoom move the camera")
+        self.act_render_takes = A("Render Takes", lambda: self.render_takes(), None, "render_animation",
+                                  tip="Render the play range once through each camera, from the same simulation")
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -1023,6 +1033,16 @@ class MainWindow(QMainWindow):
         for key, icon_name, label in VIEWS:
             m.addAction(icon(icon_name), f"{label} View", lambda k=key: self.set_view(k))
         m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
+        m.addSeparator()
+        cams = m.addMenu(icon("view_perspective"), "Cameras")
+        cams.addActions([self.act_look_through, self.act_camera_to_view, self.act_camera_lock, self.act_render_takes])
+        known = self.camera_view.cameras() if getattr(self, "camera_view", None) is not None else {}
+        if known:
+            cams.addSeparator()
+        for node, p in known.items():
+            a = cams.addAction(p.get("name") or node, lambda n=node: self.camera_view.look(n))
+            a.setCheckable(True)
+            a.setChecked(getattr(self.viewport.camera, "node", None) == node)
         m.addSeparator()
         sh = m.addMenu(icon("shading_rendered"), "Shading")
         for key, icon_name, label, tip in shadings():
@@ -1398,6 +1418,15 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # cameras: the shot's cameras, ready shots and how the view through one looks (docs/CAMERAS.md)
+        from .camera_view import CameraView
+        from .cameras_panel import CamerasPanel
+
+        self.camera_view = CameraView(self)
+        self.cameras_panel = CamerasPanel(self)
+        self.cameras_dock = self._dock("Cameras", "view_perspective", self.cameras_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.cameras_dock)
+        self.cameras_dock.hide()
         # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
         from .flesh_panel import FleshPanel
 
@@ -2692,7 +2721,21 @@ class MainWindow(QMainWindow):
         self.send("remove_coupling", source=source, target=target)
         self._scene_changed(target_frame)
 
+    def _only_cameras(self, command: str, args: dict) -> bool:
+        """Whether an edit touches camera nodes alone, or an object's small settings: no frame needs simulating again
+        (core/commands.py _sim_changed)."""
+        if command == "set_object_props":
+            return True
+        if command in ("create_node", "create_wired_node"):
+            return str(args.get("type")).startswith("camera_")
+        nodes = self.engine.scene.graph["nodes"]
+        named = [args[k] for k in ("node", "name", "source", "target") if isinstance(args.get(k), str)] + list(args.get("nodes") or ())
+        return bool(named) and all(n in nodes and nodes[n]["type"].startswith("camera_") for n in named)
+
     def _graph_edit(self, command: str, **args) -> None:
+        if self._only_cameras(command, args):
+            self.send(command, **args)
+            return
         target_frame = self.slider.value()
         self.cancel_cook()
         self.stop()
@@ -3386,7 +3429,7 @@ class MainWindow(QMainWindow):
     @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
         """An agent's command reaches the UI thread: log it and queue it behind the artist's own."""
-        if changes_scene(name):
+        if changes_scene(name) and not self._only_cameras(name, args):
             self.stop()
             self.cancel_cook()
             self._clear_cache()
@@ -3907,6 +3950,7 @@ class MainWindow(QMainWindow):
 
     def _clear_cache(self) -> None:
         self.frames.clear()
+        self.engine.motion.clear()
         self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
         self._resim = None
         self._baked_frames = 0
@@ -5207,11 +5251,13 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self, lambda: self._added(name, result))
         self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
-                    "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
+                    "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
                     "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider", *OBJECT_COMMANDS) or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if name in ("set_object_props", "undo", "redo") and (now := self.frame_at(self.slider.value())) is not None:
+            self._show(now)  # held frames may show another pose
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
                                                                                   "load_scene", "run_script")):
             self.match_window.on_done(name, result)
@@ -5225,6 +5271,12 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
+        if getattr(self, "camera_view", None) is not None and changes_scene(name) or name in (*CAMERA_COMMANDS, "add_marker", "remove_marker", "set_render_settings"):
+            if name in CAMERA_COMMANDS and origin == "UI":  # nodes may be new: the graph, the outliner and undo show them
+                self._refresh_scene()
+                self._refresh_markers()
+                self._update_undo_buttons()
+            self.camera_view.on_done(name, result)
         if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
                                               "set_param", "run_script"):
             self._flesh_done(name)
@@ -5471,9 +5523,11 @@ class MainWindow(QMainWindow):
                 for f, old in resim["frames"].items():
                     if f < snap.frame:
                         self.frames[f] = old
+                        self.engine.motion.note(self.engine.scene, old)
             if snap.frame > 0:
                 hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
+        self.engine.motion.note(self.engine.scene, snap)  # cameras that follow or feel it, whichever process stepped it
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = self.last_cooked
         self.slider.has_cache = True
@@ -5534,7 +5588,10 @@ class MainWindow(QMainWindow):
             self._show(snap)
 
     def _show(self, snap: Snapshot) -> None:
-        self.viewport.set_snapshot(snap)
+        from ..render.object_settings import hold
+
+        self.viewport.recorded = self.frames
+        self.viewport.set_snapshot(hold(snap, self.engine.scene, self.frame_at))  # objects drawn on held frames
         self._show_heat_scale()
         self.frame_label.setText(f"F {snap.frame:03d}")
         self.time_label.setText(f"{snap.time:.2f} s")
@@ -5592,6 +5649,7 @@ class MainWindow(QMainWindow):
         picked = adding if adding in scene.object_names() else self.selected
 
         self._shape_rows(scene)
+        unrendered = gone(scene, view=False)
 
         def group(title, names, solver, art=None, tip=None):
             g = QTreeWidgetItem([title, ""])
@@ -5599,11 +5657,12 @@ class MainWindow(QMainWindow):
             g.setFlags(Qt.ItemIsEnabled)
             self.outliner.addTopLevelItem(g)
             for n in names:
-                it = QTreeWidgetItem([SO.label(scene.graph, n), ""])
+                it = QTreeWidgetItem([SO.label(scene.graph, n), "", ""])
                 it.setData(0, Qt.UserRole, n)
                 it.setIcon(0, icon(art or SOLVER_ICON[solver], f"solver.{solver}"))
                 it.setToolTip(0, tip or f"simulated by the {solver} solver")
-                self._set_eye(it, n not in self.viewport.hidden)
+                self._set_eye(it, n not in self.viewport.unseen)
+                self._set_in_render(it, n not in unrendered)
                 g.addChild(it)
                 if n == picked:
                     it.setSelected(True)
@@ -5634,7 +5693,7 @@ class MainWindow(QMainWindow):
                 it.setData(0, Qt.UserRole, c["name"])
                 it.setIcon(0, icon("outliner_ob_armature", "text"))
                 it.setToolTip(0, f"character from {c['source']}")
-                self._set_eye(it, c["name"] not in self.viewport.hidden)
+                self._set_eye(it, c["name"] not in self.viewport.unseen)
                 g.addChild(it)
                 if c["name"] == self.selected:
                     it.setSelected(True)
@@ -5732,10 +5791,19 @@ class MainWindow(QMainWindow):
         item.setIcon(1, icon("hide_off" if visible else "hide_on", "text" if visible else "text.disabled"))
         item.setToolTip(1, "Hide in viewport" if visible else "Show in viewport")
 
+    def _set_in_render(self, item: QTreeWidgetItem, on: bool) -> None:
+        item.setIcon(2, icon("render_still", "text" if on else "text.disabled"))
+        item.setToolTip(2, "In the final render. Click to leave it out" if on else "Not in the final render. Click to put it in")
+
     def _on_outliner_click(self, item: QTreeWidgetItem, column: int) -> None:
         name = item.data(0, Qt.UserRole)
         if name and column == 1:
-            self.set_hidden(name, name not in self.viewport.hidden)
+            if name in self.viewport.unseen and name not in self.viewport.hidden:  # switched off in its Visibility settings
+                self.ops.show(name, view=True)
+            else:
+                self.set_hidden(name, name not in self.viewport.hidden)
+        elif name and column == 2 and name in self.engine.scene.object_names():
+            self.ops.show(name, render=name in gone(self.engine.scene, view=False))
         key = item.data(0, SHAPE_ROW)
         if key and column == 1:
             self.ops.show(key, view=not self.ops.shown(key))
@@ -5758,8 +5826,7 @@ class MainWindow(QMainWindow):
             it.setIcon(0, icon("mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh", "geo.display"))
             it.setToolTip(0, "Click selects it, a double click renames it" + (f". Used by {SO.label(scene.graph, o['inside'])}" if o["inside"] else ""))
             self._set_eye(it, o["view"])
-            it.setIcon(2, icon("render_still", "text" if o["render"] else "text.disabled"))
-            it.setToolTip(2, "In the final render. Click to leave it out" if o["render"] else "Not in the final render. Click to put it in")
+            self._set_in_render(it, o["render"])
         for o in rows:
             (items.get(o["inside"]) or g).addChild(items[o["id"]])
         g.setExpanded(True)
@@ -5873,6 +5940,7 @@ class MainWindow(QMainWindow):
         for name in names:
             self.set_hidden(name, False)
         off = [k for k, r in SO.records(self.engine.scene.graph).items() if r.get("node") and not r.get("view", True)]
+        off += sorted(gone(self.engine.scene, view=True))
         for k in off:
             self.ops.show(k, view=True)
         names += off
@@ -5919,6 +5987,34 @@ class MainWindow(QMainWindow):
             return False
         return self._render_ready() and self._final().start(frames)
 
+    def render_takes(self) -> bool:
+        """The play range once through each camera with Render As Its Own Take on, one after the other."""
+        from ..core.camera_commands import own_names
+
+        known = self.camera_view.cameras()
+        cams = [k for k, p in known.items() if p.get("take", True)]
+        if not cams:
+            self.notice("No camera has Render As Its Own Take on" if known else "There is no camera yet: see the Cameras panel", 5000)
+            return False
+        s = self.slider
+        frames = [f for f in self.frame_numbers() if s.range_in <= f <= s.range_out]
+        if not self.engine.scene.object_names():
+            frames = list(range(int(s.range_in), int(s.range_out) + 1))
+        if not frames:
+            self.notice("Cook the play range first: takes render cooked frames", 5000)
+            return False
+        names = own_names(self.engine.scene)
+        if not self._final().start(frames, camera=cams[0], take=names[cams[0]]):
+            return False
+        self._takes, self._take_frames = [(k, names[k]) for k in cams[1:]], frames
+        return True
+
+    def set_camera_lock(self, on: bool) -> None:
+        self.viewport.lock_camera = bool(on)
+        if self.act_camera_lock.isChecked() != bool(on):
+            self.act_camera_lock.setChecked(bool(on))
+        self.cameras_panel.reload()
+
     def render_settings(self) -> None:
         from .final_render import RenderSettingsDialog
 
@@ -5935,10 +6031,16 @@ class MainWindow(QMainWindow):
         ok = [r for r in res if "error" not in r]
         bad = [r for r in res if "error" in r]
         if out["stopped"]:
+            self._takes = []
             said = f"Render stopped: {len(ok)} of {len(out['jobs'])} frames written"
             self.notice(said, 6000)
             self.render_panel.box.done(said, ok[-1]["png"] if ok else "")
             return
+        if getattr(self, "_takes", None) and not bad:  # the next camera's take of the same frames
+            node, name = self._takes.pop(0)
+            QTimer.singleShot(0, self, lambda: self._final().start(self._take_frames, camera=node, take=name))
+            return
+        self._takes = []
         if bad or not ok:
             why = bad[0]["error"] if bad else f"the render process ended (code {out['code']})"
             self.notice(f"Render failed: {why}", 10000)
@@ -5950,7 +6052,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_quiet_render", False):  # tests and MCP-driven runs skip the result window
             return
         RenderResult(self, last["png"], last.get("exr"), out["notes"], sum(r.get("seconds", 0.0) for r in ok),
-                     bool(last.get("denoised"))).show()
+                     bool(last.get("denoised")), last.get("video")).show()
 
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
@@ -8083,6 +8185,8 @@ class MainWindow(QMainWindow):
         if frame == getattr(self, "_anim_frame", None):
             return
         self._anim_frame = frame
+        if getattr(self, "camera_view", None) is not None:
+            self.camera_view.sync()  # cameras move with the playhead
         self.curves.set_frame(frame)
         g = self.engine.scene.graph
         shown = self.selected_node or (self.selected if self.selected in g["nodes"] else None)
@@ -8464,6 +8568,7 @@ class MainWindow(QMainWindow):
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Cameras": getattr(self, "cameras_dock", None),
                 "Flesh": getattr(self, "flesh_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
@@ -8504,6 +8609,7 @@ class MainWindow(QMainWindow):
             ball.on_axis = self._look_along
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
             self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
+            self.viewport.shot_area = self.stage.shot_rect  # several cameras side by side share it
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
             self.stage.on_bench = self._bench_changed
             self.stage.on_pin_state = self._bench_pin_state
@@ -9137,7 +9243,9 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
         fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
-        self.stage.set_camera(f"{self._view_word()} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective")
+        name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
+        lens = f"{self._view_word()} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+        self.stage.set_camera((name if len(name) < 25 else name[:23] + "…") or lens)
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked

@@ -102,6 +102,7 @@ DRAWERS = {
     "Render": ("side", "The scene's render settings: size, samples, light paths, colour and output"),
     "Build": ("side", "The terrain's build and export: tile size, near detail, Build into a field model, Export"),
     "Lighting": ("side", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
+    "Cameras": ("side", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes, guides and the views beside this one"),
     "Flesh": ("side", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
 }
 

@@ -279,9 +279,9 @@ class Raster:
         self._viewport = (0, 0, *self.size)
         self.draws = 0
 
-    def set_viewport(self, x0: int, w: int) -> None:
-        """Draw into a column of the target (Compare's side-by-side views)."""
-        self._viewport = (int(x0), 0, int(w), self.size[1])
+    def set_viewport(self, x0: int, w: int, y0: int = 0, h: int | None = None) -> None:
+        """Draw into a part of the target (Compare's side-by-side views, the views of several cameras)."""
+        self._viewport = (int(x0), int(y0), int(w), self.size[1] if h is None else int(h))
 
     def end(self) -> None:
         if self.rp is not None:

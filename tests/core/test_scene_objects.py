@@ -201,3 +201,19 @@ def test_a_keyed_turn_stays_on_the_spot_between_its_keys():
         assert e.object_place(key, f)["location"] == pytest.approx([2.0, -0.3, 0.5], abs=1e-6), f
         assert middle(e, node, f) == pytest.approx([2.0, -0.3, 0.5], abs=0.02), f
     assert 1.0 < e.object_place(key, 12.0)["rotation"][2] < 89.0
+
+
+def test_a_simulated_object_has_one_show_switch_in_the_list_and_in_its_settings():
+    e = Engine()
+    e.new_scene()
+    e.create_object("rigid_box", "crate", position=[0.0, 0.0, 2.0], half_extents=[0.1, 0.2, 0.3])
+
+    def row():
+        return next(o for o in e.list_objects()["objects"] if o["id"] == "crate")
+
+    assert e.show_object("crate", render=False) == {"id": "crate", "view": True, "render": False}
+    assert e.get_object_props("crate")["changed"] == ["show_render"] and not row()["render"]
+    e.set_object_props("crate", {"show_viewport": False, "show_render": True})
+    assert row()["render"] and not row()["view"]
+    e.show_object("crate", view=True)
+    assert e.get_object_props("crate")["changed"] == []

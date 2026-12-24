@@ -3,7 +3,7 @@
 Every user-facing setting of Blender's `Object` (rna_object.cc) and where it lives in Orrun FX, so gaps stay
 visible (bible v3 section 6, plan B6). "Have" settings are in the object settings schema
 (`src/orrunfx/scene/object_props.py`) and reachable in the Lens trays; the home column says what acts on them
-today: every one is stored, saved and undoable; the viewport and renderer reading them is follow-up work, named per row. `tests/app/test_lens_trays.py`
+today (renders, the viewport, or "stored": kept in the file and undoable, nothing reads it yet). `tests/app/test_lens_trays.py`
 fails when a schema setting has no row in the Lens, and `tests/app/test_object_props_inventory.py` when the schema
 names a Blender property this table does not list.
 
@@ -38,34 +38,38 @@ names a Blender property this table does not list.
 | Instancing | `use_instance_faces_scale` | Have | Lens > Object > Instancing: Scale by face (`instance_scale`, stored) |
 | Instancing | `show_instancer_for_viewport` | Gap | gap |
 | Instancing | `show_instancer_for_render` | Gap | gap |
-| Motion paths | `motion_path` | Have | Lens > Object > Motion paths: Show motion path (`motion_path`, stored; the viewport will read it) |
+| Motion paths | `motion_path` | Have | Lens > Object > Motion paths: Show motion path (`motion_path`, the viewport) |
 | Motion paths | `animation_visualization.motion_path.range` | Have | Lens > Object > Motion paths: Range (`motion_path_range`, stored) |
 | Motion paths | `animation_visualization.motion_path.frame_start` | Have | Lens > Object > Motion paths: Start (`motion_path_start`, stored) |
 | Motion paths | `animation_visualization.motion_path.frame_end` | Have | Lens > Object > Motion paths: End (`motion_path_end`, stored) |
 | Motion paths | `animation_visualization.motion_path.frame_step` | Have | Lens > Object > Motion paths: Step (`motion_path_step`, stored) |
-| Visibility | `hide_viewport` | Have | Lens > Visibility > Show in: In viewport (`show_viewport`, stored; the viewport will read it) |
-| Visibility | `hide_render` | Have | Lens > Visibility > Show in: In renders (`show_render`, stored; the renderer will read it) |
+| Visibility | `hide_viewport` | Have | Lens > Visibility > Show in: In viewport (`show_viewport`, the viewport) |
+| Visibility | `hide_render` | Have | Lens > Visibility > Show in: In renders (`show_render`, renders) |
 | Visibility | `hide_select` | Have | Lens > Visibility > Show in: Selectable (`selectable`, stored) |
-| Visibility | `visible_camera` | Have | Lens > Visibility > Ray visibility: Camera (`ray_camera`, stored; the renderer will read it) |
-| Visibility | `visible_diffuse` | Have | Lens > Visibility > Ray visibility: Diffuse (`ray_diffuse`, stored; the renderer will read it) |
-| Visibility | `visible_glossy` | Have | Lens > Visibility > Ray visibility: Glossy (`ray_glossy`, stored; the renderer will read it) |
-| Visibility | `visible_transmission` | Have | Lens > Visibility > Ray visibility: Transmission (`ray_transmission`, stored; the renderer will read it) |
-| Visibility | `visible_volume_scatter` | Have | Lens > Visibility > Ray visibility: Volume scatter (`ray_volume`, stored; the renderer will read it) |
-| Visibility | `visible_shadow` | Have | Lens > Visibility > Ray visibility: Shadow (`ray_shadow`, stored; the renderer will read it) |
-| Visibility | `is_holdout` | Have | Lens > Visibility > Mask: Holdout (`holdout`, stored; the renderer will read it) |
-| Visibility | `is_shadow_catcher` | Have | Lens > Visibility > Mask: Shadow catcher (`shadow_catcher`, stored; the renderer will read it) |
-| Visibility | `light_linking` | Gap | gap: light linking waits for Light objects |
-| Viewport display | `show_name` | Have | Lens > Display > Show: Name (`show_name`, stored; the viewport will read it) |
-| Viewport display | `show_axis` | Have | Lens > Display > Show: Axes (`show_axes`, stored; the viewport will read it) |
-| Viewport display | `show_wire` | Have | Lens > Display > Show: Wireframe (`show_wire`, stored; the viewport will read it) |
-| Viewport display | `show_bounds` | Have | Lens > Display > Show: Bounds (`show_bounds`, stored; the viewport will read it) |
+| Visibility | `visible_camera` | Have | Lens > Visibility > Ray visibility: Camera (`ray_camera`, renders) |
+| Visibility | `visible_diffuse` | Have | Lens > Visibility > Ray visibility: Diffuse (`ray_diffuse`, renders) |
+| Visibility | `visible_glossy` | Have | Lens > Visibility > Ray visibility: Glossy (`ray_glossy`, renders) |
+| Visibility | `visible_transmission` | Have | Lens > Visibility > Ray visibility: Transmission (`ray_transmission`, renders) |
+| Visibility | `visible_volume_scatter` | Have | Lens > Visibility > Ray visibility: Volume scatter (`ray_volume`, renders) |
+| Visibility | `visible_shadow` | Have | Lens > Visibility > Ray visibility: Shadow (`ray_shadow`, renders) |
+| Visibility | `is_holdout` | Have | Lens > Visibility > Mask: Holdout (`holdout`, renders) |
+| Visibility | `is_shadow_catcher` | Have | Lens > Visibility > Mask: Shadow catcher (`shadow_catcher`, renders) |
+| Visibility | `light_linking` | Have | the two rows below |
+| Visibility | `light_linking.receiver_collection` | Have | Lens > Visibility > Light linking: Lit by (`lit_by`, renders): the lamps that light it, named on the object rather than on the lamp |
+| Visibility | `light_linking.blocker_collection` | Have | Lens > Visibility > Light linking: Shadows from (`shadows_from`, renders) |
+| Visibility | `cycles.use_motion_blur` | Have | Lens > Visibility > Movement: Motion blur (`motion_blur`, renders) |
+| Visibility | `none` | Ours | Lens > Visibility > Movement: Held frames (`held_frames`, renders and the viewport) and Counted from frame (`held_from`, renders and the viewport): a new drawing every few frames |
+| Viewport display | `show_name` | Have | Lens > Display > Show: Name (`show_name`, the viewport) |
+| Viewport display | `show_axis` | Have | Lens > Display > Show: Axes (`show_axes`, the viewport) |
+| Viewport display | `show_wire` | Have | Lens > Display > Show: Wireframe (`show_wire`, the viewport) |
+| Viewport display | `show_bounds` | Have | Lens > Display > Show: Bounds (`show_bounds`, the viewport) |
 | Viewport display | `display_bounds_type` | Have | Lens > Display > Look: Bounds shape (`bounds_type`, stored) |
-| Viewport display | `show_in_front` | Have | Lens > Display > Show: In front (`show_in_front`, stored; the viewport will read it) |
-| Viewport display | `display_type` | Have | Lens > Display > Look: Display as (`display_as`, stored; the viewport will read it) |
-| Viewport display | `color` | Have | Lens > Display > Look: Object colour (`colour`, stored; the viewport will read it) |
+| Viewport display | `show_in_front` | Have | Lens > Display > Show: In front (`show_in_front`, the viewport) |
+| Viewport display | `display_type` | Have | Lens > Display > Look: Display as (`display_as`, the viewport) |
+| Viewport display | `color` | Have | Lens > Display > Look: Object colour (`colour`, the viewport) |
 | Viewport display | `show_texture_space` | Not needed | not needed: no texture space on fields (parity map: field UV-free texturing) |
 | Viewport display | `show_all_edges` | Not needed | not needed: polygon display |
-| Line art | `lineart` | Gap | gap: no line art renderer |
+| Line art | `lineart` | Gap | gap: per-object line art; the Drawn Lines look node inks a material's outline and edges |
 | Custom properties | `id_properties` | Have | custom (CUSTOM tray) |
 | Data | `data` | Have | Data tray (the object's type settings) and Field model |
 | Modifiers | `modifiers` | Have | Nodes tray (the Graph chain replaces the stack) |

@@ -40,10 +40,38 @@ def scene_camera(camera, width: int, height: int):
     """The renderer's camera for the viewport's orbit camera (its fov is vertical; the renderer's horizontal)."""
     from orrunrender.scene import Camera
 
+    if hasattr(camera, "pose"):
+        return shot_camera(camera, width, height)
     eye = np.asarray(camera.eye(), float)
     hfov = 2.0 * math.atan(math.tan(0.5 * camera.fov) * width / max(1, height))
     return Camera(position=tuple(eye), target=tuple(float(v) for v in camera.target), up=(0.0, 0.0, 1.0),
                   fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+
+
+def shot_camera(shot, width: int, height: int):
+    """A scene's camera (app/shot_view.ShotCamera) filling the view, its frame inside it: the plain camera the moving frames
+    draw with and, as ``shot``, the same view through the whole lens for the still picture."""
+    from orrunrender.lens import CameraFilm
+    from orrunrender.scene import Camera
+
+    from ...render.orrun import ShotCamera as Shot, render_camera
+
+    shot.centred = True  # the moving frames have no leaning camera: the lens's axis goes to the middle of the view
+    shot.fit(width, height)
+    x, y, fw, fh = shot.layout(width, height)
+    eye, target, up = (tuple(float(v) for v in a) for a in (shot.eye(), shot.target, shot.basis()[2]))
+    out = Camera(position=eye, target=target, up=up, width=int(width), height=int(height),
+                 fov_deg=math.degrees(2.0 * math.atan(math.tan(0.5 * shot.fov) * width / max(1, height))))
+    lens = dict(shot.lens)
+    lens["shift_x"], lens["shift_y"] = shot.shift[0], shot.shift[1] * shot.size[1] / shot.size[0]
+    fw, fh = max(1, round(fw)), max(1, round(fh))
+    full = render_camera(Shot(eye, target, up, shot.frame_fov, lens), fw, fh)
+    full.film = full.film or CameraFilm()
+    full.film.region = (-round(x), -round(y), fw, fh)
+    full.width, full.height = int(width), int(height)
+    if full.film.kind != "perspective" or lens:
+        out.shot = full
+    return out
 
 
 def gas_looks() -> dict:
@@ -539,7 +567,8 @@ class RenderedView:
         self._stale = False
         self.film_notes: list[str] = []
         self.status: str | None = None  # the line over the view while a scene is prepared, or why Rendered stopped
-        self._colour = self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
+        self._colour: tuple = ()  # what the display pass was last given: view, display, exposure, colour settings
+        self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
         self.failed = None  # the key whose scene could not start (no retry until the shot changes or a new click)
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
         # (key, scene, notes, shortfall, exposure, plan): a prepared scene for the GPU; plan: its painted tiles, decoded
@@ -627,18 +656,24 @@ class RenderedView:
 
             look = FR.render_look(viewport)
             glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
+            preview = preview_of(viewport)
+            options = render_options(viewport)
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()), tuple(getattr(viewport, "overlay_object_fields", ())),
-                   look, _looks(viewport), frozenset(getattr(viewport, "hidden", ()) or ()), frozenset([glare] if glare else ()))
+                   look, _looks(viewport), frozenset([preview]), frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport),
+                   frozenset([glare] if glare else ()), frozenset((k, options[k]) for k in LIGHT_PATHS))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None
                 shot = FR.shot_from_view(viewport, getattr(win, "engine", None), fine=False)  # the engine: baked smoke frames
+                shot.view = True
 
                 def build():
                     from ...render import orrun as O
 
                     sc, notes = O.build_scene(shot, width, height)
+                    sc.preview = preview
+                    O.apply_options(sc, options)
                     sc.glare = glare  # the film preview's pictures get the final's glare
                     return sc, notes
 
@@ -701,9 +736,13 @@ class RenderedView:
                 self._start(key, make, settle, width, height, exposure, fits=stroke)
         if self.sv is None:
             return None
-        if colour != self._colour:  # Render Settings colour changed: only the display pass
-            self.sv.set_view(colour[0], exposure, colour[1])
-            self._colour = colour
+        stops, grade = grade_of(viewport, render_options(viewport))
+        if (*colour, exposure + stops, grade) != self._colour:  # colour or exposure changed: only the display pass
+            from ...render.picture import grade_table
+
+            self.sv.set_view(colour[0], exposure + stops, colour[1])
+            self.sv.set_grade(grade_table(dict(grade)))
+            self._colour = (*colour, exposure + stops, grade)
         cam = scene_camera(viewport.camera, width, height)
         if self.info is not None and not sync and time.monotonic() < self.rest_until and not self.sv.moves(cam):
             self.sv.rest()  # new paint is on its way: the GPU is for that, and the picture stays as it is
@@ -839,7 +878,7 @@ class RenderedView:
             self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
             return
         self.key = key
-        self._colour = self._want_colour
+        self._colour = ()
         self.failed = None
         self.status = None
         self.notes = notes
@@ -947,6 +986,44 @@ def _paint_in(x):
 def _quick(key) -> bool:
     """Whether a scene key shows a quick picture of the paint (paint/quick.py), which the fine one follows."""
     return any((x := _paint_in(k)) is not None and x.ref.endswith("-quick") for k in key or ())
+
+
+def render_options(viewport) -> dict:
+    """Every render option of the window's scene."""
+    from ...core import render_options as RO
+
+    return RO.full(getattr(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None), "options", None))
+
+
+# the options that change how light travels: the ones render/orrun.py apply_options reads
+LIGHT_PATHS = ("transparent", "transparent_glass", "glass_roughness", "bounces_diffuse", "bounces_glossy", "bounces_glass", "bounces_volume",
+               "bounces_clear", "min_bounces", "reflective_caustics", "refractive_caustics", "filter_glossy", "light_threshold", "ao_bounces",
+               "ao_distance", "ao_factor")
+
+
+def grade_of(viewport, g: dict) -> tuple[float, tuple]:
+    """(stops added by the film and the camera looked through, the colour settings that aren't at rest)."""
+    from ...core import render_options as RO
+    from ...render.picture import GRADES
+
+    lens = (getattr(viewport.camera, "pose", None) or {}).get("lens") or {}
+    slim = RO.slim(g)
+    return math.log2(max(float(g["film_exposure"]), 1e-6)) + float(lens.get("exposure", 0.0)), tuple((k, slim[k]) for k in GRADES if k in slim)
+
+
+def preview_of(viewport) -> tuple[int, bool]:
+    """(the most samples of a still view, 0 for the usual; denoised) as Render Settings say."""
+    g = render_options(viewport)
+    return int(g["view_samples"]), bool(g["view_denoise"])
+
+
+def _settings(viewport) -> frozenset:
+    """The objects' small settings, by value: which rays see each of them is part of the picture."""
+    import json
+
+    from ...render.object_settings import RAYS, LIGHTS, props
+
+    return frozenset((n, json.dumps({k: p[k] for k in (*RAYS, *LIGHTS) if k in p}, sort_keys=True)) for n, p in props(viewport.scene).items())
 
 
 def _same_key(old, key) -> bool:

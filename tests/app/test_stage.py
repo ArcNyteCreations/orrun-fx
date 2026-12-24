@@ -190,7 +190,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     assert not d["Graph"].isVisible()
     # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
     assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render",
-                            "Build", "Lighting", "Library", "Flesh"}
+                            "Build", "Lighting", "Cameras", "Library", "Flesh"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):

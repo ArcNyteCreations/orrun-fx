@@ -45,6 +45,8 @@ class Shader:
     volume: dict[str, Value] | None = None  # density, colour, absorb, emission, anisotropy of what fills it
     outs: dict[str, Value] = field(default_factory=dict)  # values for passes of their own (AOV Output)
     hole: Value | None = None  # how much of a hole in the picture it is, 1 number (Holdout)
+    lines: dict | None = None  # lines drawn round and inside it (core/anime_nodes.py Drawn Lines): plain settings
+    seen: dict | None = None  # which rays see it (core/anime_nodes.py Seen By): plain settings, named as an object's
 
     def times(self, k: Value) -> Shader:
         by = lambda v: None if v is None else V.to(v * k, 3)  # noqa: E731
@@ -66,7 +68,8 @@ def add(a: Shader | None, b: Shader | None) -> Shader:
         d = a.volume["density"] + b.volume["density"]
         t = b.volume["density"] / d
         vol = {k: d if k == "density" else V.mix(a.volume[k], b.volume[k], t) for k in a.volume}
-    return Shader(lobes, plus(a.emit, b.emit), plus(a.through, b.through), vol, {**a.outs, **b.outs}, plus(a.hole, b.hole))
+    return Shader(lobes, plus(a.emit, b.emit), plus(a.through, b.through), vol, {**a.outs, **b.outs}, plus(a.hole, b.hole), a.lines or b.lines,
+                  {**a.seen, **b.seen} if a.seen and b.seen else a.seen or b.seen)
 
 
 def mix(a: Shader | None, b: Shader | None, t: Value) -> Shader:
@@ -128,6 +131,7 @@ def dump(s: Shader, **more) -> str:
             roots[k] = getattr(s, k)
     for k in ("volume", "outs"):
         roots |= {f"{k}.{n}": v for n, v in (getattr(s, k) or {}).items()}
+    more = {**{k: getattr(s, k) for k in ("lines", "seen") if getattr(s, k)}, **more}
     text = json.dumps({"v": 1, "lobes": lobes, "volume": sorted(s.volume) if s.volume else None, "outs": sorted(s.outs), **more, **dump_values(roots)},
                       sort_keys=True, separators=(",", ":"))  # fmt: skip
     if len(text) > MOST_TEXT:
@@ -143,8 +147,8 @@ def load(text: str) -> tuple[Shader, dict]:
     r = load_values(d)
     lobes = [Lobe(r[f"l{i}.weight"], {k: r[f"l{i}.{k}"] for k in has}, mode) for i, (mode, has) in enumerate(d["lobes"])]
     s = Shader(lobes, r.get("emit"), r.get("through"), {k: r[f"volume.{k}"] for k in d["volume"]} if d["volume"] else None,
-               {k: r[f"outs.{k}"] for k in d["outs"]}, r.get("hole"))  # fmt: skip
-    return s, {k: v for k, v in d.items() if k not in ("v", "lobes", "volume", "outs", "steps", "roots")}
+               {k: r[f"outs.{k}"] for k in d["outs"]}, r.get("hole"), d.get("lines"), d.get("seen"))  # fmt: skip
+    return s, {k: v for k, v in d.items() if k not in ("v", "lobes", "volume", "outs", "steps", "roots", "lines", "seen")}
 
 
 def name_of(text: str) -> str:

@@ -62,6 +62,8 @@ class ObjectCommands:
     def list_objects(self) -> dict:
         """Every object of the scene in the order of the list: {id, name, node (the end of its chain, for a shape), kind,
         view, render, inside (the object it is a part of)}. ``active`` is the one the tools work on."""
+        from ..render.object_settings import gone
+
         data = self.scene.graph or G.empty()
         rec, inside = SO.records(data), SO.parents(data)
         out = []
@@ -73,12 +75,12 @@ class ObjectCommands:
         lone = data.get("display")
         if lone in data["nodes"] and SO.of_node(data, lone) is None:
             out.append({"id": lone, "name": lone, "node": lone, "kind": self._kind_of(data, lone), "view": True, "render": True, "inside": None})
+        hid, unrendered = gone(self.scene, view=True), gone(self.scene, view=False)
         for k in self.scene.object_names():
             if k.endswith(SO.COLLIDER):  # a shape's own Collides switch
                 continue
-            r = rec.get(k, {})
-            out.append({"id": k, "name": SO.label(data, k), "node": None, "kind": "simulated", "view": r.get("view", True),
-                        "render": r.get("render", True), "inside": None})  # fmt: skip
+            out.append({"id": k, "name": SO.label(data, k), "node": None, "kind": "simulated", "view": k not in hid,
+                        "render": k not in unrendered, "inside": None})  # fmt: skip
         return {"objects": out, "active": SO.of_node(data, lone) or (lone if lone in data["nodes"] else None)}
 
     @staticmethod
@@ -160,10 +162,14 @@ class ObjectCommands:
             raise CommandError("view and render are true or false")
         key = self._any(object)
         now = {k: v for k, v in (("view", view), ("render", render)) if v is not None}
+        if key in self.scene.object_names():  # a simulated object keeps these with its other small settings
+            if now:
+                self.set_object_props(key, {f"show_{'viewport' if k == 'view' else k}": v for k, v in now.items()})
+            v = self.get_object_props(key)["values"]
+            return {"id": key, "view": v["show_viewport"], "render": v["show_render"]}
 
         def change(g: G.Graph) -> None:
-            if key not in self.scene.object_names():
-                SO.adopt(g, key if key in g.nodes else None)
+            SO.adopt(g, key if key in g.nodes else None)
             SO.put(g.data, key, **now)
 
         if now:
