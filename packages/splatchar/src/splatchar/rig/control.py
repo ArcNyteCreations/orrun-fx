@@ -327,7 +327,8 @@ def _descend_frames(lim, goals, tg, Q, free, iters, tol, slide="project"):
             if slide == "joints":
                 still = np.unique(dj)
                 n2 = 2 * len(still)
-                Ps = np.repeat(C[stuck][:, None, [0, 2]], len(still), 1)  # (S, joints, 2, D): the full and a quarter step
+                # (S, joints, 2, D): the full and a quarter step
+                Ps = np.repeat(C[stuck][:, None, [0, 2]], len(still), 1)
                 for i, j in enumerate(still):
                     own = free[dj == j]
                     Ps[:, i][:, :, own] = q[stuck][:, None, own]
