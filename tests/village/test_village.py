@@ -504,3 +504,23 @@ def test_a_deep_barn_has_two_doors_apart():
         for size in (dict(wide=7, deep=12), dict(deep=14)):
             front = sorted(((h.a, h.b) for h in D.design("barn", seed=seed, **size).parts[0].holes[(0, 0)] if h.kind == "door"))
             assert all(a[1] < b[0] for a, b in zip(front, front[1:], strict=False))
+
+
+def test_library_models_stand_in_for_our_shapes(monkeypatch):
+    """The Library's barrels take a cask's place with its hoops left out; without them nothing changes."""
+    from orrunfx.village import furnish as F
+    from orrunfx.village import kit as KT
+
+    k = KT.Kit(1, 0.05, True)
+    F.cask(F.Spot(k, (0, 0, 0), 0.0, 1.0), 3)
+    F.table(F.Spot(k, (3, 0, 0), 0.0, 1.0))
+    b = [(k.built(), np.eye(3), (0, 0, 0))]
+    monkeypatch.setattr("orrunfx.library.props.nearest", lambda key, res="2k": None)
+    plain = KT.assemble(b, 0.3)
+    same = KT.assemble(b, 0.3, True)
+    assert plain.count("point") == same.count("point")
+    box = KT.shape("woodbox", 0.3)
+    monkeypatch.setattr(KT, "stand_ins", lambda: {"cask": box, "caskhoop": None})
+    got = KT.assemble(b, 0.3, True)
+    assert got.count("point") == plain.count("point") - 12  # four hoops a cask
+    assert len(got.attribs["point"]["tone"]) == len(got.attribs["point"]["c0"]) == got.count("point")

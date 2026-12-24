@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What people keep in their rooms, set by rules: beds along walls, a table where there is light, room to walk to every door.
 
-Everything is made from the same boards, beams and pots as the house, sized for the people who use it. Where the free props of the Library
-are on this computer the node adds those too (docs/VILLAGES.md "Furniture")."""
+Everything is made from the same boards, beams and pots as the house, sized for the people who use it. The Library's free jugs, bowls,
+plates and barrels can stand in for ours (kit.MODELS)."""
 
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ def cask(s: Spot, many=1):
         q = r.uniform(0.86, 1.0)
         s.add("cask", (x, 0, 0), rot(2, r.uniform(0, 6)), q, t)
         for z, w in ((0.09, 0.303), (0.27, 0.324), (0.60, 0.322), (0.78, 0.301)):
-            s.add("hoop", (x, 0, z * q), None, (w * q, w * q, 1.0), (0.1, 0.1, 0.1))
+            s.add("caskhoop", (x, 0, z * q), None, (w * q, w * q, 1.0), (0.1, 0.1, 0.1))
 
 
 def sacks(s: Spot, many=5):

@@ -65,6 +65,10 @@ orcish, colony) and changes any of 30 settings; **Change Style** sets one of the
 outside of a house is the same at village and hero, so a cut from the street into the room matches. Doors and shutters hang on
 hinges: *Doors and shutters* opens them and can be animated.
 
+**Library models** (Building, Build Village; off by default) puts the Library's free scanned jug, bowl, plate and barrel in place of ours,
+as large as ours so that they stand right for elves and orcs too. *Library > Get missing models* fetches them (about 10 MB, CC0, Poly
+Haven); without them our own shapes stay.
+
 ## Age and ruin
 
 **Age** goes from 0 (new) by 0.2 (lived in), 0.4 (worn) and 0.7 (abandoned) to 1 (a ruin). **Cause** says what did it: *time* rots the

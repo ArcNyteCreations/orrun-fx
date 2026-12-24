@@ -22,9 +22,9 @@ from ..village import roofs as VR
 from ..village import style as VS
 from ..village import town as VT
 from ..village import walls as VW
-from ..village.kit import named_rng
+from ..village.kit import MODELS, named_rng
 from .geometry import Geometry
-from .nodegraph import GraphError, Socket
+from .nodegraph import KEY_EXTRA, GraphError, Socket
 from .scatter_nodes import box_of, box_param, flag, from_json, ground_of, num, pick, said, text, vec, whole
 from .value_geo_nodes import GEO, geo_node
 
@@ -209,7 +209,8 @@ def _ways(o) -> Geometry:
           "inside": text("One goes into", "", "Names of buildings with their rooms made and furnished: tavern 1, house 3", 2000), **AGE,
           "uneven": num("Ages differ", 0.3, 0.0, 1.0, (0.0, 1.0), help="0: all as old; 1: some new among ruins"), "open": OPEN, "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0), help="How finely the stones, boards and straw are made", dec=2),
           "ground": pick("Ground", ("patch", "whole", "none"), "patch", "patch: the trodden earth of streets and yards on top of your land; whole: all the ground of the village; none"),
-          "props": flag("Things about", True, "Casks, wood, troughs and benches at the houses"), "furnished": flag("Furnished", True, "Rooms one goes into get their furniture")},
+          "props": flag("Things about", True, "Casks, wood, troughs and benches at the houses"), "furnished": flag("Furnished", True, "Rooms one goes into get their furniture"),
+          "models": flag("Library models", False, "Jugs, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)")},
           geos=(VILLAGE,), category="village", cls="geometry", copies=True, summary="{detail}, age {age}")  # fmt: skip
 def _build_village(G, S, p, ctx):
     """Builds the whole village as copies of a few hundred shapes. Each piece knows its building (the point attribute ``building``)."""
@@ -222,7 +223,7 @@ def _build_village(G, S, p, ctx):
             eye = tuple(round(v / q) * q for v in eye)
         names = {x.need.name for x in o.places}
         inside = tuple(n for n in _keep(p["inside"]) if n in names)  # (one that is gone comes back with the people who built it)
-        return VT.village(o, p["detail"], eye, p["age"], p["cause"], p["uneven"], _keep(p["keep"]), p["open"], p["fine"], p["near"], p["props"], inside, p["ground"], CACHE.at(o), furnish=p["furnished"])
+        return VT.village(o, p["detail"], eye, p["age"], p["cause"], p["uneven"], _keep(p["keep"]), p["open"], p["fine"], p["near"], p["props"], inside, p["ground"], CACHE.at(o), furnish=p["furnished"], models=p["models"])
 
     return said(ctx, make)
 
@@ -285,6 +286,7 @@ _AUTO = ("as it comes", "yes", "no")
           "roof": pick("Roof", ("as it comes", *VS.ROOFS), "as it comes"), "cover": pick("Roof cover", ("as it comes", *VS.COVERS), "as it comes"), "pitch": num("Roof pitch", 0.0, 0.0, 75.0, (0.0, 70.0), "°", "0: what suits the cover", 1.0, 0),
           **{k: pick(n, _AUTO, "as it comes") for k, n in (("wing", "Wing"), ("shed", "Lean-to"), ("loft", "Loft"), ("chimney", "Chimney"))},
           "detail": pick("Detail", ("hero", "village", "far"), "village", "hero: rooms, stairs and furniture inside; village: every stone outside; far: plain walls and roofs"), "furnished": flag("Furnished", True, "With Detail at hero"),
+          "models": flag("Library models", False, "Jugs, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)"),
           "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0)), "open": num("Doors and shutters", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 shut, 1 wide open; can be animated"), **AGE,
           "at": vec("At", (0.0, 0.0, 0.0), "m", "Where it stands", (-100.0, 100.0)), "turn": num("Turned", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", "0: its front looks along -Y", 1.0, 1)},
           geos=(STYLE,), outs=(GEO, Socket("plan", "geometry")), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {people}, age {age}")  # fmt: skip
@@ -307,7 +309,7 @@ def _building(G, S, p, ctx):
         g = plan(d)
         if g.count("point"):
             g.attribs["point"]["P"] = np.asarray(g.P, float) @ R.T + np.asarray(p["at"], float)
-        return assemble([(b, R, tuple(p["at"]))], p["fine"]), g
+        return assemble([(b, R, tuple(p["at"]))], p["fine"], p["models"]), g
 
     return said(ctx, make)
 
@@ -629,6 +631,16 @@ def _floor(G, S, p, ctx):
         return _made(k)
 
     return said(ctx, make)
+
+
+def _models_key(run, node_id: str):
+    """Which of the Library's models are here: the node cooks again when one arrives."""
+    from ..library import props as LP
+
+    return tuple(k for k in MODELS.values() if k and LP.here(k)) if run.params_of(node_id)["models"] else ()
+
+
+KEY_EXTRA["building"] = KEY_EXTRA["village_build"] = _models_key
 
 
 def describe(v) -> dict:

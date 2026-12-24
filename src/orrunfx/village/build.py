@@ -778,7 +778,7 @@ class _Maker:
                     k.add("flag0", c + u * s * 0.27 + Z * (top - c[2] + 0.04), t @ rot(2, math.pi / 2 + 0.02 * s), (1.0 / 0.62, 0.36 / 0.46, 1.0), np.array([0.30, 0.27, 0.21]) * np.asarray(st.stone), 0.8 * self.moss, (1.0, 0.36, 0.1))
                     k.add("flag2", c + way * s * 0.34 + Z * (top - c[2] + 0.04), t @ rot(2, 0.03 * s), (0.24 / 0.62, 0.32 / 0.46, 1.0), np.array([0.32, 0.29, 0.23]) * np.asarray(st.stone), 0.8 * self.moss, (0.3, 0.3, 0.1))
                 for s in (-1, 1):
-                    k.add("jar", c + u * 0.16 * s * (h.wide > 1.4) + Z * (top - c[2] + 0.08), rot(2, 1.0 + s), (0.85, 0.85, 1.35), (0.30, 0.13, 0.07), 0.2, (1, 1, 1))
+                    k.add("chimneypot", c + u * 0.16 * s * (h.wide > 1.4) + Z * (top - c[2] + 0.08), rot(2, 1.0 + s), (0.85, 0.85, 1.35), (0.30, 0.13, 0.07), 0.2, (1, 1, 1))
                     if h.wide <= 1.4:
                         break
 
@@ -976,7 +976,7 @@ def _well(k: Kit, r, m) -> None:
         k.plank((0, s * 0.42, top + 0.02), (1, 0, 0), (0, 0.62 * s, 1), (2 * r + 0.7, 0.99, 0.03), m.oak, 0.4)
     k.beam((-r - 0.15, 0, high + 0.42), (r + 0.25, 0, high + 0.42), 0.11, tone=m.oak * 1.2)
     k.add("bar", (0.0, 0.06, high + 0.12), frame(Z, (1, 0, 0)), (0.65, 0.8, 0.8), dims=(1, 1, 1))
-    k.add("cask", (0.0, 0.06, high - 0.45), None, (0.42, 0.42, 0.34), OAK_IN * 1.4, 0, (1, 1, 1))
+    k.add("tub", (0.0, 0.06, high - 0.45), None, (0.42, 0.42, 0.34), OAK_IN * 1.4, 0, (1, 1, 1))
 
 
 def _sails(k: Kit, m, p: Part) -> None:

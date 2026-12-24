@@ -39,7 +39,7 @@ def made(place: Place, level: str, age=0.0, cause="time", seed=1, keep=(), fine=
     return b
 
 
-def village(o: Layout, level="by distance", eye=None, age=0.0, cause="time", uneven=0.3, keep=(), openness=0.25, fine=1.0, near=NEAR, props=True, heroes=(), ground="patch", cache=None, tick=None, furnish=True) -> Geometry:
+def village(o: Layout, level="by distance", eye=None, age=0.0, cause="time", uneven=0.3, keep=(), openness=0.25, fine=1.0, near=NEAR, props=True, heroes=(), ground="patch", cache=None, tick=None, furnish=True, models=False) -> Geometry:
     """``eye``: where the camera is (x, y[, z]); ``heroes``: names of buildings one goes into; ``uneven``: how much their age differs."""
     if level not in LEVELS:
         raise ValueError(f"the detail is one of {', '.join(LEVELS)}, not {level!r}")
@@ -74,7 +74,7 @@ def village(o: Layout, level="by distance", eye=None, age=0.0, cause="time", une
     items.append((k.built(), np.eye(3), (0, 0, 0)))
     if o.circuit is not None:
         items += _circuit(o, age, seed=o.s.seed, fine=fine)
-    g = assemble(items, fine)
+    g = assemble(items, fine, models)
     if ground != "none":
         earth = soil(o, whole=ground == "whole")
         g = g if earth is None else Geometry.merge([g, earth])

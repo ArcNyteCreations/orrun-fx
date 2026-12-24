@@ -109,7 +109,7 @@ class VillageMode(DrawMode):
         g = self.engine.scene.graph
         if self._busy or self.node not in g.get("nodes", {}):
             return
-        up = upstream(g, self.node)
+        up = upstream(g, str(self.node))
         part = {"nodes": {k: {a: b for a, b in g["nodes"][k].items() if a != "pos"} for k in up}, "links": [ln for ln in g["links"] if ln["to"] in up]}
         text = json.dumps([part, self.node], sort_keys=True, default=str)
         key = hashlib.sha1(text.encode()).hexdigest()
@@ -251,7 +251,7 @@ class VillageMode(DrawMode):
         for name in self.places:
             if name not in (self.picked, over):
                 self.lines(p, *self.project(self.corners(name)), True, "text.hi", 0.35)
-        for name in {over, self.picked} & set(self.places):
+        for name in [n for n in {over, self.picked} if n is not None and n in self.places]:
             by = self.drag["by"] if self.drag is not None and self.drag["on"] and self.drag["name"] == name else (0.0, 0.0)
             xy, z = self.project(self.corners(name, by))
             self.lines(p, xy, z, True, "edit.select" if name == self.picked else "text.hi", 0.95)
@@ -269,16 +269,16 @@ class VillageBox(_Box):
         self.mode = mode
         self.title = self.text("size.md", bold=True)
         self.lay.addWidget(self.title)
-        self.find = QComboBox()
-        self.find.setEditable(True)
-        self.find.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.find.setAccessibleName("Building")
-        self.find.setToolTip("Every building of this village; type part of a name to find it")
-        done = self.find.completer()
+        self.names = QComboBox()
+        self.names.setEditable(True)
+        self.names.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.names.setAccessibleName("Building")
+        self.names.setToolTip("Every building of this village; type part of a name to find it")
+        done = self.names.completer()
         if done is not None:
             done.setFilterMode(Qt.MatchFlag.MatchContains)
-        self.find.activated.connect(lambda _i: mode.pick(self.find.currentText()))
-        self.lay.addWidget(self.find)
+        self.names.activated.connect(lambda _i: mode.pick(self.names.currentText()))
+        self.lay.addWidget(self.names)
         self.why = self.text()
         self.lay.addWidget(self.why)
         self.body = QWidget()
@@ -339,12 +339,12 @@ class VillageBox(_Box):
             self.hide()
             return
         self.title.setText(m.node or "Village")
-        names = list(m.places)
-        with QSignalBlocker(self.find):
-            if [self.find.itemText(i) for i in range(self.find.count())] != names:
-                self.find.clear()
-                self.find.addItems(names)
-            self.find.setCurrentIndex(names.index(m.picked) if m.picked in names else -1)
+        every = list(m.places)
+        with QSignalBlocker(self.names):
+            if [self.names.itemText(i) for i in range(self.names.count())] != every:
+                self.names.clear()
+                self.names.addItems(every)
+            self.names.setCurrentIndex(every.index(m.picked) if m.picked in every else -1)
         p = m.places.get(m.picked)
         mine = m.changes() if p is not None else {}
         if p is None:

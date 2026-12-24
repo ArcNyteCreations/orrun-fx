@@ -87,9 +87,10 @@ def _shapes() -> dict[str, tuple[Callable, str]]:
     cask = [(0, 0.02), (0.255, 0.02), (0.262, 0.0), (0.285, 0.0), (0.318, 0.22), (0.328, 0.43), (0.318, 0.64), (0.285, 0.86), (0.262, 0.86), (0.262, 0.83), (0, 0.83)]
     out["pot"] = (lambda f: S.lathe(pot), "iron")
     out["bowl"], out["plate"], out["jar"] = (lambda f: S.lathe(bowl), "pottery"), (lambda f: S.lathe(plate), "pottery"), (lambda f: S.lathe(jar), "pottery")
-    out["cask"] = (lambda f: S.lathe(cask, 36), "board")
+    out["cask"] = out["tub"] = (lambda f: S.lathe(cask, 36), "board")
+    out["chimneypot"] = out["jar"]
     out["wheel"] = (lambda f: _ring(1.0, 0.07, 0.05), "board")
-    out["hoop"] = (lambda f: _ring(1.0, 0.012, 0.04), "iron")
+    out["hoop"] = out["caskhoop"] = (lambda f: _ring(1.0, 0.012, 0.04), "iron")
     out["candle"] = (lambda f: S.lathe([(0, 0), (0.014, 0), (0.013, 0.12), (0.004, 0.125), (0, 0.13)], 14), "cloth")
     for n, look in (("panel", "paint"), ("ironbox", "iron"), ("mudbox", "earth"), ("limebox", "mortar"), ("cut", "walling"), ("claybox", "pottery"), ("strawbox", "heap"), ("pane", "glass"), ("woodbox", "board")):
         out[n] = (lambda f, e=0.02 if n in ("panel", "mudbox", "strawbox") else 0.008: S.box((1, 1, 1), e), look)
@@ -113,6 +114,33 @@ def shape(name: str, fine: float = 1.0) -> Geometry:
 
     make, look = shapes()[name]
     return put(make(fine), K.look(look))
+
+
+# the Library's free models that can stand for a shape of ours; "": it is part of the model beside it
+MODELS = {"cask": "wooden_barrels_01_barrel01", "caskhoop": "", "jar": "jug_01", "bowl": "wooden_bowl_01", "plate": "carved_wooden_plate"}
+MODEL_DETAIL = "1k"  # they are small and there are many of them
+
+
+def stand_ins() -> dict[str, Geometry | None]:
+    """The models on this computer that take the place of our own shapes, as large as those; None: the shape is left out."""
+    from ..core.model_nodes import dressed, model
+    from ..library import props as LP
+
+    out: dict[str, Geometry | None] = {}
+    for name, key in MODELS.items():
+        got = LP.nearest(key, MODEL_DETAIL) if key else None
+        if got is not None:
+            m = model(got[1], LP.prop(key), "")
+            g = m.at(0.0, np.eye(3), 1.0, (0.0, 0.0, 0.0))
+            P = np.asarray(g.P, float)
+            lo, hi = P.min(0), P.max(0)
+            a, b = extent(name)
+            s = min(max(b[0] - a[0], b[1] - a[1]) / max(hi[0] - lo[0], hi[1] - lo[1]), (b[2] - a[2] + 0.02) / (hi[2] - lo[2]))
+            g.attribs["point"]["P"] = ((P - [*(0.5 * (lo + hi)[:2]), lo[2]]) * s + [0.0, 0.0, a[2]]).astype(np.asarray(g.P).dtype)
+            out[name] = dressed(m, g)
+    if "cask" in out:
+        out["caskhoop"] = None
+    return out
 
 
 @lru_cache(512)
@@ -351,8 +379,10 @@ def _about(axis, a) -> np.ndarray:
     return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * (k @ k)
 
 
-def assemble(items, fine: float = 1.0) -> Geometry:
-    """Buildings as one geometry of copies. ``items``: (built, turn 3x3, place) each; ``fine``: how detailed the shared shapes are."""
+def assemble(items, fine: float = 1.0, models: bool = False) -> Geometry:
+    """Buildings as one geometry of copies. ``items``: (built, turn 3x3, place) each; ``fine``: how detailed the shared shapes are;
+    ``models``: jugs, bowls, plates and casks are the Library's models where those are on this computer."""
+    swap = stand_ins() if models else {}
     refs, number = [], {}
     A, P, tone, dims, which, org, bld = [], [], [], [], [], [], []
 
@@ -364,14 +394,18 @@ def assemble(items, fine: float = 1.0) -> Geometry:
 
     for i, (b, R, p) in enumerate(items):
         R, p = np.asarray(R, float), np.asarray(p, float)
-        if len(b.which):
-            ids = np.array([ref(n, lambda n=n: shape(n, fine)) for n in b.names])
-            A.append(R @ b.A)
-            P.append(b.P @ R.T + p)
-            tone.append(b.tone)
-            dims.append(b.dims)
-            which.append(ids[b.which])
         many = len(b.which)
+        if many:
+            out = {j for j, n in enumerate(b.names) if n in swap and swap[n] is None}
+            ids = np.array([-1 if j in out else ref(n, lambda n=n: swap[n] if n in swap else shape(n, fine)) for j, n in enumerate(b.names)])
+            w = ids[b.which]
+            on = w >= 0 if out else slice(None)
+            A.append(R @ b.A[on])
+            P.append(b.P[on] @ R.T + p)
+            tone.append(b.tone[on])
+            dims.append(b.dims[on])
+            which.append(w[on])
+            many = len(which[-1])
         for g, t in b.cloths():
             which.append(np.array([ref(id(g), lambda g=g: g)]))
             A.append(R[None])

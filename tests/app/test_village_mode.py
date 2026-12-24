@@ -81,7 +81,7 @@ def test_click_a_building_and_drag_it_where_it_should_stand(app, win):
     name = next(k for k in m.places if k.startswith(("cottage", "house", "farmhouse", "hut")))
     a = spot(m, name)
     QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, a)
-    assert m.picked == name and m.panel.find.currentText() == name and m.places[name].need.why in m.panel.why.text()
+    assert m.picked == name and m.panel.names.currentText() == name and m.places[name].need.why in m.panel.why.text()
     was = np.array([m.places[name].x, m.places[name].y])
     to = a + QPoint(70, 25)
     want = was + m.ground(QPointF(to), m.places[name].z) - m.ground(QPointF(a), m.places[name].z)
