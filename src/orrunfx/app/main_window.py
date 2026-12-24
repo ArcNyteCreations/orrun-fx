@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from PySide6.QtCore import (
     QEvent,
@@ -79,6 +80,7 @@ from ..core.effect_presets import EFFECTS
 from ..core.window_presets import WINDOWS
 from ..core.windows import LOOKS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
@@ -106,6 +108,7 @@ RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
              *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
+CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -684,6 +687,15 @@ class MainWindow(QMainWindow):
 
         self.curve_mode = CurveMode(self)  # Curve mode: Field Splines drawn and edited on the view
         self.curve_mode.attach()
+        from .land_draw import LandMode
+
+        self.land_mode = LandMode(self, self.land_pen, self.land_look)
+        self.land_mode.attach()
+        self.land_pen.changed.connect(lambda: self._place_map_card())
+        from .plant_draw import PlantMode
+
+        self.plant_mode = PlantMode(self)  # Plant mode: branches drawn on a tree and trimmed off it
+        self.plant_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -1386,7 +1398,14 @@ class MainWindow(QMainWindow):
         # terrain: the Terrain board's Build panel (tile size, near detail, build, export), beside the Lens
         from .terrain_panel import TerrainBuildPanel
 
-        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch)
+        from .land_draw import MapLook, Pen
+
+        # drawing on the land: one pen for the map card and the shot
+        self.land_pen = Pen(lambda: self.engine.scene.graph, lambda c, **a: self._graph_edit(c, **a), self)
+        self._things_seen: tuple = (None, None)
+        self.land_pen.things_of = self._things_of
+        self.land_look = MapLook(lambda: self.engine.scene.graph, lambda: self.terrain_watch.terrain, self._things_level)
+        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch, pen=self.land_pen)
         self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.build_dock)
         self.build_dock.hide()
@@ -2522,10 +2541,13 @@ class MainWindow(QMainWindow):
         self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
-        """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
-        else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
+        """The node a viewport stroke goes into: the selected Curve Brush or Groom Strokes node, else the first Groom Strokes
+        in the graph, else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
         g = self.engine.scene.graph
         nodes = g["nodes"]
+        for k in self.node_view.selected_nodes():
+            if nodes.get(k, {}).get("type") == "curves_brush":  # grass, vines: any curves
+                return k
         strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
         chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
         if chosen or strokes:
@@ -2540,6 +2562,35 @@ class MainWindow(QMainWindow):
         self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
         self.notice(f"Made Groom Strokes node {name!r} (wired into {fibres[0]!r}): your strokes are kept there", 5000)
         return name
+
+    def _things_of(self, node: str | None) -> tuple | None:
+        """What a scatter node shows now, for the hand tools."""
+        from ..core.plant_commands import SCATTERS
+        from .land_draw import layer_names, things_shown
+
+        n = self.engine.scene.graph["nodes"].get(node)
+        if n is None:
+            return None
+        meshes = [m for m in (self.viewport.overlay_display, *self.viewport.overlay_effects) if m is not None]
+        key = (node, repr(n["params"]), tuple(id(m.whole) for m in meshes))
+        if self._things_seen[0] != key:
+            names = layer_names(n)
+            alike = [k for k, o in self.engine.scene.graph["nodes"].items() if k != node and o["type"] in SCATTERS and set(layer_names(o)) & set(names)]
+            if alike:  # another scatter's layer has the same name: only the node itself says which things are its own
+                try:
+                    meshes = [SimpleNamespace(whole=self.engine.geometry(node, frame=float(getattr(self, "last_cooked", 0) or 0)))]
+                except CommandError:
+                    meshes = []
+            self._things_seen = (key, things_shown(meshes, n, names))
+        return self._things_seen[1]
+
+    def _things_level(self, node: str | None) -> float:
+        """The height of what a scatter put along curves or inside something, for the pointer to meet."""
+        got = self._things_of(node) if node is not None and self.land_pen.kind() == "things" else None
+        return float(sorted(got[0][:, 2])[len(got[0]) // 2]) if got is not None and len(got[0]) else 0.0
+
+    def _node_type(self, node: str | None) -> str:
+        return self.engine.scene.graph["nodes"].get(node, {}).get("type", "")
 
     def groom_brush(self) -> tuple[float, float]:
         """(radius, strength) of the brush the Groom tool draws with: the target Groom Strokes node's."""
@@ -2564,7 +2615,8 @@ class MainWindow(QMainWindow):
         if node is None:
             self.notice(GROOM["no_groom"], 5000)
             return
-        self.send("set_node_param", name=node, param="brush", value=brush)
+        on_curves = self._node_type(node) == "curves_brush"
+        self.send("set_node_param", name=node, param="brush", value=CURVE_BRUSH.get(brush, brush) if on_curves else brush)
         if self.viewport.tool != "groom":
             self.set_tool("groom")
         self.notice(GROOM["tool_tip"].format(brush=GROOM[brush]), 5000)
@@ -5277,6 +5329,13 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        if name == "plant_shape" or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.plant_mode.on_done(name, result)
+        if name in PLANT_COMMANDS and name not in PLANT_READS:  # plants, own maps and what was drawn on the land
+            self._refresh_scene()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        self.land_pen.settled()
         from ..paint.commands import PAINT_COMMANDS, PAINT_READS
 
         if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
@@ -5345,6 +5404,10 @@ class MainWindow(QMainWindow):
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
+        if message.startswith("plant_shape:"):
+            self.plant_mode.on_failed(message)
+        if message.startswith("land_draw:"):
+            self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
             self.retopo_mode.on_failed(message)
         from ..paint.commands import PAINT_COMMANDS
@@ -5830,6 +5893,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_cloth_stroke = self._on_cloth_stroke
         self.viewport.on_cloth_key = self._cloth_key
         self.viewport.on_groom_brush = self._on_groom_brush
+        self.viewport.groom_curves = lambda: self._node_type(self.groom_target(create=False)) == "curves_brush"
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
             for tab in SH.TABS:
@@ -6268,11 +6332,15 @@ class MainWindow(QMainWindow):
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
-            keys = [k for k in t.params if not (t.name == "bake" and k == "baked")]  # Bake's state: its own panel
+            keys = [k for k in t.params if (t.name, k) not in (("bake", "baked"), ("plant", "settings"), ("own_map", "marks"))]  # shown their own way
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, keys, t.params)
             self.params_layout.addWidget(panel)
         if t.name == "bake":  # N4: bake the frames to disk, or go back to live
             self._fill_bake_lens(node_id, node["params"])
+        if t.name == "plant":  # every setting of the plant, by part
+            from . import plant_panel
+
+            self.params_layout.addWidget(plant_panel.build(self, node_id))
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -8353,6 +8421,12 @@ class MainWindow(QMainWindow):
             self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)
             from .draw_modes import curve_panel, retopo_panel
 
+            from .land_draw import LandPanel
+
+            self.land_mode.panel = LandPanel(self.viewport, self.land_mode, self.stage)
+            from .plant_draw import PlantBox
+
+            self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             from .paint_panel import PaintPanel
@@ -8634,7 +8708,7 @@ class MainWindow(QMainWindow):
             if card is not None:
                 card.deleteLater()
             card = self.map_card = MapCard(self.map_source, on_expand=lambda: self.toggle_scene_map(True),
-                                           parent=st.host)
+                                           parent=st.host, land=(self.land_pen, self.land_look, lambda: float(self.slider.value())))
             card.frame.backdrop = st.backdrop
             st.backdrop.panels.append(card.frame)
         if card is None:
@@ -8655,6 +8729,9 @@ class MainWindow(QMainWindow):
         shot = st.shot_rect()
         w = int(min(420, max(232, shot.width() * 0.24)))
         h = max(168, int(w * 0.72))
+        if card.land_bar is not None and self.land_pen.on():  # room to draw in
+            w = int(min(520, max(w, shot.width() * 0.3)))
+            h = min(int(w * 0.8) + card.land_bar.sizeHint().height(), max(168, shot.height() - 16))
         r = QRect(st.right_x() - w + 1, st.top_y(), w, h)
         if card.geometry() != r:
             card.setGeometry(r)

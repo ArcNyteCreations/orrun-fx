@@ -322,9 +322,28 @@ class FilmPreview:
 
 
 # -- the worker process ---------------------------------------------------------------------------------------------
+def private_stdin():
+    """The job pipe on a descriptor of its own, with nothing left on standard input. On Windows a library's start-up
+    code asks what standard input is, and that waits for as long as a thread reads the pipe: loading scipy for the
+    first glare never came back."""
+    fin = os.fdopen(os.dup(0), "rb")
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, 0)
+    os.close(nul)
+    if sys.platform == "win32":  # the C runtime tells Windows itself only in console programs, which the app isn't
+        import ctypes
+        import msvcrt
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.SetStdHandle.argtypes = (ctypes.c_ulong, ctypes.c_void_p)
+        k.SetStdHandle(0xFFFFFFF6, msvcrt.get_osfhandle(0))  # STD_INPUT_HANDLE
+    return fin
+
+
 def serve(fin=None, fout=None) -> int:
     """The worker's loop (``python -m orrunrender.slang.film_preview``): reads jobs on stdin, writes pictures."""
-    fin = fin or sys.stdin.buffer
+    if fin is None:
+        fin = private_stdin()
     if fout is None:  # the picture pipe gets a private descriptor; anything else writing to stdout (native code
         sys.stdout.flush()  # too: the Vulkan loader, Slang warnings) goes to stderr
         fout = os.fdopen(os.dup(1), "wb")

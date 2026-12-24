@@ -198,6 +198,12 @@ struct SceneRes
     StructuredBuffer<int> g_mo_tri;       // motion blur: the moving triangles, by primitive of their swept-box BLAS
     int g_mo_inst;                        // that BLAS's TLAS instance (-1: none)
     StructuredBuffer<int4> g_tris;        // a, b, c, material
+    int g_cp_first;                       // the TLAS instance of the first triangle BLAS
+    StructuredBuffer<int4> g_cp_i;        // per triangle instance from there on: its first triangle, its matrix in g_cp_m (-1: none),
+                                          // where its own attributes stand in g_mg_a, which slots those are (bits)
+    StructuredBuffer<float4> g_cp_m;      // a mesh copy's local-to-world matrix, 3 rows
+    StructuredBuffer<float4> g_cp_v;      // motion blur: how far a copy moves over the shutter (w: when it is in its place), by its row / 3 in g_cp_m
+    int g_cp_mo;                          // 1: there are such copies
     StructuredBuffer<float4> g_vn;        // per vertex of a smooth mesh its normal, 0 0 0: flat (read if g_has_vn)
     int g_has_vn;
     StructuredBuffer<float> g_tri_area;

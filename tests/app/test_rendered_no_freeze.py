@@ -9,6 +9,7 @@ preview's pipe and close never block; and a stuck window writes its stacks to st
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -102,6 +103,42 @@ def test_film_preview_never_blocks_its_caller(monkeypatch):
     fp.close()
     assert_fast(time.perf_counter() - t0, 2.0, "a film preview with a worker that never reads")
     wait_until(lambda: p.poll() is not None, 10)
+
+
+def test_the_preview_worker_loads_libraries_while_it_waits_for_jobs():
+    """Glare loads scipy in the film preview's worker, whose other thread is reading the job pipe. On Windows that load
+    waited for the read, so a scene with glare never got its finished picture (MoonHome, 2026-12-24)."""
+    pytest.importorskip("orrunrender")
+    code = """if 1:
+        import sys, threading
+        from orrunrender.slang.film_preview import private_stdin
+        fin = private_stdin()
+        got = []
+        t = threading.Thread(target=lambda: got.append(fin.read(4)), daemon=True)
+        t.start()
+        t.join(0.5)  # reading: nothing is sent yet
+        assert t.is_alive() and "scipy.fft" not in sys.modules
+        import numpy as np
+        from orrunrender import glare
+        glare.apply(np.ones((8, 8, 3), np.float32), glare.Glare(0.1, 0.02))
+        print("loaded", flush=True)
+        t.join(30)
+        print(got, flush=True)
+    """
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    lines: list[str] = []
+    reader = threading.Thread(target=lambda: lines.extend(iter(p.stdout.readline, "")), daemon=True)
+    reader.start()
+    try:
+        wait_until(lambda: lines or p.poll() is not None, 90)
+        assert lines[:1] == ["loaded\n"]
+        p.stdin.write("job!")
+        p.stdin.flush()
+        reader.join(30)
+        assert lines[1:] == ["[b'job!']\n"]  # the jobs still arrive
+    finally:
+        p.kill()
+        p.wait()
 
 
 # -- the stall log -----------------------------------------------------------------------------------------------------

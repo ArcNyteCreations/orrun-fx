@@ -320,8 +320,127 @@ def start(e: Engine, key: str) -> None:
         look(e, target, distance, 28.0, 16.0)
 
 
+def seen(e: Engine, node: str, yaw: float, pitch: float, room: float, most: float = 0.0, light: str = "partly_cloudy") -> None:
+    """Look at what ``node`` made, copies included; ``most`` keeps the camera within that many metres of its middle."""
+    from orrunfx.core import instances
+
+    lo, hi = instances.bounds(e.geometry(node))
+    if not len(lo):
+        raise RuntimeError(f"{node} grew nothing")
+    lo, hi = lo.min(0), hi.max(0)
+    far = room * math.dist(lo, hi)
+    look(e, (0.5 * (lo + hi)).tolist(), min(far, most) if most else far, yaw, pitch)
+    e.apply_light_preset(light)
+
+
+def crowd(e: Engine, node: str, yaw: float, pitch: float, most: float) -> None:
+    """Look at a few things that stand close together near the middle of what ``node`` scattered."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    from orrunfx.core import instances
+
+    lo, hi = instances.bounds(e.geometry(node))
+    if not len(lo):
+        raise RuntimeError(f"{node} placed nothing")
+    mid, large = 0.5 * (lo + hi), float(np.median(np.linalg.norm(hi - lo, axis=1)))
+    gap = cKDTree(mid).query(mid, k=min(4, len(mid)))[0].reshape(len(mid), -1)[:, -1]
+    at = int(np.argmin(gap + 0.4 * np.linalg.norm((mid - np.median(mid, 0))[:, :2], axis=1)))
+    across = hi[at] - lo[at]
+    if across[1] > 1.5 * across[0]:  # a long thing is seen from its side
+        yaw += 90.0
+    look(e, mid[at].tolist(), float(np.clip(2.2 * large + min(1.2 * gap[at], 2.5 * large), 0.8, most)), yaw, pitch)
+    e.apply_light_preset("partly_cloudy")
+
+
+def earth(e: Engine, grass: float = 1.0, rise: float = 0.7) -> None:
+    """Gently rolling ground, 128 m wide, for what grows and lies on it."""
+    e.create_node("terrain_macro", "land", {"size": 64, "cell": 2.0, "steps": 10, "uplift": 0.0, "base_relief": 1.5})
+    e.create_node("terrain_noise", "bumps", {"amplitude": rise, "scale": 28.0, "octaves": 5})
+    e.create_node("terrain_material", "soil", {"grass": grass, "sand": 0.0})
+    e.create_node("terrain_to_field", "ground", {"size": 96.0, "cell": 0.28})
+    e.connect("land", "terrain", "bumps", "terrain")
+    e.connect("bumps", "terrain", "soil", "terrain")
+    e.connect("soil", "terrain", "ground", "terrain")
+    earthy(e, "ground", grass)
+
+
+def earthy(e: Engine, node: str, grass: float) -> None:
+    """Soil with patches of short green on the field model ``node`` makes."""
+    soil, green = (0.115, 0.082, 0.052), (0.062, 0.070, 0.026)
+    e.create_node("paint_fill", "earth", {"albedo": list(soil), "set_roughness": True, "roughness": 0.95})
+    e.create_node("mask_noise", "patches", {"scale": 2.5, "octaves": 6, "roughness": 0.65, "lo": max(0.0, 0.6 - 0.6 * grass), "hi": 1.0 - 0.4 * grass})
+    e.create_node("paint_fill", "uneven", {"albedo": list(green if grass > 0.2 else (0.21, 0.165, 0.11))})
+    e.connect("patches", "mask", "uneven", "mask")
+    e.create_node("field_paint", "painted_ground", {"resolution": 512})
+    e.connect("earth", "layers", "uneven", "layers")
+    e.connect("uneven", "layers", "painted_ground", "layers")
+    e.connect(node, "field", "painted_ground", "field")
+    e.set_node_flag("painted_ground", "display")
+
+
+def newest(e: Engine, *types: str) -> str:
+    return [k for k, n in e.scene.graph["nodes"].items() if n["type"] in types][-1]
+
+
+def climb(e: Engine, tall: float) -> None:
+    """Give the vine a post to go up."""
+    vine, grown = newest(e, "plant"), newest(e, "grow_plant")
+    e.create_node("box_mesh", "post", {"size": (0.14, 0.14, 1.05 * tall), "center": (0.0, 0.0, 0.525 * tall)})
+    e.create_node("effect_output", "post_shown", {})
+    e.connect("post", "geometry", "post_shown", "geometry")
+    e.create_node("curve_shape", "way", {"shape": "helix", "position": (0.0, 0.0, 0.0), "radius": 0.13, "inner": 0.13, "height": 0.9 * tall, "turns": 0.8 * tall})
+    e.create_node("plant_vine", "climbing", {})
+    e.connect(vine, "plant", "climbing", "plant")
+    e.connect("way", "geometry", "climbing", "path")
+    e.connect("climbing", "plant", grown, "plant")
+
+
+def plant(e: Engine, key: str) -> None:
+    from orrunfx.plants.presets import preset
+
+    e.library_place(f"plant:{key}")
+    s = preset(key.replace("_", " "))
+    if s.form == "vine":
+        climb(e, s.herb.height)
+    seen(e, newest(e, "grow_plant"), 24.0, 6.0 if s.form in ("tree", "palm") else 16.0, 1.9, light="blue_hour" if "magical" in s.tags else "partly_cloudy")
+
+
+BARE = {"desert": 0.0, "savanna": 0.5}  # how grassy the ground is under a landscape; the rest: a little, under leaves
+
+
+def growth(e: Engine, key: str) -> None:
+    earth(e, 1.0 if key in ("meadow", "riverside", "reeds") else BARE.get(key, 0.3))
+    e.library_place(f"growth:{key}")
+    node = newest(e, "plant_community")
+    e.set_node_param(node, "size", 60.0)
+    seen(e, node, 24.0, 14.0, 0.8, 48.0)
+
+
+LARGE = {"fresh_windfall": 20.0, "old_logs": 11.0, "felled_trees": 13.0, "standing_dead_trees": 26.0, "burnt_patch": 24.0, "old_stumps": 4.5, "broken_branches": 4.0}  # m the camera stands away at most
+
+
+def life(e: Engine, key: str) -> None:
+    earth(e, 0.6, 5.0 if key == "burrows" else 0.7)  # (dug into banks)
+    if key == "browsed_bushes" or LARGE.get(key, 0.0) > 5.0:
+        e.library_place("growth:meadow")
+        for k, v in {"size": 60.0, "layers": "grass", "density": 0.05}.items():
+            e.set_node_param(newest(e, "plant_community"), k, v)
+    e.library_place(f"life:{key}")
+    node = newest(e, "scatter_things", "footprints")
+    if key != "animal_trail":
+        e.set_node_param(node, "size", 40.0)
+    if key == "animal_trail":
+        seen(e, node, 24.0, 28.0, 0.6, 9.0)
+    elif key in LARGE:
+        crowd(e, node, 24.0, 16.0, LARGE[key])
+    else:
+        crowd(e, node, 24.0, 26.0, 9.0)
+
+
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
-        "hdri": hdri, "cover": cover, "weather": weather, "force": force}  # the quick ones first
+        "hdri": hdri, "cover": cover, "weather": weather, "force": force,
+        "plant": plant, "growth": growth, "life": life}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

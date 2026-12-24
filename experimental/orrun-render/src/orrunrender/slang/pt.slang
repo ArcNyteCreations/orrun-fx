@@ -124,7 +124,7 @@ static const int THIN_PATH_MAX = 8;     // thin walls a path passes without spen
 
 // OpenPBR thin_walled (film.slang thin_pass): what a thin transmissive mesh triangle hit along d lets straight
 // through (transmission x (1 - Fresnel) x base colour); 0 for every other surface.
-float3 thin_pass(int tri, float3 d)
+float3 thin_pass(int tri, int cp, float3 d)
 {
     if (R.g_thin == 0 || tri < 0) return float3(0.0);
     int m = R.g_tris[tri].w;
@@ -132,7 +132,7 @@ float3 thin_pass(int tri, float3 d)
     if (pid < 0) return float3(0.0);
     PMat pm = R.g_pmats[pid];
     if (pm.thin == 0.0 || pm.transmission <= 0.0) return float3(0.0);
-    float f = fresnel_dielectric(abs(dot(tri_normal(tri), d)), max(pm.ior, 1.0e-5)).x;
+    float f = fresnel_dielectric(abs(dot(copy_normal(tri, cp), d)), max(pm.ior, 1.0e-5)).x;
     return R.g_mat_albedo[m].xyz * (sat(pm.transmission) * (1.0 - f));
 }
 
@@ -156,7 +156,7 @@ float transmittance(float3 o, float3 d, float dist, int skip)
             if (fh.inst < 0 && fh.tri < 0) open = false;
             else
             {
-                float3 tp = fh.tri >= 0 && fh.t < dist ? thin_pass(fh.tri, d) : float3(0.0);
+                float3 tp = fh.tri >= 0 && fh.t < dist ? thin_pass(fh.tri, fh.cp, d) : float3(0.0);
                 tr *= (tp.x + tp.y + tp.z) / 3.0;
                 // past it by moving the origin: triangles ignore tmin (field_plain's RayDesc.TMin is 0)
                 o = o + d * (fh.t + THIN_STEP);
@@ -366,7 +366,7 @@ SssExit sss_exit(float3 x, float3 n, float3 wo, Bssrdf b, int inst, int mat, flo
         float3 nsy;
         if (pick.tri >= 0)
         {
-            float3 tn = tri_normal(pick.tri) * wsign;  // meshes: winding turned as the entry's
+            float3 tn = copy_normal(pick.tri, pick.cp) * wsign;  // meshes: winding turned as the entry's
             ngy = tn;
             nsy = tn;
             ex.eps = RAY_EPS;
@@ -530,7 +530,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 m = R.g_tris[h.tri].w;
                 fs.ok = 0;
                 fs.inst = -1;
-                ng_hit = tri_normal(h.tri);
+                ng_hit = copy_normal(h.tri, h.cp);
                 nsm = ng_hit;
                 float3 le = R.g_mat_emit[m].xyz;
                 if (le.x + le.y + le.z > 0.0)
@@ -554,7 +554,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             bool thin = false;
             if (PT_THIN && tri && R.g_thin != 0)
             {
-                float3 tp = thin_pass(h.tri, d);
+                float3 tp = thin_pass(h.tri, h.cp, d);
                 float pp = min(max(tp.x, max(tp.y, tp.z)), 1.0);
                 thin = pp > 0.0;
                 if (thin && thin_n < THIN_PATH_MAX && randf(rng) < pp)

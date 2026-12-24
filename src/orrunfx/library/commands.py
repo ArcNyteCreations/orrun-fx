@@ -330,6 +330,20 @@ class LibraryCommands:
         self._edit(f"add {key}", change)
         return r["name"], {"nodes": made, **_plain_ground()}
 
+    def _place_plant(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """One plant, standing at ``pos``."""
+        r = SRC.lookup(f"plant:{key}")
+        return r["name"], self.plants_add("one " + key.replace("_", " "), center=pos)
+
+    def _place_growth(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """A whole landscape's plants, on ``target`` or the terrain or surface shown."""
+        r = SRC.lookup(f"growth:{key}")
+        return r["name"], self.plants_add(key.replace("_", " "), on=target or None)
+
+    def _place_life(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        r = SRC.lookup(f"life:{key}")
+        return r["name"], self.life_add(key.replace("_", " "), on=target or None, center=pos)
+
     def _place_start(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"start:{key}")
         self.new_scene(key)

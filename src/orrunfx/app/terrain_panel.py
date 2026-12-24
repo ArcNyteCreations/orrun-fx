@@ -33,7 +33,7 @@ class TerrainBuildPanel(QWidget):
     """``edit(command, **args)`` queues a scene edit (the window's graph edit: it stops playback and recooks),
     ``send(command, **args)`` any other command; ``watch`` is the window's TerrainWatch (what the map shows)."""
 
-    def __init__(self, edit: Callable[..., None], send: Callable[..., None], watch, parent=None):
+    def __init__(self, edit: Callable[..., None], send: Callable[..., None], watch, parent=None, pen=None):
         super().__init__(parent)
         self.setObjectName("terrainBuild")
         self.edit = edit
@@ -101,6 +101,12 @@ class TerrainBuildPanel(QWidget):
         row.addWidget(self.build_btn, 1)
         row.addWidget(self.export_btn)
         lay.addLayout(row)
+        self.maps = None
+        if pen is not None:
+            from .land_draw import YourMaps
+
+            self.maps = YourMaps(pen, edit)
+            lay.addWidget(self.maps)
         lay.addStretch(1)
         self.timer = QTimer(self)
         self.timer.setInterval(500)

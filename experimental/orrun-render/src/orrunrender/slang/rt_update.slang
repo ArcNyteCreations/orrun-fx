@@ -160,7 +160,7 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
                 if (go)
                 {
                     h = field_trace(pr, dd, tmin_r, 1.0e30);
-                    float3 tp = thin_pass(h.tri, dd);
+                    float3 tp = thin_pass(h.tri, h.cp, dd);
                     if (k < THIN_MAX && tp.x + tp.y + tp.z > 0.0)
                     {
                         thr *= tp;
@@ -183,7 +183,7 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
             if (h.tri >= 0)  // a mesh: no cache entry, the path goes on
             {
                 dif = mesh_diffuse(R.g_tris[h.tri].w);
-                nh = tri_normal(h.tri);
+                nh = copy_normal(h.tri, h.cp);
                 ngh = nh;
             }
             else
