@@ -357,8 +357,10 @@ class _Builder:
         if copies is not None:
             copies = np.asarray(copies, np.float64)
             lo, hi = used.min(0), used.max(0)
-            box = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
-            used = (np.einsum("kij,nj->kni", copies[:, :, :3], box) + copies[:, None, :, 3]).reshape(-1, 3)
+            # the box round each copy's box: where its middle goes, and its half sides through the matrix without its signs
+            turn, mid = copies[:, :, :3], copies[:, :, :3] @ (0.5 * (lo + hi)) + copies[:, :, 3]
+            half = np.abs(turn) @ (0.5 * (hi - lo))
+            used = np.stack([(mid - half).min(0), (mid + half).max(0)])
         text = look or (self.named(mat) if mat not in self.looks else "")
         if text:
             attrs = attrs or {}

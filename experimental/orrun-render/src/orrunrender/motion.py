@@ -24,6 +24,8 @@ the hardware finds the triangle (``solids``).
 from __future__ import annotations
 
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -266,48 +268,75 @@ SOLID_F4 = 3 * KEYS + 1
 CELL = 1.25  # how far apart the pieces' cells are; a piece is 1 at its longest
 
 
+BLOCK = 1 << 15  # points looked at in one go, so the numbers stay in the processor's cache
+
+
+def _solid_block(now, ends, count, moments):
+    """For whole pieces whose points lie one after another (``count`` each): their matrices at every moment, the boxes round them now
+    and all shutter long, how far any point is from where its matrix takes it, and the largest coordinate."""
+    n = len(count)
+    starts = np.r_[0, np.cumsum(count)[:-1]]
+    part = np.repeat(np.arange(n), count)
+    eye = np.broadcast_to(np.eye(4)[:3], (n, 3, 4))
+    to = {k: solid_moves(now, v, part, n) for k, v in ends.items()}
+    off = {k: np.maximum.reduceat(np.abs(np.einsum("nij,nj->ni", m[part, :, :3], now) + m[part, :, 3] - ends[k]).max(1), starts)
+           for k, m in to.items()}
+    a, b = np.minimum.reduceat(now, starts), np.maximum.reduceat(now, starts)
+    lo, hi, miss, M = a, b, np.zeros(n), []
+    big = max(float(np.abs(v).max()) for v in (now, *ends.values()))
+    for t in moments:
+        k = 1 if t > 0 else -1
+        M.append(eye if t == 0.0 else eye + abs(t) * (to[k] - eye))
+        if t != 0.0:
+            real = now + abs(t) * (ends[k] - now)
+            lo, hi = np.minimum(lo, np.minimum.reduceat(real, starts)), np.maximum(hi, np.maximum.reduceat(real, starts))
+            miss = np.maximum(miss, abs(t) * off[k])
+    return np.stack(M, 1), a, b, lo, hi, miss, big
+
+
 def solids(moving, shutter) -> tuple[Solids | None, np.ndarray]:
     """The pieces (``Mesh.parts``) among ``moving``: [(mesh, its first scene triangle, its triangles that move)]. Returns them and the
     scene triangles they hold; a piece that does not keep its shape is left to be met triangle by triangle."""
-    ids, at, now, ends = [], [], [], {-1: [], 1: []}
+    ids, at, tris, now, ends, base = [], [], [], [], {-1: [], 1: []}, 0
     for m, first, t in moving:
         if m.parts is None or not len(t):
             continue
-        T, part = m.triangles[t], np.asarray(m.parts, np.int64)
+        T, part = np.asarray(m.triangles)[t], np.asarray(m.parts, np.int64)
         own = part[T]
-        ok = (own[:, 0] >= 0) & (own == own[:, :1]).all(1)
-        T = T[ok]
-        ids.append(own[ok, 0])
+        ok = (own[:, 0] >= 0) & (own[:, 0] == own[:, 1]) & (own[:, 0] == own[:, 2])
+        if not ok.any():
+            continue
+        used = np.zeros(len(part), bool)
+        used[T[ok]] = True
+        tris.append((np.cumsum(used) - 1)[T[ok]] + base)
         at.append(first + t[ok])
+        ids.append(part[used])
         v = np.asarray(m.vertices, np.float64)
-        now.append(v[T])
+        now.append(v[used])
         for side, o in ((-1, m.vertices_prev), (1, m.vertices_next)):
-            ends[side].append((v if o is None else np.asarray(o, np.float64))[T])
+            ends[side].append(now[-1] if o is None else np.asarray(o, np.float64)[used])
+        base += len(ids[-1])
     none = np.zeros(0, np.int64)
-    if not ids or not sum(map(len, ids)):
+    if not ids:
         return None, none
-    ids, at, now = np.concatenate(ids), np.concatenate(at), np.concatenate(now)
+    ids, at, tris, now = np.concatenate(ids), np.concatenate(at), np.concatenate(tris), np.concatenate(now)
     ends = {k: np.concatenate(v) for k, v in ends.items()}
-    order = np.argsort(ids, kind="stable")
-    ids, at, now, ends = ids[order], at[order], now[order], {k: v[order] for k, v in ends.items()}
-    _, part = np.unique(ids, return_inverse=True)
-    n = int(part[-1]) + 1
-    corner = np.repeat(part, 3)
-    flat = now.reshape(-1, 3)
-    # where the piece is at each key: as vertex_keys has its corners, which is linear in the matrix too
-    eye = np.broadcast_to(np.eye(4)[:3], (n, 3, 4))
-    to = {k: solid_moves(flat, v.reshape(-1, 3), corner, n) for k, v in ends.items()}
-    M = np.stack([eye if t == 0.0 else eye + abs(t) * (to[1 if t > 0 else -1] - eye) for t in _moments(shutter)], 1)
-    bad = np.zeros(n, bool)
-    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
-    starts = np.flatnonzero(np.r_[True, part[1:] != part[:-1]])
-    size = np.abs(flat).max()
-    for k, t in enumerate(_moments(shutter)):
-        real = now if t == 0.0 else now + abs(t) * (ends[1 if t > 0 else -1] - now)
-        fit = np.einsum("nij,ncj->nci", M[part, k, :, :3], now) + M[part, k, None, :, 3]
-        off = np.maximum.reduceat(np.abs(fit - real).max((1, 2)), starts)
-        bad |= off > 3e-6 * max(size, float(np.abs(real).max()))
-        lo, hi = np.minimum(lo, np.minimum.reduceat(real.min(1), starts)), np.maximum(hi, np.maximum.reduceat(real.max(1), starts))
+    order = np.argsort(ids, kind="stable")  # the points piece after piece
+    ids = ids[order]
+    starts = np.flatnonzero(np.r_[True, ids[1:] != ids[:-1]])
+    n, count = len(starts), np.diff(np.r_[starts, len(ids)])
+    of = np.repeat(np.arange(n), count)
+    cuts = np.unique(np.r_[np.searchsorted(starts, np.arange(0, len(ids), BLOCK)), n])  # (a piece is never split)
+    moments = _moments(shutter)
+
+    def block(e):
+        rows = order[starts[e[0]]:starts[e[1] - 1] + count[e[1] - 1]]
+        return _solid_block(now[rows], {k: v[rows] for k, v in ends.items()}, count[e[0]:e[1]], moments)
+
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        got = list(pool.map(block, zip(cuts[:-1].tolist(), cuts[1:].tolist(), strict=True)))
+    M, a, b, lo, hi, miss = (np.concatenate([g[k] for g in got]) for k in range(6))
+    bad = miss > 3e-6 * max(g[6] for g in got)
     # (a turn of a good part of a circle in one shutter: the straight way between its ends squeezes the piece flat)
     bad |= np.abs(np.linalg.det(M[..., :3])).min(1) < 1e-3
     bad |= np.linalg.det(M[:, 0, :, :3] + M[:, 1, :, :3]) < 8e-3
@@ -315,9 +344,7 @@ def solids(moving, shutter) -> tuple[Solids | None, np.ndarray]:
     keep = ~bad
     if not keep.any():
         return None, none
-    a, b = np.minimum.reduceat(now.min(1), starts), np.maximum.reduceat(now.max(1), starts)
     c, s = 0.5 * (a + b), 1.0 / np.maximum((b - a).max(1), 1e-9)
-    new = np.cumsum(keep) - 1
     m = int(keep.sum())
     side = int(np.ceil(m ** (1 / 3) - 1e-9))
     j = np.arange(m)
@@ -327,11 +354,15 @@ def solids(moving, shutter) -> tuple[Solids | None, np.ndarray]:
     rows[:, :-1, :3] = (L[..., :3] / s[keep][:, None, None, None]).reshape(m, -1, 3)
     rows[:, :-1, 3] = (np.einsum("nkij,nj->nki", L[..., :3], mid) + L[..., 3]).reshape(m, -1)
     rows[:, -1, :3] = cell
-    mine = keep[part]
-    p = part[mine]
-    rest = (now[mine] - c[p][:, None]) * s[p][:, None, None] + cell[new[p]][:, None]
+    place, piece = np.zeros((n, 3)), np.empty(len(ids), np.int64)
+    place[keep] = cell
+    piece[order] = of
+    rest = ((now - c[piece]) * s[piece][:, None] + place[piece]).astype(np.float32)
+    whose = piece[tris[:, 0]]
+    mine = np.flatnonzero(keep[whose])
+    mine = mine[np.argsort(whose[mine], kind="stable")]
     pad = 1e-5 * np.maximum(np.abs(lo).max(1), np.abs(hi).max(1))[:, None] + 1e-7
-    return Solids(at[mine], rest.astype(np.float32), rows.reshape(-1, 4).astype(np.float32), (lo - pad)[keep].astype(np.float32),
+    return Solids(at[mine], rest[tris[mine]], rows.reshape(-1, 4).astype(np.float32), (lo - pad)[keep].astype(np.float32),
                   (hi + pad)[keep].astype(np.float32)), at[mine]
 
 

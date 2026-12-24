@@ -2,7 +2,7 @@
 """Where a final render's time goes outside the picture itself (docs/plans/faster-finals.md). Not a pytest file.
 slang-render workflow: cmd=tests/app/final_prep.py, app=true, target=moonhome; or ``python tests/app/final_prep.py <out> [case ...]``.
 
-Cases: a wood (broadleaf, 90 m, as tests/app/plant_shots.py), the destruction wall and the steel plate (as
+Cases: ``why`` (what the wall's picture spends its time on), a wood (broadleaf, 90 m, as tests/app/plant_shots.py), the destruction wall and the steel plate (as
 tests/app/destruction_shots.py). Prints PREP <json>: seconds in each step of every frame, what the scene holds, the functions
 that take the longest, and the picture as a VK_SHOT line. PREP_QUICK=1: tiny pictures for a smoke run."""
 
@@ -62,6 +62,21 @@ def watch() -> None:
         SPENT.update(meshes=len(n), triangles=sum(n), copies=sum(len(m.copies) for m in scene.meshes if m.copies is not None),
                      moving=len(getattr(self, "_mo_tris", ())), mb=round(self.nbytes / 1e6), volumes=len(scene.volumes))
     SlangRenderer.__init__ = told
+
+    def close(self) -> None:  # as SlangRenderer.close, one thing at a time
+        dev, own, slow = self.__dict__.pop("dev", None), self.__dict__.pop("_own_dev", False), {}
+        if dev is None or not own:
+            return
+        for k in list(self.__dict__):
+            t = time.perf_counter()
+            self.__dict__.pop(k, None)
+            slow[k] = time.perf_counter() - t
+        t = time.perf_counter()
+        dev.close()
+        slow["(device)"] = time.perf_counter() - t
+        SPENT["close"] = SPENT.get("close", 0.0) + sum(slow.values())
+        print("PREP " + json.dumps({"closing": {k: round(v, 2) for k, v in sorted(slow.items(), key=lambda x: -x[1])[:5]}}), flush=True)
+    SlangRenderer.close = close
 
 
 def render(e, name: str, out: Path, profile: bool = False, **kw) -> dict:
@@ -127,7 +142,64 @@ def clip(name: str, frames):
     return run
 
 
-CASES = {"wood": wood, "wall": clip("wall", (1, 2, 3, 8, 20, 30)), "plate": clip("plate", (1, 2, 4, 12))}
+def why(out: Path) -> None:
+    """Frame 3 of the wall traced again with one thing changed at a time, on the same card in the same minute: what the picture's
+    own time goes into."""
+    import copy
+
+    import destruction_shots as DS
+    import orrunfx.render.orrun as O
+    from orrunrender.slang import FilmRenderer
+
+    held = []
+    was = O.render_scene
+
+    def keep(scene, *a, **k):
+        held[:] = [scene]
+        return was(scene, *a, **k)
+
+    def third(e, out, *_a, **_k):
+        e.set_render_settings(width=1280, height=720, spp=2 if QUICK else 64, denoise=True, motion_blur=True, shutter=0.5, camera=_a[2])
+        O.render_scene = keep
+        try:
+            e.render_final(frames="3", output=str(out / "why.png"))
+        finally:
+            O.render_scene = was
+        return {}
+
+    DS._clip = third
+    DS.wall(out)
+
+    def dust(sc):
+        sc.volumes = []
+
+    def sharp(sc):
+        sc.shutter = 0.0
+
+    def few(sc):
+        sc.max_bounces = 2
+
+    for name, change, solid in (("as_it_is", None, True), ("triangle_by_triangle", None, False), ("no_dust", dust, True), ("no_blur", sharp, True),
+                                ("no_dust_no_blur", lambda sc: (dust(sc), sharp(sc)), True), ("two_bounces", few, True), ("again", None, True)):
+        sc = copy.copy(held[0])
+        if change:
+            change(sc)
+        FilmRenderer.solid_pieces = solid
+        t = time.perf_counter()
+        r = FilmRenderer(sc, "vulkan", passes=True)
+        made = time.perf_counter() - t
+        r.render(1, seed=1)
+        r.image()
+        r.reset()
+        t = time.perf_counter()
+        for _ in range(1 if QUICK else 8):
+            r.render(8, _image=False)
+        r.image()
+        print("PREP " + json.dumps({f"why_{name}": {"init": round(made, 2), "trace": round(time.perf_counter() - t, 2)}}), flush=True)
+        r.close()
+
+
+CASES = {"why": why, "wood": wood, "wall": clip("wall", (1, 2, 3, 8, 20, 30)), "plate": clip("plate", (1, 2, 4, 12))}
 
 
 def main(argv: list[str]) -> int:
@@ -137,7 +209,7 @@ def main(argv: list[str]) -> int:
 
     app = QGuiApplication.instance() or QGuiApplication([])
     watch()
-    for name in argv[1:] or CASES:
+    for name in argv[1:] or ("why", "wood", "wall"):  # (plate by name)
         try:
             CASES[name](out)
         except Exception:  # noqa: BLE001 - the other cases still run
