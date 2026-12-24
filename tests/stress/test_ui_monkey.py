@@ -29,6 +29,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
@@ -701,10 +702,21 @@ def a_window(r, w):
     elif op == "create":  # the Character workspace's Create area: pages, sliders, tier, batch (no dialogs)
         p = w.create_panel
         p.show_page(r.choice(p.PAGES))
-        what = r.choice(["slider", "tier", "batch", "preset", "new"])
+        what = r.choice(["slider", "skin", "tier", "batch", "preset", "new"])
         if what == "slider" and p.rows:
             row = r.choice(list(p.rows.values()))
             row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+        elif what == "skin" and p.skin.rows:  # the Skin page: a setting, a swatch or a people
+            row = r.choice(list(p.skin.rows.values()))
+            if r.random() < 0.3:
+                r.choice(p.skin.swatches).click()
+            elif r.random() < 0.3:
+                p.skin.people[r.randrange(3)].setCurrentIndex(r.randrange(p.skin.people[1].count()))
+                r.choice([p.skin.next_btn, p.skin.apply_btn]).click()
+            elif row.slider is not None:
+                row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+            else:
+                row.picked(QColor(r.randrange(256), r.randrange(256), r.randrange(256)))
         elif what == "tier" and p.name:
             p.tier_buttons[r.choice(list(p.tier_buttons))].click()
         elif what == "batch":

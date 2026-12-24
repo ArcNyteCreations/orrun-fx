@@ -223,6 +223,9 @@ _S = R.SURFACE
 
 
 @skin_node("skin_surface", "Skin Surface", {
+    "pores": (_n("Pores", 0.0, 2.0, help="How large they are: 0 none, 1 as measured"), _S["pores"]),
+    "wrinkles": (_n("Fine wrinkles", 0.0, 3.0, (0.0, 2.0), help="The skin's fine lines and the creases of the hands: 0 none, 1 as measured. "
+                    "Age deepens them"), _S["wrinkles"]),
     "roughness": (_n("Roughness", 0.05, 1.0), _S["roughness"]),
     "oiliness": (_n("Natural differences", 0.0, 3.0, (0.0, 2.0), help="How much the oily and the dry parts of a body differ; 0 is the same shine "
                     "everywhere"), _S["oiliness"]),
@@ -236,7 +239,7 @@ _S = R.SURFACE
     "sheen_tint": (_colour("Sheen tint"), _S["sheen_tint"]),
     "film": (_n("Thin film", 0.0, 100000.0, (0.0, 1000.0), 1.0, 0, "nm", "Rainbow colors, as on oil or fish skin"), _S["film"]),
     "film_ior": (_n("Thin film IOR", 1.0, 3.0, (1.0, 2.0)), _S["film_ior"]),
-}, wired=("roughness", "oiliness", "scatter", "coat", "sheen", "film"), summary="Roughness {roughness}")  # fmt: skip
+}, wired=("pores", "wrinkles", "roughness", "oiliness", "scatter", "coat", "sheen", "film"), summary="Roughness {roughness}")  # fmt: skip
 def _surface(ctx, skin, p):
     """The surface of the whole skin, with the settings Blender's Principled BSDF has for it."""
     return replace(skin, surface={**skin.surface, **p})

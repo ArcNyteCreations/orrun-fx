@@ -304,3 +304,52 @@ def test_panel_without_character_shows_empty_state(app):
     p.show_page("Face")
     assert p.empty.isVisible()
     assert STEPS == 100 and Qt.Horizontal  # sliders are in hundredths of a sigma
+
+
+def test_the_skin_page_sets_the_nodes(app, tmp_path, monkeypatch):
+    """Creator > Skin on the real engine: sliders, swatches, colours and peoples land on the character's skin nodes, each one
+    undo step, and the page follows undo and changes made in the graph."""
+    pytest.importorskip("splatchar")
+    monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
+    monkeypatch.setenv("ORRUNFX_PEOPLES_DIR", str(tmp_path / "peoples"))
+    from PySide6.QtGui import QColor
+
+    w = MainWindow(end_frame=12)
+    w.resize(1500, 950)
+    w.show()
+    try:
+        w.set_workspace("Character")
+        w.new_character("ada", tier="hero", output="mesh")
+        wait(app, lambda: not w.busy and w.create_name == "ada")
+        w.create_panel.show_page("Skin")
+        s = w.create_panel.skin
+        assert s.isVisible() and set(s.rows) == {r["id"] for r in w.engine.character_skin("ada")["sliders"]}
+
+        def now(k):
+            return next(r["value"] for r in w.engine.character_skin("ada")["sliders"] if r["id"] == k)
+
+        for do, k, want in ((lambda: s.rows["freckles"].slider.setValue(400), "freckles", 6.0),
+                            (lambda: s.rows["moles"].slider.setValue(44), "moles", 44),
+                            (lambda: s.swatches[-1].click(), "tone", 1.0),
+                            (lambda: s.rows["eye_colour"].picked(QColor(188, 0, 0)), "eye_colour", [0.503, 0.0, 0.0])):  # fmt: skip
+            do()
+            wait(app, lambda k=k, want=want: not w.busy and now(k) == pytest.approx(want, abs=2e-3))
+            wait(app, lambda k=k, want=want: s.rows[k].value == pytest.approx(want, abs=2e-3))
+        assert s.rows["eye_colour"].button.text() == "#BC0000"
+        w.send("undo")
+        wait(app, lambda: not w.busy and s.rows["eye_colour"].value != pytest.approx([0.503, 0.0, 0.0], abs=2e-3))
+        assert now("tone") == 1.0
+        s.people[0].setCurrentIndex(s.people[0].findData("orc"))
+        s.next_btn.click()
+        wait(app, lambda: not w.busy and now("pigment") > 0.3 and s.rows["pigment"].value == pytest.approx(now("pigment")))
+        assert s.seed.value() == 1
+    finally:
+        w.close()
+
+
+def test_kept_frames_wear_the_new_skin():
+    from orrunfx.app.skin_page import wear_now
+
+    old = {"a": {"mesh": {"points": [0, 1]}, "look": "old"}, "gone": {"mesh": {"points": [0]}, "look": "x"}}
+    wear_now(old, {"a": {"mesh": {"points": [5, 6]}, "look": "new"}})
+    assert old["a"]["look"] == "new" and old["a"]["mesh"]["points"] == [0, 1] and old["gone"]["look"] == "x"

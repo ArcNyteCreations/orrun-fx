@@ -628,3 +628,35 @@ def test_a_new_character_never_wears_an_old_ones_skin():
     e.delete_object("bg1")
     e.new_character("bg1", people="")
     assert e._worn("bg1")[0] == "" and e._worn("bg2")[0]
+
+
+def test_pores_wrinkles_and_fingerprints(body):
+    """A close skin has the recipe's relief, its sliders scale it, and a skin for characters far away goes without."""
+    b = SB.SkinBody(body[0], 1.5)
+    look = {k: b.store(R.Skin((tone(),), surface={"pores": v, "wrinkles": v})) for k, v in (("none", 0.0), ("real", 1.0), ("strong", 2.0))}
+
+    def top(st, name: str, c: int) -> float:
+        return float(st.levels[0].decoded(st.tile_channels[name])[..., c].max())
+
+    for name in ("ridge_phase", "ridge_depth", "tension_dir", "pores", "relief"):
+        assert name in look["real"].tile_channels, name
+    assert top(look["none"], "pores", 0) == 0 < top(look["real"], "pores", 0)
+    assert top(look["none"], "relief", 0) == 0 < top(look["real"], "relief", 0) < top(look["strong"], "relief", 0)
+    assert "creases" in look["real"].recipe and "creases" not in look["none"].recipe
+    assert np.allclose(look["strong"].recipe["creases"]["depth_mm"], 2 * np.asarray(look["real"].recipe["creases"]["depth_mm"]))
+    assert not {"pores", "relief"} & set(SB.SkinBody(body[0], 4.0).store(R.Skin((tone(),))).tile_channels)
+
+
+def test_inside_a_fold_is_counted_as_every_triangle_would():
+    r = np.random.default_rng(3)
+    tri = r.uniform(-0.01, 0.01, (300, 1, 3)) + r.normal(0, 8e-4, (300, 3, 3))
+    q = r.uniform(-0.01, 0.01, (500, 3))
+    a, b, c = np.swapaxes(tri, 0, 1)
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    want = np.zeros(len(q), int)
+    for i, (x, y, z) in enumerate(q):
+        u = ((b[:, 0] - x) * (c[:, 1] - y) - (b[:, 1] - y) * (c[:, 0] - x)) / area
+        v = ((c[:, 0] - x) * (a[:, 1] - y) - (c[:, 1] - y) * (a[:, 0] - x)) / area
+        on = (u >= 0) & (v >= 0) & (u + v < 1) & (u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2] > z)
+        want[i] = np.sign(area[on]).sum()
+    assert want.any() and (SB._depth_in_skin(q, tri) == want).all()

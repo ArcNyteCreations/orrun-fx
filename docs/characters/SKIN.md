@@ -64,9 +64,21 @@ create_character_batch(20, "crowd", people={"african": 1, "european": 1})   # on
 `character_skin` lists the sliders with the node and setting each one is. Moving a slider whose setting has keyframes sets a key at the current frame. A setting that an expression or a wire
 drives is changed there. Sliders leave nodes alone that reach only part of the body, by Part, Mask or an Amount under 1. A published package carries its skin (`skin.json`).
 
+## The Skin page
+
+*Create > Skin* in the Character workspace shows the same settings: up to three peoples and the number of the person to draw, ten
+tones to start from, and sliders for skin, marks, hair and eyes, the added pigment and the surface. Each change is one undo step on
+the character's nodes.
+
+## Pores and fine wrinkles
+
+At 1 mm (and up to 1.5) a skin has pores, the fine net of skin lines, the creases of the hands, fingerprints and palm lines: the
+detail recipe of [C2](C2.md), worked out by the renderer where a ray meets the skin. *Pores* and *Fine wrinkles* on Skin Surface
+scale them, and age deepens them. Cheek pores follow [Flament 2015](https://doi.org/10.2147/CCID.S74401).
+
 ## Rendering
 
-The first render of a body bakes its smooth skin at 1 mm (about a minute); another skin on the same body takes about 12 s, and
+The first render of a body bakes its skin at 1 mm (about one to two minutes); another skin on the same body takes seconds, and
 after that it is read from the cache (`skin-cache` beside your characters, safe to delete). *Detail* on Character Skin goes
 from 0.5 to 4 mm; a background character gets 2 mm at the finest, a crowd one 3 and a far one 4, and each body bakes once. The solid view shows tone, parts and pigment; marks and open eyes are finer than its mesh and show in the
 Rendered view and in renders.

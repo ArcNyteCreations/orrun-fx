@@ -6310,6 +6310,8 @@
  "skin_surface@1": {
   "inputs": [
    "skin",
+   "pores",
+   "wrinkles",
    "roughness",
    "oiliness",
    "scatter",
@@ -6334,6 +6336,7 @@
    "film_ior": 1.33,
    "ior": 1.44,
    "oiliness": 1.0,
+   "pores": 1.0,
    "roughness": 0.5,
    "scatter": 1.0,
    "sheen": 0.0,
@@ -6348,7 +6351,8 @@
     1.0,
     1.0,
     1.0
-   ]
+   ],
+   "wrinkles": 1.0
   }
  },
  "skin_tone@1": {

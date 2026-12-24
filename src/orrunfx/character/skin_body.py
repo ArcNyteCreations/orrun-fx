@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,14 @@ from typing import Any
 import numpy as np
 
 from ..unified import bricks as B
+from . import recipe_maps as RM
 from . import skin_recipe as R
+from . import skin_relief as RL
 from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 5  # of what the cache holds: raise it when the bake changes
+VERSION = 6  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
@@ -74,13 +77,34 @@ def _depth_in_skin(q: np.ndarray, tri: np.ndarray) -> np.ndarray:
     ok = np.abs(area) > 1e-16
     a, b, c, area = a[ok], b[ok], c[ok], area[ok]
     out = np.zeros(len(q), np.int64)
-    for i in range(0, len(q), 2000):
-        x, y, z = (q[i : i + 2000, k, None] for k in range(3))
-        u = ((b[:, 0] - x) * (c[:, 1] - y) - (b[:, 1] - y) * (c[:, 0] - x)) / area
-        v = ((c[:, 0] - x) * (a[:, 1] - y) - (c[:, 1] - y) * (a[:, 0] - x)) / area
+    if not len(q) or not len(a):
+        return out
+    # triangles sorted by the 1 mm squares they reach, so that a ray meets only those of its own square
+    step, low = 1e-3, q[:, :2].min(0)
+    wide, high = (np.floor((q[:, :2].max(0) - low) / step).astype(np.int64) + 1).tolist()
+    corners = np.stack([a, b, c])[..., :2]
+    lo = np.maximum(np.floor((corners.min(0) - low) / step).astype(np.int64), 0)
+    hi = np.minimum(np.floor((corners.max(0) - low) / step).astype(np.int64), [wide - 1, high - 1])
+    span = np.maximum(hi - lo + 1, 0)
+    n = span.prod(1)
+    t = np.repeat(np.arange(len(a)), n)
+    k = np.arange(len(t)) - np.repeat(np.cumsum(n) - n, n)
+    square = (lo[t, 0] + k % np.maximum(span[t, 0], 1)) * high + lo[t, 1] + k // np.maximum(span[t, 0], 1)
+    order = np.argsort(square, kind="stable")
+    t, square = t[order], square[order]
+    mine = np.floor((q[:, :2] - low) / step).astype(np.int64) @ [high, 1]
+    first = np.searchsorted(square, mine)
+    count = np.searchsorted(square, mine, side="right") - first
+    for i in range(0, len(q), 20000):
+        m = count[i : i + 20000]
+        of = np.repeat(np.arange(i, i + len(m)), m)
+        s = t[np.repeat(first[i : i + 20000], m) + np.arange(len(of)) - np.repeat(np.cumsum(m) - m, m)]
+        (x, y, z), A, B_, C = q[of].T, a[s], b[s], c[s]
+        u = ((B_[:, 0] - x) * (C[:, 1] - y) - (B_[:, 1] - y) * (C[:, 0] - x)) / area[s]
+        v = ((C[:, 0] - x) * (A[:, 1] - y) - (C[:, 1] - y) * (A[:, 0] - x)) / area[s]
         w = 1 - u - v
-        hit = (u >= 0) & (v >= 0) & (w > 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > z)
-        out[i : i + 2000] = (hit * np.sign(area)).sum(1)
+        hit = (u >= 0) & (v >= 0) & (w > 0) & (u * A[:, 2] + v * B_[:, 2] + w * C[:, 2] > z)
+        np.add.at(out, of[hit], np.sign(area[s[hit]]).astype(np.int64))
     return out
 
 
@@ -221,19 +245,32 @@ class SkinBody:
         coord, facing, brick, img = coord[ok], facing[ok], brick[ok], t.img[ok][..., :3]
         p = ((img.astype(np.float64) - 25.0) / 200.0 + coord[:, None]).reshape(-1, 3) * side + st.origin
         nail_list, vein_list = nails(src), veins(src, 0)
-        ps, ns, ws, dv, rv = [], [], [], [], []
-        for a in range(0, len(p), 300_000):
-            q, face, bary = src.distance.closest(p[a : a + 300_000])
+        lines = RM.recipe_source(src, nail_list) if cell <= RL.FINEST else None
+        if lines is not None:
+            lines.crease_distance(p[:1])  # what the parts share is made before they start
+        src.vertex_normals  # noqa: B018
+        across = np.repeat(facing, TILE_R * TILE_R)
+
+        def some(a: int) -> tuple:
+            q, face, bary = src.distance.closest(p[a : a + 200_000])
             n = np.einsum("mk,mkc->mc", bary, src.vertex_normals[s.faces[face]])
             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
-            ws.append(R.part_weights(src, src.probe(q, face, bary), n, nail_list))
-            d, r = vein_field(vein_list, q)
-            ps.append(q), ns.append(n), dv.append(d), rv.append(r)
-        out: dict[str, Any] = {"p": np.concatenate(ps).astype(np.float32), "n": np.concatenate(ns).astype(np.float32),
-               "dv": np.concatenate(dv).astype(np.float32), "rv": np.concatenate(rv).astype(np.float32),
+            w = R.part_weights(src, src.probe(q, face, bary), n, nail_list)
+            way = np.zeros((len(q), 2))
+            if lines is not None:
+                w["friction"] = RM._ridge_mask(src, lines, q, n, w)
+                way = RM._facing_vector(*RM.tension(src, q, n, w), across[a : a + 200_000])
+            return q, n, *vein_field(vein_list, q), way, w
+
+        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            *got, ws = zip(*pool.map(some, range(0, len(p), 200_000)), strict=True)
+        ps, ns, dv, rv, flow = (np.concatenate(x) for x in got)
+        out: dict[str, Any] = {"p": ps.astype(np.float32), "n": ns.astype(np.float32), "dv": dv.astype(np.float32), "rv": rv.astype(np.float32),
                "brick": brick, "facing": facing,
                **{f"w_{k}": np.round(np.clip(np.concatenate([w[k] for w in ws]), 0, 1) * 255).astype(np.uint8)
                   for k in ws[0]}}  # fmt: skip
+        if lines is not None:
+            RL.bake_shape(src, st, lines, xf, box, brick, facing, np.concatenate([w["friction"] for w in ws]), flow, TILE_R)
         self._write(self.folder / "shape", lambda f: B.save(st, f))
         tmp = self.folder / f"texels.{os.getpid()}.tmp.npz"
         try:
@@ -262,7 +299,7 @@ class SkinBody:
     # -- skins ----------------------------------------------------------------------------------------------------------
     def key(self, skin: R.Skin, seed: int, extra: str = "") -> str:
         s = {**R.SURFACE, **skin.surface}
-        rest = json.dumps([seed, s["roughness"], s["oiliness"], s["scatter"]])
+        rest = json.dumps([seed, *(s[k] for k in ("roughness", "oiliness", "scatter", "pores", "wrinkles"))])
         return hashlib.sha256((skin.key(extra) + rest).encode()).hexdigest()[:20]
 
     def ready(self, key: str) -> bool:
@@ -297,17 +334,11 @@ class SkinBody:
         st = copy.copy(bare)  # the shape's arrays are shared, the levels get tiles of their own
         st.levels = [copy.copy(lv) for lv in bare.levels]
         for lv in st.levels:
-            lv.tiles = dict(lv.tiles)
+            lv.tiles, lv._decoded = dict(lv.tiles), {}
         st.tile_channels = dict(bare.tile_channels)
 
         def put(ch: B.TileChannel, vals: np.ndarray) -> None:
-            v = np.asarray(vals, np.float32).reshape(len(vals), -1)
-            img = np.zeros((len(v), 3), np.float32)
-            img[:, : v.shape[1]] = v
-            st.tile_channels[ch.name] = ch
-            st._set_tiles(0, ch, brick, facing, img.reshape(-1, TILE_R * TILE_R, 3))
-            for k in range(1, len(st.levels)):
-                st._tiles_from_finer(ch, k)
+            RL.put(st, ch, brick, facing, vals)
 
         for name in ("skin_epi", "skin_derm"):
             cols = [NAMES.index(c) for c in CHANNELS[name]]
@@ -318,6 +349,10 @@ class SkinBody:
             from .look_read import _to_srgb
 
             put(B.TileChannel("colour", "bc7", TILE_R, "srgb", (255.0, 255.0, 255.0)), _to_srgb(got.pigment) * 255.0)
+        if "friction" in at.weights:
+            s, tone = {**R.SURFACE, **skin.surface}, skin.base("tone")
+            RL.wear(st, brick, facing, at.p, at.weights, TILE_R, float(tone.p["age"] if tone is not None else R.TONE["age"]),
+                    float(s["pores"]), float(s["wrinkles"]), seed)  # fmt: skip
         return st
 
     def eyes(self, world: np.ndarray) -> list[np.ndarray]:

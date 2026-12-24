@@ -201,7 +201,7 @@ PIGMENT = {"colour": (0.36, 0.62, 0.27), "strength": 1.0, "patches": 0.0, "patch
 SHINE = {"roughness": 0.4}
 SETTINGS: dict[str, dict] = {"tone": TONE, "pigment": PIGMENT, "shine": SHINE, **MARK}
 # the surface settings of the whole skin, with Blender's names where it has them
-SURFACE: dict[str, Any] = {"roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
+SURFACE: dict[str, Any] = {"pores": 1.0, "wrinkles": 1.0, "roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
            "anisotropic": 0.0, "coat": 0.05, "coat_roughness": 0.5, "coat_ior": 1.44, "coat_tint": (1.0, 1.0, 1.0),
            "sheen": 0.0, "sheen_roughness": 0.5, "sheen_tint": (1.0, 1.0, 1.0), "film": 0.0, "film_ior": 1.33,
            "scatter": 1.0}  # fmt: skip

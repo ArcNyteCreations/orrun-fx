@@ -24,9 +24,12 @@ show the biophysical skin, not one painted colour.
 6. **Pigment** in the renderer: a colour over the epidermis. Off by default, and then old renders keep their bits.
 7. **Characters**: `new_character` and batches add the nodes; a published package carries its skin for other scenes; the
    live view shows the colours at once; a render bakes the skin once and keeps it.
-8. **Panel** (Skin, Marks, Hair and eyes, Advanced, Peoples): only after the new stage UI has merged.
+8. **Panel** (Skin, Marks, Hair and eyes, Pigment, Advanced, People): a Skin page in the Create area, which the new stage UI leaves as it is.
 
 9. **Hair curl** beside its color: 0 straight to 1 tight coils, from the people, given to a groom by *Hair Color and Curl*.
+
+10. **Skin definition** (asked 2026-12-23, "we need skin definition"): pores, fine wrinkles, creases and fingerprints of the detail
+    recipe on every creator character, with a slider each for pores and wrinkles.
 
 ## Out of scope
 Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair styles, painting masks on creator bodies.

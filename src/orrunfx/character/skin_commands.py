@@ -19,6 +19,7 @@ SKIN_EDITS = ("set_character_skin", "apply_people", "save_people")
 # the sliders: name -> (node type, its setting, the panel's group)
 SLIDERS = {
     **{k: ("skin_tone", k, "Skin") for k in ("tone", "undertone", "redness", "tan", "age", "unevenness", "veins")},
+    "pores": ("skin_surface", "pores", "Skin"), "wrinkles": ("skin_surface", "wrinkles", "Skin"),
     "freckles": ("skin_freckles", "density", "Marks"), "freckle_size": ("skin_freckles", "size", "Marks"),
     "freckle_strength": ("skin_freckles", "darkness", "Marks"), "freckle_seed": ("skin_freckles", "seed", "Marks"),
     "moles": ("skin_moles", "count", "Marks"), "mole_size": ("skin_moles", "size", "Marks"),

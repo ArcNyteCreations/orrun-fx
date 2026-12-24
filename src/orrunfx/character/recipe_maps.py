@@ -87,6 +87,7 @@ FOLLICLES = {
 # (a cleft alone, 0.4 mm wide and steep-walled, read as a pencil line in film shots). Baked as a second, wide and
 # shallow curve along each crease; the relief takes the deeper of the two, so the cleft itself is unchanged.
 CREASE_SHOULDER = (0.3, 3.5)  # (depth, half width) as fractions of the crease's own
+CREASE_REACH = 0.003  # m
 SWEAT = {"fingertip": (500.0, 0.09), "palm": (420.0, 0.085), "sole": (330.0, 0.09)}
 # finger creases, (depth, half width) in mm: volar flexion creases and the dorsal knuckle wrinkles (the depth of the
 # middle line of each bundle; the outer lines are shallower), and the proximal nail fold
@@ -311,7 +312,7 @@ class RecipeSource:
     _crease_skel: tuple | None = None
 
     def crease_distance(self, p: np.ndarray) -> np.ndarray:
-        """Distance (mm) to the nearest crease, minus its half width (<= 0 inside a crease)."""
+        """Distance (mm) to the nearest crease, minus its half width (<= 0 inside a crease); infinite when none is near."""
         if not self.creases:
             return np.full(len(p), np.inf)
         if self._crease_skel is None:
@@ -328,8 +329,9 @@ class RecipeSource:
             )
             self._crease_skel = (KDTree(pts), w)
         tree, w = self._crease_skel
-        d, i = tree.query(np.asarray(p, np.float64), k=1)
-        return d * 1e3 - w[i]
+        # only the skin next to a crease matters (at most ``CREASE_REACH`` away), and looking no further is many times faster
+        d, i = tree.query(np.asarray(p, np.float64), k=1, distance_upper_bound=CREASE_REACH)
+        return d * 1e3 - np.append(w, 0.0)[i]
 
 
 def _fingers(src: CharacterSource, nail_list: list[Nail]) -> dict:
