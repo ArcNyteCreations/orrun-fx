@@ -13,8 +13,8 @@ from . import scene_objects as SO
 from . import validate as V
 
 OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "activate_object", "transform_object",
-                   "duplicate_object", "remove_object", "key_object")
-OBJECT_READS = ("list_objects",)
+                   "object_place", "place_object", "duplicate_object", "remove_object", "key_object")
+OBJECT_READS = ("list_objects", "object_place")
 # a transform node for each kind of result: (its type, the wire's name)
 MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
 # what a lone shape's own size settings are, for a stretch along one axis (a field's scale is even)
@@ -280,6 +280,81 @@ class ObjectCommands:
             lo, hi = box
         m = 0.5 * (np.asarray(lo, float) + np.asarray(hi, float))
         return np.where(np.isfinite(m) & (np.abs(m) < 1e5), m, 0.0)
+
+    def _base(self, node: str) -> str:
+        """The shape an object's chain starts from: back along each step's first input."""
+        links = self.scene.graph["links"]
+        seen = {node}
+        while True:
+            t = G.type_for(self.scene.graph["nodes"][node])
+            order = {s.name: i for i, s in enumerate(t.inputs)}
+            wires = sorted((order.get(e["in"], 99), e["from"]) for e in links if e["to"] == node)
+            if not wires or wires[0][1] in seen:
+                return node
+            node = wires[0][1]
+            seen.add(node)
+
+    def _origin(self, node: str, at: float) -> np.ndarray:
+        """The point an object is placed by, before its transform step: the centre of the shape it starts from."""
+        base = self._base(node)
+        if "center" not in self.scene.graph["nodes"][base]["params"]:
+            return np.zeros(3)
+        return self._object_channels(G.Graph(self.scene.graph), base, "center", at)
+
+    def object_place(self, object: str, frame: float = 0.0) -> dict:
+        """Where a shape is at a frame: ``location`` [m] of the centre of the shape it starts from, ``rotation`` (degrees, XYZ)
+        and ``scale``, with ``even`` when it scales by one number, ``keyed`` (which of them have keys) and ``base`` (the
+        node that holds its size)."""
+        from .commands import CommandError
+
+        key, node = self._shape(object)
+        data = self.scene.graph
+        kind = self._kind_of(data, node)
+        if kind not in MOVER:
+            raise CommandError(f"{SO.label(data, key)} has no place of its own")
+        c = self._origin(node, frame)
+        out = {"id": key, "even": kind == "field", "base": self._base(node), "location": [float(x) for x in c],
+               "rotation": [0.0] * 3, "scale": [1.0] * 3, "keyed": []}
+        n = data["nodes"][node]
+        if n["type"] == MOVER[kind][0]:
+            now = self._place(node, frame)
+            piv = self._object_channels(G.Graph(data), node, "pivot", frame) if kind == "geometry" else np.zeros(3)
+            L = piv + np.array(now["location"]) + (_matrix(now["rotation"]) * np.array(now["scale"])) @ (c - piv)
+            out.update(location=[round(float(x), 9) for x in L], rotation=now["rotation"], scale=now["scale"],
+                       keyed=[w for w in ("location", "rotation", "scale") if any(a.split(".")[0] == KEYED[w][0] for a in n.get("anim", {}))])
+        return out
+
+    def place_object(self, object: str, location: list | None = None, rotation: list | None = None, scale: Any = None,
+                     frame: float | None = None) -> dict:
+        """Put a shape at a ``location`` [m], ``rotation`` (degrees, XYZ) and ``scale`` (a number, or [x, y, z]), as the sidebar's
+        Transform does; what is left out stays. It turns and scales about its own centre. Keyed ones are keyed at
+        ``frame``. One undo step."""
+        from .commands import CommandError
+
+        at = 0.0 if frame is None else float(frame)
+        was = self.object_place(object, at)
+        L = _vec(location, "location") if location is not None else np.array(was["location"])
+        r = _vec(rotation, "rotation") if rotation is not None else np.array(was["rotation"])
+        s = _vec(scale if isinstance(scale, (list, tuple)) else [scale] * 3, "scale") if scale is not None else np.array(was["scale"])
+        if np.any(np.abs(s) < 1e-6):
+            raise CommandError("scale is not 0")
+        if was["even"] and (not np.allclose(s, s[0]) or s[0] < 0):
+            raise CommandError("This shape scales evenly: give one number above 0, or change its size")
+        key, node = self._shape(object)
+        kind = self._kind_of(self.scene.graph, node)
+        c = self._origin(node, at)
+
+        def change(g: G.Graph) -> str:
+            end = self._transform_node(g, node, kind)
+            t0, r0, s0 = (self._object_channels(g, end, p, at) for p in ("translate", "rotate", "scale"))
+            piv = self._object_channels(g, end, "pivot", at) if kind == "geometry" else np.zeros(3)
+            self._put(g, end, "translate", t0, L - piv - (_matrix(r) * s) @ (c - piv), at)
+            self._put(g, end, "rotate", r0, r, at)
+            self._put(g, end, "scale", s0, s, at)
+            return end
+
+        self._edit(f"place {SO.label(self.scene.graph, key)}", change)
+        return self.object_place(key if key in SO.records(self.scene.graph) else SO.of_node(self.scene.graph, node) or key, at)
 
     @staticmethod
     def _transform_node(g: G.Graph, node: str, kind: str) -> str:

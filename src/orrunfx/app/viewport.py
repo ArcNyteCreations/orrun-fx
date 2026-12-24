@@ -212,6 +212,7 @@ class ViewportControls:
         self.setAcceptDrops(True)
         self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
+        self.ghost_form: tuple[str, np.ndarray, np.ndarray] | None = None  # one being turned or scaled: (name, turn, scale)
         self.on_view_key = None  # (key event) -> True when the window acted on it (keymap context "viewport")
         self.on_drag_object = None  # (tool) the Move, Rotate or Scale tool was pressed on the picked object
         self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
@@ -1287,6 +1288,18 @@ class ViewportControls:
     def ghost_offset(self, name: str) -> np.ndarray | None:
         return self.ghost[1] if self.ghost and self.ghost[0] == name else None
 
+    def ghost_shape(self, box, xf: np.ndarray):
+        """(the box, its pose) as R or S shows them while they follow the mouse."""
+        if self.ghost_form is None or self.ghost_form[0] != box.name:
+            return box, xf
+        from dataclasses import replace
+
+        from scipy.spatial.transform import Rotation
+
+        _, R, s = self.ghost_form
+        xf[3:] = (Rotation.from_matrix(R) * Rotation.from_quat(xf[3:])).as_quat()
+        return replace(box, half_extents=tuple(np.asarray(box.half_extents, float) * s)), xf
+
     # -- Stage selection: where an object is on screen, and what is under the mouse ------------------------
     def object_corners(self, name: str) -> np.ndarray | None:
         """World points round an object as this frame shows it: a box's 8 corners (a body where the sim carried
@@ -1701,6 +1714,7 @@ class Viewport(ViewportControls, QWidget):
                     off = self.ghost_offset(b.name)
                     if off is not None:
                         xf[:3] += off
+                    b, xf = self.ghost_shape(b, xf)
                     pos = xf[:3]
                     zc = (pos - self.camera.eye()) @ self.camera.basis()[0]
                     items.append((zc, 1, (b, xf)))

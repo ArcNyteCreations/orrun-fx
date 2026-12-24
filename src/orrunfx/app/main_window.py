@@ -253,7 +253,7 @@ SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_gri
                "cloth": "mod_cloth", "anim": "mesh_cube"}
 # Object properties grouped into panels, as Blender groups Transform, Physics...
 PANELS = {
-    "rigid_box": (("Transform", ("position", "half_extents")), ("Rigid Body", ("density", "velocity")),
+    "rigid_box": (("Transform", ("position", "rotation", "half_extents")), ("Rigid Body", ("density", "velocity")),
                   ("Sound", ("sound_material",))),
     "fluid_block": (("Domain", ("lo", "hi")), ("Fluid", ("spacing", "density", "viscosity"))),
     "breakable": (("Transform", ("position", "half_extents", "rotation")),
@@ -5131,6 +5131,7 @@ class MainWindow(QMainWindow):
                 self.selected = self.viewport.selected = None
                 self.selected_node = self.anim_node = result["node"]
             QTimer.singleShot(0, self, lambda: self._added(name, result))
+        self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
@@ -5753,6 +5754,19 @@ class MainWindow(QMainWindow):
             self.outliner.blockSignals(was)
             self.ops.rename(key, text)
 
+    def _follow_pick(self) -> None:
+        """The picked object stays picked when an edit or an undo gives its chain another last step."""
+        key, node = getattr(self, "_pick", None) or (None, None)
+        data = self.engine.scene.graph
+        end = SO.end_of(data, key) if key else None
+        if end is None and key in data["nodes"] and key not in self.engine.scene.object_names():
+            end = key  # back to a lone shape
+        if end is None or end == node or self.selected_node != node:
+            return
+        self._pick = (key, end)
+        self.selected_node = self.anim_node = end
+        QTimer.singleShot(0, self, lambda: self.ops.select(key) if self.selected_node == end else None)
+
     def _added(self, name: str, result: dict) -> None:
         """A shape or a copy landed: it is picked, its settings show, and a copy follows the mouse, as in Blender."""
         key = result["id"]
@@ -6346,6 +6360,15 @@ class MainWindow(QMainWindow):
         return P.spec(kind, key)
 
     def _fill_node_params(self, node_id: str) -> None:
+        got = self.ops.current()
+        if got is not None and got[1] and self.ops.end(got[0]) == node_id:  # a whole object: its place, then its shape
+            from . import transform_panel
+
+            base = transform_panel.fill(self, got[0])
+            if base is not None:
+                self._pick = (got[0], node_id)
+                self._fill_shape(node_id, base)
+                return
         node = self.engine.get_node(node_id)
         t = G.type_for(node)
         self._title_row("nodetree", "text", node_id, t.label)
@@ -6371,6 +6394,25 @@ class MainWindow(QMainWindow):
             from . import shapes_panel
 
             shapes = shapes_panel.build(self, node_id)
+            if shapes is not None:
+                self.params_layout.addWidget(shapes)
+        self.params_layout.addStretch(1)
+
+    def _fill_shape(self, end: str, base: str) -> None:
+        """An object's own settings under its Transform: the shape it starts from, then the steps that make it."""
+        node = self.engine.get_node(base)
+        t = G.type_for(node)
+        values = self._values_now(base, node["params"])
+        # its place is the Transform's; a turn of the shape itself shows only where it has one
+        keys = [k for k in t.params if k != "center" and not (k == "rotation" and not any(values[k]))]
+        if keys and base != end or t.name not in ("field_transform", "transform_geometry"):
+            panel = PropPanel(t.label.removeprefix("Field "))
+            self._rows(panel, node["type"], NODE_OWNER + base, values, keys, t.params)
+            self.params_layout.addWidget(panel)
+        if t.category == "field":
+            from . import shapes_panel
+
+            shapes = shapes_panel.build(self, end)
             if shapes is not None:
                 self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)

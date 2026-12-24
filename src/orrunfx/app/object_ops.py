@@ -256,7 +256,7 @@ class ObjectOps(QObject):
             if v.on_grab_move is not None:
                 v.on_grab_move(self.key_, d)
         else:
-            v.ghost = (self.key_, np.zeros(3))
+            v.ghost, v.ghost_form = (self.key_, np.zeros(3)), (self.key_, R, s)
             v.update()
 
     def finish(self) -> None:
@@ -298,7 +298,7 @@ class ObjectOps(QObject):
         self.win._preview_pending = None
         QApplication.instance().removeEventFilter(self)
         v = self.win.viewport
-        v.ghost = None
+        v.ghost = v.ghost_form = None
         if not self.shape and v.on_grab_end is not None:
             v.on_grab_end(self.key_, False)
         v.update()

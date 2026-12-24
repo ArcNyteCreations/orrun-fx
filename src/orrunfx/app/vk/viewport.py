@@ -452,6 +452,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             off = self.ghost_offset(b.name)
             if off is not None:
                 m[:3, 3] = m[:3, 3] + off
+            if self.ghost_form is not None and self.ghost_form[0] == b.name:  # R or S: it follows the mouse
+                m[:3, :3] = self.ghost_form[1] @ m[:3, :3] * self.ghost_form[2]
             out.append((b.name, m))
         return out
 
