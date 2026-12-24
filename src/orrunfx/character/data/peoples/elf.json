@@ -1,0 +1,81 @@
+{
+ "version": 1,
+ "label": "Elf",
+ "note": "Made up: pale to golden, even skin, bright eyes, light hair.",
+ "tone": {
+  "mean": 0.12,
+  "spread": 0.09,
+  "low": 0,
+  "high": 0.5
+ },
+ "undertone": {
+  "mean": 0.15,
+  "spread": 0.25,
+  "low": -1,
+  "high": 1
+ },
+ "redness": {
+  "mean": 0.8,
+  "spread": 0.15,
+  "low": 0.3,
+  "high": 2.5
+ },
+ "freckles": {
+  "share": 0.15,
+  "mean": 0.8,
+  "spread": 0.5,
+  "low": 0,
+  "high": 15
+ },
+ "moles": {
+  "mean": 3,
+  "spread": 3,
+  "low": 0,
+  "high": 200
+ },
+ "eyes": [
+  {
+   "colour": [0.16, 0.36, 0.16],
+   "share": 0.35
+  },
+  {
+   "colour": [0.24, 0.42, 0.6],
+   "share": 0.35
+  },
+  {
+   "colour": [0.4, 0.22, 0.5],
+   "share": 0.15
+  },
+  {
+   "colour": [0.5, 0.36, 0.08],
+   "share": 0.15
+  }
+ ],
+ "hair": [
+  {
+   "melanin": 0.08,
+   "redness": 0.1,
+   "share": 0.4
+  },
+  {
+   "melanin": 0.25,
+   "redness": 0.3,
+   "share": 0.35
+  },
+  {
+   "melanin": 0.9,
+   "redness": 0.1,
+   "share": 0.25
+  }
+ ],
+ "pigment": {
+  "colour": [1, 1, 1],
+  "mean": 0,
+  "spread": 0
+ },
+ "shape": {
+  "height": [1, 0.6],
+  "shoulder_width": [-0.8, 0.4],
+  "face_length": [1, 0.5]
+ }
+}

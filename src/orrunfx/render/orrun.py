@@ -514,7 +514,7 @@ def _characters(b: _Builder) -> None:
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
                 continue
             if c.get("look_error"):
-                b.notes.append(f"{name}: drawn without its textures ({c['look_error']})")
+                b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
         elif c.get("surfels") is not None:
             b.notes.append(f"{name}: surfels only (splats are import/export only); not rendered")
@@ -544,6 +544,28 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
+def _worn_skin(b: _Builder, name: str, look, points) -> bool:
+    """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
+    from orrunrender.principled import Principled
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+
+    try:
+        store, shell = look.posed(points, ShellMap)
+    except (OSError, ValueError, KeyError) as e:
+        b.notes.append(f"{name}: drawn without its skin ({e})")
+        return False
+    m = look.material()
+    mat = b.sc.add_material(albedo=(1.0, 1.0, 1.0), subsurface=1.0, skin=SkinParams(**m["skin"]), name=f"{name}.skin",
+                            bsdf=Principled(**m["bsdf"]))
+    key = (id(store), True)
+    if key not in b.sets:
+        b.sets[key] = brickset_from_store(store, tiles=True)
+    b.sc.add_field(f"{name}.skin"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
+    b._grow(shell.posed_shell)
+    return True
+
+
 def _character_look(b: _Builder, name: str, look, points) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
     shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
@@ -551,6 +573,10 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
     from orrunrender.shell import ShellMap
     from orrunrender.skin import SkinParams
 
+    from ..character.skin_look import SkinLook
+
+    if isinstance(look, SkinLook):
+        return _worn_skin(b, name, look, points)
     try:
         parts = look.posed_parts(points, ShellMap)
     except (OSError, ValueError, KeyError) as e:

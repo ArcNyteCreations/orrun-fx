@@ -1,0 +1,69 @@
+{
+ "version": 1,
+ "label": "Orc",
+ "note": "Made up: green skin over a middling tone, heavy marks, amber and red eyes.",
+ "tone": {
+  "mean": 0.34,
+  "spread": 0.1,
+  "low": 0.1,
+  "high": 0.8
+ },
+ "undertone": {
+  "mean": -0.2,
+  "spread": 0.25,
+  "low": -1,
+  "high": 1
+ },
+ "redness": {
+  "mean": 1.2,
+  "spread": 0.15,
+  "low": 0.3,
+  "high": 2.5
+ },
+ "freckles": {
+  "share": 0.5,
+  "mean": 2,
+  "spread": 1,
+  "low": 0,
+  "high": 15
+ },
+ "moles": {
+  "mean": 40,
+  "spread": 20,
+  "low": 0,
+  "high": 200
+ },
+ "eyes": [
+  {
+   "colour": [0.5, 0.27, 0.04],
+   "share": 0.6
+  },
+  {
+   "colour": [0.45, 0.06, 0.03],
+   "share": 0.4
+  }
+ ],
+ "hair": [
+  {
+   "melanin": 0.95,
+   "redness": 0.1,
+   "share": 0.8
+  },
+  {
+   "melanin": 0.82,
+   "redness": 0.2,
+   "share": 0.2
+  }
+ ],
+ "pigment": {
+  "colour": [0.36, 0.62, 0.27],
+  "mean": 0.85,
+  "spread": 0.12
+ },
+ "shape": {
+  "height": [1.2, 0.6],
+  "shoulder_width": [2, 0.5],
+  "chest": [1.8, 0.5],
+  "cheekbones": [1.5, 0.5]
+ }
+}

@@ -59,7 +59,7 @@ SOCKET_R = L.SOCKET / 2
 # socket and wire colours by data type
 SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
                  for k in ("objects", "solver", "coupling", "geometry", "field", "terrain", "terrain_feature",
-                           "layers", "mask", "texture", "value", "shader", "text", "bundle", "camera")}
+                           "layers", "mask", "texture", "value", "shader", "text", "bundle", "camera", "skin")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)",
@@ -70,6 +70,7 @@ WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a
              "value": "a value (a number, vector, colour, rotation or matrix, worked out where it is used)",
              "shader": "a look (how a surface answers light)",
              "camera": "a camera (its lens, focus, rig, operator and shake so far)",
+             "skin": "a skin (its tone, marks, eyes and surface so far)",
              "text": "a text (letters, a name or a file's path)",
              "bundle": "a bundle (several things under names, in one wire)"}
 # the Add menu parts the biggest kinds of node by what they are for: the start of a type's name -> its menu
@@ -2698,7 +2699,7 @@ class NodeView(QGraphicsView):
                                 ("attribute", "Attributes and groups"), ("curve", "Curves and edges"), ("copies", "Copies"),
                                 ("value", "Values and maths"), ("texture", "Textures"), ("nearby", "Look at geometry"),
                                 ("camera", "Cameras"), ("scene", "Scene info, bones and sound"), ("text", "Text"), ("function", "Functions, lists and bundles"),
-                                ("material", "Materials"), ("hair", "Hair and fur"),
+                                ("material", "Materials"), ("skin", "Skin and peoples"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"),
                                 ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),

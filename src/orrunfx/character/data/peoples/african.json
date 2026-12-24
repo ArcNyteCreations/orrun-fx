@@ -1,0 +1,68 @@
+{
+ "version": 1,
+ "label": "African",
+ "note": "Judged; wide on purpose: skin differs more within Africa than between most peoples.",
+ "tone": {
+  "mean": 0.62,
+  "spread": 0.13,
+  "low": 0.2,
+  "high": 1
+ },
+ "undertone": {
+  "mean": -0.1,
+  "spread": 0.25,
+  "low": -1,
+  "high": 1
+ },
+ "redness": {
+  "mean": 1,
+  "spread": 0.15,
+  "low": 0.3,
+  "high": 2.5
+ },
+ "freckles": {
+  "share": 0.08,
+  "mean": 0.8,
+  "spread": 0.6,
+  "low": 0,
+  "high": 15
+ },
+ "moles": {
+  "mean": 14,
+  "spread": 8,
+  "low": 0,
+  "high": 200
+ },
+ "eyes": [
+  {
+   "colour": [0.055, 0.027, 0.015],
+   "share": 0.8
+  },
+  {
+   "colour": [0.13, 0.065, 0.03],
+   "share": 0.18
+  },
+  {
+   "colour": [0.2, 0.135, 0.055],
+   "share": 0.02
+  }
+ ],
+ "hair": [
+  {
+   "melanin": 0.95,
+   "redness": 0.1,
+   "share": 0.93
+  },
+  {
+   "melanin": 0.82,
+   "redness": 0.2,
+   "share": 0.07
+  }
+ ],
+ "pigment": {
+  "colour": [1, 1, 1],
+  "mean": 0,
+  "spread": 0
+ },
+ "shape": {}
+}

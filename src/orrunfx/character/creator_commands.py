@@ -23,10 +23,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
+from .skin_commands import SKIN_EDITS, SKIN_READS, SkinCommands
+
+CREATE_READS = ("character_sliders", "character_presets", "character_tiers", *SKIN_READS)
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
                 "create_character_batch", "reroll_character", "promote_character", "publish_character",
-                "import_body")  # fmt: skip
+                "import_body", *SKIN_EDITS)  # fmt: skip
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 TIERS = ("hero", "background", "crowd", "far")
 OUTPUTS = ("mesh", "surfels")
@@ -72,7 +74,7 @@ def preview_mesh(genome, position=(0.0, 0.0, 0.0)) -> dict:
     return {"points": pts.astype(np.float32), "triangles": triangulate_faces(body.face_counts, body.face_indices)}
 
 
-class CreatorCommands:
+class CreatorCommands(SkinCommands):
     """Mixed into the Engine: the Create area's commands."""
 
     if TYPE_CHECKING:  # what the Engine supplies (core/commands.py)
@@ -171,12 +173,15 @@ class CreatorCommands:
 
     # -- edits ----------------------------------------------------------------------------------------------------
     def new_character(self, name: str, tier: str = "hero", preset: str = "", seed: int = -1, sex: float = 0.5,
-                      output: str = "mesh", position: list | None = None) -> dict[str, Any]:
+                      output: str = "mesh", position: list | None = None, people: Any = "human",
+                      age: float = 30.0) -> dict[str, Any]:  # fmt: skip
         """Make a character grown from anatomy: sex 0 (female) .. 1 (male); seed >= 0 draws a person from the
         population (stature and every skeleton trait), else the average body of that sex; preset (a body preset
         id) shapes it. Its whole skeleton is grown from those traits and its anatomical body built on it
-        (about 2 s). One undo step."""
-        from splatchar.grown.creator import Genome, apply_preset, random_genome
+        (about 2 s). people (an id of list_peoples, or up to three with weights: {"elf": 1, "human": 2}) gives it skin,
+        marks, eyes and hair as nodes, drawn with the same seed (else the people's average), and its body's shape where
+        a people has one; "" adds no skin. One undo step."""
+        from splatchar.grown.creator import Genome, apply_preset, random_genome, solve
 
         if tier not in TIERS:
             raise _err(f"tier must be one of {TIERS}")
@@ -191,10 +196,16 @@ class CreatorCommands:
                 g = apply_preset(g, preset)["genome"]
             except ValueError as e:
                 raise _err(str(e)) from None
+        before = len(self._undo)
+        who = self._draw(people, seed, age)
+        if who and who["shape"]:
+            g = solve(g, who["shape"])["genome"]
         path = build_package(name, g)
         self.create_object("character", name, package=path, tier=tier, output=output,
                            position=list(position or [0.0, 0.0, 0.0]))
-        self._creator_label(f"new character {name}")
+        if who:
+            self._dress(name, people, max(seed, 0), 1.0 if seed >= 0 else 0.0, float(age))
+        self._one_step(before, f"new character {name}")
         return self._creator_state(name, g)
 
     def import_body(self, path: str, name: str = "", height_m: float = 0.0, up: str = "auto", tier: str = "background",
@@ -303,18 +314,30 @@ class CreatorCommands:
 
     def publish_character(self, name: str, path: str = "") -> dict[str, Any]:
         """Write the character's current version as a package under ``path`` (a folder; empty = the characters
-        folder) for other scenes and tools. The scene is unchanged."""
+        folder) for other scenes and tools, its skin with it. The scene is unchanged."""
+        from .skin_look import write
+
         g = self._genome(name)
+        on = self._worn(name)[2]
+        skin = on.skin if on is not None else self._package_skin(name)
         out = build_package(name, g, Path(path) if path else None, note="published from the creator")
-        return {"name": name, "package": out}
+        if skin is not None:
+            write(out, skin)
+        return {"name": name, "package": out,
+                **({"note": "masks on its skin nodes belong to this scene and are not in the package"} if skin is not None and skin.masked else {})}  # fmt: skip
 
     def create_character_batch(self, count: int = 4, prefix: str = "background", seed: int = 0,
                                tier: str = "background", sex: float = -1.0, spacing: float = 0.8,
-                               ranges: dict | None = None) -> dict[str, Any]:
+                               ranges: dict | None = None, people: Any = "human") -> dict[str, Any]:
         """Make ``count`` background characters drawn from the population (seed + i each; sex -1 = either), in a
         row ``spacing`` m apart. ``ranges`` ({slider: [low, high]} in SDs) keeps each drawn person inside them (a
-        slider outside its range is moved to the nearest end, the rest held). One undo step."""
+        slider outside its range is moved to the nearest end, the rest held). ``people`` (see new_character) dresses them all
+        from one set of skin nodes, each as another person; "" adds no skin. One undo step."""
         from splatchar.grown.creator import SLIDERS, random_genome, read, solve
+
+        from . import peoples as PE
+        from .skin_commands import mix_of
+        from .skin_nodes import own_seed
 
         if not 1 <= int(count) <= 32:
             raise _err("count must be 1..32")
@@ -324,6 +347,7 @@ class CreatorCommands:
         unknown = set(ranges) - {s[0] for s in SLIDERS}
         if unknown:
             raise _err(f"unknown sliders {sorted(unknown)} in ranges; sliders: {[s[0] for s in SLIDERS]}")
+        mix = self._draw(people, int(seed), 30.0) and mix_of(people)
         taken = set(self.scene.object_names())
         before = len(self._undo)
         summaries = []
@@ -336,17 +360,16 @@ class CreatorCommands:
             g = random_genome(int(seed) + i, None if sex < 0 else float(sex))
             now = read(g)
             fix = {k: float(np.clip(now[k], lo, hi)) for k, (lo, hi) in ranges.items() if not lo <= now[k] <= hi}
-            if fix:
-                g = solve(g, fix)["genome"]
+            shape = PE.draw_mix(mix, own_seed(int(seed), name))["shape"] if mix else {}
+            if fix or shape:
+                g = solve(g, {**shape, **fix})["genome"]
             path = build_package(name, g)
             self.create_object("character", name, package=path, tier=tier, position=[spacing * i, 0.0, 0.0])
             summaries.append({"name": name, "seed": int(seed) + i, "sex": g.sex,
                               "height_cm": round(100.0 * g.skeleton().stature, 1)})
-        if len(self._undo) > before:  # one step for the whole batch
-            first = self._undo[before]
-            del self._undo[before + 1:]
-            self._undo[before] = first
-            self._creator_label(f"batch of {count} characters")
+        if mix:
+            self._crowd_skin([s["name"] for s in summaries], mix, int(seed), prefix)
+        self._one_step(before, f"batch of {count} characters")
         return {"summaries": summaries}
 
 

@@ -283,15 +283,22 @@ def _output(ctx, inputs, p):
 
 KINDS = ("camera_body", "camera_lens", "camera_focus", "camera_rig", "camera_operator", "camera_shake", "camera_impact", "camera_move",
          "camera_stereo", "camera_output")  # fmt: skip
+LOOKS: set[str] = set()  # other nodes no simulation sees (the skin nodes add theirs)
 
 
 def without(graph: dict | None) -> dict | None:
-    """The graph as a simulation sees it: no camera nodes and none of their wires, and no small settings of objects."""
+    """The graph as a simulation sees it: no camera or skin nodes and none of their wires, and no small settings of objects.
+    A skin node that something else reads (a groom's colour) stays."""
     if graph and graph.get("props"):
         graph = {k: v for k, v in graph.items() if k != "props"}
-    if not graph or not any(k.get("type") in KINDS for k in graph.get("nodes", {}).values()):
+    if not graph:
         return graph
-    gone = {k for k, v in graph["nodes"].items() if v.get("type") in KINDS}
+    gone = {k for k, v in graph.get("nodes", {}).items() if v.get("type") in KINDS or v.get("type") in LOOKS}
+    if not gone:
+        return graph
+    links = [e for e in graph.get("links", ()) if e["from"] in gone and graph["nodes"][e["from"]]["type"] not in KINDS]
+    while read := {e["from"] for e in links if e["to"] not in gone} & gone:
+        gone -= read
     return {**graph, "nodes": {k: v for k, v in graph["nodes"].items() if k not in gone},
             "links": [e for e in graph.get("links", ()) if e["from"] not in gone and e["to"] not in gone]}
 
