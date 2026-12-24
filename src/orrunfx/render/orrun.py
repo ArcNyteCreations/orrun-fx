@@ -524,6 +524,8 @@ def _characters(b: _Builder) -> None:
         if bricks is not None:
             _character_bricks(b, name, bricks)
             continue
+        if c.get("hair") is not None:
+            b.sc.add_strands(c["hair"].strands(name))
         m = c.get("mesh")
         if m and len(m["triangles"]):
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
@@ -1461,18 +1463,32 @@ def video_path(pattern: str, base=None) -> str | None:
     return str(p if p.is_absolute() else Path(base if base else Path.home()) / p)
 
 
-def join_video(path, pngs: list[str], fps: float, options: dict | None = None, texts: dict | None = None) -> str:
+def join_video(path, pngs: list[str], fps: float, options: dict | None = None, texts: dict | None = None, lines=()) -> str:
     """The rendered frames ``pngs`` as one video; the frames go once the video is written. A 3D pair kept in separate files
-    makes two, name_L and name_R; the left one is returned."""
+    makes two, name_L and name_R; the left one is returned. ``lines``: what characters say in it (audio.voice.onto_video.lines_of)."""
     from . import picture as P
 
     if pngs and not Path(pngs[0]).exists() and Path(_tagged(pngs[0], "_L")).exists():
-        return [join_video(_tagged(path, tag), [_tagged(p, tag) for p in pngs], fps, options, texts) for tag in ("_L", "_R")][0]
+        return [join_video(_tagged(path, tag), [_tagged(p, tag) for p in pngs], fps, options, texts, lines) for tag in ("_L", "_R")][0]
 
     def on_black(a):  # a video has no see-through part
         return a[..., :3] if a.shape[-1] < 4 else a[..., :3] * a[..., 3:]
 
-    P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
+    voices = None
+    if lines:
+        from ..audio.voice.onto_video import mix
+
+        options = dict(options or {})
+        voices = Path(path).with_name(Path(path).stem + "_voices.wav")
+        try:
+            options["video_sound"] = str(mix(lines, len(pngs) / fps, voices, options.get("video_sound", "")))
+        except (OSError, ValueError) as e:
+            raise P.PictureError(f"a line's sound can't be read: {e}") from None
+    try:
+        P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
+    finally:
+        if voices is not None:
+            voices.unlink(missing_ok=True)
     for p in pngs:
         Path(p).unlink(missing_ok=True)
     for d in {Path(p).parent for p in pngs}:
@@ -1568,6 +1584,8 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
                     for e in engine.scene.graph["links"]):
         disp = None  # the line a crack follows is a guide to edit, not a thing in the picture
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():  # simulated hair
+        if name in (snap.characters or {}):  # a character's own: _characters draws all of it
+            continue
         st = strands_from_segments(segs, name=name)
         if st is not None:
             shot.strands.append(st)
@@ -1758,7 +1776,7 @@ def worker_main(argv: list[str]) -> int:
                 res.pop(k, None)
             if job.get("video"):  # the last frame of a video: put it together
                 v = job["video"]
-                res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"))
+                res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"), v.get("lines", ()))
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1

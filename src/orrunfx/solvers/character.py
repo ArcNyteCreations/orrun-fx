@@ -507,6 +507,10 @@ class _Run:
     near: np.ndarray | None = None  # (V, K) sheet particles that carry each body vertex (sheet skins only)
     near_w: np.ndarray | None = None  # (V, K) their weights
     splat_order: np.ndarray | None = None  # Z-order of the posed splats (splat_store), found once
+    face: Any = None  # character.face.Face of a package that has one
+    face_now: np.ndarray | None = None  # this frame's moves of its points, on top of the skinned skeleton (world axes)
+    face_before: np.ndarray | None = None  # the frame before's
+    hair: Any = None  # character.hairdo.Mover of a person
 
 
 SHEET_NEIGHBOURS = 4
@@ -616,6 +620,8 @@ class CharacterSolver:
     def build(self, scene: Scene, device: str) -> None:
         from splatchar.flesh.solver import FleshSettings, FleshSolver
 
+        from ..character.face import find as find_face
+
         self.fps = float(scene.settings.fps)
         self._solid: list = []
         self.device = device
@@ -636,7 +642,7 @@ class CharacterSolver:
                 settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
                 sol = FleshSolver(settings)
                 sol.build(ch, device, sheet=getattr(ch, "sheet", None))
-            run = _Run(c, ch, sol, offset=np.asarray(c.position, float))
+            run = _Run(c, ch, sol, offset=np.asarray(c.position, float), face=find_face(c.package))
             from ..scene.usd_character import triangulate
 
             run.triangles = triangulate(ch.body.face_counts, ch.body.face_indices)
@@ -644,6 +650,7 @@ class CharacterSolver:
                 _carry_by_sheet(run)
             self._pose(run, 0.0)
             sol.step_frame()  # frame 0: settles on the first pose with no jump
+            self._grow_hair(run, scene.settings.gravity)
             self.runs.append(run)
         self._build_mesh()
 
@@ -756,14 +763,53 @@ class CharacterSolver:
         """What cloth pressed on a character's skin (coupling.body.BodyContact): felt from its next frame on."""
         self._run(contact.name).flesh.press(contact)
 
+    def _grow_hair(self, run: _Run, gravity) -> None:
+        from ..character import hairdo
+
+        c = run.obj
+        got = hairdo.grow(c.package, c.hairstyle) if run.face is not None else None
+        if got is None:
+            return
+        run.hair = hairdo.Mover(got, run.ch.skeleton.bind[self._head(run)], self.fps, gravity, self.device)
+        run.hair.start(run.world[self._head(run)])
+
+    @staticmethod
+    def _head(run: _Run) -> int:
+        return list(run.ch.skeleton.joints).index("c_head")
+
+    def hair(self, name: str):
+        """The character's hair, brows and lashes now (``character.hairdo.HairPose``), or None."""
+        run = self._run(name)
+        if run.hair is None:
+            return None
+        return run.hair.pose(run.world[self._head(run)], self.skin_mesh(name)[0] - run.offset, run.ch.body.points, run.offset)
+
+    @staticmethod
+    def _with_face(run: _Run, points: np.ndarray, part: float = 1.0) -> np.ndarray:
+        """The skin with this frame's face on it (``part`` of the way from the last frame's)."""
+        if run.face_now is None and (part >= 1.0 or run.face_before is None):
+            return points
+        out = np.array(points)
+        for move, k in ((run.face_now, part), (run.face_before, 1.0 - part)):
+            if move is not None and k > 0.0:
+                out[run.face.ids] += (k * move).astype(out.dtype)
+        return out
+
     def _pose(self, run: _Run, t: float) -> None:
         from splatchar.flesh.pose import world_from_spec
+
+        from ..character.face import plays, turned, weights_at
 
         world = world_from_spec(run.ch, pose_at(run.obj, t))
         root = root_at(run.obj, t)
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
+        run.face_before, run.face_now = run.face_now, None
+        if run.face is not None and plays(run.obj):
+            w = weights_at(run.obj, run.face, t)
+            if w.any():
+                run.face_now = turned(run.face, run.face.moves(w), run.ch.body, run.ch.skeleton, run.world)
         if run.obj.tier == "tissue":
             self._boxes_now(run)
 
@@ -782,12 +828,16 @@ class CharacterSolver:
                     live.step()
                     if live.sub == 0:
                         run.frame = live.frame
+                        if run.hair is not None:
+                            run.hair.step(run.world[self._head(run)])
                         moved = True
                 continue
             while run.frame < target:
                 run.frame += 1
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
+                if run.hair is not None:
+                    run.hair.step(run.world[self._head(run)])
                 moved = True
         if moved:
             self._refit()
@@ -810,14 +860,15 @@ class CharacterSolver:
     def _skin_between(self, run: _Run, t: float) -> np.ndarray:
         """The skin mesh ``t`` of the way from the last frame's rig to this one's."""
         if run.near is None:
-            return run.flesh.points() + run.offset
+            return self._with_face(run, run.flesh.points() + run.offset, t)
         f = run.flesh
         a0, a1 = f.anchor0.numpy().astype(float), f.anchor1.numpy().astype(float)
         moved = f.points() - f.origin - ((1.0 - t) * a0 + t * a1)
         base = self._skinned_body(run, run.world)
         if t < 1.0 and run.world_before is not None:
             base = (1.0 - t) * self._skinned_body(run, run.world_before) + t * base
-        return base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset
+        out = base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset
+        return self._with_face(run, out, t)
 
     @staticmethod
     def _skinned_body(run: _Run, world) -> np.ndarray:
@@ -922,6 +973,8 @@ class CharacterSolver:
             run.frame = 0
             self._pose(run, 0.0)
             run.flesh.step_frame()
+            if run.hair is not None:
+                run.hair.start(run.world[self._head(run)])
         if self.pressed:
             self.pressed.clear()
             self.press_skins()
@@ -934,6 +987,8 @@ class CharacterSolver:
     def skin(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         """Posed skin points and normals (P, 3) of one character, world space, metres."""
         run = self._run(name)
+        if run.near is None:
+            return self._with_face(run, run.flesh.points() + run.offset), run.flesh.normals()
         return run.flesh.points() + run.offset, run.flesh.normals()
 
     def joints(self, name: str) -> np.ndarray:
@@ -958,10 +1013,11 @@ class CharacterSolver:
         (their offset from the skinned anchors). The Poly track's mesh carried by the sheet replaces that."""
         run = self._run(name)
         if run.near is None:
-            return run.flesh.points() + run.offset, run.triangles
+            return self._with_face(run, run.flesh.points() + run.offset), run.triangles
         base = self._skinned_body(run, run.world)
         moved = run.flesh.points() - run.flesh.anchors()
-        return base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset, run.triangles
+        out = base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset
+        return self._with_face(run, out), run.triangles
 
     def surfels(self, name: str) -> dict[str, np.ndarray]:
         """The character's skin surfels posed on its simulated skin: ``centres`` (N, 3) world metres,
@@ -1058,6 +1114,9 @@ def moves_until(c: Character) -> float:
     from ..anim.keys import frame
 
     last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+    for p, ch in c.channels.items():
+        if p.startswith("face:") and len(channel_parts(ch)[0]) > 1:
+            last = max(last, max(frame(k) for k in channel_parts(ch)[0]) / float(c.fps))
     for ly in getattr(c, "layers", None) or []:
         for ch in () if ly.get("mute") else ly["channels"].values():
             fs = [frame(k) for k in channel_parts(ch)[0]]

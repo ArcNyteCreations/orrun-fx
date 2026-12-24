@@ -25,11 +25,20 @@ import numpy as np
 
 DESIGN_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 CLONE_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+REVISIONS = {DESIGN_MODEL: "5ecdb67327fd37bb2e042aab12ff7391903235d3",  # what the qwen3-tts component fetches
+             CLONE_MODEL: "fd4b254389122332181a7c3db7f27e918eec64e3"}
 _MODELS: dict[str, object] = {}
 
 
 class TTSError(RuntimeError):
     pass
+
+
+def _source(name: str) -> str:
+    """The component's own copy of a model (its pinned files, no network), else the name to look up."""
+    home = os.environ.get("HF_HOME")
+    p = Path(home or "") / "hub" / f"models--{name.replace('/', '--')}" / "snapshots" / REVISIONS.get(name, "-")
+    return str(p) if home and p.is_dir() else name
 
 
 def _model(name: str):
@@ -40,7 +49,7 @@ def _model(name: str):
         except ImportError as e:
             raise TTSError("Qwen3-TTS is not installed: pip install qwen-tts (needs a CUDA GPU)") from e
         kw = {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
-        _MODELS[name] = Qwen3TTSModel.from_pretrained(name, **kw)
+        _MODELS[name] = Qwen3TTSModel.from_pretrained(_source(name), **kw)
     return _MODELS[name]
 
 
@@ -77,7 +86,7 @@ def _external(model: str, method: str, args: dict, timeout: float = 1800) -> tup
 
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "line.wav"
-        job = {"model": model, "method": method, "args": args, "out": str(out)}
+        job = {"model": _source(model), "method": method, "args": args, "out": str(out)}
         res = subprocess.run([py, "-c", _RUNNER, json.dumps(job)], capture_output=True, text=True, timeout=timeout,
                              check=False)
         if res.returncode != 0 or not out.is_file():

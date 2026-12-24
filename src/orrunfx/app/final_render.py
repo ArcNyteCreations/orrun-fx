@@ -32,6 +32,7 @@ from ..core import render_options as RO
 from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
+from ..audio.voice.onto_video import lines_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
@@ -118,7 +119,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
     for m in getattr(viewport, "overlay_effects", ()):
         _display_mesh(shot, m)
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
-        if name not in shot.hidden:
+        if name not in shot.hidden and name not in (snap.characters or {}):  # (a character brings its own)
             st = O.strands_from_segments(segs, name=name)
             if st is not None:
                 shot.strands.append(st)
@@ -302,7 +303,8 @@ class FinalRender(QObject):
                     more["files"] = files
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
-                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}
+                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps),
+                                     "lines": lines_of(scene, [f for _, f in pairs])}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
                 O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})

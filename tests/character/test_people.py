@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""People who stand, look and talk (docs/plans/talking-character.md): who they are, always dressed under 18, the face, the gaze,
+the hair and the line in the video."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from orrunfx.character import face as F
+from orrunfx.character import hairdo as H
+from orrunfx.character import person as P
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.hair.field import MeshSurface
+
+
+@pytest.fixture(scope="module")
+def girl(tmp_path_factory):
+    """(package, its Dressed mesh, joint places) of a ten year old."""
+    out = tmp_path_factory.mktemp("people")
+    got = {}
+    real = P.dress_up
+
+    def spy(coarse, W, names, joints, clothed):
+        got.update(mesh=real(coarse, W, names, joints, clothed), joints=joints)
+        return got["mesh"]
+
+    P.dress_up = spy
+    try:
+        package, report = P.build("Girl", P.Spec(age=10), out, look=False)
+    finally:
+        P.dress_up = real
+    assert report["fit_p90_mm"] < 2.0
+    return package, got["mesh"], got["joints"]
+
+
+@pytest.fixture
+def scene(girl):
+    e = Engine()
+    e.create_object("character", "Girl", package=girl[0], tier="far", output="mesh")
+    return e
+
+
+# -- who ------------------------------------------------------------------------------------------------------------
+def test_under_18_is_always_dressed():
+    for age in (1, 5, 10, 14, 17, 17.99):
+        with pytest.raises(ValueError, match="always wears"):
+            P.Spec(age=age, base_layer=False)
+    P.Spec(age=18, base_layer=False)
+    e = Engine()
+    with pytest.raises(CommandError, match="always wears"):
+        e.new_person("Kid", age=12, base_layer=False)
+    assert not e.scene.characters
+
+
+def test_no_skin_under_the_clothes(girl):
+    """Nothing of the trunk, hips or upper legs is in the package as skin: the cloth is all there is."""
+    _package, m, j = girl
+    skin = m.points[np.unique(m.tris[m.material == P.MATERIALS.index("skin")])]
+    hip, knee, shoulder = (j[n] for n in ("l_upleg", "l_lowleg", "l_uparm"))
+    low, high = hip[2] - 0.25 * (hip[2] - knee[2]), shoulder[2] - 0.02
+    trunk = (skin[:, 2] > low) & (skin[:, 2] < high) & (np.abs(skin[:, 0]) < 0.9 * abs(shoulder[0]))
+    assert not trunk.any()
+
+
+@pytest.mark.parametrize("sex", P.SEXES)
+def test_grows_up(sex):
+    tall = [np.ptp(P.shape(P.Spec(age=a, sex=sex))[P.part_points("body"), 2]) for a in (2, 6, 10, 14, 20)]
+    assert all(b > a for a, b in zip(tall, tall[1:], strict=False))
+    assert 1.1 < tall[2] < 1.5 and 1.5 < tall[-1] < 1.95
+
+
+def test_the_data_leaves_intimate_shapes_out():
+    d = P.data()
+    names = " ".join(str(n) for k in d if k.endswith("names") for n in d[k]) + " ".join(d["mask"])
+    assert not any(w in names.lower() for w in ("genital", "nipple", "breast", "penis", "areola", "buttock"))
+
+
+# -- the face ---------------------------------------------------------------------------------------------------------
+def test_lids_close_over_the_eyes(girl):
+    face = F.find(girl[0])
+    moved = face.rest + face.moves(face.vector({"eyeBlinkLeft": 1.0, "eyeBlinkRight": 1.0}))
+    for (_ids, centre, lids, _least), (_i, _c, radius) in zip(face.eyes, girl[1].eyes, strict=True):
+        was = np.linalg.norm(face.rest[lids] - centre, axis=1)  # (the corners of the eye touch it to begin with)
+        assert (np.linalg.norm(moved[lids] - centre, axis=1) >= np.minimum(was, radius) - 1e-4).all()
+
+
+def test_shapes_stay_on_their_side(girl):
+    face = F.find(girl[0])
+    for n in ("eyeBlinkLeft", "mouthSmileLeft", "browDownLeft"):
+        d = np.linalg.norm(face.moves(face.vector({n: 1.0})), axis=1)
+        assert d.max() > 1e-3
+        assert np.average(face.rest[:, 0], weights=d) > 0.005  # the person's left is +X
+
+
+def test_look_at_lands_on_the_target(scene):
+    scene.character_motion("Girl", seconds=2)
+    got = scene.character_look_at("Girl", [0.5, -3.0, 2.2], frame=10, seconds=0.5)
+    assert got["short_by"] < 1.0
+    assert 0 < got["head_turn"][1] < got["gaze"][1]  # the eyes do the rest
+    with pytest.raises(CommandError):
+        scene.character_look_at("Girl", [0.0, 5.0, 1.0], frame=10)  # behind them
+
+
+def test_expression_and_blink_are_undo_steps(scene):
+    scene.face_expression("Girl", "smile", frame=10)
+    assert scene.character_face("Girl", 10)["shapes"]["mouthSmileLeft"] == pytest.approx(0.55, abs=1e-3)
+    scene.face_blink("Girl", 0, 100, at=[50])
+    assert max(scene.character_face("Girl", f)["shapes"].get("eyeBlinkLeft", 0) for f in (49, 50, 51, 52)) > 0.9
+    scene.undo()
+    assert "blinks" not in scene.character_face("Girl", 50)["layers"]
+
+
+# -- hair ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("style", list(H.STYLES))
+def test_hair_grows_on_the_scalp_and_off_the_face(girl, style):
+    h = H.grow(girl[0], {"style": style, "count": 4000})
+    m = H.marks_of(P.shape(P.Spec(age=10)))
+    assert H.on_scalp(h.roots, m).min() > 0
+    rel = (h.guides - m.eye) / [m.half, 1, 1]
+    before = (np.abs(rel[..., 0]) < 1.5) & (rel[..., 1] < 0.0) & (h.guides[..., 2] < m.brow)
+    assert not before.any()
+    d, _n, _p = MeshSurface(*h.surface).query(h.guides.reshape(-1, 3))
+    assert np.quantile(d, 0.01) > -2e-3  # not inside the head
+
+
+def test_hair_settings_are_checked(scene):
+    assert scene.character_hair("Girl", "bob", "black", {"wave": 0.5})["hair"]["melanin"] == H.COLOURS["black"][0]
+    assert scene.character_hair("Girl", "bob")["hair"]["wave"] == 0.5  # kept
+    for bad in ({"length": 9}, {"curls": 1}, {"count": "many"}):
+        with pytest.raises(CommandError):
+            scene.character_hair("Girl", "bob", settings=bad)
+    with pytest.raises(CommandError):
+        scene.character_hair("Girl", "mohawk")
+    scene.character_hair("Girl", "none")
+    assert scene.scene.characters[0].hairstyle == {}
+
+
+def test_hair_brows_and_lashes_follow_the_head_and_lids(girl):
+    from splatchar.package import read_character
+
+    h = H.grow(girl[0], {"style": "bob", "count": 2000})
+    ch = read_character(girl[0])
+    rest = np.asarray(ch.body.points, float)
+    bind = ch.skeleton.bind[list(ch.skeleton.joints).index("c_head")]
+    mover = H.Mover(h, bind, 24.0, (0, 0, -9.81), "cpu")
+    mover.start(bind)
+    still = mover.pose(bind, rest, rest, np.zeros(3))
+    assert np.abs(still.face - h.face).max() < 1e-6
+    assert np.linalg.norm(still.guides, axis=2).max() < 0.05  # it holds its shape
+    turn = np.eye(4)
+    turn[:3, :3] = [[0.94, -0.342, 0], [0.342, 0.94, 0], [0, 0, 1]]
+    for _ in range(24):
+        mover.step(turn @ bind)
+    moved = rest @ turn[:3, :3].T
+    pose = mover.pose(turn @ bind, moved, rest, np.zeros(3))
+    assert np.allclose(pose.face, h.face @ turn[:3, :3].T, atol=2e-3)
+    root = pose.hairs()[:, 0]
+    assert np.allclose(root, h.roots @ turn[:3, :3].T, atol=2e-3)
+    s = pose.strands("Girl")
+    assert len(s) == 2000 + len(h.face) and s.name == "Girl"
+    seg, rgb = pose.segments(500)
+    assert len(seg) == 2 * len(rgb)
+
+
+# -- the line in the video ------------------------------------------------------------------------------------------------
+def _tone(path, seconds=0.5, rate=24_000):
+    from orrunfx.audio import wav
+
+    return wav.write(path, 0.5 * np.sin(2 * np.pi * 440 * np.arange(int(seconds * rate)) / rate), rate, 24)
+
+
+def test_a_line_sounds_at_its_frame(scene, tmp_path):
+    from orrunfx.audio import wav
+    from orrunfx.audio.voice.onto_video import RATE, lines_of, mix
+
+    c = scene.scene.characters[0]
+    c.speech = [{"name": "line 1", "sound": str(_tone(tmp_path / "a.wav")), "start": 12.0, "volume": 1.0, "text": ""}]
+    fps = scene.scene.settings.fps
+    c.fps = fps
+    got = lines_of(scene.scene, range(0, 48))
+    assert got[0][1] == pytest.approx(12 / fps)
+    x, rate = wav.read(mix(got, 48 / fps, tmp_path / "mix.wav"))
+    assert rate == RATE and len(x) == round(48 / fps * RATE)
+    loud = np.flatnonzero(np.abs(x[:, 0]) > 0.05)
+    assert loud[0] / RATE == pytest.approx(12 / fps, abs=0.5 / fps)
+    # a video that starts inside the line hears the rest of it
+    late = lines_of(scene.scene, range(18, 48))
+    x, _ = wav.read(mix(late, 30 / fps, tmp_path / "late.wav"))
+    assert np.flatnonzero(np.abs(x[:, 0]) > 0.05)[0] < 100
+    c.layers = [{"name": "line 1", "mode": "add", "weight": 1.0, "mute": True, "channels": {}}]
+    assert lines_of(scene.scene, range(48)) == []
+
+
+def test_the_video_has_the_line(scene, tmp_path):
+    av = pytest.importorskip("av")
+    from orrunfx.audio.voice.onto_video import lines_of
+    from orrunfx.render.orrun import _write_png, join_video
+
+    c = scene.scene.characters[0]
+    c.speech = [{"name": "line 1", "sound": str(_tone(tmp_path / "a.wav")), "start": 12.0, "volume": 1.0, "text": ""}]
+    pngs = []
+    for i in range(36):
+        pngs.append(str(tmp_path / f"{i:04d}.png"))
+        _write_png(pngs[-1], np.full((64, 64, 3), 0.2), 0.0, "Standard")
+    fps = float(scene.scene.settings.fps)
+    out = join_video(tmp_path / "clip.mp4", pngs, fps, {}, lines=lines_of(scene.scene, range(36)))
+    assert not (tmp_path / "clip_voices.wav").exists()
+    with av.open(out) as f:
+        x = np.concatenate([a.to_ndarray()[0] for a in f.decode(audio=0)])
+        rate = f.streams.audio[0].codec_context.sample_rate
+    assert np.flatnonzero(np.abs(x) > 0.05)[0] / rate == pytest.approx(12 / fps, abs=1.5 / fps)
+
+
+def test_speech_and_hair_are_saved(scene, tmp_path):
+    scene.character_hair("Girl", "short", "red")
+    c = scene.scene.characters[0]
+    c.speech = [{"name": "line 1", "sound": "a.wav", "start": 3.0, "volume": 1.0, "text": "Hi"}]
+    scene.save_scene(str(tmp_path / "s.orrun"))
+    e = Engine()
+    e.load_scene(str(tmp_path / "s.orrun"))
+    again = e.scene.characters[0]
+    assert again.speech == c.speech and again.hairstyle == c.hairstyle
+    assert json.dumps(again.hairstyle)

@@ -444,10 +444,12 @@ class RenderCommands:
         for t, clip in enumerate(clips):
             last = rows[t][-1]
             if clip is not None:
+                from ..audio.voice.onto_video import lines_of
                 from ..render.picture import PictureError
 
                 try:
-                    last["video"] = O.join_video(clip, stills[t], float(self.scene.settings.fps), g)
+                    last["video"] = O.join_video(clip, stills[t], float(self.scene.settings.fps), g,
+                                                 lines=lines_of(self.scene, [f for _, f in pairs]))
                 except PictureError as e:
                     raise CommandError(str(e)) from None
             n = len(rows[t])

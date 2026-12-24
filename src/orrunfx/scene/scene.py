@@ -699,6 +699,11 @@ class Character:
     layers: list[dict] = field(default_factory=list)
     contacts: list[dict] = field(default_factory=list)
     live: list[dict] = field(default_factory=list)
+    # format 35 (docs/plans/talking-character.md): lines the character says, [{name, sound (a WAV), start (frame at
+    # ``fps``), volume, text}]; the face that goes with one is the layer of the same name
+    speech: list[dict] = field(default_factory=list)
+    # and the hair on a person's head, as numbers (character.hairdo.settings_of); {}: none
+    hairstyle: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -727,6 +732,7 @@ class Character:
 
                 f = float(value) / old
                 object.__setattr__(self, "layers", AL.rescale(self.layers, f))
+                object.__setattr__(self, "speech", [dict(x, start=x["start"] * f) for x in self.speech])
                 for n in ("contacts", "live"):
                     object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
                                                  for x in getattr(self, n)])  # fmt: skip

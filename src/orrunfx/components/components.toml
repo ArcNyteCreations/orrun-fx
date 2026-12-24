@@ -167,11 +167,10 @@ modules = ["orrunfx.components.python_tool"]
 [[component]]
 id = "qwen3-tts"
 name = "Qwen3-TTS (voice design and cloning)"
-purpose = "Speaks background characters' lines, and designs reference voices for creatures."
-group = "Film audio"
+purpose = "Speaks characters' lines in a voice made up from your description, and designs reference voices for creatures."
+group = "Characters"
 product = "orrun-fx"
 required = false
-hidden = "paused with the film-audio work; its Hugging Face requirements are not pinned yet (backlog B12)"
 version = "qwen-tts 0.1.1, 1.7B models"
 licence = "Apache-2.0"
 licence_url = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base"
@@ -182,12 +181,56 @@ source = "python-tool"
 python = "3.12"
 packages = ["qwen-tts==0.1.1", "torch", "torchaudio"]
 torch_backend = "cu128"
-hf = [{ repo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign" }, { repo = "Qwen/Qwen3-TTS-12Hz-1.7B-Base" }]
+hf = [{ repo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", revision = "5ecdb67327fd37bb2e042aab12ff7391903235d3" }, { repo = "Qwen/Qwen3-TTS-12Hz-1.7B-Base", revision = "fd4b254389122332181a7c3db7f27e918eec64e3" }]
 approx_size = 12_000_000_000
 dest = "{components}/qwen3-tts"
 env = { ORRUNFX_TTS_PYTHON = "{venv_python}", HF_HOME = "{hf_home}" }
 modules = ["orrunfx.audio.voice.tts"]
 pins = { "orrunfx.audio.voice.tts:DESIGN_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "orrunfx.audio.voice.tts:CLONE_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-Base" }
+
+[[component]]
+id = "audio2face"
+name = "Audio2Face-3D (NVIDIA)"
+purpose = "Lip sync: moves a character's face to a spoken line. Runs on the processor."
+group = "Characters"
+product = "orrun-fx"
+required = false
+version = "3.0"
+licence = "NVIDIA Open Model License"
+licence_url = "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/"
+homepage = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0"
+redistribute = true
+bundle = false
+accept_licence = true
+source = "url"
+dest = "{components}/audio2face"
+env = { ORRUNFX_A2F_DIR = "{dest}" }
+modules = ["orrunfx.audio.voice.lipsync"]
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/network.onnx"
+sha256 = "db47c2701ca849de443c9e9f25657210f829a74fc458ee6fed603a8a501253a8"
+size = 724844664
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/bs_skin_Claire.npz"
+sha256 = "bcb1fde2c7384fe9ec3cf9932b0fdeeda01fe4a1e42bba3817bba14e7f1716d3"
+size = 15297809
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/bs_skin_config_Claire.json"
+sha256 = "e2b508c5d17f1fb01c3a5b0292072d09e66e8c55bc23fcbe0c9aee8f8eae1713"
+size = 4667
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/model_data_Claire.npz"
+sha256 = "4f05331263fa609321335e55c20922f4d6709d33160d368c3b537f019429ea4f"
+size = 972958
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/README.md"
+sha256 = "cb824ad69b31f99e91f7f9b93ff0c19b5f00f296fdf0834ed359bb6191925905"
+size = 11146
 
 [[component]]
 id = "humaneness-vc"
