@@ -60,13 +60,23 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/src
         run: for i in 1 2 3; do python -m orrunfx.components.cli install oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+      - name: The machine
+        # GitHub's machines have several processor types, and Mesa reads back only what the same type compiled
+        id: machine
+        run: |
+          echo "cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9\n' '-')" | tee -a "$GITHUB_OUTPUT"
+      - name: More swap
+        # one live view test and three shader compiles take over 16 GB at times, and a machine out of memory is shut down
+        run: |
+          sudo fallocate -l 8G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
+          free -m
       - name: Compiled shaders of earlier runs
         # Mesa keys a compiled program by its code, so an old cache can't give a wrong picture
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/mesa_shader_cache
-          key: renderer-tests-v1-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: renderer-tests-v1-${{ matrix.part }}-
+          key: renderer-tests-v2-${{ matrix.part }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: renderer-tests-v2-${{ matrix.part }}-${{ steps.machine.outputs.cpu }}-
       - name: Tests
         env:
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
@@ -78,4 +88,4 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/mesa_shader_cache
-          key: renderer-tests-v1-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: renderer-tests-v2-${{ matrix.part }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}-${{ github.run_attempt }}
