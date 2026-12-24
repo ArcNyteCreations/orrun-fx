@@ -170,7 +170,7 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
     standing = clip == "idle" and "stand" in item
     name = item["stand"] if standing else clip
     doc = read(file, fps=_rate(file, name), **({"clip": name} if name else {}))
-    once = not close(doc, 15 if clip.lower().startswith("idle") else 4, clip.lower().startswith("idle"))
+    once = clip.lower() == "death" or not close(doc, 15 if clip.lower().startswith("idle") else 4, clip.lower().startswith("idle"))
     if standing:
         stand(doc)
     if parts:
