@@ -24,7 +24,6 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPixmap,
-    QShowEvent,
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
@@ -40,7 +39,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.places import PLACES
 from .icons import icon
 from .theme import TOKENS
 
@@ -50,7 +48,6 @@ FOCUS = (("fx", "Effects", "Layout", None),
          ("splat", "Splat characters", "Splat", "pipe.splat"),
          ("all", "All of it", "Layout", None))  # fmt: skip
 MAX_RECENT = 6
-PLACE_SIZE = (84, 56)  # a place's picture, pixels
 DOCS = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/docs/"
 LEARN = (("Quick start", DOCS + "../README.md"), ("AI agents (optional)", DOCS + "AGENTS.md"),
          ("Interface and shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
@@ -221,36 +218,6 @@ class _RecentTile(QToolButton):
         self.setCursor(Qt.PointingHandCursor)
 
 
-class _PlaceTile(QToolButton):
-    """A finished scene to start from, with its Library picture."""
-
-    def __init__(self, key: str, label: str, about: str):
-        from ..library.sources import PICTURES
-
-        super().__init__()
-        self.setObjectName("recentTile")
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.setIconSize(QSize(*PLACE_SIZE))
-        pm = QPixmap(str(PICTURES / "start" / f"{key}.jpg"))
-        if not pm.isNull():
-            pm = pm.scaled(*PLACE_SIZE, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-            self.setIcon(pm.copy(0, 0, *PLACE_SIZE))
-        words = label.split()  # on two lines: five tiles stand beside each other
-        half = (len(words) + 1) // 2
-        self.lines = [t for t in (" ".join(words[:half]), " ".join(words[half:])) if t]
-        self.setText("\n".join(self.lines))
-        self.setToolTip(f"{label}: {about}")
-        self.setAccessibleName(label)
-        self.setFixedSize(PLACE_SIZE[0] + 10, PLACE_SIZE[1] + 2 * self.fontMetrics().lineSpacing() + 24)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def showEvent(self, e: QShowEvent) -> None:
-        """With a wide font a line is cut with dots, never by the tile's edge (the whole name is in the tooltip)."""
-        m = self.fontMetrics()
-        self.setText("\n".join(m.elidedText(t, Qt.TextElideMode.ElideRight, self.width() - 6) for t in self.lines))
-        super().showEvent(e)
-
-
 class StartScreen(QWidget):
     """Overlay over the main window. Signals carry what the user picked; the window acts on them."""
 
@@ -276,7 +243,7 @@ class StartScreen(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.card = _Card(self)
         self.card.setObjectName("startCard")
-        self.card.setFixedSize(1020, 650)
+        self.card.setFixedSize(980, 650)
         outer = QVBoxLayout(self.card)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -288,15 +255,13 @@ class StartScreen(QWidget):
 
         # -- new
         col_w, col = self._column("New scene", 250)
-        self.new_buttons: dict[str, QPushButton | QToolButton] = {}
+        self.new_buttons: dict[str, QPushButton] = {}
         b = self._item("Empty scene", "file_new", "Ctrl+N", primary=True)
         b.clicked.connect(lambda: self._pick(self.newScene.emit))
         col.addWidget(b)
         self.new_buttons["empty"] = b
         self.first = b
         for key, label, desc in presets:
-            if key in PLACES:  # a picture in the middle column
-                continue
             b = self._item(label, "preset", "")
             b.setToolTip(desc)
             b.clicked.connect(lambda _=False, k=key: self._pick(lambda: self.presetPicked.emit(k)))
@@ -313,21 +278,8 @@ class StartScreen(QWidget):
         col.addStretch(1)
         body.addWidget(col_w)
 
-        # -- places + recent + focus
-        mid_w, mid = self._column("Start from a finished place", 0, divider=True)
-        row = QHBoxLayout()
-        row.setSpacing(4)
-        for key, label, desc in presets:
-            if key not in PLACES:
-                continue
-            t = _PlaceTile(key, label, desc)
-            t.clicked.connect(lambda _=False, k=key: self._pick(lambda: self.presetPicked.emit(k)))
-            row.addWidget(t)
-            self.new_buttons[key] = t
-        row.addStretch(1)
-        mid.addLayout(row)
-        mid.addSpacing(8)
-        mid.addWidget(self._heading("Recent"))
+        # -- recent + focus
+        mid_w, mid = self._column("Recent", 0, divider=True)
         self.recent_tiles: list[_RecentTile] = []
         grid = QGridLayout()
         grid.setSpacing(12)

@@ -71,29 +71,6 @@ def test_picking_a_template_loads_it_and_closes(app, tmp_path):
         w.close()
 
 
-def test_places_are_picture_tiles_that_open(app, tmp_path):
-    """The finished places stand in the card with their pictures, whole and beside the recent scenes; a click opens one."""
-    from orrunfx.core.places import PLACES
-
-    w = make(app, ini(tmp_path))
-    try:
-        scr = w.show_start_screen(checks=CHECKS)
-        app.processEvents()
-        for key in PLACES:
-            t = scr.new_buttons[key]
-            assert t.isVisible() and not t.icon().isNull() and PLACES[key].label in t.toolTip()
-            assert scr.card.rect().contains(t.mapTo(scr.card, t.rect().bottomRight()))
-            wide = t.fontMetrics().horizontalAdvance
-            assert max(map(wide, t.text().split("\n"))) <= t.width(), key  # nothing runs over the edge
-            if max(map(wide, t.lines)) <= t.width() - 6:  # Windows test machines draw in a font too wide for this
-                assert " ".join(t.text().split()) == PLACES[key].label  # the whole name shows
-        scr.new_buttons["cottage_interior"].click()
-        app.processEvents()
-        assert not scr.isVisible() and w.preset == "cottage_interior" and "hearth" in w.engine.scene.graph["nodes"]
-    finally:
-        w.close()
-
-
 def test_escape_and_click_outside_close_it(app, tmp_path):
     w = make(app, ini(tmp_path))
     try:
@@ -135,7 +112,7 @@ def test_show_at_startup_can_be_turned_off(app, tmp_path):
         w.close()
 
 
-def test_recent_scenes_keep_order_limit_and_thumbnails(app, tmp_path):
+def test_recent_scenes_keep_order_limit_and_thumbnails(tmp_path):
     s = ini(tmp_path)
     pm = QPixmap(64, 40)
     pm.fill(Qt.red)

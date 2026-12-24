@@ -11,8 +11,7 @@ from hypothesis import strategies as st
 
 from orrunfx.core import params as P
 from orrunfx.core import validate as V
-from orrunfx.core.commands import COMMANDS, KINDS, Engine
-from orrunfx.scene.presets import PRESETS  # (the places are big scenes: tests/core/test_places.py)
+from orrunfx.core.commands import COMMANDS, KINDS, PRESETS, Engine
 from orrunfx.scene.scene import Scene
 
 # -- values ---------------------------------------------------------------------------

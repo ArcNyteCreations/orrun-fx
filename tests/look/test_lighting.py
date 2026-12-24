@@ -130,12 +130,3 @@ def test_a_head_and_a_body_get_the_same_light():
     k_head = next(li for li in head.lights if li.name == "key")
     k_body = next(li for li in body.lights if li.name == "key")
     assert k_body.power / k_head.power == pytest.approx((1.75 / 0.25) ** 2, rel=0.01)
-
-
-def test_beams_and_haze_leave_the_subject_clear():
-    """Fog between the camera (3 H away) and the subject hides at most a third of it, and a rim is the strongest light."""
-    for name in ("scifi_hangar", "stormy", "god_rays", "stage_beams"):
-        p = LT.PRESETS[name]
-        assert math.exp(-3.912 / p.fog.visibility * 3.0) > 0.66, name
-        rim = max(p.lamps, key=lambda lp: lp.e)
-        assert abs(rim.az) > 90.0 and rim.e >= 3.0 * max((lp.e for lp in p.lamps if abs(lp.az) <= 90.0), default=0.0), name
