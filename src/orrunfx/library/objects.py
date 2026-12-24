@@ -158,7 +158,7 @@ def capture(engine, names: list[str], files: Path) -> tuple[dict, list[str]]:
     Brick stores are written into ``files``; paths of other files are still the real ones."""
     nodes, held, stores = _roots(engine, names)
     scene, notes = engine.scene, []
-    graph = scene.graph or {"nodes": {}, "links": []}
+    graph: dict[str, Any] = scene.graph or {"nodes": {}, "links": []}
     g = G.Graph(graph)
     made = engine._report["makers"]
     keep = _closure(g, nodes, made)

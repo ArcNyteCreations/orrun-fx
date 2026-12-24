@@ -159,6 +159,9 @@ class LightingCommands:
 
     if TYPE_CHECKING:
         scene: Any
+        _edit: Any
+        _as_one: Any
+        _drop_children: Any
 
         def _checkpoint(self, label: str) -> None: ...
         def _map_proxies(self) -> Any: ...

@@ -26,6 +26,7 @@ def _names(v, what: str) -> list[str]:
 class NetworkEditCommands:
     if TYPE_CHECKING:  # provided by core.commands.Engine
         scene: Any
+        _delete_nodes_letting_go: Any
 
         def _edit(self, *a: Any, **k: Any) -> Any: ...
 

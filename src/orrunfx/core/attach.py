@@ -457,7 +457,7 @@ def _moves(g, name: str, seen: set[str]) -> bool:
 # -- cameras and lamps ---------------------------------------------------------------------------------------------------
 def carry_camera(cam: dict | None, scene, name: str, frame: float, motion=None) -> dict | None:
     """A camera's picture settings, carried by what the camera hangs on."""
-    data = getattr(scene, "graph", None)
+    data = getattr(scene, "graph", None) or {}
     if not cam or not name or name not in attached(data):
         return cam
     x, R, _ = split(Places(data, scene, frame, motion).carried(name))
@@ -558,14 +558,14 @@ def known_before(scene, data: dict, name: str, seen: frozenset = frozenset()) ->
 
 def needs_motion(scene) -> bool:
     """Whether something hangs on what the simulation moves."""
-    data = getattr(scene, "graph", None)
+    data = getattr(scene, "graph", None) or {}
     return any(not known_before(scene, data, k) for k in attached(data))
 
 
 def for_sim(scene):
     """The scene a simulation is built from: what hangs on something gets its path as keys. The same object when nothing that
     the simulation holds is attached."""
-    data = getattr(scene, "graph", None)
+    data = getattr(scene, "graph", None) or {}
     on = attached(data)
     if not on:
         return scene
@@ -660,7 +660,7 @@ def _keyframes(path, fps: float, own) -> list:
         r = _near(_euler(Q), r)
         if len(out) > 1 and out[-1].position == out[-2].position == tuple(float(v) for v in p) and np.allclose([out[-1].rotation, out[-2].rotation], [r, r]):
             out.pop()  # it stands still: two keys hold it
-        out.append(Keyframe(f / fps, tuple(float(v) for v in p), tuple(float(v) for v in r)))
+        out.append(Keyframe(f / fps, (float(p[0]), float(p[1]), float(p[2])), (float(r[0]), float(r[1]), float(r[2]))))
     return out
 
 
