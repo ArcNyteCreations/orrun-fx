@@ -300,6 +300,9 @@ MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 
 # The face's unevenness 1 to 7 mm across at definition 1: how far ln melanin and ln blood swing, the median of forehead, cheek,
 # nose and chin on three scanned heads. The heads differ by 2 to 3 times.
 FACE_FINE = {"melanin_1200um": 0.276, "melanin_3mm": 0.201, "blood_1200um": 0.211, "blood_3mm": 0.22}
+# Lips are "strongly redder" than the skin round them (914 women of four groups, mdedge.com/content/lips-color-characteristics-appear-
+# vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 18 where the face has 11 (15 without).
+LIPS_MM = 0.02
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
 _ROUGH_MEAN = -0.22 * 0.15 - 0.12 * 0.08 + 0.22 * 0.15  # at the film of plain skin
 
@@ -405,6 +408,8 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
         f = much * w["face"] * (1 - w["lips"])
         mel *= np.exp(f * (FACE_FINE["melanin_1200um"] * value_noise(at.p, 0.0012, seed, 8) + FACE_FINE["melanin_3mm"] * value_noise(at.p, 0.003, seed, 9)))
         blood *= np.exp(f * (FACE_FINE["blood_1200um"] * value_noise(at.p, 0.0012, seed, 10) + FACE_FINE["blood_3mm"] * value_noise(at.p, 0.003, seed, 11)))
+    if much > 0:
+        epi += (LIPS_MM - epi) * min(much, 1.0) * w["lips"]
     pad = np.maximum(w["palm"], w["sole"])
     epi *= thick ** (1 - pad)
     mel *= thick**pad
