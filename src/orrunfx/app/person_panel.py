@@ -122,7 +122,7 @@ class PersonPanel(QWidget):
         self._was: dict[str, Any] = {}  # the body as it is
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 4, 8, 4)
-        outer.setSpacing(6)
+        outer.setSpacing(8)
         self.who = QComboBox()
         self.who.setObjectName("personWho")
         self.who.setAccessibleName("Person")
@@ -134,7 +134,7 @@ class PersonPanel(QWidget):
         outer.addWidget(self.note)
         self.tabs = QTabWidget()
         bar = _Tabs()
-        bar.setStyleSheet("font-size: 11px;")
+        bar.setStyleSheet("font-size: 12px;")
         self.tabs.setTabBar(bar)
         self.tabs.setObjectName("personTabs")
         self.tabs.setUsesScrollButtons(False)
@@ -153,8 +153,8 @@ class PersonPanel(QWidget):
     def _page() -> tuple[QWidget, QVBoxLayout]:
         w = QWidget()
         v = QVBoxLayout(w)
-        v.setContentsMargins(0, 6, 4, 6)
-        v.setSpacing(6)
+        v.setContentsMargins(0, 8, 4, 8)
+        v.setSpacing(8)
         return w, v
 
     @staticmethod
@@ -264,7 +264,7 @@ class PersonPanel(QWidget):
         self.sex = self._combo(("female", "male"))
         self._row(g, "Sex", self.sex)
         self.weight, _ = self._slider(g, "Build", "Thin to heavy; the middle is average", 0, 1)
-        self.height_cm = self._spin(0, 230, 0, 1, 0, " cm", "Usual for the age")
+        self.height_cm = self._spin(0, 230, 0, 1, 0, " cm", "Usual")
         self._row(g, "Height", self.height_cm, "At its lowest: what is usual for the age")
         box = PropPanel("Face")
         fg = self._grid()
@@ -310,7 +310,7 @@ class PersonPanel(QWidget):
         v.addLayout(g)
         self.pieces_box = PropPanel("Pieces")
         self.pieces_grid = QGridLayout()
-        self.pieces_grid.setHorizontalSpacing(6)
+        self.pieces_grid.setHorizontalSpacing(4)
         self.pieces_grid.setVerticalSpacing(4)
         self.pieces_grid.setColumnStretch(0, 1)
         self.pieces_box.body_layout.addLayout(self.pieces_grid)
@@ -448,7 +448,7 @@ class PersonPanel(QWidget):
         self.face_page = QWidget()
         fv = QVBoxLayout(self.face_page)
         fv.setContentsMargins(0, 0, 0, 0)
-        fv.setSpacing(6)
+        fv.setSpacing(4)
         g = self._grid()
         self.expression = self._combo()
         self._row(g, "Expression", self.expression, "Holds until the next one; Neutral ends it")
@@ -755,7 +755,7 @@ class PersonPanel(QWidget):
         for n, rgb in self._colours.items():
             menu.addAction(chip(rgb), words(n), lambda n=n: self._colour_piece(piece, n))
         menu.addSeparator()
-        menu.addAction("Another color…", lambda: self._own_colour(piece))
+        menu.addAction("Another Color…", lambda: self._own_colour(piece))
         return menu
 
     def _colour_piece(self, piece: str, colour) -> None:
