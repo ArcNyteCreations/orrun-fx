@@ -14,7 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 from orrunfx.app import theme as T
-from orrunfx.app.main_window import SHADINGS, MainWindow
+from orrunfx.app.main_window import MainWindow, shadings
 from orrunfx.app.stage.components import StageButton
 from orrunfx.app.stage.glass import inset_polygon, l_points, luminance, paint_glass, polygon_path
 from orrunfx.app.stage.hud import halo_text
@@ -151,7 +151,7 @@ def test_the_view_controls_are_bare_and_clear_of_each_other(wide):
         row.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
         clear = sum(QColor.fromRgba(img.pixel(x, y)).alpha() < 8 for x in range(img.width()) for y in range(img.height()))
         assert clear > 0.4 * img.width() * img.height(), f"{row.objectName()} has a background"
-    assert list(st.view_buttons) == [k for k, *_ in SHADINGS]
+    assert list(st.view_buttons) == [k for k, *_ in shadings()]
     assert {"View", "Select", "Add", "Object"} <= set(st.view_menus)
 
 

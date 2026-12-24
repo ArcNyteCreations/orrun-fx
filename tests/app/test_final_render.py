@@ -177,13 +177,19 @@ def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkey
         def _scrub(self, f):
             pass
 
+        def has_frame(self, f):
+            return False
+
+        def frame_at(self, f):
+            return None
+
         def _folder(self, key):
             return "/nowhere"
 
         def notice(self, text, ms):
             raise AssertionError(text)
 
-    def view(_viewport, engine, camera):
+    def view(_viewport, engine, camera, **_):
         shot = FR.O.shot_from_engine(engine)
         shot.camera = camera
         return shot

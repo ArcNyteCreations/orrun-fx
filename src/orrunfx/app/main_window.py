@@ -557,6 +557,7 @@ class MainWindow(QMainWindow):
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
         self.frames: dict[int, Snapshot] = {}
+        self.baked = None  # the last bake's frames (core/baked.py), read from its file as the playhead meets them
         self.pending = 0  # commands sent to the worker and not yet answered
         self._work = ("Working", time.monotonic())  # the running job's name and start, for the status
         self._frame_after: str | None = None  # an added object to bring into view once it lands
@@ -3415,16 +3416,66 @@ class MainWindow(QMainWindow):
             return
         st, n, ck = result.get("status"), result.get("frames", 0), result.get("checkpoint")
         self._baked_frames = int(n or 0)  # the pill says it next to the frames cooked here (judges r12)
+        self._load_baked()
         self._baked_gas = int(result.get("gas_frames", 0) or 0)  # File > Export > Smoke and Fire Sequence
         self._stage_sync()
         again = f" Bake again to carry on from frame {ck}." if ck is not None else " Bake again to start over."
         smoke = " (smoke and fire: File > Export > Smoke and Fire Sequence)" if self._baked_gas else ""
-        text = {"done": f"Baked {n} frames into the scene's cache. File > Export > Cache saves them as a file{smoke}",
+        from ..core.baked import not_kept
+
+        gone = not_kept(self.engine.scene)
+        plays = (f"Playback of a bake leaves out {' and '.join(gone)}: press Reset, then Play, to see it" if gone
+                 else "Play or scrub to see them")
+        text = {"done": f"Baked {n} frames. {plays}. File > Export > Cache saves them as a file{smoke}",
                 "stopped": f"Bake stopped: {result.get('reason', 'memory is low')}. {n} frames are baked.{again}",
                 "crashed": f"The bake crashed (the app is fine). {n} frames are baked.{again}",
                 "cancelled": f"Bake cancelled. {n} frames are baked.{again}",
                 "failed": f"The bake could not run: {result.get('error', 'the sim refused')}"}.get(st, f"Bake: {st}")
         self.notice(text, 12000)
+
+    def _load_baked(self) -> None:
+        """The scene's bake becomes frames to play and scrub: read from its file, one at a time (core/baked.py)."""
+        from ..core.baked import BakedFrames
+
+        self.baked = None
+        rec = self.engine.recorder
+        if not self._baked_frames or rec is None or rec.path is None:
+            return
+        try:
+            baked = BakedFrames(rec.path)
+        except (OSError, ValueError, KeyError) as e:
+            self.notice(f"The baked frames could not be read: {e}", 8000)
+            return
+        if not baked.numbers:
+            return
+        self.baked = baked
+        for f in baked.numbers:  # frames played before the bake: the bake's own take their place
+            self.frames.pop(f, None)
+        self.slider.cached_to = self.last_cooked
+        self.slider.has_cache = True
+        self.slider.update()
+        self._scrub(self.slider.value())
+
+    def has_frame(self, frame: int) -> bool:
+        return frame in self.frames or (self.baked is not None and frame in self.baked)
+
+    def frame_at(self, frame: int) -> Snapshot | None:
+        """A simulated frame, cooked here or baked; None when there is none."""
+        snap = self.frames.get(frame)
+        if snap is None and self.baked is not None and frame in self.baked:
+            try:
+                snap = self.baked.snapshot(self.engine, frame)
+            except (OSError, ValueError, KeyError) as e:
+                self.baked = None
+                self.notice(f"The baked frames could not be read: {e}", 8000)
+                return None
+            self.frames[frame] = snap
+            self.prefs_link.frame_added(frame, snap)
+        return snap
+
+    def frame_numbers(self) -> list[int]:
+        """Every simulated frame there is to show, cooked here or baked."""
+        return sorted({*self.frames, *(self.baked.numbers if self.baked is not None else ())})
 
     def _on_agent_progress(self, done: int, total: int, message: str) -> None:
         self.agent_panel.set_progress(done, total, message)
@@ -3791,6 +3842,7 @@ class MainWindow(QMainWindow):
         self._resim = None
         self._baked_frames = 0
         self._baked_gas = 0
+        self.baked = None
         self.slider.cached_to = 0
         self.slider.has_cache = False
         self.slider.update()
@@ -4812,7 +4864,7 @@ class MainWindow(QMainWindow):
     # -- playback -------------------------------------------------------------------------------
     @property
     def last_cooked(self) -> int:
-        return max(self.frames) if self.frames else 0
+        return max(max(self.frames, default=0), self.baked.last if self.baked is not None else 0)
 
     def step(self, frames: int = 1) -> None:
         """Move the playhead forward, cooking any frames that are not cached yet."""
@@ -4820,7 +4872,7 @@ class MainWindow(QMainWindow):
         if target <= self.slider.value():
             self.stop()
             return
-        if target in self.frames:
+        if self.has_frame(target) or self._nothing_simulated():
             self.slider.setValue(target)
         elif not self.busy or frames > 1:
             self.send("step", frames=target - self.last_cooked)
@@ -4868,6 +4920,10 @@ class MainWindow(QMainWindow):
         self.play_btn.setIcon(icon("play"))
         self._show_rate()
 
+    def _nothing_simulated(self) -> bool:
+        """Only keyed shapes, a moving camera or a still scene: a frame needs no simulating, just showing."""
+        return not self.engine.scene.object_names() and not self.engine.effect_outputs()
+
     def _tick(self):
         cur = self.slider.value()
         nxt = cur + 1
@@ -4877,10 +4933,18 @@ class MainWindow(QMainWindow):
             else:
                 self.stop()
             return
-        if nxt in self.frames:
+        if self.has_frame(nxt) or cur < self.last_cooked:  # (a frame dropped from memory shows the one before it)
             self.slider.setValue(nxt)
             self._count_played_frame()
-        elif not self.busy and cur == self.last_cooked:
+        elif self._nothing_simulated():
+            if self.geo_jobs.idle:  # the shapes of the frame on screen are drawn: on to the next
+                self.slider.setValue(nxt)
+                self._count_played_frame()
+        elif self.busy:
+            return
+        elif cur > self.last_cooked:  # the playhead was put past the simulated frames: play from the last one
+            self.slider.setValue(self.last_cooked)
+        else:
             self.send("step", frames=1)
 
     def _count_played_frame(self) -> None:
@@ -5047,6 +5111,7 @@ class MainWindow(QMainWindow):
             baked = (result.get("baked") if isinstance(result, dict) else None) or {}
             self._baked_frames, self._baked_gas = baked.get("frames", 0), baked.get("gas_frames", 0)
             if self._baked_frames:
+                self._load_baked()
                 self.notice(f"This scene's bake is back: {self._baked_frames} frames", 8000)
         if name in ("load_scene", "new_scene") and getattr(self, "_first_scene", False):
             self._first_scene = False
@@ -5335,7 +5400,7 @@ class MainWindow(QMainWindow):
                 hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
-        self.slider.cached_to = max(self.frames)
+        self.slider.cached_to = self.last_cooked
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
@@ -5386,9 +5451,12 @@ class MainWindow(QMainWindow):
 
     def _scrub(self, frame: int) -> None:
         # scrub through cached frames instantly; nothing is re-simulated
-        cached = [f for f in self.frames if f <= frame]
-        if cached:
-            self._show(self.frames[max(cached)])
+        snap = self.frame_at(frame)
+        if snap is None:
+            cached = [f for f in self.frame_numbers() if f <= frame]
+            snap = self.frame_at(max(cached)) if cached else None
+        if snap is not None:
+            self._show(snap)
 
     def _show(self, snap: Snapshot) -> None:
         self.viewport.set_snapshot(snap)
@@ -5749,7 +5817,7 @@ class MainWindow(QMainWindow):
     def render_animation(self) -> bool:
         """Final render of every cooked frame in the play range (Ctrl+F12)."""
         s = self.slider
-        frames = [f for f in sorted(self.frames) if s.range_in <= f <= s.range_out]
+        frames = [f for f in self.frame_numbers() if s.range_in <= f <= s.range_out]
         if not self.engine.scene.object_names():  # nothing to simulate: the nodes and the camera move on their own
             frames = list(range(int(s.range_in), int(s.range_out) + 1))
         if not frames:
@@ -5806,14 +5874,17 @@ class MainWindow(QMainWindow):
         if not folder:
             return []
         lo, hi = self.slider.range_in, self.slider.range_out
-        frames = [f for f in sorted(self.frames) if lo <= f <= hi]
+        frames = [f for f in self.frame_numbers() if lo <= f <= hi]
         if not frames:
             self.notice("Nothing cooked in the play range yet: press Play or Cook to End first", 6000)
             return []
         Path(folder).mkdir(parents=True, exist_ok=True)
         out, keep = [], self.slider.value()
         for f in frames:
-            self._show(self.frames[f])
+            snap = self.frame_at(f)
+            if snap is None:
+                continue
+            self._show(snap)
             QApplication.processEvents()
             p = str(Path(folder) / f"frame_{f:04d}.png")
             if self.view_thumbnail().save(p):

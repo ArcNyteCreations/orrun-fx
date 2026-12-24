@@ -300,7 +300,7 @@ class ObjectCommands:
             g.data["display"] = new
         return new
 
-    def _channels(self, g: G.Graph, node: str, param: str, at: float) -> np.ndarray:
+    def _object_channels(self, g: G.Graph, node: str, param: str, at: float) -> np.ndarray:
         fps = self.scene.settings.fps
         v = g.nodes[node]["params"][param]
         if isinstance(v, (list, tuple)):
@@ -308,8 +308,8 @@ class ObjectCommands:
         return np.array([g.channel_value(node, param, at, fps)] * 3)
 
     def _apply(self, g: G.Graph, node: str, kind: str, d, dR, s, P, at: float) -> None:
-        t, r, sc = (self._channels(g, node, p, at) for p in ("translate", "rotate", "scale"))
-        piv = self._channels(g, node, "pivot", at) if kind == "geometry" else np.zeros(3)
+        t, r, sc = (self._object_channels(g, node, p, at) for p in ("translate", "rotate", "scale"))
+        piv = self._object_channels(g, node, "pivot", at) if kind == "geometry" else np.zeros(3)
         R = _matrix(r)
         A = R * sc  # its matrix now; p' = piv + t + A (p - piv)
         q = np.linalg.solve(A, P - t - piv)  # the point of the shape that is at the pivot
@@ -363,9 +363,9 @@ class ObjectCommands:
 
     def _place(self, node: str, at: float) -> dict:
         g = G.Graph(self.scene.graph)
-        return {"location": [float(x) for x in self._channels(g, node, "translate", at)],
-                "rotation": [float(x) for x in self._channels(g, node, "rotate", at)],
-                "scale": [float(x) for x in self._channels(g, node, "scale", at)]}
+        return {"location": [float(x) for x in self._object_channels(g, node, "translate", at)],
+                "rotation": [float(x) for x in self._object_channels(g, node, "rotate", at)],
+                "scale": [float(x) for x in self._object_channels(g, node, "scale", at)]}
 
     def _transform_simulated(self, name: str, d, dR, s, P) -> dict:
         """A simulated object starts from its settings: its place, its turn where it has one, its size."""
@@ -468,7 +468,7 @@ class ObjectCommands:
             end = self._transform_node(g, node, kind)
             for p in KEYED[what]:
                 vector = isinstance(g.nodes[end]["params"][p], (list, tuple))
-                v = self._channels(g, end, p, float(frame))
+                v = self._object_channels(g, end, p, float(frame))
                 for c, x in zip([f"{p}.{a}" for a in AXES] if vector else [p], v if vector else v[:1], strict=True):
                     g.set_keyframe(end, c, float(frame), float(x))
             return end

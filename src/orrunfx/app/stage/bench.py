@@ -171,7 +171,7 @@ class Bench:
 # Shipped benches. Verbs not listed are pure Stage: nothing pinned, the object's settings in the sidebar.
 DEFAULT_BENCHES: dict[str, Bench] = {
     "Simulate": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet", "Curves"]], ["Graph"], []),
-    "Terrain": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet"]], ["Graph"], [], page="Build",
+    "Terrain": Bench("bottom", 0.34, [["Graph", "Spreadsheet"]], ["Graph"], [], page="Build",
                      map_card=True),
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
     "Render": Bench(floating=["Timeline"], page="Render"),

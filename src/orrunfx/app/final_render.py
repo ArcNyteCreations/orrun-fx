@@ -39,11 +39,11 @@ def view_camera(viewport) -> O.ShotCamera:
                         float(cam.fov))
 
 
-def neighbour_snaps(frames: dict, frame: int, on: bool) -> tuple:
+def neighbour_snaps(frame_at, frame: int, on: bool) -> tuple:
     """(previous, next) recorded snapshots of ``frame`` for motion blur (None where not recorded or blur is off)."""
     if not on:
         return None, None
-    return frames.get(frame - 1), frames.get(frame + 1)
+    return frame_at(frame - 1), frame_at(frame + 1)
 
 
 def render_look(viewport):
@@ -273,8 +273,8 @@ class FinalRender(QObject):
         notes: set[str] = set()
         try:
             for f in frames or [None]:
-                if f is not None and f in win.frames:  # a scene without a simulation has no cooked frames
-                    win._show(win.frames[f])
+                if f is not None and win.has_frame(f):  # a scene without a simulation has no cooked frames
+                    win._show(win.frame_at(f))
                 try:
                     now = f if f is not None else float(win.slider.value())
                     shot = shot_at(win.viewport, win.engine, cam(now), f)
@@ -284,7 +284,7 @@ class FinalRender(QObject):
                     win.notice(f"Not rendered: {e}", 8000)
                     return False
                 # without a simulation nothing recorded moves, and the frame's own snapshot stands on both sides
-                near = (neighbour_snaps(win.frames, shot.frame, settings.motion_blur) if scene.object_names()
+                near = (neighbour_snaps(win.frame_at, shot.frame, settings.motion_blur) if scene.object_names()
                         else (shot.snap, shot.snap))
                 built, n = O.build_motion_scene(shot, settings.width, settings.height,
                                                 settings.shutter if settings.motion_blur else 0.0, *near)

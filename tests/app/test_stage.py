@@ -426,10 +426,10 @@ def test_window_menu_names_drawers_and_checks_the_open_ones(stage):
     w = stage
     acts = w.drawer_actions
     assert acts["Find"].text() == "Find  (Search Objects)" and acts["Lens"].text() == "Lens  (Properties)"
-    acts["Lens"].trigger()
-    assert "Lens" in w.stage_open and acts["Lens"].isChecked()
-    acts["Lens"].trigger()
-    assert "Lens" not in w.stage_open and not acts["Lens"].isChecked()
+    was = "Lens" in w.stage_open  # the sidebar is open from the start
+    for now in (not was, was):
+        acts["Lens"].trigger()
+        assert ("Lens" in w.stage_open) == now == acts["Lens"].isChecked()
 
 
 def test_ctrl_space_folds_the_drawers_and_back(stage):
