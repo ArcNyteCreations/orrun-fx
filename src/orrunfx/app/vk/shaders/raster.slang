@@ -5,7 +5,8 @@
 //
 // Matrices are row-major float4x4 as numpy writes them (mul(M, v)); view-projections carry Vulkan's 0..1 depth.
 // Every draw binds two blocks: F (the frame: camera, light, Solid's lighting, matcap) and D (this draw).
-// Targets: 0 colour (rgba8 or rgba16f), 1 view-space normal (w: 1 where cavity and outline may read it).
+// Targets: 0 colour (rgba8 or rgba16f), 1 view-space normal (w: 1 where cavity and outline may read it, 0.7 on fine things that
+// get neither).
 
 struct Frame {
     float4x4 view_proj;
@@ -40,13 +41,17 @@ struct Draw {
     uint chunk;  // surfels: records per chunk box
     uint lighting_override;  // 1: flat (X-ray's faint edges, Wire)
     float alpha;  // sprites, surfels: X-ray's share
-    float pad1;
+    float fine;  // meshes, 1: leaves and the like, which get no cavity and no outline
     StructuredBuffer<float3> pos;
     StructuredBuffer<float3> nrm;
     StructuredBuffer<uint> idx;
     StructuredBuffer<float> val;  // inside (rings), or per-sprite value (speed, heat)
     ByteAddressBuffer rec;  // surfels: positions then records
     StructuredBuffer<float4> boxes;  // surfels: chunk boxes lo, hi
+    int copies;  // meshes, 1: drawn at many places: ``place`` has three rows a copy, ``which`` and ``grown`` a value an instance
+    StructuredBuffer<float4> place;
+    StructuredBuffer<uint> which;
+    StructuredBuffer<float> grown;
 };
 ParameterBlock<Draw> D;
 
@@ -151,15 +156,24 @@ struct MeshOut {
 };
 
 [shader("vertex")]
-MeshOut mesh_vs(uint vid : SV_VertexID) { return mesh_vert(vid); }
+MeshOut mesh_vs(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) { return mesh_vert(vid, iid); }
 
-MeshOut mesh_vert(uint vid) {
+MeshOut mesh_vert(uint vid, uint iid) {
     uint k = D.first + vid;
     uint v = D.indexed != 0 ? D.idx[k] : k;
     float4 w = mul(D.model, float4(D.pos[v], 1.0));
     MeshOut o;
-    o.wpos = w.xyz;
     o.n = mul((float3x3)D.model, D.nrm[v]);
+    if (D.copies != 0) {
+        uint c = 3 * D.which[iid];
+        float4 a = D.place[c], b = D.place[c + 1], e = D.place[c + 2];
+        float3 p = w.xyz * D.grown[iid];
+        w = float4(dot(a.xyz, p) + a.w, dot(b.xyz, p) + b.w, dot(e.xyz, p) + e.w, 1.0);
+        // (the way a stretched surface faces is not the stretched way it faced)
+        o.n = float3(dot(cross(b.xyz, e.xyz), o.n), dot(cross(e.xyz, a.xyz), o.n), dot(cross(a.xyz, b.xyz), o.n));
+        o.n *= 1.0 / max(length(o.n), 1e-30);
+    }
+    o.wpos = w.xyz;
     o.inside = D.stripes != 0 ? D.val[v] : 0.0;
     o.rgb = D.base.rgb;
     if (D.stripes == 3) {  // a whole number under 2^24, which a float holds exactly
@@ -188,7 +202,7 @@ Targets mesh_fs(MeshOut i) {
     N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
     float3 Nv = view_normal(N);
     Targets t;
-    t.normal = float4(Nv, 1.0);
+    t.normal = float4(Nv, D.fine > 0.0 ? 0.7 : 1.0);
     int lighting = D.lighting_override != 0 ? 2 : F.lighting;
     if (lighting != 0) {
         t.color = float4(solid_other(lighting, Nv, col), D.base.a);

@@ -105,6 +105,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
+    "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",

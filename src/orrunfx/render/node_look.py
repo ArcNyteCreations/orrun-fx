@@ -54,6 +54,7 @@ NODE_TOKENS = {
     "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
     "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.value": "#b7c4cf", "wire.shader": "#5fe08a",
     "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0", "wire.camera": "#c3a6ff",
+    "wire.plant": "#5cc46a", "wire.climate": "#79b8e8", "wire.own_map": "#c58cff", "wire.scatter_rule": "#d8b36a",
     "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
     # data type stays on the socket shapes and colours at each end
@@ -94,7 +95,7 @@ LODS = ("far", "mid", "near")
 SPREAD = (2.0, 2.4)
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
 FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "value": "mod", "text": "mod", "windows": "geo", "material": "fld", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",
-          "particles": "emi", "effects": "emi", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair", "camera": "mod",
+          "particles": "emi", "effects": "emi", "plants": "geo", "scatter": "geo", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair", "camera": "mod",
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
                "out": "Output"}
@@ -410,7 +411,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
                 "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
                 "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack",
-                "camera": "lens"}
+                "plant": "leaf", "climate": "dome", "own_map": "flag", "scatter_rule": "funnel", "camera": "lens"}
 
 
 def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
@@ -461,6 +462,20 @@ def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
     elif shape == "stack":  # two bars: several things in one wire
         for y in (-r, 0.2 * r):
             path.addRect(QRectF(c.x() - r, c.y() + y, size, 0.8 * r))
+    elif shape == "leaf":  # pointed at both ends, leaning right
+        side = [(math.sin(t) * 0.62 * r, -math.cos(t) * 1.15 * r) for t in (i * math.pi / 8 for i in range(9))]
+        turned = [((x - y) * 0.7071, (x + y) * 0.7071) for x, y in side + [(-x, y) for x, y in reversed(side[1:-1])]]
+        path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in turned]))
+        path.closeSubpath()
+    elif shape == "dome":  # half a sun over the horizon
+        path.addPolygon(QPolygonF([QPointF(c.x() - r * math.cos(t), c.y() + 0.5 * r - 1.3 * r * math.sin(t)) for t in (i * math.pi / 10 for i in range(11))]))
+        path.closeSubpath()
+    elif shape == "flag":  # with a notch, as on a map
+        path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in ((-1.0, -0.8), (1.0, -0.8), (0.4, 0.0), (1.0, 0.8), (-1.0, 0.8))]))
+        path.closeSubpath()
+    elif shape == "funnel":  # it lets some places through
+        path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in ((-1.0, -0.9), (1.0, -0.9), (0.3, 0.1), (0.3, 1.0), (-0.3, 1.0), (-0.3, 0.1))]))
+        path.closeSubpath()
     elif shape == "lens":  # a camera seen from the side: a body and its lens
         path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in (
             (-1.0, -0.62), (0.2, -0.62), (0.2, -0.2), (1.0, -0.8), (1.0, 0.8), (0.2, 0.2), (0.2, 0.62), (-1.0, 0.62))]))

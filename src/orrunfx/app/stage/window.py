@@ -543,6 +543,7 @@ MODE_ROW = (
     ("rig", "Rig", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
+    ("land", "Land", "Land mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
 )
 
 
@@ -1055,7 +1056,7 @@ class StageChrome(QObject):
         self.mode = mode
         for k, b in self.mode_buttons.items():
             b.setChecked(k == mode)
-        word = next((w for k, w, _t in MODE_ROW if k == mode), "") if mode != "object" else ""
+        word = next((w for k, w, _t in MODE_ROW if k == mode), (words or "").split(" · ", 1)[0]) if mode != "object" else ""
         if self.mode_label.text() != word:
             self.mode_label.setText(word)
             self.mode_label.setVisible(bool(word))
@@ -1278,6 +1279,8 @@ class StageChrome(QObject):
     def _tighten(self, tight: bool) -> None:
         """Very narrow windows: Undo, Redo and Search keep their names as icons (tooltips and focus say them)."""
         self.tight = tight
+        # a row that cannot fit is squashed by Qt, whose rounding puts the last button a pixel past the end: keep 2 spare
+        self._arm_lay.setContentsMargins(0, 0, 2 if tight else 0, 0)
         for b, (word, icon_name) in self._arm_icons.items():
             if tight:
                 b.setText("")
@@ -1298,6 +1301,8 @@ class StageChrome(QObject):
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
         if not tight:
+            for b in self.mode_buttons.values():
+                b.setVisible(True)
             self.scene_label.setVisible(True)
             self.saved_label.setVisible(True)
 
@@ -1310,7 +1315,9 @@ class StageChrome(QObject):
     def _squeeze(self, avail: int) -> None:
         """Still too wide when tight (wide system fonts, 200% zoom): the scene name gives up width first, then the
         saved word goes, then the name itself (the window title keeps it), so every button on the arm stays
-        whole."""
+        whole. Last, modes fold away from the end of their row, never the one in use (Ctrl+Tab still has them all)."""
+        for b in self.mode_buttons.values():
+            b.setVisible(True)
         self.scene_label.setMaximumWidth(140)
         self.scene_label.setVisible(True)
         self.saved_label.setVisible(True)
@@ -1323,7 +1330,13 @@ class StageChrome(QObject):
             over = self._arm_need() - avail
         if over > 0:
             self.scene_label.setVisible(False)
-            self._arm_lay.invalidate()
+            over = self._arm_need() - avail
+        for k in reversed(list(self.mode_buttons)):
+            if over <= 0:
+                break
+            if k not in ("object", self.mode):
+                self.mode_buttons[k].setVisible(False)
+                over = self._arm_need() - avail
 
     # -- placement -----------------------------------------------------------------------------------
     def _fit(self, w: QWidget) -> None:

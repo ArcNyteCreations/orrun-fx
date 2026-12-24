@@ -208,6 +208,7 @@ class ViewportControls:
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
         self.on_groom_brush = None
+        self.groom_curves = lambda: False  # whether strokes go into a Curve Brush: they may start on a curve itself
         self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
         self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
         self.setAcceptDrops(True)
@@ -979,7 +980,7 @@ class ViewportControls:
             return
         if self.tool == "groom" and not self._drag:  # the brush circle follows the mouse over the skin
             o, d = self._ray(e.position())
-            self.groom_hover = self.skin_hit(o, d)
+            self.groom_hover = self.groom_hit(o, d)
             self.update()
         if self.cloth_drag is not None:
             hit, normal, pts, times = self.cloth_drag
@@ -1007,7 +1008,7 @@ class ViewportControls:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
             self.groom_smooth |= bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             o, d = self._ray(e.position())
-            hit = self.skin_hit(o, d)
+            hit = self.groom_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
                 self.groom_stroke.append(hit)
                 self.update()
@@ -1166,7 +1167,7 @@ class ViewportControls:
                 self.on_arrange(hit)
                 return
         if self.tool == "groom":
-            hit = self.skin_hit(o, d)
+            hit = self.groom_hit(o, d)
             if hit is not None:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
@@ -1428,6 +1429,29 @@ class ViewportControls:
             return None
         return {"garment": best[0], "tri": best[1], "bary": best[2],
                 "point": np.asarray(o, float) + best[3] * np.asarray(d, float)}  # fmt: skip
+
+    def groom_hit(self, o, d) -> np.ndarray | None:
+        """Where the Groom brush is: on the skin; for a Curve Brush, on the nearest curve under the mouse, and once a stroke
+        has begun, on the plane through its start that faces the view (so grass can be pulled through the air)."""
+        if not self.groom_curves():
+            return self.skin_hit(o, d)
+        o, d = np.asarray(o, float), np.asarray(d, float) / np.linalg.norm(d)
+        if self.groom_stroke:
+            at = np.asarray(self.groom_stroke[0], float)
+            n = at - self.camera.eye()
+            den = float(np.dot(d, n))
+            t = float(np.dot(at - o, n)) / den if abs(den) > 1e-9 else -1.0
+            return o + t * d if t > 0 else None
+        m = self.overlay_display
+        P = np.concatenate([m.fibres, m.lines, m.edges]) if m is not None else np.zeros((0, 3))
+        if len(P):
+            v = P - o
+            t = v @ d
+            off = np.linalg.norm(v - t[:, None] * d, axis=1) / np.maximum(t, 1e-9)
+            i = int(np.argmin(np.where(t > 0, off, np.inf)))
+            if t[i] > 0 and off[i] < 0.02:  # about a finger's width on the screen
+                return P[i].astype(float)
+        return self.skin_hit(o, d)
 
     def skin_hit(self, o, d) -> np.ndarray | None:
         """Where a ray first meets the faces of the displayed or template geometry (the skin a groom grows
