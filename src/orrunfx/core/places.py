@@ -163,7 +163,8 @@ def _light(name: str, kind: str, position, target, power: float, size: float, co
     d = [t - p for p, t in zip(position, target, strict=True)]
     n = math.sqrt(sum(x * x for x in d))
     dx, dy, dz = d
-    return Light(name, kind, color=color, power=power, position=tuple(map(float, position)), direction=(dx / n, dy / n, dz / n), size=size, **kw)
+    px, py, pz = map(float, position)
+    return Light(name, kind, color=color, power=power, position=(px, py, pz), direction=(dx / n, dy / n, dz / n), size=size, **kw)
 
 
 def _shot(e: Engine, eye, target, fov: float, look: Look, spp: int = 256) -> None:
