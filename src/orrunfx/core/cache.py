@@ -137,12 +137,14 @@ class CacheRecorder:
                 f["chunks"] = {k: c[k] for k in ("v", "q", "kind", "id")}
         if "fluid" in sim.solvers:
             f["points"] = sim.solvers["fluid"].positions().copy()
+        worn: dict = {}
         if "character" in sim.solvers:
             ch = sim.solvers["character"]
             f["skins"] = {r.obj.name: ch.skin_mesh(r.obj.name)[0].astype(np.float32) for r in ch.runs}
             if hasattr(ch, "joints"):  # the skeleton, for the USD bake's UsdSkel animation
                 f["joints"] = {r.obj.name: ch.joints(r.obj.name).astype(np.float32) for r in ch.runs}
             self.faces = {r.obj.name: ch.skin_faces(r.obj.name) for r in ch.runs}
+            worn = self._outfits(ch)
             if hasattr(ch, "splat_store"):  # the posed splats, compact (32 bytes a splat), for the renderer
                 stores = {}
                 for r in ch.runs:
@@ -161,6 +163,7 @@ class CacheRecorder:
             self.sheet_faces = {sh.name: m.triangles(sh.name) for sh in m.sheets}
             if any(sh.tear > 0 for sh in m.sheets):  # their triangles change as they tear
                 f["sheet_tris"] = {sh.name: self.sheet_faces[sh.name].astype(np.int32) for sh in m.sheets if sh.tear > 0}
+        self.cloth_faces = {}
         if "cloth" in sim.solvers:
             c = sim.solvers["cloth"]
             names = [g.name for g in sim.scene.garments if g.solver == "cloth"]
@@ -171,6 +174,9 @@ class CacheRecorder:
                 hw = {n: np.asarray(c.hardware_transform(n), float).copy() for n in c.hardware_names()}
                 if hw:
                     f["hardware"] = hw
+        if worn:
+            f["cloth"] = {**f.get("cloth", {}), **{n: x["points"].astype(np.float32) for n, x in worn.items()}}
+            self.cloth_faces |= {n: x["triangles"] for n, x in worn.items()}
         if self._writer is not None:
             if self.error is None:
                 try:
@@ -181,6 +187,20 @@ class CacheRecorder:
             self._frames[-1] = f
         else:
             self._frames.append(f)
+
+    def _outfits(self, ch) -> dict[str, dict]:
+        """The characters' ready outfits now, as the views draw them; the skin under them is left out of ``faces``."""
+        out = {}
+        for r in ch.runs if hasattr(ch, "outfit") else ():
+            n = r.obj.name
+            try:
+                now = ch.outfit(n)
+            except (ValueError, FloatingPointError):  # clothes that won't pose never stop a recording
+                continue
+            if now is not None:
+                out |= now.cloth(n)
+                self.faces[n] = uncovered(self.faces[n], now.outfit.hidden)
+        return out
 
     # -- the file -------------------------------------------------------------------------------------
     def _write_disk(self, f: dict, sim=None) -> None:
@@ -307,14 +327,18 @@ class CacheRecorder:
         frames = {n: [f for f in self.frames if n in f.get("cloth", {})] for n in names}
         idents = _unique_idents(list(used) + names)[len(used):]
         garments = {g.name: g for g in scene.garments}
+        worn = outfit_pieces(scene)
         for ident, name in zip(idents, names, strict=True):
             # an Xform holding the cloth Mesh ("geo") and, for a garment, its stitches and fasteners
-            x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="garment" if name in garments else "strap"))
+            x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="garment" if name in garments else "outfit" if name in worn else "strap"))
             m = w.prim(f"{x}/geo", "Mesh")
             _topology(w, m, faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "subdivisionScheme", "uniform token", "none")
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["cloth"][name]) for f in frames[name]])
+            if name in worn:
+                w.attr(m, "primvars:displayColor", "color3f[]", [worn[name][1]])
+                w.attr(m, "primvars:displayColor:interpolation", "uniform token", "constant")
             g = garments.get(name)
             if g is not None and has_trims(g):
                 self._trims_usd(w, x, g, frames[name])
@@ -551,6 +575,28 @@ def _topology(w, mesh: str, tri) -> None:
     tri = np.asarray(tri).reshape(-1, 3)
     w.attr(mesh, "faceVertexCounts", "int[]", np.full(len(tri), 3))
     w.attr(mesh, "faceVertexIndices", "int[]", tri)
+
+
+def uncovered(faces, hidden: np.ndarray):
+    """(counts, indices) without the faces whose points are all ``hidden`` under clothes."""
+    if faces is None:
+        return None
+    counts, indices = (np.asarray(x) for x in faces)
+    ends = np.cumsum(counts)
+    seen = np.add.reduceat(~hidden[indices], ends - counts) > 0
+    return counts[seen], indices[np.repeat(seen, counts)]
+
+
+def outfit_pieces(scene) -> dict[str, tuple[str, tuple]]:
+    """{"character.piece": (fabric, linear colour)} of every ready outfit in the scene."""
+    from ..character.wardrobe import settings_of
+
+    out = {}
+    for c in getattr(scene, "characters", None) or []:
+        for part, p in (settings_of(c.outfit)["pieces"] if c.outfit else {}).items():
+            rgb = np.asarray(p["colour"], float)
+            out[f"{c.name}.{part}"] = (p["fabric"], tuple(np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4).tolist()))
+    return out
 
 
 def _skin_prim(w, name: str, ident: str, frames: list[dict], faces) -> None:

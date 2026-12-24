@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 38
+FORMAT_VERSION = 40
 
 
 class FormatError(ValueError):
@@ -391,6 +391,17 @@ def _v37_to_v38(d: dict) -> dict:
     return d
 
 
+def _v38_to_v39(d: dict) -> dict:
+    """Format 39 is kept for attaching and grouping objects, which lands on its own."""
+    return d
+
+
+def _v39_to_v40(d: dict) -> dict:
+    """Format 40: ``characters[].outfit``, a ready outfit's choices, and more hairstyles, brows and beards in ``hairstyle``.
+    Older files have none."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -430,6 +441,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     35: ("objects with names and looks, shapes that collide, cloth stiffness (none in older files); the floor stays on", _v35_to_v36),
     36: ("lines that characters say, and hairstyles (none in older files)", _v36_to_v37),
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
+    38: ("kept for attaching and grouping objects (nothing yet)", _v38_to_v39),
+    39: ("characters' ready outfits (none in older files)", _v39_to_v40),
 }
 
 
