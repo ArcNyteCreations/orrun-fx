@@ -165,3 +165,64 @@ def test_an_empty_is_drawn_picked_and_holds(app, w):
     assert [x[0] for x in w.viewport.empties] == [e] and set(w.engine.object_attachment(e)["children"]) == {a, b}
     w.deselect()
     assert w.viewport.empty_at(at(w, w.viewport.empties[0][1][:3, 3])) == e
+
+
+def test_the_view_follows_the_frame_when_another_object_is_picked(app, w):
+    a, b = two(app, w)
+    w.engine.attach_object([a], b)
+    w.engine.key_object(b, 0)
+    w.engine.transform_object(b, move=[0, 2, 0], frame=10)
+    w.engine.key_object(b, 10)
+    c = add(app, w, "field_box")
+    assert w.ops.several() == [c]
+
+    def drawn():
+        lo, hi = w.viewport.shape_bounds(a)
+        return ((lo + hi) / 2)[1]
+
+    was = drawn()
+    w.slider.setValue(10)
+    settle(app, w)
+    assert abs(drawn() - was - 2) < 0.05
+    w.slider.setValue(0)
+    settle(app, w)
+    assert abs(drawn() - was) < 0.05
+
+
+def test_a_refusal_says_why_and_a_camera_in_a_group_does_no_harm(app, w):
+    a, b = two(app, w)
+    w.engine.create_object("rigid_box", "crate", position=[0, 3, 3])
+    cam = w.engine.create_camera()["camera"]
+    w.engine.group_objects([cam, a, b], "Set")
+    w.engine.group_objects([a, b, cam], "Set 2")
+    w._refresh_scene()
+    settle(app, w)
+    said = []
+    show, w.notice = w.notice, lambda text, *a_, **k: (said.append(text), show(text, *a_, **k))[1]
+    w.ops.attach(["crate"], a)
+    settle(app, w)
+    assert any("moved by the simulation" in s for s in said) and not any("Attached" in s for s in said)
+    for g in ("Set", "Set 2"):
+        w.ops.pick_group(g)
+        assert set(w.ops.several()) == {a, b}
+    was = middle(w, a)
+    key(w, Qt.Key_G)
+    key(w, Qt.Key_X)
+    type_(w, "1")
+    key(w, Qt.Key_Return)
+    settle(app, w)
+    assert np.allclose(middle(w, a) - was, [1, 0, 0])
+
+
+def test_the_sidebar_changes_one_stretch(app, w):
+    from orrunfx.app import attach_panel
+
+    a, b = two(app, w)
+    w.engine.attach_object([a], b, frame=12, from_here=True)
+    w._refresh_scene()
+    w.slider.setValue(20)
+    settle(app, w)
+    attach_panel._attach(w, a, b, takes=[True, False, True])
+    settle(app, w)
+    assert [c["frame"] for c in w.engine.object_attachment(a, 20)["changes"]] == [None, 12.0]
+    assert w.engine.object_attachment(a, 20)["takes"] == [True, False, True]

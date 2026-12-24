@@ -346,6 +346,7 @@
    "keep": "optional",
    "objects": "required",
    "part": "optional",
+   "stretch": "optional",
    "takes": "optional",
    "to": "required"
   },

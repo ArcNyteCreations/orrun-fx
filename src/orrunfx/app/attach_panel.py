@@ -116,9 +116,9 @@ def panel(win, key: str) -> PropPanel | None:
 
 def _attach(win, key: str, to: str, part: str = "", takes: list | None = None) -> None:
     if not to:
-        win.ops.detach(kids=[key])
+        win.ops.detach(kids=[key], from_here=bool(((win.engine.scene.graph.get("props") or {}).get(key) or {}).get("parent_later")))
         return
-    win._graph_edit("attach_object", objects=[key], to=to, part=part, frame=float(win.slider.value()), **({} if takes is None else {"takes": takes}))
+    win._graph_edit("attach_object", objects=[key], to=to, part=part, frame=float(win.slider.value()), stretch=True, **({} if takes is None else {"takes": takes}))
 
 
 def _groups(win, key: str, out: PropPanel) -> None:

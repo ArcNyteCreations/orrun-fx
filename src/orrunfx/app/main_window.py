@@ -5357,6 +5357,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self, lambda: self._added(name, result))
         if name == "duplicate_objects" and origin == "UI" and isinstance(result, dict):
             QTimer.singleShot(0, self, lambda: self._added_several(list(result["copies"].values())))
+        if name in ("attach_object", "detach_object") and origin == "UI" and self.ops.done_word:
+            self.notice(self.ops.done_word, 5000)
+            self.ops.done_word = ""
         if name == "add_empty" and origin == "UI" and isinstance(result, dict):
             QTimer.singleShot(0, self, lambda: self.ops.set_picked([result["id"]]))
         self._follow_pick()
@@ -5583,6 +5586,9 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
+        if message.split(":", 1)[0] in ATTACH_COMMANDS and origin == "UI":  # why it can't be done, and what to do instead
+            self.ops.done_word = ""
+            self.notice(message.split(":", 1)[1].strip(), 10000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
@@ -8544,6 +8550,7 @@ class MainWindow(QMainWindow):
         shown = [k for k in (g.get("display"),) if k in g["nodes"]]
         shown += [k for k, n in g["nodes"].items() if n.get("flags", {}).get("template")]
         shown += self.engine.effect_outputs()
+        shown += SO.shown(g)
         if any(self._upstream_animated(k) for k in shown):
             self._refresh_flags()
 

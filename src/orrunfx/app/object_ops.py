@@ -311,7 +311,8 @@ class ObjectOps(QObject, Picks):
 
     def _changes(self, d, R, s) -> list:
         e = self.win.engine
-        return [e.transform_change(k, d, R, s, self.about, self.frame)[1] for k in self.tops if k not in self.middles]
+        return [*(e.transform_change(k, d, R, s, self.about, self.frame)[1] for k in self.tops if k not in self.middles),
+                *e.together(self.many, self.tops, d, R, s, self.about, self.frame)]
 
     def _shift(self, c, d, R, s) -> np.ndarray:
         """How far the middle of a simulated object goes."""

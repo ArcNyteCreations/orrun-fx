@@ -158,7 +158,8 @@ class ViewportControls:
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
         (Rendered keys its scene on it)."""
         from ..camera import motion
-        from ..core.attach import carry_look, lamps
+        from ..core import groups
+        from ..core.attach import LIGHT, carry_look, lamps
         from ..core.lighting_commands import scene_look
 
         own = getattr(self, "_look", None)
@@ -166,10 +167,10 @@ class ViewportControls:
             return own
         scene = getattr(self, "scene", None)
         d = getattr(scene, "lighting", None) if scene is not None else None
-        if scene is not None and lamps(scene):  # one hangs on something: where it is now
+        if scene is not None and (lamps(scene) or any(k.startswith(LIGHT) for k in groups.off(scene.graph, "view"))):  # one hangs on something, or is hidden
             m = motion.of(scene)
             at = float(getattr(getattr(self, "snapshot", None), "frame", 0) or 0) if self.look_frame is None else self.look_frame
-            look = carry_look(scene_look(scene), scene, at, m)
+            look = carry_look(scene_look(scene), scene, at, m, view=True)
             was = getattr(self, "_carried_look", None)
             if was is None or was != look:
                 was = self._carried_look = look

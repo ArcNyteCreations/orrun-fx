@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import math
 from contextlib import contextmanager
@@ -51,6 +52,9 @@ class AttachCommands:
     key_object: Any
     list_objects: Any
     remove_object: Any
+    remove_light: Any
+    delete_node: Any
+    _drop_children: Any
     show_object: Any
     _map_proxies: Any
     field: Any
@@ -108,11 +112,12 @@ class AttachCommands:
 
     # -- attaching ------------------------------------------------------------------------------------
     def attach_object(self, objects: Any, to: str, part: str = "", keep: bool = True, frame: float = 0.0, from_here: bool = False,
-                      takes: list | None = None) -> dict:
+                      takes: list | None = None, stretch: bool = False) -> dict:
         """Make objects move with another one: ``to`` is any object, and ``part`` one joint of a character (character_joints: "hand.L"),
         or 1 or 3 points of a shape's mesh ("12", "12, 40, 77"). They stay where they are at ``frame``; with ``keep`` false they
         jump onto what they are attached to. It holds for the whole shot, or with ``from_here`` from ``frame`` on: before that
-        they stay on what they were on, so a cup can be picked up, handed on and put down (detach_object). ``takes`` is
+        they stay on what they were on, so a cup can be picked up, handed on and put down (detach_object). ``stretch`` changes only the
+        stretch of the shot that ``frame`` lies in, between two such changes. ``takes`` is
         [place, turn, scale], which of the three they follow. Shapes, meshes, empties, cameras, lamps, animated boxes, forces
         and gas sources can be attached. One undo step."""
         from .commands import CommandError, _check
@@ -143,7 +148,7 @@ class AttachCommands:
                 own = self._own(k, frame)
                 x, R, _ = AT.split(own)
                 offset = np.linalg.inv(AT.rigid(x, R))
-            new[k] = self._staged(k, {**stage, "parent_inverse": _nums(offset)}, frame, from_here)
+            new[k] = self._staged(k, {**stage, "parent_inverse": _nums(offset)}, frame, from_here, stretch)
         many = f"{len(kids)} objects" if len(kids) > 1 else self._name(kids[0])
         self._put_stages(f"attach {many} to {self._name(on)}", new, on)
         return {"attached": [self.object_attachment(k, frame) for k in kids]}
@@ -207,6 +212,10 @@ class AttachCommands:
             raise CommandError(f"{name} is moved by the simulation, so it can't hang on something. Attach a shape instead and turn on Collides, "
                                "or weld it to a rigid box")  # fmt: skip
         known = AT.known_before(self.scene, data, on)
+        for c in AT.children(data, key, deep=True) if not known else ():  # what hangs on it goes along
+            if AT.simulated_child(self.scene, c) or "collides" in SO.records(data).get(c, {}):
+                raise CommandError(f"{self._name(c)} hangs on {name} and acts on the simulation, so {name} can only hang on what moves by keys, not on "
+                                   f"{self._name(on)}")  # fmt: skip
         rides = path in ("forces", "gas_sources") and stage["parent_type"] == "OBJECT" and not from_here and any(b.name == on for b in self.scene.rigid_boxes)
         if path and not known and not rides:
             raise CommandError(f"{name} acts on the simulation, so it can only hang on what moves by keys, not on {self._name(on)}")
@@ -216,10 +225,16 @@ class AttachCommands:
         if not self._cooked_to(on, frame):
             raise CommandError(f"where {self._name(on)} is at frame {frame:g} is not known yet: play or bake up to it first")
 
-    def _staged(self, key: str, stage: dict, frame: float, from_here: bool) -> dict:
+    def _staged(self, key: str, stage: dict, frame: float, from_here: bool, stretch: bool = False) -> dict:
         """The attach settings of an object with ``stage`` for the whole shot, or from ``frame`` on. What comes after goes on
         without a jump if it did before."""
         p = dict((self.scene.graph.get("props") or {}).get(key) or {})
+        if stretch and p.get("parent_later"):
+            now = AT._at(AT.stages(p), frame)
+            rows = [dict(r) for r in p["parent_later"]]
+            if now is None or math.isinf(now.frame):
+                return {**{k: None for k in AT.KEYS}, **stage, "parent_later": rows}
+            return {**{k: p.get(k) for k in AT.KEYS}, "parent_later": [{"frame": r["frame"], **stage} if r["frame"] == now.frame else r for r in rows]}
         if not from_here or frame <= 0.0:
             return {**{k: None for k in AT.KEYS}, **stage}
         later = [dict(r) for r in p.get("parent_later", ()) if r["frame"] != frame]
@@ -576,6 +591,41 @@ class AttachCommands:
 
         return [k for k in keys if not carried(k, {k})]
 
+    def together(self, keys: list[str], tops: list[str], d, dR, s, P, frame: float) -> list:
+        """Changes to the graph for those of ``keys`` that hang on another one of them in a part of the shot only: in the rest of it
+        they go the same way as what they hang on."""
+        from ..scene import object_props as OP
+
+        data, out = self.scene.graph, []
+        going = {*tops, *(c for k in tops for c in AT.children(data, k, deep=True) if c in keys)}
+        for k in keys:
+            st = AT.stages((data.get("props") or {}).get(k))
+            if k in tops or all(x.parent in going for x in st):
+                continue
+            up, seen = k, set()
+            while up not in tops and up not in seen:
+                seen.add(up)
+                up = next((p for p in AT.parents_of(data, up) if p in going), up)
+            c = np.asarray(P, float) if P is not None else np.add(*self.object_box(up, frame)) / 2
+            D = np.eye(4)
+            D[:3, :3] = np.asarray(dR, float) @ np.diag(np.asarray(s, float))
+            D[:3, 3] = c + np.asarray(d, float) - D[:3, :3] @ c
+            rows = []
+            for x in st:
+                M = x.matrix
+                if not x.parent:
+                    M = D @ M
+                elif x.parent not in going:
+                    at = self._places(frame if math.isinf(x.frame) else x.frame).place(x.parent, x.type, x.part)
+                    if at is not None:
+                        on = AT._taking(at, x.takes)
+                        M = np.linalg.inv(on) @ D @ on @ M
+                rows.append(_nums(M))
+            values = {"parent_inverse": rows[0], "parent_later": [{**r, "parent_inverse": m} for r, m in
+                                                                zip((data["props"][k].get("parent_later") or ()), rows[1:], strict=True)]}
+            out.append(lambda g, k=k, values=values: OP.apply(g.data, k, "shape", values))
+        return out
+
     def object_box(self, key: str, frame: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
         """(low, high) corner of an object at a frame; an empty, a camera or a lamp is a point. For the UI."""
         if key in self.scene.object_names():
@@ -583,6 +633,8 @@ class AttachCommands:
             box = next(((np.asarray(p.lo, float), np.asarray(p.hi, float)) for p in self._map_proxies() if p.name == key), None)
             now = self.motion.at(key, frame) if frame > 0 else None
             if box is not None:
+                if at is not None and (AT.stages((self.scene.graph.get("props") or {}).get(key)) or any(b.name == key for b in self.scene.animated_boxes)):
+                    now = at[:3, 3]
                 shift = np.zeros(3) if now is None else np.asarray(now) - 0.5 * (box[0] + box[1])
                 return box[0] + shift, box[1] + shift
             p = np.zeros(3) if at is None else at[:3, 3]
@@ -635,8 +687,9 @@ class AttachCommands:
             raise CommandError(f"{self._name(still[0])} is not moved with the others: move cameras and lamps by their own settings")
         with self._as_one(f"{'scale' if not np.allclose(s, 1.0) else 'rotate' if not np.allclose(dR, np.eye(3)) else 'move'} {len(keys)} objects"):
             shapes = [k for k in tops if k not in self.scene.object_names()]
-            if shapes:
-                changes = [self.transform_change(k, d, dR, s, P, at)[1] for k in shapes]
+            along = self.together(keys, tops, d, dR, s, P, at)
+            if shapes or along:
+                changes = [*(self.transform_change(k, d, dR, s, P, at)[1] for k in shapes), *along]
 
                 def change(g: G.Graph) -> None:
                     for c in changes:
@@ -677,9 +730,30 @@ class AttachCommands:
                 self.transform_objects(list(made.values()), move=move)
         return {"copies": made}
 
+    def _delete_nodes_letting_go(self, label: str, change) -> None:
+        """A change that deletes nodes: what hangs on an object that goes with them stays where it is."""
+        data = self.scene.graph
+        ups = {p for k in AT.attached(data) for p in AT.parents_of(data, k) if SO.end_of(data, p) or p in data["nodes"]}
+        if ups:
+            g = G.Graph(copy.deepcopy(data))
+            change(g)
+            gone = [p for p in ups if not SO.end_of(g.data, p) and p not in g.data["nodes"]]
+            if gone:
+                with self._as_one(label):
+                    for p in gone:
+                        self._drop_children(p)
+                    self._edit(label, change)
+                return
+        self._edit(label, change)
+
     def _remove(self, keys: list[str]) -> None:
         for k in keys:
-            if k in self.scene.object_names() or SO.end_of(self.scene.graph, k) or k in self.scene.graph["nodes"]:
+            if k.startswith(AT.LIGHT):
+                if AT._light(self.scene, k) is not None:
+                    self.remove_light(k[len(AT.LIGHT):])
+            elif AT.is_camera(self.scene.graph, k):
+                self.delete_node(k)
+            elif k in self.scene.object_names() or SO.end_of(self.scene.graph, k) or k in self.scene.graph["nodes"]:
                 self.remove_object(k)
 
     def remove_objects(self, objects: list) -> dict:

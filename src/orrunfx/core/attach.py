@@ -213,6 +213,11 @@ class Places:
         node = SO.end_of(self.data, name)
         if node is None and name in self.data["nodes"] and self._is_shape(name):
             node = name
+            if is_camera(self.data, name):
+                from .render_camera import camera_at
+
+                cam = camera_at(self.scene, self.frame, name, self.motion) if self.scene is not None else None
+                return None if cam is None else rigid(cam["eye"], _facing(np.subtract(cam["target"], cam["eye"])))
         if node is not None:
             if type == "VERTEX":
                 return self._on_points(node, part)
@@ -275,6 +280,13 @@ class Places:
             return rigid(p.mean(0))
         x, z = x / np.linalg.norm(x), z / np.linalg.norm(z)
         return rigid(p.mean(0), np.stack([x, np.cross(z, x), z], 1))
+
+
+def is_camera(data: dict, name: str) -> bool:
+    from . import nodegraph as G
+
+    n = data["nodes"].get(name)
+    return n is not None and G.type_for(n).category == "camera"
 
 
 def point_numbers(part: str) -> list[int]:
@@ -430,8 +442,14 @@ def lamps(scene) -> list[str]:
     return [k for k in attached(getattr(scene, "graph", None)) if k.startswith(LIGHT)]
 
 
-def carry_look(look, scene, frame: float, motion=None):
-    """A Look with its attached lamps where they are at ``frame``; the same one when none is attached."""
+def carry_look(look, scene, frame: float, motion=None, view: bool = False):
+    """A Look with its attached lamps where they are at ``frame``, without those that their groups hide in renders (or in the
+    ``view``); the same one when there are none."""
+    from . import groups
+
+    off = groups.off(getattr(scene, "graph", None), "view" if view else "render")
+    if any(LIGHT + li.name in off for li in look.lights):
+        look = replace(look, lights=[li for li in look.lights if LIGHT + li.name not in off])
     on = {k[len(LIGHT):]: k for k in lamps(scene)}
     if not on or not any(li.name in on for li in look.lights):
         return look
@@ -555,7 +573,7 @@ def last_frame(scene, data: dict, name: str) -> int:
     from . import nodegraph as G
 
     fps = float(scene.settings.fps)
-    g = G.Graph(data)
+    g = G.Graph({k: v for k, v in data.items() if k != "props"})  # (what carries a node is counted by itself)
     last, todo, seen = 0.0, [name], set()
     while todo:
         k = todo.pop()
@@ -663,5 +681,5 @@ def _riding(scene, data: dict, st: Stage, o, kind: str):
     return replace(o, attach_to=st.parent, center=tuple(float(v) for v in x + R @ np.asarray(o.center, float)))
 
 
-__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "check", "children", "for_sim", "joint_number", "known_before",
+__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "check", "children", "for_sim", "is_camera", "joint_number", "known_before",
            "lamps", "loops", "moves", "needs_motion", "own_place", "parent_at", "parents_of", "placed", "point_numbers", "rigid", "simulated_child", "split", "stages"]

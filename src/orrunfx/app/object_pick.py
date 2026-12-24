@@ -54,12 +54,13 @@ class Picks:
         select: Any
 
     pivot_at = "middle"
+    done_word = ""  # said once the attach or detach that was asked for is made
     _others: tuple[str, ...] = ()
     _active: str | None = None
 
     # -- which objects --------------------------------------------------------------------------------
     def there(self, key: str) -> bool:
-        return key in self.win.engine.scene.object_names() or self.end(key) is not None
+        return key in self.win.engine.scene.object_names() or self.end(key) is not None and not AT.is_camera(self.graph, key)
 
     def several(self) -> list[str]:
         """Every picked object, the active one last; [] when nothing is picked."""
@@ -150,6 +151,8 @@ class Picks:
 
     def pick_group(self, name: str) -> None:
         self.set_picked(GR.members(self.graph, name, deep=True))
+        if not self.several():
+            self.win.notice(f"{name} holds no objects of the scene. Cameras and lamps are picked in their own panels", 5000)
 
     # -- the menus ------------------------------------------------------------------------------------
     def loose(self) -> list[str]:
@@ -168,7 +171,16 @@ class Picks:
         g = self.graph
         below = {c for k in kids for c in AT.children(g, k, deep=True)} | set(kids)
         rows = self.win.engine.list_objects()["objects"]
-        return [o["id"] for o in rows if o["id"] not in below and not o.get("inside")]
+        scene = self.win.engine.scene
+        lamps = [AT.LIGHT + li["name"] for li in (scene.lighting or {}).get("lights") or () if li.get("name")]
+        return [k for k in (*(o["id"] for o in rows if not o.get("inside")), *cameras(scene), *lamps) if k not in below]
+
+    def lamp(self) -> str | None:
+        """The lamp picked in the Lighting card while that is what is being worked on."""
+        w = self.win
+        name = getattr(getattr(w, "lighting_panel", None), "light_name", None)
+        on = name and getattr(w, "_bench_verb", None) == "Light" and AT._light(w.engine.scene, AT.LIGHT + name) is not None
+        return AT.LIGHT + name if on else None
 
     def joints(self, key: str) -> list[str]:
         if not any(c.name == key for c in self.win.engine.scene.characters):
@@ -180,18 +192,23 @@ class Picks:
 
     def attach(self, kids: list[str], to: str, part: str = "", keep: bool = True, from_here: bool = False) -> None:
         w = self.win
-        w._graph_edit("attach_object", objects=kids, to=to, part=part, keep=keep, frame=float(w.slider.value()), from_here=from_here)
         where = f"{joint_word(part)} of {self._word(to)}" if part and self.joints(to) else self._word(to)
-        w.notice(f"Attached {self._names(kids)} to {where}" + (f" from frame {w.slider.value()} on" if from_here else ""), 5000)
+        self.done_word = f"Attached {self._names(kids)} to {where}" + (f" from frame {w.slider.value()} on" if from_here else "")
+        w._graph_edit("attach_object", objects=kids, to=to, part=part, keep=keep, frame=float(w.slider.value()), from_here=from_here)
+
+    def meant(self) -> list[str]:
+        """What Detach is about: the lamp being worked on, else what is picked."""
+        lamp = self.lamp()
+        return [lamp] if lamp else self.several() or self.loose()
 
     def detach(self, keep: bool = True, from_here: bool = False, kids: list[str] | None = None) -> None:
         w = self.win
-        kids = kids or [k for k in self.several() or self.loose() if AT.stages((self.graph.get("props") or {}).get(k))]
+        kids = kids or [k for k in self.meant() if AT.stages((self.graph.get("props") or {}).get(k))]
         if not kids:
             w.notice("Nothing picked is attached to anything", 4000)
             return
+        self.done_word = f"Detached {self._names(kids)}" + (f" from frame {w.slider.value()} on" if from_here else "")
         w._graph_edit("detach_object", objects=kids, keep=keep, frame=float(w.slider.value()), from_here=from_here)
-        w.notice(f"Detached {self._names(kids)}" + (f" from frame {w.slider.value()} on" if from_here else ""), 4000)
 
     def _names(self, keys: list[str]) -> str:
         return self._word(keys[0]) if len(keys) == 1 else f"{len(keys)} objects"
@@ -200,13 +217,14 @@ class Picks:
         """Attach To: the active object when several are picked, else any other object, on a joint if it has them."""
         m.clear()
         many = self.several()
-        kids = many[:-1] if len(many) > 1 else many or self.loose()
+        lamp = self.lamp()
+        kids = [lamp] if lamp else many[:-1] if len(many) > 1 else many or self.loose()
         if not kids:
             m.addAction("Select What to Attach First").setEnabled(False)
             return
-        to = many[-1:] if len(many) > 1 else self.targets(kids)
+        to = many[-1:] if len(many) > 1 or lamp and many else self.targets(kids)
         if not to:
-            m.addAction("Nothing Else to Attach It To").setEnabled(False)
+            m.addAction("No Other Object").setEnabled(False)
             return
         frame = self.win.slider.value()
         ways = (("", {}, "They stay where they are now, and move with it"),
@@ -236,7 +254,7 @@ class Picks:
 
     def fill_detach(self, m: QMenu) -> None:
         m.clear()
-        on = [k for k in self.several() or self.loose() if AT.stages((self.graph.get("props") or {}).get(k))]
+        on = [k for k in self.meant() if AT.stages((self.graph.get("props") or {}).get(k))]
         for word, how in (("Detach (Stays Where It Is)", {}), (f"Detach From Frame {self.win.slider.value()} On", {"from_here": True}),
                           ("Detach and Go Back", {"keep": False})):
             m.addAction(word, lambda how=how: self.detach(**how)).setEnabled(bool(on))
@@ -253,7 +271,7 @@ class Picks:
                 for n in names:
                     sub.addAction(n, lambda n=n, move=move: self.win.send("group_objects", objects=keys, name=n, move=move))
         if mine:
-            sub = m.addMenu("Take Out Of")
+            sub = m.addMenu("Take Out of")
             for n in (n for n in names if n in mine):
                 sub.addAction(n, lambda n=n: self.win.send("ungroup_objects", objects=keys, name=n))
             sub.addSeparator()

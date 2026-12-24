@@ -997,12 +997,13 @@ def key_object(object: str, frame: float, what: str = 'all') -> dict:
     [group: objects; changes the scene (undoable)]
     """
 
-def attach_object(objects: Any, to: str, part: str = '', keep: bool = True, frame: float = 0.0, from_here: bool = False, takes: list | None = None) -> dict:
+def attach_object(objects: Any, to: str, part: str = '', keep: bool = True, frame: float = 0.0, from_here: bool = False, takes: list | None = None, stretch: bool = False) -> dict:
     """
     Make objects move with another one: ``to`` is any object, and ``part`` one joint of a character (character_joints: "hand.L"),
     or 1 or 3 points of a shape's mesh ("12", "12, 40, 77"). They stay where they are at ``frame``; with ``keep`` false they
     jump onto what they are attached to. It holds for the whole shot, or with ``from_here`` from ``frame`` on: before that
-    they stay on what they were on, so a cup can be picked up, handed on and put down (detach_object). ``takes`` is
+    they stay on what they were on, so a cup can be picked up, handed on and put down (detach_object). ``stretch`` changes only the
+    stretch of the shot that ``frame`` lies in, between two such changes. ``takes`` is
     [place, turn, scale], which of the three they follow. Shapes, meshes, empties, cameras, lamps, animated boxes, forces
     and gas sources can be attached. One undo step.
 

@@ -2163,13 +2163,13 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                     rec.pop(k, None)
                 N.tidy(g)
 
-            self._edit(f"delete {name}", change)
+            self._delete_nodes_letting_go(f"delete {name}", change)
             return {"deleted": name, "nodes": held}
         def change_one(g):
             g.remove_node(name)
             _drop_props(g.data, [name])
 
-        self._edit(f"delete {name}", change_one)
+        self._delete_nodes_letting_go(f"delete {name}", change_one)
         return {"deleted": name}
 
     @_guarded(mutates=False)

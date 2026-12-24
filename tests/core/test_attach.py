@@ -412,3 +412,86 @@ def test_a_camera_is_carried():
     e.transform_object(a, move=[0, 0, 2])
     now = camera_at(e.scene, 0, node)
     assert np.allclose(now["eye"], np.add(was["eye"], [0, 0, 2])) and np.allclose(now["target"], np.add(was["target"], [0, 0, 2]))
+
+
+def test_what_acts_on_the_simulation_is_refused_through_a_chain():
+    e, a, b = two()
+    e.object_collides(b, True)
+    e.attach_object(b, a)
+    e.create_object("rigid_box", "crate", position=[0, 0, 3])
+    with pytest.raises(CommandError, match="acts on the simulation"):
+        e.attach_object(a, "crate")
+
+
+@pytest.mark.parametrize("at", [0, 20, 40])
+def test_moving_both_moves_the_whole_shot(at):
+    """The cup is on its own, in the hand from 12, and put down at 30: moved with the hand, every part of the shot goes along."""
+    e, hand, cup = two()
+    e.key_object(hand, 0)
+    e.transform_object(hand, move=[0, 2, 0], frame=36)
+    e.key_object(hand, 36)
+    e.attach_object(cup, hand, frame=12, from_here=True)
+    e.detach_object(cup, frame=30, from_here=True)
+    was = [mid(e, cup, f) for f in (0, 12, 20, 30, 40)]
+    # keyed things move at the frame on show only: compare what is not keyed, the cup against the hand
+    apart = [mid(e, cup, f) - mid(e, hand, f) for f in (12, 20, 29)]
+    e.transform_objects([cup, hand], move=[3, 0, 0], frame=at)
+    now = [mid(e, cup, f) for f in (0, 12, 20, 30, 40)]
+    assert np.allclose([mid(e, cup, f) - mid(e, hand, f) for f in (12, 20, 29)], apart, atol=2e-3)
+    assert np.allclose(np.array(now)[[0, 4]] - np.array(was)[[0, 4]], [3, 0, 0], atol=2e-3)
+
+
+def test_changing_one_stretch_keeps_the_others():
+    e, hand, cup = two()
+    e.attach_object(cup, hand, frame=12, from_here=True)
+    e.attach_object(cup, hand, frame=20, stretch=True, takes=[True, False, True])
+    got = e.object_attachment(cup, 20)
+    assert [c["frame"] for c in got["changes"]] == [None, 12.0] and got["takes"] == [True, False, True]
+    assert e.object_attachment(cup, 0)["to"] is None
+
+
+def test_on_a_camera():
+    e, a, _ = two()
+    cam = e.create_camera()["camera"]
+    was = mid(e, a, 0)
+    e.attach_object(a, cam)
+    assert np.allclose(mid(e, a, 0), was, atol=2e-3)
+    eye = e._places(0).place(cam)[:3, 3]
+    e.attach_object(a, cam, keep=False)
+    assert np.allclose(mid(e, a, 0), eye, atol=2e-3)
+
+
+def test_deleting_a_node_lets_go():
+    e, a, b = two()
+    e.attach_object(b, a)
+    e.transform_object(a, move=[0, 0, 2])
+    was = mid(e, b, 0)
+    e.delete_nodes([k for k in e.scene.graph["nodes"] if k.startswith(a)])
+    assert np.allclose(mid(e, b, 0), was, atol=2e-3) and e.object_attachment(b)["to"] is None
+    e.undo()
+    assert e.object_attachment(b)["to"] == a, "one step"
+
+
+def test_lamps_in_a_group():
+    from orrunfx.core import attach as AT
+    from orrunfx.core.lighting_commands import scene_look
+
+    e, a, _ = two()
+    e.add_light("point", name="bulb")
+    e.group_objects([a, "bulb"], "Props")
+    e.set_group("Props", render=False)
+    names = lambda view: [li.name for li in AT.carry_look(scene_look(e.scene), e.scene, 0, view=view).lights]  # noqa: E731
+    assert "bulb" in names(True) and "bulb" not in names(False)
+    e.remove_group("Props", objects=True)
+    assert "bulb" not in [li.name for li in scene_look(e.scene).lights] and not e.list_groups()["groups"]
+
+
+def test_a_carried_path_ends_with_its_keys():
+    from orrunfx.core import attach as AT
+
+    e, a, b = two()
+    e.key_object(a, 0)
+    e.transform_object(a, move=[1, 0, 0], frame=24)
+    e.key_object(a, 24)
+    e.attach_object(b, a)
+    assert AT.last_frame(e.scene, e.scene.graph, b) == 24
