@@ -47,6 +47,7 @@ class Spec:
     base_layer: bool = True
     shirt: tuple = (0.86, 0.85, 0.82)
     shorts: tuple = (0.24, 0.27, 0.34)
+    growth: int = 2  # 1: as the first packages were made, the artists' height and proportions; 2: published ones (ages.py)
 
     def __post_init__(self):
         if self.sex not in SEXES:
@@ -62,6 +63,8 @@ class Spec:
         unknown = set(self.face) - set(FACES)
         if unknown or any(float(v) < 0 for v in self.face.values()):
             raise ValueError(f"face blends {FACES} with amounts of 0 or more")
+        if self.growth not in (1, 2):
+            raise ValueError("growth is 1 or 2")
 
 
 EYE_COLOURS = {"brown": (92, 58, 34), "hazel": (122, 92, 52), "green": (96, 118, 78), "blue": (92, 124, 150),
@@ -84,18 +87,18 @@ def part_points(name: str) -> np.ndarray:
     return np.unique(d["quads"][d["part"] == list(d["part_names"]).index(name)])
 
 
-def shape(spec: Spec) -> np.ndarray:
-    """(14136, 3) the person's points: metres, Z up, facing -Y, soles at 0."""
+def _blend(age: float, sex: str, weight: float, face: dict) -> tuple[np.ndarray, list]:
+    """(points, [the move to the least height, to the most]) of the artists' shapes at their own ``age``."""
     d = data()
-    s = SEXES.index(spec.sex)
-    i = min(int(np.searchsorted(AGE_KNOTS, spec.age, side="right")) - 1, 2)
+    s = SEXES.index(sex)
+    i = min(int(np.searchsorted(AGE_KNOTS, age, side="right")) - 1, 2)
     end = GROWN if i == 1 else AGE_KNOTS[i + 1]
-    t = min(1.0, (spec.age - AGE_KNOTS[i]) / (end - AGE_KNOTS[i]))
+    t = min(1.0, (age - AGE_KNOTS[i]) / (end - AGE_KNOTS[i]))
     ages = {i: 1.0 - t, i + 1: t}
-    w = 2.0 * spec.weight
+    w = 2.0 * weight
     weights = {0: max(1.0 - w, 0.0), 1: 1.0 - abs(w - 1.0), 2: max(w - 1.0, 0.0)}
-    total = sum(spec.face.values())
-    faces = {k: spec.face.get(n, 0.0) / total if total else 1.0 / 3.0 for k, n in enumerate(FACES)}
+    total = sum(face.values())
+    faces = {k: face.get(n, 0.0) / total if total else 1.0 / 3.0 for k, n in enumerate(FACES)}
     p = d["points"].copy()
     tall = [np.zeros_like(p), np.zeros_like(p)]
     for a, wa in ages.items():
@@ -105,7 +108,26 @@ def shape(spec: Spec) -> np.ndarray:
             p += wa * wk * d["build"][s * 12 + a * 3 + k]
         for k in (0, 1):
             tall[k] += wa * d["tall"][s * 8 + a * 2 + k]
+    return p, tall
+
+
+def artists_shape(age: float, sex: str) -> np.ndarray:
+    """The artists' average person at their own ``age``, before it is set to published heights."""
+    return _blend(age, sex, 0.5, {})[0]
+
+
+def shape(spec: Spec) -> np.ndarray:
+    """(14136, 3) the person's points: metres, Z up, facing -Y, soles at 0."""
+    from . import ages
+
     body = part_points("body")
+    if spec.growth == 1:
+        p, tall = _blend(spec.age, spec.sex, spec.weight, spec.face)
+    else:
+        at = ages.artists_age(spec.age, spec.sex)
+        p, tall = _blend(at, spec.sex, spec.weight, spec.face)
+        grow = ages.height(spec.age, spec.sex) / np.ptp(artists_shape(at, spec.sex)[body, 2])
+        p, tall = grow * p, [grow * x for x in tall]
     if spec.height_m:
         now = np.ptp(p[body, 2])
         side = int(spec.height_m > now)
@@ -618,6 +640,6 @@ def spec_of(package: str | Path) -> Spec | None:
         return None
     try:
         got = json.loads(f.read_text(encoding="utf-8"))
-        return Spec(**{**got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])})
+        return Spec(**{"growth": 1, **got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])})
     except (TypeError, KeyError, ValueError) as e:
         raise ValueError(f"{f}: damaged ({e})") from None
