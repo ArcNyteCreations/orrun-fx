@@ -284,6 +284,7 @@ class RealtimeFrame:
         self._to_prev = _buf(dev, self._ident)
         self._post_prog = shared_kernel(dev, "post.slang", ["temporal"])[0]  # the block's layout lives in it: keep it
         self.exposure = float(exposure)
+        self.set_grade(None)
         self.display = display
         self.set_view(view, display)
         self.frames = 0
@@ -465,9 +466,16 @@ class RealtimeFrame:
             cur["g_pass"] = base
             if entry == "display":
                 cur["g_disp"]["img"] = self.img
+                cur["g_disp"]["graded"] = int(self._graded)
+                cur["g_disp"]["grade"] = self._grade
                 for name, buf in self._ocio_bufs.items():
                     cur[name] = buf
             pe.dispatch([r.width, r.height, 1])
+
+    def set_grade(self, table) -> None:
+        """Colour settings around the view transform (post.slang ``grade_light``): (3 + n, 4) numbers, or None for none."""
+        self._graded = table is not None
+        self._grade = _buf(self.dev, np.zeros((5, 4), np.float32) if table is None else np.ascontiguousarray(table, np.float32))
 
     def set_view(self, view: str, display: str = "sRGB") -> None:
         """Show the frame through another OCIO view / display (``orrunrender.ocio``). AgX and Standard on sRGB run

@@ -494,6 +494,30 @@ def test_film_volume():
     _film_glowing_gas("film_volume", s)
 
 
+@pytest.mark.parametrize(("kelvin", "spectral", "volumes"), [(1480.0, False, 1), (1850.0, False, 1), (1480.0, True, 1),
+                                                             (1850.0, True, 1), (1850.0, False, 2)])
+def test_film_soot_glows_by_plancks_law(kelvin, spectral, volumes):
+    """A fire that burned with oxygen (Volume.soot): a slab of soot shines its opacity times a black body's visible
+    light, what the viewport's march draws (tests/app/test_vk_gas_volume.py has the same numbers)."""
+    from orrunrender import spectral as sp
+    from orrunrender import volume as V
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+
+    tiles = np.array([(x, y, z) for x in range(4) for y in range(4) for z in range(4)])
+    grid = lambda v: V.Grid(tiles, np.full((64, 8, 8, 8), v, np.float32), 0.02, (0.01,) * 3)  # noqa: E731
+    s = Scene(camera=Camera(position=(0.32, -1.0, 0.32), target=(0.32, 0, 0.32), fov_deg=4, width=16, height=16))
+    s.environment = (0.0, 0.0, 0.0)
+    s.add_volume(V.pyro_volume({"density": grid(0.0), "temperature": grid(kelvin - 293.15), "flame": grid(0.1)}, 293.15,
+                               fire="soot"))
+    if volumes == 2:  # the walk through several volumes (vol_run_many): a wisp of smoke out of sight
+        s.add_volume(V.pyro_volume({"density": V.Grid(tiles[:1], np.ones((1, 8, 8, 8), np.float32), 0.02, (5.0, 0.0, 0.0))}, 293.15))
+    with FilmRenderer(s, "vulkan", spectral=spectral) as r:
+        rgb = np.asarray(r.render(256, seed=3))[..., :3].reshape(-1, 3).mean(0)
+    want = V.FIRE_EXPOSURE * sp.blackbody_norm(1800.0) / sp.blackbody_norm(kelvin) * (1 - np.exp(-V.SOOT_K * 0.1 * 0.63))
+    assert float(rgb @ (0.2126, 0.7152, 0.0722)) == pytest.approx(want, rel=0.05)
+
+
 def test_film_hero_instances():
     """A finer hero ball over a body ball's top cap, blended across its cover box's band (bricks version 2)."""
     from orrunrender import field_store as FS

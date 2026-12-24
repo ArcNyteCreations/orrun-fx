@@ -277,6 +277,23 @@ def test_follow_camera_keeps_up_with_the_camera_and_undo():
     assert path() == first
 
 
+def test_follow_camera_follows_a_camera_made_of_nodes():
+    e = Engine()
+    e.create_node("follow_camera", "f")
+    e.create_camera(eye=[5.0, 6.0, 20.0], target=[9.0, 6.0, 0.0])
+    way = lambda: TF.parse(e.scene.graph["nodes"]["f"]["params"]["path"])  # noqa: E731
+    assert way()[0][0, 1:4] == pytest.approx([5, 6, 20])
+    e.set_keyframe("camera_body", "position.x", frame=1, value=5.0)
+    e.set_keyframe("camera_body", "position.x", frame=80, value=45.0)
+    (run,) = way()
+    assert run[-1, 0] == 80 and run[0, 1] == pytest.approx(5) and run[-1, 1] == pytest.approx(45)
+    other = e.create_camera(name="Far", eye=[500.0, 0.0, 3.0], target=[500.0, 9.0, 0.0], use=False)["camera"]
+    e.cut_to_camera(other, frame=100)
+    e.set_node_param("f", "until", 120)
+    runs = way()
+    assert len(runs) == 2 and runs[1][0, 0] == 100 and runs[1][-1, 0] == 120 and runs[1][0, 1] == pytest.approx(500)
+
+
 def test_the_camera_moves_even_when_its_ground_cannot_be_built(monkeypatch):
     """Ground that fails to build where the camera goes leaves the camera free, and says which node is in trouble."""
     e = Engine()

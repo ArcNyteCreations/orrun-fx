@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
+from . import object_marks as MK
 from . import shader_check as SC
 from . import view_modes as VM
 from .stage.selection import sel_colour
@@ -223,6 +224,7 @@ class ViewportControls:
         # the Flesh panel's layers, per character: {"skin": shown?, "muscles" | "bones": (points, triangles)}
         self.flesh_layers: dict[str, dict] = {}
         self.on_flesh = None  # (origin, direction) -> bool: the Flesh panel took a click on what lies under the skin
+        self.recorded: dict = {}  # the cooked frames (MainWindow.frames), for motion paths
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
@@ -258,6 +260,23 @@ class ViewportControls:
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
         self.on_handle_cancel = None  # set by the window: the drag was cancelled (Esc / right-click)
+        # the scene's cameras (set by the window): the ones beside the main view, all of them, the one in use, its path
+        self.pane_y = 0  # while a view is drawn: its top in the frame, device pixels
+        self.side_cameras: list = []
+        self.shot_cameras: list = []
+        self.camera_in_use = ""
+        self.camera_path: np.ndarray | None = None
+        self.view_options: dict = {}
+        self.free_camera = self.camera
+        self.one_view = lambda: False  # True while a mode (edit, sculpt, paint ...) needs the whole view
+        self.shot_area = None  # set by the Stage: () -> QRect its pinned panels leave free
+        self.camera_picture = lambda: None  # (h, w, 4) uint8: the picture behind the camera in use
+        self.on_left_camera = None  # the view left the camera it looked through (an orbit)
+        self.lock_camera = False  # orbiting and zooming move the camera looked through
+        self.on_camera_moved = None  # (ShotCamera, orbit camera, final): with the lock on
+        self.on_view_zoom = self.on_view_pan = None  # the wheel and a pan while looking through a camera
+        self._locked = None  # the orbit camera a locked move works on
+        self.on_focus_pick = None  # (world point, camera of the view): Ctrl+Alt+click while looking through a camera
         self._handle_drag = None  # (handles_view.Drag, last args, virtual mouse, last real mouse)
         self.setMouseTracking(True)  # hover lights up handle parts
 
@@ -337,6 +356,8 @@ class ViewportControls:
         """The flat colour a view mode gives an object of this kind, or None to draw it as Solid would: Color's
         object or solver colour, Wire's edge colour, Heatmap's no-data grey."""
         if self.shading == "color":
+            if self.color_by == "object" and (own := MK.colour_of(self.scene, name)) is not None:
+                return own
             index = self.object_index(kind, name) if name is not None and self.color_by == "object" else 0
             return VM.object_colour(kind, index, self.color_by)
         if self.shading == "wire":
@@ -405,10 +426,143 @@ class ViewportControls:
         self.update()
 
     # -- views: one, or two side by side in Compare ------------------------------------------
+    def panes(self) -> list[tuple]:
+        """(x, y, width, height, what it draws, camera) for each view: the main one (or Compare's two halves), then a view for
+        each camera beside it: one stands on the right, two stack there, three fill a square."""
+        side = self._sides()
+        if not side:
+            return [(x0, 0, w, max(1, self.height()), what, self.camera) for x0, w, what in self.views()]
+        X, Y, W, H = self._view_area()
+        x, h = W // 2, H // 2
+        main = {1: (0, 0, x, H), 2: (0, 0, x, H), 3: (0, 0, x, h)}[len(side)]
+        spots = [main] + {1: [(x, 0, W - x, H)], 2: [(x, 0, W - x, h), (x, h, W - x, H - h)],
+                          3: [(x, 0, W - x, h), (0, h, x, H - h), (x, h, W - x, H - h)]}[len(side)]  # fmt: skip
+        what = CV.shows(self.character_show)[0]
+        return [(X + a, Y + b, w, k, what, c) for (a, b, w, k), c in zip(spots, (self.camera, *side), strict=True)]
+
+    def _view_area(self) -> tuple[int, int, int, int]:
+        """(x, y, width, height) several views share: what pinned panels leave of the widget."""
+        r = self.shot_area() if self.shot_area is not None else None
+        W, H = max(1, self.width()), max(1, self.height())
+        return (r.x(), 0, r.width(), r.y() + r.height()) if r is not None and r.width() > 200 and r.height() > 150 else (0, 0, W, H)
+
+    def _sides(self) -> list:
+        """The cameras beside the main view: none in Compare, in Rendered (it traces one view) or while a tool needs the whole view."""
+        if not self.side_cameras or self.shading == "rendered" or len(CV.shows(self.character_show)) > 1 or self.one_view():
+            return []
+        return list(self.side_cameras)[:3]
+
+    def view_height(self) -> int:
+        """The main view's height."""
+        n = len(self._sides())
+        h = self._view_area()[3] if n else max(1, self.height())
+        return h // 2 if n == 3 else h
+
+    def pane_at(self, pos) -> tuple:
+        """The view under a point of the widget: (x, y, width, height, what, camera)."""
+        panes = self.panes()
+        for p in panes:
+            if p[0] <= pos.x() < p[0] + p[2] and p[1] <= pos.y() < p[1] + p[3]:
+                return p
+        return panes[0] if pos.x() < panes[0][0] + panes[0][2] or len(panes) == 1 else panes[-1]
+
+    # -- the scene's cameras (app/shot_view.py) ---------------------------------------------------------------------------
+    def looking_through(self) -> bool:
+        return hasattr(self.camera, "pose")
+
+    def look_through(self, shot) -> None:
+        """Draw through a ShotCamera, or None: back to the orbit camera as it was left."""
+        if shot is None:
+            if self.looking_through():
+                self.camera = self.free_camera
+        else:
+            if not self.looking_through():
+                self.free_camera = self.camera
+            self.camera = shot
+        self.update()
+
+    def leave_camera(self) -> None:
+        """Out of the camera, at the same place: what an orbit or a zoom does."""
+        if self.looking_through():
+            self.free_camera = self.camera.orbit()
+            self.camera = self.free_camera
+            if self.on_left_camera:
+                self.on_left_camera()
+
+    @property
+    def unseen(self) -> frozenset:
+        """Objects that are not shown: the outliner's eye, and "In viewport" switched off in the Lens."""
+        return frozenset(self.hidden) | MK.hidden(self.scene)
+
+    @property
+    def undrawn(self) -> frozenset:
+        """:attr:`unseen`, and those that show their wires or bounds in place of a surface."""
+        return self.unseen | MK.undrawn(self.scene)
+
+    def object_marks(self) -> list[tuple]:
+        """[(line pairs, colour, alpha, hidden by what is in front)] the objects' display settings ask for."""
+        out = self.unseen
+        paths = self.__dict__.setdefault("_motion_paths", MK.Paths())
+        now = int(getattr(self.snapshot, "frame", 0) or 0)
+        return [*MK.marks(self.scene, self.snapshot, out, self.shading == "wire"), *paths.lines(self.scene, self.recorded, now, out)]
+
+    def camera_lines(self) -> list[tuple]:
+        """[(line pairs, colour, alpha)] of the cameras drawn in the scene, without the one looked through."""
+        from . import shot_view as SV
+
+        g, out = self.view_options, []
+        if not self.shot_cameras or not g:
+            return out
+        here = getattr(self.camera, "node", None)
+        for c in self.shot_cameras:
+            if c.node == here:
+                continue
+            tone = "active" if c.node == self.camera_in_use else "text.dim"
+            if g["bodies"]:
+                out.append((SV.body_lines(c, g["body_size"]), tone, 0.95))
+            if g["limits"]:
+                out.append((SV.limit_lines(c, g["body_size"]), tone, 0.6))
+            faces = SV.stereo_faces(c, g["stereo_plane"], g["stereo_volume"])
+            if len(faces):
+                out.append((faces, tone, 0.45))
+        if g["paths"] and self.camera_path is not None and len(self.camera_path) > 1 and here != self.camera_in_use:
+            out.append((np.repeat(self.camera_path, 2, 0)[1:-1], "active", 0.5))
+        return out
+
+    def camera_names(self) -> list[tuple]:
+        """[(name, world place)] written beside the cameras."""
+        g = self.view_options
+        if not g or not g["bodies"] or not g["names"]:
+            return []
+        here = getattr(self.camera, "node", None)
+        return [(c.name, c.eye()) for c in self.shot_cameras if c.node != here]
+
+    def paint_cameras(self, p) -> None:
+        """Every camera view's frame and guides, the lines between views and the cameras' names (2D, over everything)."""
+        from .shot_view import paint_frame
+
+        panes = self.panes()
+        ink = QColor(TOKENS["vp.label"])
+        for x, y, w, h, _what, cam in panes:
+            if hasattr(cam, "pose"):
+                paint_frame(p, cam, w, h, x, y)
+        for x, y, w, h, _what, _cam in panes[1:] if self._sides() else ():
+            p.fillRect(QRectF(x - 1, y, 2, h), QColor(TOKENS["bg.app"]))
+            p.fillRect(QRectF(x, y - 1, w, 2), QColor(TOKENS["bg.app"]))
+        x, y, w, h, _what, cam = panes[0]
+        for name, at in [*self.camera_names(), *MK.labels(self.scene, self.snapshot, self.unseen)]:
+            xy, z = cam.project(np.asarray([at], float), w, h)
+            if z[0] > 0.01 and 0 <= xy[0][0] <= w and 0 <= xy[0][1] <= h:
+                p.setPen(ink)
+                p.drawText(QRectF(x + float(xy[0][0]) + 8, y + float(xy[0][1]) - 18, 220, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, name)
+
     def views(self) -> list[tuple[int, int, tuple[str, ...]]]:
-        """(x, width, what it draws) for each view across the widget."""
+        """(x, width, what it draws) for the main view, or for Compare's two halves."""
         w = max(1, self.width())
         parts = CV.shows(self.character_show)
+        if self._sides():
+            x, _y, w, _h = self._view_area()
+            return [(x, w // 2, parts[0])]
         if len(parts) == 1:
             return [(0, w, parts[0])]
         half = w // 2
@@ -429,7 +583,7 @@ class ViewportControls:
         if live:  # only the mesh: a cooked entry keeps its surfels
             chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
-        return {n: c for n, c in chars.items() if n not in self.hidden}
+        return {n: c for n, c in chars.items() if n not in self.unseen}
 
     def update_compare_labels(self) -> None:
         """Labels over each half in Compare: which output it shows, or why it is empty."""
@@ -480,7 +634,7 @@ class ViewportControls:
     def cloth(self) -> dict:
         snap = self.snapshot
         cloth = snap.cloth if snap is not None and getattr(snap, "cloth", None) else {}
-        return {n: c for n, c in cloth.items() if n not in self.hidden}
+        return {n: c for n, c in cloth.items() if n not in self.unseen}
 
     def set_display(self, what: str, on: bool) -> None:
         setattr(self, f"show_{what}", bool(on))
@@ -559,6 +713,8 @@ class ViewportControls:
         return None
 
     def set_view(self, name: str) -> None:
+        if self.looking_through():
+            self.leave_camera()
         self.camera.set_view(name)
         self.frame_all()
 
@@ -569,16 +725,20 @@ class ViewportControls:
         stays visible above the drawer, and returns when it closes). The pan is kept as a world vector, so closing
         takes back exactly what opening added, even if the user orbited in between; the camera moves at no other
         time. ``animate`` eases it over the drawer's slide (off for Reduce motion and tests)."""
-        cam = self.camera
+        cam = self.free_camera if self.looking_through() else self.camera  # a shot's camera stays: its frame makes room instead
         h = max(1, self.height())
         s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
         _, r, u = cam.basis()
         # a pinned bench frame (Stage with benches) moves the subject sideways and up into what the shot keeps:
         # px may be (dx, dy), screen px to move the subject by (y down); a plain number lifts it by that many px
+        if self._sides():  # several views share what is free already
+            px = 0.0
         dx, dy = (float(px[0]), float(px[1])) if isinstance(px, tuple | list) else (0.0, -float(px or 0.0))
         k = cam.distance / s
         want = (u * (dy * k) - r * (dx * k)) if (dx or dy) else np.zeros(3)
         self._lift_px = (dx, dy) if dx else -dy
+        if self.looking_through():
+            self.camera.inset = (max(0.0, 2.0 * dx), max(0.0, 2.0 * dy), max(0.0, -2.0 * dx), max(0.0, -2.0 * dy))
         anim = getattr(self, "_lift_anim", None)
         if anim is not None:  # a slide still running stops where it is: the new one starts from there
             anim.stop()
@@ -604,7 +764,8 @@ class ViewportControls:
         anim.start()
 
     def _lift_by(self, delta) -> None:
-        self.camera.target = self.camera.target + delta
+        cam = self.free_camera if self.looking_through() else self.camera
+        cam.target = cam.target + delta
         applied = getattr(self, "_view_lift", None)
         self._view_lift = delta.copy() if applied is None else applied + delta
 
@@ -631,8 +792,8 @@ class ViewportControls:
         self.update()
 
     def _ray(self, pos):
-        x0, vw = self.view_at(pos.x())  # in Compare each half is its own view of the same camera
-        return self.camera.ray(pos.x() - x0, pos.y(), max(1, vw), max(1, self.height()))
+        x0, y0, vw, vh, _what, cam = self.pane_at(pos)  # in Compare each half is its own view of the same camera
+        return cam.ray(pos.x() - x0, pos.y() - y0, max(1, vw), max(1, vh))
 
     def follow_handles(self) -> None:
         """Put an object's handles on the object where this frame shows it (a sim may have carried it away
@@ -658,8 +819,8 @@ class ViewportControls:
         if not self.handles:
             return None
         self.follow_handles()
-        x0, vw = self.view_at(pos.x())
-        return HV.pick(self.handles, self.camera, max(1, vw), max(1, self.height()), pos.x() - x0, pos.y())
+        x0, y0, vw, vh, _what, cam = self.pane_at(pos)
+        return HV.pick(self.handles, cam, max(1, vw), max(1, vh), pos.x() - x0, pos.y() - y0)
 
     def cancel_handle_drag(self) -> bool:
         """Drop the handle drag in progress: nothing is committed (Esc or right-click, as in Blender)."""
@@ -679,6 +840,12 @@ class ViewportControls:
         if self.nav["invert_zoom"]:
             notches = -notches
         factor = ZOOM_STEP ** (notches * self.nav["zoom"])
+        if self.looking_through():
+            if self.lock_camera:
+                self._move_shot(lambda c: setattr(c, "distance", c.distance * factor), final=True)
+            elif self.on_view_zoom:
+                self.on_view_zoom(1.0 / factor)
+            return
         if self.nav["zoom_to_mouse"]:
             # the point under the mouse at the target's depth stays under the mouse (Blender's Zoom to Mouse)
             o, d = self._ray(e.position())
@@ -715,6 +882,12 @@ class ViewportControls:
             if e.button() != Qt.LeftButton:
                 self.cancel_handle_drag()
             return
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier and e.modifiers() & Qt.ControlModifier and self.on_focus_pick \
+                and hasattr(self.pane_at(e.position())[5], "pose") and not self.one_view():
+            at = self.surface_at(e.position())
+            if at is not None:
+                self.on_focus_pick(at, self.pane_at(e.position())[5])
+            return
         if e.button() == Qt.LeftButton and not alt:
             hit = self._handle_at(e.position())
             if hit is not None:  # a handle under the mouse wins over the tool
@@ -722,7 +895,8 @@ class ViewportControls:
 
                 g, part = hit
                 g.hot = part
-                drag = HV.Drag(g, part, self.camera, max(1, self.height()), self._ray(e.position()),
+                pane = self.pane_at(e.position())
+                drag = HV.Drag(g, part, pane[5], max(1, pane[3]), self._ray(e.position()),
                                (e.position().x(), e.position().y()))
                 self._handle_drag = (drag, None, e.position(), e.position())
                 self.setFocus()  # so Esc reaches us
@@ -739,6 +913,8 @@ class ViewportControls:
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        if self._locked is not None:
+            self._move_shot(lambda c: None, final=True)
         if self.cloth_drag is not None or self.cloth_stroke is not None:
             if e.button() != Qt.LeftButton:
                 return
@@ -872,15 +1048,38 @@ class ViewportControls:
         mode, last = self._drag
         d = e.position() - last
         self._drag = (mode, e.position())
+        if self.looking_through() and self.lock_camera:
+            self._move_shot(lambda c: self._navigate(c, mode, d))
+            return
+        if self.looking_through() and mode == "orbit":
+            self.leave_camera()
+        elif self.looking_through():  # a pan slides the picture in the view, as in Blender
+            if self.on_view_pan:
+                self.on_view_pan(d.x() / max(1, self.width()), -d.y() / self.view_height())
+            return
+        self._navigate(self.camera, mode, d)
+        self.update()
+
+    def _move_shot(self, change, final: bool = False) -> None:
+        """Move the camera looked through as if it were the orbit camera (Lock Camera to View)."""
+        shot = self.camera
+        orbit = self._locked or shot.orbit()
+        change(orbit)
+        self._locked = None if final else orbit
+        shot.set_pose({**shot.pose, "eye": orbit.eye().tolist(), "target": np.asarray(orbit.target, float).tolist()}, shot.size)
+        if self.on_camera_moved:
+            self.on_camera_moved(shot, orbit, final)
+        self.update()
+
+    def _navigate(self, camera, mode: str, d) -> None:
         if mode == "orbit":
             k = ORBIT_STEP * self.nav["orbit"]
-            self.camera.yaw -= d.x() * k
-            self.camera.pitch = min(1.5, max(-0.2, self.camera.pitch + d.y() * k))
+            camera.yaw -= d.x() * k
+            camera.pitch = min(1.5, max(-1.5 if self.looking_through() else -0.2, camera.pitch + d.y() * k))
         else:
-            _, r, u = self.camera.basis()
-            k = self.camera.distance * PAN_STEP * self.nav["pan"]
-            self.camera.target += (-d.x() * r + d.y() * u) * k
-        self.update()
+            _, r, u = camera.basis()
+            k = camera.distance * PAN_STEP * self.nav["pan"]
+            camera.target = camera.target + (-d.x() * r + d.y() * u) * k
 
     def floor_point(self, pos):
         """Where a screen point lands on the tank floor, lifted to drop height (None if it misses)."""
@@ -906,7 +1105,7 @@ class ViewportControls:
         o, d = self._ray(pos)
         d = np.asarray(d, float) / np.linalg.norm(d)
         forces = {f.name for f in getattr(self.scene, "forces", ())}  # drawn, but nothing lies on them
-        hits = [t for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+        hits = [t for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen)
                 if n not in forces and (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
         if self.overlay_field is not None and (p := surface_point(self.overlay_field, o, d)) is not None:
             hits.append(float((p - o) @ d))
@@ -1010,7 +1209,7 @@ class ViewportControls:
             if at is not None and self.on_add:
                 self.on_add(at)
             return
-        name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        name = pick(self.scene, self.snapshot, o, d, self.unseen)
         self._keep_anchor(name, o, d)
         if self.tool == "select" and self.on_pick_node is not None:
             from .picking import object_boxes, pick_shape, ray_obb
@@ -1018,7 +1217,7 @@ class ViewportControls:
             near = None
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
-                                                                                    self.hidden) if n == name), None)
+                                                                                    self.unseen) if n == name), None)
             if self.overlay_field is not None:  # the field's bricks, as drawn
                 from .field_store import pick as pick_field
 
@@ -1033,7 +1232,7 @@ class ViewportControls:
         if self.tool == "move" and name is not None:
             from .picking import object_boxes
 
-            centre = next(c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.hidden) if n == name)
+            centre = next(c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.unseen) if n == name)
             start = ray_plane_z(o, d, centre[2])
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
@@ -1168,7 +1367,7 @@ class ViewportControls:
 
         if self.scene is None or self._tool_drag is not None:
             return False
-        centre = next((c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.hidden) if n == name), None)
+        centre = next((c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.unseen) if n == name), None)
         if centre is None:
             return False
         at = self.mapFromGlobal(QCursor.pos())
@@ -1220,7 +1419,7 @@ class ViewportControls:
 
         best = None
         for name, c in self.cloth().items():
-            if c.get("kind") != "garment" or name in self.hidden:
+            if c.get("kind") != "garment" or name in self.unseen:
                 continue
             h = ray_hit(c["points"], c["triangles"], o, d)
             if h is not None and (best is None or h[2] < best[2]):
@@ -1364,9 +1563,9 @@ class ViewportControls:
         from .picking import object_boxes
         from .stage.selection import box_corners
 
-        if self.scene is None or name in self.hidden:
+        if self.scene is None or name in self.unseen:
             return None
-        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.hidden):
+        for n, c, R, half in object_boxes(self.scene, self.snapshot, self.unseen):
             if n == name:
                 off = self.ghost_offset(name)
                 return box_corners(c if off is None else c + off, R, half)
@@ -1386,7 +1585,7 @@ class ViewportControls:
         if pts is None:
             return None
         x0, w, _ = self.views()[0]
-        return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
+        return screen_rect(self.camera, pts, w, self.view_height(), x0)
 
     def _keep_anchor(self, name, o, d) -> None:
         """Remember where the click met the object (bible v3: the edit box's x-ray leader starts there), as an
@@ -1399,7 +1598,7 @@ class ViewportControls:
             return
         from .picking import object_boxes, ray_obb
 
-        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen)
                   if n == name), None)
         if t is None or not np.isfinite(t):
             return
@@ -1419,7 +1618,7 @@ class ViewportControls:
         if held is not None and held[0] == name:
             at = at + held[1]
         x0, w, _ = self.views()[0]
-        xy, z = self.camera.project(np.asarray([at], float), max(1, w), max(1, cast(QWidget, self).height()))
+        xy, z = self.camera.project(np.asarray([at], float), max(1, w), self.view_height())
         if len(z) == 0 or z[0] <= 0.01 or not np.isfinite(xy).all():
             return None
         return QPointF(x0 + float(xy[0][0]), float(xy[0][1]))
@@ -1443,7 +1642,7 @@ class ViewportControls:
         name = None
         if self.tool == "select":
             o, d = self._ray(pos)
-            name = pick(self.scene, self.snapshot, o, d, self.hidden)
+            name = pick(self.scene, self.snapshot, o, d, self.unseen)
         if name != self._hover_name:
             self._hover_name = name
             self.on_hover(name)
@@ -1531,8 +1730,13 @@ class Viewport(ViewportControls, QWidget):
             if tank:
                 self._draw_tank(p, w, h, back=False)
             self._draw_overlay(p, w, h)
+            for pts, tone, alpha, *_ in [*self.camera_lines(), *self.object_marks()]:
+                c = QColor(TOKENS[tone])
+                c.setAlphaF(alpha)
+                self._segments(p, np.asarray(pts), w, h, c, 1.0)
             self._draw_axes(p, h)
             p.restore()
+        self.paint_cameras(p)
         self.paint_field_label(p)
         p.end()
         self.painted()
@@ -1641,7 +1845,7 @@ class Viewport(ViewportControls, QWidget):
         """Parameter handles, on top of everything (the software viewport draws in logical pixels)."""
         self.follow_handles()
         for g in self.handles:
-            if g.node in self.hidden:  # H hides an object's handles with it
+            if g.node in self.unseen:  # H hides an object's handles with it
                 continue
             for s in g.shapes(self.camera, h):
                 c = QColor(TOKENS[s.token])
@@ -1749,14 +1953,14 @@ class Viewport(ViewportControls, QWidget):
                 albedo = np.broadcast_to(np.array(flat), sf["albedo"].shape) if flat else sf["albedo"]
                 for i in range(len(xy)):
                     items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), albedo[i] * lit[i])))
-        fluid_hidden = self.scene is not None and any(f.name in self.hidden for f in self.scene.fluids)
+        fluid_hidden = self.scene is not None and any(f.name in self.undrawn for f in self.scene.fluids)
         if self.show_particles and not fluid_hidden and snap is not None and snap.points is not None and len(snap.points):
             off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
             pts, z = self.camera.project(snap.points + (off if off is not None else 0.0), w, h)
             sp = snap.speeds if snap.speeds is not None else np.zeros(len(pts))
             for i in range(len(pts)):
                 items.append((z[i], 0, (pts[i], z[i], sp[i], i)))
-        gas_hidden = self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ()))
+        gas_hidden = self.scene is not None and any(d.name in self.undrawn for d in getattr(self.scene, "gas_domains", ()))
         if self.show_particles and not gas_hidden and snap is not None and snap.gas_points is not None \
                 and len(snap.gas_points):
             stride = -(-len(snap.gas_points) // 6000)  # QPainter dots are slow: a thinner preview here
@@ -1767,7 +1971,7 @@ class Viewport(ViewportControls, QWidget):
             pass
         elif snap is not None and snap.bodies is not None and self.scene is not None:
             for i, b in enumerate(self.scene.rigid_boxes):
-                if i < len(snap.bodies) and b.name not in self.hidden:
+                if i < len(snap.bodies) and b.name not in self.undrawn:
                     xf = snap.bodies[i].copy()
                     off = self.ghost_offset(b.name)
                     if off is not None:
@@ -1776,7 +1980,7 @@ class Viewport(ViewportControls, QWidget):
                     zc = (pos - self.camera.eye()) @ self.camera.basis()[0]
                     items.append((zc, 1, (b, xf)))
         elif self.scene is not None:
-            for b in [b for b in self.scene.rigid_boxes if b.name not in self.hidden]:  # not built: start positions
+            for b in [b for b in self.scene.rigid_boxes if b.name not in self.undrawn]:  # not built: start positions
                 pos = np.array(b.position)
                 zc = (pos - self.camera.eye()) @ self.camera.basis()[0]
                 items.append((zc, 1, (b, np.array([*b.position, 0, 0, 0, 1.0]))))

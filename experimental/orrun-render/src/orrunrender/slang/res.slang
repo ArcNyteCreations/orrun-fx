@@ -115,7 +115,7 @@ struct VolInfo
 {
     float4 org;       // xyz: centre of voxel (0, 0, 0); w: 1 / voxel size
     int4 lo;          // leaf index of the leaf grid's cell (0, 0, 0); w: 1 = there is a volume
-    int4 dim;         // w: has_t | has_f << 1
+    int4 dim;         // w: has_t | has_f << 1 | soot fire << 2 (volume.py Volume.soot)
     float4 col;       // linear RGB scattering colour; w: anisotropy g
     float4 kab;       // max(1 - sqrt(absorption colour), 0); w: blackbody input
     float4 col_c;     // sigmoid spectra (spectral) of colour, w: density x unit scale
@@ -262,6 +262,12 @@ struct SceneRes
     StructuredBuffer<float4> g_hole;
     StructuredBuffer<float4> g_stars;
     StructuredBuffer<float4> g_portal;    // see-through portals (portal.slang)
+    StructuredBuffer<float4> g_cam;       // the film camera (lens.slang; orrunrender/lens.py rows)
+    // film.slang FEAT_VIS: per material what it is hidden from (VIS_* bits), which light groups light it, which it lets by,
+    // and as a light its own group (-1: none); one more row at the end for the sun
+    StructuredBuffer<int4> g_vis;
+    StructuredBuffer<float4> g_line;      // FEAT_LINE: per material 2 rows: line colour, width [px]; what draws lines
+    RWStructuredBuffer<float4> g_film_a;  // FEAT_ALPHA: per pixel 4 rows (film.py ALPHA_ROWS)
     // looks made of nodes (matgraph.slang): per material its program (-1: none), first number, -, slot of N; the numbers;
     // per mesh vertex its first row of attributes
     StructuredBuffer<int4> g_mg_m;
@@ -303,7 +309,7 @@ struct SceneRes
     StructuredBuffer<float4> g_st_mo;     // motion blur: moving pieces' ends at the shutter's keys (renderer.strand_arrays)
     StructuredBuffer<int> g_st_curve;   // per piece: its curve
     StructuredBuffer<float4> g_st_hair; // per curve: absorption per unit radius (RGB), roughness
-    StructuredBuffer<float4> g_st_hair2; // per curve: eumelanin, pheomelanin, cuticle tilt (degrees), 0
+    StructuredBuffer<float4> g_st_hair2; // per curve: eumelanin, pheomelanin, cuticle tilt (degrees), its row in g_vis
     StructuredBuffer<float> g_hair_e;   // hair energy table (2, 32, 32)
     // things that glow (glow.slang): instance 0 the round cones' boxes, 1 the energy surfaces' triangles
     RaytracingAccelerationStructure g_fx_tlas;

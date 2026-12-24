@@ -382,8 +382,36 @@ float3 agx_display(float3 c)
 struct DisplayArgs
 {
     RWTexture2D<float4> img;
+    int graded;
+    StructuredBuffer<float4> grade;
 };
 ParameterBlock<DisplayArgs> g_disp;
+
+// The picture settings around the view transform. grade: three rows of a colour matrix (their w: the look's contrast,
+// its colour strength, how many entries follow), then that many entries of what a shown value from 0 to 1 becomes.
+float3 grade_light(float3 c)
+{
+    float4 a = g_disp.grade[0], b = g_disp.grade[1], m = g_disp.grade[2];
+    c = float3(dot(a.xyz, c), dot(b.xyz, c), dot(m.xyz, c));
+    if (a.w != 1.0) c = 0.18 * pow(max(c, 0.0) / 0.18, a.w);
+    if (b.w != 1.0)
+    {
+        c = max(c, 0.0);
+        float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
+        c = max(grey + (c - grey) * b.w, 0.0);
+    }
+    return c;
+}
+
+float3 grade_shown(float3 d)
+{
+    int last = int(g_disp.grade[2].w) - 1;
+    float3 x = saturate(d) * last;
+    int3 i = min(int3(x), last - 1);
+    float3 t = x - i;
+    return float3(lerp(g_disp.grade[3 + i.x].x, g_disp.grade[4 + i.x].x, t.x), lerp(g_disp.grade[3 + i.y].y, g_disp.grade[4 + i.y].y, t.y),
+                  lerp(g_disp.grade[3 + i.z].z, g_disp.grade[4 + i.z].z, t.z));
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -391,10 +419,12 @@ void display(uint3 tid: SV_DispatchThreadID)
 {
     if (int(tid.x) >= PR.width || int(tid.y) >= PR.height) return;
     float3 c = buf_read(g_pass.src, int(tid.y) * PR.width + int(tid.x)).xyz * g_pass.gain;
+    if (g_disp.graded != 0) c = grade_light(c);
 #ifdef OCIO_VIEW
     float3 d = clamp(ocio_display(float4(c, 1.0)).xyz, 0.0, 1.0);  // ocio.gpu_shader: OCIO's own shader for the view
 #else
     float3 d = g_pass.agx == 1 ? agx_display(c) : float3(srgb1(c.x), srgb1(c.y), srgb1(c.z));
 #endif
+    if (g_disp.graded != 0) d = grade_shown(d);
     g_disp.img[tid.xy] = float4(d, 1.0);
 }

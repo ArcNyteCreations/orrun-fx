@@ -60,7 +60,13 @@ def _fire():
     return Volume(_grid(lambda P: 1.0 * _ball(P)), _grid(lambda P: 1800.0 * _ball(P)), _grid(_ball), temperature=300.0, blackbody=20.0)
 
 
+def _soot():
+    return Volume(_grid(lambda P: 0.5 * _ball(P)), _grid(lambda P: 1500.0 * np.minimum(3.0 * _ball(P), 1.0)), _grid(lambda P: 0.3 * _ball(P)), temperature=300.0,
+                  blackbody=20.0, soot=True)
+
+
 CASES = {
+    "soot_fire": lambda: (_scene([_soot()]), False),
     "glow": lambda: (_scene([_glow()]), False),
     "glow_spectral": lambda: (_scene([_glow()]), True),
     "fire_on_gloss": lambda: (_scene([_fire()], Principled(metallic=0.5, roughness=0.35)), False),
@@ -73,7 +79,7 @@ CASES = {
 @pytest.mark.parametrize("case", CASES)
 def test_light_samples_agree_with_rays(case):
     sc, spectral = CASES[case]()
-    k = 6 if case == "fire_on_gloss" else 1  # one run of the fire is 1.4 % noise, too much to check 2 %; over four seeds both agree to 0.2 %
+    k = 6 if case in ("fire_on_gloss", "soot_fire") else 1  # one run of a fire is 1.4 % noise, too much to check 2 %; over four seeds both agree to 0.2 %
     a, b = _look(sc, True, 8192 * k, spectral), _look(sc, False, 16384 * k, spectral, seed=9)
     lit = b[3:]  # the floor and the gas in front of it
     assert lit.mean() > 0.003
@@ -99,3 +105,15 @@ def test_colours_at_every_voxel_match_the_same_colour_for_all():
     for spectral in (False, True):
         a, b = (_look(_scene([v], **lamp), True, 4096, spectral) for v in (one, all_))
         assert a.mean((0, 1)) == pytest.approx(b.mean((0, 1)), rel=0.02)
+
+
+def test_soot_is_bounded_without_smoke():
+    """A fire whose smoke is turned off (density_scale 0) still has soot that absorbs: the renderer's bound on how
+    much gas a ray meets has to cover it."""
+    from dataclasses import replace
+
+    from orrunrender.volume import SOOT_K, upload
+
+    vol = replace(_soot(), density_scale=0.0)
+    most = max(float(np.max(b)) for b in np.asarray(upload(vol, 1.0).maj)[None])
+    assert most >= 0.3 * 0.9 * SOOT_K

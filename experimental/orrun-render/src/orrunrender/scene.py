@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .controls import Controls, LineStyle, Visibility
 from .glare import Glare
 from .hole import BlackHole, Stars
 from .matgraph import MatGraph
@@ -68,6 +69,10 @@ class Material:
     opacity: float = 1.0
     # a look made of nodes (film mode): replaces the surface above, which other renderers and the live view still show
     graph: MatGraph | None = None
+    # film mode (controls.py): who sees it and how the picture counts it; lines drawn on it; its light group for linking
+    seen: Visibility | None = None
+    line: LineStyle | None = None
+    link: int = -1
 
     @property
     def is_emissive(self) -> bool:
@@ -122,8 +127,18 @@ class Camera:
     fstop: float = 0.0
     focus_distance: float = 0.0
     sensor_mm: float = 36.0
+    # Everything else a film camera has (lens.CameraFilm: other projections, shift, distortion, blades, fringing, clip,
+    # pixel filter, shutter curve ...). None, or one with nothing changed: the plain camera.
+    film: object | None = None
+    lens_mm: float = 0.0  # the focal length the lens radius comes from (0: from the field of view; focus breathing differs)
+
+    def extra(self):
+        """The ``CameraFilm`` when it changes anything, else None."""
+        return None if self.film is None or self.film.plain() else self.film
 
     def focal_mm(self) -> float:
+        if self.lens_mm > 0:
+            return self.lens_mm
         return self.sensor_mm / 2.0 / math.tan(math.radians(self.fov_deg) / 2.0)
 
     def lens(self, unit_scale: float = 1.0) -> tuple[float, float]:
@@ -330,6 +345,8 @@ class Lamp:
     name: str = ""
     lightgroup: str = ""
     spread: float = math.pi  # area lamps: Blender's Spread (radians, full angle; pi = no grid)
+    link: int = -1  # light linking (controls.Visibility.lights): its group, 0 to 30; -1 = it lights everything
+    seen: Visibility | None = None  # which rays its light reaches: diffuse, glossy, transmission, volume
 
     def __post_init__(self) -> None:
         if self.kind not in LAMP_KINDS:
@@ -490,7 +507,9 @@ class Scene:
     # motion blur (film mode, motion.py): the shutter's open time as a fraction of a frame, centred on the frame
     # (0 = none). The motion comes from camera_prev/next, FieldInstance.matrix_prev/next and Mesh.vertices_prev/next.
     shutter: float = 0.0
+    shutter_position: float = 0.0  # -1: it closes on the frame, 0: the frame is its middle, 1: it opens on the frame
     glare: Glare | None = None  # glare.py: only the film preview reads it (finals take it from their settings)
+    preview: tuple[int, bool] | None = None  # (most samples, denoised) of the film preview; None: its own
     wet: WetMap | None = None  # rain on what the camera sees (film mode)
     hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
     glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)
@@ -501,6 +520,7 @@ class Scene:
     # it; scenes saved without the key load as "absorbing" so they render as they did)
     skin_model: str = "layered"
     # {name: {material: (graph, graph)}}: values that looks write into layers of their own (orrunfx.render.orrun.extra_passes)
+    controls: Controls | None = None  # film mode: transparent film, bounces by kind, caustics (controls.py)
     look_passes: dict = field(default_factory=dict)
 
     def light_groups(self) -> list[str]:
@@ -575,6 +595,7 @@ class Scene:
                 v = loc @ R.T + np.asarray(la.position, dtype=np.float64)
             mi = sc.add_material(albedo=(0.0, 0.0, 0.0), emission=tuple(col / (math.pi * area)),
                                  name=name, lightgroup=la.lightgroup)
+            sc.materials[mi].link, sc.materials[mi].seen = la.link, la.seen
             one_sided.add(mi)
             if la.kind == "spot":
                 cos_half = math.cos(la.spot_size / 2.0)
@@ -739,10 +760,14 @@ class Scene:
         path = Path(path)
         arrays: dict[str, np.ndarray] = {}
         meta = {
-            "camera": self.camera.__dict__,
+            "camera": {k: v for k, v in self.camera.__dict__.items() if k != "film"},
+            "film": None if self.camera.film is None else plain_dict(self.camera.film, arrays, "film_"),
+            "controls": None if self.controls is None else asdict(self.controls),
             "materials": [{**m.__dict__, "skin": None if m.skin is None else m.skin.__dict__,
                            "bsdf": None if m.bsdf is None else m.bsdf.__dict__,
-                           "graph": None if m.graph is None else m.graph.as_dict()}
+                           "graph": None if m.graph is None else m.graph.as_dict(),
+                           "seen": None if m.seen is None else asdict(m.seen),
+                           "line": None if m.line is None else asdict(m.line)}
                           for m in self.materials],
             "unit_scale": self.unit_scale,
             "skin_model": self.skin_model,
@@ -754,8 +779,8 @@ class Scene:
                                                           if k != "image"},
             "max_bounces": self.max_bounces,
             "gaussians": self.gaussians is not None,
-            "lamps": [{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()}
-                      for la in self.lamps],
+            "lamps": [{**{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()},
+                       "seen": None if la.seen is None else asdict(la.seen)} for la in self.lamps],
             "fields": [],
             "strands": [],
             "hole": None if self.hole is None else asdict(self.hole),
@@ -765,7 +790,7 @@ class Scene:
         for i, st in enumerate(self.strands):
             arrays.update({f"strands{i}_p": st.points, f"strands{i}_c": st.counts, f"strands{i}_w": st.widths,
                            f"strands{i}_h": st.hair})
-            meta["strands"].append({"name": st.name, "basis": st.basis})
+            meta["strands"].append({"name": st.name, "basis": st.basis, "seen": None if st.seen is None else asdict(st.seen)})
         stores: dict[int, int] = {}
         shells: dict[int, int] = {}
         for f in self.fields:
@@ -848,7 +873,9 @@ class Scene:
                                 SkinParams(**m["skin"]) if m.get("skin") else None,
                                 str(m.get("name", "")), str(m.get("lightgroup", "")),
                                 _principled(m.get("bsdf")), float(m.get("opacity", 1.0)),
-                                MatGraph(**m["graph"]) if m.get("graph") else None)
+                                MatGraph(**m["graph"]) if m.get("graph") else None,
+                                from_dict(Visibility, m.get("seen")), from_dict(LineStyle, m.get("line")),
+                                int(m.get("link", -1)))
                        for m in meta["materials"]],
             environment_lightgroup=str(meta.get("environment_lightgroup", "")),
             unit_scale=float(meta.get("unit_scale", 1.0)),
@@ -857,6 +884,12 @@ class Scene:
             max_bounces=int(meta["max_bounces"]),
             sky=Sky(**meta["sky"]) if meta.get("sky") else None,
         )
+        if meta.get("film"):
+            from .lens import CameraFilm
+
+            kw = {n[5:]: arrays[n] for n in arrays.files if n.startswith("film_")}
+            scene.camera.film = CameraFilm(**{k: totuple(v) for k, v in meta["film"].items()}, **kw)
+        scene.controls = from_dict(Controls, meta.get("controls"))
         for key, cls in (("hole", BlackHole), ("stars", Stars)):
             if meta.get(key):
                 setattr(scene, key, cls(**{k: tuple(v) if isinstance(v, list) else v for k, v in meta[key].items()}))
@@ -871,7 +904,8 @@ class Scene:
                     **{n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)}))
         if meta.get("env_map"):
             scene.env_map = EnvMap(arrays["env_map"], **meta["env_map"])
-        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else v for k, v in la.items()})
+        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else from_dict(Visibility, v) if k == "seen" else v
+                               for k, v in la.items()})
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
             mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"],
@@ -900,7 +934,7 @@ class Scene:
             scene.add_field(f["name"], loaded[k], int(f["material"]), np.array(f["matrix"]), f.get("hero"), sh)
         for i, sm in enumerate(meta.get("strands", [])):
             scene.add_strands(Strands(arrays[f"strands{i}_p"], arrays[f"strands{i}_c"], arrays[f"strands{i}_w"],
-                                      arrays[f"strands{i}_h"], sm["basis"], sm["name"]))
+                                      arrays[f"strands{i}_h"], sm["basis"], sm["name"], seen=from_dict(Visibility, sm.get("seen"))))
         hair_rows = None
         if "g_hair" in arrays:  # FR8 migration: hair splats (capsules) become straight two-point strands
             hair_rows = ~np.isnan(np.asarray(arrays["g_hair"], np.float64)[:, 0])
@@ -934,6 +968,25 @@ class Scene:
                                         arrays["g_mat"] if "g_mat" in arrays else None,
                                         arrays["g_shell"] if "g_shell" in arrays else None)
         return scene
+
+
+def plain_dict(o, arrays: dict, prefix: str) -> dict:
+    """A dataclass's values for JSON; its numpy arrays go into ``arrays`` instead."""
+    out = {}
+    for k, v in o.__dict__.items():
+        if isinstance(v, np.ndarray):
+            arrays[prefix + k] = v
+        else:
+            out[k] = v
+    return out
+
+
+def totuple(v):
+    return tuple(totuple(x) for x in v) if isinstance(v, list) else v
+
+
+def from_dict(cls, d: dict | None):
+    return None if d is None else cls(**{k: totuple(v) for k, v in d.items()})
 
 
 def _principled(d: dict | None) -> Principled | None:

@@ -74,12 +74,15 @@ class MeshItem:
 
 @dataclass
 class ShotCamera:
-    """The camera: eye, target, up and the VERTICAL field of view (radians), as the viewport's orbit camera."""
+    """The camera: eye, target, up and the VERTICAL field of view (radians), as the viewport's orbit camera, and the settings
+    of its lens that differ from a plain one's (camera/optics.py)."""
 
     eye: tuple
     target: tuple
     up: tuple = (0.0, 0.0, 1.0)
     fov: float = math.radians(40.0)
+    lens: dict = field(default_factory=dict)
+    size: tuple | None = None  # the camera's own picture size
 
 
 @dataclass
@@ -105,18 +108,86 @@ class Shot:
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
     looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
+    view: bool = False  # for the viewport's Rendered mode: what is hidden there is left out, not what renders hide
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
     notes: list = field(default_factory=list)  # what could not be read, for the artist (build_scene hands them on)
 
 
 # -- camera ---------------------------------------------------------------------------------------------------------
-def render_camera(cam: ShotCamera, width: int, height: int):
-    """The renderer's camera (horizontal fov) for an orbit camera (vertical fov)."""
+def render_camera(cam: ShotCamera, width: int, height: int, options: dict | None = None):
+    """The renderer's camera (horizontal fov) for a shot's camera (vertical fov). ``width`` and ``height`` are the whole
+    picture's; with a render region in ``options`` the camera is the region's part of it."""
     from orrunrender.scene import Camera
 
-    hfov = 2.0 * math.atan(math.tan(0.5 * cam.fov) * width / max(1, height))
-    return Camera(position=tuple(map(float, cam.eye)), target=tuple(map(float, cam.target)),
-                  up=tuple(map(float, cam.up)), fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+    from ..camera import optics
+    from ..core import render_options as RO
+
+    g = RO.full(options)
+    aspect = width * g["pixel_aspect"] / max(1, height)
+    hfov = 2.0 * math.atan(math.tan(0.5 * cam.fov) * aspect)
+    out = Camera(position=tuple(map(float, cam.eye)), target=tuple(map(float, cam.target)),
+                 up=tuple(map(float, cam.up)), fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+    lens = cam.lens or {}
+    part = RO.region(type("R", (), {"options": g}), width, height)
+    frame: dict[str, Any] = {"pixel_aspect": g["pixel_aspect"]} if g["pixel_aspect"] != 1.0 else {}
+    if part is not None:
+        frame["region"] = (part[0], part[1], int(width), int(height))
+        out.width, out.height = part[2], part[3]
+    if g["filter"] != "box" or g["filter_width"] != RO.DEFAULTS["filter_width"]:
+        frame["filter"], frame["filter_width"] = g["filter"], g["filter_width"] if g["filter"] != "box" else 1.0
+    if not lens.get("own_shutter"):
+        if g["shutter_curve"]:
+            frame["shutter_curve"] = optics.points(g["shutter_curve"])
+        if g["rolling"] != "off":
+            frame.update(rolling=g["rolling"], rolling_share=g["rolling_share"])
+    if lens or frame:
+        film = optics.film(lens, frame)
+        out.film = None if film.plain() else film
+    if lens.get("fstop", 0.0) > 0.0:
+        out.fstop, out.focus_distance = float(lens["fstop"]), float(lens.get("focus", 0.0))
+        out.lens_mm = optics.focal_of(lens, aspect)
+    return out
+
+
+def shutter_for(settings, cam: ShotCamera | None) -> tuple[float, float]:
+    """(open time in frames, where it sits: -1 ends at the frame, 0 around it, 1 starts at it) for a camera."""
+    from ..core import render_options as RO
+
+    if not settings.motion_blur:
+        return 0.0, 0.0
+    lens, g = (cam.lens if cam is not None else {}) or {}, RO.full(settings.options)
+    own = bool(lens.get("own_shutter"))
+    at = lens.get("shutter_at", "centre") if own else g["shutter_at"]
+    open_ = float(lens.get("shutter_angle", 180.0)) / 360.0 if own else float(settings.shutter)
+    return open_ * g["time_old"] / g["time_new"], {"start": 1.0, "centre": 0.0, "end": -1.0}[at]
+
+
+def eye_cameras(cam, lens: dict) -> dict:
+    """{"left": Camera, "right": Camera} for a 3D pair round the renderer's camera ``cam``."""
+    from ..camera.optics import PLAIN
+    from orrunrender.lens import CameraFilm
+
+    g = {**PLAIN, **lens}
+    pos, right, _up, fwd = cam.basis()
+    half, meet = 0.0005 * g["eye_distance"], g["converge"]
+    out = {}
+    for side, sign in (("left", -1.0), ("right", 1.0)):
+        h = half * (sign + {"left": 1.0, "right": -1.0}.get(g["pivot"], 0.0))
+        film = copy.copy(cam.film) if cam.film is not None else CameraFilm()
+        eye = pos + h * right
+        ahead = eye + fwd * max(float(np.linalg.norm(np.asarray(cam.target) - pos)), 1e-6)
+        if g["spherical"] and film.kind not in ("perspective", "orthographic"):
+            film.eye_offset, film.convergence = h, 0.0 if g["stereo"] == "parallel" else meet
+            film.pole_merge = (g["pole_from"], g["pole_to"]) if g["pole_merge"] else None
+            eye, ahead = pos, np.asarray(cam.target, float)
+        elif g["stereo"] == "toe_in":
+            ahead = pos + fwd * meet
+        elif g["stereo"] == "off_axis":
+            wide = 2.0 * meet * math.tan(math.radians(0.5 * cam.fov_deg)) if film.kind != "orthographic" else film.ortho_scale
+            film.shift = (film.shift[0] - h / wide, film.shift[1])
+        out[side] = replace(cam, position=tuple(map(float, eye)), target=tuple(map(float, ahead)), film=None if film.plain() else film,
+                            focus_distance=cam.focus_distance or float(np.dot(np.asarray(cam.target) - pos, fwd)))
+    return out
 
 
 def frame_camera(lo, hi, aspect: float = 16 / 9, fov: float = math.radians(35.0)) -> ShotCamera:
@@ -204,6 +275,8 @@ class _Builder:
         self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
+        self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
+        self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
         self.aspect = self.width / max(self.height, 1)
@@ -308,8 +381,8 @@ class _Builder:
         if not self.room():
             return
         grids = volume_grids(vol) if grids is None else grids
-        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient),
-                        look=look or vol.get("look", "soot"), brightness=float(vol.get("flame_brightness", 1.0)))
+        v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"),
+                        fire=str(vol.get("fire", "flame")), drawn=vol)
         g = vol.get("glow") or {}
         if float(g.get("strength", 0.0)) > 0.0:
             v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
@@ -717,9 +790,9 @@ def _gas(b: _Builder) -> None:
     glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
+    fire = str(meta.get("orrunfx_fire", vol.get("fire", domains[0].fire) if vol else domains[0].fire))
     nodes = next((b.shot.looks[n] for n in (*(d.name for d in domains), "gas") if n in b.shot.looks), "")
-    b.volume({"glow": glows[0] if glows else None,
-              "flame_brightness": getattr(domains[0], "flame_brightness", 1.0)}, g, look, ambient, nodes)
+    b.volume({**domains[0].drawn(), "glow": glows[0] if glows else None, "fire": fire}, g, look, ambient, nodes)
     for d in domains:
         b._grow([d.lo, d.hi])
 
@@ -897,6 +970,10 @@ def _look(b: _Builder) -> None:
 def build_scene(shot: Shot, width: int, height: int):
     """The orrunrender Scene of ``shot`` at ``width`` x ``height`` pixels. Returns (scene, notes): notes say what was
     left out or approximated, in words for the artist."""
+    from . import object_settings
+
+    if out := object_settings.gone(shot.scene, shot.view):
+        shot = replace(shot, hidden=frozenset(shot.hidden) | out, strands=[s for s in shot.strands if s.name not in out])
     b = _Builder(shot, width, height)
     b.sc.materials = []
     for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _effects,
@@ -905,8 +982,12 @@ def build_scene(shot: Shot, width: int, height: int):
     _floor(b)
     if not b.sc.materials:
         b.sc.add_material()
-    b.sc.camera = render_camera(_camera_of(b), width, height)
+    cam = _camera_of(b)
+    b.sc.camera = render_camera(cam, width, height, getattr(getattr(shot.scene, "render", None), "options", None))
+    if cam.lens and cam.lens.get("stereo", "off") != "off":
+        b.sc.stereo = dict(cam.lens)
     b.sc.unit_scale = 1.0
+    object_settings.apply(b)
     if b.looks:
         from .look_scene import finish
 
@@ -928,13 +1009,15 @@ def _pair(cur: list, other: list, key) -> dict[int, Any]:
     return out
 
 
-def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
+def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
     """Motion blur (orrunrender.motion): ``scene`` (this frame's render scene) gets ``shutter`` and where each thing is
     in ``prev`` / ``nxt`` (the previous / next frame's render scenes, or None): meshes with the same name and
     triangles, field instances by name, posed bodies' sheets, hair by name and curve counts, and the camera.
-    Things whose shape changes between frames (a remeshed liquid surface) stay sharp. Returns notes."""
+    Things whose shape changes between frames (a remeshed liquid surface) stay sharp, and those whose name ``sharp`` says
+    yes to. Returns notes."""
     scene.shutter = float(shutter)
     notes: list[str] = []
+    sharp = sharp or (lambda name: False)
     for side, other in (("prev", prev), ("next", nxt)):
         if other is None:
             continue
@@ -942,12 +1025,12 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
         mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
         for i, m in enumerate(scene.meshes):
             o = mp.get(i)
-            if o is not None and np.array_equal(o.triangles, m.triangles):
+            if o is not None and not sharp(m.name) and np.array_equal(o.triangles, m.triangles):
                 setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
         fp = _pair(scene.fields, other.fields, lambda f: f.name)
         for i, f in enumerate(scene.fields):
             o = fp.get(i)
-            if o is None:
+            if o is None or sharp(f.name):
                 continue
             if getattr(f, "shell", None) is not None and getattr(o, "shell", None) is not None:
                 if o.shell.posed is not None and f.shell.posed is not None and len(o.shell.posed) == len(f.shell.posed):
@@ -957,19 +1040,21 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
         sp = _pair(scene.strands, other.strands, lambda st: (st.name, len(st.points), tuple(st.counts)))
         for i, st in enumerate(scene.strands):
             o = sp.get(i)
-            if o is not None:
+            if o is not None and not sharp(st.name):
                 setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
-    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None
+    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None and not sharp(m.name)
              and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
     if stays:
         notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")
     return notes
 
 
-def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev_snap=None, next_snap=None):
+def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev_snap=None, next_snap=None, position: float = 0.0):
     """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
-    each thing's motion over a centred shutter of ``shutter`` frames. Returns (scene, notes)."""
+    each thing's motion over a shutter of ``shutter`` frames, centred on the frame (``position`` 1: it opens there, -1:
+    it closes there). Returns (scene, notes)."""
     scene, notes = build_scene(shot, width, height)
+    scene.shutter_position = float(position)
     if shutter > 0.0 and scene.glows:  # (particles and curves carry their own speed)
         scene.shutter = float(shutter)
     if shutter <= 0.0 or (prev_snap is None and next_snap is None):
@@ -983,7 +1068,10 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
-    return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
+    from .object_settings import owner, props, still
+
+    quiet, known = still(shot.scene), props(shot.scene)
+    return scene, notes + add_motion(scene, sides[0], sides[1], shutter, (lambda name: owner(name, known) in quiet) if quiet else None)
 
 
 def has_content(scene) -> bool:
@@ -1022,6 +1110,7 @@ class Settings:
     glare_size: float = 0.03
     glare_streaks: int = 0
     glare_angle: float = 0.0
+    options: dict = field(default_factory=dict)  # format 33: core/render_options.py
 
     @staticmethod
     def of(d) -> Settings:
@@ -1044,18 +1133,27 @@ def glare_of(settings):
 
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
-                 display: str | None = None) -> dict:
+                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
     groups, Depth, Normal, Albedo, Cryptomatte; with glare a Glare pass, what it changed) to ``exr`` and the display picture (the Look's OCIO view, display and
     exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
-    ``cancelled()`` True stops the render (raises ``Cancelled``). Returns {exr, png, seconds, spp, denoised, notes}."""
+    ``cancelled()`` True stops the render (raises ``Cancelled``). ``info``: what the files and burned-in text say (scene,
+    frame, time, camera, lens ...). ``whole``: the whole picture's size when ``scene`` renders a region of it that isn't
+    cropped. A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
     import time
+
+    from ..core import render_options as RO
 
     from orrunrender.slang import FilmRenderer
 
+    g = RO.full(settings.options)
+    lens3d = getattr(scene, "stereo", None)
+    if lens3d and lens3d.get("stereo", "off") != "off" and not getattr(scene, "_one_eye", False):
+        return _render_pair(scene, settings, lens3d, exr, png, exposure, view, device, progress, cancelled, display, info, whole)
     notes: list[str] = []
     t0 = time.perf_counter()
+    apply_options(scene, g)
     view = settings.view if view is None else view  # the scene's colour management (format 14)
     display = settings.display if display is None else display
     scene.max_bounces = int(settings.max_bounces)
@@ -1097,9 +1195,11 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 break
         raw = r.image("srgb").astype(np.float64)
         img, denoised = raw, False
+        cover = r.alpha() if r.has_alpha else None
         if settings.denoise:
             try:
-                img = r.denoised("srgb", quality="high").astype(np.float64)
+                see = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]]
+                img = r.denoised("srgb", quality=g["denoise_quality"], see=see).astype(np.float64)
                 denoised = True
             except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
                 notes.append(f"not denoised: {e}")
@@ -1109,17 +1209,43 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             from orrunrender import glare as lens_glare
 
             img = lens_glare.apply(img, lens).astype(np.float64)
+        if g["film_exposure"] != 1.0:
+            raw, img, clean = (x * g["film_exposure"] for x in (raw, img, clean))
+        texts = {k: str(v) for k, v in (info or {}).items() if v not in (None, "")} if g["metadata"] else {}
+        texts.update({"samples": str(out["spp"]), "seconds": f"{time.perf_counter() - t0:.1f}"} if texts else {})
+        if texts and g["note"]:
+            texts["note"] = g["note"]
+        part: tuple | None = scene.camera.film.region if whole and scene.camera.film is not None and scene.camera.film.region else None
+
+        def placed(a):  # a region, in its place in the whole picture
+            if part is None or not whole:
+                return a
+            out_ = np.zeros((whole[1], whole[0], *a.shape[2:]), a.dtype)
+            out_[part[1]:part[1] + a.shape[0], part[0]:part[0] + a.shape[1]] = a
+            return out_
+
+        if part is not None:
+            cover = np.ones(img.shape[:2], np.float32) if cover is None else cover
         if exr is not None:
-            from orrunrender.aov import Layers, write_blender_exr
+            from orrunrender.aov import Layers
+
+            from .picture import write_exr
 
             if layers_wanted:
                 from orrunrender.slang.aov import layers_of
 
-                layers = layers_of(r, spp, int(settings.seed), combined=img)
+                layers = layers_of(r, spp, int(settings.seed), combined=img, transparent=g["transparent"])
+                if g["film_exposure"] != 1.0:
+                    for k in [k for k, (_a, how) in layers.passes.items() if how == "RGB" and k not in UNLIT]:
+                        layers.passes[k] = (layers.passes[k][0] * np.float32(g["film_exposure"]), "RGB")
             else:
                 layers = Layers(r.width, r.height, "srgb")
                 layers.passes["Combined"] = (np.concatenate([img, np.ones_like(img[..., :1])], -1)
                                              .astype(np.float32), "RGBA")
+            if cover is not None:
+                rgba = layers.passes["Combined"][0].copy()
+                rgba[..., 3] = cover
+                layers.passes["Combined"] = (rgba, "RGBA")
             if lens is not None:  # what glare changed: Combined less this pass is the picture without it
                 layers.passes["Glare"] = ((img - clean).astype(np.float32), "RGB")
             from .look_scene import HOLE
@@ -1133,17 +1259,119 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 layers.passes[name] = (extra_img.astype(np.float32), "RGB")
             if denoised:
                 layers.passes["Noisy Image"] = (raw.astype(np.float32), "RGB")
+            if part is not None:
+                layers.passes = {k: (placed(a), how) for k, (a, how) in layers.passes.items()}
+                layers.crypto = {k: (placed(a), names) for k, (a, names) in layers.crypto.items()}
             Path(exr).parent.mkdir(parents=True, exist_ok=True)
-            write_blender_exr(str(exr), layers)
+            write_exr(exr, layers, g, texts)
             out["exr"] = str(exr)
+            depth = layers.passes.get("Depth")
+            if depth is not None and (seen := depth[0][depth[0] > 0.0]).size:
+                out["near"] = float(np.quantile(seen, 0.002))
+        shown = placed(np.asarray(img))
+        cover = None if cover is None else placed(cover)
         if png is not None:
-            _write_png(png, img, exposure, view, display)
+            write_picture(png, shown, settings, exposure, view, display, cover, {**(info or {}), "samples": out["spp"], "seconds": f"{time.perf_counter() - t0:.1f}"},
+                          texts)
             out["png"] = str(png)
-        out["image"] = img
+        out["image"] = shown
+        out["alpha"] = cover
     finally:
         r.close()
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
     return out
+
+
+UNLIT = ("Normal", "Albedo", "Denoising Albedo", "Denoising Normal", "Diffuse Color", "Glossy Color", "Transmission Color", "Position", "Vector", "UV")
+
+
+def apply_options(scene, g: dict) -> None:
+    """The render options the renderer itself reads, onto its scene (``g``: every option, core/render_options.full)."""
+    from orrunrender.scene import Controls
+
+    def most(name):
+        return None if g[name] < 0 else int(g[name])
+
+    c = Controls(transparent=g["transparent"], transparent_glass=g["transparent_glass"], glass_roughness=g["glass_roughness"],
+                 diffuse=most("bounces_diffuse"), glossy=most("bounces_glossy"), transmission=most("bounces_glass"), volume=most("bounces_volume"),
+                 transparency=most("bounces_clear"), min_bounces=int(g["min_bounces"]), reflective_caustics=g["reflective_caustics"],
+                 refractive_caustics=g["refractive_caustics"], filter_glossy=float(g["filter_glossy"]), light_threshold=float(g["light_threshold"]),
+                 ao_bounces=int(g["ao_bounces"]), ao_distance=float(g["ao_distance"]), ao_factor=float(g["ao_factor"]))  # fmt: skip
+    if c != Controls():
+        scene.controls = c
+
+
+def write_picture(path, img, settings: Settings, exposure: float, view: str, display: str, alpha=None, info=None, texts=None) -> None:
+    """Scene light as the display picture in the format of ``path``'s ending, text burned in."""
+    from . import picture as P
+    from ..core import render_options as RO
+
+    g = RO.full(settings.options)
+    if Path(path).suffix.lower() == ".png" and not RO.slim(g) and alpha is None and not texts:
+        return _write_png(path, img, exposure, view, display)
+    if alpha is not None and Path(path).suffix.lower() in P.WITH_ALPHA:
+        img = P.own_colour(img, alpha)
+    a = P.to_display(img, view, exposure, display, g)
+    if g["burn_in"]:
+        a = P.burn(a, P.burn_line(g, info or {}), g["burn_size"])
+        alpha = burned_cover(alpha, a, g)
+    return P.write(path, a, g, alpha if g["transparent"] or alpha is not None else None, texts)
+
+
+def burned_cover(alpha, picture, g: dict):
+    """``alpha`` with the burned-in text in it: that shows on an empty sky too."""
+    if alpha is None:
+        return None
+    n = len(picture)
+    return np.maximum(alpha, (picture.max(-1) > 0.9) * (np.arange(n)[:, None] > n * (1.0 - 0.03 * g["burn_size"])))
+
+
+def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole) -> dict:
+    """Both eyes of a 3D pair: separate files with _L and _R before the ending, or one display picture made of both."""
+    from ..camera import optics
+    from ..core import render_options as RO
+    from . import picture as P
+
+    g = RO.full(settings.options)
+    how = g["stereo_files"]
+    eyes = eye_cameras(scene.camera, lens)
+    beside = {s: eye_cameras(c, lens) if (c := getattr(scene, f"camera_{s}", None)) is not None else None for s in ("prev", "next")}
+    got: dict[str, dict] = {}
+    spp = int(settings.spp)
+    for k, side in enumerate(("left", "right")):
+        sc = copy.copy(scene)
+        sc.camera, sc._one_eye = eyes[side], True
+        for s, pair in beside.items():
+            if pair is not None:
+                setattr(sc, f"camera_{s}", pair[side])
+        tag = "_L" if side == "left" else "_R"
+        step = None if progress is None else (lambda d, n, k=k: progress((k * n + d) // 2, n))
+        got[side] = render_scene(sc, settings, _tagged(exr, tag), _tagged(png, tag) if how == "separate files" else None, exposure, view, device, step,
+                                 cancelled, display, {**(info or {}), "eye": side}, whole)
+    one, two = got["left"], got["right"]
+    out = {**one, "spp": spp, "seconds": round(one["seconds"] + two["seconds"], 2), "notes": list(dict.fromkeys([*one["notes"], *two["notes"]])),
+           "right": {k: two[k] for k in ("exr", "png") if k in two}, "eyes": (one["image"], two["image"])}
+    out["notes"] += optics.strain(lens, math.tan(math.radians(0.5 * scene.camera.fov_deg)), one.get("near"))
+    if png is not None and how != "separate files":
+        view = settings.view if view is None else view
+        display = settings.display if display is None else display
+        covers = [a for s in ("left", "right") if (a := got[s].get("alpha")) is not None]
+        cover = None
+        if covers and Path(png).suffix.lower() in P.WITH_ALPHA:
+            cover = P.pair(*(np.repeat(c[..., None], 3, -1) for c in covers), how).max(-1)  # (coloured glasses mix both eyes in one pixel)
+            for s, c in zip(("left", "right"), covers, strict=True):
+                got[s]["image"] = P.own_colour(got[s]["image"], c)
+        both = P.pair(*(P.to_display(got[s]["image"], view, exposure, display, g) for s in ("left", "right")), how)
+        if g["burn_in"]:
+            both = P.burn(both, P.burn_line(g, {**(info or {}), "samples": out["spp"]}), g["burn_size"])
+            cover = burned_cover(cover, both, g)
+        P.write(png, both, g, cover, {k: str(v) for k, v in (info or {}).items()} if g["metadata"] else None)
+        out["png"] = str(png)
+    return out
+
+
+def _tagged(path, tag: str):
+    return None if path is None else str(Path(path).with_name(Path(path).stem + tag + Path(path).suffix))
 
 
 def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.ndarray]:
@@ -1186,16 +1414,61 @@ def _write_png(path, img, exposure: float, view: str, display: str = "sRGB") -> 
     write_png(str(path), img8)
 
 
+VIDEOS = (".mp4", ".mov", ".mkv", ".webm")
+
+
+def video_path(pattern: str, base=None) -> str | None:
+    """Where a video output goes (None when the output is pictures): the pattern without its # places."""
+    p = Path(pattern).expanduser()
+    if p.suffix.lower() not in VIDEOS:
+        return None
+    p = p.with_name((p.stem.replace("#", "").rstrip("_-. ") or "video") + p.suffix)
+    return str(p if p.is_absolute() else Path(base if base else Path.home()) / p)
+
+
+def join_video(path, pngs: list[str], fps: float, options: dict | None = None, texts: dict | None = None) -> str:
+    """The rendered frames ``pngs`` as one video; the frames go once the video is written. A 3D pair kept in separate files
+    makes two, name_L and name_R; the left one is returned."""
+    from . import picture as P
+
+    if pngs and not Path(pngs[0]).exists() and Path(_tagged(pngs[0], "_L")).exists():
+        return [join_video(_tagged(path, tag), [_tagged(p, tag) for p in pngs], fps, options, texts) for tag in ("_L", "_R")][0]
+
+    def on_black(a):  # a video has no see-through part
+        return a[..., :3] if a.shape[-1] < 4 else a[..., :3] * a[..., 3:]
+
+    P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
+    for p in pngs:
+        Path(p).unlink(missing_ok=True)
+    for d in {Path(p).parent for p in pngs}:
+        if d.name.endswith("_frames") and not any(d.iterdir()):
+            d.rmdir()
+    return str(path)
+
+
 def output_paths(pattern: str, frame: int, many: bool = False, base=None) -> tuple[str | None, str]:
     """(exr or None, png) for one frame of the render output ``pattern``: ``#`` is the frame number (``many``:
     a pattern without ``#`` gets ``_####``, so frames never overwrite each other); a relative pattern is inside
     ``base`` (the renders folder; default the home folder, as the app's while its preference is empty)."""
-    p = Path(frame_path(pattern, frame) if "#" in pattern or many else pattern).expanduser()
+    film = Path(pattern).suffix.lower() in VIDEOS
+    p = Path(pattern.replace("#", "") if film else frame_path(pattern, frame) if "#" in pattern or many else pattern).expanduser()
+    if film:
+        p = p.with_name((p.stem.rstrip("_-. ") or "video") + p.suffix)
     if not p.is_absolute():
         p = Path(base if base else Path.home()) / p
     if p.suffix.lower() == ".exr":
         return str(p), str(p.with_suffix(".png"))
+    if p.suffix.lower() in VIDEOS:  # its frames, put together at the end (join_video)
+        return None, str(p.with_name(p.stem + "_frames") / f"{frame:06d}.png")
     return None, str(p)
+
+
+def frame_files(exr, png, lens: dict | None, options: dict) -> list[str]:
+    """The files that make up one finished frame: the layered EXR, or the picture when there is none; one for each eye of a 3D pair
+    that is kept as two."""
+    one = exr or png
+    pair = (lens or {}).get("stereo", "off") != "off" and (exr is not None or options.get("stereo_files", "separate files") == "separate files")
+    return [str(_tagged(one, "_L")), str(_tagged(one, "_R"))] if pair else [str(one)]
 
 
 def frame_path(pattern: str, frame: int) -> str:
@@ -1403,7 +1676,7 @@ def worker_env() -> dict[str, str]:
 
 
 def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: float = 0.0, view: str | None = None,
-              display: str | None = None) -> Path:
+              display: str | None = None, **more) -> Path:
     """A render job for :func:`worker_main` (the app's ``--render`` process): the scene and where it goes."""
     import pickle
 
@@ -1412,7 +1685,7 @@ def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: flo
     with open(path, "wb") as fh:
         pickle.dump({"scene": scene, "settings": settings, "exr": None if exr is None else str(exr),
                      "png": None if png is None else str(png), "exposure": float(exposure), "view": view,
-                     "display": display}, fh, protocol=pickle.HIGHEST_PROTOCOL)
+                     "display": display, **more}, fh, protocol=pickle.HIGHEST_PROTOCOL)
     return path
 
 
@@ -1424,21 +1697,34 @@ def worker_main(argv: list[str]) -> int:
     import pickle
     import sys
 
+    from ..core import render_options as RO
+
     if not argv:
         print("usage: --render <job.pkl> [...]", file=sys.stderr)
         return 2
     failed = 0
     for i, path in enumerate(argv):
         try:
+            made = []
             with open(path, "rb") as fh:
                 job = pickle.load(fh)  # noqa: S301 - our own job file, written by write_job in the parent
+            files, options = job.get("files") or [], Settings.of(job["settings"]).options
+            if files and not RO.claim(files, options):  # another machine has it
+                print("RENDER_DONE " + json.dumps({"job": i, "exr": job["exr"], "png": job["png"], "kept": True, "notes": [], "seconds": 0.0}), flush=True)
+                continue
+            made = files
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
                                                                               flush=True),
-                               display=job.get("display"))
-            res.pop("image", None)
+                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"))
+            for k in ("image", "alpha", "eyes"):
+                res.pop(k, None)
+            if job.get("video"):  # the last frame of a video: put it together
+                v = job["video"]
+                res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"))
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
+            RO.unclaim(made)
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0

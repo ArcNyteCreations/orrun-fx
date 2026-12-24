@@ -15,6 +15,7 @@ import scene;
 import volume;
 import glow;
 import portal;
+import lens;
 
 struct AovRes
 {
@@ -53,6 +54,7 @@ struct AovFrame
     int pix_n;  // its pixel count
     int row_stride;  // as film.slang's FilmFrame
     int has_glow;  // particles and curves (glow.slang)
+    int has_vis;     // some things are hidden from the camera (g_vis)
     int has_portal;  // (portal.slang) the passes show what is seen through them, at the distance it seems
 };
 
@@ -83,8 +85,10 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
     for (int s = 0; s < fr.n_samples; s++)
     {
         uint rng = rand_init(uint(fr.seed + 7919), uint((fr.sample0 + s) * npix + pix));
-        float sx = (float(px) + randf(rng)) / float(width) * 2.0 - 1.0;
-        float sy = 1.0 - (float(py) + randf(rng)) / float(height) * 2.0;
+        CamIn ci = (CamIn)0;
+        float j1 = randf(rng), j2 = randf(rng);  // (left to right, as two calls in the lines below were)
+        float sx = (float(px) + j1) / float(width) * 2.0 - 1.0;
+        float sy = 1.0 - (float(py) + j2) / float(height) * 2.0;
         float3 d = normalize(cam_fwd + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
         A.obj_ids[s * npix + pix] = -1;
         A.mat_ids[s * npix + pix] = -1;
@@ -95,9 +99,25 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             float u_l2 = randf(rng);
             thin_lens(ro, d, cam_fwd, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, u_l1, u_l2);
         }
+        float reach = 1.0e30;
+        if (CAM_X)
+        {
+            cam_place(px, py, cam_jitter(float2(j1, j2)), ci.ndc, ci.uv);
+            float u_l1 = randf(rng);
+            float u_l2 = randf(rng);
+            ci.lens = float2(u_l1, u_l2);
+            ci.time = 0.5;
+            ci.tan_half = tan_half;
+            ci.lens_r = fr.cam_up.w;
+            ci.focus = fr.cam_fwd.w;
+            CamRay cr = cam_ray(ci);
+            ro = cam_pos + fr.cam_right.xyz * cr.o.x + fr.cam_up.xyz * cr.o.y + cam_fwd * cr.o.z;
+            d = normalize(fr.cam_right.xyz * cr.d.x + fr.cam_up.xyz * cr.d.y + cam_fwd * cr.d.z);
+            reach = cr.w > 0.0 ? cam_far(cr.d) : 0.0;
+        }
         float3 eye = ro;
         float3 rd = d;
-        float tmax = 1.0e30;
+        float tmax = reach;
         float3 d0 = d;
         float gone = 0.0, shrink = 1.0;  // through portals: how far the ray seems to have come, and this side's scale
         if (fr.has_portal != 0)
@@ -123,6 +143,20 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
             g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
             Hit h = scene_query(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, tmax, 0);
+            if (fr.has_vis != 0 && k == 0)  // on past what the camera does not see
+            {
+                float past = 0.0;
+                for (int j = 0; j < 256 && h.kind != 0; j++)
+                {
+                    int row = h.kind == 4 ? int(R.g_st_hair2[R.g_st_curve[h.prim]].w)
+                                          : 1 + (h.kind == 3 ? R.g_inst[h.prim].mat : R.g_tris[h.prim].w);
+                    if ((R.g_vis[row].x & 1) == 0) break;
+                    if (h.kind == 4) g_hair_skip = h.prim;
+                    past += h.t + (h.kind == 4 ? 0.0 : 1.0e-5);
+                    h = scene_query(ro + rd * past, rd, 0.0, tmax - past, 0);
+                }
+                if (h.kind != 0) h.t += past;
+            }
             GlowHit gh;
             gh.prim = -1;
             if (fr.has_glow != 0)

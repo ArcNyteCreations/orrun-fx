@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .film_preview import camera_key
 from .realtime import CACHE_RAYS, STILL_CACHE_WEIGHT, RealtimeFrame
 from .renderer import SlangRenderer, core_scene, shared_device
 
@@ -50,7 +51,7 @@ class FrameInfo:
 
 def _cam_key(cam) -> tuple:
     return (tuple(np.round(np.asarray(cam.position, np.float64), 9)), tuple(np.round(np.asarray(cam.target, np.float64), 9)),
-            tuple(cam.up), float(cam.fov_deg), int(cam.width), int(cam.height))
+            tuple(cam.up), float(cam.fov_deg), int(cam.width), int(cam.height), camera_key(cam.shot) if getattr(cam, "shot", None) is not None else None)
 
 
 class SlangViewport:
@@ -64,6 +65,7 @@ class SlangViewport:
                  film_preview=False, film_scene=None, display: str = "sRGB", wait: bool = True):
         view_name(view)  # refuses an unknown view
         self._display = display
+        self._grade = None
         if target_fps <= 0:
             raise ValueError("target_fps must be positive")
         if device is None:
@@ -104,6 +106,8 @@ class SlangViewport:
         self._rt_scene, self.cut = core_scene(self.scene)
         self.r = SlangRenderer(self._rt_scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
         self.rf = RealtimeFrame(self.r, view=view, exposure=exposure, display=self._display)
+        if self._grade is not None:
+            self.rf.set_grade(self._grade)
         self._cam = None
         self._moved = True
         self._still = 0
@@ -231,6 +235,11 @@ class SlangViewport:
         if exposure is not None:
             self.rf.exposure = float(exposure)
 
+    def set_grade(self, table) -> None:
+        """White balance, look, gamma and curves on what is shown (``RealtimeFrame.set_grade``)."""
+        self._grade = table
+        self.rf.set_grade(table)
+
     def encode(self, enc) -> FrameInfo:
         """Record the next frame into ``enc`` (moving or still); the caller submits it (with its present)."""
         key = _cam_key(self.scene.camera)
@@ -252,8 +261,9 @@ class SlangViewport:
             if self.film is not None and not self._film_held and self._still >= FILM_AFTER and (
                     self._film_due is None or time.perf_counter() >= self._film_due):
                 self._film_due = None
-                self.film.want(self.scene.camera)
-                shown = self.film.latest(self.scene.camera)
+                shot = getattr(self.scene.camera, "shot", None) or self.scene.camera  # the same view through the whole lens
+                self.film.want(shot)
+                shown = self.film.latest(shot)
             if shown is not None:  # the same picture again needs no upload
                 rf.show_linear(enc, None if shown is self._film_shown else shown.rgb)
                 self._film_shown = shown

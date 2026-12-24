@@ -51,22 +51,30 @@ def parse(text: str) -> list[np.ndarray]:
     return out
 
 
-def _camera_at(scene, frame: float):
-    try:
-        from ..core import render_camera
-    except ImportError:  # the render camera has no keys in this build: it stands still
-        return getattr(scene.render, "camera", None)
-    return render_camera.camera_at(scene, frame)
+def camera_way(scene, until: int = 0) -> list[np.ndarray]:
+    """The way of the camera a render looks through (core/render_camera.py: camera nodes, else the settings' own), split at
+    cuts; [] without one. ``until``: the shot's last frame, 0 = found from the keys and cuts (:func:`_frames`)."""
+    from ..core import render_camera as RC
 
-
-def camera_way(scene) -> list[np.ndarray]:
-    """The scene's render camera over its frames, split at cuts; [] when the render settings hold no camera."""
-    if getattr(scene.render, "camera", None) is None:
+    nodes = RC.moves(scene) and any(RC.camera_of(scene, f) for f in (0, *RC.cut_frames(scene)))
+    if not nodes and getattr(scene.render, "camera", None) is None:
         return []
-    f0, f1 = _frames(scene)
+    f0, f1 = _frames(scene, until, nodes)
+    paths: dict = {}  # solved once a camera, not once a frame
+
+    def at(f: int):
+        use = RC.camera_of(scene, f) if nodes else ""
+        if not use:
+            return RC.camera_at(scene, f, "")
+        if use not in paths:
+            from ..camera import solve
+
+            paths[use] = solve.path(scene, use, f1)
+        return paths[use].at(f)
+
     rows = []
     for f in range(f0, f1 + 1):
-        cam = _camera_at(scene, f)
+        cam = at(f)
         if cam is None:
             continue
         eye, to = np.asarray(cam["eye"], float), np.asarray(cam["target"], float)
@@ -75,21 +83,38 @@ def camera_way(scene) -> list[np.ndarray]:
     if not rows:
         return []
     R = np.array(rows)
-    return [_thin(r) for r in np.split(R, _cuts(R))]
+    cuts = {*_cuts(R), *(int(i) for i in np.searchsorted(R[:, 0], RC.cut_frames(scene)) if 0 < i < len(R))}
+    return [_thin(r) for r in np.split(R, sorted(cuts))]
 
 
-def _frames(scene) -> tuple[int, int]:
-    """First and last frame the camera has keys on (one frame for a still camera)."""
-    try:
-        from ..core import render_camera as RC
-    except ImportError:
-        return 1, 1
+LONG = 250  # frames read of a camera that moves by itself (an orbit, a rig), when nothing says how long the shot is
+
+
+def _frames(scene, until: int, nodes: bool) -> tuple[int, int]:
+    """First and last frame of the shot: the keys and cuts there are, or :data:`LONG` for camera nodes that move without."""
+    from ..core import render_camera as RC
+
     if not RC.moves(scene):
         return 1, 1
     a = getattr(scene, "anim", None) or {}
-    ks = [k[0] if not isinstance(k, dict) else k.get("frame", k.get("f", 1)) for st in (a, *(a.get("layers") or []))
+    at = [k[0] if not isinstance(k, dict) else k.get("frame", k.get("f", 1)) for st in (a, *(a.get("layers") or []))
           for p in RC.PATHS for k in (st.get("channels") or {}).get(p, [])]
-    return (int(math.floor(min(ks))), int(math.ceil(max(ks)))) if ks else (1, 1)
+    if nodes:
+        from ..camera import solve
+
+        used = set()
+        for f in (0, *RC.cut_frames(scene)):
+            if use := RC.camera_of(scene, f):
+                used |= set(solve._upstream(scene.graph, use)["nodes"])
+        chans = [c for k in used for c in (scene.graph["nodes"][k].get("anim") or {}).values()]
+        keys = [k[0] for c in chans if isinstance(c, list) for k in c]
+        at += [*keys, *RC.cut_frames(scene)]
+        if not keys:
+            at += [1, LONG]
+    if not at:
+        return 1, max(until, 1)
+    f0 = int(math.floor(min(at)))
+    return f0, max(until or int(math.ceil(max(at))), f0)
 
 
 def _cuts(R: np.ndarray) -> list[int]:

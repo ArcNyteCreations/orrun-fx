@@ -1,5 +1,5 @@
 {
- "api": "1.15",
+ "api": "1.16",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -178,6 +178,14 @@
    "params": "optional",
    "part": "required",
    "window": "required"
+  },
+  "aim_camera": {
+   "camera": "required",
+   "eye": "optional",
+   "fov": "optional",
+   "frame": "optional",
+   "roll": "optional",
+   "target": "optional"
   },
   "anim_bake": {
    "end": "optional",
@@ -1204,6 +1212,15 @@
    "promote": "optional",
    "save": "optional"
   },
+  "create_camera": {
+   "eye": "optional",
+   "fov": "optional",
+   "name": "optional",
+   "shot": "optional",
+   "subject": "optional",
+   "target": "optional",
+   "use": "optional"
+  },
   "create_character_batch": {
    "count": "optional",
    "prefix": "optional",
@@ -1322,6 +1339,10 @@
   "curve_points": {
    "node": "required"
   },
+  "cut_to_camera": {
+   "camera": "required",
+   "frame": "required"
+  },
   "delete_keyframe": {
    "component": "optional",
    "frame": "required",
@@ -1388,6 +1409,10 @@
   "detach": {
    "object": "required",
    "where": "optional"
+  },
+  "direct_camera": {
+   "camera": "required",
+   "shot": "required"
   },
   "disconnect": {
    "input": "required",
@@ -1895,6 +1920,14 @@
    "garment": "required",
    "index": "required"
   },
+  "focus_camera": {
+   "camera": "required",
+   "frame": "optional",
+   "fstop": "optional",
+   "on": "required",
+   "pull_from": "optional",
+   "pull_over": "optional"
+  },
   "foley_build_dataset": {
    "max_len": "optional",
    "out_dir": "required",
@@ -1962,6 +1995,7 @@
   },
   "get_render_settings": {},
   "get_scene_stats": {},
+  "get_view_settings": {},
   "graph_image": {
    "net": "optional",
    "path": "optional",
@@ -2097,6 +2131,9 @@
   },
   "list_assets": {},
   "list_bricks": {},
+  "list_cameras": {
+   "frame": "optional"
+  },
   "list_effects": {},
   "list_fastener_styles": {},
   "list_force_presets": {},
@@ -2108,6 +2145,7 @@
   "list_materials": {},
   "list_presets": {},
   "list_pyro_presets": {},
+  "list_shots": {},
   "list_sky_covers": {},
   "list_sound_materials": {},
   "list_stitch_styles": {},
@@ -2611,6 +2649,7 @@
    "index": "required"
   },
   "render_final": {
+   "camera": "optional",
    "frames": "optional",
    "height": "optional",
    "output": "optional",
@@ -2626,6 +2665,11 @@
    "out_dir": "optional",
    "room": "optional",
    "seconds": "required"
+  },
+  "render_takes": {
+   "cameras": "optional",
+   "frames": "optional",
+   "spp": "optional"
   },
   "reroll_character": {
    "name": "required",
@@ -3112,6 +3156,9 @@
    "hi": "required",
    "lo": "required"
   },
+  "set_view_settings": {
+   "settings": "required"
+  },
   "set_wire_dots": {
    "dots": "required",
    "input": "required",
@@ -3220,6 +3267,9 @@
   },
   "upgrade_node": {
    "node": "required"
+  },
+  "use_camera": {
+   "camera": "optional"
   },
   "uv_report": {
    "node": "required",

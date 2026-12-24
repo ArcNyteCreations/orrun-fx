@@ -21,6 +21,9 @@ KIND = "follow_camera"
                                   help="camera: the shot's camera, kept up to date by itself; points: the Path you type"),
               "path": ParamSpec("Path", text=True, max_len=4_000_000,
                                 help="Filled in from the camera. With Follow at points: 'x y; x y; ...' in metres, | between separate paths"),
+              "until": ParamSpec("Last frame", "frames", 0, 1_000_000, 0, 1000, 1, 0, integer=True,
+                                 help=f"How far ahead the camera is read. 0: to its last key or cut, or {F.LONG} frames for a "
+                                      "camera that moves by itself (an orbit, a rig)"),
               "look_at": ParamSpec("Also where it looks", toggle=True,
                                    help="Fine ground at the spot in the middle of the picture too, as fine as it shows from there"),
               "live": ParamSpec("Also where you fly", toggle=True,
@@ -31,7 +34,7 @@ KIND = "follow_camera"
                                         "this many frames of the way (and some more on both sides) are held at a time"),
               "ahead": ParamSpec("Overlap", "m", 0.0, 1e4, 5.0, 200.0, 1.0, 0, help="With stretches: at least this much of "
                                  "the way before and behind is built too, so the ground changes only this far from the camera")},
-      defaults={"follow": "camera", "path": "", "look_at": True, "live": False, "spot": "", "stretch": 0, "ahead": 60.0},
+      defaults={"follow": "camera", "path": "", "until": 0, "look_at": True, "live": False, "spot": "", "stretch": 0, "ahead": 60.0},
       timed=lambda p: int(p.get("stretch") or 0) > 0,
       summary="Fine ground along the camera's way")  # fmt: skip
 def _follow_camera(ctx, inputs, p):
@@ -55,8 +58,16 @@ def stale(scene) -> dict[str, str]:
     mine = [(k, n) for k, n in nodes if n.get("type") == KIND and n.get("params", {}).get("follow", "camera") == "camera"]
     if not mine:
         return {}
-    way = F.dump(F.camera_way(scene))
-    return {k: way for k, n in mine if n["params"].get("path", "") != way} if way else {}
+    ways: dict[int, str] = {}
+    for _k, n in mine:
+        until = int(n["params"].get("until") or 0)
+        if until not in ways:
+            try:
+                ways[until] = F.dump(F.camera_way(scene, until))
+            except GraphError:  # the camera's nodes can't work right now: the ground stays where it was
+                ways[until] = ""
+    want = {k: ways[int(n["params"].get("until") or 0)] for k, n in mine}
+    return {k: want[k] for k, n in mine if want[k] and n["params"].get("path", "") != want[k]}
 
 
 def live(scene) -> dict[str, str]:

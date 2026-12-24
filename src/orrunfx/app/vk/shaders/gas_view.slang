@@ -21,6 +21,8 @@ static const float SIGMA_SB = 5.670373e-8 * 1.0e-6 / 3.14159265;  // Cycles' bla
 static const float BB_STEP = 20.0;
 static const int BB_ROWS = 2501;
 static const float BB_MIN_K = 400.0;
+static const float SOOT_K = 8.75;  // orrunrender.volume SOOT_K, SOOT_WHITE_K: soot fires (volume.slang has the same)
+static const float SOOT_WHITE_K = 1800.0;
 static const int LIGHT_STEPS = 96;  // voxels marched towards the light (past that the smoke is ~opaque anyway)
 static const int MAX_STEPS = 768;
 
@@ -41,7 +43,7 @@ struct GasView {
     float4 eye;
     float4 org;       // xyz: centre of voxel 0, w: voxel size
     int4 lo;          // leaf grid origin (leaf coordinates); w: rows
-    int4 dim;         // leaf grid size; w: 1 temperature, 2 flame
+    int4 dim;         // leaf grid size; w: 1 temperature, 2 flame, 4 the flame is soot in ppm
     float4 key_dir;   // towards the light
     float4 key_col;   // its radiance
     float4 sky;       // ambient radiance from above
@@ -49,6 +51,7 @@ struct GasView {
     float4 oct;       // x: octave contribution a = min(albedo, 1/2), y: octaves, z: 1 = fire glow on
     float4 col;       // scattering colour; w: anisotropy g
     float4 kab;       // absorption factor max(1 - sqrt(absorption colour), 0); w: blackbody input
+    float4 fire_tint; // colour on the fire's light
     float4 misc;      // x: density scale (per metre), y: temperature offset (ambient K), z: step (voxels), w: jitter seed
     int4 view;        // x0, y0, w, h of the view in the target
     int mode;
@@ -201,7 +204,7 @@ void gas_light(uint3 tid : SV_DispatchThreadID) {
             float rho = read(c, 0);
             // radiance the 2-voxel segment sends this way (its emission integrated with its own falloff, as the
             // march does), seen through the smoke before it
-            float od = rho * kod * 2.0;
+            float od = rho * kod * 2.0 + soot_ext(c) * 2.0 * V.org.w;
             float len = 2.0 * V.org.w;
             acc += exp(-tau) * (od > 1e-4 ? em * len * (1.0 - exp(-od)) / od : em * len);
             tau += od;
@@ -318,9 +321,15 @@ float3 emission(Corners c) {
     if (b <= 0.0) return float3(0.0);
     float t = V.misc.y + ((V.dim.w & 1) != 0 ? read(c, 1) : 0.0);
     if (t < BB_MIN_K) return float3(0.0);
+    if ((V.dim.w & 4) != 0)  // soot: its absorption times Planck's light (volume.slang vol_emit)
+        return V.fire_tint.rgb * max(bb_row(1.0 / (1.0 / t - 3.9e-5)).rgb, 0.0)
+             * (b * SOOT_K * bb_row(SOOT_WHITE_K).w / max(bb_row(t).w, 1e-30));
     float t2 = t * t;
-    return bb_row(t).rgb * SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0));
+    return V.fire_tint.rgb * bb_row(t).rgb * SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0));
 }
+
+// what glowing soot itself absorbs, per metre
+float soot_ext(Corners c) { return (V.dim.w & 4) != 0 ? SOOT_K * read(c, 2) : 0.0; }
 
 float3 to_linear(float3 c) { return select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4)); }
 float3 to_srgb(float3 c) {
@@ -416,7 +425,7 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
         float rho = read(c, 0) * V.misc.x;
         float3 em = emission(c);
         if (rho > 1e-5 || any(em > 0.0)) {
-            float3 st = rho * ext;
+            float3 st = rho * ext + soot_ext(c);
             float3 tr = exp(-st * ds);
             float4 lt4 = read4(c, false);
             // the light's transmittance in octaves (extinction and anisotropy halved each time, contribution
