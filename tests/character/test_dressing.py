@@ -170,8 +170,8 @@ def test_drawn_with_the_scene_and_saved(scene, tmp_path):
     scene.character_outfit("Man", "shirt and trousers", colours={"top": "sky"})
     scene.step(1)
     s = snapshot(scene)
-    top = s.cloth["Man top"]
-    assert top["kind"] == "outfit" and top["of"] == "Man" and top["colours"][""] == s.cloth["Man top"]["colours"][""]
+    top = s.cloth["Man.top"]
+    assert top["kind"] == "outfit" and top["of"] == "Man" and top["colours"][""] == s.cloth["Man.top"]["colours"][""]
     assert len(s.characters["Man"]["mesh"]["triangles"]) < whole  # what is under the clothes isn't drawn
     f = tmp_path / "a.orrun"
     scene.save_scene(str(f))
@@ -280,3 +280,62 @@ def test_clothes_come_along_in_a_live_pose(people):
     assert list(pieces) == list(cooked) and hidden.any()
     for n, p in pieces.items():
         assert np.abs(p["points"] - cooked[n]["points"]).max() < 2e-3, n
+
+
+def test_what_the_review_found(people, scene, tmp_path):
+    """Clothes in exports, a character's object settings on its clothes, the last colour said, rest keys and older bodies."""
+    from orrunfx.core.cache import CacheRecorder, outfit_pieces
+    from orrunfx.render.object_settings import owner
+
+    scene.character_outfit("Kid", "winter coat", colours={"coat": "red"})
+    scene.character_outfit("Kid", pieces={"coat": {"colour": "blue"}})
+    kid = _who(scene, "Kid")
+    assert WD.settings_of(kid.outfit)["pieces"]["coat"]["colour"] == WD.colour_of("blue")
+    scene.character_outfit("Kid", colours={"coat": "red"})
+    assert WD.settings_of(kid.outfit)["pieces"]["coat"]["colour"] == WD.colour_of("red")
+    assert owner("Kid.coat.buttons", {"Kid"}) == "Kid"
+    rec = CacheRecorder()
+    scene.step(1)
+    rec.record(scene.sim)
+    worn = outfit_pieces(scene.scene)
+    assert "Kid.coat" in worn and set(worn) <= set(rec.frames[0]["cloth"])
+    counts, indices = rec.faces["Kid"]
+    assert len(indices) == counts.sum() < len(scene.sim.solvers["character"].skin_faces("Kid")[1])
+    rec.write_usda(str(tmp_path / "a.usda"), scene.scene)
+    text = (tmp_path / "a.usda").read_text()
+    assert "Kid_coat" in text and "displayColor" in text
+
+
+def test_change_person_keeps_what_was_not_said(scene, monkeypatch):
+    from orrunfx.scene.scene import PoseKey
+
+    c, made = _who(scene, "Man"), []
+    monkeypatch.setattr(P, "build", lambda n, spec, *a, **k: (made.append(spec) or c.package, {}))
+    old = P.Spec(age=40, sex="male", growth=1, skin_mm=0.6)
+    monkeypatch.setattr(P, "spec_of", lambda _p: old)
+    c.keys = [PoseKey(0.0, {}), PoseKey(1.0, {"l_uparm": (0.0, 40.0, 0.0)}, (1.0, 0.0, 0.0, 30.0))]
+    scene.character_hair("Man", "short")
+    assert "melanin" not in c.hairstyle
+    scene.change_person("Man", eyes="blue")
+    c = _who(scene, "Man")
+    assert made[-1].growth == 1 and made[-1].skin_mm == 0.6
+    assert [k.time for k in c.keys] == [0.0, 1.0] and c.keys[1].root == pytest.approx((1.0, 0.0, 0.0, 30.0))
+    scene.change_person("Man", age=8)
+    c = _who(scene, "Man")
+    assert made[-1].growth == 2 and [k.time for k in c.keys] == [0.0, 1.0]
+    assert 0.5 < c.keys[1].root[0] < 0.9 and c.keys[1].root[3] == pytest.approx(30.0)
+    assert H.settings_of({"style": "bob"}, 80)["melanin"] == H.COLOURS["grey"][0]
+    assert H.settings_of({"style": "bob"}, 8)["melanin"] == H.COLOURS["brown"][0]
+
+
+def test_clothes_go_out_with_the_skeleton(scene):
+    from orrunfx.interchange.gather import gather
+
+    scene.character_outfit("Man", "shirt and trousers", colours={"shirt": "red"})
+    scene.step(1)
+    doc = gather(scene, bones=True)
+    by = {n.name: n for n in doc.nodes}
+    whole = scene.sim.solvers["character"].skin_faces("Man")[0]
+    assert len(by["Man_skin"].data.counts) < len(whole) and by["Man_skin"].data.skin is not None
+    red = next(m for m in doc.materials if m.name == "Man.shirt")
+    assert red.colour[0] > 2 * red.colour[1]

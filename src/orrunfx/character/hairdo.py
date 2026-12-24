@@ -13,6 +13,7 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -44,7 +45,7 @@ CUT = ("short", "buzz cut", "crew cut", "side part", "slicked back", "pixie", "s
 TIED = {"ponytail": (0.0, 1.0, 0.62), "low ponytail": (0.0, 0.86, -0.28), "pigtails": (0.72, 0.42, 0.12), "bun": (0.0, 0.92, 0.72)}
 LENGTHS = {"short": (0.2, 1.2), "bob": (0.2, 1.15), "bob with a fringe": (0.2, 1.15), "buzz cut": (0.04, 0.3), "crew cut": (0.1, 0.6)}
 LONG = 1.15  # further than this under the eyes hair lies on the shoulders
-BEARDS = {  # length in eye-to-crown heights, how many hairs, where: 1 the cheeks and jaw, 0 only round the mouth, "lip" the lip alone
+BEARDS: dict[str, dict | None] = {  # length in eye-to-crown heights, how many hairs, where: 1 the cheeks and jaw, 0 only round the mouth, "lip" the lip alone
     "none": None,
     "stubble": {"length": 0.014, "count": 9000, "where": 1.0},
     "short": {"length": 0.07, "count": 12000, "where": 1.0},
@@ -79,9 +80,9 @@ GREY_AGE = 68  # brows nobody chose a colour for
 SETTLE = 24  # frames the hair falls into place before the first one
 
 
-def settings_of(raw: dict) -> dict:
+def settings_of(raw: dict, age: float = 0.0) -> dict:
     """``raw`` checked and filled in (``Character.hairstyle``); {} for plain brows and nothing else. "style" is only there
-    with hair on the head, "beard" with a beard, "brows" when they aren't the natural ones."""
+    with hair on the head, "beard" with a beard, "brows" when they aren't the natural ones. Hair nobody picked a colour for is brown, and grey at an elder's ``age``."""
     if not raw:
         return {}
     d = dict(raw)
@@ -108,7 +109,8 @@ def settings_of(raw: dict) -> dict:
     if "beard" in face and "beard_length" in d:
         face["beard_length"] = d.pop("beard_length")
     _beard_long(face)
-    out = {"style": style, **STYLES[style], "melanin": COLOURS["brown"][0], "redness": COLOURS["brown"][1],
+    plain = "grey" if age >= GREY_AGE else "brown"
+    out = {"style": style, **STYLES[style], "melanin": COLOURS[plain][0], "redness": COLOURS[plain][1],
            "count": COUNT, "seed": 0}  # fmt: skip
     bad = sorted(set(d) - set(out))
     if bad:
@@ -399,7 +401,7 @@ def _beard(coarse, m: Marks, sp, st, surface, s: dict, rng):
     """(hairs (F, 6, 3), widths) of a beard: scattered where one grows, combed down (a moustache out from the middle)."""
     from . import person as P
 
-    kind = BEARDS[s["beard"]]
+    kind: Any = BEARDS[s["beard"]]
     d, T = P.data(), m.tall
     b, names = coarse[d["face_ids"]], list(d["face_names"])
     w = np.linalg.norm(d["face"][names.index("mouthPucker")], axis=1) ** 4
@@ -502,9 +504,12 @@ def _resample(h: np.ndarray, n: int) -> np.ndarray:
 def grow(package: str, settings: dict) -> Hairdo | None:
     """The hair of a person's package at rest, or None for a character that isn't one of these people."""
     f = Path(package).parent / "person.json"
-    if not f.is_file():
+    from . import person as P
+
+    spec = P.spec_of(package)
+    if spec is None:
         return None
-    return _grow(str(package), f.stat().st_mtime_ns, json.dumps(settings_of(settings), sort_keys=True))
+    return _grow(str(package), f.stat().st_mtime_ns, json.dumps(settings_of(settings, spec.age), sort_keys=True))
 
 
 @lru_cache(maxsize=6)

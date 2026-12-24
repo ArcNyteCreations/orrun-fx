@@ -2966,7 +2966,7 @@ def character_look_at(name: str, target: list | str, frame: float = 0.0, seconds
     Character ``name`` turns their gaze to ``target`` ([x, y, z] in metres, or an object's name) at ``frame``: the
     eyes go first, the head follows over ``seconds`` and takes ``head`` (0 to 1) of the turn, and the eyes stay on
     the target while the body moves. They look for ``hold`` seconds (0: to the end of their motion), then keep the
-    head there. ``blink``: a small blink as the gaze goes, as people do. One undo step.
+    head there. Looks that came after ``frame`` are replaced. ``blink``: a small blink as the gaze goes, as people do. One undo step.
 
     [group: people; changes the scene (undoable)]
     """

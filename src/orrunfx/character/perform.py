@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .creator_commands import characters_dir
-from .dressing import DRESS_EDITS, DRESS_READS, DressCommands, age_of, default_colour
+from .dressing import DRESS_EDITS, DRESS_READS, DressCommands, age_of
 
 PERFORM_READS = ("list_face_expressions", "list_character_motions", "list_hairstyles", "character_face", *DRESS_READS)
 PERFORM_EDITS = ("new_person", "character_motion", "face_expression", "face_shapes", "face_blink", "character_look_at",
@@ -203,7 +203,7 @@ class PerformCommands(DressCommands):
             raise _err(f"object {name!r} already exists")
         if skin_mm and not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
             raise _err(f"skin_mm must be {SKIN_MM_RANGE[0]} to {SKIN_MM_RANGE[1]}, or 0")
-        colours = {}
+        colours: dict[str, Any] = {}
         for k, v in (("shirt", shirt), ("shorts", shorts)):
             if v is not None:
                 if len(v) != 3:
@@ -211,8 +211,8 @@ class PerformCommands(DressCommands):
                 colours[k] = tuple(_number(k, x, 0.0, 1.0) for x in v)
         try:
             spec = P.Spec(age_of(age), str(sex), float(weight), float(height_m), dict(face or {}), float(tone), str(eyes),
-                          bool(base_layer), **colours)  # fmt: skip
-            package, report = P.build(name, spec, characters_dir(), look=bool(look), skin_mm=float(skin_mm))
+                          bool(base_layer), skin_mm=float(skin_mm), **colours)  # fmt: skip
+            package, report = P.build(name, spec, characters_dir(), look=bool(look))
         except (ValueError, TypeError) as e:
             raise _err(str(e)) from None
         self.create_object("character", name, package=package, tier="far", output="mesh",
@@ -228,6 +228,7 @@ class PerformCommands(DressCommands):
         ``volume``, ``melanin`` and ``redness`` 0 to 1, ``count`` of hairs, ``seed``. It moves with the head, by the hair
         solver. Settings not named keep what they were. One undo step."""
         from .hairdo import COLOURS, settings_of
+        from .person import spec_of
 
         c, _face, _s = self._face_of(name)
         if style == "none":
@@ -241,9 +242,9 @@ class PerformCommands(DressCommands):
                     raise _err(f"no hair colour {colour!r}; there is {', '.join(COLOURS)}")
                 new["melanin"], new["redness"] = COLOURS[colour]
             new |= dict(settings or {})
-            new = default_colour(c.package, new)
         try:
-            full = settings_of(new)
+            who = spec_of(c.package)
+            full = settings_of(new, who.age if who else 0.0)
         except (TypeError, ValueError) as e:
             raise _err(str(e)) from None
         self._tools_write(f"hair of {name}", c, hairstyle=new)

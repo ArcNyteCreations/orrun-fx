@@ -83,7 +83,7 @@ def settings_of(raw: dict) -> dict:
             if part not in names:
                 raise ValueError(f"{name} has no {part!r}; it is made of {', '.join(names)}")
             for p in (part, f"{part} skirt"):
-                if p in out["pieces"] and (p == part or p not in group):
+                if p in out["pieces"] and (p == part or p not in group and what[:-1] not in (more.get(p) or {})):
                     out["pieces"][p][what[:-1]] = v
     for part, p in out["pieces"].items():
         p["colour"] = colour_of(p["colour"])
@@ -171,7 +171,9 @@ class Body:
         self.around = 2 * np.pi * np.arange(96) / 96
         x = self.points[self.arm < 0.25]
         rows = [_support(x[np.abs(x[:, 2] - z) < 0.009 * k][:, :2], self.axis, self.around) for z in self.levels]
-        known = next(r for r in rows if r is not None)
+        known = next((r for r in rows if r is not None), None)
+        if known is None:
+            raise ValueError("the body has too few points to cut clothes for")
         for i, r in enumerate(rows):
             rows[i] = known = known if r is None else r
         self.hull = _round(np.array(rows), 3)
@@ -248,7 +250,7 @@ def _biggest(t: np.ndarray, n: int) -> np.ndarray:
 
     m = sp.csr_matrix((np.ones(2 * len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (n, n))
     lab = connected_components(m, directed=False)[1][t[:, 0]]
-    return t[lab == np.bincount(lab).argmax()]
+    return t[lab == int(np.argmax(np.bincount(lab)))]
 
 
 @dataclass
@@ -453,6 +455,14 @@ def _support(pts: np.ndarray, centre: np.ndarray, angles: np.ndarray) -> np.ndar
     return np.maximum(r, 0.0)
 
 
+def _reach(part: str, pts: np.ndarray, centre: np.ndarray, angles: np.ndarray) -> np.ndarray:
+    """``_support``, where a piece can't be made without it."""
+    got = _support(pts, centre, angles)
+    if got is None:
+        raise ValueError(f"{part}: the body has too few points there to fit it to")
+    return got
+
+
 def _round(r: np.ndarray, steps: int, closed: bool = True) -> np.ndarray:
     for _ in range(steps):
         if closed:
@@ -534,7 +544,7 @@ def skirt(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     ring = pts[np.abs(pts[:, 2] - z0) < 0.012 * k]
     centre = 0.5 * (ring[:, :2].min(0) + ring[:, :2].max(0))
     r = np.zeros((rows, m))
-    last = None
+    last = _reach(part, pts[np.abs(pts[:, 2] - z0) < 0.028 * k][:, :2], centre, around)
     gap = LAYER * k + 1.5e-3
     for i, z in enumerate(zs):
         s = _support(pts[np.abs(pts[:, 2] - z) < (0.028 if i < 2 else 0.012) * k][:, :2], centre, around)
@@ -640,7 +650,7 @@ def belt(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     pts = _all_points(b, b.arm < 0.35, under)
     ring = pts[np.abs(pts[:, 2] - z0) < 0.5 * p["wide"] * k + 0.012 * k]
     centre = 0.5 * (ring[:, :2].min(0) + ring[:, :2].max(0))
-    s = _round(_support(ring[:, :2], centre, around), 3)
+    s = _round(_reach(part, ring[:, :2], centre, around), 3)
     r = np.stack([s + LAYER * k + 2e-3 * k * (1 if 0 < i < rows - 1 else 0.4) for i in range(rows)])
     x = np.stack([centre[0] + r * np.cos(around), centre[1] + r * np.sin(around), np.broadcast_to(zs[:, None], r.shape)], 2).reshape(-1, 3)
     got = _grid(part, x, rows, m, True, _blend_weights(b, x, 64, b.arm > 0.2), HEM * k)
@@ -663,7 +673,7 @@ def scarf(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     pts = _all_points(b, (b.arm < 0.2) & (b.points[:, 2] < neck[2] + 0.9 * head), under)
     ring = pts[(np.abs(pts[:, 2] - z) < 0.012 * k) & (np.linalg.norm(pts[:, :2] - neck[:2], axis=1) < 0.095 * k)]
     centre = 0.5 * (ring[:, :2].min(0) + ring[:, :2].max(0))
-    s = _round(_support(ring[:, :2], centre, around), 10)
+    s = _round(_reach(part, ring[:, :2], centre, around), 10)
     a = 2 * np.pi * np.arange(sides) / sides
     fold = value_noise(np.stack([4 * np.cos(around)[:, None] + 0 * a, 4 * np.sin(around)[:, None] + 0 * a, 1.2 * np.cos(a)[None] + 0 * around[:, None]], 2).reshape(-1, 3), 0.8, 3).reshape(m, sides)
     rr = thick * (0.88 + 0.22 * fold)
@@ -880,7 +890,7 @@ class OutfitPose:
                 what, fabric, colour = TRIM[s["make"]]
                 panels.append((what, fabric, np.flatnonzero(made.parts == 1)))
                 colours[what] = colour
-            out[f"{name} {made.name}"] = {"points": x, "triangles": made.tris.astype(np.int32), "panels": panels, "colours": colours,
+            out[f"{name}.{made.name}"] = {"points": x, "triangles": made.tris.astype(np.int32), "panels": panels, "colours": colours,
                                           "kind": "outfit", "of": name, "simulated": True}  # fmt: skip
         return out
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -48,6 +49,7 @@ class Spec:
     shirt: tuple = (0.86, 0.85, 0.82)
     shorts: tuple = (0.24, 0.27, 0.34)
     growth: int = 2  # 1: as the first packages were made, the artists' height and proportions; 2: published ones (ages.py)
+    skin_mm: float = 0.0  # the look's detail size; 0: the usual
 
     def __post_init__(self):
         if self.sex not in SEXES:
@@ -56,6 +58,11 @@ class Spec:
             raise ValueError(f"age must be {AGE_RANGE[0]:g} to {AGE_RANGE[1]:g} years")
         if not (0.0 <= self.weight <= 1.0 and 0.0 <= self.tone <= 1.0):
             raise ValueError("weight and tone go from 0 to 1")
+        if self.skin_mm:
+            from .body_look import SKIN_MM_RANGE
+
+            if not SKIN_MM_RANGE[0] <= self.skin_mm <= SKIN_MM_RANGE[1]:
+                raise ValueError(f"skin_mm must be {SKIN_MM_RANGE[0]} to {SKIN_MM_RANGE[1]}, or 0")
         if self.age < ADULT and not self.base_layer:
             raise ValueError("a person under 18 always wears the base layer")
         if self.eyes not in EYE_COLOURS:
@@ -588,7 +595,7 @@ def _spread(img: np.ndarray, row, col, steps: int = 6) -> np.ndarray:
 
 
 # -- the character --------------------------------------------------------------------------------------------------
-def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: float = 0.0, log=None) -> tuple[str, dict]:
+def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) -> tuple[str, dict]:
     """Make the person and publish the package: (root layer, report)."""
     import json
     from dataclasses import asdict
@@ -626,7 +633,7 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: flo
     (Path(pub.path).parent / "person.json").write_text(json.dumps(asdict(spec), indent=1), encoding="utf-8")
     if look:
         report["look"] = body_look.bake(pub.path, mesh.points, mesh.tris, look_of(mesh, coarse, spec, joints),
-                                        skin_mm or body_look.SKIN_MM)  # fmt: skip
+                                        spec.skin_mm or body_look.SKIN_MM)  # fmt: skip
     report["points"] = len(mesh.points)
     return str(pub.path), report
 
@@ -640,6 +647,7 @@ def spec_of(package: str | Path) -> Spec | None:
         return None
     try:
         got = json.loads(f.read_text(encoding="utf-8"))
-        return Spec(**{"growth": 1, **got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])})
+        fields: dict[str, Any] = {"growth": 1, **got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])}
+        return Spec(**fields)
     except (TypeError, KeyError, ValueError) as e:
         raise ValueError(f"{f}: damaged ({e})") from None

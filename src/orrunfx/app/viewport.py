@@ -587,8 +587,9 @@ class ViewportControls:
                                  for n, c in live.items()}}
             for n, c in live.items():
                 if c.get("outfit"):  # the skin under the clothes isn't drawn
-                    mesh = c["mesh"]
-                    chars[n]["mesh"] = {**mesh, "triangles": shown_triangles(mesh["triangles"], c["outfit"][1])}
+                    mesh, look = c["mesh"], chars[n].get("look")
+                    tris = mesh["triangles"] if look is None else look.live(mesh["triangles"])
+                    chars[n]["mesh"] = {**mesh, "triangles": shown_triangles(tris, c["outfit"][1])}
         return {n: c for n, c in chars.items() if n not in self.unseen}
 
     def hair_lines(self) -> list:
@@ -652,7 +653,8 @@ class ViewportControls:
             cloth = {n: c for n, c in cloth.items() if c.get("of") not in live}
             for c in live.values():
                 cloth |= c["outfit"][0]
-        return {n: c for n, c in cloth.items() if n not in self.unseen and c.get("of") not in self.unseen}
+        bare = {n for n, shows in self.flesh_layers.items() if not shows.get("skin", True)}  # looked at under the skin
+        return {n: c for n, c in cloth.items() if n not in self.unseen and c.get("of") not in self.unseen | bare}
 
     def set_display(self, what: str, on: bool) -> None:
         setattr(self, f"show_{what}", bool(on))

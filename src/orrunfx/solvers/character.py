@@ -125,7 +125,7 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
         return None
     try:
         outfit = wardrobe.make(c.package, c.outfit)
-    except (OSError, ValueError, KeyError):  # the cooked frame says why
+    except (OSError, ValueError, KeyError, TypeError, IndexError):  # the cooked frame says why
         return None
     if outfit is None:
         return None
@@ -853,8 +853,8 @@ class CharacterSolver:
         run.outfit, run.outfit_error, run.outfit_near = None, "", None
         try:
             run.outfit = wardrobe.make(run.obj.package, run.obj.outfit)
-        except (OSError, ValueError, KeyError) as e:
-            run.outfit_error = str(e)
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            run.outfit_error = str(e) or type(e).__name__
 
     def outfit(self, name: str):
         """The character's ready outfit now (``character.wardrobe.OutfitPose``), or None. It goes with the skeleton, and with

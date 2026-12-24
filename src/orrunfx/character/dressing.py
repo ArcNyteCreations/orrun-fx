@@ -8,14 +8,13 @@ be changed later."""
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
 from .creator_commands import characters_dir
 
 DRESS_READS = ("list_outfits", "list_ages")
 DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person")
-COLOUR_KEYS = ("melanin", "redness")
 
 
 def _err(msg: str):
@@ -33,17 +32,6 @@ def age_of(age) -> float:
             raise _err(f"no age {age!r}; there is {', '.join(READY)}, or give years")
         return READY[age]
     return float(age)
-
-
-def default_colour(package: str, hair: dict) -> dict:
-    """``hair`` with a colour: grey for an elder nobody picked one for."""
-    from .hairdo import COLOURS, GREY_AGE
-    from .person import spec_of
-
-    spec = spec_of(package)
-    if any(k in hair for k in COLOUR_KEYS) or spec is None or spec.age < GREY_AGE:
-        return hair
-    return {**hair, "melanin": COLOURS["grey"][0], "redness": COLOURS["grey"][1]}
 
 
 def _rescaled(channels: dict, k: float) -> dict:
@@ -121,6 +109,10 @@ class DressCommands:
             if v:
                 new[key] = {**new.get(key, {}), **dict(v)}
         if pieces:
+            for key in ("colours", "fabrics"):  # what is said last counts
+                new[key] = {p: v for p, v in new.get(key, {}).items() if key[:-1] not in (pieces.get(p) or {})}
+                if not new[key]:
+                    del new[key]
             old = new.get("pieces", {})
             new["pieces"] = {**old, **{p: {**old.get(p, {}), **dict(x)} for p, x in dict(pieces).items()}}
         if fit:
@@ -164,10 +156,8 @@ class DressCommands:
             if colour not in COLOURS:
                 raise _err(f"no hair colour {colour!r}; there is {', '.join(COLOURS)}")
             new["melanin"], new["redness"] = COLOURS[colour]
-        elif new:
-            new = default_colour(c.package, new)
         try:
-            full = settings_of(new)
+            full = settings_of(new, spec.age)
         except (TypeError, ValueError) as e:
             raise _err(str(e)) from None
         self._tools_write(f"beard and brows of {name}", c, hairstyle=new)
@@ -198,9 +188,14 @@ class DressCommands:
         if given.get("age", was.age) < P.ADULT:
             given["base_layer"] = True
         try:
-            spec = P.Spec(**{**asdict(was), "growth": P.Spec.growth, **given})
+            if skin_mm:
+                given["skin_mm"] = float(skin_mm)
+            if "age" in given or "sex" in given:  # (an older package keeps its own proportions until then)
+                given["growth"] = P.Spec.growth
+            fields: dict[str, Any] = {**asdict(was), **given}
+            spec = P.Spec(**fields)
             before = P.shape(was)[:, 2]
-            package, report = P.build(name, spec, characters_dir(), look=bool(look), skin_mm=float(skin_mm))
+            package, report = P.build(name, spec, characters_dir(), look=bool(look))
         except (ValueError, TypeError) as e:
             raise _err(str(e)) from None
         after = P.shape(spec)[:, 2]
@@ -210,10 +205,10 @@ class DressCommands:
             hair.pop("beard", None)
             hair.pop("beard_length", None)
         layers = [{**ly, "channels": _rescaled(ly["channels"], k)} for ly in c.layers]
-        self._tools_write(f"{name} changed", c, package=package, hairstyle=hair, layers=layers,
-                          keys=[], muscles={}, channels=_rescaled(c.channels, k))  # fmt: skip  # (the keys are read back from the channels)
+        keys = [replace(x, root=(*(k * v for v in x.root[:3]), x.root[3])) if x.root is not None else x for x in c.keys]
+        self._tools_write(f"{name} changed", c, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
         return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
                 **{q: report[q] for q in ("height_m", "points", "look") if q in report}}  # fmt: skip
 
 
-__all__ = ["DRESS_EDITS", "DRESS_READS", "DressCommands", "age_of", "default_colour"]
+__all__ = ["DRESS_EDITS", "DRESS_READS", "DressCommands", "age_of"]
