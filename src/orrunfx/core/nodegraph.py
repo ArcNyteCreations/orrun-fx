@@ -50,8 +50,8 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 _MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
-ADDED_OLD = {("terrain_to_field", "crags"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
-ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
+ADDED_OLD = {("terrain_to_field", "crags"): 0.0, ("terrain_to_field", "stones"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
+ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",

@@ -120,6 +120,9 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
 - **Arc on the granite cliff:** "still bland, the rock is too smooth". The blocks cut from cliffs never got the textures' depth, only soft noise,
   and a 1.5 m texture has no cracks to show 60 m away. *Cliff detail* lays scans of whole cliff faces over bare rock, as shape on the cut blocks too
   (`Sheet.clad`), and `ground_heights` is compiled: the test cliff builds in 28 s with it (22 s without; 40 s before the kernel).
+- **The slope at a cliff's foot** looked flat and bare. *Stones under cliffs* (terrain/stones.py) banks up gravel there and lays loose copies of
+  the rock models on it. Stones shaped from the ground's own height were tried first: they read as humps. The test cliff gets about 5,000
+  pieces from 0.3 m up; placing them takes 4 s.
 - **Studio floor:** a light preset's grey floor cut through terrain that crosses height zero; a shot with terrain has none now.
 - **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
 - **What the fresh check found** (acceptance 15): no broken feature. Tests were missing for the outline, shadows and contact of displaced

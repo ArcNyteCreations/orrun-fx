@@ -34,7 +34,7 @@ BARE = 4.0  # how soon the rock round a cliff is as broken as its blocks, over h
 SOFT = 9.0  # degrees either side of the slope they start at
 
 
-def _heights(t, i0: int, j0: int, nx: int, ny: int, c: float) -> np.ndarray:
+def heights(t, i0: int, j0: int, nx: int, ny: int, c: float) -> np.ndarray:
     """The terrain's raster, a large one in strips side by side (any part of a terrain is the same however it is cut)."""
     rows = 192
     if ny <= 2 * rows:
@@ -44,13 +44,27 @@ def _heights(t, i0: int, j0: int, nx: int, ny: int, c: float) -> np.ndarray:
             lambda j: t.raster(i0, j0 + j, nx, min(rows, ny - j), c, surface=False)["height"].astype(np.float64), range(0, ny, rows))))
 
 
+def steepness(cl: Cliffs, i0: int, j0: int, nx: int, ny: int) -> tuple:
+    """On samples ``cl.read`` apart: the height, its slope along x and y, 0..1 how much of a wall each is, and how far it stands
+    over the ground before it, once near by and once farther out (what slopes gently has none; true ``4 small`` from the edge)."""
+    from scipy.ndimage import gaussian_filter, minimum_filter
+
+    c, m = cl.read, 4  # the filter's reach
+    h = heights(cl.t, i0 - m, j0 - m, nx + 2 * m, ny + 2 * m, c)
+    gy, gx = np.gradient(gaussian_filter(h, 1.0, truncate=3.0), c)
+    h, gx, gy = (v[m:-m, m:-m] for v in (h, gx, gy))
+    lo = float(cl.s["slope"])
+    wall = smoothstep(lo - SOFT, lo + SOFT, np.degrees(np.arccos(np.clip(1 / np.sqrt(1 + gx * gx + gy * gy), -1, 1))))
+    rise = [h - minimum_filter(h, 2 * w + 1) - 0.8 * w * c for w in (max(int(round(f * cl.small / c)), 1) for f in (0.8, 2.0))]
+    return h, gx, gy, wall, rise
+
+
 class Skin:
     """The terrain's surface round a box as the cliffs see it: how far any 3D point is from it, and how much of a cliff
     the nearest spot is. Read from points on a grid fixed in the world; :meth:`at` is worked out in chunks of a second
     fixed grid, only where asked. Several threads may ask at once."""
 
     def __init__(self, cl: Cliffs, box):
-        from scipy.ndimage import gaussian_filter, minimum_filter
         from scipy.spatial import KDTree
 
         from ..unified.meshquery import MeshQuery, engine
@@ -60,11 +74,8 @@ class Skin:
         pad = max(4 * float(cl.g.max()), 2 * a + 2 * b) + 4 * c
         self.i0, self.j0 = int(math.floor((box[0] - pad) / c)), int(math.floor((box[1] - pad) / c))
         nx, ny = int(math.ceil((box[2] + pad) / c)) - self.i0 + 2, int(math.ceil((box[3] + pad) / c)) - self.j0 + 2
-        m = 4  # the filter's reach
-        h = _heights(cl.t, self.i0 - m, self.j0 - m, nx + 2 * m, ny + 2 * m, c)
-        gy, gx = np.gradient(gaussian_filter(h, 1.0, truncate=3.0), c)
-        h, gx, gy = (v[m:-m, m:-m] for v in (h, gx, gy))
-        self.h = h
+        h, gx, gy, wall, rise = steepness(cl, self.i0, self.j0, nx, ny)
+        self.h, self.wall = h, wall.ravel()
         X, Y = np.meshgrid((np.arange(nx) + self.i0) * c, (np.arange(ny) + self.j0) * c)
         nz = 1 / np.sqrt(1 + gx * gx + gy * gy)
         self.p = np.stack([X, Y, h], -1).reshape(-1, 3)
@@ -72,10 +83,6 @@ class Skin:
         k = np.arange(nx * ny).reshape(ny, nx)
         q = np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]], -1).reshape(-1, 4)
         tris = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
-        lo = float(cl.s["slope"])
-        self.wall = smoothstep(lo - SOFT, lo + SOFT, np.degrees(np.arccos(np.clip(nz, -1, 1)))).ravel()
-        # how far a spot stands over the ground before it, once near by and once farther out: what slopes gently has none
-        rise = [h - minimum_filter(h, 2 * w + 1) - 0.8 * w * c for w in (max(int(round(f * cl.small / c)), 1) for f in (0.8, 2.0))]
         self.m = self.wall * np.clip(rise[0] / (0.8 * cl.small), 0, 1).ravel()  # a wall's foot stays under that ground
         steep = tris[(self.wall[tris] > 0.5).any(1)]
         self.any = len(steep) > 0
