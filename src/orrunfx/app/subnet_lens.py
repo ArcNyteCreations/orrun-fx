@@ -86,7 +86,7 @@ def fill(mw, net: str) -> None:
     mw.params_layout.addWidget(name)
 
     if any(graph["nodes"][k]["type"] == "window" for k in held if k in graph["nodes"]):
-        _window_parts(mw, net)
+        _window_parts(mw, graph, net)
 
     params = rec.get("params", [])
     groups: dict[str, list[dict]] = {}
@@ -126,9 +126,9 @@ def fill(mw, net: str) -> None:
     mw.params_layout.addStretch(1)
 
 
-def _window_parts(mw, net: str) -> None:
-    """Buttons that add a part to a window, and what is in it, to move up and down or take out."""
-    graph = mw.engine.scene.graph
+def _window_parts(mw, graph: dict, net: str) -> None:
+    """Buttons that add a part to a window, and what is in it, to move up and down or take out. ``graph`` is the one
+    fill() looked at: the engine's own may be another by now (an edit on the worker's thread)."""
     win = next(k for k in sorted(NETS.inside(graph, net)) if graph["nodes"].get(k, {}).get("type") == "window")
     panel = PropPanel("In the window")
     add = QGridLayout()
