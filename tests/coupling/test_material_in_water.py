@@ -189,7 +189,7 @@ def test_runs_repeat_bit_for_bit():  # W6
 
 
 def test_sand_stays_in_the_tanks_corners_and_an_old_file_keeps_its_sand():
-    """A grain at a corner was pushed out past the end of a wall: 1 % of the sand in 10 s. Files from before format 33
+    """A grain at a corner was pushed out past the end of a wall: 1 % of the sand in 10 s. Files from before format 34
     lie as they were saved (the same bits as the version before, when this was written)."""
     from orrunfx.core.commands import Engine
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The moving render camera: the render settings' camera with keys (docs/INTERCHANGE.md).
+"""The render camera on every frame: a camera made of nodes (docs/CAMERAS.md), or the render settings' own camera with keys
+(docs/INTERCHANGE.md). ``camera_at`` is the one place renders, exports and nodes read it from.
 
 The settings hold one camera (``scene.render.camera``); its keys are ordinary animation channels of the scene's own
 store, owned by ``render_camera``: ``eye``, ``target``, ``up`` (three numbers each) and ``fov`` (vertical degrees).
@@ -30,7 +31,38 @@ def without(anim: dict | None) -> dict | None:
     return {**anim, "channels": chans, "layers": layers}
 
 
+def camera_of(scene, frame: float) -> str:
+    """The Camera node in use at ``frame`` ("" = the settings' own camera): the newest marker named after a camera cuts to
+    it, before the first one the render settings' ``active_camera`` counts."""
+    from ..camera import solve as S
+
+    known = S.cameras(scene)
+    if not known:
+        return ""
+    use = getattr(scene.render, "active_camera", "")
+    use = use if use in known else ""
+    if not use and not scene.render.camera and len(known) == 1:  # one camera and nothing else to look through
+        use = next(iter(known))
+    names = {**{p.get("name", ""): k for k, p in reversed(known.items())}, **{k: k for k in known}}  # a cut names a camera, or its node
+    names.pop("", None)
+    past = [m for m in getattr(scene, "markers", ()) if m["frame"] <= frame and m["name"] in names]
+    return names[max(past, key=lambda m: m["frame"])["name"]] if past and use else use
+
+
+def cut_frames(scene) -> list[int]:
+    """The first frame after each cut from one camera to another, sorted."""
+    out, now = [], None
+    for f in sorted({0, *(int(m["frame"]) for m in getattr(scene, "markers", ()))}):
+        got = camera_of(scene, f)
+        if now is not None and got != now:
+            out.append(f)
+        now = got
+    return out
+
+
 def moves(scene) -> bool:
+    if camera_of(scene, 0.0) or cut_frames(scene):
+        return True
     return bool(getattr(scene.render, "camera", None)) and any(p in _store(scene)["channels"] for p in PATHS)
 
 
@@ -39,11 +71,18 @@ def _store(scene) -> dict:
     return {"channels": a.get("channels") or {}, "layers": a.get("layers") or []}
 
 
-def camera_at(scene, frame: float) -> dict | None:
-    """The render camera at ``frame`` as the settings write one ({eye, target, up, fov}); None when the settings hold
-    none."""
+def camera_at(scene, frame: float, camera: str | None = None, motion=None) -> dict | None:
+    """The render camera at ``frame``: {eye, target, up, fov} and, when it has more to say, ``lens`` (camera/optics.py) and
+    ``size`` (its own picture size); None when there is none. ``camera``: that Camera node in place of the one in use ("" the
+    settings' own). ``motion``: where simulated objects were (camera/motion.py), default the live record. GraphError when the
+    camera's nodes can't work."""
+    use = camera_of(scene, frame) if camera is None else camera
+    if use:
+        from ..camera import solve as S
+
+        return S.path(scene, use, frame, motion).at(frame)
     cam = scene.render.camera
-    if cam is None or not moves(scene):
+    if cam is None or not any(p in _store(scene)["channels"] for p in PATHS):
         return cam
     from ..anim import store as AS
 

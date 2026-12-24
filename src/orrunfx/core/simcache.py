@@ -59,6 +59,10 @@ def sim_dict(scene) -> dict:
         from .render_camera import without
 
         d["anim"] = without(d["anim"])
+    if d.get("graph"):  # nor do camera nodes
+        from ..camera.nodes import without as no_cameras
+
+        d["graph"] = no_cameras(d["graph"])
     return d
 
 

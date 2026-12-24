@@ -89,7 +89,8 @@ Change Material. Curve Tube 2 takes an outline and follows Curve Sides; tubes in
 ## Camera, bones, sound
 
 Render Camera gives the shot's camera, Is Final Render is on only in final renders, Bone reads a joint of a rig, and Sound Level
-gives how loud a sound is between two pitches. A graph that reads the camera cooks again when the camera moves.
+gives how loud a sound is between two pitches. A graph that reads the camera cooks again when the camera moves, on every frame for a
+camera that moves during the shot. What feeds a simulation sees the camera the shot starts with.
 
 ## Files
 
@@ -122,7 +123,7 @@ letters along a curve. Texts in a glowing frame: [WINDOWS.md](WINDOWS.md).
 
 - Numbers worked out on the card may differ by up to 0.0006, because cards round arcsine and sine differently.
 - Sound Level can differ by up to 0.1 where a sound starts suddenly: Blender rounds its window to a time grid.
-- Our render camera is never orthographic, and our bones have no envelope, so those outputs don't exist.
+- Our bones have no envelope, so that output doesn't exist.
 - Lamp Info's lamp number is a setting. A wire can't change it from place to place.
 
 - Numbers are 32-bit, whole numbers too, so a whole number above 16,777,216 loses its last digits.

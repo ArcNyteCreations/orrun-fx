@@ -25,6 +25,8 @@ dependencies = [
   "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
   "opencolorio==2.6.0",  # colour views: ACES 2.0 and AgX through OpenColorIO (renderer ocio.py; BSD-3)
   "pydantic-monty==1.7.0",  # code mode's script sandbox (run_script; MIT, Rust worker binary; docs/plans/ai-code-mode.md)
+  "av>=16", # FFmpeg: video, JPEG, WebP, AVIF, DPX and JPEG 2000 renders, camera background video (render/picture.py; its FFmpeg is GPL-2.0-or-later)
+  "OpenEXR>=3.4", # EXR files in every compression (render/picture.py; BSD-3)
   "slangpy==0.43.1",  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries (unified/meshquery.py)
 ]
 
@@ -100,7 +102,7 @@ ignore = [
 # "missing-attribute". Treat them as untyped.
 # SlangPy is the same (nanobind bindings, no stubs), and Orrun Render (experimental/orrun-render) is not installed
 # in the static-check job: the Vulkan viewport's calls into both are checked by its GPU tests instead.
-replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**"]
+replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**", "OpenEXR"]
 
 [tool.ty.rules]
 # Type checker settings (backlog B41; ratchet in packaging/ci/ty_ratchet.py, baseline ty-baseline.json).

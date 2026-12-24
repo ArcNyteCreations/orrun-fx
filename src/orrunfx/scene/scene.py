@@ -64,7 +64,7 @@ class Settings:
     # False in files saved before format 32: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
     # sand cannot creep out at a tank's corners, and an empty cell inside wet sand is not taken for air (it kicked the
-    # bed). False in files saved before format 33: there the sand lies as it was saved.
+    # bed). False in files saved before format 34: there the sand lies as it was saved.
     tight_beds: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
@@ -90,6 +90,7 @@ class RenderSettings:
     max_bounces: int = 8
     seed: int = 0
     output: str = "renders/shot_####.exr"
+    active_camera: str = ""  # format 33: the Camera node in use (docs/CAMERAS.md); "" = the camera below
     camera: dict | None = None  # {"eye": [x, y, z], "target": [x, y, z], "fov": vertical degrees}
     # format 14: motion blur (open time in frames, centred on the frame) and colour management (OCIO view, display)
     motion_blur: bool = False
@@ -110,6 +111,10 @@ class RenderSettings:
     glare_size: float = 0.03
     glare_streaks: int = 0
     glare_angle: float = 0.0
+    # format 33 (docs/CAMERAS.md): everything else about the frame, film, light paths, colour and files that differs from
+    # its default (core/render_options.py OPTIONS)
+    options: dict[str, Any] = field(default_factory=dict)
+    viewing: dict[str, Any] = field(default_factory=dict)  # what the view through a camera shows (core/view_options.py)
 
 
 @dataclass

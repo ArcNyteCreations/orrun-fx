@@ -69,7 +69,7 @@ def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True, co
     plane of grid nodes must hold those nodes, or the material stands a cell deep in it (rounding decided), and the
     walls reach down beside the floor, or that sunken layer creeps out under them and falls away: sand drained out of
     a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 24, whose sand must lie
-    as it was saved. ``corners`` False: likewise for files before format 33; their walls along x end at the corners, and
+    as it was saved. ``corners`` False: likewise for files before format 34; their walls along x end at the corners, and
     a grain there was pushed out past the end."""
     if scene.tank is None:
         return np.zeros((0, 24), np.float32)
