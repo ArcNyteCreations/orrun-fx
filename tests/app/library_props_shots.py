@@ -135,6 +135,10 @@ def window(name: str, out: Path) -> None:
         while hasattr(vp, "gpu_ms") and getattr(vp._rendered, "sv", None) is None and time.perf_counter() < end:
             vp.request_frame()  # (its programs are made the first time)
             pump(0.2)
+        pump(2.0)
+        while getattr(vp._rendered, "preparing", False) and time.perf_counter() < end:  # (a scene that changed since)
+            vp.request_frame()
+            pump(0.2)
         for _ in range(8 if QUICK else 240):
             vp.request_frame() if hasattr(vp, "request_frame") else None
             app.processEvents()
