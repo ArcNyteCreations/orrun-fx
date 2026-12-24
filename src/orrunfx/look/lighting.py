@@ -385,7 +385,7 @@ _add(Preset("god_rays", "God rays", "Epic",
                   spot_angle=12.0, spot_blend=0.2, volume=1.3),
              Lamp("fill", az=35.0, el=12.0, dist=2.0, size=1.0, size_y=1.0, color=(0.5, 0.62, 0.95), e=0.22, volume=0.0)),
             World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=(0.05, 0.047, 0.044), exposure=-0.3,
-            fog=Fog(visibility=48.0, color=(0.92, 0.9, 0.85), anisotropy=0.4)))
+            fog=Fog(visibility=48.0, color=(0.92, 0.9, 0.85), anisotropy=0.55)))
 _add(Preset("stage_beams", "Stage beams", "Epic",
             "Three narrow coloured beams cut through thin smoke from above, like a concert stage; a soft front light "
             "keeps the subject readable.",
