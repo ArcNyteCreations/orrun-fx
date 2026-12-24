@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import math
+from typing import Any
 
 import numpy as np
 
@@ -24,7 +25,7 @@ REPEATS = ("once", "there and back", "again and again")
 FACES = ("no", "turn", "turn and tilt")
 FRONTS = {"-Y": 0.0, "+X": 90.0, "+Y": 180.0, "-X": -90.0}  # the turn about Z that points this side to -Y
 STEPS = 256
-_V = dict(unit="m", soft_min=-10.0, soft_max=10.0, step=0.01, vector=True)
+_V: dict[str, Any] = dict(unit="m", soft_min=-10.0, soft_max=10.0, step=0.01, vector=True)
 
 PARAMS = {
     "start": ParamSpec("Start", **_V, help="Where it is at the start. Drag it in the view"),
@@ -43,7 +44,7 @@ PARAMS = {
     "bob_seconds": ParamSpec("Bob Every", "s", 0.01, 1e4, 0.2, 10.0, 0.1, 2),
     "pivot": ParamSpec("Its Point", **_V, help="The point of the thing (as it was made) that travels from start to end"),
 }  # fmt: skip
-DEFAULTS = {"start": (0.0, 0.0, 0.0), "end": (0.0, 0.0, 0.0), "bend": (0.0, 0.0, 0.0), "start_frame": 0.0, "seconds": 2.0,
+DEFAULTS: dict[str, Any] = {"start": (0.0, 0.0, 0.0), "end": (0.0, 0.0, 0.0), "bend": (0.0, 0.0, 0.0), "start_frame": 0.0, "seconds": 2.0,
             "ease": "sine", "ease_at": "both", "repeat": "once", "turn": (0.0, 0.0, 0.0), "face": "no", "front": "-Y",
             "bob": 0.0, "bob_seconds": 3.0, "pivot": (0.0, 0.0, 0.0)}  # fmt: skip
 TYPES = {"geometry": "geometry_move", "field": "field_move"}

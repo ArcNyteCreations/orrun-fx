@@ -2,12 +2,19 @@
 """A look's night sky in Blender: a picture for what is seen, sun lamps for the light (render/blender.py with_night)."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from orrunfx.look import Look, Moon, Night
 from orrunfx.render import blender
+
+
+@pytest.fixture(autouse=True)
+def _renderer(monkeypatch):
+    """The Blender job installs only the app: the night's maths is plain numpy, so its source is enough."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "experimental" / "orrun-render" / "src"))
 
 
 def _look(tmp_path):
@@ -35,7 +42,6 @@ def test_a_look_without_a_night_is_left_alone(tmp_path):
 def test_blender_draws_the_moon_where_it_stands(tmp_path):
     bpy = pytest.importorskip("bpy")
     import sys
-    from pathlib import Path
 
     from mathutils import Vector
 

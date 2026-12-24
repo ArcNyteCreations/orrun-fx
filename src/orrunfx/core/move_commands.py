@@ -112,11 +112,13 @@ class MoveCommands:
             values = {"start": at, **given, "pivot": at}
             values |= _ends(to, by, values["start"])
 
+            kind = out.type
+
             def change(g: G.Graph) -> str:
-                new = g.add_node(M.TYPES[out.type], g.unique_id(f"{name.replace('.', '_')}_move"), values)
-                g.data["links"] = [{**e, "from": new, "out": out.type} if (e["from"], e["out"]) == (last, socket) else e
+                new = g.add_node(M.TYPES[kind], g.unique_id(f"{name.replace('.', '_')}_move"), values)
+                g.data["links"] = [{**e, "from": new, "out": kind} if (e["from"], e["out"]) == (last, socket) else e
                                    for e in g.links]
-                g.connect(last, socket, new, out.type)
+                g.connect(last, socket, new, kind)
                 if g.data.get("display") in (last, None):
                     g.set_flag(new, "display", True)
                 net = g.nodes[last].get(N.KEY)
@@ -182,7 +184,8 @@ class MoveCommands:
         keys = []
         for f in _frames(p, fps):
             R, at = M.at(p, f, fps)
-            keys.append(Keyframe(f / fps, tuple(float(x) for x in at), tuple(_euler(R))))
+            (x, y, z), (a, b, c) = at.tolist(), _euler(R)
+            keys.append(Keyframe(f / fps, (x, y, z), (a, b, c)))
         self._checkpoint(f"move {box.name}")
         box.keys = [k for k in box.keys if not keys[0].time <= k.time <= keys[-1].time] + keys
         box.keys.sort(key=lambda k: k.time)
