@@ -112,7 +112,7 @@ def test_show_at_startup_can_be_turned_off(app, tmp_path):
         w.close()
 
 
-def test_recent_scenes_keep_order_limit_and_thumbnails(tmp_path):
+def test_recent_scenes_keep_order_limit_and_thumbnails(app, tmp_path):
     s = ini(tmp_path)
     pm = QPixmap(64, 40)
     pm.fill(Qt.red)

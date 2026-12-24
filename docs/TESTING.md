@@ -59,7 +59,7 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 | Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
 | Audio | Linux, only if audio code changed | Linux and Windows |
 | ZOZO, Blender | only if code they test changed | always |
-| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`, `slang-render.yml`, `vk-viewport.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | nightly only (owner 2026-12-20): a merge starts no GPU or UI-stress run |
+| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`, `slang-render.yml`, `vk-viewport.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | nightly only (owner 2026-12-20): a merge starts no GPU or UI-stress run. None of them starts on Obelisk while an open issue has the label `pc-in-use` |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | merge queue: the same rule on the queued change; tags and hand dispatches always |
 | Path-filtered suites (`renderer-tests`, `simkit-tests`, `char-ci`, `char-gpu-tests`, `ui-shots`) | when their paths change | not again on the merge to main (since 2026-12-20) |
 

@@ -5,7 +5,8 @@ GitHub starts a cron line here 5 to 10 hours late, so the nightly workflows have
 GitHub's runners until 03:00 Pacific (``wait``), then starts every nightly workflow (``run``):
 
 - the ones on GitHub's runners all at once;
-- the ones on Obelisk one after another, each only if its usual time still fits before the end;
+- the ones on Obelisk one after another, each only if its usual time still fits
+  before the end, and none while an open issue has the label ``pc-in-use`` (orrunfx.cloud.pc_hold);
 - at 08:50 whatever is still going or queued is cancelled, so the PC is free by 09:00.
 
 A workflow that already had its run tonight is not started again, so a late cron line, or the CI doctor (which
@@ -22,6 +23,8 @@ import datetime as _dt
 import os
 import time
 from typing import Any, Callable, NamedTuple
+
+from . import pc_hold
 
 UTC = _dt.timezone.utc
 OPEN = _dt.time(3, 0)
@@ -146,7 +149,9 @@ class Night:
     """One night's runs. ``clock`` and ``sleep`` are replaced in tests."""
 
     def __init__(self, gh: Any, clock: Callable[[], _dt.datetime] = lambda: _dt.datetime.now(UTC),
-                 sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print):
+                 sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print,
+                 held: Callable[[], bool] = lambda: False):
+        self.held = held  # asked before each run on Obelisk
         self.gh, self.clock, self.sleep, self.say = gh, clock, sleep, say
         self.start, self.stop = window(clock())
         self.going: dict[str, int] = {}  # workflow name -> run id
@@ -212,7 +217,9 @@ class Night:
         """Start ``suite`` if it still fits and wait for it. One that is already going (this night's job died and
         was started again) is waited for whatever time is left."""
         left = _minutes(self.clock(), self.stop)
-        if suite.minutes > left and not self.already(suite):
+        if self.held():
+            self.say(f"::notice title=nightly::{suite.name} left out: the PC is in use (label {pc_hold.LABEL})")
+        elif suite.minutes > left and not self.already(suite):
             self.say(f"::notice title=nightly::{suite.name} left out tonight: it takes about "
                      f"{suite.minutes:.0f} min and {max(left, 0):.0f} are left")
         elif self.try_begin(suite):
@@ -243,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True)
     a = ap.parse_args(argv)
     if a.what == "run":
-        Night(GitHub(a.repo), say=lambda s: print(s, flush=True)).run()
+        Night(GitHub(a.repo), say=lambda s: print(s, flush=True),
+              held=lambda: pc_hold.on_hold(a.repo, os.environ.get("GITHUB_TOKEN", ""))).run()
         return 0
     now = _dt.datetime.now(UTC)
     start, stop = window(now)
