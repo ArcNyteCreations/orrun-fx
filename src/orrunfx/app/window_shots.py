@@ -40,7 +40,7 @@ def _stage(send) -> None:
         send("connect", source=f"thing{i}", output="field", target="things", input="a" if i == 0 else "b")
     send("set_node_flag", node="things", flag="display", on=True)
     send("apply_light_preset", name="moonlit", set_view=False)
-    send("set_light", name="moon", power=0.25)
+    send("set_moon", name="Moon", light=0.25)
     send("set_lighting", exposure=-0.3)
 
 
@@ -62,6 +62,7 @@ def shot(name: str) -> int:
     w.worker.failed.connect(failures.append)
     _wait(app, 3.0)
     w.send("new_scene")
+    w.send("set_render_settings", floor=True)
     _stage(w.send)
     for kind, look, at, turn, settings in windows:
         w.add_window(kind, look)

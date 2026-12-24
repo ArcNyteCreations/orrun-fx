@@ -185,6 +185,24 @@ def _convert(a) -> dict:
             "objects": sum(n.data is not None for n in d.nodes), "bytes": out.stat().st_size, "notes": notes}
 
 
+def _story(a) -> dict:
+    from ..story.edit import Editor
+    from ..story.export import export, stills
+    from ..story.model import StoryError
+
+    def stopped() -> bool:
+        return bool(a.stop_file) and Path(a.stop_file).exists()
+
+    out = str(Path(a.out).expanduser().absolute()) if a.out else ""
+    try:
+        e = Editor.open(a.file)
+        if a.stills:
+            return {"stills": {k: str(p) for k, p in stills(e.story, e.path, _say, stopped).items()}}
+        return export(e.story, e.path, out, a.draft, _say, stopped)
+    except StoryError as err:
+        raise _Failed(str(err)) from None
+
+
 def _frames(text: str) -> list[int]:
     from ..core.render_commands import parse_frames
 
@@ -252,6 +270,14 @@ def parser() -> argparse.ArgumentParser:
                    help="characters as a mesh on a moving skeleton (auto: for glTF and FBX)")
     p.add_argument("--allow-broken", action="store_true", help="export even if a node does not cook")
     p.set_defaults(run=_export)
+
+    p = sub.add_parser("story", help="make the film of a story: its shots, titles and sound as one video")
+    p.add_argument("file", help="a story (.orrstory, docs/STORY.md)")
+    p.add_argument("--out", default="", help="the video, or numbered pictures like film_####.png (default: the story's own setting, else beside it)")
+    p.add_argument("--draft", action="store_true", help="small and quick, to judge the timing")
+    p.add_argument("--stills", action="store_true", help="only one small picture for each card")
+    p.add_argument("--stop-file", default="", help="stops, keeping the finished frames, once this file is there")
+    p.set_defaults(run=_story)
 
     p = sub.add_parser("convert", help="turn one USD, Alembic, glTF or FBX file into another")
     p.add_argument("file")

@@ -454,8 +454,23 @@ def strip_painted(qss: str) -> str:
     return "".join(out)
 
 
+def _for_sidebar(sheet: str) -> str:
+    """The rules for panels in a drawer hold for the same panels in the sidebar: each is said once, for both."""
+    out = []
+    for block in sheet.split("}"):
+        sel, brace, body = block.partition("{")
+        if brace and "QFrame#stageDrawer" in sel:
+            sel = sel.rstrip() + ", " + re.sub(r"/\*.*?\*/", "", sel, flags=re.S).strip().replace("QFrame#stageDrawer", "QWidget#stageSidebar") + " "
+        out.append(sel + brace + body)
+    return "}".join(out)
+
+
 def stage_stylesheet(t: dict = TOKENS) -> str:
     """What Stage adds over the shared rules: 24 px rows, steel edges, tabular numbers."""
+    return _for_sidebar(_stage_rules(t))
+
+
+def _stage_rules(t: dict) -> str:
     row = t["size.row"]
     return f"""
 QMainWindow, QWidget#central {{ background: {t["bg.stage"]}; }}
@@ -486,8 +501,11 @@ QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"
     letter-spacing: 1px; padding: 0 8px 2px 0; }}
 QFrame#stageDrawer QFrame#area, QFrame#stageDrawer QFrame#panel, QFrame#stageDrawer QWidget#panel,
 QFrame#stageDrawer QTreeWidget, QFrame#stageDrawer QListWidget, QFrame#stageDrawer QScrollArea,
-QFrame#stageDrawer QScrollArea > QWidget > QWidget, QFrame#stageDrawer QStackedWidget {{
+QFrame#stageDrawer QScrollArea > QWidget > QWidget, QFrame#stageDrawer QStackedWidget, QFrame#stageDrawer QTabWidget::pane, QFrame#stageDrawer QTabWidget > QStackedWidget > QWidget {{
     background: transparent; border: none; }}
+QFrame#stageDrawer QTabBar {{ background: transparent; }}
+QFrame#stageDrawer QTabBar::tab {{ background: transparent; border-bottom: 2px solid transparent; }}
+QFrame#stageDrawer QTabBar::tab:selected {{ background: {t["accent.soft"]}; border-bottom: 2px solid {t["accent"]}; }}
 QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; border-bottom: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}

@@ -59,17 +59,20 @@ SOCKET_R = L.SOCKET / 2
 # socket and wire colours by data type
 SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
                  for k in ("objects", "solver", "coupling", "geometry", "field", "terrain", "terrain_feature",
-                           "layers", "mask", "texture", "value", "shader", "text", "bundle", "plant", "climate", "own_map", "scatter_rule", "camera")}
+                           "terrain_focus",
+                           "layers", "mask", "texture", "value", "shader", "text", "bundle", "plant", "climate", "own_map", "scatter_rule", "camera", "skin")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)",
              "terrain": "a terrain (a world, its erosion and its stages)",
              "terrain_feature": "a terrain feature (a shape, spline or mask that steers a terrain)",
+             "terrain_focus": "where a terrain's ground is finest (the camera's way)",
              "layers": "paint layers, bottom first", "mask": "a mask (where a paint layer shows)",
              "texture": "a texture (a value or colour for every point of the surface)",
              "value": "a value (a number, vector, colour, rotation or matrix, worked out where it is used)",
              "shader": "a look (how a surface answers light)",
              "camera": "a camera (its lens, focus, rig, operator and shake so far)",
+             "skin": "a skin (its tone, marks, eyes and surface so far)",
              "text": "a text (letters, a name or a file's path)",
              "bundle": "a bundle (several things under names, in one wire)",
              "plant": "a plant (what it is and how old, not grown yet)", "climate": "a climate (areas, and the time of year)",
@@ -1717,14 +1720,16 @@ class NodeView(QGraphicsView):
     MIN_FRAME = 0.9
     MIN_FRAME_FAR = 0.75
 
-    def frame_all(self) -> None:
+    def frame_all(self, whole: bool = False) -> None:
+        """Fit the nodes in the view. By itself it stays readable (never below MIN_FRAME); ``whole``, the Frame all
+        button and its keys, shows every node however small, as asked."""
         r = self.items_rect().adjusted(-40, -40, 40, 40)
         if r.isValid():
             self._update_lod()  # the level framing will show (a drawer: far), so the frame fits its sizes
             r = self.items_rect().adjusted(-40, -40, 40, 40)
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             s = self.transform().m11()
-            least = self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
+            least = 0.0 if whole else self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
             if s > 1.2 or s < least:  # stay readable (never bigger than 120 % either)
                 self.resetTransform()
                 k = min(max(s, least), 1.2)
@@ -2578,7 +2583,7 @@ class NodeView(QGraphicsView):
         if e.key() == Qt.Key.Key_Home or (e.key() in (Qt.Key.Key_A, Qt.Key.Key_H) and not e.modifiers()) or (
                 e.key() == Qt.Key.Key_F and not self.selected_nodes()):
             self.user_view = False
-            self.frame_all()
+            self.frame_all(whole=True)
         elif e.key() == Qt.Key.Key_F:
             self.user_view = True
             self.frame_selected()
@@ -2700,7 +2705,7 @@ class NodeView(QGraphicsView):
                                 ("attribute", "Attributes and groups"), ("curve", "Curves and edges"), ("copies", "Copies"),
                                 ("value", "Values and maths"), ("texture", "Textures"), ("nearby", "Look at geometry"),
                                 ("camera", "Cameras"), ("scene", "Scene info, bones and sound"), ("text", "Text"), ("function", "Functions, lists and bundles"),
-                                ("material", "Materials"), ("hair", "Hair and fur"),
+                                ("material", "Materials"), ("skin", "Skin and peoples"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"),
                                 ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),

@@ -16,7 +16,7 @@
   "colour": 12
  },
  "main_window.py": {
-  "colour": 4,
+  "colour": 2,
   "spacing": 8
  },
  "palette.py": {
@@ -41,7 +41,7 @@
   "colour": 3
  },
  "viewport.py": {
-  "colour": 4
+  "colour": 1
  },
  "widgets.py": {
   "spacing": 3

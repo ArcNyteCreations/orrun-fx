@@ -77,6 +77,9 @@ def _closure(g: G.Graph, nodes: list[str], made: dict[str, str]) -> list[str]:
         ride = g.nodes[k]["params"].get("attach_to")
         if isinstance(ride, str) and ride:
             todo.append(made.get(ride, ride))
+        model = g.nodes[k]["params"].get("model") if g.nodes[k]["type"] == "liquid_body" else None  # what a water takes its shape from
+        if isinstance(model, str) and model:
+            todo.append(model)
         if not todo:  # a modifier fed only by what is saved belongs to it (a merge with other objects does not)
             for e in g.links:
                 to = e["to"]
@@ -279,7 +282,7 @@ def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[
             if kind == "objects" and not uses:
                 n = g.nodes[k]
                 moves = MOVES.get(n["type"], ())
-                if n["type"] in ("gas_source", "force") and n["params"].get("attach_to"):
+                if n["type"] in ("gas_source", "force", "liquid_body") and n["params"].get("attach_to"):
                     continue  # its place is measured from the body it rides on, which moves
                 if n["type"] == "hair_object":
                     continue  # its fibres and body are moved before it
@@ -371,7 +374,7 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
             names.update({back.get(k, k): v for k, v in got.items()})
             for k in got.values():
                 for p, v in list(g.nodes[k]["params"].items()):
-                    if p in ("attach_to", "weld") and isinstance(v, str) and v:
+                    if (p in ("attach_to", "weld") or p == "model" and g.nodes[k]["type"] == "liquid_body") and isinstance(v, str) and v:
                         g.set_param(k, p, _new_name(v, names))
                     elif p == "weights" and v and g.nodes[k]["type"] == "force":
                         g.set_param(k, p, rename_weights(v, lambda x: _new_name(x, names)))

@@ -84,7 +84,7 @@ def test_what_the_candidate_offers():
     ids = {c.id for c in m}
     assert not ids & {"comfyui", "comfyui-ipadapter-plus", "realvisxl-v5", "controlnet-union-sdxl",
                       "ip-adapter-plus-sdxl", "clip-vision-vit-h"}
-    paused = {"qwen3-tts", "humaneness-vc", "meanvc", "stable-audio-3-sfx"}
+    paused = {"humaneness-vc", "meanvc", "stable-audio-3-sfx"}
     assert {c.id for c in m if c.hidden} == paused
     for plat in manifest.PLATFORMS:
         offered = {c.id for c in m.for_platform(plat)}

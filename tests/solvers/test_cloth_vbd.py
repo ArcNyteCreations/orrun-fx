@@ -198,3 +198,22 @@ def test_heavy_buckle_loads_its_strap():
     assert t["brass"][0] == pytest.approx(t["brass"][1], rel=0.4)
     # the light strap still carries some unconverged residual stress (docs/CLOTH.md)
     assert t["brass"][0] - t["plastic"][0] > 0.6 * (t["brass"][1] - t["plastic"][1])
+
+
+def test_a_panels_stiffness_holds_the_cloth_up():
+    """Fabric > Stiffness (Panel.stiffness): a clamped cotton flap droops less the stiffer it is set."""
+    from orrunfx.core.simulation import Simulation
+
+    droop = {}
+    for k in (1.0, 1000.0):
+        s = Scene(settings=Settings(device="cpu", cloth_backend="vbd"))
+        s.garments.append(Garment("flap", [Panel("p", [(0, 0), (0.3, 0), (0.3, 0.04), (0, 0.04)], position=(0, -0.02, 1.0),
+                                                 material="cotton", stiffness=k)], resolution=0.02, sew_time=0.0))  # fmt: skip
+        s.attachments += [Attachment("flap", "p:3", "world"), Attachment("flap", "p:@0.1", "world")]  # clamped, not hinged
+        sim = Simulation(s)
+        try:
+            sim.step(36)
+            droop[k] = 1.0 - sim.solvers["cloth"].positions("flap")[:, 2].min()
+        finally:
+            sim.close()
+    assert droop[1000.0] < 0.85 * droop[1.0]

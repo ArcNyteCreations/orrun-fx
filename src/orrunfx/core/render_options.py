@@ -60,6 +60,7 @@ OPTIONS: dict[str, Option] = {
     "rolling": Option("Motion blur", pick("Rolling shutter", ROLLING), "off", "Rolling Shutter"),
     "rolling_share": Option("Motion blur", n("Line time", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, "Rolling Shutter Duration"),
     # -- film
+    "floor": Option("Film", yes("Floor", "The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows"), True),
     "transparent": Option("Film", yes("See-through sky", "The background is left out and the file says where"), False, "Transparent"),
     "transparent_glass": Option("Film", yes("See-through glass", "Glass lets the empty background show"), False, "Transparent Glass"),
     "glass_roughness": Option("Film", n("Up to roughness", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.1, "Roughness Threshold"),

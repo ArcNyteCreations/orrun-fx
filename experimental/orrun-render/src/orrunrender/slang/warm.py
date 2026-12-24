@@ -6,7 +6,8 @@ or on any thread of the window's process, the window stops answering and Windows
 crash of 2026-12-21, docs/plans/rendered-first-compile.md). Here a helper process makes the same programs through
 the same shader cache, which keeps the compiled pipelines too, so the window's process then only reads them.
 
-``python -m orrunrender.slang.warm [neural] [view] [display]``: neural 1 for the neural texture tier's programs.
+``python -m orrunrender.slang.warm [kind] [view] [display]``: kind (:func:`kind_of`) 1 for the neural texture tier's programs,
+2 for those that draw ground surfaces, 3 for both.
 Prints ``WARM {program: seconds}``."""
 
 from __future__ import annotations
@@ -37,6 +38,11 @@ def wants_neural(scene, textures: str = "auto", texture_budget: int | None = Non
     return bool(models)
 
 
+def kind_of(scene, *settings) -> int:
+    """Which programs a renderer of ``scene`` binds: 1 (:func:`wants_neural` with ``settings``) + 2 (ground surfaces)."""
+    return int(wants_neural(scene, *settings)) + 2 * any(inst.bricks.ground is not None for inst in scene.fields)
+
+
 def colour_key(view: str, display: str) -> tuple[str, str]:
     """The (view, display) a display program is made for: AgX and Standard on sRGB are one program."""
     from .. import ocio
@@ -45,13 +51,13 @@ def colour_key(view: str, display: str) -> tuple[str, str]:
     return ("AgX", "sRGB") if v in ("AgX", "Standard") and display == "sRGB" else (v, display)
 
 
-def warm(dev, neural: bool = False, view: str = "AgX", display: str = "sRGB") -> dict[str, float]:
+def warm(dev, kind: int = 0, view: str = "AgX", display: str = "sRGB") -> dict[str, float]:
     """Make every pipeline of ``PROGRAMS`` on ``dev`` (and the display pass of an OCIO view); seconds for each."""
     from . import ntc
     from .realtime import ocio_display_program
-    from .renderer import shared_kernel
+    from .renderer import GROUND, shared_kernel
 
-    mode = ntc.mode_for(dev) if neural else 0
+    mode = (ntc.mode_for(dev) if int(kind) & 1 else 0) + (GROUND if int(kind) & 2 else 0)
     out = {}
     for file, entry, tiles in PROGRAMS:
         t = time.perf_counter()
@@ -70,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     from .renderer import make_device, shader_cache_dir
 
     argv = list(sys.argv[1:] if argv is None else argv)
-    neural = bool(argv) and argv[0] == "1"
+    kind = int(argv[0]) if argv and argv[0].isdigit() else 0
     view, display = (argv[1:3] + ["AgX", "sRGB"][len(argv[1:3]):])
     b = backend.pick()
     if not b.usable:
@@ -81,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         cache.mkdir(parents=True, exist_ok=True)
     dev = make_device("vulkan", luid=b.luid, cache=cache)
     try:
-        print("WARM " + json.dumps(warm(dev, neural, view, display)), flush=True)
+        print("WARM " + json.dumps(warm(dev, kind, view, display)), flush=True)
     finally:
         dev.close()
     return 0

@@ -19,6 +19,7 @@ until animated meshes and mocap come in).
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import time
@@ -141,6 +142,7 @@ class RigidBox:
     solver: str = "rigid"
     sound_material: str = "auto"  # acoustic material for the sound engine; auto = nearest by density
     weld: str = ""  # name of another rigid box this one is welded to (they move as one solid)
+    rotation: Vec3 = (0.0, 0.0, 0.0)  # XYZ Euler, degrees, when the shot starts
     # how it moves and meets others (Slang rigid solver; docs/DESTRUCTION.md, "Next to Blender")
     friction: float = 0.5
     bounce: float = 0.0  # share of the speed it comes back with; of two, the bouncier decides
@@ -148,6 +150,17 @@ class RigidBox:
     move_damping: float = 0.0  # share of its speed it loses each second
     turn_damping: float = 0.0  # share of its spin it loses each second
     asleep: bool = False  # at rest, whatever holds it up, until something touches it
+
+    def start_turn(self) -> tuple[float, float, float, float]:
+        """Its turn when the shot starts, as a quaternion (x, y, z, w)."""
+        x, y, z = (math.radians(a) / 2.0 for a in self.rotation)
+        cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+        return (sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz, cx * cy * sz - sx * sy * cz,
+                cx * cy * cz + sx * sy * sz)
+
+    def start_pose(self) -> tuple[float, ...]:
+        """Where it is when the shot starts: position, then quaternion (x, y, z, w)."""
+        return (*self.position, *self.start_turn())
 
 
 @dataclass
@@ -281,6 +294,7 @@ class Panel:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     wrap_radius: float = 0.0
     material: str = "cotton"
+    stiffness: float = 1.0  # how many times its fabric's own stiffness against bending
     cone_apex: float | None = None
     rings: list[tuple[float, ...]] | None = None
     spine: list[tuple[float, float, float, float]] | None = None
@@ -575,6 +589,7 @@ class FieldCollider:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     keys: list[Keyframe] = field(default_factory=list)
     solver: str = "field"
+    solid: bool = False  # rigid bodies stop at it too, where it is at the first frame (an object's Collides switch)
 
 
 @dataclass
@@ -699,6 +714,11 @@ class Character:
     layers: list[dict] = field(default_factory=list)
     contacts: list[dict] = field(default_factory=list)
     live: list[dict] = field(default_factory=list)
+    # format 37 (docs/plans/talking-character.md): lines the character says, [{name, sound (a WAV), start (frame at
+    # ``fps``), volume, text}]; the face that goes with one is the layer of the same name
+    speech: list[dict] = field(default_factory=list)
+    # and the hair on a person's head, as numbers (character.hairdo.settings_of); {}: none
+    hairstyle: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -727,6 +747,7 @@ class Character:
 
                 f = float(value) / old
                 object.__setattr__(self, "layers", AL.rescale(self.layers, f))
+                object.__setattr__(self, "speech", [dict(x, start=x["start"] * f) for x in self.speech])
                 for n in ("contacts", "live"):
                     object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
                                                  for x in getattr(self, n)])  # fmt: skip
@@ -959,8 +980,10 @@ class MpmBody:
     solver: str = "mpm"
 
 
-LIQUID_SHAPES = ("box", "sphere")
-FLOWS = ("body", "spring", "drain", "rain", "lake")  # what a water is: a body, or part of a river
+LIQUID_SHAPES = ("box", "sphere", "cylinder", "model")
+RIVER_FLOWS = ("spring", "drain", "rain", "lake")
+TAP_FLOWS = ("inflow", "outflow")
+FLOWS = ("body", *RIVER_FLOWS, *TAP_FLOWS)  # what a water is: a body, part of a river, or full water coming in or going out
 
 
 @dataclass
@@ -995,7 +1018,17 @@ class LiquidBody:
     is only simulated in full where it falls, breaks or meets something: a "spring" gives ``flow_rate`` [m3/s] over the
     disc the box is wide, a "drain" takes it, "rain" falls over the box at ``flow_rate`` [mm/h], and a "lake" fills the
     hollow it stands in to the box's top (only the box, where the ground holds no lake). ``roughness`` is the ground's (Manning's n: 0.015 concrete, 0.03 a clean
-    channel, 0.05 a rocky brook), ``map_cell`` [m] the height map's cell (0: four times ``cell``)."""
+    channel, 0.05 a rocky brook), ``map_cell`` [m] the height map's cell (0: four times ``cell``).
+
+    An "inflow" (a tap, a hose) brings full water in through its shape and an "outflow" (a drain, a pump) takes it out
+    (flip/taps.py), while ``on``. The shape is a box, a ball, a cylinder along the box's Z or the field model of the graph
+    node ``model``, stretched to the box; ``rotation`` (XYZ Euler, degrees) turns it about the box's middle, ``grow`` [m]
+    makes it bigger all round, and with ``skin`` only a layer a cell thick inside its surface counts. ``attach_to`` names a
+    rigid or animated box it rides on: box and rotation are then in that box's own frame. ``litres`` a second come in or go
+    out; at 0 an inflow gives what its speed carries through the shape (at rest: it keeps the shape full) and an outflow
+    takes all that enters it. Water comes in at ``velocity`` (the world's axes) plus ``speed`` along the shape's own Z plus
+    ``push_out`` away from its surface plus ``inherit`` times the shape's own motion, spread over a cone of ``spread``
+    degrees. ``least_steps`` is the fewest steps a frame. ``anim`` holds an inflow's or outflow's keyframes."""
 
     name: str
     shape: str = "box"
@@ -1041,6 +1074,19 @@ class LiquidBody:
     flow_rate: float = 1.0
     roughness: float = 0.035
     map_cell: float = 0.0
+    on: bool = True
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    attach_to: str = ""
+    litres: float = 0.0
+    speed: float = 0.0
+    push_out: float = 0.0
+    inherit: float = 1.0
+    spread: float = 0.0
+    grow: float = 0.0
+    skin: bool = False
+    least_steps: int = 0
+    anim: dict = field(default_factory=dict)
 
 
 WEATHER_FALL = ("none", "rain", "snow", "clouds")
@@ -1397,7 +1443,7 @@ class Scene:
     def ground_height(self) -> float:
         """Where the ground lies when there is no tank [m]: 0, but in open sea its bed (far down when that is deep)."""
         if self.settings.open_water:
-            river = [b.ground for b in self.liquid_bodies if b.flow != "body"]
+            river = [b.ground for b in self.liquid_bodies if b.flow in RIVER_FLOWS]
             if river and not any(river):  # (one part with ground holds the river, as it does its water)
                 return -NO_BED
             for b in self.liquid_bodies:

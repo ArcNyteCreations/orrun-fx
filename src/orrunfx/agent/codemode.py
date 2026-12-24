@@ -80,7 +80,8 @@ _STOP = frozenset("a an and are as at be by can do for from how i in into is it 
 # words agents use for things the API names otherwise (the search adds these; it never removes the word itself)
 _ALSO = {"box": ("rigid", "object"), "float": ("coupling", "fluid", "density"), "sink": ("coupling", "density"),
          "fix": ("health",), "broken": ("health",), "wrong": ("health",), "problem": ("health",),
-         "water": ("fluid", "tank"), "liquid": ("fluid",),
+         "water": ("fluid", "tank", "tap"), "liquid": ("fluid", "tap"),
+         "hose": ("tap",), "drain": ("tap",), "pump": ("tap",), "faucet": ("tap",), "pour": ("tap",), "inflow": ("tap",), "outflow": ("tap",),
          "wire": ("connect",), "link": ("connect",), "picture": ("image", "render"), "screenshot": ("image", "capture"),
          "photo": ("render",), "look": ("image",), "see": ("image",), "cloth": ("garment", "pattern"),
          "clothe": ("dress", "garment"), "smoke": ("pyro", "gas"), "fire": ("pyro",), "cloud": ("weather",),
@@ -230,7 +231,7 @@ def _render(e: dict, detail: str):
 def stub_entry(e: dict) -> str:
     doc = e["doc"].replace("\\", "\\\\").replace('"""', "'''")
     body = "\n".join(("    " + ln) if ln else "" for ln in doc.splitlines()) or "    ..."
-    tags = [f"group: {e['group']}", "changes the scene (undoable)" if e["changes_scene"] else "reads only"]
+    tags = [f"group: {e['group']}", "changes the scene (undoable)" if e["changes_scene"] else "never changes the scene" if e["group"] == "story" else "reads only"]
     if not e["in_scripts"]:
         tags.append("not callable from run_script")
     return f'def {e["signature"]}:\n    """\n{body}\n\n    [{"; ".join(tags)}]\n    """'

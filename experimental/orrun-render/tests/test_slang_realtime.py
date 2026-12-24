@@ -482,3 +482,17 @@ def test_a_new_scene_waits_for_the_painter_to_pause_and_keeps_the_worker(monkeyp
     assert vp.take_film() is None
     vp.release()
     assert film.closed  # a stopped worker is not handed on
+
+
+def test_a_scene_with_many_cache_entries_updates_them_in_turns(monkeypatch):
+    """No dispatch takes on more than ``MOST_SITES``: ten thousand stones in one took the graphics card away."""
+    from orrunrender.slang import realtime
+    from orrunrender.slang.viewport import SlangViewport
+
+    monkeypatch.setattr(realtime, "MOST_SITES", 500)
+    v = SlangViewport(_scene(), warm=1)
+    n = len(v.rf.layout.sites)
+    assert n > 1000
+    seen = v.rf.cache_irradiance()[:, 3] > 0
+    assert seen.sum() == n  # the warm-up reached every entry, a share at a time
+    assert v.rf._next_site == (500 * -(-n // 500)) % n

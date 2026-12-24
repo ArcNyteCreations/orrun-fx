@@ -29,6 +29,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
@@ -454,18 +455,47 @@ def _test_scene_file() -> Path:
     return _SCENE_FILE[0]
 
 
+def objects_by_keys(r, w):
+    """While an object follows the mouse: axes, digits, arrows, another of G R S; then keep it or put it back."""
+    for _ in range(r.randint(0, 4)):
+        if w.ops.moving:
+            QTest.keyClick(w.viewport, r.choice([Qt.Key_X, Qt.Key_Y, Qt.Key_Z, Qt.Key_1, Qt.Key_2, Qt.Key_Minus, Qt.Key_Period, Qt.Key_Backspace,
+                                                 Qt.Key_Up, Qt.Key_Left, Qt.Key_G, Qt.Key_R, Qt.Key_S]))
+    if w.ops.moving:
+        w.ops.finish() if r.random() < 0.6 else w.ops.cancel()
+    assert not w.ops.moving
+
+
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
-                   "stage", "bake", "grab", "tab_menu", "export", "prop", "scan", "scene_file"])
+                   "stage", "bake", "grab", "shape", "shape", "tab_menu", "export", "prop", "scan", "scene_file"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
-        if w.viewport._grabbing:
-            for _ in range(r.randint(0, 3)):  # arrows nudge during G (Shift fine); the Lens follows live
-                w.viewport.nudge_grab(r.choice(list(w.viewport.NUDGE)), fine=r.random() < 0.5)
-            w.viewport.end_grab(keep=r.random() < 0.5)
+        objects_by_keys(r, w)
+    elif op == "shape":  # Add > Shape, then G, R or S on it, a copy, a key, another name, its two eyes
+        if len(w.engine.list_objects()["objects"]) < 6:
+            w.add_shape(r.choice([s[0] for s in w.SHAPES]))
+        for _ in range(r.randint(1, 3)):
+            do = r.choice(["turn", "scale", "move", "copy", "key", "rename", "view", "render", "pick", "delete"])
+            got = w.ops.current()
+            if do in ("turn", "scale", "move"):
+                w.ops.start(do)
+                objects_by_keys(r, w)
+            elif do == "copy" and len(w.engine.list_objects()["objects"]) < 8:
+                w.ops.duplicate()
+            elif do == "key":
+                w.ops.key(r.choice(["all", "location", "rotation", "scale"]))
+            elif do == "rename" and got:
+                w.ops.rename(got[0], r.choice(["Leg", "Leg", "  ", "a very long name " * 6]))
+            elif do in ("view", "render") and got and got[1]:
+                w.ops.show(got[0], **{do: r.random() < 0.5})
+            elif do == "pick" and w._shape_items():
+                w.outliner.setCurrentItem(r.choice(list(w._shape_items().values())))
+            elif do == "delete" and r.random() < 0.3:
+                w.delete_selected()
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
         m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
@@ -563,11 +593,12 @@ def a_window(r, w):
                                 {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
                                 {"tint": r.random() < 0.5}]))
     elif op == "stage":  # Stage (the only layout): its drawers and verbs
-        if r.random() < 0.15:  # the rail's fold for unbuilt verbs, or the X on an open drawer
-            if w.stage_open and r.random() < 0.5:
-                w.stage.drawers[r.choice(w.stage_open)].close_btn.click()
+        if r.random() < 0.15:  # the X on an open drawer, N (the sidebar) or T (the tool column)
+            shut = [w.stage.drawers[n].close_btn for n in w.stage_open if hasattr(w.stage.drawers[n], "close_btn")]
+            if shut and r.random() < 0.5:
+                r.choice(shut).click()
             else:
-                w.stage.more_btn.click()
+                QTest.keyClick(w.viewport, r.choice([Qt.Key_N, Qt.Key_T]))
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
         elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
@@ -583,9 +614,9 @@ def a_window(r, w):
             else:
                 w.show_quick_start()
                 w.quick_start.close()
-        elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
-                          "tools"])
+        elif r.random() < 0.6:  # the bottom arm, the sidebar, the left leg's tools and the view's own controls
+            k = r.choice(["ruler", "ruler_key", "view_mode", "transport", "range", "page", "tray", "split", "hover",
+                          "tool", "mode", "mode_menu", "overlays", "side", "frame", "axis", "nav", "width"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -593,28 +624,43 @@ def a_window(r, w):
                                r.choice([Qt.NoModifier, Qt.ShiftModifier]))
             elif k == "view_mode":
                 w.stage.view_buttons[r.choice(list(w.stage.view_buttons))].click()
+            elif k == "transport":
+                r.choice([b for n, b in w.stage.transport.items() if n != "play"]).click()
+            elif k == "range":
+                r.choice(list(w.stage.range_fields.values())).setValue(r.randint(0, 60))
+            elif k == "page":  # a tab of the sidebar's settings
+                r.choice([b for b in w.stage.sidebar.tabs.values() if not b.isHidden()]).click()
+            elif k == "tray":  # a group of the selected object's settings
+                trays = [b for b in w.stage.sidebar.tray_tabs.values() if not b.isHidden() and b.isEnabled()]
+                if trays:
+                    r.choice(trays).click()
+            elif k == "split":
+                w.stage.sidebar.split.moveSplitter(r.randint(-50, 900), 1)
+            elif k == "width":
+                w.stage.resize_sidebar(r.choice([None, 0, 260, 500, 5000]))
+            elif k == "tool":
+                r.choice(list(w.stage.tool_buttons.values())).click()
+            elif k == "mode":
+                w.stage.mode_actions[r.choice(["object", "edit", "sculpt"])].trigger()
+            elif k == "mode_menu":
+                w.stage.mode_btn.menu().popup(QPoint(20, 20))
+                w.stage.mode_btn.menu().close()
+            elif k == "overlays":
+                w.stage.show_btn.click()
+                if QApplication.activePopupWidget() is not None:
+                    QApplication.activePopupWidget().close()
+            elif k == "side":
+                w.stage.side_btn.click()
             elif k == "frame":
-                w.stage.frame_btn.click()
-            elif k == "edit_box":  # the selection's edit box (Gamma phase 3): a field stepped, an action, the grip
-                box = w.sel_layer.box
-                if box.isVisible() and box.name:
-                    j = r.random()
-                    if j < 0.5 and box.fields:
-                        f = r.choice(list(box.fields.values()))
-                        QTest.keyClick(f, r.choice([Qt.Key_Up, Qt.Key_Down]), r.choice([Qt.NoModifier, Qt.ShiftModifier]))
-                        f.committed.emit(f.value)  # as the step timer would, without waiting for it
-                    elif j < 0.8:
-                        box.buttons[r.choice(list(box.buttons))].click()
-                    else:
-                        box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
-            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
-                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
-            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
-                w.stage.tool_btn.click()
-            elif k == "hover":  # the hover box follows the object under the mouse
+                w.stage.nav_buttons["frame"].click()
+            elif k == "axis":
+                w.stage.axis_ball.on_axis(r.choice("xyz"), r.choice([1, -1]))
+            elif k == "nav":
+                w.viewport.nav_drag(r.choice(["orbit", "zoom", "pan"]), r.randint(-80, 80), r.randint(-80, 80))
+            elif k == "hover":  # the thin brackets follow the object under the mouse
                 w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
-            else:
-                w.stage.chip.click()
+        elif r.random() < 0.5:
+            r.choice([b for b in w.stage.tab_buttons.values() if not b.isHidden()]).click()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():
@@ -646,7 +692,10 @@ def a_window(r, w):
                    params={"size": [0.3, 0.3, 0.05], "center": [0, 0, 0.5]})
         elif "monkey_mould" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_mould"
-        w.act_field_collider.trigger()
+        if r.random() < 0.7:
+            w.act_field_collider.trigger()
+        else:  # its shape as water, as a tap or as a drain
+            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain]).trigger()
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -701,10 +750,23 @@ def a_window(r, w):
     elif op == "create":  # the Character workspace's Create area: pages, sliders, tier, batch (no dialogs)
         p = w.create_panel
         p.show_page(r.choice(p.PAGES))
-        what = r.choice(["slider", "tier", "batch", "preset", "new"])
+        what = r.choice(["slider", "skin", "tier", "batch", "preset", "new"])
         if what == "slider" and p.rows:
             row = r.choice(list(p.rows.values()))
             row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+        elif what == "skin" and p.skin.rows:  # the Skin page: a setting, a swatch or a people
+            row = r.choice(list(p.skin.rows.values()))
+            if r.random() < 0.3:
+                r.choice(p.skin.swatches).click()
+            elif r.random() < 0.3:
+                p.skin.people[r.randrange(3)].setCurrentIndex(r.randrange(p.skin.people[1].count()))
+                r.choice([p.skin.next_btn, p.skin.apply_btn]).click()
+            elif row.slider is not None:
+                row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+            elif row.number is not None:
+                row.number.setValue(r.randint(0, 999))
+            else:
+                row.picked(QColor(r.randrange(256), r.randrange(256), r.randrange(256)))
         elif what == "tier" and p.name:
             p.tier_buttons[r.choice(list(p.tier_buttons))].click()
         elif what == "batch":
@@ -811,10 +873,10 @@ def a_stage_bits(r, w):
         rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
     elif op == "keys":
         QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
-    elif op == "mode":  # the mode row (M1): Object, Edit (needs a shown field), Sculpt and Rig say they are not ready
-        b = r.choice(list(st.mode_buttons.values()))
-        if b.isVisible() and b.isEnabled():
-            b.click()
+    elif op == "mode":  # the mode menu (M1): Object, Edit (needs a shown field), Sculpt and Rig say they are not ready
+        a = r.choice(list(st.mode_actions.values()))
+        if a.isVisible() and a.isEnabled():
+            a.trigger()
 
 
 def a_lens_trays(r, w):
@@ -963,7 +1025,7 @@ def a_benches(r, w):
             else:
                 p.remove_btn.click()
     elif op == "group":
-        st.group_buttons[r.choice(list(st.group_buttons))].click()
+        st.tab_buttons[r.choice(list(st.tab_buttons))].click()
     elif op == "pin":
         st.pin_to(r.choice(["right", "bottom"]))
     elif op == "float":
@@ -996,6 +1058,9 @@ def a_benches(r, w):
         tp.preset_box.setCurrentIndex(r.randrange(tp.preset_box.count()))
         tp.tile_box.setCurrentIndex(0)  # the smallest tile and the coarsest cell: the monkey stays quick
         tp.detail_box.setCurrentIndex(tp.detail_box.count() - 1)
+        tp.fine_box.setCurrentIndex(r.choice([0, 1]))  # off or the coarsest
+        tp.follow_box.setChecked(r.random() < 0.5)
+        tp.fly_box.setChecked(r.random() < 0.3)
         if w.terrain_watch.terrain is None or r.random() < 0.2:
             tp.preset_btn.click()
         else:
@@ -1228,6 +1293,17 @@ def a_force(r, w):
     from orrunfx.coupling.force_presets import FORCE_PRESETS
 
     w.add_force(r.choice(list(FORCE_PRESETS)))
+
+
+def a_tap(r, w):
+    """Add a tap, hose, shower, burst, overflow, drain or pump to the full water."""
+    import importlib.util
+
+    from orrunfx.flip.tap_presets import TAP_PRESETS
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_tap(r.choice(list(TAP_PRESETS)))
 
 
 def a_effect(r, w):
@@ -1981,6 +2057,8 @@ def a_library(r, w):
             p.remove()
             if r.random() < 0.5:
                 p.library_back_btn.click()
+        elif step == "add" and row["ref"].startswith("prop:"):
+            pass  # it would be downloaded: tests/library/test_props.py and tests/app/test_library_panel.py place them
         elif step == "add" and row["kind"] not in ("effect", "scene", "terrain"):  # those build sims: other steps do
             p.library_add_btn.click()
         elif step == "drop" and row["kind"] in ("object", "lighting"):
@@ -2008,7 +2086,7 @@ def a_paint_mode(r, w):
         if g.get("display") not in fields:
             w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
             return
-        stage.mode_buttons["paint"].click()
+        stage.mode_actions["paint"].trigger()
         return
     vp = w.viewport
     vp.setFocus()
@@ -2081,7 +2159,7 @@ def a_rig_mode(r, w):
         if g.get("display") not in fields:
             w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
             return
-        stage.mode_buttons["rig"].click()
+        stage.mode_actions["rig"].trigger()
         return
     vp = w.viewport
     vp.setFocus()
@@ -2120,13 +2198,13 @@ def a_rig_mode(r, w):
     elif step == "undo":
         QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
     else:
-        stage.mode_buttons[r.choice(["object", "rig"])].click()
+        stage.mode_actions[r.choice(["object", "rig"])].trigger()
 
 
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2335,7 +2413,7 @@ def a_scene_map(r, w):
     """The scene map (docs/plans/scene-map.md): open the Map drawer or the minimap, switch views, slice, filter,
     click, drag, wheel, fly, peek and fit, while the rest of the app goes on."""
     op = r.choice(["drawer", "minimap", "view", "slice", "find", "click", "drag", "wheel", "fly", "peek", "fit",
-                   "keys", "mini_click", "mini_open", "mini_hide", "arm", "agent"])
+                   "keys", "mini_click", "mini_open", "mini_hide", "mini_mode", "arm", "agent"])
     mp = w.map_panel
     c = mp.canvas
     if op == "drawer":
@@ -2378,6 +2456,9 @@ def a_scene_map(r, w):
         mm = w.minimap
         if op == "mini_click":
             QTest.mouseClick(mm.canvas, Qt.LeftButton, pos=rand_point(r, mm.canvas))
+        elif op == "mini_mode":
+            for b in r.sample(list(getattr(mm, "mode_buttons", {}).values()), k=1) if hasattr(mm, "mode_buttons") else []:
+                b.click()  # the Terrain bench's map card
         elif op == "mini_open":
             mm.minimap_open_btn.click()
         else:
@@ -2403,6 +2484,86 @@ def _test_bodies() -> tuple[str, str]:
         _BODIES.append((str(B.write(d / "keep.obj", *B.torso(0.03, **B.KEEP))),
                         str(B.write(d / "take.obj", *B.torso(0.025, **B.TAKE)))))
     return _BODIES[0]
+
+
+_STORY: list[Path] = []
+
+
+def _story_files() -> Path:
+    """A folder with a picture and a sound, written once per run."""
+    if not _STORY:
+        from orrunfx.audio import wav
+        from orrunfx.render import picture
+
+        d = Path(tempfile.mkdtemp(prefix="monkey-story-"))
+        picture.write_png(d / "a.png", np.full((36, 64, 3), 120, np.uint8))
+        wav.write(d / "tone.wav", 0.2 * np.sin(np.arange(24_000) * 0.05))
+        _STORY.append(d)
+    return _STORY[0]
+
+
+def a_story(r, w):
+    """Render > Story: cards, texts and sounds by path (no dialogs), drags on the strip, settings, playing, undo, a film started and
+    stopped, while the rest of the app goes on."""
+    if w.story_window is None or not w.story_window.isVisible():
+        w.act_story.trigger()
+        w.story_window.sound.play = lambda *a: None
+    s, d = w.story_window, _story_files()
+    if s.editor.path is None:
+        s.save_as(str(d / f"film{r.randrange(10**9)}"))
+        s.do(s.editor.settings, width=64, height=36)
+        return
+    op = r.choice(["add", "title", "text", "subtitle", "sound", "drag", "drag", "drag", "pick", "wheel", "setting", "typed", "key", "play", "undo", "redo",
+                   "cut", "copy", "remove", "scrub", "scene", "film", "shots", "new", "fit", "close"])  # fmt: skip
+    if op in ("add", "title", "scene") and len(s.now.cards) > 12:
+        op = "remove"
+    if op == "add":
+        s.add_files([str(d / "a.png")])
+    elif op == "sound" and len(s.now.sounds) < 6:
+        s.add_files([str(d / "tone.wav")])
+    elif op in ("title", "text", "subtitle"):
+        {"title": s.add_title, "text": s.add_text, "subtitle": s.add_subtitle}[op]()
+    elif op == "scene":
+        s.scene_btn.click()
+    elif op == "drag":
+        a, b = rand_point(r, s.strip), rand_point(r, s.strip)
+        if s.strip.boxes and r.random() < 0.8:
+            box = s.strip.box_rect(r.choice(s.strip.boxes))
+            a = QPoint(int(r.choice([box.left() + 1, box.center().x(), box.right() - 1])), int(box.center().y()))
+            b = QPoint(a.x() + r.randint(-300, 300), a.y())
+        QTest.mousePress(s.strip, Qt.LeftButton, pos=a)
+        QTest.mouseMove(s.strip, b)
+        QTest.mouseRelease(s.strip, Qt.LeftButton, pos=b)
+    elif op == "wheel":
+        s.zoom(r.choice([0.5, 0.8, 1.25, 3.0]), r.random() * s.strip.width())
+    elif op == "pick":
+        s.pick(r.choice([b.id for b in s.strip.boxes] + [""]))
+    elif op == "setting" and s.form is not None:
+        k = r.choice([k for k, o in s.form.options.items() if k not in ("width", "height", "output", "video_codec")])
+        o = s.form.options[k].spec
+        v = r.choice(list(o.choices)) if o.choices else r.random() < 0.5 if o.toggle else r.choice(["", "x", "#ff8800"]) if o.text else r.uniform(o.soft_min, o.soft_max)
+        s.form._set(k, int(v) if o.integer else v)
+    elif op == "typed" and s.words is not None:
+        s.words.setPlainText(r.choice(["", "Hello", "Two\nlines", "[b]x"]))
+    elif op == "key":
+        QTest.keyClick(s, r.choice([Qt.Key_Space, Qt.Key_Left, Qt.Key_Right, Qt.Key_S, Qt.Key_Delete, Qt.Key_Home, Qt.Key_Escape]))
+    elif op == "play":
+        s.story_play_btn.click()
+    elif op in ("undo", "redo"):
+        (s.story_undo_btn if op == "undo" else s.story_redo_btn).click()
+    elif op in ("cut", "copy", "remove", "fit"):
+        getattr(s, op)()
+    elif op == "scrub":
+        s.scrub(r.uniform(-1.0, s.lay.seconds + 1.0))
+    elif op in ("film", "shots"):
+        if s.job is not None:
+            s.stop_btn.click()
+        elif s.lay.seconds < 30.0:
+            (s.film_btn if op == "film" else s.shots_btn).click()
+    elif op == "new" and r.random() < 0.2:
+        s.new()
+    elif op == "close":
+        s.close()
 
 
 def a_match_points(r, w):
@@ -2472,10 +2633,11 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
+ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
@@ -2512,18 +2674,10 @@ def check_consistent(w):
     assert sorted(n for n in shown if n) == sorted(names), "outliner out of step with the scene"
     assert w.selected is None or w.selected in names, f"selection {w.selected!r} points at nothing"
     assert w.viewport.hidden <= set(names)
-    L = getattr(w, "sel_layer", None)  # bible v3 section 4: the edit box never covers its object
-    if L is not None and L.box.isVisible() and L.placement is not None and L.placement.side not in ("park", "user"):
-        from PySide6.QtCore import QRectF
-
-        from orrunfx.app.stage.selection import GAP, marked, target_rect
-
-        L.sync()
-        rects = [r for r in (L.rect_of(n) for n in L.names) if r is not None]
-        t = target_rect(rects)
-        if t is not None and L.placement.side not in ("park", "user"):
-            keep = marked(t).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1)
-            assert not QRectF(L.box.geometry()).intersects(keep), "edit box covers its object"
+    st = w.stage  # the frame stays whole: the two Ls never meet, and the sidebar shows the page its tab says
+    if st is not None and st.host.width() > 600:
+        assert st.main_l.geometry().right() < st.view_l.x() + st.view_l.width() - st.view_l.leg_w or not st.side_on()
+        assert not st.side_on() or w.outliner.isVisibleTo(st.sidebar), "the object list left the sidebar"
     for d in docks(w):  # every panel still belongs to the window, whatever was done to it
         owner = d.parent()
         while owner is not None and owner is not w:  # floating tab groups sit in a Qt group window

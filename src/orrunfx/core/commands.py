@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 import zlib
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
@@ -52,7 +52,9 @@ from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..character.creator_commands import CREATE_COMMANDS, CREATE_READS, CreatorCommands
+from ..character.perform import PERFORM_COMMANDS, PERFORM_READS, PerformCommands
 from ..library.commands import LIBRARY_CHANGES, LIBRARY_COMMANDS, LibraryCommands
+from ..story.commands import STORY_COMMANDS, StoryCommands
 from ..scene import presets
 from ..cloth import materials
 from ..cloth.pattern import check_path
@@ -96,7 +98,7 @@ from ..camera.motion import Motion
 from ..camera.nodes import without
 from . import params as P
 from . import progress
-from . import scene_view
+from . import scene_objects, scene_view
 from . import validate as V
 from . import checkpoint as sim_checkpoint
 from . import simcache
@@ -106,6 +108,8 @@ from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
+from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
+from .move_commands import MOVE_COMMANDS, MoveCommands
 from .window_commands import WINDOW_COMMANDS, WINDOW_READS, WindowCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
@@ -284,7 +288,7 @@ def _check_types(method, args, kwargs) -> None:
 
 
 # arguments that name a file or folder: a device there (Windows "con", /dev/zero) would block or never end
-FILE_ARGS = frozenset({"path", "assembly", "blend", "folder", "frames_file", "data_dir", "save_dir", "out",
+FILE_ARGS = frozenset({"path", "file", "assembly", "blend", "folder", "frames_file", "data_dir", "save_dir", "out",
                        "out_dir", "output", "keep", "take"})
 _WIN_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{d}{i}" for d in ("COM", "LPT")
                                                                               for i in range(10))})
@@ -364,6 +368,7 @@ def _guarded(mutates: bool):
             self.last_broken = None
             try:
                 result = method(self, *args, **kwargs)
+                self._refresh_follow()
                 V.validate_scene(self.scene, self._valid)
                 self._after_change()
                 broken = getattr(self, "last_broken", None)  # set by _edit/_adopt inside the call
@@ -513,10 +518,10 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, WindowCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
-             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands):
+             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -744,6 +749,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         try:
             result = change(g)
             self._place_new_nodes(old.graph, g)
+            scene_objects.follow(old.graph, g)  # each object goes on being the end of its chain
             if old.compose:  # a reference's placement goes with the last thing it moved
                 from ..scene.compose import drop_unfed_placements
 
@@ -777,6 +783,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         scene = _with_graph(old, g.data)
         if cooked is not None:
             cooked.apply(scene)
+        scene_objects.sync_colliders(scene)
         self.scene = scene
         self._forked = g.data
         self._trim_undo()  # after publishing: brick generations the new graph names (sculpt layers) are live
@@ -881,7 +888,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
     # -- scene editing -----------------------------------------------------------
     @_guarded(mutates=True)
     def new_scene(self, preset: str | None = None, **options) -> dict:
-        """Start an empty scene, or one of the presets (see list_presets)."""
+        """Start an empty scene, or one of the presets (see list_presets). An empty scene starts without the lighting's solid
+        floor, so nothing under height zero is hidden: set_render_settings(floor=True) puts it in. The presets have theirs."""
         if preset is not None:
             _check(V.check_choice, preset, PRESETS, "preset")
         if "spacing" in options:
@@ -894,6 +902,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             scene = Scene() if preset is None else PRESETS[preset].build(**options)
         except TypeError as e:
             raise CommandError(f"preset {preset!r} does not take those options: {e}") from None
+        if preset is None:  # (a scene that says nothing has the floor, so files from before the switch look as they did)
+            scene.render = replace(scene.render, options={"floor": False})
         _check(V.validate_scene, scene)
         if self.before_open is not None:
             self.before_open()
@@ -1020,6 +1030,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
         mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
         density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+        liquid_body (water: shape box|sphere|cylinder|model, lo, hi, cell, flow body|inflow|outflow and, for a river,
+        spring|drain|rain|lake; for a tap or drain see create_tap, for water shaped as a model water_from_model);
         force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
         create_force and describe_params).
         For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach."""
@@ -1118,6 +1130,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             if self.scene.graph is not None:
                 self.scene.graph = dict(self.scene.graph)  # the undo step keeps the graph as it was
                 _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
+                scene_objects.drop(self.scene.graph, [name])  # and its name and look
             self._invalidate()
             return {"deleted": name}
         node = self._source_node(name)
@@ -1125,6 +1138,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         def change(g: G.Graph):
             g.remove_node(node)
             _drop_props(g.data, [name, node])
+            scene_objects.drop(g.data, [name])
 
         self._edit(f"delete {name}", change)
         self.scene.joints = [j for j in self.scene.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
@@ -1266,7 +1280,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 "weather": ("lo", "hi", "ground_center")}.get(kind, ("lo", "hi"))
         if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
             raise CommandError(f"{kind} objects cannot be moved this way yet")
-        if kind == "force" and obj.attach_to:  # its position is measured in the frame of the box it rides on
+        if kind in ("force", "liquid_body") and obj.attach_to:  # its position is measured in the frame of the box it rides on
             ride = next((b for b in self.scene.animated_boxes if b.name == obj.attach_to), None)
             if ride is not None:
                 import numpy as np
@@ -2022,6 +2036,90 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         return self.get_object(name)
 
     @_guarded(mutates=False)
+    def list_tap_presets(self) -> list[dict]:
+        """Ready-made taps and drains for create_tap: tap, hose, shower, burst, spring (always full), drain, pump."""
+        from ..flip.tap_presets import describe
+
+        return describe()
+
+    @_guarded(mutates=True)
+    def create_tap(self, preset: str, name: str = "", position: list[float] | None = None, rotation: list[float] | None = None,
+                   litres: float | None = None, speed: float | None = None, size: float = 1.0, attach_to: str = "",
+                   cell: float = 0.0) -> dict:
+        """Water coming into or going out of the full water (see list_tap_presets): a Water node set to inflow or outflow. It
+        joins the water the scene has. position: its middle [m]; rotation: XYZ Euler, degrees (water leaves along its own Z);
+        litres a second; speed in m/s; size scales the shape; attach_to names a rigid or animated box it rides on (position
+        and rotation are then in that box's frame); cell: the water's detail [m] (0: the scene's, or an eighth of a wide
+        tap). Keyframe on, litres, speed, lo, hi or rotation with set_keyframe to open, swing or move it."""
+        from ..flip.tap_presets import TAP_PRESETS
+
+        _check(V.check_choice, preset, tuple(TAP_PRESETS), "tap preset")
+        _check(V.check_number, size, "size", 1e-3, 1e4)
+        pre = TAP_PRESETS[preset]
+        half = [size * h for h in pre.half]
+        if position is None:
+            t = self.scene.tank
+            x, y, z = ((t.lo[0] + t.hi[0]) / 2, (t.lo[1] + t.hi[1]) / 2, t.lo[2]) if t else (0.0, 0.0, 0.0)
+            position = [0.0, 0.0, 0.0] if attach_to else [x, y, z + max(pre.lift, half[2])]
+        _check(V.check_vec, position, "position")
+        own = {**pre.set, "lo": [c - h for c, h in zip(position, half, strict=True)],
+               "hi": [c + h for c, h in zip(position, half, strict=True)]}
+        for k, v in (("rotation", rotation), ("litres", litres), ("speed", speed), ("attach_to", attach_to or None)):
+            if v is not None:
+                own[k] = v
+        return self._add_water(name or self._library_name(preset), {"flow": "inflow", **own}, cell, max(half[:2]) / 4, f"add {pre.label.lower()}")
+
+    @_guarded(mutates=True)
+    def water_from_model(self, node: str, use: str = "body", name: str = "", litres: float = 0.0, speed: float = 0.0,
+                         cell: float = 0.0) -> dict:
+        """Use a field model (the graph node of a field shape, sculpt or imported mesh) as water, where it stands: use "body"
+        fills it, "inflow" pours from it, "outflow" takes out the water that enters it. litres a second and speed [m/s] as in
+        create_tap; cell [m]: the water's detail (0: the scene's, or a 24th of the model). The model itself stays as it is:
+        hide it, or a solid of the same shape holds the water in."""
+        from ..solvers.liquid import model_field
+
+        _check(V.check_choice, use, ("body", "inflow", "outflow"), "use")
+        if node not in self.scene.graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        name = name or self._library_name(f"{node}_water")
+        try:
+            f = model_field(self.scene, LiquidBody(name, shape="model", model=node))
+        except (ValueError, G.GraphError) as e:
+            raise CommandError(str(e)) from None
+        assert f is not None
+        lo, hi = ([float(v) for v in b] for b in f.bounds())
+        big = max(b - a for a, b in zip(lo, hi, strict=True))
+        return self._add_water(name, {"shape": "model", "model": node, "flow": use, "lo": lo, "hi": hi, "litres": litres, "speed": speed},
+                               cell, big / 24, f"water from {node}")
+
+    def _add_water(self, name: str, own: dict, cell: float, fine: float, what: str) -> dict:
+        """A Water node that joins the scene's water, or is the first."""
+        from ..solvers.liquid import shared_water
+
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        spec = G.NODE_TYPES["liquid_body"].params
+        same = shared_water(self.scene)
+        cells = [b.cell for b in self.scene.liquid_bodies]
+        params = {k: getattr(LiquidBody(name), k) for k in spec}
+        params |= {**(same or {"foam": 1.0}), "cell": cell or (min(cells) if cells else min(max(fine, 0.005), 0.5)), **own}
+        for k, v in params.items():
+            _check(spec[k].check, k, v)
+        _validate_box("liquid_body", {k: params[k] for k in ("lo", "hi")})
+
+        def change(g: G.Graph):
+            g.add_node("liquid_body", name, params)
+            solver = self._ensure_solver(g, "liquid")
+            g.connect(name, "objects", solver, "objects")
+            for tank in g.of_type("tank"):  # the tank holds it
+                if not any(e["from"] == tank and e["to"] == solver for e in g.links):
+                    g.connect(tank, "objects", solver, "objects")
+
+        self._edit(what, change)
+        return self.get_object(name)
+
+    @_guarded(mutates=False)
     def export_clouds_vdb(self, path: str) -> dict:
         """Write the simulated clouds at the current frame as one OpenVDB file: a fog grid "density" [1/m] to render
         with density 1, white scattering, no absorption and anisotropy 0.6. Step first."""
@@ -2734,8 +2832,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             p = g.params_at(node, frame, self.scene.settings.fps)
         except G.GraphError as e:
             raise CommandError(str(e)) from None
-        shown = () if t.name == "force" and p["attach_to"] else H.specs(t.name)  # one that rides on a box is placed in its frame
-        return {"node": node, "type": t.name, "handles": [H.describe(s, p) for s in shown]}
+        return {"node": node, "type": t.name, "handles": [H.describe(s, p) for s in H.specs(t.name, p)]}
 
     @_guarded(mutates=True)
     def move_handle(self, node: str, handle: str, part: str, to: list[float] | None = None,
@@ -3519,6 +3616,31 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self._checkpoint_frame = frame
         return True
 
+    def _refresh_follow(self) -> None:
+        """Give the Follow Camera nodes the render camera's way when the command changed it: part of the same undo
+        step (core/follow_nodes.py)."""
+        from .follow_nodes import stale
+
+        self._follow_set("path", stale(self.scene))
+
+    def _follow_set(self, param: str, todo: dict[str, str]) -> None:
+        """Set ``param`` of Follow Camera nodes ({node: value}) without an undo step of its own."""
+        if not todo:
+            return
+        redo = list(self._redo)
+
+        def change(g):
+            for k, way in todo.items():
+                g.set_param(k, param, way)
+
+        kept, self.keep_broken_edits = self.keep_broken_edits, True  # ground that can't be built must not refuse the camera's move
+        try:
+            self._edit("follow camera", change)
+        finally:
+            self.keep_broken_edits = kept
+        self._undo.pop()
+        self._redo[:] = redo
+
     def _after_change(self) -> None:
         self.changes += 1  # what the app's play process checks before reusing a built sim (app/worker.py)
         if self.autosave_path is not None:
@@ -3645,9 +3767,15 @@ _GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to 
 
 def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
-    reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
+    reads = any(s.field_colliders or any(w.surface for w in s.weathers) or any(w.shape == "model" for w in s.liquid_bodies)
+                for s in (a, b))
     keys = _SIM_KEYS + (("graph",) if reads else ())
-    return not all(_same(without(a.graph), without(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)
+    return not all(_same(_cooks(a.graph), _cooks(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)
+
+
+def _cooks(graph: dict | None) -> dict:
+    """The graph without the cameras and what only says how objects are named, shown and coloured."""
+    return {k: v for k, v in (without(graph) or {}).items() if k not in ("objects", "display", "templates")}
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
@@ -3658,12 +3786,11 @@ _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "f
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = _SIM_KEYS
-    if d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ()):
+    if (d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ())
+            or any(w.get("shape") == "model" for w in d.get("liquid_bodies") or ())):
         keys += ("graph",)  # these read their fields from the graph
     if "graph" in keys:
-        from ..camera.nodes import without
-
-        d = {**d, "graph": without(d.get("graph"))}
+        d = {**d, "graph": _cooks(d.get("graph"))}
     return {k: d.get(k) for k in keys}
 
 
@@ -3839,6 +3966,10 @@ for _name in PLANT_COMMANDS:  # plants, scattered things and the user's own maps
     setattr(Engine, _name, _guarded(mutates=_name not in PLANT_READS)(getattr(Engine, _name)))
 for _name in WINDOW_COMMANDS:  # windows in the scene (docs/WINDOWS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in WINDOW_READS)(getattr(Engine, _name)))
+for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (docs/SCENE_OBJECTS.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
+for _name in MOVE_COMMANDS:  # from here to there (docs/MOVE.md)
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in EFFECT_READS)(getattr(Engine, _name)))
 for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
@@ -3871,6 +4002,8 @@ for _name in CAMERA_COMMANDS:  # cameras: each change is one undo step; lists an
     setattr(Engine, _name, _guarded(mutates=_name not in CAMERA_READS)(getattr(Engine, _name)))
 for _name in FILE_COMMANDS:  # files of other tools: bringing one in is one undo step; the rest only read
     setattr(Engine, _name, _guarded(mutates=_name == "import_scene")(getattr(Engine, _name)))
+for _name in STORY_COMMANDS:  # a story is a file of its own with its own undo: the scene is never touched
+    setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
     setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
 for _name in MATCH_COMMANDS:  # matched points: each one is an undo step; checking and moving a shape write no scene
@@ -3879,6 +4012,8 @@ for _name in FLESH_COMMANDS:  # simulated muscle, fat and skin: setup and slider
     setattr(Engine, _name, _guarded(mutates=_name not in FLESH_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
+for _name in PERFORM_COMMANDS:  # people, faces, gaze and speech: each edit is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in PERFORM_READS)(getattr(Engine, _name)))
 for _name in LIBRARY_COMMANDS:  # the Library: placing is one undo step; saving and searching leave the scene alone
     setattr(Engine, _name, _guarded(mutates=_name in LIBRARY_CHANGES)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
@@ -3901,13 +4036,13 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *WINDOW_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

@@ -38,14 +38,19 @@ SMOOTH_H = 0.5  # FR3 smooth normals: cube stencil half-width in cells (field.sl
 SMOOTH_H_EDGE = 0.15  # the cube's half size where a corner lands in a sharp-edge cell
 
 
+def _spread(v: np.ndarray) -> np.ndarray:
+    """The low 21 bits of uint64 numbers, two empty bits after each."""
+    v = (v | (v << np.uint64(32))) & np.uint64(0x1F00000000FFFF)
+    v = (v | (v << np.uint64(16))) & np.uint64(0x1F0000FF0000FF)
+    v = (v | (v << np.uint64(8))) & np.uint64(0x100F00F00F00F00F)
+    v = (v | (v << np.uint64(4))) & np.uint64(0x10C30C30C30C30C3)
+    return (v | (v << np.uint64(2))) & np.uint64(0x1249249249249249)
+
+
 def morton(coord: np.ndarray) -> np.ndarray:
     """Morton (z-order) keys, uint64, of int brick coords (n x 3), each coord offset by 2^20 first."""
-    c = (np.asarray(coord, np.int64) + _OFF).astype(np.uint64)
-    key = np.zeros(len(c), np.uint64)
-    for bit in range(21):
-        for axis in range(3):
-            key |= ((c[:, axis] >> np.uint64(bit)) & np.uint64(1)) << np.uint64(3 * bit + axis)
-    return key
+    c = (np.asarray(coord, np.int64) + _OFF).astype(np.uint64) & np.uint64(0x1FFFFF)
+    return _spread(c[:, 0]) | (_spread(c[:, 1]) << np.uint64(1)) | (_spread(c[:, 2]) << np.uint64(2))
 
 
 def oct_decode(q: np.ndarray) -> np.ndarray:
@@ -260,6 +265,8 @@ class BrickSet:
     # C2: crease and nail-fold curves, {"points": (k, 3) local, "depth_mm": (k,), "width_mm": (k,), "start": (c,) first
     # point of each curve} (orrunrender.recipe.h_creases); None = none
     recipe_creases: dict | None = None
+    # ground.Ground: the scanned layers this store's surface mixes, by weights in its level-0 bricks; None = none
+    ground: object | None = None
     _aprons: dict = field(default_factory=dict, init=False, repr=False)
 
     def cell_at(self, level: int) -> float:
@@ -488,7 +495,16 @@ def from_arrays(z) -> BrickSet:
                     band=float(z["band"]), channels=channels,
                     recipe_singular=np.asarray(z["recipe_singular"]) if "recipe_singular" in z else None,
                     recipe_creases={k: np.asarray(z[f"recipe_creases.{k}"]) for k in CREASE_KEYS}
-                    if "recipe_creases.points" in z else None)
+                    if "recipe_creases.points" in z else None, ground=_ground_from(z))
+
+
+def _ground_from(z):
+    if "ground.weights" not in z:
+        return None
+    from . import ground as GD
+
+    layers, cell = GD.layers_from_json(str(z["ground.layers"]))
+    return GD.Ground(layers, z["ground.weights"], cell)
 
 
 def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
@@ -507,6 +523,11 @@ def to_arrays(bs: BrickSet, prefix: str = "") -> dict:
         out[f"{prefix}channels"] = np.array(FT.channels_to_json(bs.channels))
     if bs.recipe_singular is not None:
         out[f"{prefix}recipe_singular"] = np.asarray(bs.recipe_singular, np.float64)
+    if bs.ground is not None:
+        from . import ground as GD
+
+        out[f"{prefix}ground.weights"] = bs.ground.weights
+        out[f"{prefix}ground.layers"] = np.array(GD.layers_json(bs.ground.layers, bs.ground.cell))
     if bs.recipe_creases is not None:
         for k in CREASE_KEYS:
             out[f"{prefix}recipe_creases.{k}"] = np.asarray(bs.recipe_creases[k])

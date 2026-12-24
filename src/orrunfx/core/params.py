@@ -113,6 +113,8 @@ HEAT_DEFAULTS = {"material": "none", "temperature": 0.0, "ambient": 293.15, "con
 SPECS: dict[str, dict[str, ParamSpec]] = {
     "rigid_box": {
         "position": ParamSpec("Position", **_POS, help="Centre of the box at frame 0"),
+        "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
+                              help="How the box is turned at frame 0, about X, then Y, then Z"),
         "half_extents": ParamSpec("Half size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
                                   help="Half the box's width, depth and height"),
         "density": ParamSpec("Density", "kg/m³", 1.0, 50000.0, 50.0, 5000.0, 10.0, 1,
@@ -223,13 +225,15 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                     "and slower"),
     },
     "liquid_body": {
-        "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
+        "shape": ParamSpec("Shape", choices=("box", "sphere", "cylinder", "model"),
+                           help="Fill the box, the ball or upright cylinder inside it, or a field model (named under Model)"),
         "lo": ParamSpec("Min corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
                         help="Lower corner of the water"),
         "hi": ParamSpec("Max corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
                         help="Upper corner of the water"),
         "velocity": ParamSpec("Velocity", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, vector=True,
-                              help="Starting velocity of the whole body (water thrown from a bucket)"),
+                              help="Starting velocity of the whole body (water thrown from a bucket), or of the water an "
+                                   "inflow brings in, along the world's axes"),
         "cell": ParamSpec("Cell size", "m", 0.002, 2.0, 0.005, 0.1, 0.005, 4,
                           help="Detail: 8 particles a cell; half the cell = 8 times the particles. No box to "
                                "size: the grid follows the water"),
@@ -299,10 +303,11 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                     help="1 smooth, 0 shows every particle's lump"),
         "surface_detail": ParamSpec("Surface detail", "", 0.25, 4.0, 0.5, 2.0, 0.25, 2,
                                     help="Finer or coarser drawn surface than the usual four cells to one of the water's"),
-        "flow": ParamSpec("Water is a", choices=("body", "spring", "drain", "rain", "lake"),
-                          help="body: the box full of water. The others make a river or flood that runs over the ground: "
-                               "a spring pours in, a drain takes out, rain falls over the box, a lake fills its hollow "
-                               "to the box's top"),
+        "flow": ParamSpec("Water is a", choices=("body", "spring", "drain", "rain", "lake", "inflow", "outflow"),
+                          help="body: the shape full of water. inflow: a tap or hose that pours into the full water; outflow: "
+                               "a drain or pump that takes it out. The others make a river or flood that runs over the "
+                               "ground: a spring pours in, a drain takes out, rain falls over the box, a lake fills its "
+                               "hollow to the box's top"),
         "flow_rate": ParamSpec("Flow", "m³/s, rain mm/h", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
                                help="How much a spring gives or a drain takes (a brook 1, a small river 20); for rain "
                                     "millimetres an hour (heavy 50)"),
@@ -311,6 +316,35 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                     "a rocky brook 0.05"),
         "map_cell": ParamSpec("River map cell", "m", 0.0, 100.0, 0.0, 2.0, 0.05, 3,
                               help="Detail of a river where it is not fully simulated; 0: four times the cell size"),
+        "on": ParamSpec("On", toggle=True, help="An inflow or outflow turned off does nothing; keyframe it to open and shut a tap"),
+        "model": ParamSpec("Model", text=True, max_len=64,
+                           help="With shape model: the graph node of a field model (an imported mesh is one). It is "
+                                "stretched to the box"),
+        "rotation": ParamSpec("Rotation", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, vector=True,
+                              help="Turns the shape about its box's middle. An inflow's Speed goes along its own Z"),
+        "attach_to": ParamSpec("Ride on", text=True, max_len=64,
+                               help="A rigid or animated box an inflow or outflow moves and turns with; its box and rotation "
+                                    "are then in that box's own frame (a hose on a cart)"),
+        "litres": ParamSpec("Litres a second", "L/s", 0.0, 1.0e9, 0.0, 20.0, 0.05, 3,
+                            help="How much an inflow gives or an outflow takes: a kitchen tap 0.15, a garden hose 0.3, a fire "
+                                 "hose 15. 0: an inflow gives what its speed carries through the shape, or keeps the shape "
+                                 "full when it has none; an outflow takes all that enters it"),
+        "speed": ParamSpec("Speed", "m/s", -200.0, 200.0, 0.0, 20.0, 0.1, 2,
+                           help="Of the water an inflow brings in, along the shape's own Z axis. 0 with Litres set: as fast "
+                                "as that much needs to get through the shape"),
+        "push_out": ParamSpec("Push out", "m/s", -200.0, 200.0, 0.0, 10.0, 0.1, 2,
+                              help="Speed away from an inflow's surface on every side (a sprinkler, a burst)"),
+        "inherit": ParamSpec("Takes on its motion", "", -10.0, 10.0, 0.0, 1.0, 0.05, 2,
+                             help="How much of a moving inflow's own velocity its water starts with: 1 as a real hose, 0 none"),
+        "spread": ParamSpec("Spread", "°", 0.0, 80.0, 0.0, 45.0, 0.5, 1,
+                            help="An inflow's water leaves within a cone this wide to each side: a jet 0, a spray nozzle 20"),
+        "grow": ParamSpec("Grow shape by", "m", 0.0, 1000.0, 0.0, 0.5, 0.005, 3,
+                          help="Makes the shape bigger all round without changing its box"),
+        "skin": ParamSpec("Only its skin", toggle=True,
+                          help="Only a layer one cell thick inside the shape's surface holds, gives or takes water (for thin "
+                               "or open models)"),
+        "least_steps": ParamSpec("Fewest steps a frame", "", 0, 100_000, 0, 100, 1, 0, integer=True,
+                                 help="Takes at least this many steps a frame; 0: as few as the water's speed allows"),
         "ground": ParamSpec("Ground", toggle=True,
                             help="The ground (z = 0) holds the water when there is no tank"),
         "kill_height": ParamSpec("Kill height", "m", -100_000.0, 100_000.0, -200.0, 0.0, 1.0, 1,

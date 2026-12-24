@@ -17,6 +17,7 @@ from orrunfx.render import orrun as O
 def engine():
     e = Engine()
     e.new_scene()
+    e.set_render_settings(floor=True)
     e.set_tank(lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 1.0])
     e.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
     e.create_object("metal_sheet", "flag", position=[0.5, 0.0, 0.8], size=[0.4, 0.3], welded="none")
@@ -41,6 +42,9 @@ def test_boxes_sheets_floor_and_sky(engine):
     shot.hidden = frozenset({"crate"})
     sc2, _ = O.build_scene(shot, 64, 48)
     assert "crate" not in _by_name(sc2) and len(sc2.meshes) == len(sc.meshes) - 1
+    shot.fields.append(O.FieldItem("hills", parts=[], land=True))  # terrain is its own floor
+    assert not any("floor" in m.name for m in O.build_scene(shot, 64, 48)[0].meshes)
+    shot.fields.pop()
     shot.ground = None
     sc3, _ = O.build_scene(shot, 64, 48)
     assert not any("floor" in m.name for m in sc3.meshes)
@@ -175,29 +179,31 @@ def test_still_scene_builds_once_for_motion_blur(engine, monkeypatch):
 
 
 def test_one_renderer_for_pictures_that_differ_in_their_camera():
+    made, shut = [], []
+
     class R:
         def __init__(self, same):
-            self.same, self.open = same, True
+            self.same, self.name = same, len(made)
+            made.append(self)
 
         def look_from(self, scene):
             return scene in self.same
 
         def close(self):
-            self.open = False
+            shut.append(self.name)
 
     kept = O.Kept()
     a = kept.renderer("a", False, False, lambda: R({"b"}))
     kept.done()
-    assert a.open and kept.renderer("b", False, False, None) is a and kept.used == 1
+    assert not shut and kept.renderer("b", False, False, None) is a and kept.used == 1
     kept.done()
     c = kept.renderer("c", False, False, lambda: R({"d"}))  # something else changed: from here on each has its own
-    assert not a.open and c.open
+    assert shut == [0] and not a.__dict__ and c is made[1]
     kept.done()
-    assert not c.open
-    d = kept.renderer("d", False, False, lambda: R(set()))
-    assert d is not c
+    assert shut == [0, 1]
+    assert kept.renderer("d", False, False, lambda: R(set())) is made[2]
     kept.close()
-    assert not d.open
+    assert shut == [0, 1, 2] and not made[2].__dict__
 
 
 def test_old_scene_opens_with_blur_off_and_agx():
@@ -236,3 +242,54 @@ def test_the_sea_is_drawn_smooth_and_keeps_it_in_a_file(vulkan, tmp_path):
     sc.save(tmp_path / "sea.npz")
     again = _by_name(type(sc).load(tmp_path / "sea.npz"))["bay::sea"]
     assert np.array_equal(again.normals, sea.normals)
+
+
+def test_an_empty_frame_does_not_stop_an_animation(tmp_path):
+    """Without a floor a frame can show nothing (the thing isn't there yet): its picture is the sky. One frame alone says so."""
+    pytest.importorskip("slangpy")
+    from orrunfx.core import vulkan_backend
+
+    if not vulkan_backend.pick().usable:
+        pytest.skip("no Vulkan device (GPU or lavapipe)")
+    e = Engine()
+    e.new_scene()
+    e.set_render_settings(width=16, height=16, spp=1, denoise=False, output=str(tmp_path / "f_####.exr"),
+                          camera={"eye": [2, 2, 1], "target": [0, 0, 0], "fov": 35})
+    with pytest.raises(CommandError, match="nothing to render"):
+        e.render_final(frames="1")
+    e.render_final(frames="1-2")
+    assert (tmp_path / "f_0001.png").exists() and (tmp_path / "f_0002.png").exists()
+
+
+def test_the_pictures_of_a_render_share_one_graphics_device(vulkan, engine, tmp_path, monkeypatch):
+    """One device for all of a render's pictures, each picture's own things freed as it ends, the device closed at the end."""
+    import weakref
+
+    import orrunrender.slang as S
+
+    made, cards = [], set()
+
+    class Seen(S.FilmRenderer):
+        def __init__(self, *a, **k):
+            assert not any(r() is not None and r().__dict__ for r in made)  # the picture before holds nothing any more
+            super().__init__(*a, **k)
+            made.append(weakref.ref(self))
+            cards.add(id(self.dev))
+
+    monkeypatch.setattr(S, "FilmRenderer", Seen)
+    engine.set_render_settings(width=16, height=16, spp=1, denoise=False, output=str(tmp_path / "k_##.png"))
+    engine.render_final(frames="1-2")
+    assert len(made) == 2 and len(cards) == 1 and O._CARD is None
+
+
+def test_motion_blur_follows_a_moved_field():
+    e = Engine()
+    fps = e.scene.settings.fps
+    e.create_node("field_box", name="hull")
+    r = e.animate_move("hull", by=[10, 0, 0], seconds=1, ease="steady")
+    e.set_node_flag(r["node"], "display")
+    shot = O.shot_from_engine(e, frame=int(fps / 2), field_cells=32)
+    scene, _ = O.build_motion_scene(shot, 64, 36, 0.5)
+    f = scene.fields[0]
+    steps = [f.matrix_next[0, 3] - f.matrix[0, 3], f.matrix[0, 3] - f.matrix_prev[0, 3]]
+    assert np.allclose(steps, 10 / fps, atol=1e-6)

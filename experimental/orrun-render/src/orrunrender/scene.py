@@ -562,6 +562,7 @@ class Scene:
     energy: list = field(default_factory=list)  # glow.EnergySurface: see-through sheets that add light (film mode)
     portals: list = field(default_factory=list)  # portal.Portal: discs that show another place (film mode)
     stars: Stars | None = None  # added to the world where the camera or a sharp reflection sees it (film mode)
+    night: dict | None = None  # stars, milky way and moons added to the world, seen by the camera and mirrors (night.py)
     # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
     # it; scenes saved without the key load as "absorbing" so they render as they did)
     skin_model: str = "layered"
@@ -847,6 +848,7 @@ class Scene:
             "strands": [],
             "hole": None if self.hole is None else asdict(self.hole),
             "stars": None if self.stars is None else asdict(self.stars),
+            "night": self.night,
             "portals": [{"here": p.here.tolist(), "there": p.there.tolist(), "both_ways": p.both_ways} for p in self.portals],
         }
         for i, st in enumerate(self.strands):
@@ -960,6 +962,7 @@ class Scene:
         for key, cls in (("hole", BlackHole), ("stars", Stars)):
             if meta.get(key):
                 setattr(scene, key, cls(**{k: tuple(v) if isinstance(v, list) else v for k, v in meta[key].items()}))
+        scene.night = meta.get("night")
         scene.portals = [Portal(np.asarray(p["here"]), np.asarray(p["there"]), bool(p["both_ways"]))
                          for p in meta.get("portals", [])]
         for key in ("glows", "energy"):

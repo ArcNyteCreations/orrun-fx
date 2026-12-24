@@ -446,7 +446,7 @@ class Run:
         w.set_tool("select")
         w.send("create_node", type="field_sphere", name="dome", params={"radius": 0.15})
         self.show("dome", 0.35, 0.87, 0.75)
-        h.button(w.stage.mode_buttons["sculpt"])
+        w.stage.mode_actions["sculpt"].trigger()  # (an open menu would hold this script)
         h.wait(lambda: w.edit_mode.mode == "sculpt" if hasattr(w.edit_mode, "mode") else sm.active, "Sculpt mode")
         h.idle()
         f = box.radial
@@ -479,7 +479,7 @@ class Run:
         w.send("create_node", type="field_box", name="tile", params={"size": [0.4, 0.4, 0.05]})
         w.send("create_node", type="field_sphere", name="button", params={"radius": 0.09, "center": [0.0, 0.0, -0.03]})
         self.show("tile", 0.52, 0.7, 0.85)
-        h.button(w.stage.mode_buttons["sculpt"])
+        w.stage.mode_actions["sculpt"].trigger()  # (an open menu would hold this script)
         h.idle()
         h.button(box.group_buttons["Shape"])
         h.button(box.brush_buttons["project"])
@@ -519,7 +519,7 @@ class Run:
         w.edit_mode.set_mode("object")
         w.send("create_node", type="field_sphere", name="ball", params={"radius": 0.15})
         self.show("ball", 0.0, 0.17, 0.75)
-        h.button(w.stage.mode_buttons["curve"])
+        w.stage.mode_actions["curve"].trigger()  # (an open menu would hold this script)
         h.idle()
         cm = w.curve_mode
         W, H = self.v.width(), self.v.height()
@@ -558,7 +558,7 @@ class Run:
         h.idle()
         lo, hi = self.e.field("leaf").bounds()
         self.show("leaf", 0.35, 0.7, 2.6 * float(np.max(np.subtract(hi, lo))), (np.add(lo, hi) / 2).tolist())
-        h.button(w.stage.mode_buttons["curve"])
+        w.stage.mode_actions["curve"].trigger()  # (an open menu would hold this script)
         h.idle()
         cm = w.curve_mode
         xy, _ = cm.project(cm.cos())
@@ -573,7 +573,7 @@ class Run:
         h, w = self.h, self.w
         w.edit_mode.set_mode("object")
         self.show("ball", 0.0, 0.0, 0.75)
-        h.button(w.stage.mode_buttons["retopo"])
+        w.stage.mode_actions["retopo"].trigger()  # (an open menu would hold this script)
         h.idle()
         rm = w.retopo_mode
         W, H = self.v.width(), self.v.height()

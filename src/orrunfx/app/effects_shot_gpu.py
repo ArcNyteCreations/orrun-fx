@@ -100,6 +100,7 @@ def shot(name: str) -> int:
     w.worker.failed.connect(failures.append)
     _wait(app, 3.0)
     w.send("new_scene")
+    w.send("set_render_settings", floor=True)
     _stage(w.send, name)
     w.add_effect(name)
     _wait(app, 120.0, lambda: failures or not w.pending)
@@ -198,6 +199,7 @@ def _speed(count: int, seed: int, parts: _Parts) -> dict:
 
     e = Engine()
     e.new_scene()
+    e.set_render_settings(floor=True)
     zone = e.create_zone(kind="simulation")
     prev = zone["start"]
     for name, params in (("particle_source", {"rate": count, "life": 1.0, "life_spread": 0.0, "spread": 1.0, "seed": seed}),

@@ -1,0 +1,313 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 35,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "cloth_unified": true,
+    "cloth_unified_hung": true,
+    "sims_together": true,
+    "rigid_engine": "slang",
+    "hair_engine": "slang",
+    "open_water": true,
+    "tight_beds": true,
+    "repeatable": false,
+    "sleep": true,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
+  },
+  "tank": null,
+  "rigid_boxes": [
+    {
+      "name": "crate",
+      "position": [
+        0.3,
+        0,
+        0.6
+      ],
+      "half_extents": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "density": 800.0,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "solver": "rigid",
+      "sound_material": "auto",
+      "weld": "",
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
+    }
+  ],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [
+    {
+      "name": "sheet",
+      "panels": [
+        {
+          "name": "p",
+          "outline": [
+            [
+              -0.3,
+              -0.3
+            ],
+            [
+              0.3,
+              -0.3
+            ],
+            [
+              0.3,
+              0.3
+            ],
+            [
+              -0.3,
+              0.3
+            ]
+          ],
+          "position": [
+            0,
+            0,
+            1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "wrap_radius": 0.0,
+          "material": "canvas",
+          "cone_apex": null,
+          "rings": null,
+          "spine": null,
+          "path": null,
+          "holes": null,
+          "curves": null,
+          "folds": null,
+          "darts": null,
+          "layer": null,
+          "inner_darts": null,
+          "layout": null,
+          "notches": null,
+          "mirror": "",
+          "grade": null
+        }
+      ],
+      "seams": [],
+      "resolution": 0.1,
+      "sew_time": 0.5,
+      "solver": "cloth",
+      "pin": "",
+      "group": "",
+      "shrink_weft": 1.0,
+      "shrink_warp": 1.0,
+      "tacks": [],
+      "pressure": 0.0,
+      "layer": 0,
+      "contact_offset": 0.0,
+      "fasteners": [],
+      "frays": [],
+      "sizes": [],
+      "size": ""
+    }
+  ],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "sim_scene": null,
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "active_camera": "",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "crate": {
+        "type": "rigid_box",
+        "version": 1,
+        "params": {
+          "position": [
+            0.3,
+            0,
+            0.6
+          ],
+          "half_extents": [
+            0.1,
+            0.1,
+            0.1
+          ],
+          "density": 800.0,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "sound_material": "auto",
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "rigid_solver": {
+        "type": "rigid_solver",
+        "version": 1,
+        "params": {},
+        "pos": [
+          260.0,
+          0.0
+        ]
+      },
+      "output": {
+        "type": "output",
+        "version": 1,
+        "params": {},
+        "pos": [
+          520.0,
+          0.0
+        ]
+      },
+      "post": {
+        "type": "field_box",
+        "version": 2,
+        "params": {
+          "size": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "corner_radius": 0.0,
+          "corner_style": "round",
+          "center": [
+            -0.5,
+            0.0,
+            0.3
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "pos": [
+          0.0,
+          62.0
+        ]
+      },
+      "loose": {
+        "type": "field_sphere",
+        "version": 1,
+        "params": {
+          "radius": 0.5,
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "pos": [
+          0.0,
+          124.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "rigid_solver",
+        "out": "state",
+        "to": "output",
+        "in": "solvers"
+      },
+      {
+        "from": "crate",
+        "out": "objects",
+        "to": "rigid_solver",
+        "in": "objects"
+      }
+    ],
+    "display": "post"
+  },
+  "anim": null
+}

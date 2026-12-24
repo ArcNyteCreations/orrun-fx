@@ -110,8 +110,44 @@ def world(look: dict) -> bpy.types.World:
         nt.links.new(env.outputs["Color"], bg.inputs["Color"])
     else:
         _gradient(nt, bg, d)
+    if look.get("night_picture"):
+        _night(nt, bg, look["night_picture"])
     bpy.context.scene.world = w
     return w
+
+
+def _night(nt, bg, d: dict) -> None:
+    """The night sky (render/blender.py with_night) on top of the world, seen by the camera and in reflections; what
+    the moons throw on the scene comes from their sun lamps, so it is not counted twice."""
+    import array
+
+    w, h = int(d["width"]), int(d["height"])
+    px = array.array("f")
+    with open(d["path"], "rb") as f:
+        px.frombytes(f.read())
+    image = bpy.data.images.new("night", w, h, float_buffer=True, alpha=False)
+    image.colorspace_settings.name = "Linear Rec.709"
+    out = array.array("f", [1.0]) * (w * h * 4)
+    for y in range(h):  # Blender's rows start at the bottom
+        row, to = px[(h - 1 - y) * w * 3 : (h - y) * w * 3], y * w * 4
+        for c in range(3):
+            out[to + c : to + w * 4 : 4] = row[c::3]
+    image.pixels.foreach_set(out)
+    image.pack()
+    env = nt.nodes.new("ShaderNodeTexEnvironment")
+    env.image = image
+    sky = nt.nodes.new("ShaderNodeBackground")
+    nt.links.new(env.outputs["Color"], sky.inputs["Color"])
+    path = nt.nodes.new("ShaderNodeLightPath")
+    seen = nt.nodes.new("ShaderNodeMath")
+    seen.operation = "MAXIMUM"
+    nt.links.new(path.outputs["Is Camera Ray"], seen.inputs[0])
+    nt.links.new(path.outputs["Is Glossy Ray"], seen.inputs[1])
+    nt.links.new(seen.outputs[0], sky.inputs["Strength"])
+    add = nt.nodes.new("ShaderNodeAddShader")
+    nt.links.new(bg.outputs[0], add.inputs[0])
+    nt.links.new(sky.outputs[0], add.inputs[1])
+    nt.links.new(add.outputs[0], next(n for n in nt.nodes if n.type == "OUTPUT_WORLD").inputs["Surface"])
 
 
 def _gradient(nt, bg, d) -> None:

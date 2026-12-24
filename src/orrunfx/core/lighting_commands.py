@@ -13,7 +13,7 @@ from dataclasses import asdict, fields, replace
 from typing import TYPE_CHECKING, Any
 
 LIGHTING_COMMANDS = ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light",
-                     "set_light", "remove_light")
+                     "set_light", "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time")
 LIGHTING_READS = ("list_light_presets", "get_lighting")
 MAX_LIGHTS = 256
 LIGHT_LIMITS = {"power": (0.0, 1.0e7), "size": (0.0, 1.0e3), "size_y": (0.0, 1.0e3), "spot_angle": (1.0, 180.0),
@@ -27,6 +27,16 @@ BACKDROP_LIMITS = {"width": (0.01, 1.0e4), "height": (0.01, 1.0e4), "distance": 
                    "front": (0.0, 1.0e4), "yaw": (-3600.0, 3600.0)}
 FOG_LIMITS = {"visibility": (0.01, 1.0e6), "anisotropy": (-0.95, 0.95), "height": (0.0, 1.0e5),
               "base": (-1.0e5, 1.0e5), "noise": (0.0, 1.0), "noise_scale": (0.001, 1.0e5)}
+
+NIGHT_LIMITS = {"seed": (0, 2**31 - 1), "density": (0.0, 4.0), "brightness": (0.0, 1.0e4), "faintest": (-2.0, 8.0),
+                "size": (0.0, 0.1), "saturation": (0.0, 4.0), "twinkle": (0.0, 1.0), "latitude": (-90.0, 90.0),
+                "turn": (-3600.0, 3600.0), "turn_speed": (-360.0, 360.0), "haze": (0.0, 5.0), "milky_way": (0.0, 100.0),
+                "milky_way_dust": (0.0, 5.0), "milky_way_tilt": (-180.0, 180.0), "milky_way_turn": (-3600.0, 3600.0)}
+MAX_MOONS = 8
+MOON_LIMITS = {"azimuth": (-3600.0, 3600.0), "elevation": (-90.0, 90.0), "size": (0.01, 120.0), "phase": (0.0, 1.0),
+               "tilt": (-3600.0, 3600.0), "brightness": (0.0, 1.0e4), "seed": (0, 2**31 - 1), "contrast": (0.0, 4.0),
+               "relief": (0.0, 5.0), "surface_turn": (-3600.0, 3600.0), "roll": (-3600.0, 3600.0), "glow": (0.0, 100.0),
+               "glow_size": (0.05, 90.0), "dark_side": (0.0, 1.0), "light": (0.0, 1.0e4)}
 
 
 def scene_look(scene):
@@ -75,6 +85,47 @@ def check_lighting(d: dict) -> None:
             _three(a.hi, "fog box hi", -1.0e6, 1.0e6)
             if not all(x < y for x, y in zip(a.lo, a.hi, strict=True)):
                 raise ValueError("fog box: lo must be under hi on every axis")
+    if look.night is not None:
+        _check_night(look.night)
+
+
+def _check_night(n) -> None:
+    for what, x, limits, switches in [("night", n, NIGHT_LIMITS, ("stars", "below_horizon", "fade_in_daylight", "enabled")),
+                                      *((f"moon {m.name!r}", m, MOON_LIMITS, ("enabled",)) for m in n.moons)]:
+        for k, (lo, hi) in limits.items():
+            _num(getattr(x, k), f"{what} {k}", lo, hi)
+        if not isinstance(x.seed, int):
+            raise ValueError(f"{what} seed is a whole number, not {x.seed!r}")
+        for k in switches:
+            if not isinstance(getattr(x, k), bool):
+                raise ValueError(f"{what} {k} is true or false")
+    _three(n.milky_way_color, "night milky_way_color", 0.0, 100.0)
+    if len(n.moons) > MAX_MOONS:
+        raise ValueError(f"a night has at most {MAX_MOONS} moons")
+    names = [m.name for m in n.moons]
+    if not all(isinstance(x, str) and x for x in names) or len(set(names)) != len(names):
+        raise ValueError("each moon needs a name of its own")
+    for m in n.moons:
+        for k in ("color", "color2", "light_color"):
+            _three(getattr(m, k), f"moon {m.name!r} {k}", 0.0, 100.0)
+
+
+def _changed(cur, values: dict, what: str):
+    """``cur`` (a frozen dataclass) with ``values``; lists become tuples, a whole number stands for a number."""
+    from .commands import CommandError
+
+    known = {f.name for f in fields(cur)}
+    bad = set(values) - known
+    if bad:
+        raise CommandError(f"unknown {what} settings {sorted(bad)}; valid: {sorted(known)}")
+    kw = {}
+    for k, v in values.items():
+        if isinstance(v, (list, tuple)):
+            v = tuple(float(x) for x in v)
+        elif isinstance(getattr(cur, k), float) and isinstance(v, int) and not isinstance(v, bool):
+            v = float(v)
+        kw[k] = v
+    return replace(cur, **kw)
 
 
 def _all_finite(v, where: str) -> None:
@@ -204,14 +255,19 @@ class LightingCommands:
 
     def set_lighting(self, exposure: float | None = None, world: dict | None = None, backdrop: dict | None = None,
                      no_backdrop: bool = False, floor_color: list[float] | None = None, no_floor: bool = False,
-                     atmosphere: dict | None = None, no_atmosphere: bool = False) -> dict:
+                     atmosphere: dict | None = None, no_atmosphere: bool = False, night: dict | None = None,
+                     no_night: bool = False) -> dict:
         """Change the shot's exposure (stops), world (a dict of World settings to change, e.g. {"kind": "sky",
         "sun_elevation": 10} or {"kind": "hdri", "hdri": "overcast", "rotation": 90}), sweep (backdrop settings to
         change: width, height, distance, radius, front, yaw, centre, color as a linear albedo; {} puts one around
         the scene; no_backdrop removes it), floor colour (linear albedo) or fog (atmosphere settings to change:
         visibility m, color, anisotropy, height m, base, noise, noise_scale m, seed, lo, hi, enabled; {} adds fog
-        around the scene; no_atmosphere removes it). One undo step."""
-        from ..look import Atmosphere, Backdrop, World
+        around the scene; no_atmosphere removes it), or the night sky drawn over any world (night settings to change:
+        stars, catalog "invented" or "earth", seed, density, brightness, faintest magnitude, size deg, saturation,
+        twinkle, latitude, turn, turn_speed deg/s, haze, below_horizon, fade_in_daylight, milky_way, milky_way_color,
+        milky_way_dust, milky_way_tilt, milky_way_turn, enabled; {} adds stars; no_night removes it with its moons;
+        moons have their own commands: add_moon, set_moon, remove_moon). One undo step."""
+        from ..look import Atmosphere, Backdrop, Night, World
         from ..look import lighting as LT
         from .commands import CommandError
 
@@ -268,9 +324,121 @@ class LightingCommands:
                     if k in a:
                         a[k] = tuple(float(x) for x in a[k])
                 look = replace(look, atmosphere=replace(cur, **a))
+            if no_night:
+                look = replace(look, night=None)
+            elif night is not None:
+                if "moons" in night:
+                    raise CommandError("moons are changed with add_moon, set_moon and remove_moon")
+                look = replace(look, night=_changed(look.night or Night(), night, "night"))
         except (TypeError, ValueError) as e:
             raise CommandError(str(e)) from None
         return self._set_look(replace(look, preset=look.preset), "lighting")
+
+    # -- moons -----------------------------------------------------------------------------------------------------------
+    def add_moon(self, name: str = "", **settings) -> dict:
+        """Put a moon in the sky (a night sky with stars is added if there is none): azimuth (deg clockwise from +Y;
+        default: ahead of the shot camera) and elevation, size (deg across; ours is 0.52), phase (0 new, 0.25 right half,
+        0.5 full, 0.75 left half), tilt, color, color2, brightness, surface (moon, cratered, smooth, banded, ice, lava),
+        seed, contrast, relief, surface_turn, roll, glow, glow_size, dark_side, light (W/m^2 on the scene; default 1.5) and
+        light_color. Returns the lighting. One undo step."""
+        from ..look import Moon, Night
+        from .commands import CommandError
+
+        look = scene_look(self.scene)
+        n = look.night or Night()
+        names = {m.name for m in n.moons}
+        if not name:
+            i = 1
+            while (name := "Moon" if i == 1 else f"Moon {i}") in names:
+                i += 1
+        if name in names:
+            raise CommandError(f"there is already a moon named {name!r}")
+        if len(n.moons) >= MAX_MOONS:
+            raise CommandError(f"a night has at most {MAX_MOONS} moons")
+        start = Moon(name=name, azimuth=self._ahead(12.0 * len(n.moons)), light=1.5)
+        try:
+            m = _changed(start, settings, "moon")
+        except (TypeError, ValueError) as e:
+            raise CommandError(str(e)) from None
+        return self._set_look(replace(look, night=replace(n, moons=(*n.moons, m))), f"add moon {name}")
+
+    def _ahead(self, more: float = 0.0) -> float:
+        """The compass direction (deg clockwise from +Y) the shot camera looks in, ``more`` degrees further."""
+        from ..look import lighting as LT
+
+        back = LT.frame(*self._subject("")).back
+        return round((math.degrees(math.atan2(back[0], back[1])) + more + 180.0) % 360.0 - 180.0, 2)
+
+    def _moon(self, name: str):
+        from .commands import CommandError
+
+        look = scene_look(self.scene)
+        moons = list(look.night.moons) if look.night else []
+        i = next((i for i, m in enumerate(moons) if m.name == name), None)
+        if i is None:
+            raise CommandError(f"no moon named {name!r}; " + (f"there are {[m.name for m in moons]}" if moons else "add_moon puts one up"))
+        return look, moons, i
+
+    def set_moon(self, name: str, **values) -> dict:
+        """Change a moon's settings (add_moon lists them; also enabled); ``rename`` gives it a new name. One undo step."""
+        from .commands import CommandError
+
+        look, moons, i = self._moon(name)
+        new = values.pop("rename", None)
+        try:
+            moons[i] = _changed(moons[i], {**values, **({"name": str(new)} if new else {})}, "moon")
+        except (TypeError, ValueError) as e:
+            raise CommandError(str(e)) from None
+        return self._set_look(replace(look, night=replace(look.night, moons=tuple(moons))), f"moon {name}")
+
+    def remove_moon(self, name: str) -> dict:
+        """Take a moon out of the sky, with its light. One undo step."""
+        look, moons, i = self._moon(name)
+        del moons[i]
+        return self._set_look(replace(look, night=replace(look.night, moons=tuple(moons))), f"remove moon {name}")
+
+    def set_sky_time(self, latitude: float, longitude: float, date: str, time: str, utc_offset: float = 0.0,
+                     expose: bool = True) -> dict:
+        """The real sky of a place on Earth (north and east positive) at a moment (``date`` "2026-06-21", ``time`` "21:30"
+        by a clock ``utc_offset`` hours ahead of UTC, daylight saving included): Blender's physical sky with the sun in its
+        place, the real stars, and the Moon where it stood with its phase. The first time it replaces the look's lamps and sweep. Everything stays adjustable. ``expose`` sets the
+        exposure from the light there is. One undo step. Returns the lighting plus "sky_time" (where sun and Moon are)."""
+        from ..look import Moon, Night
+        from ..look import ephemeris as EP
+        from ..look import lighting as LT
+        from .commands import CommandError
+
+        try:
+            _num(latitude, "latitude", -90.0, 90.0)
+            _num(longitude, "longitude", -180.0, 180.0)
+            _num(utc_offset, "utc_offset", -14.0, 14.0)
+            at = EP.sky_at(float(latitude), float(longitude), EP.moment(date, time, float(utc_offset)))
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        look = scene_look(self.scene)
+        sun, mo = at["sun"], at["moon"]
+        world = replace(look.world, kind="sky", sun_elevation=round(sun["elevation"], 3), sun_rotation=round(sun["azimuth"], 3),
+                        sun_size=round(sun["size"], 3))
+        n = look.night or Night()
+        if look.world.kind != "sky":  # from a studio or another place: its lamps, sweep and sky settings go
+            look = replace(look, lights=[], backdrop=None)
+            n = replace(n, below_horizon=False, fade_in_daylight=True, haze=n.haze or Night().haze)
+        old = next((m for m in n.moons if m.surface == "moon"), None) or Moon()
+        dark = LT.star_fade(replace(look, world=world, night=replace(n, fade_in_daylight=True)))
+        day = 0.6 * LT._sky_mean(LT.sky_settings(world)) if dark < 1.0 else 0.0  # by day the Moon is about as bright as the sky
+        # a full moon lights a night by 3 W/m^2 (a normal key at exposure 0), less as it wanes (Allen: magnitudes by phase)
+        i = 180.0 * abs(1.0 - 2.0 * mo["phase"])  # 0 full, 180 new
+        moon = replace(old, surface="moon", enabled=True, brightness=round(max(2.0, day), 3),
+                       light=round(dark * 3.0 * 10.0 ** (-0.4 * (0.026 * i + 4.0e-9 * i**4)), 4),
+                       **{k: round(mo[k], 4) for k in ("azimuth", "elevation", "size", "phase", "tilt", "roll")})
+        others = tuple(m for m in n.moons if m.name != moon.name)
+        night = replace(n, enabled=True, catalog="earth", latitude=float(latitude), turn=round(at["turn"], 4), moons=(moon, *others))
+        look = replace(look, world=world, night=night, lights=[x for x in look.lights if x.kind != "sun"])
+        if expose:
+            # a night stays darker than a day, and one without a moon darker still
+            e = LT.auto_exposure(look, LT.frame(*self._subject("")))
+            look = replace(look, exposure=round(min(e, 1.0) - 0.7 * dark, 2))
+        return {**self._set_look(look, "sky of a place and time"), "sky_time": at}
 
     def add_light(self, kind: str = "area", name: str = "", position: list[float] | None = None,
                   target: list[float] | None = None, power: float = 0.0, **settings) -> dict:

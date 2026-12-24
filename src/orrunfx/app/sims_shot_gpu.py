@@ -2,7 +2,8 @@
 """Real-app look shots of the liquids and couplings of docs/plans/sims-together.md on a hardware GPU (slang-render's
 cmd input, target=moonhome; app side, as it opens the main window): honey poured on a slab, a dam break with foam, a
 crate in open sea, a gale's sea with whitecaps, a river that falls into a pool with a
-crate, sand poured into water. Each is cooked in the app and shot in Lit and as the final render, printed
+crate, sand poured into water, and docs/plans/taps-and-hoses.md: a tap over a basin, the basin drained, a hose swung over crates,
+a ring-shaped waterfall over a ball. Each is cooked in the app and shot in Lit and as the final render, printed
 as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>", liquid_shot_gpu.py). ``ORRUNFX_SHOT_ONLY``: names,
 comma separated; ``ORRUNFX_SHOT_COARSE``: cell sizes times this (local tries on lavapipe)."""
 
@@ -54,6 +55,25 @@ def scenes(k: float) -> dict:
             ("mpm_domain", "box", dict(lo=[0, 0, 0], hi=[0.9, 0.5, 0.9], cell=0.0125 * k)),
             ("mpm_body", "sand", dict(material="sand", lo=[0.33, 0.15, 0.4], hi=[0.57, 0.35, 0.68]))],
             ((0.45, 0.25, 0.18), 1.7, 20.0), (10, 30)),
+        "tap": (None, [
+            ("liquid_body", "tap", dict(flow="inflow", shape="cylinder", lo=[-0.012, -0.012, 0.226], hi=[0.012, 0.012, 0.24],
+                                        rotation=[180, 0, 0], litres=1.0, speed=1.0, cell=0.005 * k, foam=0.5))],
+            ((0, 0, 0.09), 0.75, 32.0), (18, 96)),
+        "drain": (None, [
+            ("liquid_body", "water", dict(lo=[-0.15, -0.11, 0.02], hi=[0.15, 0.11, 0.11], cell=0.005 * k, foam=0.5)),
+            ("liquid_body", "drain", dict(flow="outflow", shape="cylinder", lo=[-0.02, -0.02, 0.005], hi=[0.02, 0.02, 0.03],
+                                          cell=0.005 * k, foam=0.5))],
+            ((0, 0, 0.09), 0.75, 40.0), (12, 48, 96)),
+        "hose": (None, [
+            ("liquid_body", "hose", dict(flow="inflow", shape="cylinder", lo=[-1.23, -0.03, 0.55], hi=[-1.17, 0.03, 0.65],
+                                         rotation=[0, 82, 0], litres=9.0, speed=5.0, spread=1.5, cell=0.0125 * k, foam=1.0)),
+            *(("rigid_box", f"crate{i}", dict(position=[0.2, y, z], half_extents=[0.1, 0.1, 0.1], density=150.0))
+              for i, (y, z) in enumerate(((-0.35, 0.1), (0.0, 0.1), (0.35, 0.1), (-0.17, 0.305), (0.17, 0.305))))],
+            ((-0.2, 0, 0.25), 2.9, 22.0), (24, 60)),
+        "ring": (None, [
+            ("liquid_body", "ring_water", dict(flow="inflow", shape="model", model="ring", lo=[-0.19, -0.19, 0.78], hi=[0.19, 0.19, 0.82],
+                                               velocity=[0, 0, -0.8], cell=0.0125 * k, foam=1.0))],
+            ((0, 0, 0.35), 2.2, 18.0), (10, 36)),
     }
 
 
@@ -71,6 +91,40 @@ def _banks(send) -> None:
         send("connect", source=n, output="field", target="banks", input="b" if i else "a")
     send("set_node_flag", node="banks", flag="display", on=True)
     send("field_collider", node="banks", name="ground")
+
+
+def _basin(send, spout: bool = False) -> None:
+    """A stone basin that holds water (its hollow 0.30 x 0.22 x 0.13 m), with a spout over it or not."""
+    send("create_node", type="field_box", name="block", params={"size": [0.36, 0.28, 0.15], "center": [0, 0, 0.075], "corner_radius": 0.01})
+    send("create_node", type="field_box", name="hollow", params={"size": [0.30, 0.22, 0.2], "center": [0, 0, 0.12], "corner_radius": 0.01})
+    send("create_node", type="field_boolean", name="basin", params={"mode": "subtract"})
+    send("connect", source="block", output="field", target="basin", input="a")
+    send("connect", source="hollow", output="field", target="basin", input="b")
+    send("field_collider", node="basin", name="basin_wall")
+    if spout:
+        send("create_node", type="field_cylinder", name="post", params={"radius": 0.016, "height": 0.24, "center": [0, 0.16, 0.13]})
+        send("create_node", type="field_capsule", name="arm", params={"radius": 0.016, "length": 0.16, "center": [0, 0.08, 0.25],
+                                                                      "rotation": [90, 0, 0]})
+        send("create_node", type="field_boolean", name="all", params={"mode": "union"})
+        for i, n in enumerate(("basin", "post", "arm")):
+            send("connect", source=n, output="field", target="all", input="b" if i else "a")
+    send("set_node_flag", node="all" if spout else "basin", flag="display", on=True)
+
+
+def _swing(send) -> None:
+    """The hose sweeps from one side to the other and back."""
+    send("set_keyframes", node="hose", param="rotation", component="z", keys=[[0, -18.0, "ease"], [30, 18.0, "ease"], [60, -18.0, "ease"]])
+
+
+def _ring(send) -> None:
+    send("create_node", type="field_torus", name="ring", params={"major_radius": 0.17, "minor_radius": 0.02, "center": [0, 0, 0.8]})
+    send("create_node", type="field_sphere", name="ball", params={"radius": 0.24, "center": [0, 0, 0.24]})
+    send("set_node_flag", node="ball", flag="display", on=True)
+    send("field_collider", node="ball", name="ball_wall")
+
+
+BEFORE = {"river": _banks, "tap": lambda send: _basin(send, True), "drain": _basin, "ring": _ring}  # what stands there, made first
+AFTER = {"hose": _swing}
 
 
 def shot(name: str) -> int:
@@ -94,10 +148,12 @@ def shot(name: str) -> int:
     _wait(app, 2.0)
     if tank is not None:
         w.send("set_tank", lo=list(tank[0]), hi=list(tank[1]))
-    if name == "river":
-        _banks(w.send)
+    if name in BEFORE:
+        BEFORE[name](w.send)
     for kind, obj, params in objects:
         w.send("create_object", kind=kind, name=obj, **params)
+    if name in AFTER:
+        AFTER[name](w.send)
     if tank is not None:
         w.send("set_tank", lo=list(tank[0]), hi=list(tank[1]))
     _wait(app, 4.0)

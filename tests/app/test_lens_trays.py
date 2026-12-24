@@ -153,20 +153,6 @@ def test_filter_searches_every_tray_and_changed_only_hides_defaults(app, win):
     t.changed_btn.setChecked(False)
 
 
-def test_add_to_edit_box_puts_a_field_on_the_box(app, win):
-    from orrunfx.app.lens_trays import _EDIT_BOX_MEMORY, add_to_edit_box
-
-    assert win.settings is None  # no preferences: kept for this session only
-    _EDIT_BOX_MEMORY.pop("rigid_box", None)
-    try:
-        _, before = win._stage_fields("crate")
-        add_to_edit_box("rigid_box", "half_extents", win.settings)
-        _, after = win._stage_fields("crate")
-        assert [f.key for f in after] == [f.key for f in before] + ["half_extents"]
-    finally:
-        _EDIT_BOX_MEMORY.pop("rigid_box", None)
-
-
 def test_custom_properties_add_and_remove(app, win):
     t = win.lens_trays
     t.show_tray("CUSTOM")
