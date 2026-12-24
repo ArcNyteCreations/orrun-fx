@@ -241,7 +241,7 @@ def follow(old: dict | None, g) -> None:
         _write(data, out)
 
 
-def _heir(old: dict, node: str, g) -> str | None:
+def _heir(old: dict, node: str | None, g) -> str | None:
     into = _feeds(old)
     seen = set()
     while node is not None and node not in seen:

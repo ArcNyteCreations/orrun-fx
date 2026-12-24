@@ -58,6 +58,14 @@ class ObjectCommands:
     _edit: Any
     _find: Any
     _snap: Any
+    _undo: Any
+    _redo: Any
+    field: Any
+    geometry: Any
+    delete_object: Any
+    get_animation: Any
+    get_object_props: Any
+    set_object_props: Any
 
     # -- reading --------------------------------------------------------------------------------------
     def list_objects(self) -> dict:
@@ -74,7 +82,7 @@ class ObjectCommands:
                 out.append({"id": k, "name": SO.label(data, k), "node": n, "kind": self._kind_of(data, n), "view": r.get("view", True),
                             "render": r.get("render", True), "inside": inside.get(k)})  # fmt: skip
         lone = data.get("display")
-        if lone in data["nodes"] and SO.of_node(data, lone) is None:
+        if lone and lone in data["nodes"] and SO.of_node(data, lone) is None:
             out.append({"id": lone, "name": lone, "node": lone, "kind": self._kind_of(data, lone), "view": True, "render": True, "inside": None})
         hid, unrendered = gone(self.scene, view=True), gone(self.scene, view=False)
         for k in self.scene.object_names():
@@ -98,7 +106,7 @@ class ObjectCommands:
             return name, node
         if name in data["nodes"] and name not in self.scene.object_names():
             have = SO.of_node(data, name)
-            return (have, SO.end_of(data, have)) if have else (name, name)
+            return (have, SO.end_of(data, have) or name) if have else (name, name)
         have = [o["id"] for o in self.list_objects()["objects"] if o["node"]]
         raise CommandError(f"no shape {name!r}; shapes are {have}")
 
@@ -187,7 +195,7 @@ class ObjectCommands:
 
         key = self._any(object)
         was = {} if clear else dict(SO.records(self.scene.graph).get(key, {}).get("look") or {})
-        now = {**was, **{k: v for k, v in (("material", material), ("roughness", roughness), ("metallic", metallic)) if v is not None}}
+        now: dict[str, Any] = {**was, **{k: v for k, v in (("material", material), ("roughness", roughness), ("metallic", metallic)) if v is not None}}
         if material is not None and colour is None and material != was.get("material"):  # another material: in its own colours
             now = {"material": material, **{k: v for k, v in (("roughness", roughness), ("metallic", metallic)) if v is not None}}
         if colour is not None:
@@ -228,7 +236,7 @@ class ObjectCommands:
 
         def change(g: G.Graph) -> None:
             SO.adopt(g, node)
-            SO.put(g.data, SO.of_node(g.data, node), collides=now)
+            SO.put(g.data, SO.of_node(g.data, node) or key, collides=now)
 
         if now != was:
             self._edit(f"{SO.label(self.scene.graph, key)} {'collides' if on else 'lets things through'}", change)
@@ -467,7 +475,7 @@ class ObjectCommands:
         if g.nodes[node].get("net"):
             g.edit_node(new)["net"] = g.nodes[node]["net"]
         g.connect(node, out, new, wire)
-        SO.put(g.data, key, node=new)
+        SO.put(g.data, key or node, node=new)
         if g.data.get("display") == node:
             g.data["display"] = new
         return new
@@ -600,7 +608,7 @@ class ObjectCommands:
         def change(g: G.Graph) -> str:
             SO.adopt(g, a)
             SO.adopt(g, b)
-            mine, end = SO.of_node(g.data, a), a
+            mine, end = SO.of_node(g.data, a) or a, a
             n = g.nodes[a]
             if not (n["type"] == "field_boolean" and n["params"].get("mode") == COMBINE[how]):
                 x, y = n["pos"]
@@ -653,7 +661,7 @@ class ObjectCommands:
             SO.adopt(g, end)
             k = SO.fresh(g.data, new)
             SO.put(g.data, k, node=new, label=text, look=SO.look(g.data, end) or None,
-                   collides=SO.records(g.data)[SO.of_node(g.data, end)].get("collides"))
+                   collides=SO.records(g.data).get(SO.of_node(g.data, end) or "", {}).get("collides"))
             g.data["display"] = new
             return k, new
 

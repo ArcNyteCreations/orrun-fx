@@ -228,7 +228,7 @@ class Drawer(GlassFrame):
             self.on_resize(self._drag[1] + (d if self.side == "left" else -d))
             return
         if self.on_grip(e.position().x(), e.position().y()):
-            self.setCursor(Qt.SizeVerCursor if self.side == "bottom" else Qt.SizeHorCursor)
+            self.setCursor(Qt.CursorShape.SizeVerCursor if self.side == "bottom" else Qt.CursorShape.SizeHorCursor)
             size = "height" if self.side == "bottom" else "width"
             self.setToolTip(f"Drag to resize {self.name}; double-click for its usual {size}")
         else:
@@ -237,7 +237,7 @@ class Drawer(GlassFrame):
         super().mouseMoveEvent(e)
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self.on_grip(e.position().x(), e.position().y()):
+        if e.button() == Qt.MouseButton.LeftButton and self.on_grip(e.position().x(), e.position().y()):
             self._drag = (self._at(e), self.height() if self.side == "bottom" else self.width())
             return
         super().mousePressEvent(e)
@@ -633,7 +633,7 @@ class StageChrome(QObject):
             w.backdrop = self.backdrop
             self.backdrop.panels.append(w)
         for w in self.parts:
-            w.setFocusPolicy(Qt.NoFocus)
+            w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._cached: int | None = None
         self.set_camera("persp")
         self.set_scene("Untitled", saved=True)
@@ -1688,7 +1688,8 @@ class StageChrome(QObject):
         lay = self._foot_lay
         w = 0
         for i in range(lay.count()):
-            c = lay.itemAt(i).widget()
+            item: Any = lay.itemAt(i)
+            c = item.widget()
             if c is not None and c is not self.cook_label:
                 w += c.sizeHint().width() if c.minimumWidth() == 0 else max(c.minimumWidth(), 1)
                 w += lay.spacing()

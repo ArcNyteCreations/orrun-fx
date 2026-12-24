@@ -22,7 +22,8 @@ def _surface(f, lo: np.ndarray, hi: np.ndarray, cell: float) -> tuple[np.ndarray
     """(points on the surface, grid points inside, grid points clearly outside, each with its distance)."""
     n = np.maximum(np.ceil((hi - lo) / cell).astype(int) + 4, 5)
     start = 0.5 * (lo + hi) - 0.5 * (n - 1) * cell
-    grid = start + np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3) * cell
+    steps = np.stack(np.meshgrid(*[np.arange(float(k)) for k in n], indexing="ij"), -1)
+    grid = start + np.asarray(steps, float).reshape(-1, 3) * cell
     d = np.asarray(f.distance(grid), float)
     p = grid[(d > 0) & (d < 1.8 * cell)]
     e = 1e-3 * cell

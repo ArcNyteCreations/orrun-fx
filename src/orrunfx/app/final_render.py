@@ -13,6 +13,8 @@ spectral, bounces, output and camera (one undo step; never part of the simulatio
 
 from __future__ import annotations
 
+from typing import Any
+
 import json
 import math
 import subprocess
@@ -176,7 +178,7 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     if disp and not SO.display_shown(g, "render"):
         shot.fields = [f for f in shot.fields if f.name.split(".")[0] != disp]
         shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] != disp]
-    elif disp in g["nodes"] and not SO.display_shown(g):  # hidden in the view only
+    elif disp and disp in g["nodes"] and not SO.display_shown(g):  # hidden in the view only
         O.object_items(shot, disp, engine)
     for k in SO.shown(g, "render"):
         O.object_items(shot, k, engine)
@@ -501,7 +503,7 @@ class RenderSettingsDialog(QDialog):
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
         outer = QVBoxLayout(self)
-        self.box = None
+        self.box: Any = None
         if embedded:
             from .render_box import RenderBox
 

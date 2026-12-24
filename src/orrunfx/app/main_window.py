@@ -10,6 +10,8 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+from typing import Any
+
 import re
 import html
 import importlib.util
@@ -259,7 +261,7 @@ FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot 
                           "of the ones under it; while simulating every garment simply rests on what it touches",
                  "contact_offset": "How thick the cloth is to other cloth and the body [m]: 0.0005 to 0.001 lets "
                                    "silk lie flush on what is under it"}  # fmt: skip
-SHAPE_ROW = Qt.UserRole + 7  # a list row's shape (core/scene_objects.py); Qt.UserRole holds a simulated object's name
+SHAPE_ROW = Qt.ItemDataRole.UserRole + 7  # a list row's shape (core/scene_objects.py); Qt.UserRole holds a simulated object's name
 SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_grid", "gas": "force_force",
                "cloth": "mod_cloth", "anim": "mesh_cube"}
 # Object properties grouped into panels, as Blender groups Transform, Physics...
@@ -609,7 +611,7 @@ class MainWindow(QMainWindow):
         None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
         None = factory defaults kept in memory only). layout: ignored (Stage is the only layout)."""
         super().__init__()
-        self.stage: StageChrome | None = None  # built last (_enter_stage); restoring the settings already asks for it
+        self.stage: Any = None  # a StageChrome, built last (_enter_stage); restoring the settings already asks for it
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
         self.layout_mode = "stage"  # the only layout; `layout` is accepted for old callers and ignored
@@ -1374,13 +1376,13 @@ class MainWindow(QMainWindow):
         self.outliner.header().setSectionResizeMode(0, self.outliner.header().ResizeMode.Stretch)
         self.outliner.setColumnWidth(1, 28)
         self.outliner.setColumnWidth(2, 28)
-        self.outliner.setEditTriggers(QAbstractItemView.NoEditTriggers)  # a double click or F2 renames (_rename_row)
+        self.outliner.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)  # a double click or F2 renames (_rename_row)
         self.outliner.itemDoubleClicked.connect(lambda it, col: self._rename_row(it) if col == 0 else None)
         self.outliner.itemChanged.connect(self._row_changed)
         self.outliner.itemSelectionChanged.connect(self._on_select)
         self.outliner.itemClicked.connect(self._on_outliner_click)
         self.outliner.installEventFilter(self)  # its keys are the view's (Shift+D, G, X ...), not a search for a row
-        self.outliner.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.outliner.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.outliner.customContextMenuRequested.connect(self._row_menu)
         # Find's filter text (the scene map uses the same: docs/plans/scene-map.md); shown above the list in Stage
         self.find_edit = QLineEdit(self)  # a child from the start: a parentless widget outlives the app at exit
@@ -1517,7 +1519,7 @@ class MainWindow(QMainWindow):
 
         self.camera_view = CameraView(self)
         self.cameras_panel = CamerasPanel(self)
-        self.cameras_dock = self._dock("Cameras", "view_camera", self.cameras_panel, Qt.RightDockWidgetArea)
+        self.cameras_dock = self._dock("Cameras", "view_camera", self.cameras_panel, Qt.DockWidgetArea.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.cameras_dock)
         self.cameras_dock.hide()
         # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
@@ -1771,7 +1773,7 @@ class MainWindow(QMainWindow):
             g = self.outliner.topLevelItem(i)
             shown = 0
             for k in range(g.childCount()):
-                c = g.child(k)
+                c: Any = g.child(k)
                 name = c.data(0, Qt.UserRole)
                 hide = keep is not None and isinstance(name, str) and name not in keep
                 if keep is not None and c.data(0, SHAPE_ROW):
@@ -3029,7 +3031,7 @@ class MainWindow(QMainWindow):
 
         got = self.ops.current()
         try:
-            f = self.engine.field(self.ops.end(got[0]), frame=float(self.slider.value())) if got is not None and got[1] else None
+            f = self.engine.field(self.ops.end(got[0]) or "", frame=float(self.slider.value())) if got is not None and got[1] else None
             lo, hi = f.bounds() if f is not None else (np.full(3, np.nan), np.full(3, np.nan))
         except Exception:  # noqa: BLE001 - it does not cook: the sheet goes over the middle of the floor
             return None
@@ -4928,10 +4930,10 @@ class MainWindow(QMainWindow):
         card.setVisible(show)
 
     def eventFilter(self, obj, e):
-        if e.type() == QEvent.KeyPress and obj is self.outliner and e.key() not in self.ROW_KEYS:
+        if e.type() == QEvent.Type.KeyPress and obj is self.outliner and e.key() not in self.ROW_KEYS:
             QApplication.sendEvent(self.viewport, e)
             return True
-        if e.type() == QEvent.Resize and obj is self.timeline.header:  # its panel opened, or got a neighbour
+        if e.type() == QEvent.Type.Resize and obj is self.timeline.header:  # its panel opened, or got a neighbour
             self._fit_headers()
         if obj is self.viewport and e.type() == QEvent.Resize:
             self._place_viewport_hint()
@@ -6091,7 +6093,7 @@ class MainWindow(QMainWindow):
             return
         g = QTreeWidgetItem(["Shapes", ""])
         g.setForeground(0, QColor(TOKENS["text.dim"]))
-        g.setFlags(Qt.ItemIsEnabled)
+        g.setFlags(Qt.ItemFlag.ItemIsEnabled)
         self.outliner.addTopLevelItem(g)
         items = {}
         for o in rows:
@@ -6109,7 +6111,8 @@ class MainWindow(QMainWindow):
         self._mark_rows()
 
     def _shape_items(self) -> dict[str, QTreeWidgetItem]:
-        out, todo = {}, [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
+        out: dict[str, QTreeWidgetItem] = {}
+        todo: list[Any] = [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
         while todo:
             it = todo.pop()
             if it.data(0, SHAPE_ROW):
@@ -6160,41 +6163,41 @@ class MainWindow(QMainWindow):
             self._set_drawer("Lens", True)
         self._rename_row(it)
 
-    ROW_KEYS = (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown)
+    ROW_KEYS = (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown)
 
     def _row_menu(self, at) -> None:
         """A right click on a row: the row is picked, and what can be done with it."""
         it = self.outliner.itemAt(at)
-        if it is None or not (it.data(0, SHAPE_ROW) or it.data(0, Qt.UserRole)):
+        if it is None or not (it.data(0, SHAPE_ROW) or it.data(0, Qt.ItemDataRole.UserRole)):
             return
         self.outliner.setCurrentItem(it)
         self.object_menu.popup(self.outliner.viewport().mapToGlobal(at))
 
     def _find_row(self, name: str):
-        todo = [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
+        todo: list[Any] = [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
         while todo:
             it = todo.pop()
-            if it.data(0, Qt.UserRole) == name:
+            if it.data(0, Qt.ItemDataRole.UserRole) == name:
                 return it
             todo += [it.child(k) for k in range(it.childCount())]
         return None
 
     def _rename_row(self, it: QTreeWidgetItem) -> None:
-        if not (it.data(0, SHAPE_ROW) or it.data(0, Qt.UserRole)):
+        if not (it.data(0, SHAPE_ROW) or it.data(0, Qt.ItemDataRole.UserRole)):
             return
         was = self.outliner.blockSignals(True)
-        it.setFlags(it.flags() | Qt.ItemIsEditable)
+        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
         self.outliner.blockSignals(was)
         self.outliner.scrollToItem(it)
         self.outliner.editItem(it, 0)
 
     def _row_changed(self, it: QTreeWidgetItem, column: int) -> None:
         """A row's name was typed over."""
-        key = it.data(0, SHAPE_ROW) or it.data(0, Qt.UserRole)
+        key = it.data(0, SHAPE_ROW) or it.data(0, Qt.ItemDataRole.UserRole)
         if column == 0 and key:
             text = it.text(0)
             was = self.outliner.blockSignals(True)
-            it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
             it.setText(0, self.ops.label(key))  # until the engine has it: a taken name gets a number
             self.outliner.blockSignals(was)
             self.ops.rename(key, text)
@@ -6618,7 +6621,7 @@ class MainWindow(QMainWindow):
         if self.stage is not None and tab == "find":  # the list is always there: put the keyboard in its filter
             if self.stage.side_page() is None:
                 self._set_drawer("Lens", True)
-            self.find_edit.setFocus(Qt.ShortcutFocusReason)
+            self.find_edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
             self.find_edit.selectAll()
             return
         self.prop_tab = tab
@@ -6648,7 +6651,7 @@ class MainWindow(QMainWindow):
     def _fill_props(self) -> None:
         """Build the settings again. What the user is doing in them stays: the field with the keyboard, what is typed
         in it so far, and how far the panel is scrolled."""
-        room = self._params_scroll.widget()
+        room: Any = self._params_scroll.widget()
         held = self._hold_field(room)
         bar = self._params_scroll.verticalScrollBar()
         thing = self.ops.current() if self.selected_node and hasattr(self, "ops") else None  # one object, though a
@@ -9097,7 +9100,8 @@ class MainWindow(QMainWindow):
             from .widgets import WheelScrolls
 
             self._wheel_scrolls = WheelScrolls(self)
-            QApplication.instance().installEventFilter(self._wheel_scrolls)
+            app: Any = QApplication.instance()
+            app.installEventFilter(self._wheel_scrolls)
         if getattr(self, "_latch_marks", None) is None:  # stylesheet buttons latch like StageButtons: amber square
             from .stage.glass import LatchMarks
 
@@ -9120,28 +9124,28 @@ class MainWindow(QMainWindow):
         self._stage_apply()
         self._stage_timer.start()
         self._jobs_timer.start()
-        self.viewport.setFocus(Qt.OtherFocusReason)  # keys go to the shot, not to the list's filter
+        self.viewport.setFocus(Qt.FocusReason.OtherFocusReason)  # keys go to the shot, not to the list's filter
         self._stage_sync()
         self._update_undo_buttons()
 
     def _view_key(self, e) -> bool:
         """A plain key over the shot (keymap context "viewport"). True: done, or answered with the reason it can't."""
-        plain = e.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)
-        if e.key() == Qt.Key_N and plain:
+        plain = e.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+        if e.key() == Qt.Key.Key_N and plain:
             self.toggle_drawer("Side")
-        elif e.key() == Qt.Key_T and plain and self.stage is not None:
+        elif e.key() == Qt.Key.Key_T and plain and self.stage is not None:
             self.stage.show_leg(not self.stage.leg_on)
         elif self.edit_mode.mode != "object" or self.rig.name:  # these modes have their own R, S and I
             return False
-        elif e.key() == Qt.Key_R and plain:
+        elif e.key() == Qt.Key.Key_R and plain:
             self.ops.start("turn")
-        elif e.key() == Qt.Key_S and plain:
+        elif e.key() == Qt.Key.Key_S and plain:
             self.ops.start("scale")
-        elif e.key() == Qt.Key_I and plain:
+        elif e.key() == Qt.Key.Key_I and plain:
             self.ops.key()
-        elif e.key() == Qt.Key_D and e.modifiers() == Qt.ShiftModifier:
+        elif e.key() == Qt.Key.Key_D and e.modifiers() == Qt.KeyboardModifier.ShiftModifier:
             self.ops.duplicate()
-        elif e.key() == Qt.Key_F2 and plain:
+        elif e.key() == Qt.Key.Key_F2 and plain:
             self.rename_selected()
         else:
             return False
@@ -9169,7 +9173,7 @@ class MainWindow(QMainWindow):
             return
         if name == "Find":
             if on is False or on is None and page is not None and self.find_edit.hasFocus():
-                self.viewport.setFocus(Qt.ShortcutFocusReason)
+                self.viewport.setFocus(Qt.FocusReason.ShortcutFocusReason)
             else:
                 self.show_props("find")
             return
@@ -9721,7 +9725,7 @@ class MainWindow(QMainWindow):
     def _overlay_menu(self) -> QMenu:
         """What the view draws over the shot: the button beside the view modes."""
         m = QMenu(self)
-        m.setAttribute(Qt.WA_DeleteOnClose)
+        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         for key, icon_name, label in DISPLAY:
             a = m.addAction(icon(icon_name), label)
             a.setCheckable(True)

@@ -4,6 +4,8 @@ view and in every render (core/scene_objects.py keeps it)."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QColorDialog, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton
@@ -26,7 +28,8 @@ def panel(win, key: str, default: str | None) -> PropPanel:
     grid.setHorizontalSpacing(8)
     grid.setVerticalSpacing(4)
     grid.setColumnStretch(1, 1)
-    widgets = win._look_widgets = {"object": key}
+    widgets: dict[str, Any] = {"object": key}
+    win._look_widgets = widgets
 
     def row(word: str, tip: str, *what) -> None:
         r = grid.rowCount()
@@ -55,7 +58,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
     swatch.setObjectName("lookSwatch")
     swatch.setAccessibleName("Colour")
     swatch.setFixedSize(34, 26)
-    swatch.setCursor(Qt.PointingHandCursor)
+    swatch.setCursor(Qt.CursorShape.PointingHandCursor)
     swatch.setStyleSheet(f"QToolButton#lookSwatch {{ background: {colour.name()}; border: 1px solid rgba(255,255,255,60); border-radius: 3px; }}")
     text = widgets["hex"] = QLineEdit(colour.name())
     text.setAccessibleName("Colour as #RRGGBB")
@@ -84,8 +87,8 @@ def panel(win, key: str, default: str | None) -> PropPanel:
         s.setDecimals(2)
         s.setSingleStep(0.01)
         s.setValue(float(look.get(prop, getattr(base, prop))))
-        s.setButtonSymbols(ScrubSpinBox.NoButtons)
-        s.setAlignment(Qt.AlignCenter)
+        s.setButtonSymbols(ScrubSpinBox.ButtonSymbols.NoButtons)
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         s.setAccessibleName(word)
         was = s.value()
         s.editingFinished.connect(lambda s=s, prop=prop, was=was: win.ops.look(key, **{prop: s.value()}) if s.value() != was else None)
