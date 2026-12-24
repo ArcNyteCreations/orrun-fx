@@ -79,7 +79,8 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_lc": np.zeros(1, np.float32),
         "g_vol_li": np.zeros((1, 2), np.int32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
-        "g_portal": np.zeros((1, 4), np.float32),
+        "g_portal": np.zeros((1, 4), np.float32), "g_cam": np.zeros((1, 4), np.float32),
+        "g_vis": np.zeros((1, 4), np.int32), "g_line": np.zeros((2, 4), np.float32), "g_film_a": np.zeros((1, 4), np.float32),
         "g_mg_m": np.full((1, 4), -1, np.int32), "g_mg_u": np.zeros(1, np.float32), "g_mg_v": np.zeros(1, np.int32), "g_mg_a": f4,
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
@@ -252,6 +253,12 @@ class RenderAborted(RuntimeError):
     """FilmRenderer.abort said stop during a sliced render."""
 
 
+def whole_width(camera) -> int:
+    """How many pixels wide the whole picture is: more than the camera's own when it renders a part of it."""
+    region = getattr(getattr(camera, "film", None), "region", None)
+    return max(int(region[2] if region else camera.width), 1)
+
+
 def _moves(scene) -> bool:
     """Whether ``scene`` has a shutter and anything that moves during it."""
     if float(getattr(scene, "shutter", 0.0) or 0.0) <= 0.0:
@@ -324,6 +331,8 @@ class FilmRenderer(SlangRenderer):
         self._hole(scene, a)
         self._glow(scene, a)
         self._graph(scene, a)
+        self._film_camera(scene, a)
+        self._controls(scene, a, arrays)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -334,11 +343,13 @@ class FilmRenderer(SlangRenderer):
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
         if self.use_guides:
             a["g_guide"] = np.zeros((2 * npix, 4), np.float32)
+        if self.has_alpha:
+            a["g_film_a"] = np.zeros((3 * npix, 4), np.float32)
         a["g_half"] = np.zeros((npix, 4), np.float32)  # adaptive sampling (render settings)
         a["g_active"] = np.zeros(npix, np.int32)
         arrays.update(a)
         cam = scene.camera
-        self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
+        self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / whole_width(cam)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
                    for m in scene.materials)
         # OpenPBR geometry_opacity tiles: rays and shadow rays step through cut-outs the way they pass thin walls
@@ -348,6 +359,89 @@ class FilmRenderer(SlangRenderer):
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
                        "g_px_angle": self._px,
                        "g_has_vn": int(any(m.normals is not None for m in scene.meshes)), "g_thin": int(thin)}
+
+    def _film_camera(self, scene, a: dict) -> None:
+        """The film camera's rows (lens.py). Its kind of ray is compiled in only for a camera that needs it."""
+        from .. import lens as L
+
+        film = scene.camera.extra()
+        self.has_film_camera, self._camera_code = film is not None, ""
+        self._cam_size = 0 if film is None else len(L.rows(scene.camera))
+        if film is not None:
+            a["g_cam"] = L.rows(scene.camera)
+            self._camera_code = film.code if film.kind == "custom" else ""
+
+    def move_camera(self, cam) -> bool:
+        """Look through ``cam`` from here on (same picture size); its samples start over. False: this camera needs a
+        renderer of its own, because it has other code or tables."""
+        from .. import lens as L
+
+        film = cam.extra()
+        rows = None if film is None else L.rows(cam)
+        code = film.code if film is not None and film.kind == "custom" else ""
+        if (film is not None) != self.has_film_camera or code != self._camera_code \
+                or (0 if rows is None else len(rows)) != self._cam_size:
+            return False
+        self.scene.camera = cam
+        if rows is not None:
+            self.bufs["g_cam"].copy_from_numpy(rows.reshape(-1))
+        self.reset()
+        return True
+
+    def _controls(self, scene, a: dict, arrays: dict) -> None:
+        """Visibility, holdouts, catchers, light linking, drawn lines and the light-path settings (controls.py)."""
+        from .. import controls as C
+
+        ctl = getattr(scene, "controls", None) or C.Controls()
+        rows = C.table(scene)
+        bits = [r[0] for r in rows]
+        self.has_catcher = any(b & C.CATCHER for b in bits)
+        self.has_vis = any((b & 63) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
+        self.has_alpha = bool(ctl.transparent or self.has_catcher or any(b & C.HOLDOUT for b in bits))
+        self.has_ctl = ctl.limits_paths
+        self.controls = ctl
+        if self.has_vis or self.has_alpha:
+            a["g_vis"] = np.asarray(rows, np.int32)
+            if any(len(st) for st in scene.strands):
+                row = 1 + len(scene.materials) + np.repeat(np.arange(len(scene.strands)), [len(st) for st in scene.strands])
+                arrays["g_st_hair2"][:, 3] = row
+        if ctl.min_bounces > 0:
+            self.rr_start = int(ctl.min_bounces) + 1
+        lines = [m.line for m in scene.materials]
+        self.has_lines = any(ln is not None and ln.width > 0 for ln in lines)
+        self.line_px = 0.0
+        if self.has_lines:
+            t = np.zeros((2 + 2 * len(lines), 4), np.float32)
+            t[0, 0] = -1  # (strands draw no lines)
+            px = 2.0 * math.tan(math.radians(scene.camera.fov_deg) / 2) / whole_width(scene.camera)
+            for i, ln in enumerate(lines):
+                t[3 + 2 * i, 3] = i if ln is None or ln.group < 0 else -2 - ln.group  # (never a material's own number)
+                if ln is None or ln.width <= 0:
+                    continue
+                t[2 + 2 * i] = (*ln.colour, 0.5 * ln.width * px)
+                t[3 + 2 * i, :3] = (float(ln.outline), math.cos(math.radians(ln.crease)) if ln.crease < 180 else -2.0, ln.fold)
+            self.line_px = float(t[2::2, 3].max())
+            a["g_line"] = t
+
+    def _control_frame(self) -> dict:
+        from .. import controls as C
+
+        c = self.controls
+        most = 1 << 20
+
+        def lim(v) -> int:
+            return most if v is None else int(v)
+
+        flags = (0 if c.reflective_caustics else 1) | (0 if c.refractive_caustics else 2) | (4 if c.transparent else 0) \
+            | (8 if c.transparent_glass else 0) | (16 if self._catch_only else 0)
+        assert C.CATCHER == 128
+        return {"ctl0": spy.int4(lim(c.diffuse), lim(c.glossy), lim(c.transmission), lim(c.volume)),
+                "ctl1": spy.int4(lim(c.transparency), int(c.ao_bounces), flags, 0),
+                "ctl2": spy.float4(float(c.light_threshold), 1.0 / c.filter_glossy if c.filter_glossy > 0 else 0.0,
+                                   float(c.ao_distance), float(c.ao_factor)),
+                "ctl3": spy.float4(float(c.glass_roughness), self.line_px, 0.0, 0.0)}
+
+    _catch_only = False  # this pass sees shadow catchers and lights alone (render: what a catcher would look like empty)
 
     def _graph(self, scene, a: dict) -> None:
         """Looks made of nodes (matgraph.py)."""
@@ -363,7 +457,7 @@ class FilmRenderer(SlangRenderer):
         from .. import motion as M
 
         self._mo_tris = np.zeros(0, np.int64)
-        sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+        sh = M.shutter_of(scene)
         vk, moving, vbase, tbase = [], [], 0, 0
         for me in scene.meshes:
             nv, nt = len(me.vertices), len(me.triangles)
@@ -406,7 +500,7 @@ class FilmRenderer(SlangRenderer):
                 rest[self._sh_v0[k]:self._sh_v0[k] + len(shm.rest_shell), :3] = shm.rest_shell
             arrays["g_sv_rest"] = rest
 
-        sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+        sh = M.shutter_of(scene)
         self._inst_keys: dict[int, list] = {}
         rows = []
         for k, f in enumerate(scene.fields):
@@ -423,7 +517,9 @@ class FilmRenderer(SlangRenderer):
         self._cam_keys = M.camera_keys(scene)
 
     def _strand_shutter(self, scene) -> float:
-        return float(getattr(scene, "shutter", 0.0) or 0.0)
+        from ..motion import shutter_of
+
+        return shutter_of(scene)
 
     def _tet_boxes(self, k: int):
         keys = getattr(self, "_sh_keys", {}).get(k)
@@ -779,7 +875,10 @@ class FilmRenderer(SlangRenderer):
         self.has_glow, self.has_energy = bool(glows), bool(energy)
         group = {g: i for i, g in enumerate(self.light_groups)}
         if glows:
-            sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+            from ..motion import shutter_of
+
+            sh = shutter_of(scene)
+            mid = np.float32(sh.moments()[1])
 
             def rows(xyz, w) -> np.ndarray:
                 out = np.empty((sum(map(len, glows)), 4), np.float32)
@@ -787,8 +886,8 @@ class FilmRenderer(SlangRenderer):
                 out[:, 3] = np.concatenate([np.broadcast_to(np.float32(w(g)), len(g)) for g in glows])
                 return out
 
-            a["g_gl_a"] = rows(lambda g: g.a, lambda g: g.ra)
-            a["g_gl_b"] = rows(lambda g: g.b, lambda g: g.rb)
+            a["g_gl_a"] = rows(lambda g: g.a + g.va * mid if mid else g.a, lambda g: g.ra)
+            a["g_gl_b"] = rows(lambda g: g.b + g.vb * mid if mid else g.b, lambda g: g.rb)
             a["g_gl_va"] = rows(lambda g: g.va * np.float32(sh), lambda g: 0.0)
             a["g_gl_vb"] = rows(lambda g: g.vb * np.float32(sh), lambda g: 0.0)
             a["g_gl_c"] = rows(lambda g: g.colour, lambda g: self._geo.glow_material)
@@ -897,6 +996,8 @@ class FilmRenderer(SlangRenderer):
                 "FEAT_HOLE": int(getattr(self, "has_hole", False)), "FEAT_STARS": int(getattr(self, "has_stars", False)),
                 "FEAT_GLOW": int(getattr(self, "has_glow", False)), "FEAT_ENERGY": int(getattr(self, "has_energy", False)),
                 "FEAT_PORTAL": int(getattr(self, "has_portals", False)),
+                "FEAT_VIS": int(self.has_vis or self.has_catcher), "FEAT_ALPHA": int(self.has_alpha),
+                "FEAT_CTL": int(self.has_ctl), "FEAT_LINE": int(self.has_lines),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 
@@ -1082,8 +1183,23 @@ class FilmRenderer(SlangRenderer):
     walk_guided = 0.5
     walk_thr_rr = 24  # 4090 gate 50626887539: head +13%, hand +9%, body -2% (noise), unbiased
 
+    def camera_constants(self):
+        """The module that turns lens.slang on (and holds a camera written by the user), or None for a plain camera."""
+        if not getattr(self, "has_film_camera", False):
+            return None
+        src = "export static const bool CAM_X = true;\n"
+        if not self._camera_code:
+            return self.dev.load_module_from_source("film_camera_on", src)
+        import hashlib
+
+        from ..lens import CUSTOM_WRAP
+
+        name = "film_camera_" + hashlib.sha256(self._camera_code.encode()).hexdigest()[:16]
+        return self.dev.load_module_from_source(name, CUSTOM_WRAP.format(code=self._camera_code) + src)
+
     def link(self, modules: list, entries: list):
-        extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
+        extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants(), self.camera_constants())
+                 if m is not None]
         return kept_program(self.dev, list(modules) + extra, entries)
 
     def load_program(self, file: str, entries: list):
@@ -1104,7 +1220,7 @@ class FilmRenderer(SlangRenderer):
             "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
-            "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(),
+            "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(), **self._control_frame(),
             "clamp_direct": float(self.clamp_direct), "clamp_indirect": float(self.clamp_indirect),
             "adapt_n": 0, "adapt_half": int(self.adaptive_threshold > 0.0),
         }
@@ -1126,14 +1242,22 @@ class FilmRenderer(SlangRenderer):
 
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True):
         cam = self.scene.camera
-        px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(self.width, 1)
+        px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / whole_width(cam)
         if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
             self.flags["g_px_angle"] = px
             spy.ShaderCursor(self.res)["g_px_angle"] = px
-        if self.slice_s <= 0.0 and self._rg is None and self.adaptive_threshold <= 0.0:
+        if self.slice_s <= 0.0 and self._rg is None and self.adaptive_threshold <= 0.0 \
+                and not self.has_catcher:
             return super().render(spp, seed=seed, chunk=chunk, _image=_image)
         t0 = time.perf_counter()
-        if self.adaptive_threshold > 0.0:
+        if self.has_catcher:  # what falls on a catcher, with everything and with nothing but the lights
+            self._render_sliced(spp, seed, chunk)
+            self._catch_only = True
+            try:
+                self._render_sliced(spp, seed, chunk)
+            finally:
+                self._catch_only = False
+        elif self.adaptive_threshold > 0.0:  # (a catcher's noise is not in the picture yet: no early stop with one)
             self._render_adaptive(spp, seed, chunk)
         else:
             self._render_sliced(spp, seed, chunk)
@@ -1345,6 +1469,9 @@ class FilmRenderer(SlangRenderer):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
                 b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+        if getattr(self, "has_alpha", False) and hasattr(self, "bufs"):
+            b = self.bufs["g_film_a"]
+            b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
         if getattr(self, "use_guides", 0) and hasattr(self, "bufs"):
             b = self.bufs["g_guide"]
             b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
@@ -1374,7 +1501,31 @@ class FilmRenderer(SlangRenderer):
         raw = raw.reshape(self.n_groups, h, w, 4)[..., :3].astype(np.float64) / self._den()
         return {g: self._space(raw[i], space, self.spectral) for i, g in enumerate(self.light_groups)}
 
+    def alpha(self) -> np.ndarray:
+        """(h, w) float32: how much of each pixel is covered (1 without a transparent film, holdouts or catchers)."""
+        if not self.has_alpha:
+            return np.ones((self.height, self.width), np.float32)
+        return np.clip(1.0 - self._film_parts()[0], 0.0, 1.0).astype(np.float32)
+
+    def _film_parts(self) -> tuple[np.ndarray, np.ndarray]:
+        """What the catchers and the sky behind them add: how much shows through (h, w) and light (h, w, 3), means."""
+        h, w = self.height, self.width
+        g = self.bufs["g_film_a"].to_numpy().view(np.float32).reshape(3, h * w, 4).astype(np.float64)
+        n = np.asarray(self._den()).reshape(-1, 1) if isinstance(self._den(), np.ndarray) else self._den()
+        clear = g[0, :, 3] / (n[:, 0] if isinstance(n, np.ndarray) else n)
+        light = np.zeros((h * w, 3))
+        if self.has_catcher:
+            lit, bare = g[1, :, :3], g[2, :, :3]
+            keep = np.clip(np.where(bare > 1e-9, lit / np.maximum(bare, 1e-9), 1.0), 0.0, 1.0)
+            if self.controls.transparent:
+                clear = clear + g[1, :, 3] / (n[:, 0] if isinstance(n, np.ndarray) else n) * keep.mean(1)
+            light = g[0, :, :3] / n * keep
+        return clear.reshape(h, w), light.reshape(h, w, 3)
+
     def image(self, space: str = "srgb") -> np.ndarray:
+        if self.has_catcher and not self.controls.transparent:
+            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3].astype(np.float64)
+            return self._space(a / self._den() + self._film_parts()[1], space, self.spectral)
         if self._adapted:
             a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
             return self._space(a.astype(np.float64) / self._den(), space, self.spectral)
@@ -1392,10 +1543,11 @@ class FilmRenderer(SlangRenderer):
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 
     def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
-                 device: str = "default") -> np.ndarray:
+                 device: str = "default", see: str = "both") -> np.ndarray:
         """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
         the first hit's albedo and normal (``guide_spp`` first-hit samples a pixel, made once per camera). Raises
-        ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast."""
+        ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast.
+        ``see``: which guides it gets: both, albedo or none."""
         from .. import oidn
         from .aov import denoise_features
 
@@ -1405,7 +1557,7 @@ class FilmRenderer(SlangRenderer):
             if self._guides is None:
                 self._guides = denoise_features(self, guide_spp)
             alb, nrm = self._guides
-        out = oidn.denoise(self.image("srgb"), alb, nrm, hdr=True, quality=quality, device=device)
+        out = oidn.denoise(self.image("srgb"), alb if see != "none" else None, nrm if see == "both" else None, hdr=True, quality=quality, device=device)
         return self._space(out.astype(np.float64), space)
 
     def guides(self) -> tuple[np.ndarray, np.ndarray]:

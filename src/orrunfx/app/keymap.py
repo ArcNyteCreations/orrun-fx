@@ -96,6 +96,9 @@ KEYMAP: tuple[Key, ...] = (
     # -- the 3D viewport --------------------------------------------------------------------------------------
     K("viewport", "F", "Frame Selected", "Numpad .", "F"),
     K("viewport", "Home", "Frame All", "=", "Space+A", shadow=True),
+    K("window", "Num+0", "Look Through Camera", "=", owner="Cameras"),
+    K("window", "Ctrl+Alt+Num+0", "Camera to View", "=", owner="Cameras"),
+    K("viewport", "Ctrl+Alt+Click", "Focus There (looking through a camera)", "", owner="Cameras"),
     K("viewport", "R", "Rotate", "=", "R", status="planned"),
     K("viewport", "S", "Scale", "=", "E", status="planned"),
     K("viewport", "N", "Sidebar", "=", status="planned"),
@@ -148,7 +151,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.edit", "A", "Select All", "=", "", owner="Modeling"),
     K("viewport.edit", "Alt+A", "Select None", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Alt+Click", "Select Loop", "=", "", owner="Modeling"),
-    K("viewport.edit", "Ctrl+Alt+Click", "Select Ring", "=", "", owner="Modeling"),
+    K("viewport.edit", "Ctrl+Alt+Click", "Select Ring", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Ctrl+=", "Grow Selection", "Ctrl+Numpad +", "", owner="Modeling"),
     K("viewport.edit", "Ctrl+-", "Shrink Selection", "Ctrl+Numpad -", "", owner="Modeling"),
     K("viewport.edit", "Shift+G", "Select Similar…", "=", "", owner="Modeling"),

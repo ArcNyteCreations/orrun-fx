@@ -73,6 +73,12 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
    and six trunk muscles from Z-Anatomy (CC-BY-SA-4.0, attribution kept), in two files so each keeps its own licence.
    The NOTICE ships in the app.
 
+9. **FFmpeg inside PyAV** (`av`): the wheels build FFmpeg with x264 and x265, so the whole library is GPL-2.0-or-later, which
+   GPLv3 allows. H.264 and H.265 are patented in some countries; PNG and EXR frames, ProRes, AV1 and VP9 need neither. The
+   exact build recipe is the `pyav-ffmpeg` repository of the PyAV project.
+10. **Shake recordings** (`src/orrunfx/camera/data`): curves from Camera Shakify, given to the public domain (CC0-1.0) by Ian
+   Hubert and Nathan Vegdahl. Its Blender add-on is GPL-3.0-or-later; none of its code is used.
+
 ### Components downloaded after install (not in the installer)
 
 These are fetched by the Components window, on the user's machine, with their licence shown first. They are
@@ -87,7 +93,7 @@ not part of the installer's notices; `components.toml` records each licence and 
 ## Corresponding source
 
 - **Orrun FX and splatchar:** this repository at the release tag (`v<version>`), linked from the release page.
-- **GPL and LGPL parts we ship unmodified:** pedalboard, praat-parselmouth, PySide6/shiboken6 and Qt, the
+- **GPL and LGPL parts we ship unmodified:** pedalboard, praat-parselmouth, PyAV's FFmpeg with x264 and x265, PySide6/shiboken6 and Qt, the
   PyInstaller bootloader. Their exact versions are in `THIRD_PARTY_NOTICES.txt` and the release SBOM; their
   source is on PyPI (sdists), the projects' repositories, and `download.qt.io` for Qt. On request (a GitHub
   issue on this repository) we provide the source of any of them for the shipped version, for three years
