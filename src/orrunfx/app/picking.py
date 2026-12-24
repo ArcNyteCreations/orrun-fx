@@ -47,7 +47,7 @@ def object_boxes(scene, snapshot=None, hidden=()) -> list[tuple[str, np.ndarray,
         if bodies is not None and i < len(bodies):
             c, R = bodies[i][:3], quat_to_matrix(bodies[i][3:])
         else:
-            c, R = np.array(b.position, float), np.eye(3)
+            c, R = np.array(b.position, float), quat_to_matrix(np.array(b.start_turn()))
         out.append((b.name, np.asarray(c, float), R, np.array(b.half_extents, float)))
     pts = getattr(snapshot, "points", None)
     for f in scene.fluids:
@@ -92,7 +92,7 @@ def rides(scene, snapshot, boxes) -> dict[str, tuple[np.ndarray, np.ndarray]]:
             i = scene.rigid_boxes.index(b)
             bodies = getattr(snapshot, "bodies", None)
             here = bodies is not None and i < len(bodies)
-            out[b.name] = (np.asarray(bodies[i][:3], float), quat_to_matrix(bodies[i][3:])) if here else (np.asarray(b.position, float), np.eye(3))
+            out[b.name] = (np.asarray(bodies[i][:3], float), quat_to_matrix(bodies[i][3:])) if here else (np.asarray(b.position, float), quat_to_matrix(np.array(b.start_turn())))
     return out
 
 

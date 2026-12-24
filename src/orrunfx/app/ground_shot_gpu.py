@@ -317,7 +317,7 @@ def main(parts: tuple = tuple(SHOTS)) -> int:
     store.activate()
     m = manifest.load()
     wanted = [m.get(k) for k in ("ground-textures", "hdri-overcast", "hdri-set")]  # surfaces and skies, where the app keeps them
-    print("downloads:", store.install_many([c for c in wanted if not store.status(c).installed]), flush=True)
+    print("downloads:", store.install_many([c for c in wanted if not store.status(c).installed or store.status(c).version != c.version]), flush=True)
     store.activate()
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     if sys.platform == "win32":  # that platform finds no fonts by itself

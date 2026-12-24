@@ -110,7 +110,7 @@ class Raster:
                 "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
                 "fluid_depth": ("film.slang", "film_sphere_vs", "fluid_depth_fs"),
                 "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
-                "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"),
+                "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"), "night": ("night_view.slang", "night_vs", "night_fs"),
                 "falling": ("film.slang", "falling_vs", "falling_fs"), "haze": ("film.slang", "film_full_vs", "haze_fs"),
             }[name]
             p = self._programs[name] = self.dev.load_program(str(SHADERS / file), [vs, fs])
@@ -539,7 +539,7 @@ def film_block_defaults(spy, shadow_map, shadow_cmp, wet_map) -> dict:
             "ground_centre": spy.float4(0, 0, 0, 1), "ground_albedo": spy.float4(0.5, 0.5, 0.5, 0.0),
             "proj_xy": spy.float4(1, 1, 0, 0), "shadow_texel": 0.0, "shadow_offset": 0.0, "rough": 0.5,
             "metallic": 0.0, "linear_base": 0.0, "exposure": 1.0, "fade": 10.0, "ss": 1, "fxaa": 0, "has_shadow": 0,
-            "pad": spy.float2(0, 0), "shadow_map": shadow_map, "shadow_cmp": shadow_cmp,
+            "studio": 1.0, "pad": 0.0, "shadow_map": shadow_map, "shadow_cmp": shadow_cmp,
             "wet_lo": spy.float4(0, 0, 1, 1), "wet_n": spy.int4(1, 1, 0, 0), "wet_out": 0.0, "haze": 0.0, "ripple": spy.float2(0, 0),
             "sun_ground": 1.0, "snow_out": 0.0, "snow_col": spy.float4(*g), "wet_map": wet_map}
 

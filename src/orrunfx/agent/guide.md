@@ -36,6 +36,10 @@ Shots are cameras made of nodes: `create_camera(shot="giant", subject="troll")` 
 steps to it (`[{"do": "move", "move": "push in", "amount": 2}]`), `focus_camera` sets what is sharp, `cut_to_camera` cuts and `render_takes` renders every camera from one
 simulation. Moving a camera never re-runs a simulation. Settings: `set_view_settings` (guides, safe areas) and `set_render_settings`.
 
+Characters wear skins made of nodes: `new_character("mira", seed=4, people={"elf": 1, "european": 2})` draws a person (`list_peoples`), `character_skin`
+lists the sliders with the node each one is, `set_character_skin("mira", {"tone": 0.6, "freckles": 3})` sets them and `apply_people` draws another. For one part
+of the body, put a skin node with that Part (`skin_tone`, `skin_freckles`, `skin_shine`...) in the chain before `skin_output`. Skin never re-runs a simulation.
+
 After stepping, call `sim_health()`: it gives a verdict (ok, warning, problem), and each issue names the
 object, what is wrong (overstretched cloth, open seams, a body through the floor, leaking or compressing fluid,
 NaN), the measured value, the limit and a hint for the fix. `contact_sheet` includes it. Long `step` and
@@ -267,10 +271,13 @@ create_object(kind="rigid_box", name="old_crate", position=[3.0, 0.0, 0.25], hal
 library_save(name="Old crate", kind="object", objects=["old_crate"], tags=["prop", "wood"])
 library_search(words="crate", kind="object")
 library_place(ref="light:golden_hour")
+library_search(words="barrel", kind="model")
 library_uses()
 ```
 
 Look here before building something from scratch; `online=True` also searches the free materials. `library_place` is one undo step and says what it made.
+Ready-made models (`prop:wine_barrel_01`: furniture, tools, food, castle parts, animals) stand at their real size with their front towards -y;
+placing one downloads it the first time.
 Saving under a used name makes version 2; copies already in scenes keep theirs. Respect `look_only` items:
 they are references and cannot be placed.
 
@@ -446,6 +453,23 @@ set_node_param(name=w["nodes"]["gains"], param="rows", value="Strength | 12 -> 1
 set_node_param(name=w["window"], param="start", value=10)       # opens at frame 10 and writes itself
 bar = add_to_window(window=w["net"], part="bar", params={"label": "Health", "value": 80})
 set_keyframe(node=bar["node"], param="value", frame=30, value=80)
+```
+
+### A film out of several shots
+
+`story_new` starts a story, a file of its own beside the scenes. Cards play one after the other; texts and sounds stay with a card or with the
+story. `story_options()` lists every setting. Look with `story_picture` before `story_export`: only missing scene frames are rendered, and
+`draft=True` is quick. `docs/STORY.md` has the rest.
+
+```python
+story_new("film.orrstory", width=1280, height=720)
+story_add(text="The Watcher", seconds=2)                       # no file: a title
+shot = story_add("street.orrun", first=0, last=47)              # a saved scene
+story_add("face.orrun", change="crossfade", change_seconds=0.5)
+story_text("Old Harbour, 05:40", card=shot["id"], start=0.3, seconds=1.4)
+story_sound("music.wav", volume=0.6, gives_way=9)
+story_picture(seconds=3.0, output="look.png")
+story_export(draft=True)
 ```
 
 ### Forces: wind, vortex, magnet

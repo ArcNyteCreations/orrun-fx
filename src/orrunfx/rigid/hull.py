@@ -47,14 +47,14 @@ def _thin(p: np.ndarray, count: int) -> np.ndarray:
     return p[np.sort(keep)]
 
 
-def convex_hull(points: np.ndarray) -> Hull:
+def convex_hull(points: np.ndarray, corners: int = MAX_CORNERS) -> Hull:
     from scipy.spatial import ConvexHull
 
     p = np.asarray(points, float).reshape(-1, 3)
     h = ConvexHull(p)
     p = p[np.sort(h.vertices)]
-    if len(p) > MAX_CORNERS:
-        p = _thin(p, MAX_CORNERS)
+    if len(p) > corners:
+        p = _thin(p, corners)
     h = ConvexHull(p)
     tri = h.simplices.copy()
     nrm = h.equations[:, :3]

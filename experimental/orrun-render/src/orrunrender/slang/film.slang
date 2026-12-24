@@ -24,6 +24,7 @@ import hair;
 import hole;
 import glow;
 import portal;
+import night;
 import lens;
 
 #ifndef FEAT_SSS
@@ -66,6 +67,9 @@ import lens;
 #endif
 #ifndef FEAT_ENERGY  // energy surfaces (glow.py EnergySurface)
 #define FEAT_ENERGY 0
+#endif
+#ifndef FEAT_NIGHT  // the night sky: stars, milky way, moons (night.py)
+#define FEAT_NIGHT 0
 #endif
 #ifndef FEAT_STARS  // stars behind everything (hole.py Stars)
 #define FEAT_STARS 0
@@ -1502,6 +1506,9 @@ void film_body(uint3 tid)
                         if ((vis_lamp(lm) & vray) != 0 || !vis_lit(vis_v, lm)) c = c * 0.0;
 #endif
                         if (vev.kind != 0) c = c * 0.0;
+#if FEAT_NIGHT
+                        if (pdf_bsdf > SHARP_PDF && lq.t > 5.0e5) c = c * 0.0;  // a mirror sees the moon itself (night_rgb), not its lamp
+#endif
                         float cos_l = abs(dot(lq.normal, d));
                         #if FEAT_PORTAL
                         float pdf_l = tri_light_pdf(mo, mn, lp, length(o + d * lq.t - mo), cos_l) * portal_sel(pt_n, pt_nee);
@@ -1715,6 +1722,21 @@ void film_body(uint3 tid)
 #endif
                     }
 #endif
+#if FEAT_NIGHT
+                    // what is drawn in the sky lights nothing (the moons' lamps do), so only the camera and surfaces
+                    // sampled as sharply as a mirror see it, by their own rays
+                    if (bounce == 0 || pdf_bsdf > SHARP_PDF)
+                    {
+                        NightRes nr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                        float3 nc = night_rgb(nr, d, R.g_px_angle);
+#if FEAT_SPEC
+                        c += beta * rgb_emit4(nc, lam);
+#else
+                        c += beta * nc;
+                        if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, beta * nc, 0.0);
+#endif
+                    }
+#endif
                     add_light(radiance, c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS
 #if FEAT_VIS
@@ -1727,6 +1749,10 @@ void film_body(uint3 tid)
                         Col cs2 = beta * sun_emit4(lam) * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
 #else
                         Col cs2 = beta * la.sun_rgb.xyz * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
+#endif
+#if FEAT_NIGHT
+                        NightRes mr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                        if (pdf_bsdf > SHARP_PDF && night_moon_lamp(mr, la.sun_dir.xyz)) cs2 = cs2 * 0.0;  // a mirror sees the moon itself
 #endif
                         add_light(radiance, cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
                     }
@@ -2502,6 +2528,8 @@ void film_body(uint3 tid)
                         epi4 = float4(c0.x, c1.x, c2.x, c3.x) * skb.x;
                         es4 = float4(skin_epi_musp(lam.x), skin_epi_musp(lam.y), skin_epi_musp(lam.z),
                                      skin_epi_musp(lam.w)) * min(skb.x, R.g_skin_tb[0].w);
+                        float pig = R.g_mat_skb[m].w;  // an added pigment (SkinParams.pigment): half on the way in, half out
+                        if (pig > 0.0) epi4 = epi4 - 0.5 * pig * log(clamp(albedo, float4(0.004), float4(1.0)));
                     }
 #else
                     float3 rad = R.g_mat_sss_r[m].xyz;
@@ -2522,6 +2550,8 @@ void film_body(uint3 tid)
                         es4 = float4(skin_epi_musp(SKIN_RGB_NM.x), skin_epi_musp(SKIN_RGB_NM.y),
                                      skin_epi_musp(SKIN_RGB_NM.z), skin_epi_musp(SKIN_RGB_NM.x)) *
                               min(skb.x, R.g_skin_tb[0].w);
+                        float pig = R.g_mat_skb[m].w;
+                        if (pig > 0.0) epi4 = epi4 - 0.5 * pig * log(clamp(albedo.xyzx, float4(0.004), float4(1.0)));
                     }
 #endif
                     epi_on = 0;

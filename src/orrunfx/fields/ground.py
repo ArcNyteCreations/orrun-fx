@@ -50,6 +50,21 @@ def layers_of(materials, tints=None, scale: float = 1.0, height: float = 1.0, mi
     return tuple(Layer(m, tuple(t), float(scale), float(height) or 1.0, 0.5 - float(midlevel), float(fine)) for m, t in zip(materials, tints, strict=True))
 
 
+# how each rock breaks on a whole face: (the crag laid over it, x that scan's own size); what is not solid rock has none
+CRAG_OF = {"grey rock": ("blocks", 1.0), "granite": ("blocks", 1.5), "basalt": ("blocks", 1.0), "marble": ("blocks", 1.2),
+           "sandstone": ("beds", 1.2), "limestone": ("beds", 1.0), "slate": ("beds", 0.8), "tuff": ("beds", 1.2)}
+
+
+def cragged(layer, much: float, size: float = 1.0):
+    """The rock layer with whole cliff faces laid over it: cracks and broken blocks metres wide."""
+    from dataclasses import replace
+
+    if much <= 0 or layer.material not in CRAG_OF:
+        return layer
+    crag, own = CRAG_OF[layer.material]
+    return replace(layer, crag=crag, crags=float(much), crag_size=own * float(size))
+
+
 def scanned() -> bool:
     """Whether the photo-scanned surfaces are on this computer (component ``ground-textures``)."""
     import os
@@ -60,10 +75,13 @@ def scanned() -> bool:
 
 
 def textures() -> str:
-    """Which textures give the ground its height now: part of what a built model is known by, since the bricks hold it."""
+    """Which textures give the ground its height now: part of what a built model is known by, since the bricks hold it.
+    The scans that are there count too: a newer set of them goes into the same folder."""
     import os
+    from pathlib import Path
 
-    return os.environ.get("ORRUNFX_GROUND_DIR", "") if scanned() else ""
+    d = os.environ.get("ORRUNFX_GROUND_DIR", "")
+    return f"{d} {' '.join(sorted(p.stem for p in Path(d).glob('*_disp_2k.jpg')))}" if scanned() else ""
 
 
 def channel():

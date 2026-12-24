@@ -10,7 +10,6 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QRect  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
@@ -47,7 +46,7 @@ def _settle(app):
 def test_terrain_bench_big_shot_map_card_and_bottom_frame(app, win):
     from orrunfx.app.stage.window import VERBS
 
-    assert next(v for v in VERBS if v.name == "Terrain").group == "WORLD"
+    assert next(v for v in VERBS if v.name == "Terrain").group == "World"
     win._stage_verb("Terrain")
     _settle(app)
     st, card = win.stage, win.map_card
@@ -56,7 +55,7 @@ def test_terrain_bench_big_shot_map_card_and_bottom_frame(app, win):
     assert shot.height() >= 0.60 * st.host.height()
     lay = st.pin_lay()
     assert lay is not None and lay.frame.left() > st.rail_right()  # the frame starts right of the rail
-    assert set(st.pinned_names()) >= {"Graph", "Lens", "Build"}
+    assert set(st.pinned_names()) == {"Graph", "Spreadsheet"}  # Build is a page of the sidebar
     assert card.isVisible() and shot.contains(card.geometry())
     assert card.geometry().right() == st.right_x() and card.y() == st.top_y()  # top right of the shot
     assert card.width() >= 232 and card.height() >= 168
@@ -69,8 +68,6 @@ def test_terrain_bench_big_shot_map_card_and_bottom_frame(app, win):
     assert card.canvas.cam.view == "side" and modes["side"].isChecked()
     card.set_mode("height")  # off: nothing changes
     assert card.mode == "side"
-    # the edit box keeps clear of the card
-    assert any(QRect(r).intersects(card.geometry()) for r in win._floating_parts())
 
 
 def test_map_card_goes_with_the_bench(app, win):

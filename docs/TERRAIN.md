@@ -126,6 +126,11 @@ rocks far from the camera, where the cells are too big for it, have none.
 into each other in tufts and crumbs. *Rock bands* lays lighter and darker beds through bare sandstone, limestone and slate, which
 is what a canyon's walls show from far away. Other rocks have none.
 
+**Cliff detail.** A rock texture two metres wide cannot show how a whole cliff breaks. *Cliff detail* lays scans of whole cliff
+faces (6 to 12 m a tile) over bare rock and cut cliffs: their cracks and broken blocks are real depth wherever the cells are fine
+enough, and their light and dark shade the rock's own colour. Granite, basalt and marble break in blocks; sandstone, limestone,
+slate and tuff in beds. *Cliff detail size* scales the cracks. Scenes saved before it open with 0, so they look as they did.
+
 **Follow Camera** reads the shot camera's whole move ahead (the camera nodes in use and their cuts, or the render settings' own camera; *Last frame* says how far, 0 = to its last key or cut) and builds the fine ground along it once, so nothing changes while
 the shot plays. *Build in stretches of* splits a very long move: only that part of the way is held at a time, and bricks two
 stretches share are identical, and *Overlap* keeps the place where the ground changes that many metres from the camera. In free flight there is no way to read ahead: with *Also where you fly* the ground catches up

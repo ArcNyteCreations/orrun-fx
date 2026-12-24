@@ -36,7 +36,14 @@ def _make(G, S, p, ctx):
 @geo_node("instance_on_points", "Copies on Points", {
     "where": _WHERE, "pick": VN.whole("Which thing", -1, lo=-1, help="Which of the things goes on a point, from 0; -1 uses them in turn"),
     "rotation": turn("Turn"), "scale": vec3("Scale", (1.0, 1.0, 1.0), soft=(0.0, 4.0))},
-          {"together": (yes("All together", False, help="Every point gets all the things, not one of them").spec, False)},
+          {"together": (yes("All together", False, help="Every point gets all the things, not one of them").spec, False),
+           "random_turn": (VN.num("Random turn", 0.0, 0.0, 360.0, (0.0, 360.0), 1.0, 1, "°", help="Each copy turns about its own upright by a "
+                                  "random angle up to this: 360 for any way round").spec, 0.0),
+           "random_size": (VN.num("Random size", 0.0, 0.0, 1.0, help="Each copy is smaller or larger by a random share up to this: 0.5 gives "
+                                  "half size to one and a half").spec, 0.0),
+           "seed": (VN.whole("Random seed", 0, 0, help="Another number, another arrangement of the random turns and sizes").spec, 0),
+           "point_size": (yes("Size from the points", False, help="Also scale each copy by its point's pscale, as set by Attribute "
+                              "Randomize").spec, False)},
           geos=(Socket("points", "geometry"), _THINGS), summary="A light copy on each point[, all things together{?together}]")  # fmt: skip
 def _on_points(G, S, p, ctx):
     """Puts a copy of a thing on every point. The copies stay light: a million trees cost a million points until something needs
@@ -55,7 +62,16 @@ def _on_points(G, S, p, ctx):
     for c in ("point", "detail"):
         loose.attribs[c] = {k: np.asarray(pts.read(c, k)).copy() for k in pts.attribs[c]}
     loose.groups["point"] = {k: pts._read_group("point", k).copy() for k in pts.groups["point"]}
-    g = I.make(loose, things, which % len(things), turns(q.astype(float)) * scale[:, None, :].astype(float))
+    M = turns(q.astype(float)) * scale[:, None, :].astype(float)
+    if p["random_turn"] > 0 or p["random_size"] > 0:
+        u = np.random.default_rng(int(p["seed"])).random((here.n, 2))  # more points: the first ones keep theirs
+        a = np.radians(p["random_turn"]) * u[:, 0]
+        c, s, o = np.cos(a), np.sin(a), np.zeros(here.n)
+        spin = np.stack([c, -s, o, s, c, o, o, o, o + 1.0], 1).reshape(-1, 3, 3)
+        M = M @ spin * (1.0 + p["random_size"] * (2.0 * u[:, 1] - 1.0))[:, None, None]
+    if p["point_size"] and pts.has_attrib("point", "pscale"):
+        M = M * np.asarray(pts.read("point", "pscale"), float).reshape(-1)[:, None, None]
+    g = I.make(loose, things, which % len(things), M)
     return g if m is None else g.delete("point", ~m)
 
 

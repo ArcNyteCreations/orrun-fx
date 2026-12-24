@@ -20,7 +20,9 @@ from .limits import index32
 
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None,
 #              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
-# An imported body with its file's textures also has "look" (character.body_look.BodyLook), or "look_error" (why not).
+# An imported body with its file's textures also has "look" (character.body_look.BodyLook), and a character wearing a skin
+# (character.skin_look.SkinLook); "look_error" says why one could not be drawn.
+# A person with hair, brows or lashes has "hair" (character.hairdo.HairPose).
 
 
 def triangulate_faces(counts, indices) -> np.ndarray:
@@ -67,6 +69,30 @@ def _add_look(entry: dict, package: str) -> None:
         entry["look"] = look
 
 
+def _skins(engine) -> dict:
+    """The skins the scene's characters wear (character.skin_look.looks); none when that fails as a whole."""
+    from ..character.skin_look import NotOurs, looks
+
+    try:
+        return {k: v for k, v in looks(engine).items() if not isinstance(v, NotOurs)}
+    except Exception:  # noqa: BLE001 - a view never fails for a skin
+        return {}
+
+
+def _wear(entry: dict, skin, joints=None) -> None:
+    if skin is None:
+        return
+    try:
+        if isinstance(skin, Exception):
+            raise skin
+        if len(skin.rgb) != len(entry["mesh"]["points"]):
+            raise ValueError("its skin has other points than its body")
+        skin.world = joints
+        entry["look"] = skin
+    except Exception as e:  # noqa: BLE001 - drawn plain, and the render's notes say why
+        entry["look_error"] = str(e)
+
+
 def gather(engine) -> dict[str, dict]:
     """Posed character geometry at the engine's current time. Never raises: a character that cannot be
     read is left out (its import already told the user why)."""
@@ -76,11 +102,13 @@ def gather(engine) -> dict[str, dict]:
     out: dict[str, dict] = {}
     solver = sim.solvers.get("character") if sim is not None else None
     previews = getattr(engine, "character_preview", None) or {}
+    skins = _skins(engine)
     for c in getattr(scene, "characters", []) or []:
         entry = {"mesh": None, "surfels": None, "source": "core"}
         if c.name in previews:  # a creator slider being dragged: the grown skeleton's preview, drawn at once
             entry["mesh"] = previews[c.name]
             entry["source"] = "preview"
+            _wear(entry, skins.get(c.name))
             out[c.name] = entry
             continue
         if solver is not None:
@@ -90,8 +118,15 @@ def gather(engine) -> dict[str, dict]:
                 if faces is not None:
                     entry["mesh"] = {"points": np.asarray(pts, np.float32),
                                      "triangles": triangulate_faces(*faces)}  # fmt: skip
-                    _add_look(entry, getattr(c, "package", ""))
+                    if c.name in skins:
+                        _wear(entry, skins[c.name], solver.joints(c.name))
+                    else:
+                        _add_look(entry, getattr(c, "package", ""))
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
+                pass
+            try:
+                entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None
+            except Exception:  # noqa: BLE001 - hair that can't be posed isn't drawn
                 pass
             try:  # the compact store (32 bytes a splat): the GL viewport decodes its records on the GPU
                 entry["surfels"] = solver.splat_store(c.name) if hasattr(solver, "splat_store") else None

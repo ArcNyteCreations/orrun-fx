@@ -73,7 +73,7 @@ def test_the_cloth_tab_lists_every_cloth_tool_once_favourites_first(window):
     assert sorted(order) == sorted(CT.TOOL_KEYS)
     pinned = [t.key for t in CT.CLOTH_TOOLS if t.pinned]
     assert order[: len(pinned)] == pinned
-    assert window.shelf.isVisible() and window.SHELF_TAB["Cloth"] == "Cloth"
+    assert set(order) <= set(window.stage.tool_buttons) and window.SHELF_TAB["Cloth"] == "Cloth"
 
 
 def test_a_tool_shows_only_its_own_settings_in_properties(app, window):

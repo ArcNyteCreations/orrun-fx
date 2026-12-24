@@ -114,7 +114,7 @@ class Playblast(QObject):
     def _posed(self, frame: int) -> dict:
         """Every character posed for ``frame`` by the live flesh process (the skin only; surfels stay cooked)."""
         from ..core.liveflesh import HOLD, shared
-        from ..solvers.character import activation_at, place_points, rig_flesh, root_at
+        from ..solvers.character import activation_at, live_head, place_points, rig_flesh, root_at
         from .rig_controls import _flesh_device
 
         eng = self.w.engine
@@ -128,7 +128,8 @@ class Playblast(QObject):
             pts, tris, _ms = proc.pose((c.name, c.package, tuple(c.position), flesh, device), euler,
                                        activation_at(c, t, fps, wait=False) or None)
             pts = place_points(pts, c.position, root_at(c, t))
-            out[c.name] = {"mesh": {"points": pts, "triangles": tris}, "surfels": None, "source": "playblast"}
+            pts, hair = live_head(c, t, euler, pts)
+            out[c.name] = {"mesh": {"points": pts, "triangles": tris}, "surfels": None, "source": "playblast", "hair": hair}
         self.posed = [c.name for c in chars]
         return out
 

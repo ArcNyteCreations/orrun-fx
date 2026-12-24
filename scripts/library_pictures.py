@@ -84,6 +84,10 @@ def light(e: Engine, key: str) -> None:
     else:
         forms(e)
     e.library_place(f"light:{key}")
+    night = e.scene.lighting.get("night")
+    if night:  # from near the ground, so that the sky and its first moon stand behind the forms
+        yaw = -night["moons"][0]["azimuth"] if night["moons"] else 0.0
+        look(e, [0.15, 0.0, 0.85], 3.4, yaw, -8.0 if key != "moonlit" else -12.0, 40.0)
 
 
 def hdri(e: Engine, key: str) -> None:
@@ -438,9 +442,29 @@ def life(e: Engine, key: str) -> None:
         crowd(e, node, 24.0, 26.0, 9.0)
 
 
+def prop(e: Engine, key: str) -> None:
+    """A ready-made model on plain ground, by daylight, seen a little from above."""
+    from orrunfx.library import props as P
+
+    w, d, h = P.prop(key)["size"]
+    beast = bool(P.prop(key).get("clips"))
+    made = e.library_place(f"prop:{key}", resolution="1k")["nodes"][0]
+    if beast:  # seen in a stride, from its side
+        e.set_node_param(made, "motion", "walk")
+        e.set_node_param(made, "rotation", [0.0, 0.0, 20.0])
+    flat = h < 0.35 * max(w, d)
+    yaw, pitch = math.radians(28.0), math.radians(48.0 if flat else 16.0)
+    wide = w * math.cos(yaw) + d * math.sin(yaw)
+    high = h * math.cos(pitch) + (w * math.sin(yaw) + d * math.cos(yaw)) * math.sin(pitch)
+    fov = 24.0
+    far = 1.02 * max(high, wide * H / W) / (2 * math.tan(math.radians(fov / 2))) + 0.5 * max(w, d)
+    look(e, [0.0, 0.0, 0.47 * h], far, 28.0, 48.0 if flat else 16.0, fov)
+    e.apply_light_preset("partly_cloudy")
+
+
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force,
-        "plant": plant, "growth": growth, "life": life}  # the quick ones first
+        "plant": plant, "growth": growth, "life": life, "prop": prop}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

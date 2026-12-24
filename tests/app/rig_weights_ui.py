@@ -73,7 +73,7 @@ def creature(w) -> dict:
     vp, rm = w.viewport, w.rig_mode
     vp.setFocus()
     inputs.append("Rig")
-    w.stage.mode_buttons["rig"].click()
+    w.stage.mode_actions["rig"].trigger()
     wait(w)
     rm.refresh()
     assert rm.active and rm.pose_node, rm.describe()

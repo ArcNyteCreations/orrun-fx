@@ -216,10 +216,11 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
 
 
 def values_at(sk, w: dict, p: np.ndarray, seed: int, old: float, sun: float, vein: tuple | None = None,
-              freck: float = 0.3, moles: float = 0.3) -> SkinValues:
+              freck: float = 0.3, moles: float = 0.3, mottle: float = 1.0, veins: float = 1.0) -> SkinValues:
     """Layers 1-3 from the member's base skin ``sk``, region weights ``w`` (``regions``) at rest points ``p``,
     ``old`` (0 at 40 .. 1 at 80), ``sun`` and the vein field (``vein_field``: distance, radius; None: no veins).
-    ``generate`` without the character: the fit patches call it on flat skin."""
+    ``generate`` without the character: the fit patches call it on flat skin. ``sk``'s values, ``old`` and ``sun`` may
+    be one number a point (``skin_recipe``); ``mottle`` and ``veins`` scale the unevenness and the veins."""
     m = len(p)
     # -- layer 1: inherited base
     mel = np.full(m, sk.melanin)
@@ -273,16 +274,17 @@ def values_at(sk, w: dict, p: np.ndarray, seed: int, old: float, sun: float, vei
     scat = lerp(scat, r["scatter.cuticle"], w.get("cuticle", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre
     dv, rv = vein if vein is not None else (np.full(m, np.inf), np.zeros(m))
-    vein = (1 - smoothstep(0.6, 1.0, dv / np.maximum(rv + 0.0012, 1e-6))) * (1 - w["palm"])
+    vein = (1 - smoothstep(0.6, 1.0, dv / np.maximum(rv + 0.0012, 1e-6))) * (1 - w["palm"]) * veins
     blood = blood + r["vein.blood"] * vein
     oxy = lerp(oxy, r["vein.oxygenation"], r["vein.oxygenation_weight"] * vein)
     # mottling: low-frequency unevenness, stronger with age
-    mot = r["mottle.base"] + r["mottle.age"] * old
+    mot = (r["mottle.base"] + r["mottle.age"] * old) * mottle
     mel *= 1.0 + mot * (r["mottle.melanin_15mm"] * value_noise(p, 0.015, seed, 1)
                         + r["mottle.melanin_4mm"] * value_noise(p, 0.004, seed, 2)
                         + r["mottle.melanin_1500um"] * value_noise(p, 0.0015, seed, 5))
-    blood *= 1.0 + r["mottle.blood_20mm"] * value_noise(p, 0.02, seed, 3) + r["mottle.blood_5mm"] * value_noise(
-        p, 0.005, seed, 4) + r["mottle.blood_1500um"] * value_noise(p, 0.0015, seed, 6)
+    blood *= 1.0 + mottle * r["mottle.blood_20mm"] * value_noise(p, 0.02, seed, 3) + mottle * r[
+        "mottle.blood_5mm"] * value_noise(p, 0.005, seed, 4) + mottle * r["mottle.blood_1500um"] * value_noise(
+        p, 0.0015, seed, 6)
     # surface optics
     so = SURFACE_LOOK
     sebum = _base_plus(so, "sebum", w, ("tzone", "face", "scalp", "upper_trunk"))
@@ -296,12 +298,13 @@ def values_at(sk, w: dict, p: np.ndarray, seed: int, old: float, sun: float, vei
                      np.clip(dry, 0, 1)], 1)
 
     # -- layer 3: seeded marks
-    fair = 1 - smoothstep(0.06, 0.2, sk.melanin)
     f_w = np.zeros(m)
-    if freck > 0 and fair > 0:
+    if freck > 0 and (fair := 1 - smoothstep(0.06, 0.2, sk.melanin)) > 0:
         exposed = w["sun"]
         f_w = spots(p, 0.004, freck * fair * 0.6, 0.0004, 0.0013, seed, 100) * exposed
-    m_w = spots(p, 0.03, 0.012 * moles, 0.0008, 0.0025, seed, 200) * (1 - w["nail_bed"]) * (1 - w["lips"])
+    m_w = np.zeros(m)
+    if moles > 0:
+        m_w = spots(p, 0.03, 0.012 * moles, 0.0008, 0.0025, seed, 200) * (1 - w["nail_bed"]) * (1 - w["lips"])
     marked = base.copy()
     marked[:, 0] *= 1.0 + 1.5 * f_w + 5.0 * m_w
     marked[:, 1] = np.clip(marked[:, 1] - 0.25 * f_w, 0, 1)

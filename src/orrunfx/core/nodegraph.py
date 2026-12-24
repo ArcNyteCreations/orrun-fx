@@ -50,7 +50,8 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 _MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
-ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
+ADDED_OLD = {("terrain_to_field", "crags"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
+ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
@@ -72,6 +73,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velo
                 "field_retopo": ("radial", "radial_axis"),
                 "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
                 "energy_surface": ("tinted",),
+                "instance_on_points": ("random_turn", "random_size", "seed", "point_size"),
                 "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
@@ -326,13 +328,13 @@ def _motion_params(o) -> dict:
 # -- sources ---------------------------------------------------------------------------------
 @node("rigid_box", "Rigid Box", "source", "geometry", outputs=[OBJ_OUT], makes="rigid_box",
       params=P.SPECS["rigid_box"],
-      defaults={"position": (0.0, 0.0, 0.5), "half_extents": (0.06, 0.06, 0.06), "density": 800.0,
-                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto", "friction": 0.5, **_STILL},
+      defaults={"position": (0.0, 0.0, 0.5), "rotation": (0.0, 0.0, 0.0), "half_extents": (0.06, 0.06, 0.06),
+                "density": 800.0, "velocity": (0.0, 0.0, 0.0), "sound_material": "auto", "friction": 0.5, **_STILL},
       summary="One {half_extents*2} rigid box, {density}")  # fmt: skip
 def _rigid_box(ctx, inputs, p):
     """One rigid box, named after the node."""
     box = RigidBox(ctx.node_id, p["position"], p["half_extents"], p["density"], p["velocity"],
-                   sound_material=p["sound_material"], **_motion(p, 0.5))
+                   sound_material=p["sound_material"], rotation=tuple(p["rotation"]), **_motion(p, 0.5))
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -1624,7 +1626,7 @@ class Graph:
                 raise GraphError(f"node {k!r}: {e}") from None
             for p in ADDED_PARAMS.get(n["type"], ()):
                 if p in t.defaults:  # an older version of the node may not have it
-                    n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
+                    n.setdefault("params", {}).setdefault(p, _plain(ADDED_OLD.get((n["type"], p), t.defaults[p])))
             if set(n.get("params", {})) != set(t.params):
                 raise GraphError(f"node {k!r}: parameters {sorted(n.get('params', {}))} do not match {sorted(t.params)}")
             for p, v in n["params"].items():
@@ -1662,6 +1664,9 @@ class Graph:
             raise GraphError(f"the graph has a loop through {loop!r}")
         from .network_edit import check
 
+        from .scene_objects import check as check_objects
+
+        check_objects(self.data)
         check(self.data)  # network boxes, sticky notes and wire dots (drawing aids: they never cook)
         if "nets" in self.data:
             from . import nets as N
@@ -1806,7 +1811,7 @@ class Graph:
                 st["summary_parts"] = self.summary_parts(k)
             st["summary"] = "".join(text for text, _ in st["summary_parts"])
             vals = run.values.get(k)
-            if vals is not None and self.type_of(k).name == "text_warning" and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
+            if vals is not None and self.type_of(k).name in ("text_warning", "library_model") and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
                 st["note"] = str(g.read("detail", "note")[0])  # what a Warn node has to say
                 st["summary_parts"], st["summary"] = [[st["note"], True]], st["note"]
             if vals is not None:
@@ -2236,7 +2241,7 @@ def graph_from_scene(scene: Scene) -> dict:
     for b in scene.rigid_boxes:
         g.add_node("rigid_box", b.name, {"position": b.position, "half_extents": b.half_extents,
                                          "density": b.density, "velocity": b.velocity,
-                                         "sound_material": b.sound_material, **_motion_params(b)}, [0.0, 0.0])
+                                         "sound_material": b.sound_material, "rotation": b.rotation, **_motion_params(b)}, [0.0, 0.0])
     graph_breakables = [b for b in scene.breakables if b.shape == "box"]
     for b in graph_breakables:
         g.add_node("breakable", b.name, breakable_params(b), [0.0, 0.0])
@@ -2373,11 +2378,14 @@ from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at
 from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
 from ..camera import nodes as _camera_nodes  # noqa: E402,F401  (registers the camera nodes: docs/CAMERAS.md)
+from ..character import skin_nodes as _skin_nodes  # noqa: E402,F401  (registers the skin nodes: docs/characters/SKIN.md)
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
+from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

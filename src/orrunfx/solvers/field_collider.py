@@ -31,6 +31,32 @@ def contact_reach(scene: Scene) -> float:
     return max(spacing, cloth)
 
 
+def collider_field(scene: Scene, c: FieldCollider, frame: float, cache: dict):
+    """The field that ``c`` reads from the scene's graph at ``frame``."""
+    from ..core import nodegraph as G
+    from ..fields.model import FieldModel
+    from ..fields.physical import part_field
+
+    graph = scene.graph
+    if not graph or c.node not in graph["nodes"]:
+        raise ValueError(f"field collider {c.name!r}: no node {c.node!r}")
+    g = G.Graph(graph)
+    outs = [s for s in g.type_of(c.node).outputs if s.type == "field"]
+    if not outs:
+        raise ValueError(f"field collider {c.name!r}: node {c.node!r} does not output a field")
+    f = g.evaluate(c.node, cache, frame, float(scene.settings.fps))[outs[0].name]
+    if not isinstance(f, FieldModel):
+        raise TypeError(f"field collider {c.name!r}: node {c.node!r} gave no field")
+    return part_field(f, c.part) if c.part else f
+
+
+def start_place(c: FieldCollider) -> tuple:
+    """(position, quaternion xyzw) of the field's own frame at the first frame."""
+    if c.keys:
+        return sample(AnimatedBox(c.name, (0.0, 0.0, 0.0), c.keys), 0.0)
+    return c.position, _quat_from_euler(c.rotation)
+
+
 class FieldColliderSolver:
     substeps = 0  # driven by time, not stepped
 
@@ -73,25 +99,12 @@ class FieldColliderSolver:
 
     # -- the parts' fields ------------------------------------------------------------------------------
     def _field(self, c: FieldCollider, frame: float):
-        from ..core import nodegraph as G
-        from ..fields.model import FieldModel
-        from ..fields.physical import part_field
-
-        graph = self.scene.graph
-        if c.node not in graph["nodes"]:
-            raise ValueError(f"field collider {c.name!r}: no node {c.node!r}")
-        g = G.Graph(graph)
-        outs = [s for s in g.type_of(c.node).outputs if s.type == "field"]
-        if not outs:
-            raise ValueError(f"field collider {c.name!r}: node {c.node!r} does not output a field")
-        f = g.evaluate(c.node, self._cache, frame, self.fps)[outs[0].name]
+        f = collider_field(self.scene, c, frame, self._cache)
         if self._cache_size is None:
             self._cache_size = len(self._cache)
         elif len(self._cache) > 4 * self._cache_size + 64:  # time-dependent nodes add entries every frame
             self._cache.clear()
-        if not isinstance(f, FieldModel):
-            raise TypeError(f"field collider {c.name!r}: node {c.node!r} gave no field")
-        return part_field(f, c.part) if c.part else f
+        return f
 
     def _refresh(self, frame: int) -> None:
         """Read every part's field at ``frame``; refill the volumes whose field changed."""

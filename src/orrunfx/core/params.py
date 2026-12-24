@@ -113,6 +113,8 @@ HEAT_DEFAULTS = {"material": "none", "temperature": 0.0, "ambient": 293.15, "con
 SPECS: dict[str, dict[str, ParamSpec]] = {
     "rigid_box": {
         "position": ParamSpec("Position", **_POS, help="Centre of the box at frame 0"),
+        "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
+                              help="How the box is turned at frame 0, about X, then Y, then Z"),
         "half_extents": ParamSpec("Half size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
                                   help="Half the box's width, depth and height"),
         "density": ParamSpec("Density", "kg/m³", 1.0, 50000.0, 50.0, 5000.0, 10.0, 1,

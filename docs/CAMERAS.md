@@ -190,6 +190,7 @@ these existed.
 | Motion blur: Shutter curve | `shutter_curve` | time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout | empty | Shutter Curve |
 | Motion blur: Rolling shutter | `rolling` | off, top_bottom, bottom_top, left_right, right_left | off | Rolling Shutter |
 | Motion blur: Line time | `rolling_share` | As it says | 0.1 | Rolling Shutter Duration |
+| Film: Floor | `floor` | The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows | on |  |
 | Film: See-through sky | `transparent` | The background is left out and the file says where | off | Transparent |
 | Film: See-through glass | `transparent_glass` | Glass lets the empty background show | off | Transparent Glass |
 | Film: Up to roughness | `glass_roughness` | As it says | 0.1 | Roughness Threshold |
