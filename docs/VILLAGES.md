@@ -41,6 +41,13 @@ left it, and keeps clear of it.
 output (the rest of your land is untouched, bit for bit). The *built* and *fields* outputs are maps: give *built* to Scatter Things
 as a rule and no tree grows through a roof.
 
+## In the shot
+
+*Edit buildings in the shot* on any node of a village, or *Village Mode* in the mode list, draws the plan of every building over the
+shot. Click one, or find it by name on the sidebar's Tool page, which also says why it stands there. Drag it to a new spot; **[** and
+**]** turn it by 15 degrees; **Delete** takes it out. Its age, width, depth, storeys and roof cover are on the same page, and *As it was*
+takes back everything changed by hand. The ways and the other buildings arrange round it. Each change is one undo step.
+
 ## A building
 
 A **Building** node makes one of 26 kinds for any of the peoples: doors, ceilings, stairs and furniture follow the body height.
