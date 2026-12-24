@@ -1126,6 +1126,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             if self.scene.graph is not None:
                 self.scene.graph = dict(self.scene.graph)  # the undo step keeps the graph as it was
                 _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
+                scene_objects.drop(self.scene.graph, [name])  # and its name and look
             self._invalidate()
             return {"deleted": name}
         node = self._source_node(name)
@@ -1133,6 +1134,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         def change(g: G.Graph):
             g.remove_node(node)
             _drop_props(g.data, [name, node])
+            scene_objects.drop(g.data, [name])
 
         self._edit(f"delete {name}", change)
         self.scene.joints = [j for j in self.scene.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]

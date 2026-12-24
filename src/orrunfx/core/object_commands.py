@@ -497,7 +497,7 @@ class ObjectCommands:
     def _put(self, g: G.Graph, node: str, param: str, was, now, at: float) -> None:
         """A setting's new value: keyed at the frame where it is animated, else set."""
         now = [round(float(x), 9) for x in now]
-        if np.allclose(was, now, atol=1e-12):
+        if np.allclose(was, now, rtol=0.0, atol=1e-9):
             return
         plain = g.nodes[node]["params"][param]
         vector = isinstance(plain, (list, tuple))
@@ -529,9 +529,8 @@ class ObjectCommands:
             if own is None:
                 continue
             param, comp = own
-            v = g.nodes[base]["params"][param]
-            g.set_param(base, param, float(v) * float(s[i]) if comp is None else
-                        [float(x) * (float(s[i]) if k == comp else 1.0) for k, x in enumerate(v)])
+            was = self._object_channels(g, base, param, at)
+            self._put(g, base, param, was, was * [s[i] if comp is None or k == comp else 1.0 for k in range(3)], at)
 
     def _place(self, node: str, at: float) -> dict:
         g = G.Graph(self.scene.graph)
@@ -556,7 +555,13 @@ class ObjectCommands:
             raise CommandError(f"{name} has no rotation setting")
         pts = {k: np.array(p[k], float) for k in own}
         mid = P if P is not None else (0.5 * (pts["lo"] + pts["hi"]) if "lo" in pts else pts[own[0]])
-        new: dict[str, Any] = {k: [float(x) for x in mid + d + dR @ ((v - mid) * s)] for k, v in pts.items()}
+        if "lo" in pts:  # the corners are those of the box before its turn, which goes round its middle
+            c, half = 0.5 * (pts["lo"] + pts["hi"]), 0.5 * (pts["hi"] - pts["lo"]) * np.abs(s)
+            c = mid + d + dR @ ((c - mid) * s)
+            now = {"lo": c - half, "hi": c + half}
+        else:
+            now = {k: mid + d + dR @ ((v - mid) * s) for k, v in pts.items()}
+        new: dict[str, Any] = {k: [float(x) for x in v] for k, v in now.items()}
         if turns:
             new["rotation"] = _near(_euler(dR @ _matrix(p["rotation"])), p["rotation"])
         if sizes:
@@ -638,7 +643,7 @@ class ObjectCommands:
             if object in names:
                 for e in list(g.links):  # it is simulated by the same solver
                     if e["from"] == object:
-                        g.connect(new, e["out"], e["to"], e["in"])
+                        self._wire_beside(g, new, e)
                 props = (g.data.get("props") or {}).get(object)
                 if props:
                     g.data["props"] = {**g.data["props"], new: dict(props)}
@@ -659,6 +664,19 @@ class ObjectCommands:
             self._undo[:] = undo  # one step: it goes back to before the copy
         g = self.scene.graph
         return {"id": key, "name": SO.label(g, key), "node": SO.end_of(g, key) or node}
+
+    @staticmethod
+    def _wire_beside(g: G.Graph, new: str, e: dict) -> None:
+        """Wire ``new`` in where the wire ``e`` goes, which stays: an input that takes one wire gets a Merge of both."""
+        socket = next(s for s in g.type_of(e["to"]).inputs if s.name == e["in"])
+        if not socket.multi:
+            if socket.type != "objects":
+                return
+            both = g.add_node("merge")
+            g.connect(e["from"], e["out"], both, "objects")
+            g.connect(both, g.type_of(both).outputs[0].name, e["to"], e["in"])
+            e = {**e, "to": both, "in": "objects"}
+        g.connect(new, e["out"], e["to"], e["in"])
 
     def key_object(self, object: str, frame: float, what: str = "all") -> dict:
         """Key an object's place at a frame: ``what`` is location, rotation, scale or all. One undo step."""

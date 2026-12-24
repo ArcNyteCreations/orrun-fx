@@ -274,6 +274,7 @@ class FinalRender(QObject):
     """Render Image / Render Animation for a main window: builds each frame's scene, runs the worker, reports."""
 
     progress = Signal(str)
+    refused = Signal()  # nothing was started after all
     share = Signal(str, float)  # the same words, and how much of the whole job is done (0 to 1)
     finished = Signal(dict)
     _line = Signal(str)
@@ -298,6 +299,13 @@ class FinalRender(QObject):
     def start(self, frames: list[int] | None = None, camera: str = "", take: str = "") -> bool:
         """Render the frame on screen (``frames`` None) or these cooked frames, through ``camera`` (a Camera node) or the
         scene's own choice. ``take``: a name added to the files' names. False when nothing was started."""
+        try:
+            return self._start(frames, camera, take)
+        finally:
+            if not self.busy():
+                self.refused.emit()
+
+    def _start(self, frames: list[int] | None, camera: str, take: str) -> bool:
         win = self.win
         if self.busy():
             win.notice("A render is running: Esc stops it", 4000)

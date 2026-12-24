@@ -6141,11 +6141,11 @@ class MainWindow(QMainWindow):
                 m.addAction(name, lambda key=key: self.ops.combine(key, how))
             if not others:
                 got = self.ops.current()
-                m.addAction("Pick a shape first" if got is None or not got[1] else
-                            "Add another shape first (Add > Shape)").setEnabled(False)  # fmt: skip
+                m.addAction("Pick a Shape First" if got is None or not got[1] else
+                            "Add Another Shape First (Add > Shape)").setEnabled(False)  # fmt: skip
 
         m.aboutToShow.connect(fill)
-        m.addAction("Pick a shape first").setEnabled(False)  # an empty menu does not open
+        m.addAction("Pick a Shape First").setEnabled(False)  # an empty menu does not open
         return m
 
     def rename_selected(self) -> None:
@@ -6268,6 +6268,7 @@ class MainWindow(QMainWindow):
             fr = self._final_render = FinalRender(self)
             fr.progress.connect(lambda text: self.notice(text, 0))
             fr.share.connect(self.render_panel.box.step)
+            fr.refused.connect(lambda: self.render_panel.box.done(""))
             fr.finished.connect(self._render_finished)
         return fr
 

@@ -95,8 +95,9 @@ def check_look(v) -> None:
 def sync_colliders(scene) -> None:
     """One solid Field Collider for each object that collides, always at the end of its chain (scene: the one being made)."""
     data = scene.graph
-    want = {k + COLLIDER: (r["node"], float(r["collides"])) for k, r in records(data).items()
-            if "collides" in r and r.get("node") in (data or {}).get("nodes", {})}
+    solid = {k: r for k, r in records(data).items() if "collides" in r and r.get("node") in (data or {}).get("nodes", {})}
+    parts = parents(data) if solid else {}  # what cut a hole is not solid itself: the shape with the hole is
+    want = {k + COLLIDER: (r["node"], float(r["collides"])) for k, r in solid.items() if k not in parts}
     have = {c.name: (c.node, c.friction) for c in scene.field_colliders if c.name.endswith(COLLIDER)}
     if want == have:
         return

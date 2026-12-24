@@ -298,17 +298,18 @@ class _Builder:
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
 
-    def object_material(self, name: str, own: str = "plastic") -> int | None:
+    def object_material(self, name: str, own: str = "plastic", colour=None, roughness=None) -> int | None:
         """The material of an object that was given a look (core/scene_objects.py), else None. ``own``: what it is made of
-        where the look names no material."""
+        where the look names no material, with its own ``colour`` (linear) and ``roughness``."""
         from ..core import scene_objects as SO
 
         lk = SO.look(getattr(self.shot.scene, "graph", None), name)
         if not lk:
             return None
-        colour = lk.get("colour")
-        return self.material(lk.get("material", own), colour=None if colour is None else _linear(colour),
-                             roughness=lk.get("roughness"), **({"metallic": lk["metallic"]} if "metallic" in lk else {}))
+        if "material" in lk:
+            colour = roughness = None  # another material brings its own
+        return self.material(lk.get("material", own), colour=_linear(lk["colour"]) if lk.get("colour") is not None else colour,
+                             roughness=lk.get("roughness", roughness), **({"metallic": lk["metallic"]} if "metallic" in lk else {}))
 
     def look(self, text: str, name: str, lo, hi, sizes: dict | None = None, field: bool = False, matrix=None, like: int | None = None) -> int:
         """A material with a look made of nodes for the object ``name`` between ``lo`` and ``hi``; ``like``: the material it
@@ -718,9 +719,10 @@ def _fields(b: _Builder) -> None:
                 else:
                     b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True, look=f.look)
             continue
-        mat = b.object_material(f.name)
+        own, colour = f.material or "clay", None if f.material else _linear(f.colour)
+        mat = b.object_material(f.name, own, colour, f.roughness)
         if mat is None:
-            mat = b.material(f.material or "clay", colour=None if f.material else _linear(f.colour), roughness=f.roughness)
+            mat = b.material(own, colour=colour, roughness=f.roughness)
         b.field(f.name, f.store, mat, look=f.look)
 
 

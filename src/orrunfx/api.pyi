@@ -891,14 +891,14 @@ def take_from_window(node: str) -> dict:
     """
 
 
-# --- other -----------------------------------------------------------------------------------------------
+# --- objects ---------------------------------------------------------------------------------------------
 
 def list_objects() -> dict:
     """
     Every object of the scene in the order of the list: {id, name, node (the end of its chain, for a shape), kind,
     view, render, inside (the object it is a part of)}. ``active`` is the one the tools work on.
 
-    [group: other; reads only]
+    [group: objects; reads only]
     """
 
 def add_shape(type: str, name: str | None = None, params: dict | None = None, pos: list | None = None) -> dict:
@@ -907,7 +907,7 @@ def add_shape(type: str, name: str | None = None, params: dict | None = None, po
     is any node that needs no input and makes a field or geometry (field_box, field_sphere, box_mesh...); it
     becomes the active object. ``name`` is what the list calls it. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def rename_object(object: str, name: str) -> dict:
@@ -915,14 +915,14 @@ def rename_object(object: str, name: str) -> dict:
     Give an object another name in the list. Commands go on using its id, so nothing that refers to it breaks.
     A name that is taken gets a number, as in Blender (Leg.001).
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def show_object(object: str, view: bool | None = None, render: bool | None = None) -> dict:
     """
     Show or hide an object in the view, and in the final render (None: as it is).
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def object_look(object: str, colour: list | None = None, material: str | None = None, roughness: float | None = None, metallic: float | None = None, clear: bool = False) -> dict:
@@ -931,7 +931,7 @@ def object_look(object: str, colour: list | None = None, material: str | None = 
     green, blue], 0 to 1, sRGB), ``roughness`` and ``metallic`` in place of the material's. What is left out stays;
     ``clear`` starts from nothing. With no arguments it only answers. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def object_collides(object: str, on: bool = True, friction: float | None = None) -> dict:
@@ -939,14 +939,14 @@ def object_collides(object: str, on: bool = True, friction: float | None = None)
     Whether cloth, liquid, smoke and rigid bodies stop at a shape. It follows every later change of the shape. Rigid
     bodies meet a keyed shape where it is at the first frame; the others follow it as it moves. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def activate_object(object: str) -> dict:
     """
     Make a shape the active one, which the modelling tools work on. Picking is not an edit: no undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def transform_object(object: str, move: list | None = None, turn: list | None = None, scale: Any = None, pivot: list | None = None, frame: float | None = None) -> dict:
@@ -956,7 +956,7 @@ def transform_object(object: str, move: list | None = None, turn: list | None = 
     how it is now. A shape gets one transform step that later calls go on using. On an object whose place is
     already keyed, this keys it at ``frame``. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def object_place(object: str, frame: float = 0.0) -> dict:
@@ -965,7 +965,7 @@ def object_place(object: str, frame: float = 0.0) -> dict:
     and ``scale``, with ``even`` when it scales by one number, ``keyed`` (which of them have keys) and ``base`` (the
     node that holds its size).
 
-    [group: other; reads only]
+    [group: objects; reads only]
     """
 
 def place_object(object: str, location: list | None = None, rotation: list | None = None, scale: Any = None, frame: float | None = None) -> dict:
@@ -974,7 +974,7 @@ def place_object(object: str, location: list | None = None, rotation: list | Non
     Transform does; what is left out stays. It turns and scales about its own centre. Keyed ones are keyed at
     ``frame``. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def duplicate_object(object: str, move: list | None = None) -> dict:
@@ -982,7 +982,7 @@ def duplicate_object(object: str, move: list | None = None) -> dict:
     A copy of an object, with its own steps, beside it by ``move`` [m] (none: in the same place, as in Blender,
     ready to be moved). It becomes the active one. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def combine_objects(object: str, other: str, how: str = 'cut') -> dict:
@@ -991,21 +991,21 @@ def combine_objects(object: str, other: str, how: str = 'cut') -> dict:
     become one) or "overlap" (only what is in both stays). ``object`` keeps its name, look and place; ``other`` becomes a part of
     it, listed under it, and can still be moved. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def remove_object(object: str) -> dict:
     """
     Delete an object: a simulated one, or a shape with every step that made it and that nothing else uses.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 def key_object(object: str, frame: float, what: str = 'all') -> dict:
     """
     Key an object's place at a frame: ``what`` is location, rotation, scale or all. One undo step.
 
-    [group: other; changes the scene (undoable)]
+    [group: objects; changes the scene (undoable)]
     """
 
 

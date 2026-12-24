@@ -9,12 +9,12 @@ from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPush
 
 from ..core import scene_objects as SO
 from ..core.commands import CommandError
+from .theme import TOKENS
 from .widgets import PropPanel
 
 ROWS = (("location", "Location", " m", 0.01, 4, "Where its centre is"),
         ("rotation", "Rotation", " °", 1.0, 2, "How it is turned, about X, then Y, then Z"),
         ("scale", "Scale", "", 0.01, 4, "How much bigger or smaller than its own size"))
-KEYED = "#7bd88f"
 
 
 def fill(win, key: str) -> str | None:
@@ -108,7 +108,7 @@ def _field(win, key: str, what: str, i: int | None, at: dict, unit: str, step: f
     s.setToolTip(f"{tip}\nDrag to scrub (Shift = fine)" + ("\nKeyed: a change is keyed at this frame" if what in at["keyed"] else ""))
     s.setAccessibleName(what + ("" if i is None else f" {'XYZ'[i]}"))
     if what in at["keyed"]:
-        s.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {KEYED}; }}")
+        s.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {TOKENS['state.cached']}; }}")
     was = s.value()  # as the field rounds it: leaving it alone changes nothing
 
     def commit() -> None:

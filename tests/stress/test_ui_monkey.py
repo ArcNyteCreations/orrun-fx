@@ -615,7 +615,7 @@ def a_window(r, w):
                 w.quick_start.close()
         elif r.random() < 0.6:  # the bottom arm, the sidebar, the left leg's tools and the view's own controls
             k = r.choice(["ruler", "ruler_key", "view_mode", "transport", "range", "page", "tray", "split", "hover",
-                          "tool", "mode", "axis", "nav", "width"])
+                          "tool", "mode", "mode_menu", "overlays", "side", "frame", "axis", "nav", "width"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -641,6 +641,17 @@ def a_window(r, w):
                 r.choice(list(w.stage.tool_buttons.values())).click()
             elif k == "mode":
                 w.stage.mode_actions[r.choice(["object", "edit", "sculpt"])].trigger()
+            elif k == "mode_menu":
+                w.stage.mode_btn.menu().popup(QPoint(20, 20))
+                w.stage.mode_btn.menu().close()
+            elif k == "overlays":
+                w.stage.show_btn.click()
+                if QApplication.activePopupWidget() is not None:
+                    QApplication.activePopupWidget().close()
+            elif k == "side":
+                w.stage.side_btn.click()
+            elif k == "frame":
+                w.stage.nav_buttons["frame"].click()
             elif k == "axis":
                 w.stage.axis_ball.on_axis(r.choice("xyz"), r.choice([1, -1]))
             elif k == "nav":
@@ -2383,7 +2394,7 @@ def a_scene_map(r, w):
     """The scene map (docs/plans/scene-map.md): open the Map drawer or the minimap, switch views, slice, filter,
     click, drag, wheel, fly, peek and fit, while the rest of the app goes on."""
     op = r.choice(["drawer", "minimap", "view", "slice", "find", "click", "drag", "wheel", "fly", "peek", "fit",
-                   "keys", "mini_click", "mini_open", "mini_hide", "arm", "agent"])
+                   "keys", "mini_click", "mini_open", "mini_hide", "mini_mode", "arm", "agent"])
     mp = w.map_panel
     c = mp.canvas
     if op == "drawer":
@@ -2426,6 +2437,9 @@ def a_scene_map(r, w):
         mm = w.minimap
         if op == "mini_click":
             QTest.mouseClick(mm.canvas, Qt.LeftButton, pos=rand_point(r, mm.canvas))
+        elif op == "mini_mode":
+            for b in r.sample(list(getattr(mm, "mode_buttons", {}).values()), k=1) if hasattr(mm, "mode_buttons") else []:
+                b.click()  # the Terrain bench's map card
         elif op == "mini_open":
             mm.minimap_open_btn.click()
         else:
