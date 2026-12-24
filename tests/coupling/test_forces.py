@@ -311,6 +311,20 @@ def test_smoke_follows_a_fan(vulkan):
     assert abs((d * u).sum() / d.sum() / 3.0 - 1.0) < 0.15
 
 
+def test_a_wind_leans_a_fire_that_burns_with_oxygen(vulkan):
+    """Its flames are on voxels half the size of the air's: the wind acts on the air, and they follow."""
+    def lean(*forces):
+        s = scene(*forces, gas_domains=[GasDomain("air", lo=(-0.5, -0.5, 0), hi=(0.5, 0.5, 1), voxel_size=0.025, air="fast",
+                                                  advection="conservative", subgrid="deardorff", combustion="oxygen")],
+                  gas_sources=[GasSource("bed", center=(0, 0, 0.05), size=(0.1, 0.1, 0.025), shape="box", temperature=900.0,
+                                         fire_power=20.0)])
+        g = run(s, 8).solvers["gas"].gas.cg
+        t = g.values("temperature")
+        return float((t * (g.origin[0] + (g.voxel_coords()[:, 0] + 0.5) * g.dx)).sum() / t.sum())
+
+    assert abs(lean()) < 0.03 < 0.1 < lean(wind(2.0))
+
+
 def test_what_flies_in_smoke_feels_the_wind_once(vulkan):
     """A light box in the fan's smoke and one with no smoke: the gas carries the fan's air to the first, the force to the second."""
     box = [RigidBox("b", (-0.3, 0.0, 0.5), (0.08,) * 3, density=20.0)]

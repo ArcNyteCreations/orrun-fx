@@ -32,6 +32,7 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
+from functools import partial
 from typing import Any
 
 from ..anim import keys as _K
@@ -52,7 +53,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence"),
+                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
                                 "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach", "whitecaps", "ocean_height",
@@ -61,7 +62,9 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                                 "surface_radius", "surface_smooth", "surface_detail", "flow", "flow_rate",
                                 "roughness", "map_cell", "on", "model", "rotation", "attach_to", "litres", "speed",
                                 "push_out", "inherit", "spread", "grow", "skin", "least_steps"),
-                "gas_domain": ("pad", "max_tiles", "flame_brightness"), "mpm_domain": ("kill_below", "max_blocks"),
+                "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
+                               "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
+                "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
                 "field_retopo": ("radial", "radial_axis"),
@@ -609,7 +612,7 @@ _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")
 # Measured flame temperatures of fires are 1300-1500 K (McCaffrey 1979; the 2200 K before is a premixed flame's)
 SOOT_PRESETS = {"wreckage_fire": "soot", "thruster": "soot", "explosion": "soot"}  # fuel-rich: black smoke
 FLAME_RISE = 1200.0  # K above ambient, new nodes from Gas Domain v3 / Pyro Preset v3
-_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look")},  # v1
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look", "combustion", "air")},  # v1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
@@ -655,6 +658,24 @@ def _gas_domain_v3(ctx, inputs, p):
     return _gas_domain(ctx, inputs, p, engine="simkit")
 
 
+AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates (Gas Domain v4)
+
+
+@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=4,
+      upgrade=lambda p: {**p, "combustion": "simple", "air": "full"},
+      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
+              "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"],
+              "combustion": P.SPECS["gas_domain"]["combustion"], "air": P.SPECS["gas_domain"]["air"]},
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
+                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "air": "full", "expansion": 1.0,
+                "soot": 0.2, "cooling": 0.2})
+def _gas_domain_v4(ctx, inputs, p):
+    """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
+    air and stops when the air runs out, and the soot glows by its real temperature (version 3 burned fuel anywhere it
+    was hot). Runs on the sims' Vulkan device, any GPU."""
+    return _gas_domain(ctx, inputs, p, engine="simkit")
+
+
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
 
 
@@ -690,13 +711,13 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
 def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp", subgrid: str = "none",
-                 max_temperature: float | None = None, look: str = "soot"):
+                 max_temperature: float | None = None, look: str = "soot", build=None):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
-    from ..gas.presets import build
+    from ..gas import presets
 
-    dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
+    dom, sources = (build or presets.build)(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
     dom = replace(dom, advection=advection, engine=engine, subgrid=subgrid,
                   max_temperature=dom.max_temperature if max_temperature is None else max_temperature,
                   look=SOOT_PRESETS.get(p["preset"], look))
@@ -740,6 +761,41 @@ def _pyro_preset_v4(ctx, inputs, p):
     out = _pyro_preset_v3(ctx, inputs, p)["objects"]
     b = flame_brightness(p["preset"], p["scale"])
     return {"objects": replace(out, gas_domains=tuple(replace(d, flame_brightness=b) for d in out.gas_domains))}
+
+
+# What a ready-made effect lets its user change without taking it apart (Pyro Preset v5). 1 and white leave the preset as made.
+_PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
+                                   help="How much smoke: 0 none, 2 twice the preset's. A candle smokes above 1"),
+                "strength": ParamSpec("Fire strength", "×", 0.0, 100.0, 0.1, 4.0, 0.05, 2,
+                                      help="How strongly the fire burns: more is taller. Nothing changes where nothing burns"),
+                "turbulence": ParamSpec("Turbulence", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
+                                        help="Flicker and break-up; less makes a calmer, taller flame"),
+                "speed": replace(P.SPECS["gas_domain"]["time_scale"], label="Speed"),
+                "wind": P.SPECS["gas_domain"]["wind"],
+                "brightness": ParamSpec("Flame brightness", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
+                                        help="How brightly the fire glows; it moves the same"),
+                "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
+                "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
+_PYRO_TWEAKS_OFF = {"smoke": 1.0, "strength": 1.0, "turbulence": 1.0, "speed": 1.0, "wind": (0.0, 0.0, 0.0),
+                    "brightness": 1.0, "flame_tint": (1.0, 1.0, 1.0), "smoke_color": (1.0, 1.0, 1.0)}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS},
+      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF}, version=5, upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF})
+def _pyro_preset_v5(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; change its smoke, strength, turbulence, speed, wind, colours and brightness here, or
+    replace it with Gas Domain and Gas Source nodes for the rest. Campfire, torch, candle and wreckage fire burn with
+    the oxygen they meet and glow as hot soot does (version 4 burned fuel wherever it was hot)."""
+    from ..gas.presets import REAL_FIRES, adjust, build
+
+    if p["preset"] not in REAL_FIRES:
+        out = _pyro_preset_v4(ctx, inputs, p)["objects"]
+    else:
+        out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+                           max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
+    dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
+    return {"objects": replace(out, gas_domains=(dom,), gas_sources=sources)}
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------

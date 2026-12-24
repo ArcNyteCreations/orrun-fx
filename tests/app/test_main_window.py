@@ -335,7 +335,7 @@ def test_pyro_preset_from_the_window(app, window):
     app.processEvents()
     fields = [w for w in window.params.findChildren(QLineEdit)
               if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter")]
-    assert len(fields) == 1 and fields[0].text() == ""
+    assert [f.text() for f in fields] == ["", ""]  # the preset's own, and what the source got from it
     window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
     wait(app, lambda: not window.busy)
     assert window.engine.get_param(source, "attach_to") == ""
@@ -346,6 +346,29 @@ def test_pyro_preset_from_the_window(app, window):
     wait(app, lambda: not window.busy and 1 in window.frames)
     window.select("smoke1")
     app.processEvents()
+
+
+def test_a_ready_made_fire_is_changed_from_its_own_panel(app, window):
+    """Clicking a fire (its domain or its source) shows controls that work: smoke, strength, wind and the rest."""
+    from orrunfx.app.main_window import NODE_OWNER
+
+    window.new_scene()
+    wait(app, lambda: not window.busy)
+    window.add_pyro("campfire", scale=0.25, detail=0.3)
+    wait(app, lambda: not window.busy and window.engine.sim is not None)
+    fire, bed = window.engine.scene.gas_domains[0].name, window.engine.scene.gas_sources[0].name
+    was = window.engine.scene.gas_domains[0].soot
+    for name in (fire, bed):
+        window.select(name)
+        app.processEvents()
+        smoke = window._lens_spins[(NODE_OWNER + fire, "smoke", None)]
+        assert smoke.isEnabledTo(window.params) and smoke.isVisibleTo(window.params)
+        if (name, "soot", None) in window._lens_spins:
+            assert not window._lens_spins[(name, "soot", None)].isEnabledTo(window.params)  # worked out, not set
+    smoke.setValue(3.0)
+    smoke.editingFinished.emit()
+    wait(app, lambda: not window.busy)
+    assert window.engine.scene.gas_domains[0].soot == pytest.approx(3 * was)
 
 
 def test_a_breakable_wall_from_the_node_menu_shows_its_panels_and_pieces(app, window):

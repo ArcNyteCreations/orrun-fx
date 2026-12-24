@@ -2211,6 +2211,13 @@
    "expansion": 1.2,
    "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
+   "flame_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "flame_vorticity": 0.0,
+   "gravity_scale": 1.0,
    "heat": 1600.0,
    "hi": [
     1.0,
@@ -2226,10 +2233,19 @@
    "max_steps": 8,
    "max_temperature": 2200.0,
    "max_tiles": 100000,
+   "min_steps": 1,
    "pad": 2,
    "sides": "ground",
+   "smoke_color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "smoke_opacity": 1.0,
+   "smoke_scatter": 0.3,
    "smoke_weight": 0.0,
    "soot": 0.4,
+   "time_scale": 1.0,
    "turbulence": 0.0,
    "turbulence_size": 0.25,
    "vorticity": 0.3,
@@ -2258,6 +2274,13 @@
    "expansion": 1.2,
    "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
+   "flame_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "flame_vorticity": 0.0,
+   "gravity_scale": 1.0,
    "heat": 1600.0,
    "hi": [
     1.0,
@@ -2273,10 +2296,19 @@
    "max_steps": 8,
    "max_temperature": 2200.0,
    "max_tiles": 100000,
+   "min_steps": 1,
    "pad": 2,
    "sides": "ground",
+   "smoke_color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "smoke_opacity": 1.0,
+   "smoke_scatter": 0.3,
    "smoke_weight": 0.0,
    "soot": 0.4,
+   "time_scale": 1.0,
    "turbulence": 0.0,
    "turbulence_size": 0.25,
    "vorticity": 0.3,
@@ -2305,6 +2337,13 @@
    "expansion": 1.2,
    "flame_brightness": 1.0,
    "flame_lifetime": 0.12,
+   "flame_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "flame_vorticity": 0.0,
+   "gravity_scale": 1.0,
    "heat": 1600.0,
    "hi": [
     1.0,
@@ -2321,11 +2360,87 @@
    "max_steps": 8,
    "max_temperature": 1200.0,
    "max_tiles": 100000,
+   "min_steps": 1,
    "pad": 2,
    "sides": "ground",
+   "smoke_color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "smoke_opacity": 1.0,
+   "smoke_scatter": 0.3,
    "smoke_weight": 0.0,
    "soot": 0.4,
    "subgrid": "deardorff",
+   "time_scale": 1.0,
+   "turbulence": 0.0,
+   "turbulence_size": 0.25,
+   "vorticity": 0.3,
+   "voxel_size": 0.05,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "gas_domain@4": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "advection": "conservative",
+   "air": "full",
+   "ambient": 293.15,
+   "buoyancy": 1.0,
+   "burn_rate": 8.0,
+   "cfl": 1.0,
+   "combustion": "oxygen",
+   "cooling": 0.2,
+   "dissipation": 0.0,
+   "drag": 1.0,
+   "expansion": 1.0,
+   "flame_brightness": 1.0,
+   "flame_lifetime": 0.12,
+   "flame_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "flame_vorticity": 0.0,
+   "gravity_scale": 1.0,
+   "heat": 1600.0,
+   "hi": [
+    1.0,
+    1.0,
+    3.0
+   ],
+   "ignition": 350.0,
+   "lo": [
+    -1.0,
+    -1.0,
+    0.0
+   ],
+   "look": "smoke",
+   "max_steps": 8,
+   "max_temperature": 2250.0,
+   "max_tiles": 100000,
+   "min_steps": 1,
+   "pad": 2,
+   "sides": "ground",
+   "smoke_color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "smoke_opacity": 1.0,
+   "smoke_scatter": 0.3,
+   "smoke_weight": 0.0,
+   "soot": 0.2,
+   "subgrid": "deardorff",
+   "time_scale": 1.0,
    "turbulence": 0.0,
    "turbulence_size": 0.25,
    "vorticity": 0.3,
@@ -2450,12 +2565,15 @@
    ],
    "density": 1.0,
    "end": -1,
+   "fire_power": 0.0,
    "fuel": 0.0,
    "heat_release": 0.0,
    "inflow_turbulence": 0.0,
    "mode": "max",
    "noise": 0.0,
    "noise_size": 0.25,
+   "push_out": 0.0,
+   "ride_push": 1.0,
    "shape": "sphere",
    "size": [
     0.2,
@@ -5080,6 +5198,43 @@
    ],
    "preset": "campfire",
    "scale": 1.0
+  }
+ },
+ "pyro_preset@5": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "attach_to": "",
+   "brightness": 1.0,
+   "detail": 1.0,
+   "flame_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "preset": "campfire",
+   "scale": 1.0,
+   "smoke": 1.0,
+   "smoke_color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "speed": 1.0,
+   "strength": 1.0,
+   "turbulence": 1.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
   }
  },
  "randomize@1": {
