@@ -32,6 +32,7 @@ class RenderBox(QWidget):
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(6)
+        self.bar.setStyleSheet("QProgressBar { background: rgba(255,255,255,24); border: none; } QProgressBar::chunk { background: #f5a03a; }")
         self.state = QLabel("")
         self.state.setObjectName("faint")
         self.state.setWordWrap(True)

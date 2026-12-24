@@ -37,7 +37,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
         line = QHBoxLayout()
         for w in what:
             w.setToolTip(tip)
-            line.addWidget(w, 1 if isinstance(w, (QLineEdit, QComboBox, ScrubSpinBox)) else 0)
+            line.addWidget(w, 1 if isinstance(w, (QLineEdit, QComboBox, ScrubSpinBox)) else 0, Qt.AlignmentFlag.AlignVCenter)
         grid.addLayout(line, r, 1)
 
     pick = widgets["material"] = QComboBox()
@@ -54,7 +54,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
     swatch = widgets["colour"] = QToolButton()
     swatch.setObjectName("lookSwatch")
     swatch.setAccessibleName("Colour")
-    swatch.setFixedSize(34, 20)
+    swatch.setFixedSize(34, 26)
     swatch.setCursor(Qt.PointingHandCursor)
     swatch.setStyleSheet(f"QToolButton#lookSwatch {{ background: {colour.name()}; border: 1px solid rgba(255,255,255,60); border-radius: 3px; }}")
     text = widgets["hex"] = QLineEdit(colour.name())

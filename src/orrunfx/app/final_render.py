@@ -328,6 +328,8 @@ class FinalRender(QObject):
         n = len(self.jobs)
         frame = self.jobs[min(job, n - 1)]["frame"] if n else 0
         what = f"frame {frame}" if n == 1 else f"frame {frame} ({job + 1} of {n})"
+        if job == 0 and done == 0:
+            return f"Preparing {what}. The first render after the app starts can take a few minutes"
         return f"Rendering {what}: {done} of {self.spp} samples"
 
     def _on_line(self, line: str) -> None:
@@ -412,12 +414,16 @@ class RenderSettingsDialog(QDialog):
                                        "darker). Off: no cap")
         self.clamp_i_box = self._dspin(rs.clamp_indirect, 0.0, 1.0e6, 1.0, 2, "Off",
                                        "The most light one sample takes after its first bounce (Cycles' default 10)")
-        clamp = QHBoxLayout()
-        clamp.addWidget(QLabel("Direct"))
-        clamp.addWidget(self.clamp_d_box, 1)
-        clamp.addWidget(QLabel("Indirect"))
-        clamp.addWidget(self.clamp_i_box, 1)
-        form.addRow("Clamping", clamp)
+        if embedded:  # a sidebar is narrow: one value a row, nothing cut off
+            form.addRow("Clamp direct", self.clamp_d_box)
+            form.addRow("Clamp indirect", self.clamp_i_box)
+        else:
+            clamp = QHBoxLayout()
+            clamp.addWidget(QLabel("Direct"))
+            clamp.addWidget(self.clamp_d_box, 1)
+            clamp.addWidget(QLabel("Indirect"))
+            clamp.addWidget(self.clamp_i_box, 1)
+            form.addRow("Clamping", clamp)
         self.denoise_box = QCheckBox("Denoise (Open Image Denoise; the EXR keeps the raw image too)")
         self.denoise_box.setChecked(rs.denoise)
         form.addRow("", self.denoise_box)
@@ -431,11 +437,15 @@ class RenderSettingsDialog(QDialog):
         self.shutter_box.setSingleStep(0.05)
         self.shutter_box.setValue(float(rs.shutter))
         self.shutter_box.setToolTip("How long the shutter is open, in frames (0.5 = a 180 degree film shutter)")
-        blur = QHBoxLayout()
-        blur.addWidget(self.blur_box, 1)
-        blur.addWidget(QLabel("Shutter"))
-        blur.addWidget(self.shutter_box)
-        form.addRow("", blur)
+        if embedded:
+            form.addRow("", self.blur_box)
+            form.addRow("Shutter", self.shutter_box)
+        else:
+            blur = QHBoxLayout()
+            blur.addWidget(self.blur_box, 1)
+            blur.addWidget(QLabel("Shutter"))
+            blur.addWidget(self.shutter_box)
+            form.addRow("", blur)
         self.glare_box = self._dspin(rs.glare, 0.0, 1.0, 0.05, 2, "Off",
                                      "Glare: how much light a lens spreads round very bright things (0.1 a clear lens, "
                                      "0.3 a misty one). It adds no light, so ordinary things stay as they are")
@@ -477,16 +487,20 @@ class RenderSettingsDialog(QDialog):
         self.camera_label.setObjectName("faint")
         self.camera = rs.camera
         cam_row = QHBoxLayout()
+        if embedded:
+            self.camera_label.setWordWrap(True)
+            form.addRow("Camera", self.camera_label)
         lock = QPushButton("Use This View")
         lock.setToolTip("Renders always use the viewport's camera as it is now")
         lock.clicked.connect(self._lock)
         free = QPushButton("Follow Viewport")
         free.setToolTip("Renders use the viewport's camera at the time of each render")
         free.clicked.connect(self._free)
-        cam_row.addWidget(self.camera_label, 1)
+        if not embedded:
+            cam_row.addWidget(self.camera_label, 1)
         cam_row.addWidget(lock)
         cam_row.addWidget(free)
-        form.addRow("Camera", cam_row)
+        form.addRow("" if embedded else "Camera", cam_row)
         self._show_camera()
         if embedded:
             from PySide6.QtWidgets import QAbstractSpinBox
