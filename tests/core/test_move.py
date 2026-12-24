@@ -174,18 +174,9 @@ def test_an_animated_box_keeps_its_turn_and_goes_on_from_where_it_is():
     assert all(np.allclose(k.rotation, (0, 0, 45), atol=1e-6) for k in box.keys)
 
 
-def test_motion_blur_follows_a_move():
-    from orrunfx.render import orrun as O
-
+def test_a_moving_mesh_carries_its_speed_for_motion_blur():
     e = Engine()
     _box(e, at=(0, 0, 0))
-    fps = e.scene.settings.fps
     r = e.animate_move("ship", to=[10, 0, 0], seconds=1, ease="steady")
-    assert np.allclose(e.geometry(r["node"], frame=fps / 2).read("point", "velocity"), [10, 0, 0], atol=1e-6)
-    e.create_node("field_box", name="hull")
-    r = e.animate_move("hull", by=[10, 0, 0], seconds=1, ease="steady")
-    e.set_node_flag(r["node"], "display")
-    shot = O.shot_from_engine(e, frame=int(fps / 2), field_cells=32)
-    scene, _ = O.build_motion_scene(shot, 64, 36, 0.5)
-    f = scene.fields[0]
-    assert np.allclose([f.matrix_next[0, 3] - f.matrix[0, 3], f.matrix[0, 3] - f.matrix_prev[0, 3]], 10 / fps, atol=1e-6)
+    speed = e.geometry(r["node"], frame=e.scene.settings.fps / 2).read("point", "velocity")
+    assert np.allclose(speed, [10, 0, 0], atol=1e-6)

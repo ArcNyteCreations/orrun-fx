@@ -858,8 +858,9 @@ def animate_move(name: str, to: list | None = None, by: list | None = None, star
     quart, quint, expo, circ, back, elastic or bounce, ``ease_at`` start, end or both. ``turn`` is how far it turns on
     the way [x, y, z] in degrees; ``face`` "turn" or "turn and tilt" points its ``front`` (-Y, +X, +Y, -X) the way it
     goes. ``repeat``: once, "there and back" or "again and again". ``bob`` floats it up and down by so many metres every
-    ``bob_seconds``. Call it again on the same thing to change only what you give. A camera keeps looking at its target;
-    a character slides (its legs do not walk). Simulated bodies are moved by forces instead. One undo step.
+    ``bob_seconds``. Call it again on something nodes make to change only what you give; for a
+    camera, box or character a new call takes the place of what it did from ``start_frame`` on. A camera keeps looking at its
+    target; a character slides (its legs do not walk). Simulated bodies are moved by forces instead. One undo step.
 
     [group: move; changes the scene (undoable)]
     """
@@ -5270,7 +5271,7 @@ def set_sky_time(latitude: float, longitude: float, date: str, time: str, utc_of
     """
     The real sky of a place on Earth (north and east positive) at a moment (``date`` "2026-06-21", ``time`` "21:30"
     by a clock ``utc_offset`` hours ahead of UTC, daylight saving included): Blender's physical sky with the sun in its
-    place, the real stars, and the Moon where it stood with its phase. Everything stays adjustable. ``expose`` sets the
+    place, the real stars, and the Moon where it stood with its phase. The first time it replaces the look's lamps and sweep. Everything stays adjustable. ``expose`` sets the
     exposure from the light there is. One undo step. Returns the lighting plus "sky_time" (where sun and Moon are).
 
     [group: lighting; changes the scene (undoable)]
