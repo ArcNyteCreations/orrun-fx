@@ -125,8 +125,7 @@ def gather(engine) -> dict[str, dict]:
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
                 pass
             try:
-                if hasattr(solver, "hair"):
-                    entry["hair"] = solver.hair(c.name)
+                entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None
             except Exception:  # noqa: BLE001 - hair that can't be posed isn't drawn
                 pass
             try:  # the compact store (32 bytes a splat): the GL viewport decodes its records on the GPU
