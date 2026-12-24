@@ -438,8 +438,9 @@ def _store_refs(bricks, graph) -> list[tuple[str, str, bool]]:
 
     out = [(b["store"], f"brick object {b['name']!r}", True) for b in bricks or ()]
     out += [(h, f"brick object {b['name']!r} at frame {f:g}", True) for b in bricks or () for f, h in b.get("frames", ())]
-    for nid, n in ((graph or {}).get("nodes") or {}).items():
-        if n.get("type") == "sculpt_layer":
+    nodes = (graph or {}).get("nodes")
+    for nid, n in nodes.items() if isinstance(nodes, dict) else ():  # (a hand-edited file: the scene check refuses it)
+        if isinstance(n, dict) and n.get("type") == "sculpt_layer":
             out += [(h, f"sculpt layer {nid!r}", False) for h in stored_hashes((n.get("params") or {}).get("gens"))]
     return out
 
