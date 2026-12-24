@@ -1084,7 +1084,7 @@ class MainWindow(QMainWindow):
         self.select_objects_menu.aboutToShow.connect(self._fill_select_menu)
         self.act_select_all = A("Select All", self.ops.pick_all, None, "select_set", tip="Every object shown in the view  (A)")
         self.act_select_invert = A("Invert Selection", self.ops.invert, None, "select_set", tip="What is not selected, in place of what is")
-        self.act_select_box = A("Box Select", self.ops.box.begin, None, "select_set", tip="Drag a box round what to select  (B)")
+        self.act_select_box = A("Box Select", lambda: self.ops.box.begin(), None, "select_set", tip="Drag a box round what to select  (B)")
         self.grouped_menu = filled("What Goes With It", "object_group", self.ops.fill_grouped)
         self.select_menu = menu("Select", [self.act_select_tool, self.act_select_box, self.act_select_all, self.act_select_none, self.act_select_invert,
                                            self.grouped_menu, None, self.act_select_next,
@@ -1444,6 +1444,7 @@ class MainWindow(QMainWindow):
         self.outliner.setColumnCount(3)  # name, seen in the view, seen in the render
         self.outliner.setHeaderHidden(True)
         self.outliner.setIndentation(14)
+        self.outliner.setAlternatingRowColors(True)
         self.outliner.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # Shift+click a run, Ctrl+click one more
         self.outliner.setIconSize(QSize(16, 16))
         self.outliner.header().setStretchLastSection(False)
@@ -6304,7 +6305,7 @@ class MainWindow(QMainWindow):
             it = items[o["id"]] = QTreeWidgetItem([o["name"], "", ""])
             it.setData(0, SHAPE_ROW, o["id"])
             art = "empty_axis" if self.ops.is_empty(o["id"]) else "mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh"
-            it.setIcon(0, icon(art, "geo.display"))
+            it.setIcon(0, icon("mod_mask" if o["inside"] else art, "tint.cut" if o["inside"] else "tint.shape"))
             it.setToolTip(0, "Click selects it, a double click renames it" + (f". Used by {SO.label(scene.graph, o['inside'])}" if o["inside"] else ""))
             self._set_eye(it, o["view"])
             self._set_in_render(it, o["render"])

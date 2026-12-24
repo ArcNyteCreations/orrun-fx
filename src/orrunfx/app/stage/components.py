@@ -7,13 +7,18 @@ field, Lens section and table arrive with the Lens (S2).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+import re
+from html import escape
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygon, QPolygonF, QRegion
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QWidget
+
+from shiboken6 import isValid
 
 from ..theme import MIN_TARGET, TOKENS
 from .gamma_style import caps_font, field_bed, mono_font, wants_caps
-from .glass import colour, cut_path, l_points, latch_square, paint_glass, paint_obsidian
+from .glass import colour, cut_path, l_points, latch_square, paint_glass, paint_latch, paint_obsidian
 
 SEGMENTS = ("first", "mid", "last")  # a StageButton's place in a joined strip (property "seg"); none = on its own
 
@@ -106,6 +111,79 @@ class GlassFrame(QFrame):
         """Cyan is rationed (judges r12: trims on every panel): a drawer's corner trim marks the focused drawer
         only; the rail and the title pill keep theirs."""
         return self.trim and (self.focused or self.tier != "drawer")
+
+
+_KEY = re.compile(r"\s*\(((?:(?:Ctrl|Shift|Alt)\+)*(?:[A-Z0-9/.,]|F\d+|Tab|Space|Home|Esc|Left|Right|Up|Down))\)\s*$")
+
+
+def name_and_key(name: str, tip: str) -> tuple[str, str]:
+    """What an icon is called and the key that does the same, from its name and the "(G)" its tip ends with."""
+    m = _KEY.search(tip)
+    return name, m.group(1) if m else ""
+
+
+class NameTag(QLabel):
+    """The name and key of the icon under the pointer, beside it and at once; what it does follows if the pointer
+    stays (judges, 2026-12-24: a tooltip came late and covered the next icon)."""
+
+    _one: NameTag | None = None
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setObjectName("nameTag")
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setMargin(6)
+        self.of: QWidget | None = None
+
+    @classmethod
+    def show_for(cls, b: StageButton, more: bool = False) -> None:
+        if cls._one is None or not isValid(cls._one):  # Qt may have taken it down with the windows
+            cls._one = cls()
+        cls._one._say(b, more)
+
+    @classmethod
+    def drop(cls, b: QWidget | None = None) -> None:
+        """Take the tag away (``b``: only when it is this button's)."""
+        if cls._one is not None and isValid(cls._one) and (b is None or cls._one.of is b):
+            cls._one.of = None
+            cls._one.hide()
+
+    def _say(self, b: StageButton, more: bool) -> None:
+        name, key = name_and_key(b.name(), b.toolTip())
+        words = f"<b>{escape(name)}</b>" + (f"&nbsp;&nbsp;<span style='color:{TOKENS['text.tertiary']}'>{escape(key)}</span>" if key else "")
+        tip = _KEY.sub("", b.toolTip())
+        if tip == name or tip.startswith(name + ":"):  # "Name: what it does"; a sentence that opens with the name stays whole
+            tip = tip[len(name) + 1:].strip()
+        more = more and bool(tip)
+        if more:
+            words += f"<br><span style='font-weight:400; color:{TOKENS['text.secondary']}'>{escape(tip[0].upper() + tip[1:])}</span>"
+        self.of = b
+        self.setFont(ui_font("size.sm"))
+        self.setStyleSheet(f"QLabel#nameTag {{ background: {TOKENS['glass.menu']}; color: {TOKENS['text.value']}; "
+                           f"border: 1px solid {TOKENS['rim.outer.shade']}; }}")
+        self.setWordWrap(more)
+        self.setText(words)
+        if more:
+            self.setFixedWidth(280)
+            self.setFixedHeight(self.heightForWidth(280))
+        else:
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)
+            self.adjustSize()
+        side, r = b.property("tag"), b.rect()
+        at = {"right": QPoint(r.right() + 8, (r.height() - self.height()) // 2 if not more else 0),
+              "left": QPoint(-self.width() - 8, (r.height() - self.height()) // 2 if not more else 0),
+              "above": QPoint((r.width() - self.width()) // 2, -self.height() - 8)}.get(
+                  side, QPoint((r.width() - self.width()) // 2, r.bottom() + 8))
+        at = b.mapToGlobal(at)
+        screen = b.screen().availableGeometry() if b.screen() is not None else None
+        if screen is not None:
+            at.setX(max(screen.left() + 2, min(at.x(), screen.right() - self.width() - 2)))
+            at.setY(max(screen.top() + 2, min(at.y(), screen.bottom() - self.height() - 2)))
+        self.move(at)
+        self.show()
 
 
 class StageButton(QToolButton):
@@ -238,12 +316,28 @@ class StageButton(QToolButton):
             return
         super().keyPressEvent(e)
 
+    def tagged(self) -> bool:
+        """Whether its name shows beside it at once: an icon without words on one of the bars (``tag``: which side)."""
+        return bool(self.property("tag")) and not self.text()
+
+    def event(self, e) -> bool:
+        if self.tagged():
+            if e.type() == QEvent.Type.ToolTip:
+                NameTag.show_for(self, more=True)
+                return True
+            if e.type() in (QEvent.Type.Hide, QEvent.Type.MouseButtonPress, QEvent.Type.WindowDeactivate):
+                NameTag.drop(self)
+        return super().event(e)
+
     def enterEvent(self, e) -> None:
         self.update()
+        if self.tagged():
+            NameTag.show_for(self)
         super().enterEvent(e)
 
     def leaveEvent(self, e) -> None:
         self.update()
+        NameTag.drop(self)
         super().leaveEvent(e)
 
     def paintEvent(self, _event) -> None:
@@ -273,8 +367,12 @@ class StageButton(QToolButton):
             on = down = False
         elif self.property("quiet") and not (on and self.property("tab")):
             # an icon or a word straight on the L's glass (Blender's tool column): a face only when it says something
-            if down or on or hover:
-                p.fillPath(path, _c("slab.down" if down else "latch.fill" if on else "flat.hover"))
+            if on and not down:
+                cut = _px("chamfer.button")
+                path = cut_path(r, cut)
+                paint_latch(p, path, r)
+            elif down or hover:
+                p.fillPath(path, _c("slab.down" if down else "flat.hover"))
         elif slab:
             p.fillPath(path, _c("slab.base"))
             fill, edge = "slab.fill", "slab.edge"
@@ -286,7 +384,10 @@ class StageButton(QToolButton):
                 fill, edge = "slab.hover", "slab.hover.edge"
             elif self.property("primary"):  # the one filled action in a bar (Add)
                 fill = "slab.hover"
-            p.fillPath(path, _c(fill))
+            if on and not down:
+                paint_latch(p, path, r)
+            else:
+                p.fillPath(path, _c(fill))
             top, bottom = ("slab.down.top", "slab.down.bottom") if down else ("slab.top", "slab.bottom")
             p.setPen(QPen(_c(top), 2 if down else 1))  # the top edge: lit, dark when pressed
             p.drawLine(QPointF(r.left() + cut, r.top() + 1), QPointF(r.right() - 1, r.top() + 1))
@@ -363,9 +464,16 @@ class StageButton(QToolButton):
         super().focusInEvent(e)
         if not self.text() and e.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
                                              Qt.FocusReason.ShortcutFocusReason):
+            if self.tagged():
+                NameTag.show_for(self)
+                return
             from PySide6.QtWidgets import QToolTip
 
             QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.name(), self)
+
+    def focusOutEvent(self, e) -> None:
+        NameTag.drop(self)
+        super().focusOutEvent(e)
 
     def name(self) -> str:
         """The word for this button: its text, else its accessible name, else its tooltip."""

@@ -650,6 +650,7 @@ class StageChrome(QObject):
         b.setIcon(icon(glyph, size=size))
         b.setIconSize(QSize(size, size))
         b.setProperty("quiet", True)
+        b.setProperty("tag", "below")  # its name and key show beside it at once (NameTag)
         return b
 
     def _build_main(self, on_search, menu) -> None:
@@ -711,6 +712,7 @@ class StageChrome(QObject):
         for v in VERBS:
             b = self._icon_button(VERB_ICONS[v.name], f"{v.name}: {v.tip}", v.name, checkable=True)
             b.setObjectName(f"stageVerb_{v.name}")
+            b.setProperty("tag", "right")
             b.setParent(self.main_l.leg)
             b.clicked.connect(lambda _=False, n=v.name: self.on_verb(n))
             b.hide()
@@ -730,6 +732,7 @@ class StageChrome(QObject):
         for name, (glyph, word) in ARM_ICONS.items():
             b = self._icon_button(glyph, f"{word}: {DRAWERS[name][1]}", word, checkable=True)
             b.setObjectName(f"stagePanel_{word}")
+            b.setProperty("tag", "above")
             b.clicked.connect(lambda _=False, n=name: self.on_drawer(n))
             bl.addWidget(b)
             self.drawer_buttons[name] = b
@@ -942,6 +945,7 @@ class StageChrome(QObject):
                 b = self._icon_button(t.icon, t.tip if t.tip.startswith(t.word) else f"{t.word}: {t.tip}", t.word,
                                       checkable=True)
                 b.setObjectName(f"stageTool_{t.key}")
+                b.setProperty("tag", "right")
                 b.setParent(self.main_l.leg)
                 b.clicked.connect(lambda _=False, k=t.key: self._tool(k))
                 self.tool_buttons[t.key] = b
@@ -967,7 +971,7 @@ class StageChrome(QObject):
             b.deleteLater()
         self.view_buttons = {}
         for i, (key, icon_name, word, tip) in enumerate(modes):
-            b = HudButton("", f"{word} view  (Z): {tip}", icon_name, checkable=True)
+            b = HudButton("", f"{word} view: {tip}  (Z)", icon_name, checkable=True)
             b.setAccessibleName(f"{word} view")
             b.setObjectName("stageViewMode")
             b.clicked.connect(lambda _=False, k=key: self._view_mode(k))
