@@ -28,6 +28,7 @@ def build(speak: bool = False, light: str = "golden_hour", skin_mm: float = 0.0,
     e = Engine()
     e.set_render_settings(width=1280, height=720)
     e.new_person("Girl", age=10, sex="female", tone=0.25, eyes="hazel", shirt=[0.62, 0.72, 0.76], skin_mm=skin_mm, look=look)
+    e.character_outfit("Girl", "jumper and jeans", colours={"top": [0.62, 0.72, 0.76]}, pieces={"top": {"neck": "round"}})
     e.character_hair("Girl", "bob", "light brown", {"wave": 0.35})
     e.character_motion("Girl", "stand", seconds=FRAMES / 24 + 0.5)
     e.face_blink("Girl", 0, FRAMES, at=[12, 84, 134, 171])
