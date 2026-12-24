@@ -86,6 +86,7 @@ from ..core.window_presets import WINDOWS
 from ..core.windows import LOOKS
 from ..core import scene_objects as SO
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..core.move_commands import MOVE_COMMANDS
 from ..core.object_commands import OBJECT_COMMANDS
 from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
@@ -1043,13 +1044,15 @@ class MainWindow(QMainWindow):
         self.act_turn = A("Rotate", lambda: self.ops.start("turn"), None, "tool_rotate", tip="Rotate the selection  (R)")
         self.act_scale = A("Scale", lambda: self.ops.start("scale"), None, "tool_scale", tip="Scale the selection  (S)")
         self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
+        self.act_travel = A("Move From Here To There", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
+                            tip="It follows the mouse to where it should go, and gets there over time: no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
         self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
         self.cut_menu, self.join_menu, self.overlap_menu = (
             self._combine_menu(*m) for m in (("Cut Hole With", "cut", "The picked shape loses what is inside another one"),
                                              ("Join With", "join", "The picked shape and another one become one shape"),
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
-        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, None, self.act_duplicate, self.act_rename, self.act_key,
+        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
                                            self.act_delete, None, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
@@ -5142,6 +5145,8 @@ class MainWindow(QMainWindow):
             *(Entry(m.title(), "Object", lambda m=m: m.popup(QCursor.pos()), "", m.menuAction().toolTip())
               for m in (self.cut_menu, self.join_menu, self.overlap_menu)),
             Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
+            Entry("Move from here to there", "Object", lambda: self.ops.start("move", travel=True),
+                  hint="Animate it without keys: pick where it goes and how many seconds it takes (tween, travel, fly, slide)"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
             Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
@@ -5613,7 +5618,7 @@ class MainWindow(QMainWindow):
         self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *OBJECT_COMMANDS, "create_fissure",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint",
                     "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
@@ -7714,7 +7719,10 @@ class MainWindow(QMainWindow):
                 active = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
                 try:
                     p = G.Graph(graph).params_at(node, float(self.slider.value()), scene.settings.fps)
-                    gizmos = [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
+                    from . import move_view
+
+                    gizmos = move_view.gizmos(node, t, p, active, scene.settings.fps) if t in move_view.TYPES else \
+                        [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
                 except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
                     self._log("error", f"handles: {e}", {})
         gizmos = rig or gizmos
@@ -8157,7 +8165,14 @@ class MainWindow(QMainWindow):
     def _light_gizmo(self):
         """The lamp the Lighting card has picked, as a stage handle, while the Light verb is lit; else None."""
         p = getattr(self, "lighting_panel", None)
-        if p is None or getattr(self, "_bench_verb", None) != "Light" or not p.light_name:
+        if p is None or getattr(self, "_bench_verb", None) != "Light":
+            return None
+        if p.tabs.currentWidget() is p.night_tab:  # the Night page: the picked moon
+            from .night_handles import MoonGizmo
+
+            moon = p.night_tab.moon()
+            return MoonGizmo(moon, self.viewport.camera) if moon and moon["enabled"] and self.viewport.shading in ("lit", "rendered") else None
+        if not p.light_name:
             return None
         li = next((x for x in (self.engine.scene.lighting or {}).get("lights", []) if x.get("name") == p.light_name),
                   None)
@@ -8183,7 +8198,7 @@ class MainWindow(QMainWindow):
             self.status_left.setText(f"{gizmo.node}: " + "  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
             self.viewport.update()
             return
-        self.send("set_light", name=gizmo.node, **values)
+        self.send(getattr(gizmo, "command", "set_light"), name=gizmo.node, **values)
 
     def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
         """A handle drag: preview the new values while the mouse moves, one undoable edit on release."""
@@ -8214,6 +8229,8 @@ class MainWindow(QMainWindow):
             values = H.drag(spec, p, part, **args)
             old_origin = H.describe(spec, p)["origin"]
             gizmo.desc = H.describe(spec, {**p, **values})
+            if getattr(gizmo, "way", False):  # the way and its other dots follow
+                gizmo.p.update(values)
         except (G.GraphError, H.HandleError) as e:
             self.status_left.setText(str(e))
             return

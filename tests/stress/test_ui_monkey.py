@@ -992,9 +992,24 @@ def a_benches(r, w):
                 p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
-            elif k < 0.7 and p.light_name:
+            elif k < 0.67 and p.night_tab.boxes:  # the Night page: a moon more or less, its settings, the stars
+                t = p.night_tab
+                p.tabs.setCurrentWidget(t)
+                n = r.random()
+                if n < 0.2:
+                    t.on_box.toggle()
+                elif n < 0.45:
+                    t.add_btn.click()
+                elif n < 0.6 and t.remove_btn.isEnabled():
+                    t.remove_btn.click()
+                elif n < 0.8 and t.moon():
+                    b = t.boxes[("moon", r.choice(["size", "phase", "azimuth", "elevation"]))]
+                    b.setValue(r.uniform(b.minimum(), b.maximum()))
+                else:
+                    t.stars_on.toggle()
+            elif k < 0.75 and p.light_name:
                 p.lamp_boxes["power"].setValue(r.uniform(0.0, 500.0))
-            elif k < 0.8:  # fog on or off, or thicker / thinner
+            elif k < 0.85:  # fog on or off, or thicker / thinner
                 if r.random() < 0.5 or not p.fog_box.isChecked():
                     p.fog_box.toggle()
                 else:
@@ -2204,7 +2219,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )

@@ -376,6 +376,8 @@ class LightingCommands:
 
         look, moons, i = self._moon(name)
         new = values.pop("rename", None)
+        if new and any(m.name == str(new) for j, m in enumerate(moons) if j != i):
+            raise CommandError(f"there is already a moon named {str(new)!r}")
         try:
             moons[i] = _changed(moons[i], {**values, **({"name": str(new)} if new else {})}, "moon")
         except (TypeError, ValueError) as e:

@@ -96,7 +96,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "files": ("describe_file", "import_scene", "export_scene"),
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
-    "move": ("animate_move",),  # from here to there, without keys (docs/MOVE.md)
+    "move": ("animate_move", "stop_moving"),  # from here to there, without keys (docs/MOVE.md)
     "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)

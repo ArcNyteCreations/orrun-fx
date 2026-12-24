@@ -52,8 +52,9 @@ def fill(win, key: str) -> str | None:
     b.clicked.connect(lambda: win.ops.key())
     panel.body_layout.addWidget(b)
     win.params_layout.addWidget(panel)
-    from . import look_panel
+    from . import look_panel, move_view
 
+    win.params_layout.addWidget(move_view.section(win, key))
     win.params_layout.addWidget(look_panel.panel(win, key, None))
     if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
         win.params_layout.addWidget(_physics(win, key))

@@ -42,6 +42,7 @@ class ObjectOps(QObject):
         self.win = win
         self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
+        self.travel = False  # the move is to where it goes (Move From Here To There), not of the thing itself
 
     # -- which object ---------------------------------------------------------------------------------
     @property
@@ -161,8 +162,9 @@ class ObjectOps(QObject):
     def moving(self) -> bool:
         return self.kind is not None
 
-    def start(self, kind: str, drag: bool = False) -> bool:
-        """``drag``: with a tool, the button held; letting go keeps it. Else until a click."""
+    def start(self, kind: str, drag: bool = False, travel: bool = False) -> bool:
+        """``drag``: with a tool, the button held; letting go keeps it. Else until a click. ``travel``: a move that
+        becomes a way from here to there, over time."""
         if self.moving:
             self.cancel()
         got = self.picked({"move": "move it", "turn": "rotate it", "scale": "scale it"}[kind])
@@ -170,6 +172,11 @@ class ObjectOps(QObject):
             return False
         w, v = self.win, self.win.viewport
         self.key_, self.shape = got
+        sc = w.engine.scene
+        if travel and not self.shape and got[0] not in {x.name for x in (*sc.animated_boxes, *sc.characters)}:
+            w.notice(f"{self.label(got[0])} is simulated, so the simulation decides where it goes. Push it with Add > Force, or move a "
+                     "shape instead", 6000)  # fmt: skip
+            return False
         w.stop()
         self.frame = float(w.slider.value())
         try:
@@ -182,7 +189,7 @@ class ObjectOps(QObject):
         elif kind == "turn" and "rotation" not in (self._params() or {}):
             w.notice(f"{self.label(self.key_)} has no rotation of its own yet", 5000)
             return False
-        self.kind, self.drag = kind, drag
+        self.kind, self.drag, self.travel = kind, drag, travel
         self.axis: int | None = None
         self.typed = ""
         self.nudge = np.zeros(3)
@@ -276,7 +283,8 @@ class ObjectOps(QObject):
         d, R, s, text = self.amounts()
         self.now = (d, R, s)
         typed = f"   [{self.typed}]" if self.typed else ""
-        w.notice(f"{WORDS[self.kind]} {self.label(self.key_)}   {text}{typed}   ·   click or Return keeps it, Esc or right-click "
+        word = f"Pick where {self.label(self.key_)} goes" if self.travel else f"{WORDS[self.kind]} {self.label(self.key_)}"
+        w.notice(f"{word}   {text}{typed}   ·   click or Return keeps it, Esc or right-click "
                  "cancels, X Y Z an axis, digits an amount", 600000)  # fmt: skip
         if self.shape:
             try:
@@ -303,11 +311,14 @@ class ObjectOps(QObject):
                 self.cancel()
                 self.win.notice(str(e), 6000)
                 return
-        kind, key = self.kind, self.key_
+        kind, key, travel = self.kind, self.key_, self.travel
         self._end()
         if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
             self.win._refresh_flags()
             self.win.notice("Nothing changed", 1500)
+            return
+        if travel:
+            self._send_off(key, d)
             return
         if kind == "move" and not self.shape:
             self.win.viewport.on_move(key, [float(x) for x in d])
@@ -320,6 +331,24 @@ class ObjectOps(QObject):
         self.win._graph_edit("transform_object", object=key, pivot=[float(x) for x in self.pivot], frame=self.frame, **args)
         self.win.notice(f"{ {'move': 'Moved', 'turn': 'Rotated', 'scale': 'Scaled'}[kind]} {self.label(key)}", 2500)
 
+    def _send_off(self, key: str, d) -> None:
+        """The place was picked: it goes there from the frame on screen; one that has a move already goes there instead."""
+        from ..core import move_nodes as M
+        from .move_view import carrier
+
+        w = self.win
+        move = carrier(w, key) if self.shape else None
+        place = self.pivot + d
+        if move is not None:  # the place is meant without what the floating up and down adds on this frame
+            p, fps = w._values_now(move, w.engine.get_node(move)["params"]), w.engine.scene.settings.fps
+            place = place - (M.at(p, self.frame, fps)[1] - M.at({**p, "bob": 0.0}, self.frame, fps)[1])
+        args: dict = {"to": [round(float(x), 6) for x in place]} if self.shape else {"by": [float(x) for x in d]}
+        if move is None:
+            args |= {"start_frame": self.frame, "seconds": 2.0}
+        w._graph_edit("animate_move", name=key, **args)
+        w.notice(f"{self.label(key)} goes there. Play shows it; its time and easing are in the sidebar, and the dots on its way can be "
+                 "dragged", 8000)  # fmt: skip
+
     def cancel(self) -> None:
         if not self.moving:
             return
@@ -329,7 +358,7 @@ class ObjectOps(QObject):
         self.win.notice(f"{self.label(key)} is back where it was", 2000)
 
     def _end(self) -> None:
-        self.kind = None
+        self.kind, self.travel = None, False
         self.win._preview_pending = None
         app: Any = QApplication.instance()
         app.removeEventFilter(self)
