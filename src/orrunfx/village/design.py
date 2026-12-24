@@ -223,6 +223,8 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
         deep = max(deep, walls + 2.1)
     if n:
         deep = wide
+    if bad := next((w for w in ("wing", "shed", "loft", "chimney") if change.get(w) is True and (n or K.get("gate") or K.get("open_"))), None):
+        raise ValueError(f"a {kind} can't have a {bad}")
     high = folk.storey * st.high
     storeys, z = [], float(K.get("raised", 0.0)) * f
     for i in range(up):
@@ -246,7 +248,7 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
     if roof == "flat" or battle:
         cover = "board" if cover not in ("metal",) else cover
     main = Part("main", -wide / 2, -deep / 2, wide / 2, deep / 2, storeys, roof, cover, pitch, 1 if K.get("across") else 0, st.eave if roof != "flat" else 0.0, st.verge, n, parapet=(0.55 * f + 0.35 if battle else 0.35) if roof == "flat" else 0.0)
-    main.attic = roof in ("gable", "hip") and K.get("loft") is not None and say("loft", float(K["loft"]))
+    main.attic = roof in ("gable", "hip") and (K.get("loft") is not None or change.get("loft") is True and not n) and say("loft", float(K.get("loft") or 0.0))
     d.parts.append(main)
     _plan(d, 0, K, rng, folk)
     # the front door
@@ -275,6 +277,12 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
         byre = next((r for r in d.rooms if r.use == "byre" and r.storey == 0 and r is not entry), None)
         if byre is not None:
             a = _door_at(d, byre, main, 0, door_w * 1.25, rng, 0.5)
+            front = main.holes[(0, side)][-1]
+            clear = lambda x: x - main.x0 + door_w * 0.62 < front.a - 0.35 or x - main.x0 - door_w * 0.62 > front.b + 0.35  # noqa: E731
+            if not clear(a):  # beside the front door, if the byre has a stretch of the front to itself
+                lo, hi = byre.x0 + door_w * 0.62 + 0.1, byre.x1 - door_w * 0.62 - 0.1
+                a = next((x for x in np.linspace(lo, hi, 25) if clear(x)), None) if hi > lo else None
+        if byre is not None and a is not None:
             main.holes[(0, 0)].append(Hole(a - main.x0 - door_w * 0.62, a - main.x0 + door_w * 0.62, main.storeys[0].z, main.storeys[0].z + door_h, "door", 0.0, "byre"))
             byre.doors.append((a, main.inside(0)[1], OUTSIDE))
     _add_parts(d, K, rng, say, st, folk, wealth, change)
@@ -284,6 +292,13 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
         if K.get(what):
             d.extras.append((what,))
     return d
+
+
+def unmet(d: Design, change: dict) -> list[str]:
+    """What was asked for by hand and found no room (a wing behind a stair, a loft under a flat roof)."""
+    names = {p.name for p in d.parts}
+    has = {"wing": "wing" in names, "shed": "shed" in names, "loft": any(p.attic for p in d.parts), "chimney": bool(d.hearths)}
+    return [k for k, v in has.items() if change.get(k) is True and not v]
 
 
 def _arches(st, K, wall) -> float:
@@ -467,7 +482,7 @@ def _add_parts(d: Design, K: dict, rng, say, st: Style, folk: People, wealth: fl
             sts = [Storey(s.z, s.high, s.kind, 0.7) for s in main.storeys]
             sts.append(Storey(main.eaves, folk.storey, main.storeys[-1].kind, 0.7))
             d.parts.append(Part(f"tower {len(d.parts)}", x - r, y - r, x + r, y + r, sts, "cone", "slate" if st.cover != "tile" else "tile", 58.0, 0, 0.3, 0.0, 10, floors=False))
-    if K.get("wing") and say("wing", float(K["wing"]) * (0.4 + wealth)):
+    if (K.get("wing") or change.get("wing") is True and not K.get("open_")) and say("wing", float(K.get("wing") or 0.0) * (0.4 + wealth)):
         # across the back at one end, its ridge no higher than the main one's
         deep = (main.y1 - main.y0) * rng.uniform(0.62, 0.80)
         long_ = rng.uniform(3.4, 5.2) * (0.6 + 0.4 * f)
@@ -514,7 +529,7 @@ def _add_parts(d: Design, K: dict, rng, say, st: Style, folk: People, wealth: fl
             d.parts.append(Part("tower", -s / 2 - 0.3, main.y1 - 0.1, s / 2 + 0.3, main.y1 + s + 0.5, sts, "pyramid", main.cover, 62.0, 0, 0.35, 0.0, floors=False))
         else:
             d.parts.append(Part("tower", main.x1 - 0.1, main.y0 + 0.4, main.x1 + s, main.y0 + 0.5 + s, sts, "pyramid" if st.roof != "flat" else "flat", main.cover, 58.0, 0, 0.35, 0.0, floors=False, parapet=0.4))
-    if K.get("shed") and say("shed", float(K["shed"])) and st.ground != "panel":
+    if (K.get("shed") or change.get("shed") is True and not K.get("open_")) and say("shed", float(K.get("shed") or 0.0)) and st.ground != "panel":
         # a lean-to for wood at one end, open in front
         h = min(main.storeys[0].high * 0.80, 2.05 * f)
         deep = min(main.y1 - main.y0 - 0.8, 3.0)
@@ -534,18 +549,21 @@ WARM = ("hall", "kitchen", "great hall", "taproom", "parlour", "forge", "bakehou
 
 def _hearths(d: Design, K: dict, rng, st: Style, wealth: float, change: dict) -> None:
     main = d.parts[0]
-    if change.get("chimney") is False or st.chimney == "none" or K.get("chimney") is False:
+    want = change.get("chimney") is True
+    if change.get("chimney") is False or not want and (st.chimney == "none" or K.get("chimney") is False):
         return
-    kind = st.chimney
+    kind = "stack" if want and st.chimney in ("none", "vent") else st.chimney
     if kind == "stack" and wealth < 0.18 and change.get("chimney") is not True:
         kind = "open"
     warm = [i for i, r in enumerate(d.rooms) if r.storey == 0 and r.part == 0 and r.use in WARM]
+    if not warm and want and not main.round_ and not main.posts:  # by hand: in the largest room
+        warm = [max((i for i, r in enumerate(d.rooms) if r.storey == 0 and r.part == 0), key=lambda i: d.rooms[i].area)]
     if not warm:
         return
     f = d.people.scale
     b = main.inside(0)
     most = 2 if wealth > 0.45 and len(warm) > 1 else 1
-    for i in sorted(warm, key=lambda i: WARM.index(d.rooms[i].use))[:most]:
+    for i in sorted(warm, key=lambda i: WARM.index(d.rooms[i].use) if d.rooms[i].use in WARM else 99)[:most]:
         r = d.rooms[i]
         what = {"forge": "forge", "bakehouse": "oven"}.get(r.use, kind)
         if what in ("open", "vent") or main.roof == "flat" and what not in ("forge", "oven"):

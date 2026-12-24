@@ -22,13 +22,14 @@ from ..village import roofs as VR
 from ..village import style as VS
 from ..village import town as VT
 from ..village import walls as VW
+from ..village.kit import named_rng
 from .geometry import Geometry
 from .nodegraph import GraphError, Socket
 from .scatter_nodes import box_of, box_param, flag, from_json, ground_of, num, pick, said, text, vec, whole
 from .value_geo_nodes import GEO, geo_node
 
 SETTLEMENT, BUILDINGS, VILLAGE, STYLE = Socket("people", "settlement"), Socket("buildings", "buildings"), Socket("village", "village"), Socket("style", "building_style")
-TERRAIN, SURFACE = Socket("terrain", "terrain"), Socket("surface", "geometry")
+TERRAIN = Socket("terrain", "terrain")
 AGE = {"age": num("Age", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 new, 0.2 lived in, 0.4 worn, 0.7 abandoned, 1 a ruin"), "cause": pick("Cause", VA.CAUSES, "time", "What ruined it: time rots the wood first, fire takes roof and floors and leaves the walls, an attack opens breaches"),
        "keep": text("Looked after", "", f"What is kept whole, whatever the age: {', '.join(VA.KEEP)}", 200)}  # fmt: skip
 WORK = {w: "serving" if w == "faith" else w for w in VP.WORK}  # the work, and its setting (faith is a setting of its own)
@@ -104,7 +105,6 @@ def _buildings(G, S, p, ctx):
         rules = own if p["only"] else (*[r for r in VP.RULES if r.kind not in mine], *own)
         needs = VP.what_they_build(s, rules)
         out = _keep(p["without"])
-        needs = [n for n in needs if n.kind not in out and n.name not in out]
         for k, d in enumerate(from_json(p["extra"], "the added buildings", [])):
             d = dict(d)
             if d.get("kind") not in VD.KINDS:
@@ -113,10 +113,12 @@ def _buildings(G, S, p, ctx):
             needs.append(_with(n, d))
         change = from_json(p["changes"], "the changes", {})
         known = {n.name for n in needs}
+        for name in change:  # one you changed stays when the others grow fewer
+            kind = str(name).rstrip("0123456789").strip()
+            if name not in known and kind in VD.KINDS:
+                needs.append(VP.Need(kind, "You changed it, so it stays", name, s.wealth, 0, seed=int(named_rng(s.seed, name).integers(1 << 30)), style=s.style or s.folk.style))
+        needs = [n for n in needs if n.kind not in out and n.name not in out]
         needs = [_with(n, change[n.name]) if n.name in change else n for n in needs]
-        lost = [k for k in change if k not in known]
-        if lost:
-            raise ValueError(f"no building is called {lost[0]!r} now: change its name in Changes, or take it out")
         return Buildings(s, tuple(needs), tuple(rules))
 
     return said(ctx, make)
@@ -137,6 +139,17 @@ def _with(n: VP.Need, d: dict) -> VP.Need:
     bad = [k for k in d if k not in HAND]
     if bad:
         raise ValueError(f"a building has no setting {bad[0]!r}: {', '.join((*HAND, 'pinned', 'kind', 'wealth', 'style', 'seed'))}")
+    for k, most in (("wide", 60.0), ("deep", 60.0), ("storeys", 12), ("pitch", 75.0), ("age", 1.0)):
+        if d.get(k) is not None and not (isinstance(d[k], (int, float)) and 0 <= d[k] <= most):
+            raise ValueError(f"{k} is a number from 0 to {most:g}, not {d[k]!r}")
+    for k, known in (("roof", VS.ROOFS), ("cover", VS.COVERS)):
+        if d.get(k) and d[k] not in known:
+            raise ValueError(f"there is no {k} called {d[k]!r}: {', '.join(known)}")
+    for k in ("wing", "shed", "loft", "chimney"):
+        if d.get(k) is not None:
+            if d[k] not in (True, False, "yes", "no"):
+                raise ValueError(f"{k} is true or false, not {d[k]!r}")
+            d[k] = d[k] in (True, "yes")
     return replace(n, pinned=None if pin is None else tuple(float(x) for x in (*pin, 0.0)[:3]), changes={**n.changes, **d}, **kw)
 
 
@@ -154,16 +167,16 @@ class VillageMap:
           "middle": vec("Middle", (0.0, 0.0, 0.0), "m", "Where its middle is (x, y), when Find a good spot is off", (-1000.0, 1000.0)), "find": flag("Find a good spot", True, "Looks for flat ground near water"),
           "wall": pick("Wall round it", ("as they need", "none", "palisade", "wall"), "as they need"), "fields": flag("Fields", True, "Ploughed and sown strips round it, where they farm"), "yards": flag("Yards", True, "Fenced yards behind the houses"),
           "spread": num("Room between", 1.0, 0.3, 4.0, (0.5, 2.0), help="1: the usual room between buildings"), "seed": whole("Seed", 0, 0, 2**31 - 1, (0, 1000), "Another seed, the same buildings on other spots; 0: the people's own"),
-          "flat": num("Flat ground", 0.0, 0.0, 1e5, (0.0, 2000.0), "m", "Width of flat ground to use where no terrain or surface is wired in; 0: as much as it needs", 10.0, 0), **{k: v for k, v in box_param().items() if k == "size"}},
-          geos=(BUILDINGS, TERRAIN, SURFACE), outs=(VILLAGE, Socket("land", "terrain"), Socket("built", "map"), Socket("fields", "map"), Socket("ways", "geometry")), category="village", cls="geometry", summary="streets, buildings, yards and fields")  # fmt: skip
+          "flat": num("Flat ground", 0.0, 0.0, 1e5, (0.0, 2000.0), "m", "Width of flat ground to use where no terrain is wired in; 0: as much as it needs", 10.0, 0), **{k: v for k, v in box_param().items() if k == "size"}},
+          geos=(BUILDINGS, TERRAIN), outs=(VILLAGE, Socket("land", "terrain"), Socket("built", "own_map"), Socket("fields", "own_map"), Socket("ways", "geometry")), category="village", cls="geometry", summary="streets, buildings, yards and fields")  # fmt: skip
 def _layout(G, S, p, ctx):
     """Puts every building on a spot that suits it, joins it to the others by the easiest path and levels the ground under both. 'land' is
     your terrain with that done to it; 'built' and 'fields' are maps, so that trees and grass keep off the houses."""
 
     def make():
         b = _need(ctx, G, "buildings", Buildings, "What They Build")
-        t, g = G.get("terrain"), G.get("surface")
-        if t is None and g is None:
+        t = G.get("terrain")
+        if t is None:
             half = 0.5 * p["flat"] if p["flat"] > 0 else 60.0 * math.sqrt(len(b.needs)) + 400.0
             m = (0.0, 0.0) if p["find"] else p["middle"]
             ground = Ground((m[0] - half, m[1] - half, m[0] + half, m[1] + half))
@@ -208,9 +221,7 @@ def _build_village(G, S, p, ctx):
             q = max(p["near"] / 4, 5.0)
             eye = tuple(round(v / q) * q for v in eye)
         names = {x.need.name for x in o.places}
-        inside = _keep(p["inside"])
-        if bad := [n for n in inside if n not in names]:
-            raise ValueError(f"no building is called {bad[0]!r} here")
+        inside = tuple(n for n in _keep(p["inside"]) if n in names)  # (one that is gone comes back with the people who built it)
         return VT.village(o, p["detail"], eye, p["age"], p["cause"], p["uneven"], _keep(p["keep"]), p["open"], p["fine"], p["near"], p["props"], inside, p["ground"], CACHE.at(o), furnish=p["furnished"])
 
     return said(ctx, make)
@@ -284,6 +295,8 @@ def _building(G, S, p, ctx):
     def make():
         ch = {k: p[k] for k in ("wide", "deep", "storeys", "pitch") if p[k] > 0} | {k: p[k] for k in ("roof", "cover") if p[k] != "as it comes"} | {k: p[k] == "yes" for k in ("wing", "shed", "loft", "chimney") if p[k] != "as it comes"}
         d = VD.design(p["kind"], p["people"], G.get("style") or "", p["wealth"], p["seed"], **ch)
+        if none := VD.unmet(d, ch):
+            raise ValueError(f"there is no room for a {none[0]} on this {p['kind']}: make it larger, or set {none[0]} back to as it comes")
         from ..village.build import build
         from ..village.kit import assemble, rot
 

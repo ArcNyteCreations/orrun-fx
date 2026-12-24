@@ -301,6 +301,8 @@ def ring(k: Kit, w: Wall, h: Hole, of="stone") -> None:
     s = np.concatenate([[0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
     wide = 0.075 if of == "brick" else 0.17
     n = max(5, int(s[-1] / wide) | 1)
+    if w.top is not None and (w.high(x) < y + 0.05).any():  # an arch with a gap in it does not stand
+        return
     for i in range(n):
         a = (i + 0.5) / n * s[-1]
         q = np.array([np.interp(a, s, x), np.interp(a, s, y)])

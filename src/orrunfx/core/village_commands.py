@@ -74,6 +74,7 @@ class VillageCommands:
         who = {"people": people, "count": count, "size": size, "seed": int(seed), **({k: float((work or {}).get(w, 0.0)) for w, k in SETTING.items()} if work else {}), **(settings or {})}
         who = _params("village_people", who, "Village People")
         made: dict = {}
+        beside = None if on is not None or middle else self._beside(count)
 
         def change(g):
             def add(type_, base, params, row=0):
@@ -84,6 +85,10 @@ class VillageCommands:
             src = None
             if on is not None or any(n["type"].startswith("terrain") for n in g.nodes.values()):
                 src, out, into = _ground_in(g, on)
+                if into != "terrain":
+                    raise _refuse(f"a village levels the land it stands on, so it needs a terrain, and {src!r} is a surface. Name a terrain in 'on', or leave 'on' out for flat ground")
+                while (nxt := next((ln["to"] for ln in g.links if ln["from"] == src and ln["out"] == out and g.nodes[ln["to"]]["type"] == "village_layout"), None)) is not None:
+                    src, out = nxt, "land"  # another village stands on it: go on from the land as that one left it
                 pos = g.nodes[src].get("pos") or [0.0, 0.0]
                 x, y = float(pos[0]) + 220.0, float(pos[1]) + 200.0
             else:
@@ -95,7 +100,8 @@ class VillageCommands:
                 _wire(g, made["style"], "style", made["people"], "style")
             made["buildings"] = add("village_buildings", base + "_buildings", {})
             _wire(g, made["people"], "people", made["buildings"], "people")
-            at = {"find": False, "middle": [float(middle[0]), float(middle[1]), 0.0]} if middle else {"find": True}
+            spot = [float(middle[0]), float(middle[1])] if middle else beside if src is None else None
+            at = {"find": False, "middle": [*spot, 0.0]} if spot else {"find": True}
             made["layout"] = add("village_layout", base + "_layout", at)
             _wire(g, made["buildings"], "buildings", made["layout"], "buildings")
             if src is not None:
@@ -118,6 +124,17 @@ class VillageCommands:
 
         self._edit(f"build a {size}", change)
         return {"nodes": made, **self.village_read(made["village"])}
+
+    def _beside(self, count: int) -> list[float] | None:
+        """On flat ground: a middle that is clear of the villages that stand there already."""
+        g = self.scene.graph
+        links = {(ln["to"], ln["in"]) for ln in g["links"]}
+        right = None
+        for k, n in g["nodes"].items():
+            if n["type"] == "village_layout" and (k, "terrain") not in links and (k, "buildings") in links:
+                o = self._cooked_value(k, "village")
+                right = max(o.box[2], o.box[2] if right is None else right[0]), o.centre[1]
+        return None if right is None else [right[0] + 12.0 * float(count) ** 0.5 + 140.0, right[1]]
 
     def _village_of(self, node: str) -> tuple[str, str, str]:
         """(people, buildings, layout) behind any node of a village."""
@@ -157,7 +174,7 @@ class VillageCommands:
         """Change who lives in a village and see it built anew: any setting of Village People by name, such as {"count": 300, "threat":
         0.8, "mining": 1}. Buildings you pinned or changed stay as you made them. ``node``: any node of the village."""
         who, _what, _layout = self._village_of(node)
-        if who is None or self.scene.graph["nodes"][who]["type"] != "village_people":
+        if not who or self.scene.graph["nodes"][who]["type"] != "village_people":
             raise _refuse("this village has no Village People node")
         if not isinstance(settings, dict) or not settings:
             raise _refuse("settings is a dict: {name: value}")
@@ -168,7 +185,10 @@ class VillageCommands:
                 g.set_param(who, k, v)
 
         self._edit("change who lives there", change)
-        return self.village_read(node)
+        now = self.village_read(node)
+        names = {b["name"] for b in now["buildings"]}
+        inside = [x.strip() for n in self.scene.graph["nodes"].values() if n["type"] == "village_build" for x in str(n["params"].get("inside") or "").split(",") if x.strip()]
+        return {**now, **({"no_longer_inside": gone} if (gone := [x for x in inside if x not in names]) else {})}
 
     def building_change(self, node: str, building: str, settings: dict | None = None, at: list | None = None, turn: float | None = None, remove: bool = False) -> dict:
         """Change one building of a village by its name (village_read lists them). ``settings``: wide, deep, storeys, roof, cover, pitch,
@@ -210,11 +230,24 @@ class VillageCommands:
             if not np.isfinite([*xy, t]).all():
                 raise _refuse("at is [x, y] in metres and turn is degrees")
             mine["pinned"] = [*xy, t]
+        from ..village.design import KINDS, design, unmet
+        from ..village.people import Need
+        from .village_nodes import _with
+
+        kind = str(mine.get("kind") or (place or {}).get("kind") or building.rstrip("0123456789").strip())
+        try:  # what can't be built is refused now, not when the village is drawn
+            n = _with(Need(kind, "", building, 0.5), mine) if kind in KINDS else None
+            if n is not None:
+                design(n.kind, "human", n.style or "", n.wealth, 1, **{k: v for k, v in n.changes.items() if k != "age"})
+        except (ValueError, TypeError) as e:
+            raise _refuse(str(e)) from None
         ch[building] = mine
         if not mine:
             ch.pop(building)
         self._edit(f"change {building}", lambda g: g.set_param(what, "changes", json.dumps(ch) if ch else ""))
-        return {"building": building, "changes": mine, "now": next((b for b in self.village_read(layout)["buildings"] if b["name"] == building), None)}
+        stands = next((p for p in self._cooked_value(layout, "village").places if p.need.name == building), None)
+        none = unmet(stands.design, stands.need.changes) if stands is not None else []
+        return {"building": building, "changes": mine, **({"no_room_for": none} if none else {}), "now": next((b for b in self.village_read(layout)["buildings"] if b["name"] == building), None)}
 
     def building_add(self, kind: str = "cottage", people: str = "human", at: list | None = None, turn: float = 0.0, age: float = 0.0, cause: str = "time", style: str | None = None, seed: int = 1, detail: str = "village",
                      settings: dict | None = None, name: str | None = None) -> dict:  # fmt: skip

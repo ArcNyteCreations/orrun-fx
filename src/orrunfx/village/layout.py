@@ -227,9 +227,10 @@ class _Land:
         xs, ys = self.x0 + (np.arange(0, self.nx + k, k) + 0.5) * c, self.y0 + (np.arange(0, self.ny + k, k) + 0.5) * c
         X, Y = np.meshgrid(xs, ys)
         P, _, know = ground.at(X.ravel(), Y.ravel())
-        from scipy.ndimage import zoom
+        from ..terrain.fmath import bilinear
 
-        up = lambda a: zoom(np.asarray(a, float).reshape(X.shape), k, order=1)[: self.ny, : self.nx] if k > 1 else np.asarray(a, float).reshape(X.shape)[: self.ny, : self.nx]  # noqa: E731
+        U, V = np.meshgrid(np.arange(self.nx) / k, np.arange(self.ny) / k)
+        up = lambda a: bilinear(np.asarray(a, float).reshape(X.shape), U, V)  # noqa: E731
         z = np.nan_to_num(P[:, 2].reshape(X.shape), nan=float(np.nanmin(P[:, 2])))
         gy, gx = np.gradient(z, k * c)
         self.z, self.slope = up(z), up(np.hypot(gx, gy))
@@ -243,6 +244,8 @@ class _Land:
         self.occ = np.where(self.wet, WET, FREE).astype(np.uint8)
         off = ~np.isfinite(up(P[:, 2].reshape(X.shape)))
         self.occ[off] = WET
+        for q, _r in _levelled(ground):  # what another village built on
+            self.mark(q, WET, (FREE,))
 
     def ij(self, x, y):
         i = ((np.asarray(x, float) - self.x0) / self.c).astype(np.int64)
@@ -407,6 +410,17 @@ def _evenly(P, step):
 
 
 # -- placing ----------------------------------------------------------------------------------------------------------------------
+def _levelled(ground) -> list:
+    """(corners, reach) of every pad that is levelled in this land already."""
+    out = []
+    for f in getattr(getattr(ground, "t", None), "features", ()) or ():
+        if f.get("kind") == "grading":
+            for cx, cy, t, hx, hy, _z, soft in f["pads"]:
+                q = np.array([[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]) + np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * soft
+                out.append((q @ np.array([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]]) + (cx, cy), math.hypot(hx, hy)))
+    return out
+
+
 def _middle(ground, half) -> tuple[float, float]:
     """A good spot to found a place: flat, near water but not in it, not far from the middle of the land."""
     x0, y0, x1, y1 = ground.box
@@ -425,7 +439,12 @@ def _middle(ground, half) -> tuple[float, float]:
     wet = uniform_filter((know.get("under_water", np.zeros(X.size)).reshape(X.shape) > 0.02) * 1.0, w, mode="nearest")
     near = np.exp(-know["to_water"].reshape(X.shape) / (1.5 * half)) if "to_water" in know else 0 * X
     far = np.hypot(X - 0.5 * (x0 + x1), Y - 0.5 * (y0 + y1)) / max(x1 - x0, 1)
-    k = int(np.argmin(steep * 9 + 5 * wet - 0.6 * near + 0.5 * far))
+    cost = steep * 9 + 5 * wet - 0.6 * near + 0.5 * far
+    if taken := _levelled(ground):
+        from scipy.spatial import KDTree
+
+        cost = cost + 50.0 * (KDTree([q.mean(0) for q, _r in taken]).query(np.column_stack([X.ravel(), Y.ravel()]))[0].reshape(X.shape) < 1.35 * half + 20.0)
+    k = int(np.argmin(cost))
     return float(X.ravel()[k]), float(Y.ravel()[k])
 
 
@@ -485,6 +504,9 @@ def layout(s: Settlement, ground, needs: list[Need] | None = None, centre=None, 
             places.append(got)
     out = Layout(s, places, net.ways, centre, square, R, (L.x0, L.y0, L.x0 + L.nx * L.c, L.y0 + L.ny * L.c), left_out=left, style=STYLES[s.style or s.folk.style] if isinstance(s.style, str) else s.style)
     out.square_z = zc
+    for p in places:  # what stands on the open middle stands at its height
+        if square and np.abs(p.corners(0.0) - centre).min(0).max() < 0.62 * square + 0.5:
+            p.z = zc
     out.ground = lambda x, y: ground.at(np.asarray(x, float), np.asarray(y, float))[0][:, 2]
     if yards:
         _yards(out, L, crowd, rng)
@@ -863,44 +885,70 @@ def _yards(out: Layout, L: _Land, crowd, rng) -> None:
 
 
 def _circuit(out: Layout, L: _Land, kind: str) -> Circuit | None:
-    from scipy.spatial import ConvexHull
-
     c = np.array(out.centre)
     Q = [p.corners(0.0, p.yard and (p.yard[0], p.design.box()[1], p.yard[2], p.yard[3])) for p in out.places]
     r = np.array([np.hypot(*(q - c).T).max() for q in Q])
     out_side = np.array([p.need.kind in ("mill",) or p.need.kind in ("barn", "farmhouse") and x > 0.9 * out.radius for p, x in zip(out.places, r, strict=True)])
     lim = np.percentile(r[~out_side], 97) + 1 if (~out_side).sum() > 80 else np.inf
     pts = np.concatenate([q for q, x, o in zip(Q, r, out_side, strict=True) if x <= lim and not o] or Q)
-    H = pts[ConvexHull(pts).vertices]
-    gap = 6.5 if kind == "palisade" else 9.0
-    # the hull pushed out, then as evenly spaced points round it, a little drawn in between
-    a = np.linspace(0, 2 * np.pi, 25)[:-1]
-    fat = (H[:, None] + gap * np.column_stack([np.cos(a), np.sin(a)])[None]).reshape(-1, 2)
-    H = fat[ConvexHull(fat).vertices]
-    step = 11.0 if kind == "palisade" else 24.0
-    ring = np.vstack([H, H[:1]])
-    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))])
-    n = max(8, int(d[-1] / step))
-    s = np.linspace(0, d[-1], n + 1)[:-1]
-    P = np.column_stack([np.interp(s, d, ring[:, k]) for k in range(2)])
-    gates = []
-    for w in out.ways:
-        if w.to != "out":
-            continue
+    for _ in range(8):  # a building the wall would run through is taken in
+        P = _round(pts, kind)
+        cut = [q for q in Q if _touches(P, q, 1.6 if kind == "palisade" else 3.0)]
+        if not cut:
+            break
+        pts = np.concatenate([pts, *cut])
+    n = len(P)
+    least = 0.6 if kind == "palisade" else 1.2
+    gates: list = []
+    for w in sorted(out.ways, key=lambda w: (w.to != "out", -w.width)):  # a gate wherever a way goes through
         q = w.points[:, :2]
         for k in range(n):
             a, b = P[k], P[(k + 1) % n]
-            hit = _cross(q, a, b)
-            if hit is not None:
+            for x, y in _cross(q, a, b):
                 u = (b - a) / math.dist(a, b)
-                gates.append((*hit, *u, w.width + (0.6 if kind == "palisade" else 1.2)))
-                break
+                wide = w.width + least
+                for i, g in enumerate(gates):
+                    d = math.dist(g[:2], (x, y))
+                    if d < 0.5 * (g[4] + wide) + (0.6 if kind == "palisade" else 7.0):  # two that close share one
+                        if kind == "palisade" and d + 0.5 * wide > 0.5 * g[4]:
+                            m = 0.5 * (d + 0.5 * wide - 0.5 * g[4])
+                            f = m / max(d, 1e-9)
+                            gates[i] = (g[0] + (x - g[0]) * f, g[1] + (y - g[1]) * f, g[2], g[3], g[4] + 2 * m)
+                        break
+                else:
+                    gates.append((x, y, *u, wide))
     wet = L.read(L.wet, P[:, 0], P[:, 1], 1.0) > 0.5
     return Circuit(P, kind, gates, wet)
 
 
-def _cross(q, a, b):
-    """Where a line of points first crosses a stretch."""
+def _round(pts, kind: str) -> np.ndarray:
+    """A line round these places, a few metres off, as evenly spaced points."""
+    from scipy.spatial import ConvexHull
+
+    H = pts[ConvexHull(pts).vertices]
+    gap = 6.5 if kind == "palisade" else 9.0
+    a = np.linspace(0, 2 * np.pi, 25)[:-1]
+    fat = (H[:, None] + gap * np.column_stack([np.cos(a), np.sin(a)])[None]).reshape(-1, 2)
+    H = fat[ConvexHull(fat).vertices]
+    ring = np.vstack([H, H[:1]])
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))])
+    s = np.linspace(0, d[-1], max(8, int(d[-1] / (11.0 if kind == "palisade" else 24.0))) + 1)[:-1]
+    return np.column_stack([np.interp(s, d, ring[:, k]) for k in range(2)])
+
+
+def _touches(line, q, room: float) -> bool:
+    """Whether a closed line comes within ``room`` metres of a four-sided figure."""
+    u, v = q[1] - q[0], q[3] - q[0]
+    a, b = np.linalg.norm(u), np.linalg.norm(v)
+    A, B = line, np.roll(line, -1, 0)
+    t = np.linspace(0, 1, 25)[None, :, None]
+    S = (A[:, None] + (B - A)[:, None] * t).reshape(-1, 2) - q.mean(0)
+    return bool(((np.abs(S @ u) / a < a / 2 + room) & (np.abs(S @ v) / b < b / 2 + room)).any())
+
+
+def _cross(q, a, b) -> list[tuple[float, float]]:
+    """Where a line of points crosses a stretch."""
+    out = []
     u = b - a
     s = (q[:, 0] - a[0]) * u[1] - (q[:, 1] - a[1]) * u[0]
     for i in np.flatnonzero(s[:-1] * s[1:] < 0):
@@ -908,8 +956,8 @@ def _cross(q, a, b):
         x = q[i] + t * (q[i + 1] - q[i])
         f = (x - a) @ u / (u @ u)
         if 0 <= f <= 1:
-            return float(x[0]), float(x[1])
-    return None
+            out.append((float(x[0]), float(x[1])))
+    return out
 
 
 def _fields(out: Layout, L: _Land, farm: float, rng) -> None:

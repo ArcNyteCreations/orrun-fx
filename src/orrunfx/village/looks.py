@@ -277,14 +277,14 @@ def street(paved=""):
     c = V.mix(turf, mud, worn) * (1.0 - 0.45 * wet)
     h = V.mix(tex.w, grain.w * 0.5 + 0.3 * noise(p * 9.0, 4.0), worn)
     if paved:
-        size, joint, round_ = (0.17, 0.10, 0.42) if paved == "cobbles" else (0.62, 0.028, 0.07)
+        size, joint, round_ = (0.105, 0.12, 0.42) if paved == "cobbles" else (0.62, 0.028, 0.07)
         q = p * (1.0 / size)
         gap = V.native("voedge", 1, (3, 0), vec(q.x, q.y, 0.5, 0.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(0.8))
         own_ = V.native("voronoi", 4, (3, 0, 0, 0, 1), vec(q.x, q.y, 0.5, 0.0), V.const(1.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(0.0), V.const(0.5), V.const(0.8)).x
         laid = smooth(0.35, 0.60, attr("laid", 1) + 0.5 * (noise(p * 1.3, 4.0, 0.6) - 0.5))
         body = smooth(joint * 0.4, joint, gap) * laid
         rock = _pic("rock", vec(p.x / 0.7 + own_ * 5.0, p.y / 0.7 + own_ * 3.0))
-        stone_ = vec(0.215, 0.200, 0.175) * (0.65 + 0.6 * own_) * (0.55 + 0.45 * rgb(rock) / GREY)
+        stone_ = vec(0.165, 0.152, 0.132) * (0.65 + 0.6 * own_) * (0.55 + 0.45 * rgb(rock) / GREY)
         c = V.mix(c, stone_ * (1.0 - 0.35 * wet), body)
         h = h * (1.0 - body) * 0.3 + body * (0.5 + 0.35 * smooth(0.0, round_, gap) + 0.12 * rock.w + 0.10 * own_)
         return surface(f"village ground, {paved}", c, V.mix(V.const(0.95), V.const(0.40), f("max", wet, body * 0.55)), bumped(h, V.const(1.0), V.const(0.030 if paved == "cobbles" else 0.020), n), 0.3)

@@ -57,7 +57,8 @@ def village(o: Layout, level="by distance", eye=None, age=0.0, cause="time", une
         else:
             lv = level
         rng = named_rng(o.s.seed, p.need.name, "age")
-        a = float(np.clip(p.need.changes.get("age", age + uneven * age * (1 - age) * 2.0 * (rng.random() - 0.5) * 2), 0, 1)) if age > 0 else 0.0
+        own = p.need.changes.get("age")
+        a = float(np.clip(own if own is not None else age + uneven * age * (1 - age) * 2.0 * (rng.random() - 0.5) * 2, 0, 1))
         a = round(a * 16) / 16 if len(o.places) > 60 else a
         b = made(p, lv, a, cause, o.s.seed, keep, fine, cache, furnish)
         if b.hinges and openness > 0 and a < 0.6:

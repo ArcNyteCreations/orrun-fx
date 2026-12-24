@@ -9479,8 +9479,7 @@
  "village_layout@1": {
   "inputs": [
    "buildings",
-   "terrain",
-   "surface"
+   "terrain"
   ],
   "outputs": [
    "village",

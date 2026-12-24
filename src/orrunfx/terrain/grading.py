@@ -83,6 +83,8 @@ def graded(f: dict, x, y, h) -> np.ndarray:
         total[i] += w3
     on = total > 0
     H[on] = was[on] + best[on] * (want[on] / total[on] - was[on])
+    was = H.copy()
+    best, want, total = np.zeros(len(X)), np.zeros(len(X)), np.zeros(len(X))  # as with paths: on a pad its own height counts, between two both
     for cx, cy, turn, hx, hy, z, soft in f.get("pads", ()):
         r = float(np.hypot(hx, hy) + soft)
         if cx - r > hi[0] or cx + r < lo[0] or cy - r > hi[1] or cy + r < lo[1]:
@@ -92,7 +94,12 @@ def graded(f: dict, x, y, h) -> np.ndarray:
         dx, dy = X[i] - cx, Y[i] - cy
         e = np.hypot(np.maximum(np.abs(dx * c + dy * s) - hx, 0), np.maximum(np.abs(-dx * s + dy * c) - hy, 0))
         w = 1.0 - smooth(e / max(soft, 0.05))
-        H[i] += w * (z - H[i])
+        near_ = w / (e + 0.02) ** 3
+        best[i] = np.maximum(best[i], w)
+        want[i] += near_ * z
+        total[i] += near_
+    on = total > 0
+    H[on] = was[on] + best[on] * (want[on] / total[on] - was[on])
     return H.reshape(shape)
 
 

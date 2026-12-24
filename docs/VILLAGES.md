@@ -28,7 +28,13 @@ any of it aged into a ruin. Code: `src/orrunfx/village/` (what is built), `src/o
 **Build Village** makes the geometry. A change in one step reaches the later ones, and what you pinned stays where it is:
 `building_change(node, "house 2", at=[60, 12], turn=90)` moves a house, and the paths and the others arrange round it.
 
+A building you changed stays when the rest of the village shrinks. `building_change` refuses what can't be built, and says when a
+wing, lean-to, loft or chimney found no room.
+
 `village_read(node)` says what stands where and why, what found no room, and the steepest path.
+
+A village stands on a terrain or on flat ground, not on a mesh. A second one on the same terrain goes on from the land as the first
+left it, and keeps clear of it.
 
 **On a terrain** the layout levels a pad under each house and a bed under each street. The levelled land comes out of the *land*
 output (the rest of your land is untouched, bit for bit). The *built* and *fields* outputs are maps: give *built* to Scatter Things

@@ -201,7 +201,7 @@ def test_a_pinned_building_stays_where_it_was_put():
 
 def test_a_threatened_place_has_a_wall_with_a_gate_on_every_road():
     o = Y.layout(P.Settlement(count=150, threat=0.8), FLAT)
-    assert o.circuit.kind == "palisade" and len(o.circuit.gates) == sum(w.to == "out" for w in o.ways)
+    assert o.circuit.kind == "palisade" and len(o.circuit.gates) >= sum(w.to == "out" for w in o.ways)
     assert Y.layout(P.Settlement(count=150, threat=0.0), FLAT).circuit is None
 
 
@@ -324,3 +324,127 @@ def _cast(wp):
         hit[i] = wp.where(q.result, q.t, -1.0)
 
     return cast
+
+
+# -- what the review of 2026-12-24 found -------------------------------------------------------------------------------------------
+def test_a_village_goes_on_land_with_plants_and_a_second_one_beside_it():
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 128, "cell": 12.0, "steps": 10, "uplift": 0.1, "seed": 4})
+    plants = e.plants_add("oak", on="land")["nodes"]["plants"]
+    a = e.village_add(count=30, on="land", name="a")
+    links = e.scene.graph["links"]
+    assert any(ln["to"] == plants and ln["from"] == a["nodes"]["layout"] for ln in links)
+    assert a["nodes"]["clear"] in e.scene.graph["nodes"]
+    e.set_node_param(plants, "reach", 30.0) if "reach" in e.scene.graph["nodes"][plants]["params"] else None
+    from orrunfx.terrain.watch import shown_node
+
+    assert shown_node(e.scene.graph) == a["nodes"]["layout"]
+    b = e.village_add(count=30, on="land", name="b")
+    assert np.hypot(*np.subtract(a["middle"], b["middle"])) > a["radius"] + b["radius"]
+    assert any(ln["from"] == a["nodes"]["layout"] and ln["out"] == "land" and ln["to"] == b["nodes"]["layout"] for ln in e.scene.graph["links"])
+
+
+def test_two_villages_on_flat_ground_stand_apart_and_a_mesh_is_refused():
+    e = Engine()
+    a, b = e.village_add(count=30), e.village_add(count=30)
+    assert np.hypot(*np.subtract(a["middle"], b["middle"])) > a["radius"] + b["radius"] + 50
+    e.create_node("grid", "floor", {})
+    before = dict(e.scene.graph["nodes"])
+    with pytest.raises(CommandError, match="needs a terrain"):
+        e.village_add(count=30, on="floor")
+    assert e.scene.graph["nodes"] == before
+
+
+def test_what_was_changed_by_hand_is_kept_checked_and_taken_out():
+    e = Engine()
+    v = e.village_add(count=60, seed=4)["nodes"]
+    names = lambda: [b["name"] for b in e.village_read(v["village"])["buildings"]]  # noqa: E731
+    last = [n for n in names() if n.startswith("cottage")][-1]
+    e.set_node_param(v["village"], "detail", "far")
+    e.set_node_param(v["village"], "inside", "hut 1, " + last)
+    new = e.geometry(v["village"]).count("point")
+    e.building_change(v["village"], last, {"age": 1.0})
+    assert e.geometry(v["village"]).count("point") != new  # the village is new, this one is a ruin
+    e.village_set(v["village"], {"count": 12})
+    assert last in names() and e.geometry(v["village"]).count("point")
+    for bad in ({"roof": "dome"}, {"cover": "cheese"}, {"wide": -3}, {"pitch": float("nan")}, {"wing": 7}):
+        with pytest.raises(CommandError):
+            e.building_change(v["village"], last, bad)
+    e.set_node_param(v["buildings"], "extra", '[{"kind": "watchtower", "name": "old tower"}]')
+    assert "old tower" in names()
+    e.building_change(v["village"], "old tower", remove=True)
+    assert "old tower" not in names()
+    e.delete_node(v["people"])
+    with pytest.raises(CommandError, match="no Village People"):
+        e.village_set(v["layout"], {"count": 60})
+
+
+def test_packed_houses_on_a_slope_stand_level():
+    class Slope(Ground):
+        def at(self, x, y):
+            P, N, know = super().at(x, y)
+            P[:, 2] = 0.15 * np.asarray(x)
+            return P, N, know
+
+    o = Y.layout(P.Settlement(size="town", count=600), Slope((-1500, -1500, 1500, 1500)))
+    off = [np.abs(o.height(*p.corners(-0.25).T) - p.z).max() for p in o.places]
+    assert max(off) < 0.05
+
+
+def test_heights_are_read_where_they_are():
+    class Slope(Ground):
+        def at(self, x, y):
+            P, N, know = super().at(x, y)
+            P[:, 2] = 0.1 * np.asarray(x)
+            return P, N, know
+
+    L = Y._Land(Slope((-2000, -2000, 2000, 2000)), (0.0, 0.0), 1000.0)
+    x = np.array([-900.0, 0.0, 400.0, 950.0])
+    assert np.allclose(L.read(L.z, x, 0 * x), 0.1 * x, atol=0.1 * L.c)
+
+
+@pytest.mark.parametrize("kw", [dict(count=150, threat=0.8), dict(count=150, threat=0.8, seed=5), dict(size="town", count=900, threat=0.5)])
+def test_the_wall_misses_every_house_and_has_a_gate_on_every_way(kw):
+    o = Y.layout(P.Settlement(**kw), FLAT)
+    line = o.circuit.line
+    ring = np.vstack([line, line[:1]])
+    assert not [p.need.name for p in o.places if Y._touches(line, p.corners(0.0), 0.5)]
+    for w in o.ways:
+        for a, b in zip(ring[:-1], ring[1:], strict=True):
+            for x, y in Y._cross(w.points[:, :2], a, b):
+                reach = 0.0 if o.circuit.kind == "palisade" else 7.0
+                assert any(np.hypot(g[0] - x, g[1] - y) <= 0.5 * g[4] + reach for g in o.circuit.gates), w.to
+
+
+@pytest.mark.parametrize("kind,people,style", [("house", "dwarf", ""), ("manor", "dwarf", ""), ("temple", "human", "stone and slate")])
+def test_no_arch_hangs_over_a_fallen_wall(kind, people, style):
+    for seed in (1, 2, 3):
+        d = D.design(kind, people, style, 0.5, seed)
+        assert floating(build(d, "village", A.wear(d, 1.0, "time", seed))) == []
+
+
+def test_wing_shed_loft_and_chimney_are_made_or_refused():
+    got: dict = {}
+    for kind in D.KINDS:
+        if kind == "well":
+            continue
+        for what in ("wing", "shed", "loft", "chimney"):
+            for people in ("human", "dwarf"):
+                try:
+                    d = D.design(kind, people, seed=2, **{what: True})
+                except ValueError as e:
+                    assert "can't have" in str(e)
+                    continue
+                made = {"wing": any(p.name == "wing" for p in d.parts), "shed": any(p.name == "shed" for p in d.parts), "loft": d.parts[0].attic, "chimney": bool(d.hearths)}
+                assert D.unmet(d, {what: True}) == ([] if made[what] else [what])
+                got.setdefault((kind, what), []).append(made[what])
+                assert D.reachable(d) == set(range(len(d.rooms))), (kind, what, people)
+    print({k for k, v in got.items() if not any(v)})
+    assert all(any(got[("cottage", w)]) for w in ("wing", "shed", "loft", "chimney")) and any(got[("barn", "chimney")])
+
+
+def test_a_deep_barn_has_two_doors_apart():
+    for seed in range(12):
+        for size in (dict(wide=7, deep=12), dict(deep=14)):
+            front = sorted(((h.a, h.b) for h in D.design("barn", seed=seed, **size).parts[0].holes[(0, 0)] if h.kind == "door"))
+            assert all(a[1] < b[0] for a, b in zip(front, front[1:], strict=False))
