@@ -40,6 +40,7 @@ def _apart(g: G.Graph, node: str) -> bool:
 def _roots(engine, names: list[str]) -> tuple[list[str], list[str], list[str]]:
     """The asked for names as (nodes, scene objects, brick objects)."""
     from ..core import nets as N
+    from ..core import scene_objects as SO
 
     scene = engine.scene
     graph = scene.graph or {"nodes": {}, "links": []}
@@ -49,6 +50,8 @@ def _roots(engine, names: list[str]) -> tuple[list[str], list[str], list[str]]:
     for n in dict.fromkeys(names):
         if n in bricks:
             stores.append(n)
+        elif (end := SO.end_of(graph, n)) is not None:  # an object: with every step up to its last
+            nodes.append(end)
         elif n in graph["nodes"]:
             nodes.append(n)
         elif n in N.nets(graph):
@@ -203,6 +206,11 @@ def capture(engine, names: list[str], files: Path) -> tuple[dict, list[str]]:
     props = {k: v for k, v in dict(graph.get("props") or {}).items() if _belongs(k, objects | set(keep))}
     if props:
         data["props"] = copy.deepcopy(props)
+        on = {n for k, p in props.items() if p.get("parent") or p.get("parent_later") or p.get("parent_inverse")
+              for n in (k, p.get("parent"), *(r.get("parent") for r in p.get("parent_later") or ()))}
+        recs = {k: copy.deepcopy(r) for k, r in (graph.get("objects") or {}).items() if k in on and r.get("node") in keep}
+        if recs:  # what hangs on something, and what it hangs on, are known by these
+            data["records"] = recs
     data["roots"] = [n for n in dict.fromkeys(names)]
     box = _bounds(engine, g, objects | set(stores), ends)
     if box:
@@ -260,6 +268,32 @@ def _new_name(name: str, names: dict[str, str]) -> str:
         if head in names:
             return names[head] + sep + tail
     return name
+
+
+def _rehang(p: dict, names: dict[str, str], by) -> None:
+    """What an object of the asset hangs on, after the renames and the move ``by``; when that did not come along it lets go."""
+    from ..core.attach import KEYS, rigid
+
+    rows = [p, *(p.get("parent_later") or ())]
+    if any(r.get("parent") and _new_name(r["parent"], names) == r["parent"] and r["parent"] not in names for r in rows):
+        for k in KEYS:
+            p.pop(k, None)
+        return
+    if p.get("parent_later"):
+        p["parent_later"] = [dict(r) for r in p["parent_later"]]
+    there, back = rigid(np.asarray(by, float)), rigid(-np.asarray(by, float))
+    for r in [p, *(p.get("parent_later") or ())]:
+        offset = np.array(r["parent_inverse"], float).reshape(4, 4) if r.get("parent_inverse") else np.eye(4)
+        if r.get("parent"):  # its parent was moved as well as itself: once is enough
+            r["parent"] = _new_name(r["parent"], names)
+            offset = offset @ back
+        elif r.get("parent_inverse"):
+            offset = there @ offset @ back
+        else:
+            continue
+        r["parent_inverse"] = [] if np.allclose(offset, np.eye(4), atol=1e-12) else [float(v) for v in offset.reshape(-1)]
+        if not r["parent_inverse"]:
+            r.pop("parent_inverse")
 
 
 def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[tuple[str, str], str]:
@@ -390,7 +424,19 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
             if show in names:
                 k = names[show]
                 g.data["display"] = next((t for (n, o), t in moved.items() if n == k and _outs(g, k)[o] in MOVER), k)
+        from ..core import scene_objects as SO
+
+        for k, r in (data.get("records") or {}).items():
+            node = names.get(r["node"])
+            if node is None:
+                continue
+            node = next((t for (n, _o), t in moved.items() if n == node), node)
+            names.setdefault(k, _free(taken, k))
+            SO.put(g.data, names[k], **{**r, "node": node, "label": SO.fresh_label(g.data, r.get("label") or k)})
         props = {_new_name(k, names): v for k, v in (data.get("props") or {}).items()}
+        props = copy.deepcopy(props)
+        for p in props.values():
+            _rehang(p, names, [0.0] * 3 if still else by)
         if props:
             g.data["props"] = {**(g.data.get("props") or {}), **copy.deepcopy(props)}
         note_use(g, [names[n] for n in data.get("roots") or () if n in names] or list(names.values())[:1])

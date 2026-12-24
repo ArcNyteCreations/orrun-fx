@@ -1165,7 +1165,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._lines(CUBE_EDGES * s + c, (r, g, b, 0.7))
 
     def _outline_selected(self) -> None:
-        """One line round the selected object, whatever it is made of: it is drawn alone into a mask of its own, and the
+        """A line round what is selected, whatever it is made of: that is drawn alone into a mask of its own, and the
         mask's edge goes over the shot (judges, 2026-12-24: boxes had brackets, other shapes had nothing)."""
         names = self.outlined
         if not names or self.plain:
@@ -1179,30 +1179,34 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.end()
         R.begin(enc, *self._mask)
         R._viewport = view
-        self._alone, self.shading, self._film, self._mesh_state = names, "solid", None, State()
+        self.shading, self._film, self._mesh_state = "solid", None, State()
+        bare: frozenset = frozenset()  # what draws nothing
         try:
-            if self.show_bodies:
-                self._draw_boxes()
-                self._draw_pieces()
-                self._draw_sheets()
-            self._draw_characters({"mesh"}, surfels=False)
-            self._draw_cloth()
-            self._draw_mpm_surfaces()
-            traced = self.traced_field()
-            for lv in (traced, *self.overlay_object_fields):
-                if lv is not None and lv.node in names:
-                    self._trace(lv, (1.0, 1.0, 1.0), "geo")
-            for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
-                if m is not None and m.label in names and len(m.tris):
-                    self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
+            for self._alone in self.outlined_each:
+                before = R.draws
+                if self.show_bodies:
+                    self._draw_boxes()
+                    self._draw_pieces()
+                    self._draw_sheets()
+                self._draw_characters({"mesh"}, surfels=False)
+                self._draw_cloth()
+                self._draw_mpm_surfaces()
+                traced = self.traced_field()
+                for lv in (traced, *self.overlay_object_fields):
+                    if lv is not None and lv.node in self._alone:
+                        self._trace(lv, (1.0, 1.0, 1.0), "geo")
+                for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
+                    if m is not None and m.label in self._alone and len(m.tris):
+                        self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
+                if R.draws == before:
+                    bare |= self._alone
         finally:
             self._alone, self.shading, self._film, self._mpm_lives, self._mesh_state = None, mode, film, lives, state
             R.end()
-            drew = R.draws > 0
             R.begin(enc, col, nrm, dep, load=True)
             R._viewport = view
-        self.unlined = frozenset() if drew else names
-        if self.unlined:
+        self.unlined = bare
+        if bare == names:
             return
         line, key = colour(str(TOKENS["sel.outline"])), sel_colour("sel.keyline")
         R.fullscreen("outline", State(blend=True, depth_test=False, depth_write=False, normals=False), {"OutlineIn": {

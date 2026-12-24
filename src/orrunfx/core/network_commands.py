@@ -53,7 +53,7 @@ class NetworkEditCommands:
     def delete_nodes(self, nodes: list) -> dict:
         """Delete several nodes and their wires in one undo step."""
         names = _names(nodes, "nodes")
-        self._edit(f"delete {len(names)} nodes", lambda g: NE.delete_nodes(g, names))
+        self._delete_nodes_letting_go(f"delete {len(names)} nodes", lambda g: NE.delete_nodes(g, names))
         return {"deleted": names}
 
     def insert_node(self, node: str, source: str, output: str, target: str, input: str,

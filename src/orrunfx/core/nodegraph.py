@@ -1545,7 +1545,13 @@ class Graph:
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
-        return any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values())
+        if any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values()):
+            return True
+        if not self.data.get("props"):
+            return False
+        from .attach import moves
+
+        return moves(self, node_id)  # it is carried by something that moves
 
     def connect(self, source: str, output: str, target: str, input: str, mode: str | None = None) -> dict:
         out, inp = self.type_of(source).output(output), self.type_of(target).input(input)
@@ -1668,6 +1674,14 @@ class Graph:
         from .scene_objects import check as check_objects
 
         check_objects(self.data)
+        if self.data.get("props"):
+            from .attach import check as check_attached
+
+            check_attached(self.data)
+        if "sets" in self.data:
+            from .groups import check as check_groups
+
+            check_groups(self.data)
         check(self.data)  # network boxes, sticky notes and wire dots (drawing aids: they never cook)
         if "nets" in self.data:
             from . import nets as N
@@ -2213,7 +2227,8 @@ def _split_ref(ref: str, g: Graph) -> tuple[str, str]:
     for i in range(len(parts) - 1, 0, -1):
         node = ".".join(parts[:i])
         if node in g.nodes:
-            return node, ".".join(parts[i:])
+            own = node + "::own"  # an attached shape in the graph of a picture: its settings are on the step under it (core/attach.py)
+            return own if own in g.nodes else node, ".".join(parts[i:])
     raise GraphError(f'ch("{ref}"): no node {parts[0]!r}; nodes are {sorted(g.nodes)}')
 
 

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from . import move_nodes as M
+from . import attach as AT
 from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
@@ -59,6 +60,10 @@ class ObjectCommands:
     _edit: Any
     _find: Any
     _snap: Any
+    _as_one: Any
+    _let_go: Any
+    motion: Any
+    own_space: Any
     _undo: Any
     _redo: Any
     field: Any
@@ -227,6 +232,8 @@ class ObjectCommands:
         mu = (0.5 if was is None else was) if friction is None else _check(V.check_number, friction, "friction", 0.0, 2.0)
         now = float(mu) if on else None
         if on:
+            if not AT.known_before(self.scene, self.scene.graph, key):
+                raise CommandError(f"{SO.label(self.scene.graph, key)} hangs on something the simulation moves, so nothing can stop at it")
             outs = [s.type for s in G.type_for(self.scene.graph["nodes"][node]).outputs]
             if "field" not in outs:
                 raise CommandError(f"{SO.label(self.scene.graph, key)} is a mesh, and only field shapes can collide so far. Use a shape "
@@ -253,7 +260,10 @@ class ObjectCommands:
         return {"id": key, "node": node}
 
     def remove_object(self, object: str) -> dict:
-        """Delete an object: a simulated one, or a shape with every step that made it and that nothing else uses."""
+        """Delete an object: a simulated one, or a shape with every step that made it and that nothing else uses. What hangs on
+        it stays where it is at the first frame."""
+        from .commands import _drop_props
+
         if object in self.scene.object_names():
             out = self.delete_object(object)
             if object in SO.records(self.scene.graph):  # its name went with it
@@ -261,10 +271,15 @@ class ObjectCommands:
                 SO.drop(self.scene.graph, [object])
             return out
         key, node = self._shape(object)
+        if AT.children(self.scene.graph, key):
+            with self._as_one(f"delete {SO.label(self.scene.graph, key)}"):
+                self._drop_children(key)
+                return self.remove_object(key)
         gone = self._own_nodes(node)
 
         def change(g: G.Graph) -> None:
             SO.drop(g.data, [key])
+            _drop_props(g.data, [key])
             shown = g.data.get("display") in gone
             for k in gone:
                 g.remove_node(k)
@@ -303,7 +318,7 @@ class ObjectCommands:
             raise CommandError("scale is not 0")
         at = 0.0 if frame is None else float(frame)
         if object in self.scene.object_names():
-            return self._transform_simulated(object, d, dR, s, None if pivot is None else _vec(pivot, "pivot"))
+            return self.move_simulated(object, d, dR, s, None if pivot is None else _vec(pivot, "pivot"), at)
         P = None if pivot is None else _vec(pivot, "pivot")
         end = self._edit(*self.transform_change(object, d, dR, s, P, at))
         key = SO.of_node(self.scene.graph, end) or end
@@ -328,6 +343,7 @@ class ObjectCommands:
         if kind == "field" and not even:
             self._stretchable(node, s)  # refuses with the reason
         P = self._middle(carrier or node, at) if P is None else P
+        d, dR, P = self._inward(key, d, dR, P, at)
         turned, sized = not np.allclose(dR, np.eye(3)), not np.allclose(s, 1.0)
         word = "scale" if sized else "rotate" if turned else "move"
 
@@ -392,6 +408,43 @@ class ObjectCommands:
         g.connect(new, g.type_of(new).outputs[0].name, carrier, link["in"])
         return new
 
+    def _inward(self, key: str, d, dR, P, at: float):
+        """A step in the world, in the space of what carries an object: (move, turn, pivot)."""
+        if not AT.stages((self.scene.graph.get("props") or {}).get(key)) or key in self.own_space:
+            return d, dR, P
+        F = AT.Places(self.scene.graph, self.scene, at, self.motion).carried(key)
+        back = np.linalg.inv(F)
+        R = AT.split(F)[1]
+        P2 = None if P is None else back[:3, :3] @ np.asarray(P, float) + back[:3, 3]
+        return back[:3, :3] @ np.asarray(d, float), R.T @ np.asarray(dR, float) @ R, P2
+
+    def move_simulated(self, name: str, d, dR, s, P, at: float = 0.0) -> dict:
+        """transform_object of a simulated object, about its own middle when ``P`` is None."""
+        return self._transform_simulated(name, *self._inward(name, d, dR, P, at)[:2], s, self._inward(name, d, dR, P, at)[2])
+
+    def _drop_children(self, key: str) -> None:
+        """Let go of an object that is about to be deleted, in every stage of what hangs on it."""
+        from ..scene import object_props as OP
+
+        for k in AT.children(self.scene.graph, key):
+            p = (self.scene.graph.get("props") or {}).get(k, {})
+            st = AT.stages(p)
+            if all(s.parent in ("", key) for s in st) and len(st) == 1:
+                self._let_go([k], True, 0.0)
+                continue
+            new = [{**{a: b for a, b in r.items() if a == "frame" or a in AT.KEYS}} for r in [{**p, "frame": 0.0}, *p.get("parent_later", ())]]
+            for r in new:
+                if r.get("parent") == key:
+                    f = float(r["frame"])
+                    F = AT.Places(self.scene.graph, self.scene, f, self.motion).carried(k)
+                    for a in AT.KEYS:
+                        r.pop(a, None)
+                    r["parent_inverse"] = [float(v) for v in F.reshape(-1)]
+                r.pop("parent_later", None)
+            base = {a: new[0].get(a) for a in AT.KEYS}
+            rest = {**base, "parent_later": new[1:]}
+            self._edit("let go", lambda g, k=k, rest=rest: OP.apply(g.data, k, "shape", rest))
+
     def object_middle(self, object: str, frame: float = 0.0) -> list[float]:
         """The middle of a shape at a frame: what it turns and scales about. For the UI."""
         return [float(x) for x in self._middle(self._shape(object)[1], frame)]
@@ -418,8 +471,10 @@ class ObjectCommands:
         else:
             geo = self.geometry(node, frame=frame)
             box = None if geo is None else geo.bounds()
-            if box is None:
-                return np.zeros(3)
+            if box is None:  # an empty: where it is
+                key = SO.of_node(self.scene.graph, node)
+                where = AT.Places(self.scene.graph, self.scene, frame, self.motion)
+                return (where.carried(key or node) @ AT.own_place(self.scene.graph, node, frame, self.scene.settings.fps))[:3, 3]
             lo, hi = box
         m = 0.5 * (np.asarray(lo, float) + np.asarray(hi, float))
         return np.where(np.isfinite(m) & (np.abs(m) < 1e5), m, 0.0)
@@ -431,20 +486,11 @@ class ObjectCommands:
 
     def _base(self, node: str) -> str:
         """The shape an object's chain starts from: back along each step's first input."""
-        return self._chain(node)[-1]
+        return AT.base_of(self.scene.graph, node)
 
     def _chain(self, node: str) -> list[str]:
         """``node`` and the steps before it, back along each step's first input to the shape it starts from."""
-        links = self.scene.graph["links"]
-        way = [node]
-        while True:
-            t = G.type_for(self.scene.graph["nodes"][node])
-            order = {s.name: i for i, s in enumerate(t.inputs)}
-            wires = sorted((order.get(e["in"], 99), e["from"]) for e in links if e["to"] == node)
-            if not wires or wires[0][1] in way:
-                return way
-            node = wires[0][1]
-            way.append(node)
+        return AT.chain(self.scene.graph, node)
 
     def _origin(self, node: str, at: float) -> np.ndarray:
         """The point an object is placed by, before its transform step: the centre of the shape it starts from."""
@@ -734,6 +780,9 @@ class ObjectCommands:
             k = SO.fresh(g.data, new)
             SO.put(g.data, k, node=new, label=text, look=SO.look(g.data, end) or None,
                    collides=SO.records(g.data).get(SO.of_node(g.data, end) or "", {}).get("collides"))
+            props = (g.data.get("props") or {}).get(SO.of_node(g.data, end))
+            if props:  # it hangs on the same thing and is in the same groups
+                g.data["props"] = {**g.data["props"], k: dict(props)}
             g.data["display"] = new
             return k, new
 

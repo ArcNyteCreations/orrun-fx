@@ -96,7 +96,7 @@ def test_the_selected_object_is_outlined(app, w, kind):
         w.set_shading(shading)
         assert lined(w) > 200, shading
     w.set_shading("solid")
-    w.viewport.set_outlined(())
+    w.viewport.set_outlined()
     w.viewport.selected = None
     assert lined(w) < drawn / 10, "nothing selected, no line"
 
@@ -143,3 +143,23 @@ def test_pictures_have_no_line(app, w):
         assert lined(w) == 0
     finally:
         w.viewport.plain = False
+
+
+def test_several_are_outlined_and_only_water_keeps_its_brackets(app, w):
+    w.send("new_scene")
+    w.send("create_object", name="water", kind="fluid_block")
+    w.send("create_object", name="crate", kind="rigid_box", position=[3.0, 0.0, 1.0])
+    w.send("add_shape", type="field_sphere", name="Ball", params={"center": [-3.0, 0.0, 1.0]})
+    rest(app, w)
+    ball = next(o["id"] for o in w.engine.list_objects()["objects"] if o["name"] == "Ball")
+    pick(app, w, "crate")
+    w.viewport.frame_all()
+    rest(app, w)
+    one = lined(w)
+    w.ops.set_picked(["water", "crate", ball])
+    rest(app, w)
+    w._stage_sync()
+    assert lined(w) > 1.3 * one, "round the ball too"
+    assert w.viewport.unlined == {"water"}
+    w.sel_layer.sync()
+    assert len(w.sel_layer.marks.rects) == 1

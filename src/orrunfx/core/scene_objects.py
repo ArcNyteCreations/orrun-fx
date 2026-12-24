@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from . import groups
+
 KEY = "objects"
 SHOWN = ("field", "geometry", "objects")
 FIELDS = {"node", "label", "view", "render", "look", "collides"}
@@ -207,14 +209,15 @@ def shown(data: dict, what: str = "view") -> list[str]:
     not a part of another. When the displayed node is a step of an object, it stands in for that object."""
     here = of_node(data, data.get("display"))
     inside = parents(data)
+    off = groups.off(data, what)
     return [r["node"] for k, r in records(data).items()
-            if r.get("node") in data["nodes"] and k != here and k not in inside and r.get(what, True)]
+            if r.get("node") in data["nodes"] and k != here and k not in inside and k not in off and r.get(what, True)]
 
 
 def display_shown(data: dict, what: str = "view") -> bool:
     """Whether the displayed node itself is drawn: not when its object is switched off."""
     here = of_node(data, data.get("display"))
-    return here is None or bool(records(data)[here].get(what, True))
+    return here is None or bool(records(data)[here].get(what, True)) and groups.lets(data, here, what)
 
 
 def adopt(g, node: str | None) -> str | None:
@@ -269,6 +272,8 @@ def follow(old: dict | None, g) -> None:
             out[k] = {**r, "node": heir}
         else:
             out.pop(k)
+            if k in (data.get("props") or {}):  # its small settings go with it
+                data["props"] = {a: b for a, b in data["props"].items() if a != k}
     if now is not None and now != was and now in g.nodes and not any(r.get("node") == now for r in out.values()):
         up = upstream(data, now)
         mine = [k for k, r in out.items() if r.get("node") in up]

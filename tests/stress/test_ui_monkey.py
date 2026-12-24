@@ -2638,6 +2638,52 @@ def a_match_points(r, w):
         mw.close()
 
 
+def a_several_objects(r, w):
+    """Pick several, attach, detach and group them by the menus and the list, and move them together."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtWidgets import QMenu
+
+    o = w.ops
+    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot"])
+    keys = o.seen()
+    if op == "all":
+        w.act_select_all.trigger()
+    elif op == "some" and keys:
+        for k in r.sample(keys, min(3, len(keys))):
+            o.toggle(k)
+    elif op == "invert":
+        w.act_select_invert.trigger()
+    elif op == "box":
+        w.act_select_box.trigger()
+        o.box.end()
+        x, y = r.randrange(max(1, w.viewport.width())), r.randrange(max(1, w.viewport.height()))
+        o.box.take(QRectF(x, y, 300, 200), r.choice([Qt.NoModifier, Qt.ShiftModifier, Qt.ControlModifier]))
+    elif op in ("grouped", "attach", "detach", "group", "pivot"):
+        m = QMenu(w)
+        {"grouped": o.fill_grouped, "attach": o.fill_attach, "detach": o.fill_detach, "group": o.fill_group, "pivot": o.fill_pivot}[op](m)
+        acts, todo = [], [m]
+        while todo:
+            for a in todo.pop().actions():
+                if a.menu():
+                    todo.append(a.menu())
+                elif a.isEnabled() and not a.isSeparator():
+                    acts.append(a)
+        if acts:
+            r.choice(acts).trigger()
+        m.deleteLater()
+    elif op == "row":
+        rows = [it for it in w._list_rows() if it.flags() & Qt.ItemIsSelectable]
+        for it in r.sample(rows, min(2, len(rows))):
+            it.setSelected(not it.isSelected())
+    elif op == "move" and o.several():
+        if o.start(r.choice(["move", "turn", "scale"])):
+            r.choice([o.finish, o.cancel])()
+    elif op == "copy" and 0 < len(o.several()) < 5 and len(keys) < 12:
+        o.duplicate()
+    elif op == "empty" and len(keys) < 12:
+        w.act_add_empty.trigger()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -2656,6 +2702,7 @@ ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
+ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 
