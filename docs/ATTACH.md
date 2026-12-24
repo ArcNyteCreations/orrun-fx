@@ -27,6 +27,9 @@ picking something up in the middle of a shot, and Alt+P, "Detach From Frame N On
 - The sidebar's Relations has the same settings: what it is on, which joint or points of a mesh, and whether it takes the location, the rotation and the scale.
 - Shapes, empties, cameras, lamps, forces, smoke sources and keyed boxes can be attached. A rigid box, cloth, a liquid or a character cannot:
   the simulation moves those, and the message says what to do instead. Everything can be attached *to*.
+- With the Light tools open and a lamp picked, Ctrl+P and Alt+P are about that lamp. What is on a camera moves and turns with it.
+- A change in the sidebar's Relations is for the stretch of the shot on show, up to the next pick-up or put-down.
+- A force or smoke source on a tumbling rigid box follows both its place and its turn. Taps can only ride on a box, by their own Ride On setting.
 - An empty (Add > Empty) is a point no render shows. With objects picked, it is put in their middle and they are attached to it.
 - A shape on something simulated is where that thing was simulated to be, so simulate the shot first.
 - While an attached object is edited, sculpted or painted, it is shown at its own place. Its drag handles are hidden while what it is on is
