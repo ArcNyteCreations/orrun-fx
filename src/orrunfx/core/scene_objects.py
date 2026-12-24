@@ -13,6 +13,7 @@ shows that node alone, exactly as before.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 KEY = "objects"
@@ -59,6 +60,46 @@ def drop(data: dict, keys: Iterable[str]) -> None:
 
 def label(data: dict | None, key: str) -> str:
     return records(data).get(key, {}).get("label") or key
+
+
+# what the app adds to an id for the steps it makes itself (after a number anything counts: field_box1_cut_place)
+_STEP = ("place|cut|join|overlap|path|end|lens|focus|field|rocks|liquid|layers|bevels?|cage|edit|op|paint|part|piece|pose|quads|rig|"
+         "sculpt|skin|slot|solid|solver|trim")  # fmt: skip
+
+
+def _made_name(node: str) -> re.Match | None:
+    """The match of an id the app made up (field_box1, field_box1_cut_place), None for a name somebody typed (force_left)."""
+    from .nodegraph import NODE_TYPES
+
+    m = re.fullmatch(r"([a-z][a-z0-9_]*?)(\d+)(_.*)?", node) or re.fullmatch(rf"([a-z][a-z0-9_]*?)()((?:_(?:{_STEP})\d*)*)", node)
+    return m if m is not None and m.group(1) in NODE_TYPES else None
+
+
+def node_name(data: dict | None, node: str) -> str:
+    """What to call a node on screen: the shape an object starts from has the object's name, a step has its kind (Cut,
+    Transform), and a node whose id somebody typed keeps it. Ids stay for expressions and commands."""
+    from .nodegraph import type_for
+
+    rec = records(data).get(node, {})
+    if rec.get("label"):
+        return rec["label"]
+    n = ((data or {}).get("nodes") or {}).get(node)
+    made = _made_name(node)
+    if n is None or made is None:
+        return node
+    number = "" if made.group(3) or made.group(2) in ("", "1") else f" {made.group(2)}"  # two of a kind stay two names
+    return type_for(n).label.removeprefix("Field ") + number
+
+
+def shown_name(data: dict | None, key: str) -> str:
+    """What to call an object, or a node of one, on screen: the object's name, and the step when it is one inside it."""
+    if data is None or key not in (data.get("nodes") or {}):
+        return label(data, key)
+    owner = of_node(data, key)
+    if owner is None:
+        return node_name(data, key)
+    whole = records(data)[owner].get("label") or node_name(data, owner)
+    return whole if key in (owner, end_of(data, owner)) else f"{whole} · {node_name(data, key)}"
 
 
 def look(data: dict | None, name: str | None) -> dict:
@@ -286,4 +327,4 @@ def check(data: dict) -> None:
 
 
 __all__ = ["KEY", "LOOK_MATERIALS", "MAX_LABEL", "adopt", "check", "check_look", "display_shown", "drop", "end_of", "follow", "fresh", "fresh_label", "label", "look", "looks",
-           "of_node", "parents", "put", "records", "shown", "sync_colliders", "upstream"]
+           "node_name", "of_node", "parents", "put", "records", "shown", "shown_name", "sync_colliders", "upstream"]
