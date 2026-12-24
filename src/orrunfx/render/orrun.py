@@ -615,6 +615,10 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False
     for j, (part, kind, store, shell) in enumerate(parts):
+        if kind == "cloth":
+            pts, normals = creased(*shell)
+            b.mesh(f"{name}.{part}", pts, np.arange(len(pts)).reshape(-1, 3), b.material("cotton", colour=store), normals=normals)
+            continue
         if kind == "skin":  # a weak coat: a body lit by one hard lamp looked like plastic under the scans' stronger one
             mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(), name=f"{name}.{part}",
                                     bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.05, coat_roughness=0.5,
@@ -631,6 +635,23 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
             _scan_hair(b, store, np.eye(4), shell)
         b._grow(shell.posed_shell)
     return True
+
+
+def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray]:
+    """(points, normals) a triangle corner: smooth across the sheet, sharp where it folds more than ``degrees``."""
+    import scipy.sparse as sp
+
+    p, t = np.asarray(points, np.float64), np.asarray(tris, np.int64)
+    flat = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    unit = flat / np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-30)
+    n = 3 * len(t)
+    at = sp.csr_matrix((np.ones(n), (np.arange(n), t.ravel())), (n, len(p)))
+    near = (at @ at.T).tocoo()  # corners at one point
+    same = np.einsum("ij,ij->i", unit[near.row // 3], unit[near.col // 3]) >= np.cos(np.radians(degrees))
+    i, j = near.row[same], near.col[same] // 3
+    out = np.stack([np.bincount(i, flat[j, k], n) for k in range(3)], 1)
+    size = np.linalg.norm(out, axis=1, keepdims=True)
+    return p[t].reshape(-1, 3), np.where(size > 1e-30, out / np.maximum(size, 1e-30), unit.repeat(3, 0))
 
 
 def _posed_strands(strands, shell) -> None:
