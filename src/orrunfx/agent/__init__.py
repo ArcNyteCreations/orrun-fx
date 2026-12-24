@@ -105,6 +105,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
     "render": ("get_render_settings", "set_render_settings", "render_final"),
+    # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
+    "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion", "list_face_expressions",
+               "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
+               "character_stop_saying"),
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),

@@ -5,6 +5,7 @@ the hair and the line in the video."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -224,3 +225,11 @@ def test_speech_and_hair_are_saved(scene, tmp_path):
     again = e.scene.characters[0]
     assert again.speech == c.speech and again.hairstyle == c.hairstyle
     assert json.dumps(again.hairstyle)
+
+
+def test_older_scenes_open_without_lines_or_hair():
+    old = Path(__file__).parents[1] / "data" / "scenes" / "format34-character-without-speech.orrun"
+    e = Engine()
+    assert e.load_scene(str(old))["upgraded"]
+    c = e.scene.find("hero")
+    assert c.speech == [] and c.hairstyle == {} and c.layers[0]["name"] == "nod"

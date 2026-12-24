@@ -209,26 +209,31 @@ modules = ["orrunfx.audio.voice.lipsync"]
 
 [[component.files]]
 url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/network.onnx"
+path = "network.onnx"
 sha256 = "db47c2701ca849de443c9e9f25657210f829a74fc458ee6fed603a8a501253a8"
 size = 724844664
 
 [[component.files]]
 url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/bs_skin_Claire.npz"
+path = "bs_skin_Claire.npz"
 sha256 = "bcb1fde2c7384fe9ec3cf9932b0fdeeda01fe4a1e42bba3817bba14e7f1716d3"
 size = 15297809
 
 [[component.files]]
 url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/bs_skin_config_Claire.json"
+path = "bs_skin_config_Claire.json"
 sha256 = "e2b508c5d17f1fb01c3a5b0292072d09e66e8c55bc23fcbe0c9aee8f8eae1713"
 size = 4667
 
 [[component.files]]
 url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/model_data_Claire.npz"
+path = "model_data_Claire.npz"
 sha256 = "4f05331263fa609321335e55c20922f4d6709d33160d368c3b537f019429ea4f"
 size = 972958
 
 [[component.files]]
 url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/README.md"
+path = "README.md"
 sha256 = "cb824ad69b31f99e91f7f9b93ff0c19b5f00f296fdf0834ed359bb6191925905"
 size = 11146
 
