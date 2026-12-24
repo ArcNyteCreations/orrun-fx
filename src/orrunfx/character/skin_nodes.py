@@ -272,7 +272,7 @@ def _hair(ctx, skin, p):
               "each": _yes("Everyone different", "Each character is another person from the same nodes"),
               "detail_mm": _n("Detail", 0.5, 4.0, (0.7, 2.0), 0.1, 2, "mm", "The skin's smallest feature in renders; finer needs more memory"),
               "seed": _whole("Seed", 0, _SEED, (0, 100), "Where the skin's natural unevenness falls")},
-      defaults={"character": "", "each": False, "detail_mm": 1.0, "seed": 0}, summary="Worn by {character}")  # fmt: skip
+      defaults={"character": "", "each": False, "detail_mm": 1.0, "seed": 0}, summary="The skin[ of {character}]")  # fmt: skip
 def _output(ctx, inputs, p):
     """Puts a skin on characters made in the creator. One can dress a whole crowd."""
     if inputs.get("skin") is None:

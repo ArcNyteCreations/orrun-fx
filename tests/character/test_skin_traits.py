@@ -630,9 +630,10 @@ def test_a_new_character_never_wears_an_old_ones_skin():
     assert e._worn("bg1")[0] == "" and e._worn("bg2")[0]
 
 
-def test_pores_wrinkles_and_fingerprints(body):
+def test_pores_wrinkles_and_fingerprints(body, monkeypatch):
     """A close skin has the recipe's relief, its sliders scale it, and a skin for characters far away goes without."""
-    b = SB.SkinBody(body[0], 1.5)
+    monkeypatch.setattr(SB.RL, "FINEST", 3.9e-3)  # as a hero's skin is baked, on coarser bricks: 1 mm takes minutes
+    b = SB.SkinBody(body[0], 3.9)
     look = {k: b.store(R.Skin((tone(),), surface={"pores": v, "wrinkles": v})) for k, v in (("none", 0.0), ("real", 1.0), ("strong", 2.0))}
 
     def top(st, name: str, c: int) -> float:
