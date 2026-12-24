@@ -14,6 +14,7 @@ import numpy as np
 from . import move_nodes as M
 from . import nets as N
 from . import nodegraph as G
+from . import scene_objects as SO
 from . import validate as V
 
 MOVE_COMMANDS = ("animate_move",)
@@ -32,6 +33,7 @@ class MoveCommands:
     geometry: Any
     field: Any
     pose_key: Any
+    _is_land: Any
 
     def animate_move(self, name: str, to: list | None = None, by: list | None = None, start: list | None = None,
                      seconds: float | None = None, start_frame: float | None = None, bend: list | None = None,
@@ -71,7 +73,7 @@ class MoveCommands:
             raise CommandError("name is the name of a node, camera, animated box or character")
 
         g = G.Graph(self.scene.graph)
-        node = name if name in g.nodes else self._report["makers"].get(name)
+        node = SO.end_of(g.data, name) or (name if name in g.nodes else self._report["makers"].get(name))
         if node not in g.nodes and name in N.nets(self.scene.graph):
             node = _last_of(g, name, N.inside(self.scene.graph, name))
         if node in g.nodes:
@@ -98,6 +100,8 @@ class MoveCommands:
             kinds = {s.type for s in g.type_of(node).outputs}
             raise CommandError(_SIMULATED.format(name=name) if "objects" in kinds
                                else f"{name!r} makes nothing that can move (a surface, points or a field)")
+        if self._is_land(node):
+            raise CommandError("The land stays where it is; move the other things over it")
         last, socket, have = _end(g, node, out.name, out.type)
         if have:
             p = g.params_at(last, 0.0, self.scene.settings.fps)
@@ -121,6 +125,9 @@ class MoveCommands:
                 g.data["links"] = [{**e, "from": new, "out": kind} if (e["from"], e["out"]) == (last, socket) else e
                                    for e in g.links]
                 g.connect(last, socket, new, kind)
+                for k, r in SO.records(g.data).items():
+                    if r.get("node") == last:  # an object goes on being the end of its chain
+                        SO.put(g.data, k, node=new)
                 if g.data.get("display") in (last, None):
                     g.set_flag(new, "display", True)
                 net = g.nodes[last].get(N.KEY)

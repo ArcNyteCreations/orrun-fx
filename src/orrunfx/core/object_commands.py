@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from . import move_nodes as M
 from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
@@ -305,7 +306,10 @@ class ObjectCommands:
             return self._transform_simulated(object, d, dR, s, None if pivot is None else _vec(pivot, "pivot"))
         P = None if pivot is None else _vec(pivot, "pivot")
         end = self._edit(*self.transform_change(object, d, dR, s, P, at))
-        return {"id": SO.of_node(self.scene.graph, end) or end, "node": end, **self._place(end, at)}
+        key = SO.of_node(self.scene.graph, end) or end
+        if self._carried(end)[0]:
+            return {"id": key, "node": end, **{k: v for k, v in self.object_place(key, at).items() if k in ("location", "rotation", "scale")}}
+        return {"id": key, "node": end, **self._place(end, at)}
 
     def transform_change(self, object: str, d, dR, s, P, at: float):
         """(the undo step's name, ``change(graph)``) of a transform of a shape: the app makes the same change on a copy
@@ -314,6 +318,7 @@ class ObjectCommands:
 
         d, dR, s = np.asarray(d, float), np.asarray(dR, float), np.asarray(s, float)
         key, node = self._shape(object)
+        carrier, node = self._carried(node)
         kind = self._kind_of(self.scene.graph, node)
         if self._is_land(node):
             raise CommandError("The land stays where it is; move the other things over it")
@@ -322,11 +327,13 @@ class ObjectCommands:
         even = bool(np.allclose(s, s[0]) and s[0] > 0)
         if kind == "field" and not even:
             self._stretchable(node, s)  # refuses with the reason
-        P = self._middle(node, at) if P is None else P
+        P = self._middle(carrier or node, at) if P is None else P
         turned, sized = not np.allclose(dR, np.eye(3)), not np.allclose(s, 1.0)
         word = "scale" if sized else "rotate" if turned else "move"
 
         def change(g: G.Graph) -> str:
+            if carrier:  # it is on its way from here to there: the whole way moves, and the turn and size are its own
+                return self._transform_carried(g, carrier, node, kind, d, dR, s, P, at)
             if kind == "field" and not even:
                 self._stretch(g, node, s, at)
                 ds = np.ones(3)
@@ -337,6 +344,53 @@ class ObjectCommands:
             return end
 
         return f"{word} {SO.label(self.scene.graph, key)}", change
+
+    def _carried(self, node: str) -> tuple[str | None, str]:
+        """(the Move that ends an object's chain or None, the step whose place is the object's own)."""
+        data = self.scene.graph
+        if data["nodes"][node]["type"] not in M.TYPES.values():
+            return None, node
+        before = next((e["from"] for e in data["links"] if e["to"] == node), None)
+        return (node, before) if before else (None, node)
+
+    def _on_the_way(self, g: G.Graph, carrier: str, at: float) -> tuple[np.ndarray, np.ndarray]:
+        """What a Move does at a frame: (rotation (3, 3), shift (3,))."""
+        fps = self.scene.settings.fps
+        return M.at(g.params_at(carrier, at, fps), at, fps)
+
+    def _shift_way(self, g: G.Graph, carrier: str, by, at: float) -> None:
+        for p in ("start", "end"):
+            was = self._object_channels(g, carrier, p, at)
+            self._put(g, carrier, p, was, was + by, at)
+
+    def _transform_carried(self, g: G.Graph, carrier: str, node: str, kind: str, d, dR, s, P, at: float) -> str:
+        R, shift = self._on_the_way(g, carrier, at)
+        c = self._object_channels(g, carrier, "pivot", at)
+        here = R @ c + shift
+        own = R @ (_matrix(self._object_channels(g, node, "rotate", at)) if g.nodes[node]["type"] == MOVER[kind][0] else np.eye(3))
+        self._shift_way(g, carrier, P + d + dR @ (own * s) @ own.T @ (here - P) - here, at)
+        if kind == "field" and not np.allclose(s, s[0]):
+            self._stretch(g, node, s, at)
+            s = np.ones(3)
+        if not np.allclose(dR, np.eye(3)) or not np.allclose(s, 1.0):
+            step = self._step_before(g, carrier, node, kind, self._origin(node, at))
+            self._apply(g, step, kind, np.zeros(3), R.T @ dR @ R, s, c, at)
+        return carrier
+
+    @staticmethod
+    def _step_before(g: G.Graph, carrier: str, node: str, kind: str, origin) -> str:
+        """The transform step just before a Move, added when there is none."""
+        type_, wire = MOVER[kind]
+        if g.nodes[node]["type"] == type_:
+            return node
+        x, y = g.nodes[node]["pos"]
+        link = next(e for e in g.links if e["to"] == carrier)
+        new = g.add_node(type_, g.unique_id(f"{node}_place"), {"pivot": [float(v) for v in origin]}, [x + 110.0, y + 60.0])
+        if g.nodes[node].get("net"):
+            g.edit_node(new)["net"] = g.nodes[node]["net"]
+        g.connect(node, link["out"], new, wire)
+        g.connect(new, g.type_of(new).outputs[0].name, carrier, link["in"])
+        return new
 
     def object_middle(self, object: str, frame: float = 0.0) -> list[float]:
         """The middle of a shape at a frame: what it turns and scales about. For the UI."""
@@ -403,6 +457,9 @@ class ObjectCommands:
             if nodes[k]["type"] in movers:
                 piv, t, r, s = (self._object_channels(g, k, p, at) for p in ("pivot", "translate", "rotate", "scale"))
                 c = piv + t + (_matrix(r) * s) @ (c - piv)
+            elif nodes[k]["type"] in M.TYPES.values():
+                R, shift = self._on_the_way(g, k, at)
+                c = R @ c + shift
         return c
 
     def object_place(self, object: str, frame: float = 0.0) -> dict:
@@ -413,6 +470,7 @@ class ObjectCommands:
 
         key, node = self._shape(object)
         data = self.scene.graph
+        carrier, node = self._carried(node)
         kind = self._kind_of(data, node)
         if kind not in MOVER or self._is_land(node):
             raise CommandError(f"{SO.label(data, key)} has no place of its own")
@@ -426,6 +484,9 @@ class ObjectCommands:
             L = piv + np.array(now["location"]) + (_matrix(now["rotation"]) * np.array(now["scale"])) @ (c - piv)
             out.update(location=[round(float(x), 9) for x in L], rotation=now["rotation"], scale=now["scale"],
                        keyed=[w for w in ("location", "rotation", "scale") if any(a.split(".")[0] == KEYED[w][0] for a in n.get("anim", {}))])
+        if carrier:  # where it is on its way; its turn is its own, before the way turns it
+            R, shift = self._on_the_way(G.Graph(data), carrier, frame)
+            out["location"] = [round(float(x), 9) for x in R @ np.array(out["location"]) + shift]
         return out
 
     def place_object(self, object: str, location: list | None = None, rotation: list | None = None, scale: Any = None,
@@ -445,11 +506,21 @@ class ObjectCommands:
         if was["even"] and (not np.allclose(s, s[0]) or s[0] < 0):
             raise CommandError("This shape scales evenly: give one number above 0, or change its size")
         key, node = self._shape(object)
+        carrier, node = self._carried(node)
         kind = self._kind_of(self.scene.graph, node)
         c = self._origin(node, at)
+        if carrier:  # its place moves the whole way; the turn and size are set on its own step, where that is now
+            R0, shift = self._on_the_way(G.Graph(self.scene.graph), carrier, at)
+            by, L = L - np.array(was["location"]), R0.T @ (np.array(was["location"]) - shift)
 
         def change(g: G.Graph) -> str:
-            end = self._transform_node(g, node, kind, self._origin(node, at))
+            if carrier:
+                self._shift_way(g, carrier, by, at)
+                if np.allclose(r, was["rotation"]) and np.allclose(s, was["scale"]):
+                    return carrier
+                end = self._step_before(g, carrier, node, kind, c)
+            else:
+                end = self._transform_node(g, node, kind, self._origin(node, at))
             t0, r0, s0 = (self._object_channels(g, end, p, at) for p in ("translate", "rotate", "scale"))
             piv = self._object_channels(g, end, "pivot", at)
             self._put(g, end, "translate", t0, L - piv - (_matrix(r) * s) @ (c - piv), at)
@@ -696,12 +767,17 @@ class ObjectCommands:
             raise CommandError(f"{SO.label(self.scene.graph, object)} is moved by the simulation, so its place can't be keyed. Key a shape "
                                "instead, and turn on Collides for it to push simulated things")  # fmt: skip
         key, node = self._shape(object)
+        carrier, node = self._carried(node)
+        if carrier and what in ("all", "location"):
+            raise CommandError(f"{SO.label(self.scene.graph, key)} already moves from here to there. Change where and when in its Move "
+                               "settings, or key only its rotation or scale")  # fmt: skip
         kind = self._kind_of(self.scene.graph, node)
         if kind not in MOVER:
             raise CommandError(f"{SO.label(self.scene.graph, key)} can't be keyed as a whole; key the nodes that make it")
 
         def change(g: G.Graph) -> str:
-            end = self._transform_node(g, node, kind, self._origin(node, float(frame)))
+            origin = self._origin(node, float(frame))
+            end = self._step_before(g, carrier, node, kind, origin) if carrier else self._transform_node(g, node, kind, origin)
             for p in KEYED[what]:
                 vector = isinstance(g.nodes[end]["params"][p], (list, tuple))
                 v = self._object_channels(g, end, p, float(frame))
