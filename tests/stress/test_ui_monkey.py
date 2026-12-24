@@ -958,7 +958,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
-                   "window", "jobs", "render", "light", "flesh"])
+                   "window", "jobs", "render", "light", "flesh", "person"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -1024,6 +1024,38 @@ def a_benches(r, w):
                     p.usual_btn.click()
             else:
                 p.remove_btn.click()
+    elif op == "person":  # the Person page: its tabs, every kind of control, and a direction that waits for a click
+        if r.random() < 0.2:
+            w.act_add_person.trigger()
+        else:
+            w.show_person()
+        p = w.person_panel
+        if p.create_btn.isVisible() and r.random() < 0.1:
+            p.create_btn.click()
+        if r.random() < 0.5:
+            p.pick(r.choice([None, *(c.name for c in w.engine.scene.characters)]))
+        p.tabs.setCurrentIndex(r.randrange(p.tabs.count()))
+        k = r.random()
+        if k < 0.25:  # the body's form; the button itself makes a body, which takes a quarter of a minute
+            r.choice([p.age, p.height_cm]).setValue(r.uniform(0, 100))
+            r.choice([p.weight, p.tone, *p.faces.values()]).setValue(r.randint(0, 1000))
+            p.new_name.setText(r.choice(["", "Bo", "Person 1", "é" * 40]))
+        elif k < 0.4 and p.outfits.count():
+            p.outfits.itemClicked.emit(p.outfits.item(r.randrange(p.outfits.count())))
+        elif k < 0.55:
+            r.choice(list(p.hair.values())).setValue(r.randint(0, 1000))
+        elif k < 0.7:
+            p.finder.setText(r.choice(["", "walk", "zzz"]))
+            r.choice([p.do_btn, p.pose_btn, p.up_btn]).click()
+        elif k < 0.9:
+            r.choice(list(p.go.values())).click()
+            if r.random() < 0.7:
+                QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, w.viewport.rect().center())
+            else:
+                w.escape()
+        else:
+            p.set_expression()
+            p.unsay_btn.click()
     elif op == "group":
         st.tab_buttons[r.choice(list(st.tab_buttons))].click()
     elif op == "pin":

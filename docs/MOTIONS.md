@@ -3,6 +3,8 @@
 Tell a person what to do in one line. Works on anyone made with `new_person` and on any character with our human skeleton,
 a child as well as a tall adult. Every command is one undo step and leaves ordinary pose keys you can edit.
 
+In the window all of it is under Person > Moves in the right sidebar (docs/PEOPLE.md, "In the window").
+
 ## Quick start
 
 ```python
@@ -68,7 +70,7 @@ moved at most.
 
 ## Not there yet
 
-Buttons and a picture shelf (the window is being rebuilt), things held in the hand, stairs and slopes, lying down, finding a way round
+Pictures of each motion, things held in the hand, stairs and slopes, lying down, finding a way round
 several things by itself, motions for animals.
 
 ## Credits

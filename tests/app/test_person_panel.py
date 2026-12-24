@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Person page (docs/plans/person-page.md): make someone, dress them, tell them what to do; every control is one command."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from orrunfx.app.main_window import MainWindow
+from orrunfx.character import person as P
+from orrunfx_testing import wait_until
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="module")
+def package(tmp_path_factory):
+    return P.build("Man", P.Spec(age=40, sex="male"), tmp_path_factory.mktemp("page"), look=False)[0]
+
+
+@pytest.fixture
+def empty(app):
+    w = MainWindow(layout="stage")
+    w.resize(1600, 1000)
+    w.show()
+    w.send("new_scene")
+    go(w)
+    w.show_person()
+    app.processEvents()
+    yield w
+    w.close()
+
+
+@pytest.fixture
+def page(empty, package, monkeypatch):
+    """The page with Man on it. The flesh isn't rebuilt after each edit: that takes half a minute without a graphics card."""
+    w = empty
+    monkeypatch.setattr(w, "_scene_changed", lambda frame: None)
+    w.send("create_object", kind="character", name="Man", package=package, tier="far", output="mesh")
+    go(w)
+    w.person_panel.pick("Man")
+    return w
+
+
+def go(w):
+    wait_until(lambda: w.pending == 0, 120, pump=QApplication.processEvents)
+    QApplication.processEvents()
+
+
+def man(w):
+    return next(c for c in w.engine.scene.characters if c.name == "Man")
+
+
+def undo_steps(w):
+    return len(w.engine.get_history()["undo"])
+
+
+def item(box, name):
+    return next(box.item(i) for i in range(box.count()) if box.item(i).data(Qt.ItemDataRole.UserRole) == name)
+
+
+def test_with_nobody_the_page_asks_who_to_make(empty):
+    p = empty.person_panel
+    assert p.isVisible() and p.name is None and p.make_btn.text() == "Add person"
+    assert "Add person" in p.note.text() and not any(p.tabs.isTabEnabled(i) for i in range(1, 5))
+    p.new_name.setText("")
+    assert not p.make_btn.isEnabled() and "name" in p.make_btn.toolTip()
+
+
+def test_add_person_makes_and_selects_them(empty, monkeypatch, package):
+    w, p = empty, empty.person_panel
+    monkeypatch.setattr(P, "build", lambda name, spec, *a, **k: (package, P.spec_of(package)) if spec.age == 40 else pytest.fail("age"))
+    sent = []
+    real = w.send
+    monkeypatch.setattr(w, "send", lambda c, **a: (sent.append((c, a)), real(c, **a)))
+    p.new_name.setText("Bo")
+    p.age.setValue(40)
+    p.look.setChecked(False)
+    p.make_btn.click()
+    assert p.busy == "new_person" and not p.make_btn.isEnabled() and p.note.text().startswith("Making Bo")
+    assert sent[0][0] == "new_person" and sent[0][1]["age"] == 40 and sent[0][1]["name"] == "Bo"
+
+
+def test_body_sends_only_what_changed(page, monkeypatch):
+    p, sent = page.person_panel, []
+    assert p.age.value() == 40 and p.sex.currentData() == "male" and not p.make_btn.isEnabled()
+    monkeypatch.setattr(page, "send", lambda c, **a: sent.append((c, a)))
+    p.age.setValue(63)
+    p.look.setChecked(False)
+    assert p.make_btn.text() == "Change Man" and p.make_btn.isEnabled()
+    p.make_btn.click()
+    assert sent == [("change_person", {"name": "Man", "look": False, "age": 63.0})]
+    p.on_failed("change_person: no room")
+    assert not p.busy and p.note.text() == "no room" and p.age.value() == 63  # what was asked for stays
+
+
+def test_clothes_are_one_click_and_follow_undo(page):
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(1)
+    n = undo_steps(w)
+    outfit = next(o for o in w.engine.list_outfits()["outfits"])
+    p.outfits.itemClicked.emit(item(p.outfits, outfit))
+    assert p.busy == "character_outfit" and p.note.text()
+    go(w)
+    assert man(w).outfit["outfit"] == outfit and undo_steps(w) == n + 1 and not p.busy
+    assert p.outfits.currentItem().data(Qt.ItemDataRole.UserRole) == outfit and p._pieces
+    piece = next(iter(p._pieces))
+    p._colour_piece(piece, "red" if "red" in p._colours else next(iter(p._colours)))
+    go(w)
+    assert undo_steps(w) == n + 2
+    if len(p._pieces) > 1:
+        p._pieces[piece][0].click()
+        go(w)
+        assert man(w).outfit.get("without") == [piece] and not p._pieces[piece][0].isChecked()
+        p._pieces[piece][0].click()
+        go(w)
+        assert not man(w).outfit.get("without")
+    while undo_steps(w) > n:
+        w.undo()
+        go(w)
+    assert not man(w).outfit and p.outfits.currentItem().data(Qt.ItemDataRole.UserRole) == "none" and not p._pieces
+
+
+def test_hair_and_beard(page):
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(2)
+    p.style_.setCurrentIndex(2)
+    p.style_.activated.emit(2)
+    go(w)
+    assert man(w).hairstyle["style"] == p.style_.currentData()
+    p.hair["volume"].setValue(800)
+    go(w)
+    assert man(w).hairstyle["volume"] == pytest.approx(p._value(p.hair["volume"]))
+    assert p.beard.isEnabled()
+    p.beard.setCurrentIndex(1)
+    p.beard.activated.emit(1)
+    go(w)
+    assert man(w).hairstyle["beard"] == p.beard.currentData()
+    p._was["age"] = 12.0  # (as for a child)
+    p._show_hair(man(w))
+    assert not p.beard.isEnabled() and "16" in p.beard_note.text()
+
+
+def test_motions_filter_play_and_lengthen_the_range(page):
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(3)
+    p.finder.setText("wave")
+    shown = [p.motions.item(i) for i in range(p.motions.count()) if not p.motions.item(i).isHidden()]
+    assert 0 < len(shown) < p.motions.count() and p.motions.currentItem() in shown
+    p.finder.setText("no such thing")
+    assert not p.do_btn.isEnabled() and p.motion_note.text() == "No motion by that name"
+    p.finder.setText("")
+    p.motions.setCurrentItem(item(p.motions, "walk"))
+    p.seconds.setValue(8)
+    w.set_play_range(0, 48)
+    n = undo_steps(w)
+    p.do_btn.click()
+    go(w)
+    assert undo_steps(w) == n + 1 and w.slider.range_out > 48
+    p.pose_btn.click()
+    go(w)
+    assert undo_steps(w) == n + 2 and not p.busy
+
+
+def test_walk_there_waits_for_one_click(page, monkeypatch):
+    w, p, v = page, page.person_panel, page.viewport
+    p.tabs.setCurrentIndex(3)
+    b = p.go["character_walk_to"]
+    b.click()
+    assert p.asked == "character_walk_to" and b.isChecked() and "Click the place" in p.note.text()
+    w.escape()
+    assert p.asked is None and v.on_spot is None and not b.isChecked()
+    b.click()
+    b.click()  # a second press leaves it too
+    assert p.asked is None
+    sent = []
+    monkeypatch.setattr(p, "send", lambda c, word, **a: sent.append((c, a)))
+    b.click()
+    monkeypatch.setattr(v, "thing_at", lambda pos: ([1.23456, 2.0, 0.0], None))
+    QTest.mouseClick(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, v.rect().center())
+    assert sent == [("character_walk_to", {"target": [1.235, 2.0], "gait": "walk", "frame": None})] and p.asked is None
+    for command, thing, z, key, want in (("character_walk_to", "box", 0.5, "target", "box"), ("character_walk_to", "slab", 0.05, "target", [1.0, 2.0]),
+                                         ("character_sit_on", "box", 0.5, "seat", "box"), ("character_look_at", "box", 0.5, "target", [1.0, 2.0, 0.5]),
+                                         ("character_turn_to", "Man", 1.0, "target", [1.0, 2.0])):  # fmt: skip
+        p.go[command].click()
+        p.clicked([1.0, 2.0, z], thing)
+        assert sent[-1][0] == command and sent[-1][1][key] == want
+    p.go["character_look_at"].click()
+    p.clicked(None, None)
+    assert p.asked == "character_look_at" and "nothing there" in p.note.text()
+
+
+def test_the_view_knows_what_is_under_the_mouse(page):
+    w, v = page, page.viewport
+    wait_until(lambda: bool(v.characters()), 60, pump=QApplication.processEvents)
+    pts = np.array([[x, y, z] for x in (-0.3, 0.3) for y in (-0.2, 0.2) for z in (0.0, 1.8)])  # a block for a body
+    tris = np.array([[0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3], [0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6]])
+    v.snapshot.characters["Man"]["mesh"] = {"points": pts, "triangles": tris}
+    v.camera.target = np.asarray(pts.mean(0), float)
+    w.deselect()
+    pos = QPointF(v.width() / 2, v.height() / 2)
+    at, name = v.thing_at(pos)
+    assert name == "Man" and np.linalg.norm(np.asarray(at) - pts.mean(0)) < 1.2
+    w.set_tool("select")
+    QTest.mouseClick(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos.toPoint())
+    assert w.selected == "Man"
+
+
+def test_face_lines_and_other_bodies(page):
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(4)
+    assert p.face_page.isVisible() and not p.say_btn.isEnabled() and not p.unsay_btn.isEnabled()
+    p.line.setText("Hello")
+    p.voice.setText("A calm man")
+    assert p.say_btn.isEnabled()
+    n = undo_steps(w)
+    assert p.expression.currentData() != "neutral"  # a press on Set does something
+    p.set_expression()
+    go(w)
+    p.blink()
+    go(w)
+    assert undo_steps(w) == n + 2 and not p.busy
+    w.send("new_scene")
+    go(w)
+    assert p.name is None and not p.tabs.isTabEnabled(4)
+
+
+def test_a_line_is_said_from_the_playhead(page, monkeypatch):
+    w, p, sent = page, page.person_panel, []
+    p.tabs.setCurrentIndex(4)
+    monkeypatch.setattr(w, "send", lambda c, **a: sent.append((c, a)))
+    w.slider.setValue(12)
+    p.line.setText(" Hello ")
+    p.voice.setText("A calm man")
+    p.say_btn.click()
+    assert sent == [("character_say", {"name": "Man", "text": "Hello", "voice": "A calm man", "frame": 12})]
+    assert p.busy and not p.face_page.isEnabled()
+
+
+def test_every_tab_lies_inside_the_sidebar(empty):
+    bar = empty.person_panel.tabs.tabBar()
+    assert bar.count() == 5 and bar.tabRect(4).right() <= empty.person_panel.tabs.width()
