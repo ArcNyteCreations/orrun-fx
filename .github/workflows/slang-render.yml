@@ -104,7 +104,7 @@ jobs:
             *) if [ -z "$GH_RUNNER_PAT" ] || [ -z "$RUNPOD_API_KEY" ]; then target=obelisk
                else
                  got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label "$PC_LABEL" --kind short || echo local)
-                 case "$got" in cloud) target=runpod ;; *) target=obelisk ;; esac
+                 case "$got" in cloud) target=runpod ;; none) target=none ;; *) target=obelisk ;; esac  # none: Arc's PCs are in use (pc_hold)
                fi ;;
           esac
           echo "target=$target" >> "$GITHUB_OUTPUT"
@@ -165,7 +165,7 @@ jobs:
     name: measure${{ (inputs.target == 'obelisk' || contains(inputs.only, 'fr7')) && ' (obelisk only)' || '' }}
     # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
     # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
-    if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pick.result == 'success' && (needs.start.result == 'success' || needs.start.result == 'skipped')"
+    if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pick.result == 'success' && needs.pick.outputs.target != 'none' && (needs.start.result == 'success' || needs.start.result == 'skipped')"
     runs-on: [self-hosted, "${{ needs.start.outputs.label || needs.pick.outputs.label || 'local-gpu' }}"]
     timeout-minutes: 240
     defaults:
