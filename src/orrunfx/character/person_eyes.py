@@ -10,10 +10,10 @@ from pathlib import Path
 import numpy as np
 
 # Linear colour of the white of the eye. The creator's (0.86, 0.82, 0.77) is as bright as paper; a real one is a light grey,
-# L* about 80 and a little yellow.
-WHITE = (0.62, 0.57, 0.51)
-PUPIL_MM = 3.4  # daylight
-LIFT = 1.9  # an iris painted as it looks on a face, shade of the lids and all, against its own colour
+# L* about 78 and a little yellow.
+WHITE = (0.56, 0.52, 0.47)
+PUPIL_MM = 4.4  # under a cloudy sky; a child's are wider than a grown-up's
+LIFT = 1.15  # an iris painted as it looks on a face, shade of the lids and all, against its own colour
 
 
 def iris_colour(eyes: str) -> tuple[float, float, float]:

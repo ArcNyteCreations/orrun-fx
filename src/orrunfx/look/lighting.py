@@ -684,7 +684,8 @@ def render_dict(look: Look) -> tuple[dict, list[str]]:
     elif w.get("kind") == "hdri":
         p = hdri_path(str(w.get("hdri", "")))
         if p is None:
-            notes.append(f"HDRI {w.get('hdri')!r} is not installed (Components: hdri-set); a grey sky instead")
+            notes.append(f"HDRI {w.get('hdri')!r} is not installed (Components: {'hdri-overcast' if w.get('hdri') == 'overcast' else 'hdri-set'}); "
+                         "a grey sky instead")
             d["world"] = {"kind": "gradient", "zenith": (0.13, 0.14, 0.16), "horizon": (0.34, 0.345, 0.355),
                           "ground": (0.07, 0.07, 0.072), "strength": 1.0}
         else:

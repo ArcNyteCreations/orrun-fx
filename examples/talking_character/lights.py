@@ -11,7 +11,7 @@ from orrunfx.components import manifest, store
 from orrunfx.render import orrun as O
 
 for c in manifest.load():
-    if (c.id == "audio2face" and not lipsync.available()) or c.id == "oidn":
+    if (c.id == "audio2face" and not lipsync.available()) or c.id in ("oidn", "hdri-overcast", "hdri-set"):
         store.install(c)
 store.activate()
 sys.path.insert(0, str(Path(__file__).parent))
