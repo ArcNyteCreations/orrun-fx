@@ -93,6 +93,8 @@ from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..weather.presets import WEATHER_PRESETS
 from ..coupling.force_presets import FORCE_PRESETS
+from ..flip.tap_presets import TAP_PRESETS
+from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -142,6 +144,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
                  "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
+KEY_COLOURS = {"keyed": "#ffbe33", "animated": "#7bd88f"}  # a setting's key mark: a key on this frame, keys on others
 JOINT_OWNER = "__joint__:"  # ... when it edits a joint of the selected solid
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
@@ -288,6 +291,16 @@ PANELS = {
               ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
               ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
               ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
+    "liquid_body": (("Shape", ("shape", "model", "lo", "hi", "rotation", "attach_to", "grow", "skin")),
+                    ("Flow", ("flow", "on", "litres", "speed", "push_out", "velocity", "inherit", "spread")),
+                    ("Water", ("cell", "density", "viscosity", "tension", "contact_angle", "flip", "ground", "kill_height", "seed")),
+                    ("Foam", ("foam", "foam_life", "foam_speed", "foam_rise", "foam_most", "foam_spray", "foam_bubbles")),
+                    ("Open sea", ("ocean_wind", "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach",
+                                  "ocean_height", "ocean_chop", "ocean_shortest", "ocean_alignment", "ocean_against", "ocean_peak",
+                                  "whitecaps")),
+                    ("River", ("flow_rate", "roughness", "map_cell")),
+                    ("Steps", ("step_cells", "least_steps", "most_steps")),
+                    ("Surface", ("surface_radius", "surface_smooth", "surface_detail"))),
     "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
                                "lightning", "lightning_power")),
                 ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
@@ -313,6 +326,7 @@ EDIT_FIELDS = {
     "metal_sheet": ("position", "thickness"),
     "weather": ("fall_rate", "wind", "humidity"),
     "force": ("position", "speed", "radius"),
+    "liquid_body": ("litres", "speed", "cell"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -464,7 +478,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -891,6 +905,11 @@ class MainWindow(QMainWindow):
         for key, pre in FORCE_PRESETS.items():
             a = self.add_force_menu.addAction(pre.label, lambda k=key: self.add_force(k))
             a.setToolTip(pre.help)
+        self.add_tap_menu = QMenu("Taps and Drains")
+        self.add_tap_menu.setIcon(icon("mod_fluidsim"))
+        for key, pre in TAP_PRESETS.items():
+            a = self.add_tap_menu.addAction(pre.label, lambda k=key: self.add_tap(k))
+            a.setToolTip(pre.help)
         self.add_effect_menu = QMenu("Energy Effects")
         self.add_effect_menu.setIcon(icon("force_force"))
         for key, fx in EFFECTS.items():
@@ -910,9 +929,11 @@ class MainWindow(QMainWindow):
             self.act_add_ocean.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.act_add_river.setEnabled(False)
             self.act_add_river.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+            self.add_tap_menu.setEnabled(False)
+            self.add_tap_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
+        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -957,12 +978,19 @@ class MainWindow(QMainWindow):
         self.act_field_collider = A("Use Field As Collider", self.field_to_collider, None, "mod_physics",
                                     tip="Liquid, smoke and cloth collide with the selected field node's shape "
                                         "directly (no mesh), and see its damage and melting as the shot plays")
+        self.act_field_water = A("Fill Field with Water", lambda: self.field_to_water("body"), None, "mod_fluidsim",
+                                 tip="Water in the shape of the selected field node, where it stands")
+        self.act_field_pour = A("Pour Water from Field", lambda: self.field_to_water("inflow"), None, "mod_fluidsim",
+                                tip="Water comes in through the selected field node's shape; set its litres and speed")
+        self.act_field_drain = A("Drain Water Through Field", lambda: self.field_to_water("outflow"), None, "mod_fluidsim",
+                                 tip="Water that enters the selected field node's shape is taken out")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
-                                               self.act_field_collider, None, self.act_fissure, self.act_join])
+                                               self.act_field_collider, self.act_field_water, self.act_field_pour,
+                                               self.act_field_drain, None, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -2704,6 +2732,25 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
+    def add_tap(self, preset: str) -> None:
+        """Add a tap, hose or drain (docs/LIQUID.md) to the scene's water, where its handles move it."""
+        if self._other_water():
+            return
+        name = self._new_name(preset)
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_tap", preset=preset, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def _other_water(self) -> bool:
+        """Says so when the scene has a river, whose solver no other water can share."""
+        river = any(b.flow in RIVER_FLOWS for b in self.engine.scene.liquid_bodies)
+        if river:
+            self.notice("Other water can't share a scene's Liquid Solver with a river yet: delete the river first", 8000)
+        return river
+
     def add_effect(self, kind: str) -> None:
         """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
         self._graph_edit("create_effect", kind=kind)
@@ -2923,9 +2970,8 @@ class MainWindow(QMainWindow):
         breaks and runs, like a dam), or a 1 m pool on the ground with no tank. Each later one drops in higher."""
         sc = self.engine.scene
         tank = sc.tank
-        n = len(sc.liquid_bodies)
-        if any(b.flow != "body" for b in sc.liquid_bodies):
-            self.notice("Other water can't share a scene's Liquid Solver with a river yet: delete the river first", 8000)
+        n = sum(b.flow == "body" for b in sc.liquid_bodies)
+        if self._other_water():
             return
         if tank is not None:  # the first against the -x wall, the next beside it, then a layer up: never overlapping
             lo, hi = list(tank.lo), list(tank.hi)
@@ -2942,10 +2988,9 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        from ..solvers.liquid import ONE_WATER
+        from ..solvers.liquid import shared_water
 
-        # it joins the first water's solver, so it is the same water
-        same = {k: getattr(sc.liquid_bodies[0], k) for k in ONE_WATER} if n else {"foam": 1.0}
+        same = shared_water(sc) or {"foam": 1.0}  # it joins the scene's water, so it is the same water
         self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, **same)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
@@ -2978,7 +3023,7 @@ class MainWindow(QMainWindow):
         if sc.tank is not None:
             self.notice("A river needs a scene without a tank: delete the tank first", 8000)
             return
-        if any(b.flow == "body" for b in sc.liquid_bodies):
+        if any(b.flow not in RIVER_FLOWS for b in sc.liquid_bodies):
             self.notice("A river can't share a scene's Liquid Solver with other water yet: delete that water first", 8000)
             return
         from ..solvers.liquid import ONE_WATER
@@ -4731,6 +4776,8 @@ class MainWindow(QMainWindow):
               for k, p in WEATHER_PRESETS.items()],
             *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
               for k, p in FORCE_PRESETS.items()],
+            *[Entry(f"Add {p.label.lower()} (water)", "Add", lambda k=k: self.add_tap(k), hint=p.help)
+              for k, p in TAP_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             *[Entry(f"Add {x.label.lower()} window", "Add", lambda k=k: self.add_window(k), hint=x.help) for k, x in WINDOWS.items() if k != "warning"],
             Entry("Add warning window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
@@ -5089,6 +5136,23 @@ class MainWindow(QMainWindow):
             name, k = f"{node}_collider{k}", k + 1
         self.send("field_collider", node=node, name=name)
 
+    def field_to_water(self, use: str) -> None:
+        """Simulate > Fill Field with Water, Pour Water from Field, Drain Water Through Field."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its shape is where the water is)")
+            return
+        if self._other_water():
+            return
+        name = self._new_name(f"{node}_{ {'body': 'water', 'inflow': 'tap', 'outflow': 'drain'}[use]}")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("water_from_model", node=node, use=use, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         self._edit_waiting = self._edit_waiting and self.pending > 0
@@ -5118,7 +5182,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather", "create_force"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -5143,7 +5207,7 @@ class MainWindow(QMainWindow):
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure",
                     "set_joint", "join_nearest", "remove_joint",
-                    "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if name in ("set_object_props", "undo", "redo") and (now := self.frames.get(self.slider.value())) is not None:
@@ -5176,7 +5240,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -6256,6 +6320,8 @@ class MainWindow(QMainWindow):
                 field = (self._choice if spec.choices else self._line if spec.text else self._toggle)(
                     owner, key, values[key], spec)
                 grid.addWidget(field, row, 1)
+                if spec.toggle and (kind, key) in G.SWITCHES:
+                    self._switch_decor(grid, row, field, owner, key)
                 row += 1
             elif spec.vector:
                 for i, (axis, v) in enumerate(zip("XYZ", values[key], strict=False)):
@@ -6916,8 +6982,9 @@ class MainWindow(QMainWindow):
         node = self.handle_target()
         if node is None or self._handle_dragging():
             return
-        t = self.engine.scene.graph["nodes"][node]["type"]
-        names = [s.name for s in H.specs(t)]
+        n = self.engine.scene.graph["nodes"][node]
+        t = n["type"]
+        names = [s.name for s in H.specs(t, n["params"])]
         if len(names) < 2:
             return
         cur = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
@@ -6938,7 +7005,7 @@ class MainWindow(QMainWindow):
         gizmos, names, active, t = [], [], None, None
         if node is not None:
             t = graph["nodes"][node]["type"]
-            specs = H.specs(t)
+            specs = H.specs(t, graph["nodes"][node]["params"])
             names = [s.name for s in specs]
             if specs:
                 active = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
@@ -7596,6 +7663,18 @@ class MainWindow(QMainWindow):
         except G.GraphError:
             return plain
 
+    def _switch_decor(self, grid, row: int, box: QCheckBox, owner: str, key: str) -> None:
+        """The keyframe diamond beside an on/off setting that can be keyed (a tap's On)."""
+        node = self._anim_node_of(owner)
+        if node is None:
+            return
+        state, frame = self._chan_state(node, key), self.slider.value()
+        btn = KeyButton(state, KEY_COLOURS.get(state, TOKENS["text.faint"]))
+        btn.setToolTip(f"Delete the key on frame {frame}" if state == "keyed" else f"Key {key} on frame {frame}")
+        btn.clicked.connect(lambda: self._anim_edit("delete_keyframe", node, key, frame=float(frame)) if state == "keyed"
+                            else self._anim_edit("set_keyframe", node, key, frame=float(frame), value=float(box.isChecked())))
+        grid.addWidget(btn, row, 2)
+
     def _anim_decor(self, grid, row: int, spin, owner: str, key: str, axis) -> None:
         """A keyframe diamond beside a number field, a colour edge for keyed or expression fields, and a
         right-click menu: set or delete a key, add or edit an expression, clear the animation."""
@@ -7614,18 +7693,16 @@ class MainWindow(QMainWindow):
             return
         chan = A.channel_name(key, axis)
         state = self._chan_state(node, chan)
-        colour = {"keyed": "#ffbe33", "animated": "#7bd88f", "expression": TOKENS["state.cached"],
-                  "none": TOKENS["text.faint"]}[state]
-        btn = KeyButton(state, colour)
+        colour = TOKENS["state.cached"] if state == "expression" else KEY_COLOURS.get(state)
+        btn = KeyButton(state, colour or TOKENS["text.faint"])
         btn.setToolTip({"keyed": f"Delete the key on frame {self.slider.value()}",
                         "animated": f"Key {chan} on frame {self.slider.value()}",
                         "expression": "Driven by an expression (right-click the field to edit)",
                         "none": f"Key {chan} on frame {self.slider.value()}"}[state])
         btn.clicked.connect(lambda: self.toggle_key(node, chan, spin))
         grid.addWidget(btn, row, 2)
-        edge = {"keyed": "#ffbe33", "animated": "#7bd88f", "expression": TOKENS["state.cached"]}.get(state)
-        if edge:
-            spin.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {edge}; }}")
+        if colour:
+            spin.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {colour}; }}")
         if state == "expression":
             text = self.engine.scene.graph["nodes"][node]["expr"][chan]
             spin.setReadOnly(True)
@@ -8042,10 +8119,11 @@ class MainWindow(QMainWindow):
             new["xyz".index(axis)] = value
         else:
             new = value
-        if (list(new) if axis else new) == (list(current) if axis and current is not None else current):
-            return
         anim_node = node or (name if not settings and self._anim_node_of(name) else None)
-        if anim_node and not isinstance(value, (str, bool)):
+        switch = isinstance(value, bool) and bool(anim_node) and self._chan_state(anim_node, key) != "none"  # keyed on and off
+        if not switch and (list(new) if axis else new) == (list(current) if axis and current is not None else current):
+            return
+        if anim_node and (switch or not isinstance(value, (str, bool))):
             chan = A.channel_name(key, axis)
             state = self._chan_state(anim_node, chan)
             if state == "expression":
@@ -8053,7 +8131,7 @@ class MainWindow(QMainWindow):
                 self._fill_props()
                 return
             if state in ("keyed", "animated"):  # animated: an edit keys the current frame (Blender's autokey)
-                self._anim_edit("set_keyframe", anim_node, chan, frame=float(self.slider.value()), value=value)
+                self._anim_edit("set_keyframe", anim_node, chan, frame=float(self.slider.value()), value=float(value) if switch else value)
                 return
         target = self.slider.value()
         self.cancel_cook()

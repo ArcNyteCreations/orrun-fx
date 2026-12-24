@@ -1,0 +1,100 @@
+# Villages, buildings and ruins
+
+Say who lives somewhere and get their settlement on your land: every building with a reason to be there, real inside and out, and
+any of it aged into a ruin. Code: `src/orrunfx/village/` (what is built), `src/orrunfx/core/village_nodes.py` (the nodes),
+`src/orrunfx/core/village_commands.py` (the commands). Build plan: `docs/plans/village.md`.
+
+## Start here
+
+| You want | Do this |
+|---|---|
+| A whole place | Library > Buildings > *Farming hamlet* and 14 more, or `village_add(work={"farming": 1})` |
+| It on your terrain | `village_add(on="land")`, or wire the terrain into **Village Layout** |
+| One house | Library > Buildings > *Cottage* and 25 more, or `building_add("cottage")` |
+| A ruin | Library > Buildings > *Ruined keep* and 5 more, or `building_add("keep", age=1.0, cause="attack")` |
+| One wall, roof, stair, floor, fence or table | The building part nodes: Tab, then *Villages and buildings* |
+
+`village_lists` names every people, kind of work, leader, faith, style, building, rule and setting.
+
+## A village is three steps, and each can be changed by hand
+
+1. **Village People** says who they are: the people (human, elf, dwarf, orc, or your own body height and household), the size
+   (village, town, city, capital), how many, what they live from, how rich and how evenly, who leads, how threatened, what faith.
+2. **Village Buildings** turns that into a list, each with its *why*. The rules are a table, not code: *Own rules* takes rows that
+   replace or add to the usual ones. *Leave out*, *Changes* and *Added* hold what you decided on single buildings.
+3. **Village Layout** finds each a place: streets first, then what must stand together or apart (the smithy off the thatch, the
+   smokehouse down wind, the well near every door), paths no steeper than people walk, a wall when they need one.
+
+**Build Village** makes the geometry. A change in one step reaches the later ones, and what you pinned stays where it is:
+`building_change(node, "house 2", at=[60, 12], turn=90)` moves a house, and the paths and the others arrange round it.
+
+`village_read(node)` says what stands where and why, what found no room, and the steepest path.
+
+**On a terrain** the layout levels a pad under each house and a bed under each street. The levelled land comes out of the *land*
+output (the rest of your land is untouched, bit for bit). The *built* and *fields* outputs are maps: give *built* to Scatter Things
+as a rule and no tree grows through a roof.
+
+## A building
+
+A **Building** node makes one of 26 kinds for any of the peoples: doors, ceilings, stairs and furniture follow the body height.
+Size, storeys, roof, cover, pitch, wing, lean-to, loft and chimney can each be set or left as they come.
+**Building Style** starts from one of nine styles (timber and stone, half timber, stone and slate, log, mud brick, elven, dwarven,
+orcish, colony) and changes any of 30 settings; **Change Style** sets one of them in the graph.
+
+| Detail | What is made |
+|---|---|
+| far | Plain walls and roofs, for the distance |
+| village | Every stone, slate and straw outside, no rooms |
+| hero | Rooms, stairs, hearth and furniture as well |
+
+*By distance* (Build Village) picks between far and village by the camera; *One goes into* names the buildings made at hero. The
+outside of a house is the same at village and hero, so a cut from the street into the room matches. Doors and shutters hang on
+hinges: *Doors and shutters* opens them and can be animated.
+
+## Age and ruin
+
+**Age** goes from 0 (new) by 0.2 (lived in), 0.4 (worn) and 0.7 (abandoned) to 1 (a ruin). **Cause** says what did it: *time* rots the
+wood first, *fire* takes roof and floors and leaves the walls, an *attack* opens breaches. Members go by weakness, what they held up
+goes after them, and rubble is laid on what lies under it. **Looked after** keeps parts whole: `front, roof`. **Ages differ**
+(Build Village) puts new houses among ruins.
+
+## Numbers
+
+On four cores of a cloud machine, without a graphics card:
+
+| Place | Buildings | Pieces | Time to build | Memory for everything |
+|---|---|---|---|---|
+| Village | 34 | 270,000 | 22 s | 0.6 GB |
+| Town | 306 | 1.9 million | 78 s | 2.9 GB |
+| City (layout only) | 1,832 | | 20 s | |
+
+Pieces are copies of shared shapes. Pictures in looks are kept packed, once for the whole scene.
+
+## Next to Blender
+
+Feature by feature against Blender's modifiers and its three building add-ons (list read 2026-12-23; the add-ons are GPL or MIT and
+nothing was copied from them).
+
+| Blender | Here |
+|---|---|
+| Archimesh rooms, doors, windows, shelves, stairs, tile roofs | Building at hero, Wall, Roof, Stairs, Furniture |
+| Archimesh books, lamps, columns | **Gap** as nodes of their own |
+| Archimesh kitchen cabinets, venetian blinds, roller and Japanese curtains | **Gap**: modern fittings; import them as models |
+| Archipack walls, doors, windows, slabs, fences, stairs, floors, roofs | Wall, Stairs, Fence, Floor, Roof |
+| Archipack roof trusses as an object | Inside a Building's roof at hero; **gap**: no node of its own |
+| Archipack paid: beams, own wall and door types, terrain with roads | Building Style, Own settings, Village Layout |
+| Archipack paid: 2D sections, SVG plans, measure tool | **Gap**: drawings, not film |
+| Building Tools floor plans | A Building's plan output follows its kind and size; **gap**: drawing your own plan |
+| Building Tools balcony | **Gap** |
+| Buildify module kits along a footprint | Village rules and styles; **gap**: a building on any drawn outline |
+| Buildify OpenStreetMap | **Gap** |
+| Array, Mirror, Boolean, Solidify, Bevel, Skin | Field and geometry nodes (docs/FIELD_MODELING.md) |
+| Screw for spiral stairs | Stairs, *winding* |
+| Build (construction reveal) | **Gap** |
+| Explode, Cell Fracture | docs/DESTRUCTION.md |
+
+Other gaps: rubble is laid by rule and not dropped by the rigid solver; cobbled streets; your own room layout by hand.
+
+## Credits
+
+The surface pictures in `src/orrunfx/village/pictures/` are made by `scripts/village_pictures.py` from Poly Haven scans, CC0-1.0.

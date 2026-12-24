@@ -83,8 +83,8 @@ def _matrix(q) -> np.ndarray:
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def at_frame(f: ForceObject, frame: float) -> dict:
-    """The force's numbers at a frame: its own, with the keyframed ones played (``anim``)."""
+def at_frame(f, frame: float) -> dict:
+    """A force's (or a tap's) numbers at a frame: its own, with the keyframed ones played (``anim``)."""
     from ..core.animation import evaluate_keys, split_channel
 
     p = dict(vars(f))
