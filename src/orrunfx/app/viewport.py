@@ -1089,6 +1089,10 @@ class ViewportControls:
                 if args is not None and self.on_handle_cancel:
                     self.on_handle_cancel(drag.g)
                 args = {"click": True}
+            elif args is None and e.modifiers() & Qt.KeyboardModifier.ShiftModifier and self.tool == "select" and self.scene is not None:
+                self._tool_press(e)  # Shift+click where a handle lies: it was the object that was meant
+                self._box_press = None
+                return
             if args is not None and self.on_handle:
                 self.on_handle(drag.g, drag.part, args, True)
             self.update()

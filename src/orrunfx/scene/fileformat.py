@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 33
+FORMAT_VERSION = 34
 
 
 class FormatError(ValueError):
@@ -354,6 +354,23 @@ def _v32_to_v33(d: dict) -> dict:
     return d
 
 
+def _v33_to_v34(d: dict) -> dict:
+    """Format 34: objects hang on other ones and lie in groups (docs/ATTACH.md): ``graph.sets``, and the object settings ``parent``,
+    ``parent_type``, ``sets`` and ``selectable`` do what they say. Older files stored those while nothing read them, so they are taken
+    out: an old shot stays as it was."""
+    g = d.get("graph")
+    if not isinstance(g, dict):
+        return d
+    g.pop("sets", None)
+    props = g.get("props")
+    for name in list(props) if isinstance(props, dict) else ():
+        if isinstance(props[name], dict):
+            props[name] = {k: v for k, v in props[name].items() if k not in ("parent", "parent_type", "sets", "selectable")}
+            if not props[name]:
+                del props[name]
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -392,6 +409,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
     31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
     32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
+    33: ("nothing is attached or grouped: older files only noted it", _v33_to_v34),
 }
 
 

@@ -7500,7 +7500,7 @@ class MainWindow(QMainWindow):
             if specs:
                 active = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
                 carried = self.ops.carried()
-                self.viewport.carried = np.zeros(3) if carried is None else carried
+                self.viewport.carried = (0.0, 0.0, 0.0) if carried is None else carried
                 try:
                     p = G.Graph(graph).params_at(node, float(self.slider.value()), scene.settings.fps)
                     gizmos = [] if carried is None else [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
