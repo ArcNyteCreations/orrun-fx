@@ -1,0 +1,994 @@
+{
+ "motions": [
+  {
+   "name": "stand",
+   "group": "standing",
+   "seconds": 8.4,
+   "loop": true,
+   "about": "Standing at ease, breathing",
+   "source": "Neutral_ID",
+   "ankle": 0.1005,
+   "shoulder": -0.0259
+  },
+  {
+   "name": "stand_proud",
+   "group": "standing",
+   "seconds": 4.267,
+   "loop": true,
+   "about": "Standing tall, chest out",
+   "source": "Proud_ID",
+   "ankle": 0.0941,
+   "shoulder": -0.0313
+  },
+  {
+   "name": "stand_old",
+   "group": "standing",
+   "seconds": 8.4,
+   "loop": true,
+   "about": "An old person standing bent, a hand on the back",
+   "source": "Old_ID",
+   "ankle": 0.0954,
+   "shoulder": -0.0157
+  },
+  {
+   "name": "stand_sad",
+   "group": "standing",
+   "seconds": 7.333,
+   "loop": true,
+   "about": "Standing with the head down",
+   "source": "Depressed_ID",
+   "ankle": 0.0952,
+   "shoulder": -0.0379
+  },
+  {
+   "name": "stand_angry",
+   "group": "standing",
+   "seconds": 6.667,
+   "loop": true,
+   "about": "Standing tense and angry",
+   "source": "Angry_ID",
+   "ankle": 0.0962,
+   "shoulder": -0.0322
+  },
+  {
+   "name": "stand_drunk",
+   "group": "standing",
+   "seconds": 7.267,
+   "loop": true,
+   "about": "Swaying on the feet",
+   "source": "Drunk_ID",
+   "ankle": 0.0961,
+   "shoulder": -0.0353
+  },
+  {
+   "name": "arms_folded",
+   "group": "standing",
+   "seconds": 7.2,
+   "loop": true,
+   "about": "Standing with folded arms",
+   "source": "ArmsFolded_ID",
+   "ankle": 0.0931,
+   "shoulder": -0.0254
+  },
+  {
+   "name": "hands_on_hips",
+   "group": "standing",
+   "seconds": 6.6,
+   "loop": true,
+   "about": "Standing with hands on the hips",
+   "source": "Akimbo_ID",
+   "ankle": 0.0918,
+   "shoulder": -0.0175
+  },
+  {
+   "name": "wait",
+   "group": "standing",
+   "seconds": 5.6,
+   "loop": false,
+   "about": "Waiting, looking at the time",
+   "source": "141_20",
+   "ankle": 0.0489,
+   "shoulder": 0.073
+  },
+  {
+   "name": "look_around",
+   "group": "standing",
+   "seconds": 9.2,
+   "loop": false,
+   "about": "Looking round, on guard",
+   "source": "77_04",
+   "ankle": 0.0651,
+   "shoulder": 0.0242
+  },
+  {
+   "name": "wave",
+   "group": "hands",
+   "seconds": 2.4,
+   "loop": false,
+   "about": "A friendly wave, right hand",
+   "source": "141_16",
+   "ankle": 0.049,
+   "shoulder": 0.0822
+  },
+  {
+   "name": "wave_big",
+   "group": "hands",
+   "seconds": 5.0,
+   "loop": false,
+   "about": "Waving with both arms to be seen from far away",
+   "source": "143_25",
+   "ankle": 0.0529,
+   "shoulder": 0.0819
+  },
+  {
+   "name": "bow",
+   "group": "hands",
+   "seconds": 3.3,
+   "loop": false,
+   "about": "A deep bow",
+   "source": "113_02",
+   "ankle": 0.0587,
+   "shoulder": 0.0517
+  },
+  {
+   "name": "shrug",
+   "group": "hands",
+   "seconds": 1.5,
+   "loop": false,
+   "about": "A shrug: no idea",
+   "source": "141_21",
+   "ankle": 0.0456,
+   "shoulder": 0.0719
+  },
+  {
+   "name": "talk",
+   "group": "hands",
+   "seconds": 15.4,
+   "loop": false,
+   "about": "Telling a story with the hands",
+   "source": "19_08",
+   "ankle": 0.0632,
+   "shoulder": 0.0712
+  },
+  {
+   "name": "argue",
+   "group": "hands",
+   "seconds": 6.2,
+   "loop": false,
+   "about": "Arguing, arms thrown wide",
+   "source": "18_10",
+   "ankle": 0.0702,
+   "shoulder": 0.0413
+  },
+  {
+   "name": "shake_hands",
+   "group": "hands",
+   "seconds": 6.4,
+   "loop": false,
+   "about": "Shaking hands",
+   "source": "79_06",
+   "ankle": 0.0538,
+   "shoulder": 0.0822
+  },
+  {
+   "name": "comfort",
+   "group": "hands",
+   "seconds": 3.5,
+   "loop": false,
+   "about": "Both hands on someone's shoulders",
+   "source": "22_05",
+   "ankle": 0.0597,
+   "shoulder": 0.0522
+  },
+  {
+   "name": "kneel_down",
+   "group": "hands",
+   "seconds": 5.4,
+   "loop": false,
+   "about": "Kneeling down to someone and rising again",
+   "source": "23_03",
+   "ankle": 0.0594,
+   "shoulder": 0.0572
+  },
+  {
+   "name": "peek_a_boo",
+   "group": "hands",
+   "seconds": 2.5,
+   "loop": false,
+   "about": "Peek-a-boo with a small child",
+   "source": "143_33",
+   "ankle": 0.0518,
+   "shoulder": 0.0814
+  },
+  {
+   "name": "pick_up",
+   "group": "work",
+   "seconds": 3.3,
+   "loop": false,
+   "about": "Picking something small off the ground, right hand",
+   "source": "64_26",
+   "ankle": 0.056,
+   "shoulder": 0.0612
+  },
+  {
+   "name": "pick_up_box",
+   "group": "work",
+   "seconds": 1.9,
+   "loop": false,
+   "about": "Lifting a box with both hands, knees bent",
+   "source": "115_06",
+   "ankle": 0.0567,
+   "shoulder": 0.0927
+  },
+  {
+   "name": "throw",
+   "group": "work",
+   "seconds": 2.6,
+   "loop": false,
+   "about": "Throwing with the right hand",
+   "source": "113_24",
+   "ankle": 0.0554,
+   "shoulder": 0.054
+  },
+  {
+   "name": "drink",
+   "group": "work",
+   "seconds": 7.2,
+   "loop": false,
+   "about": "Drinking from a cup",
+   "source": "79_38",
+   "ankle": 0.0506,
+   "shoulder": 0.0855
+  },
+  {
+   "name": "eat",
+   "group": "work",
+   "seconds": 14.1,
+   "loop": false,
+   "about": "Eating with knife and fork",
+   "source": "79_12",
+   "ankle": 0.051,
+   "shoulder": 0.0837
+  },
+  {
+   "name": "chop_wood",
+   "group": "work",
+   "seconds": 8.0,
+   "loop": false,
+   "about": "Chopping wood",
+   "source": "79_01",
+   "ankle": 0.0508,
+   "shoulder": 0.0826
+  },
+  {
+   "name": "dig",
+   "group": "work",
+   "seconds": 13.2,
+   "loop": false,
+   "about": "Digging with a spade",
+   "source": "79_04",
+   "ankle": 0.0488,
+   "shoulder": 0.069
+  },
+  {
+   "name": "sweep",
+   "group": "work",
+   "seconds": 8.0,
+   "loop": false,
+   "about": "Sweeping the floor",
+   "source": "79_55",
+   "ankle": 0.0503,
+   "shoulder": 0.082
+  },
+  {
+   "name": "sew",
+   "group": "work",
+   "seconds": 13.4,
+   "loop": false,
+   "about": "Sewing by hand",
+   "source": "79_05",
+   "ankle": 0.049,
+   "shoulder": 0.0838
+  },
+  {
+   "name": "knead_dough",
+   "group": "work",
+   "seconds": 10.0,
+   "loop": false,
+   "about": "Kneading dough at a table",
+   "source": "79_14",
+   "ankle": 0.0512,
+   "shoulder": 0.0838
+  },
+  {
+   "name": "hammer",
+   "group": "work",
+   "seconds": 10.8,
+   "loop": false,
+   "about": "Hammering a nail",
+   "source": "62_07",
+   "ankle": 0.0486,
+   "shoulder": 0.0704
+  },
+  {
+   "name": "hold_baby",
+   "group": "work",
+   "seconds": 12.0,
+   "loop": false,
+   "about": "Rocking a baby in the arms",
+   "source": "79_89",
+   "ankle": 0.0529,
+   "shoulder": 0.0808
+  },
+  {
+   "name": "fish",
+   "group": "work",
+   "seconds": 12.0,
+   "loop": false,
+   "about": "Casting a fishing line and waiting",
+   "source": "80_12",
+   "ankle": 0.055,
+   "shoulder": 0.0604
+  },
+  {
+   "name": "play_violin",
+   "group": "work",
+   "seconds": 11.0,
+   "loop": false,
+   "about": "Playing the violin",
+   "source": "79_17",
+   "ankle": 0.051,
+   "shoulder": 0.0831
+  },
+  {
+   "name": "laugh",
+   "group": "feelings",
+   "seconds": 10.0,
+   "loop": false,
+   "about": "Laughing, bent double",
+   "source": "79_70",
+   "ankle": 0.0546,
+   "shoulder": 0.0811
+  },
+  {
+   "name": "cry",
+   "group": "feelings",
+   "seconds": 12.4,
+   "loop": false,
+   "about": "Crying into the hands",
+   "source": "80_45",
+   "ankle": 0.0485,
+   "shoulder": 0.0583
+  },
+  {
+   "name": "cheer",
+   "group": "feelings",
+   "seconds": 7.6,
+   "loop": false,
+   "about": "So happy the arms fly up",
+   "source": "79_69",
+   "ankle": 0.0606,
+   "shoulder": 0.0834
+  },
+  {
+   "name": "scared",
+   "group": "feelings",
+   "seconds": 10.6,
+   "loop": false,
+   "about": "Frightened, arms held close",
+   "source": "79_73",
+   "ankle": 0.0553,
+   "shoulder": 0.083
+  },
+  {
+   "name": "cold",
+   "group": "feelings",
+   "seconds": 10.6,
+   "loop": false,
+   "about": "Freezing, rubbing the arms",
+   "source": "79_68",
+   "ankle": 0.0492,
+   "shoulder": 0.0807
+  },
+  {
+   "name": "yawn",
+   "group": "feelings",
+   "seconds": 5.0,
+   "loop": false,
+   "about": "A stretch and a yawn",
+   "source": "111_32",
+   "ankle": 0.0582,
+   "shoulder": 0.0349
+  },
+  {
+   "name": "dance",
+   "group": "feelings",
+   "seconds": 7.6,
+   "loop": false,
+   "about": "Dancing",
+   "source": "113_04",
+   "ankle": 0.0737,
+   "shoulder": 0.0522
+  },
+  {
+   "name": "jump",
+   "group": "feelings",
+   "seconds": 2.2,
+   "loop": false,
+   "about": "A jump on the spot",
+   "source": "16_01",
+   "ankle": 0.0613,
+   "shoulder": 0.0511
+  },
+  {
+   "name": "sit_down",
+   "group": "sitting",
+   "seconds": 1.5,
+   "loop": false,
+   "about": "Sitting down on a chair behind",
+   "source": "143_18",
+   "ankle": 0.049,
+   "shoulder": 0.0822
+  },
+  {
+   "name": "sit",
+   "group": "sitting",
+   "seconds": 2.033,
+   "loop": true,
+   "about": "Sitting, hands on the knees",
+   "source": "14_31",
+   "ankle": 0.0621,
+   "shoulder": 0.0434
+  },
+  {
+   "name": "stand_up",
+   "group": "sitting",
+   "seconds": 1.1,
+   "loop": false,
+   "about": "Standing up from a chair",
+   "source": "143_18",
+   "ankle": 0.049,
+   "shoulder": 0.0822
+  },
+  {
+   "name": "guard",
+   "group": "fight",
+   "seconds": 5.667,
+   "loop": true,
+   "about": "Ready to fight, light on the feet",
+   "source": "77_03",
+   "ankle": 0.0559,
+   "shoulder": 0.0326
+  },
+  {
+   "name": "punch",
+   "group": "fight",
+   "seconds": 2.6,
+   "loop": false,
+   "about": "Two punches",
+   "source": "143_23",
+   "ankle": 0.0533,
+   "shoulder": 0.0808
+  },
+  {
+   "name": "kick",
+   "group": "fight",
+   "seconds": 2.6,
+   "loop": false,
+   "about": "A high kick",
+   "source": "143_24",
+   "ankle": 0.0569,
+   "shoulder": 0.0813
+  },
+  {
+   "name": "box",
+   "group": "fight",
+   "seconds": 9.0,
+   "loop": false,
+   "about": "Boxing",
+   "source": "14_01",
+   "ankle": 0.0646,
+   "shoulder": 0.04
+  },
+  {
+   "name": "punch_kick",
+   "group": "fight",
+   "seconds": 3.8,
+   "loop": false,
+   "about": "A punch, then a kick",
+   "source": "141_14",
+   "ankle": 0.0507,
+   "shoulder": 0.077
+  },
+  {
+   "name": "sword",
+   "group": "fight",
+   "seconds": 10.2,
+   "loop": false,
+   "about": "Sword strokes, right hand",
+   "source": "02_08",
+   "ankle": 0.0624,
+   "shoulder": 0.0369
+  },
+  {
+   "name": "sword_duel",
+   "group": "fight",
+   "seconds": 7.4,
+   "loop": false,
+   "about": "Sword fight with turns and a low cut",
+   "source": "02_09",
+   "ankle": 0.0634,
+   "shoulder": 0.0392
+  },
+  {
+   "name": "bow_and_arrow",
+   "group": "fight",
+   "seconds": 8.2,
+   "loop": false,
+   "about": "Drawing a bow and letting fly",
+   "source": "79_86",
+   "ankle": 0.0533,
+   "shoulder": 0.0849
+  },
+  {
+   "name": "hug",
+   "group": "hands",
+   "seconds": 4.6,
+   "loop": false,
+   "about": "Arms round someone standing in front, held, and let go",
+   "source": "Orrun FX over Neutral_ID",
+   "ankle": 0.1005,
+   "shoulder": -0.0259
+  },
+  {
+   "name": "walk",
+   "group": "going",
+   "seconds": 2.7,
+   "loop": true,
+   "speed": 0.915,
+   "about": "An easy walk",
+   "source": "Neutral_FW",
+   "ankle": 0.1029,
+   "shoulder": -0.0281
+  },
+  {
+   "name": "jog",
+   "group": "going",
+   "seconds": 1.633,
+   "loop": true,
+   "speed": 1.369,
+   "about": "Jogging",
+   "source": "Neutral_FR",
+   "ankle": 0.1061,
+   "shoulder": -0.0263
+  },
+  {
+   "name": "run",
+   "group": "going",
+   "seconds": 0.733,
+   "loop": true,
+   "speed": 3.161,
+   "about": "Running",
+   "source": "35_17",
+   "ankle": 0.0662,
+   "shoulder": 0.0409
+  },
+  {
+   "name": "walk_rushed",
+   "group": "going",
+   "seconds": 1.533,
+   "loop": true,
+   "speed": 1.826,
+   "about": "Walking in a hurry",
+   "source": "Rushed_FW",
+   "ankle": 0.1053,
+   "shoulder": -0.0333
+  },
+  {
+   "name": "walk_old",
+   "group": "going",
+   "seconds": 3.567,
+   "loop": true,
+   "speed": 0.234,
+   "about": "An old person's walk",
+   "source": "Old_FW",
+   "ankle": 0.0972,
+   "shoulder": -0.0249
+  },
+  {
+   "name": "walk_sad",
+   "group": "going",
+   "seconds": 2.9,
+   "loop": true,
+   "speed": 0.645,
+   "about": "Trudging, head down",
+   "source": "Depressed_FW",
+   "ankle": 0.1112,
+   "shoulder": -0.0314
+  },
+  {
+   "name": "walk_happy",
+   "group": "going",
+   "seconds": 2.3,
+   "loop": true,
+   "speed": 1.44,
+   "about": "A happy walk, arms swinging",
+   "source": "Elated_FW",
+   "ankle": 0.1072,
+   "shoulder": -0.0277
+  },
+  {
+   "name": "walk_angry",
+   "group": "going",
+   "seconds": 1.8,
+   "loop": true,
+   "speed": 1.522,
+   "about": "Stamping along",
+   "source": "Angry_FW",
+   "ankle": 0.1054,
+   "shoulder": -0.0366
+  },
+  {
+   "name": "walk_proud",
+   "group": "going",
+   "seconds": 2.533,
+   "loop": true,
+   "speed": 1.16,
+   "about": "Walking tall",
+   "source": "Proud_FW",
+   "ankle": 0.1068,
+   "shoulder": -0.0291
+  },
+  {
+   "name": "strut",
+   "group": "going",
+   "seconds": 2.5,
+   "loop": true,
+   "speed": 0.764,
+   "about": "Strutting",
+   "source": "Strutting_FW",
+   "ankle": 0.1088,
+   "shoulder": -0.0334
+  },
+  {
+   "name": "march",
+   "group": "going",
+   "seconds": 2.1,
+   "loop": true,
+   "speed": 0.909,
+   "about": "Marching",
+   "source": "March_FW",
+   "ankle": 0.1027,
+   "shoulder": -0.0336
+  },
+  {
+   "name": "sneak",
+   "group": "going",
+   "seconds": 2.433,
+   "loop": true,
+   "speed": 0.69,
+   "about": "Sneaking, crouched",
+   "source": "Crouched_FW",
+   "ankle": 0.1092,
+   "shoulder": -0.0311
+  },
+  {
+   "name": "tiptoe",
+   "group": "going",
+   "seconds": 2.367,
+   "loop": true,
+   "speed": 0.824,
+   "about": "On tiptoe",
+   "source": "Tiptoe_FW",
+   "ankle": 0.1361,
+   "shoulder": -0.0266
+  },
+  {
+   "name": "limp",
+   "group": "going",
+   "seconds": 2.467,
+   "loop": true,
+   "speed": 0.594,
+   "about": "Limping on the left leg",
+   "source": "LimpLeft_FW",
+   "ankle": 0.1082,
+   "shoulder": -0.03
+  },
+  {
+   "name": "walk_with_stick",
+   "group": "going",
+   "seconds": 2.8,
+   "loop": true,
+   "speed": 0.916,
+   "about": "Leaning on a stick, right hand",
+   "source": "WalkingStickRight_FW",
+   "ankle": 0.107,
+   "shoulder": -0.0267
+  },
+  {
+   "name": "walk_drunk",
+   "group": "going",
+   "seconds": 2.6,
+   "loop": true,
+   "speed": 0.889,
+   "about": "Staggering",
+   "source": "Drunk_FW",
+   "ankle": 0.1056,
+   "shoulder": -0.0328
+  },
+  {
+   "name": "walk_heavy",
+   "group": "going",
+   "seconds": 2.567,
+   "loop": true,
+   "speed": 0.976,
+   "about": "A heavy person's walk",
+   "source": "Heavyset_FW",
+   "ankle": 0.1053,
+   "shoulder": -0.0174
+  },
+  {
+   "name": "walk_hands_in_pockets",
+   "group": "going",
+   "seconds": 2.633,
+   "loop": true,
+   "speed": 0.974,
+   "about": "Hands in the pockets",
+   "source": "HandsInPockets_FW",
+   "ankle": 0.1043,
+   "shoulder": -0.0242
+  },
+  {
+   "name": "walk_in_the_dark",
+   "group": "going",
+   "seconds": 2.4,
+   "loop": true,
+   "speed": 0.575,
+   "about": "Feeling the way in the dark",
+   "source": "InTheDark_FW",
+   "ankle": 0.11,
+   "shoulder": -0.0147
+  },
+  {
+   "name": "skip",
+   "group": "going",
+   "seconds": 2.7,
+   "loop": true,
+   "speed": 1.247,
+   "about": "Skipping",
+   "source": "Skip_FW",
+   "ankle": 0.104,
+   "shoulder": -0.0221
+  },
+  {
+   "name": "zombie",
+   "group": "going",
+   "seconds": 3.133,
+   "loop": true,
+   "speed": 0.492,
+   "about": "Arms out, like a zombie",
+   "source": "Zombie_FW",
+   "ankle": 0.1052,
+   "shoulder": -0.0105
+  }
+ ],
+ "poses": [
+  {
+   "name": "relaxed",
+   "about": "Standing at ease",
+   "source": "Neutral_ID",
+   "ankle": 0.1005,
+   "shoulder": -0.0259
+  },
+  {
+   "name": "proud",
+   "about": "Tall, chest out",
+   "source": "Proud_ID",
+   "ankle": 0.0941,
+   "shoulder": -0.0313
+  },
+  {
+   "name": "hands_on_hips",
+   "about": "Hands on the hips",
+   "source": "Akimbo_ID",
+   "ankle": 0.0918,
+   "shoulder": -0.0175
+  },
+  {
+   "name": "arms_folded",
+   "about": "Folded arms",
+   "source": "ArmsFolded_ID",
+   "ankle": 0.0931,
+   "shoulder": -0.0254
+  },
+  {
+   "name": "hands_behind_back",
+   "about": "Hands behind the back",
+   "source": "ArmsBehindBack_ID",
+   "ankle": 0.093,
+   "shoulder": -0.0416
+  },
+  {
+   "name": "hands_in_pockets",
+   "about": "Hands in the pockets",
+   "source": "HandsInPockets_ID",
+   "ankle": 0.0934,
+   "shoulder": -0.0261
+  },
+  {
+   "name": "praying",
+   "about": "Hands together, head bowed",
+   "source": "Monk_ID",
+   "ankle": 0.0942,
+   "shoulder": -0.0231
+  },
+  {
+   "name": "looking_up",
+   "about": "Looking up at the sky",
+   "source": "LookUp_ID",
+   "ankle": 0.0943,
+   "shoulder": -0.0279
+  },
+  {
+   "name": "head_down",
+   "about": "Head hanging",
+   "source": "Depressed_ID",
+   "ankle": 0.0952,
+   "shoulder": -0.0379
+  },
+  {
+   "name": "old",
+   "about": "Bent with age",
+   "source": "Old_ID",
+   "ankle": 0.0954,
+   "shoulder": -0.0157
+  },
+  {
+   "name": "arms_up",
+   "about": "Both arms straight up",
+   "source": "ArmsAboveHead_ID",
+   "ankle": 0.1022,
+   "shoulder": 0.0455
+  },
+  {
+   "name": "star",
+   "about": "Arms and legs spread",
+   "source": "Star_ID",
+   "ankle": 0.0938,
+   "shoulder": -0.0092
+  },
+  {
+   "name": "leaning_back",
+   "about": "Leaning back",
+   "source": "LeanBack_ID",
+   "ankle": 0.0941,
+   "shoulder": -0.0388
+  },
+  {
+   "name": "crouching",
+   "about": "Crouched, ready to creep",
+   "source": "Crouched_ID",
+   "ankle": 0.0943,
+   "shoulder": -0.0285
+  },
+  {
+   "name": "shielding",
+   "about": "Left arm up as a shield",
+   "source": "ShieldedLeft_ID",
+   "ankle": 0.0891,
+   "shoulder": -0.0542
+  },
+  {
+   "name": "on_the_phone",
+   "about": "A hand at the right ear",
+   "source": "OnPhoneRight_ID",
+   "ankle": 0.0983,
+   "shoulder": -0.0291
+  },
+  {
+   "name": "arms_out",
+   "about": "Arms held out in front",
+   "source": "Zombie_ID",
+   "ankle": 0.0939,
+   "shoulder": -0.0039
+  },
+  {
+   "name": "leaning_on_stick",
+   "about": "Leaning on a stick",
+   "source": "WalkingStickRight_ID",
+   "ankle": 0.0952,
+   "shoulder": -0.0241
+  },
+  {
+   "name": "waving",
+   "about": "A hand up in greeting",
+   "source": "141_16",
+   "ankle": 0.049,
+   "shoulder": 0.0822
+  },
+  {
+   "name": "bowing",
+   "about": "Deep in a bow",
+   "source": "113_02",
+   "ankle": 0.0587,
+   "shoulder": 0.0517
+  },
+  {
+   "name": "arms_wide",
+   "about": "Arms thrown wide for joy",
+   "source": "79_69",
+   "ankle": 0.0606,
+   "shoulder": 0.0834
+  },
+  {
+   "name": "kneeling",
+   "about": "Down on one knee, a hand out",
+   "source": "23_03",
+   "ankle": 0.0594,
+   "shoulder": 0.0572
+  },
+  {
+   "name": "crying",
+   "about": "Face in the hands",
+   "source": "80_45",
+   "ankle": 0.0485,
+   "shoulder": 0.0583
+  },
+  {
+   "name": "freezing",
+   "about": "Arms wrapped round the body",
+   "source": "79_68",
+   "ankle": 0.0492,
+   "shoulder": 0.0807
+  },
+  {
+   "name": "sitting",
+   "about": "Sitting on a chair, hands on the knees",
+   "source": "14_31",
+   "ankle": 0.0621,
+   "shoulder": 0.0434
+  },
+  {
+   "name": "fighting_stance",
+   "about": "Fists up, feet apart",
+   "source": "14_01",
+   "ankle": 0.0646,
+   "shoulder": 0.04
+  },
+  {
+   "name": "punching",
+   "about": "A punch landing",
+   "source": "143_23",
+   "ankle": 0.053,
+   "shoulder": 0.0808
+  },
+  {
+   "name": "high_kick",
+   "about": "A high kick",
+   "source": "143_24",
+   "ankle": 0.057,
+   "shoulder": 0.0813
+  },
+  {
+   "name": "sword_raised",
+   "about": "A sword stroke, arms raised",
+   "source": "02_08",
+   "ankle": 0.0624,
+   "shoulder": 0.0369
+  },
+  {
+   "name": "drawing_a_bow",
+   "about": "A bow drawn",
+   "source": "79_86",
+   "ankle": 0.0533,
+   "shoulder": 0.0849
+  },
+  {
+   "name": "reaching_down",
+   "about": "A hand down to the ground",
+   "source": "64_26",
+   "ankle": 0.056,
+   "shoulder": 0.0612
+  }
+ ]
+}
