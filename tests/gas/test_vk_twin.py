@@ -75,7 +75,13 @@ def test_fire_with_turbulence_and_a_box_source_matches_warp():
     chans = [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5), Channel("fuel"),
              Channel("flame", decay=flame_decay(0.12))]
     a, b = _pair(st, chans, [fuel], fire=True, turbulence=True)
-    _compare(a, b, 8, ("density", "temperature", "fuel", "flame", "w"))
+    # A graphics card rounds differently, and a fire grows that: Warp on a 4080 differs from Warp on the processor by up
+    # to 1.8e-4 over these steps, and the Vulkan solver on that card by the same amounts, field by field
+    from orrunfx.core.vulkan_backend import is_cpu_adapter
+    from orrunfx.simkit.device import sim_device
+
+    card = not is_cpu_adapter(sim_device().info.adapter_name, 0)
+    _compare(a, b, 8, ("density", "temperature", "fuel", "flame", "w"), tol=3e-4 if card else 2e-5)
 
 
 @pytest.mark.parametrize(("closed", "wind"), [(ALL & ~HI_Z, (0.0, 0.0, 0.0)), (LO_Z, (0.4, 0.0, 0.0))],
