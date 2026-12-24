@@ -62,7 +62,11 @@ class Face:
         return np.clip(w, 0.0, 1.0)
 
     def moves(self, w: np.ndarray) -> np.ndarray:
-        """(len(ids), 3) moves at rest for the 52 weights ``w``."""
+        """(len(ids), 3) moves at rest for the 52 weights ``w``. mouthClose shuts what jawOpen opened and no more: beyond that it
+        would fold the lower lip up over the nose, and lip sync and face capture both ask for it on an m, b or w."""
+        w = np.array(w, np.float32)
+        jaw, shut = self.index["jawOpen"], self.index["mouthClose"]
+        w[shut] = min(w[shut], w[jaw])
         out = (np.asarray(w, np.float32) @ self.shapes).reshape(-1, 3).astype(np.float64)
         for k, (ball, c, lids, least) in enumerate(self.eyes):
             side, sign = ("Left", 1.0) if k == 0 else ("Right", -1.0)

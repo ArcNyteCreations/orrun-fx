@@ -400,3 +400,14 @@ def test_lights_go_round_the_whole_body(scene):
     e.apply_light_preset("portrait", subject=name, eye=[0.4, -1.8, 1.1])
     key = next(x for x in e.get_lighting()["lights"] if x["name"] == "key")
     assert key["position"][2] > hi[2] and key["size"] > 0.3  # above the head, not at the feet
+
+
+def test_closed_lips_stay_on_the_mouth(girl):
+    """mouthClose without an open jaw (lip sync asks for it on a w or b) moves nothing; with one it brings the lips back together."""
+    f = F.find(girl[0])
+    assert np.allclose(f.moves(f.vector({"mouthClose": 1.0})), 0.0)
+    drop, shut = (f.moves(f.vector({"jawOpen": 0.5, "mouthClose": c})) for c in (0.0, 1.0))
+    lip = np.abs(f.rest[:, 0]) < 0.006
+    lip &= f.rest[:, 1] < np.percentile(f.rest[lip, 1], 35)  # the outside, not the teeth: those go with the jaw
+    low = lip & (drop[:, 2] < 0.7 * drop[lip, 2].min())
+    assert -0.25 * abs(drop[low, 2].mean()) < shut[low, 2].mean() <= 0.0

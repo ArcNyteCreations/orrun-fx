@@ -17,7 +17,7 @@ store.activate()
 sys.path.insert(0, str(Path(__file__).parent))
 import clip
 
-FRAME, EYE = 70, [0.42, -1.75, 1.10]
+FRAME, EYE = 60, [0.42, -1.75, 1.10]
 out = Path("slang-out").resolve()
 out.mkdir(exist_ok=True)
 t = time.time()
