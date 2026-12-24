@@ -45,7 +45,8 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 | Sheen weight, roughness, tint | Skin Surface |
 | Thin film thickness, IOR | Skin Surface |
 | Base color, metallic, transmission, emission, alpha | do not apply to skin: the color comes from pigment and blood |
-| Hair: melanin, redness, roughness, radial roughness, coat, IOR, offset, random color, random roughness | see Results |
+| Hair: melanin, redness, random color, roughness, radial roughness, random roughness, offset | Hair Color and Curl |
+| Hair: coat, IOR, direct color, tint, absorption, cross-section shape (Huang) | missing: the renderer's fibres have a fixed IOR, round section and pigment only |
 
 ## Acceptance
 - **A1** a new character's render shows its tone: the rendered skin within 3 dE of the color its nodes ask for.

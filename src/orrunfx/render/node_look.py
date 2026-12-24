@@ -410,7 +410,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
                 "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
                 "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack",
-                "camera": "lens", "skin": "drop"}
+                "camera": "lens", "skin": "face"}
 
 
 def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
@@ -464,6 +464,10 @@ def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
     elif shape == "lens":  # a camera seen from the side: a body and its lens
         path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in (
             (-1.0, -0.62), (0.2, -0.62), (0.2, -0.2), (1.0, -0.8), (1.0, 0.8), (0.2, 0.2), (0.2, 0.62), (-1.0, 0.62))]))
+        path.closeSubpath()
+    elif shape == "face":  # a head seen from the front: wide at the top, narrow at the chin
+        path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in (
+            (-0.5, -1.0), (0.5, -1.0), (0.95, -0.45), (0.8, 0.35), (0.3, 1.05), (-0.3, 1.05), (-0.8, 0.35), (-0.95, -0.45))]))
         path.closeSubpath()
     elif shape == "arrow":  # up the stack
         k = 0.45 * r
