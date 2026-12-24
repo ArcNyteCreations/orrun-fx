@@ -8,6 +8,7 @@ static const float GD_HEX = 2.0;
 static const float GD_DEPTH = 0.15;
 static const float GD_CUT = 0.02;
 static const float GD_TINT = 1.6;
+static const float GD_CRAG_MEAN = 0.5;
 static const float GD_GEO_CELLS = 1.5;
 
 // World metres a pixel covers at the hit, set by the drivers before they shade it (0: the finest texels).
@@ -99,46 +100,62 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
         float wk = k < gs.n ? w[k] / max(tot, 1.0e-9) : 0.0;
         if (wk <= GD_CUT) continue;
         GroundLayer la = R.g_gd_layer[gs.pal + k];
-        float lod = foot > 0.0 ? max(log2(foot / la.texel), 0.0) : 0.0;
-        float lod_geo = gs.cell > 0.0 ? max(log2(gs.cell * GD_GEO_CELLS / la.texel), 0.0) : 99.0;
+        float2 over = float2(0.0);  // the crag's light and height
         [loop]
-        for (int a = 0; a < 3; a++)
+        for (int o = 0; o < 2; o++)
         {
-            if (pr[a] <= 0.0) continue;
-            float2 uv = (a == 0 ? float2(pl.y, -pl.z) : (a == 1 ? float2(pl.x, -pl.z) : float2(pl.x, -pl.y))) * la.inv_m;
-            float2 st = uv * GD_HEX;
-            float2 sk = float2(st.x - st.y * 0.57735026919, st.y * 1.15470053838);
-            float2 fl = floor(sk);
-            int2 ij = int2(fl);
-            float2 fr = sk - fl;
-            float fz = 1.0 - fr.x - fr.y;
-            int s = fz < 0.0 ? 1 : 0;
-            float s2 = float(2 * s - 1);
-            float3 tw = max(float3(-fz * s2, float(s) - fr.y * s2, float(s) - fr.x * s2), 0.0);
-            float3 t2 = tw * tw;
-            tw = t2 * t2 * t2 * tw;
-            tw /= tw.x + tw.y + tw.z;
+            if (o == 1 && la.inv2 <= 0.0) break;
+            int tex = o == 0 ? la.tex : la.tex2;
+            float inv_m = o == 0 ? la.inv_m : la.inv2;
+            float texel = o == 0 ? la.texel : la.texel2;
+            float tall = o == 0 ? la.height : la.height2;
+            float lod = foot > 0.0 ? max(log2(foot / texel), 0.0) : 0.0;
+            float lod_geo = gs.cell > 0.0 ? max(log2(gs.cell * GD_GEO_CELLS / texel), 0.0) : 99.0;
             [loop]
-            for (int q = 0; q < 3; q++)
+            for (int a = 0; a < 3; a++)
             {
-                if (tw[q] < 1.0e-4) continue;
-                int2 c = q == 0 ? ij + int2(s, s) : (q == 1 ? ij + int2(s, 1 - s) : ij + int2(1 - s, s));
-                float3 at = float3(uv + gd_hash(c, 3 * k + a), float(la.tex));
-                float4 ca = R.g_gd_ca.SampleLevel(R.g_gd_smp, at, lod);
-                float4 nr = R.g_gd_nr.SampleLevel(R.g_gd_smp, at, lod);
-                float f = tw[q] * pr[a];
-                float2 sl = gd_slope(nr);
-                if (lod_geo <= lod) sl = float2(0.0);  // the bricks already hold all of it
-                else if (lod_geo < 90.0) sl -= gd_slope(R.g_gd_nr.SampleLevel(R.g_gd_smp, at, lod_geo));
-                lc[k] += ca.xyz * f;
-                lh[k] += ca.w * f;
-                lr[k] += nr.z * f;
-                lg[k] += (a == 0 ? float3(0.0, sl.x, -sl.y) : (a == 1 ? float3(sl.x, 0.0, -sl.y) : float3(sl.x, -sl.y, 0.0)))
-                         * (f * la.height);
+                if (pr[a] <= 0.0) continue;
+                float2 uv = (a == 0 ? float2(pl.y, -pl.z) : (a == 1 ? float2(pl.x, -pl.z) : float2(pl.x, -pl.y))) * inv_m;
+                float2 st = uv * GD_HEX;
+                float2 sk = float2(st.x - st.y * 0.57735026919, st.y * 1.15470053838);
+                float2 fl = floor(sk);
+                int2 ij = int2(fl);
+                float2 fr = sk - fl;
+                float fz = 1.0 - fr.x - fr.y;
+                int s = fz < 0.0 ? 1 : 0;
+                float s2 = float(2 * s - 1);
+                float3 tw = max(float3(-fz * s2, float(s) - fr.y * s2, float(s) - fr.x * s2), 0.0);
+                float3 t2 = tw * tw;
+                tw = t2 * t2 * t2 * tw;
+                tw /= tw.x + tw.y + tw.z;
+                [loop]
+                for (int q = 0; q < 3; q++)
+                {
+                    if (tw[q] < 1.0e-4) continue;
+                    int2 c = q == 0 ? ij + int2(s, s) : (q == 1 ? ij + int2(s, 1 - s) : ij + int2(1 - s, s));
+                    float3 at = float3(uv + gd_hash(c, 3 * k + a + 18 * o), float(tex));
+                    float4 ca = R.g_gd_ca.SampleLevel(R.g_gd_smp, at, lod);
+                    float4 nr = R.g_gd_nr.SampleLevel(R.g_gd_smp, at, lod);
+                    float f = tw[q] * pr[a];
+                    float2 sl = gd_slope(nr);
+                    if (lod_geo <= lod) sl = float2(0.0);  // the bricks already hold all of it
+                    else if (lod_geo < 90.0) sl -= gd_slope(R.g_gd_nr.SampleLevel(R.g_gd_smp, at, lod_geo));
+                    if (o == 0)
+                    {
+                        lc[k] += ca.xyz * f;
+                        lh[k] += ca.w * f;
+                        lr[k] += nr.z * f;
+                    }
+                    else over += float2(ca.x, ca.w) * f;
+                    lg[k] += (a == 0 ? float3(0.0, sl.x, -sl.y) : (a == 1 ? float3(sl.x, 0.0, -sl.y) : float3(sl.x, -sl.y, 0.0)))
+                             * (f * tall);
+                }
             }
         }
+        if (la.inv2 > 0.0) lc[k] *= max(1.0 + la.light2 * (over.x / GD_CRAG_MEAN - 1.0), 0.0);
+        else over.y = la.mean2;
         lc[k] *= la.tint;
-        lm[k] = (lh[k] - la.mean) * la.amp;
+        lm[k] = (lh[k] - la.mean) * la.amp + (over.y - la.mean2) * la.amp2;
         ls[k] = wk * (1.0 + lh[k]);
         top = max(top, ls[k]);
     }

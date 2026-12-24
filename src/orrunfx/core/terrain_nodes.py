@@ -487,6 +487,9 @@ _V2 = {
     "midlevel": _m("Midlevel", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "The height in the texture that stays on the ground's own surface: 0 only adds, 1 only cuts in"),
     "fine": _m("Bump strength", 0.0, 10.0, (0.0, 2.0), 0.05, 2, "", "Strength of the relief too fine for the bricks, which is shading only (0: none)"),
     "texture_size": _m("Texture size", 0.05, 50.0, (0.25, 4.0), 0.05, 2, "x", "x the scanned textures' real size"),
+    "crags": _m("Cliff detail", 0.0, 5.0, (0.0, 2.0), 0.05, 2, "x", "Cracks and broken blocks from scans of whole cliffs, on bare rock and cliffs: real depth as "
+                "far as the bricks are fine enough, shading past that (0: none)"),
+    "crags_size": _m("Cliff detail size", 0.05, 50.0, (0.25, 4.0), 0.05, 2, "x", "x the size the rock type cracks at"),
     "relief": _m("Ground relief", 0.0, 10.0, (0.0, 0.5), 0.01, 2, help="Height of the bumps and hollows between texture and terrain"),
     "relief_size": _m("Relief size", 0.05, 100.0, (0.5, 10.0), 0.1, 1),
     "patches": _m("Bare patches", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Soil and stones showing through grass and sand"),
@@ -501,13 +504,13 @@ _V2 = {
 def _v2_from_1(p: dict) -> dict:
     """The old node's tile as it was: no fine ground, no relief, the textures only as shading."""
     q = {k: p[k] for k in ("center", "size", "cell") if k in p}
-    return {**node_type("terrain_to_field", 2).defaults, **q, "hero": False, "depth": 0.0, "relief": 0.0, "patches": 0.0, "tint": 0.0, "bands": 0.0, "banks": 0.0}
+    return {**node_type("terrain_to_field", 2).defaults, **q, "hero": False, "depth": 0.0, "relief": 0.0, "patches": 0.0, "tint": 0.0, "bands": 0.0, "banks": 0.0, "crags": 0.0}
 
 
 @node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
       outputs=[FIELD_OUT, TERRAIN_OUT], version=2, upgrade=_v2_from_1, params=_V2,
       defaults={"center": (0.0, 0.0, 0.0), "size": 512.0, "cell": 2.0, "hero": True, "at": (0.0, 0.0, 0.0), "near": 0.02,
-                "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6, "banks": 1.0,
+                "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "crags": 1.0, "crags_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6, "banks": 1.0,
                 "max_bricks": 400_000, **{k: "auto" for k in _SURFACES}},
       summary="{size} of terrain, {near} fine near the camera")  # fmt: skip
 def _terrain_to_field_2(ctx, inputs, p):
@@ -560,6 +563,7 @@ def _ground_parts(t, box, p, focus, rocks) -> tuple:
         relief_size=float(p["relief_size"]), patches=float(p["patches"]), tint=float(p["tint"]), bands=float(p["bands"]), banks=float(p["banks"]), max_bricks=int(p["max_bricks"]),
         layers=FG.layers_of(TG.surfaces(t, [p[k] for k in _SURFACES]), scale=float(p["texture_size"]), height=float(p["depth"]),
                             midlevel=float(p["midlevel"]), fine=float(p["fine"])))
+    spec.layers = (FG.cragged(spec.layers[0], float(p["crags"]), float(p["crags_size"])), *spec.layers[1:])
     return box, cell, spec, [st for f in rocks for st in rock_stores(f)]
 
 

@@ -50,7 +50,8 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 _MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
-ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
+ADDED_OLD = {("terrain_to_field", "crags"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
+ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size"), "rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
@@ -1624,7 +1625,7 @@ class Graph:
                 raise GraphError(f"node {k!r}: {e}") from None
             for p in ADDED_PARAMS.get(n["type"], ()):
                 if p in t.defaults:  # an older version of the node may not have it
-                    n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
+                    n.setdefault("params", {}).setdefault(p, _plain(ADDED_OLD.get((n["type"], p), t.defaults[p])))
             if set(n.get("params", {})) != set(t.params):
                 raise GraphError(f"node {k!r}: parameters {sorted(n.get('params', {}))} do not match {sorted(t.params)}")
             for p, v in n["params"].items():

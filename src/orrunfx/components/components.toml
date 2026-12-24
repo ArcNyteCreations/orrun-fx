@@ -588,7 +588,7 @@ purpose = "The scanned rock, scree, soil, grass, sand and snow that terrain and 
 group = "Interface"
 product = "orrun-fx"
 required = false
-version = "2k"
+version = "2k.2"
 licence = "CC0-1.0"
 licence_url = "https://polyhaven.com/license"
 homepage = "https://polyhaven.com/textures/rock"
@@ -958,3 +958,51 @@ url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_d
 sha256 = "c3fe9fe26907138e23e685c53c43152858f27042b802931e0f71bc0c62286fdd"
 size = 432399
 path = "snow_02_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_diff_2k.jpg"
+sha256 = "bfd6d3c0ccb10bd9c8d0d6a2383c678a1741603fd28df1bbc710098bebb30a28"
+size = 3068300
+path = "marble_cliff_03_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_nor_gl_2k.jpg"
+sha256 = "205321bb1e4c02b5aeed946354f49549d5731b04d6b04c90c88831c9ff20f5a1"
+size = 2771168
+path = "marble_cliff_03_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_arm_2k.jpg"
+sha256 = "16c94f0d0d722d84a4344d4883aaf6c2b05f1a45c0c59f39e52fdd8a8e1e5e3a"
+size = 2129659
+path = "marble_cliff_03_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_disp_2k.jpg"
+sha256 = "d743e3d9d0472f3b1060b18f71f52e35f959588c7241b5bab690aa54387b1cfc"
+size = 619361
+path = "marble_cliff_03_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_diff_2k.jpg"
+sha256 = "3ba1b686726a8ca06e90851d7a773f66a7304cbb21eef4749c713a43c248dd2b"
+size = 3428856
+path = "marble_cliff_06_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_nor_gl_2k.jpg"
+sha256 = "c9414d0a1a4ad28e434bc4ba4583e3bd6d73239b492f5d1c8bc8c2205b09fa02"
+size = 3327872
+path = "marble_cliff_06_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_arm_2k.jpg"
+sha256 = "e667a75bb9f8089d97732c4c2d9367f6b80f12da4e37aa1973e6eb715cbeab3d"
+size = 2446983
+path = "marble_cliff_06_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_disp_2k.jpg"
+sha256 = "dbcc76032673dd05c1d16636a3c75fe00c6fbc24229bf30a32134c44a9141198"
+size = 686081
+path = "marble_cliff_06_disp_2k.jpg"
