@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from functools import lru_cache
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -111,10 +112,25 @@ def over(corners, high, kind="gable", pitch=50.0, cover="thatch", eave=0.45, ver
 
 
 # -- the slab --------------------------------------------------------------------------------------------------------------------
+SAG = 0.05, -12.0, -3.0  # the size of its cells and where it starts
+
+
+@lru_cache(1)
+def _sagged() -> np.ndarray:
+    c, x0, y0 = SAG
+    x, y = np.meshgrid(x0 + c * np.arange(900), y0 + c * np.arange(520), indexing="ij")
+    p = np.column_stack([x.ravel(), y.ravel(), 0 * x.ravel()])
+    return (0.020 * S.noise(p, 0.8, 2, 4) + 0.006 * S.noise(p, 4.0, 2, 6)).reshape(x.shape)
+
+
 def sag(x, d):
     """How an old roof rises and dips."""
-    p = np.column_stack([np.ravel(x), np.ravel(d), 0 * np.ravel(np.broadcast_to(x, np.shape(d)) if np.ndim(d) else x)])
-    return 0.020 * S.noise(p, 0.8, 2, 4) + 0.006 * S.noise(p, 4.0, 2, 6)
+    G, (c, x0, y0) = _sagged(), SAG
+    x, d = np.broadcast_arrays(np.atleast_1d(np.asarray(x, float)), np.asarray(d, float))
+    u, v = np.clip((x.ravel() - x0) / c, 0, G.shape[0] - 1.001), np.clip((d.ravel() - y0) / c, 0, G.shape[1] - 1.001)
+    i, j = u.astype(int), v.astype(int)
+    f, g = u - i, v - j
+    return (G[i, j] * (1 - f) + G[i + 1, j] * f) * (1 - g) + (G[i, j + 1] * (1 - f) + G[i + 1, j + 1] * f) * g
 
 
 def slab(k: Kit, s: Slope, cover: str, there: Callable | None, tones, eps=0.012) -> None:

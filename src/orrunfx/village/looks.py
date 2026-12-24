@@ -60,6 +60,7 @@ def facing():
     c = [rgb(attr(f"c{k}", 4, default=(*np.eye(3)[k], 0.0))) for k in range(3)]
     m = f("normalize", c[0] * r.x + c[1] * r.y + c[2] * r.z)
     m = V.where(f("dot", m, n) < 0.0, m * -1.0, m)
+    m = V.where(f("dot", m, n) < 0.6, n, m)  # the copies were turned after they were made: the face itself knows
     return V.where(f("dot", r, r) > 0.25, m, n).as_("vector")
 
 

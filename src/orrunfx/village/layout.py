@@ -309,6 +309,7 @@ class _Net:
         self.pts = np.zeros((0, 3))
         self.wide = np.zeros(0)
         self.tree = None
+        self.rings = None  # how a town grows
 
     def add(self, w: Way) -> None:
         self.ways.append(w)
@@ -473,6 +474,10 @@ def layout(s: Settlement, ground, needs: list[Need] | None = None, centre=None, 
     for i in order:
         n = needs[i]
         got = _put(n, designs[i], boxes[i], L, net, spots, places, tight, crowd, zc)
+        while got is None and net.rings is not None and net.rings.r < half - 25.0:  # a town grows another ring
+            net.rings.more()
+            spots.refresh()
+            got = _put(n, designs[i], boxes[i], L, net, spots, places, tight, crowd, zc)
         if got is None:
             left.append(n)
         else:
@@ -558,39 +563,45 @@ def _streets(net: _Net, s, centre, square, R, zc, crowd, rng, size, half) -> flo
             if len(m):
                 P, z1 = np.vstack([P[: m[0]], q[m[0], :2]]), float(q[m[0], 2])
         net.lay(P[::-1], "street", z0=z1, to="out")
-    have = 0.0
-    step = float(np.median(size[:, 1])) * 2 + 9.0 + 4.0 * (3 - crowd)
-    r = square + 2.0
-    ring = 0
-    phase = rng.uniform(0, 50, 2)
-    before: list[np.ndarray] = []
-    while have < need and r < 1.3 * R + 20:
+    net.rings = _Rings(net, c, square + 2.0, float(np.median(size[:, 1])) * 2 + 9.0 + 4.0 * (3 - crowd), rng)
+    while net.rings.have < need and net.rings.r < 1.3 * R + 20:
+        net.rings.more()
+    return net.rings.r
+
+
+class _Rings:
+    """Lanes round the middle of a town, one after the other, with cross lanes between them."""
+
+    def __init__(self, net, c, r, step, rng):
+        self.net, self.c, self.r, self.step, self.rng = net, c, r, step, rng
+        self.phase = rng.uniform(0, 50, 2)
+        self.have, self.count = 0.0, 0
+        self.before = None
+
+    def more(self) -> None:
+        net, rng, r, ring = self.net, self.rng, self.r, self.count
+        L = net.L
         m = max(8, int(2 * np.pi * r / 5.0))
         t = np.linspace(0, 2 * np.pi, m + 1)
-        bend = 1 + 0.10 * np.sin(2 * t + phase[0]) + 0.06 * np.sin(3 * t + phase[1] + 0.4 * ring) + 0.03 * np.sin(7 * t + ring)
-        q = c + (r * bend)[:, None] * np.column_stack([np.cos(t), np.sin(t)])
-        dry = (net.L.read(net.L.wet, q[:, 0], q[:, 1], 1.0) < 0.5) & (net.L.read(net.L.slope, q[:, 0], q[:, 1], 9.0) < 0.35)
+        bend = 1 + 0.10 * np.sin(2 * t + self.phase[0]) + 0.06 * np.sin(3 * t + self.phase[1] + 0.4 * ring) + 0.03 * np.sin(7 * t + ring)
+        q = self.c + (r * bend)[:, None] * np.column_stack([np.cos(t), np.sin(t)])
+        dry = (L.read(L.wet, q[:, 0], q[:, 1], 1.0) < 0.5) & (L.read(L.slope, q[:, 0], q[:, 1], 9.0) < 0.35) & ~np.isin(L.read(L.occ, q[:, 0], q[:, 1], WET), (HOUSE, WET))
         runs = np.flatnonzero(np.diff(np.concatenate([[0], dry.astype(int), [0]])))
         for a, b in zip(runs[::2], runs[1::2], strict=True):
             if b - a > 4:
-                w = net.lay(q[a:b], "lane")
-                have += len(w.points) * 1.5
-        # cross lanes from the ring before to this one
-        if before and ring > 0:
-            prev = before[-1]
+                self.have += len(net.lay(q[a:b], "lane").points) * 1.5
+        if self.before is not None:
             many = max(3, int(2 * np.pi * r / 58.0))
             for k in range(many):
                 u = (k + rng.uniform(0.2, 0.8)) / many
-                a, b = prev[int(u * (len(prev) - 1))], q[int(((u + rng.normal(0, 0.006)) % 1) * (len(q) - 1))]
+                a, b = self.before[int(u * (len(self.before) - 1))], q[int(((u + rng.normal(0, 0.006)) % 1) * (len(q) - 1))]
                 mid = np.linspace(a, b, 8)
-                if (net.L.read(net.L.wet, mid[:, 0], mid[:, 1], 1.0) < 0.5).all() and net.L.read(net.L.slope, mid[:, 0], mid[:, 1]).max() < 0.4:
+                if (L.read(L.wet, mid[:, 0], mid[:, 1], 1.0) < 0.5).all() and L.read(L.slope, mid[:, 0], mid[:, 1]).max() < 0.4 and not (L.read(L.occ, mid[:, 0], mid[:, 1]) == HOUSE).any():
                     mid[1:-1] += rng.normal(0, 0.9, (6, 2))
-                    w = net.lay(_soft(mid, 3), "lane")
-                    have += len(w.points) * 1.5
-        before.append(q)
-        r += step * rng.uniform(0.92, 1.1)
-        ring += 1
-    return r
+                    self.have += len(net.lay(_soft(mid, 3), "lane").points) * 1.5
+        self.before = q
+        self.r += self.step * rng.uniform(0.92, 1.1)
+        self.count += 1
 
 
 def _wander(P, rng, much):
@@ -630,6 +641,8 @@ class _Spots:
         self.on = np.zeros(0, bool)
         self.kinds: dict[str, list] = {}
         self.dead = np.zeros(0, bool)
+        self.fields: dict = {}
+        self.small = np.zeros((0, 2))  # the smallest building that found no room at each spot
         self.stand: list = []  # what is built: corners, middle, reach
         self._add(self.free, np.zeros((n, 2)), False)
         self.refresh()
@@ -639,6 +652,7 @@ class _Spots:
         self.P = np.vstack([self.P, P])
         self.N = np.vstack([self.N, N])
         self.on = np.concatenate([self.on, np.full(len(P), on)])
+        self.small = np.vstack([self.small, np.full((len(P), 2), np.inf)])
         ok = L.ij(P[:, 0], P[:, 1])[2] & (L.read(L.wet, P[:, 0], P[:, 1], 1.0) < 0.5)
         self.dead = np.concatenate([self.dead, ~ok])
 
@@ -683,12 +697,14 @@ class _Spots:
 
     def by(self, kind, reach=35.0):
         """How near the closest building of a kind is, 0..1."""
-        if kind not in self.kinds:
-            return np.zeros(len(self.P))
-        out = np.zeros(len(self.P))
-        for q in self.kinds[kind][-40:]:
-            out = np.maximum(out, np.exp(-np.hypot(*(self.P - q).T) / reach))
-        return out
+        at = self.kinds.get(kind, [])
+        f, n = self.fields.get((kind, reach), (None, 0))
+        if f is None or len(f) != len(self.P):
+            f, n = np.zeros(len(self.P)), 0
+        for q in at[n:]:
+            f = np.maximum(f, np.exp(-np.hypot(*(self.P - q).T) / reach))
+        self.fields[(kind, reach)] = (f, len(at))
+        return f
 
 
 ALONE = {"mill": 14.0, "smithy": 7.0, "watchtower": 3.0, "barn": 3.0, "smokehouse": 6.0, "temple": 6.0, "keep": 9.0, "manor": 7.0, "shrine": 3.0}  # metres kept free round it
@@ -716,6 +732,9 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
     elif not crowd:
         v += np.where(S.on, 0.12, 0.0) - 0.30 * np.clip(S.near / 40.0, 0, 1)
     v[S.dead] = -np.inf
+    packed = street and crowd > 0
+    if packed:  # where a smaller one found no room this one needn't try
+        v[(S.small[:, 0] <= w) & (S.small[:, 1] <= h)] = -np.inf
     side = 0.12 if street and crowd else ALONE.get(n.kind, 2.2) * (tight if n.kind not in ("mill", "keep") else 1.0) + 0.3
     back = 0.7 if crowd else side + 0.8
     setback = (0.35 if crowd else 1.6 + 2.2 * rng.random() * tight) if n.kind != "well" else 0.4
@@ -752,6 +771,8 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
         if (~ok).any():
             here = L.occ[L.ij(C[:, 0], C[:, 1])[1], L.ij(C[:, 0], C[:, 1])[0]]
             S.dead[k[(here == HOUSE)]] = True
+            if packed:
+                S.small[k[~ok]] = np.minimum(S.small[k[~ok]], (w, h))
         for g in np.flatnonzero(ok):
             turn = math.atan2(F[g, 0], -F[g, 1])
             c, s = math.cos(turn), math.sin(turn)
