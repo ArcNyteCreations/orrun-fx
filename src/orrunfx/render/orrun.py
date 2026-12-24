@@ -265,6 +265,7 @@ class _Builder:
         self.mats: dict[tuple, int] = {}
         self.shared: dict[tuple, int] = {}  # what a look needs to know -> the material that has it already
         self.asked = 0
+        self.pieces = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
@@ -326,6 +327,11 @@ class _Builder:
         self.shared[key] = i
         return i
 
+    def solids(self, n: int) -> int:
+        """The first of ``n`` numbers for solid pieces that nothing else in the scene has (Mesh.parts)."""
+        self.pieces += int(n)
+        return self.pieces - int(n)
+
     def named(self, mat: int) -> str:
         """The look made of nodes that goes by this material's name, or ""."""
         return self.shot.looks.get(self.sc.materials[mat].name, "") if self.shot.looks else ""
@@ -337,8 +343,9 @@ class _Builder:
             self.hi = np.maximum(self.hi, p.max(0))
 
     def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None, copies=None, copy_attrs: dict | None = None,
-             speed=None, copy_speed=None) -> None:
-        """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once."""
+             speed=None, copy_speed=None, parts=None) -> None:
+        """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once. ``parts``: which solid piece
+        each point belongs to (:meth:`solids`)."""
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         if not len(tris) or copies is not None and not len(copies):
             return
@@ -361,7 +368,7 @@ class _Builder:
             sizes = {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in {**attrs, **(copy_attrs or {})}.items()}
             mat = self.look(text, name, local.min(0), local.max(0), sizes, like=mat)
         me = self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals, copies, copy_attrs)
-        me.attrs = attrs or None
+        me.attrs, me.parts = attrs or None, parts
         step = 0.0 if speed is None and copy_speed is None else 1.0 / max(float(self.shot.scene.settings.fps), 1e-6)
         if speed is not None:
             d = np.asarray(speed, np.float64).reshape(-1, 3) * step
@@ -502,7 +509,8 @@ def _pieces(b: _Builder) -> None:
     now = cuts.from_array(snap.cuts) if getattr(snap, "cuts", None) is not None else []
     for br, (_, whole, *_), mine in zip(brk, tree.solids, tree.alive(now), strict=True):  # (the tree may be from before an edit)
         if br.name not in b.shot.hidden:
-            verts, tris, parts, base = [], [], [], 0
+            verts, tris, parts, own, base = [], [], [], [], 0
+            solid = b.solids(len(mine))
             for k, (fr, p) in mine.items():
                 r = broken.pieces(br, fr, whole)[p.index]
                 xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
@@ -510,9 +518,10 @@ def _pieces(b: _Builder) -> None:
                 verts.append(v)
                 tris.append(r.faces + base)
                 parts.append(r.part)
+                own.append(np.full(len(v), solid + len(own)))
                 base += len(v)
             if verts:
-                broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
+                broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts), np.concatenate(own))
     broken.bars(b)
     broken.chunks(b, brk)
     cloud = broken.dust(b, brk)

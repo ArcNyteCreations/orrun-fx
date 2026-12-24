@@ -25,6 +25,7 @@ from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _bu
 NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
 MOTRI_MASK = 0x10  # motion blur: moving mesh triangles (field.slang)
+SOLID_MASK = 0x20  # motion blur: moving solid pieces, each in its cell (scene.slang solid_hit)
 APRON3 = 729
 PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
               "trans_indirect", "volume_direct", "volume_indirect")  # render.LIGHT_PASS_NAMES
@@ -51,7 +52,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
     lamps["sun_lg"] = lamps["env_lg"] = -1
     return {
         "g_verts": np.array([[1e6, 1e6, 1e6, 0.0]], np.float32), "g_tris": np.zeros((1, 4), np.int32),
-        "g_verts_mo": f4, "g_vn": f4, "g_mo_tri": np.zeros(1, np.int32),
+        "g_verts_mo": f4, "g_vn": f4, "g_mo_tri": np.zeros(1, np.int32), "g_so_tri": np.zeros(1, np.int32), "g_so_m": f4,
         "g_cp_i": np.array([[0, -1, 0, 0]], np.int32), "g_cp_m": np.zeros((3, 4), np.float32), "g_cp_v": f4,
         "g_tri_area": np.ones(1, np.float32), "g_tri_pmf": np.zeros(1, np.float32),
         "g_light_tri": np.zeros(1, np.int32), "g_lt_lo": f4, "g_lt_hi": f4, "g_lt_power": np.zeros(1, np.float32),
@@ -465,16 +466,19 @@ class FilmRenderer(SlangRenderer):
             a.update(matgraph.arrays(scene, which, self._per_copy))
             self.has_sss = self.has_sss or any(g is not None and g.subsurface for g in matgraph.graphs(scene))
 
+    solid_pieces = True  # off: every moving triangle has its own box, also those of solid pieces (tests, timing)
+
     def _motion(self, scene, arrays: dict, a: dict) -> None:
         """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =
         its row + 1 in g_inst_mo), moving mesh vertices' keys (g_verts w = row + 1 in g_verts_mo; their triangles
         become swept boxes, ``_accel``) and the camera's (FilmFrame cam_m*)."""
         from .. import motion as M
 
-        self._mo_tris = np.zeros(0, np.int64)
+        self._mo_tris = self._mo_all = np.zeros(0, np.int64)
+        self._solids = None
         self._mo_copies: dict[int, np.ndarray] = {}  # by first triangle
         sh = M.shutter_of(scene)
-        vk, moving, vbase, tbase = [], [], 0, 0
+        vk, moving, movers, vbase, tbase = [], [], [], 0, 0
         ways = []  # each copy's over the shutter
         self._cp_mo = 0
         for me in scene.meshes:
@@ -483,12 +487,22 @@ class FilmRenderer(SlangRenderer):
                                  sh)
             if keys is not None:
                 rows = sum(len(k[0]) for k in vk)
-                a["g_verts"][vbase:vbase + nv, 3] = rows + 1 + np.arange(nv)
-                vk.append(keys)
                 if getattr(me, "copies", None) is not None:
                     self._mo_copies[tbase] = keys[:, me.triangles]  # its copies share the swept boxes, in the mesh's own space
+                    a["g_verts"][vbase:vbase + nv, 3] = rows + 1 + np.arange(nv)
+                    vk.append(keys)
                 else:
-                    moving.append(np.arange(tbase, tbase + nt))
+                    # what stands still is met as still things are (still: within the rounding of the numbers the card gets)
+                    v = np.asarray(me.vertices, np.float64)
+                    go = np.abs(keys - v).max((0, 2)) > 2.0**-22 * np.abs(v).max()
+                    t = np.flatnonzero(go[me.triangles].any(1))
+                    if len(t):
+                        use = np.zeros(nv, bool)
+                        use[me.triangles[t]] = True
+                        a["g_verts"][vbase + np.flatnonzero(use), 3] = rows + 1 + np.arange(int(use.sum()))
+                        vk.append(keys[:, use])
+                        moving.append(tbase + t)
+                        movers.append((me, tbase, t))
             if getattr(me, "copies", None) is not None and nt and len(me.copies):
                 d = None if me.copy_move is None or sh <= 0.0 else sh * np.asarray(me.copy_move, np.float64).reshape(-1, 3)
                 ways.append(np.zeros((len(me.copies), 3)) if d is None else d)
@@ -510,6 +524,11 @@ class FilmRenderer(SlangRenderer):
                 np.float32)
             self._mo_tris = np.concatenate([np.zeros(0, np.int64), *moving])
             self._mo_vkeys = np.concatenate([k.transpose(1, 0, 2) for k in vk])  # (moving verts, KEYS, 3)
+            self._solids, own = M.solids(movers, sh) if self.solid_pieces else (None, np.zeros(0, np.int64))
+            self._mo_all = self._mo_tris  # the still triangles leave all of them out
+            if self._solids is not None:
+                self._mo_tris = np.setdiff1d(self._mo_tris, own, assume_unique=True)
+                a["g_so_tri"], a["g_so_m"] = self._solids.tris.astype(np.int32), self._solids.rows
             if len(self._mo_tris):
                 a["g_mo_tri"] = self._mo_tris.astype(np.int32)
         self._verts_w = np.asarray(a["g_verts"])[:, 3].copy()
@@ -981,9 +1000,10 @@ class FilmRenderer(SlangRenderer):
         verts, tris = self._tri
         eye = np.eye(4)[:3, :]
         mo = getattr(self, "_mo_tris", np.zeros(0, np.int64))
-        if len(mo):  # moving triangles stay in the static BLAS collapsed to a point (primitive indices keep)
+        gone = getattr(self, "_mo_all", mo)
+        if len(gone):  # moving triangles stay in the static BLAS collapsed to a point (primitive indices keep)
             tris = tris.copy()
-            tris[mo] = tris[mo][:, :1]
+            tris[gone] = tris[gone][:, :1]
         self._flags["g_cp_first"] = len(inst_blas)
         self._flags["g_cp_mo"] = getattr(self, "_cp_mo", 0)
         for first, end, copies in self._tri_runs:
@@ -1017,6 +1037,16 @@ class FilmRenderer(SlangRenderer):
             inst_m.append(eye)
             masks.append(MOTRI_MASK)
             self.keep += [b, buf]
+        self._flags["g_so_inst"] = -1
+        so = getattr(self, "_solids", None)
+        if so is not None:  # solid pieces: a box each, and their triangles in cells of their own that only solid_hit looks at
+            b, buf = _aabb_blas(dev, so.lo, so.hi)
+            self._flags["g_so_inst"] = len(inst_blas)
+            c, bufs = _tri_blas(dev, so.rest.reshape(-1, 3), np.arange(3 * len(so.tris)).reshape(-1, 3))
+            inst_blas += [b, c]
+            inst_m += [eye, eye]
+            masks += [MOTRI_MASK, SOLID_MASK]
+            self.keep += [b, buf, c, *bufs]
         if not inst_blas:  # nothing at all: a box far away keeps the TLAS valid
             b, buf = _aabb_blas(dev, np.full((1, 3), 1e6, np.float32), np.full((1, 3), 1e6 + 1, np.float32))
             inst_blas.append(b)
@@ -1163,17 +1193,18 @@ class FilmRenderer(SlangRenderer):
         # (rays bend near a black hole and jump at a portal: there a light sample and a ray don't mean the same way)
         gas = bool(getattr(self, "vol_light", False)) and not getattr(self, "has_hole", False) and not getattr(self, "has_portals", False)
         blur = bool(getattr(self, "_mo_copies", None))  # (mesh copies that move over the shutter)
-        if not (hair or shells or sph or vols > 1 or glow or tint or gas or blur) and fields:
+        solid = getattr(self, "_solids", None) is not None
+        if not (hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}{int(solid)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
             f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
             f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n"
-            f"export static const bool COPY_BLUR = {b[blur]};\n")
+            f"export static const bool COPY_BLUR = {b[blur]};\nexport static const bool SOLID_BLUR = {b[solid]};\n")
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

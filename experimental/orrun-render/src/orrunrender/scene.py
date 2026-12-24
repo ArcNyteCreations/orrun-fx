@@ -96,6 +96,9 @@ class Mesh:
     copy_move: np.ndarray | None = None  # (k, 3): how far each copy moves in a frame, for motion blur
     # the colour this mesh has on the whole where its material's graph isn't run (the moving view); None = the material's
     seen: tuple | None = None
+    # motion blur: (n,) which solid piece each vertex belongs to, a number of its own in the whole scene (-1: none). A piece keeps
+    # its shape from vertices_prev to vertices_next, so rays meet it as one thing instead of triangle by triangle
+    parts: np.ndarray | None = None
 
     def real(self) -> Mesh:
         """The mesh with every copy as triangles of its own."""

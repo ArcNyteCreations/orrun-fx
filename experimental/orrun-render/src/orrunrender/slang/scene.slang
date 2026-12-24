@@ -75,6 +75,51 @@ Hit hit_none(float tmax)
     return h;
 }
 
+// Link-time switch: solid pieces move over the shutter (motion.solids)
+extern static const bool SOLID_BLUR = false;
+static const int SOLID_F4 = 3 * MO_KEYS + 1;
+
+// motion blur: where the ray first meets piece s in (t_min, tmax), at the path's moment, or -1; tri: the triangle there. The piece
+// goes straight from key to key, each corner as tri_v has it, so its matrix does too; the ray is taken into its cell instead.
+float solid_hit(int s, float3 o, float3 d, float t_min, float tmax, uint flags, out int tri)
+{
+    tri = -1;
+    float x = clamp(g_time, 0.0, 1.0) * float(MO_KEYS - 1);
+    int k0 = min(int(x), MO_KEYS - 2);
+    int r = s * SOLID_F4 + 3 * k0;
+    float f = x - float(k0);
+    float4 a = lerp(R.g_so_m[r], R.g_so_m[r + 3], f);
+    float4 b = lerp(R.g_so_m[r + 1], R.g_so_m[r + 4], f);
+    float4 c = lerp(R.g_so_m[r + 2], R.g_so_m[r + 5], f);
+    // the inverse, from the rows' cross products
+    float3 bc = cross(b.xyz, c.xyz);
+    float3 ca = cross(c.xyz, a.xyz);
+    float3 ab = cross(a.xyz, b.xyz);
+    float inv = 1.0 / dot(a.xyz, bc);
+    float3 p = o - float3(a.w, b.w, c.w);
+    float3 lo = (bc * p.x + ca * p.y + ab * p.z) * inv;
+    float3 ld = (bc * d.x + ca * d.y + ab * d.z) * inv;
+    // only within its own cell: the next piece's is beside it
+    float3 g = select(abs(ld) < 1.0e-20, float3(1.0e-20), ld);
+    float3 t0 = (-0.55 - lo) / g;
+    float3 t1 = (0.55 - lo) / g;
+    float3 tn = min(t0, t1);
+    float3 tf = max(t0, t1);
+    RayDesc ray;
+    ray.Origin = lo + R.g_so_m[(s + 1) * SOLID_F4 - 1].xyz;
+    ray.Direction = ld;
+    ray.TMin = max(t_min, max(tn.x, max(tn.y, tn.z)));
+    ray.TMax = min(tmax, min(tf.x, min(tf.y, tf.z)));
+    if (!(ray.TMin < ray.TMax)) return -1.0;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(R.g_tlas, flags | RAY_FLAG_FORCE_OPAQUE, SOLID_MASK, ray);
+    while (q.Proceed()) {}
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
+    tri = R.g_so_tri[int(q.CommittedPrimitiveIndex())];
+    float t = tri_hit(tri, o, d);  // (to the last digit, as the triangle's normal and place are read)
+    return t > 0.0 ? t : q.CommittedRayT();
+}
+
 // render.py's trace (shadow = 0: nearest hit in (t_min, tmax)) and transmittance (shadow = 1: any hit; kind != 0 means
 // blocked). The driver inlines every call site, and a brick walk is large, so this has ONE ray query and ONE brick
 // walk for all of its parts, run as tasks: task 0 is the scene (triangles + plain field instances, cut around the
@@ -158,6 +203,25 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
                 {
                     int tri = R.g_mo_tri[int(q.CandidatePrimitiveIndex())];
                     float tt = tri_hit(tri, o, d);
+                    if (tt > t_min && tt < cur)
+                    {
+                        best_t = tt;
+                        best_tri = tri;
+                        best_cp = -1;
+                        best_b = -1;
+                        q.CommitProceduralPrimitiveHit(tt);
+                        if (shadow == 1)
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (SOLID_BLUR && inst == R.g_so_inst)  // a solid piece
+                {
+                    int tri;
+                    float tt = solid_hit(int(q.CandidatePrimitiveIndex()), o, d, t_min, cur, flags, tri);
                     if (tt > t_min && tt < cur)
                     {
                         best_t = tt;

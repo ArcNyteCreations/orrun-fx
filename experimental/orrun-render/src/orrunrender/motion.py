@@ -17,12 +17,14 @@ The hardware ray tracer has no notion of time (Vulkan's motion extension is NVID
 goes into the scene's acceleration structure as the boxes its bricks sweep during the shutter (``swept_boxes``), in
 world space; a ray that reaches one is moved into the instance at its own moment (res.slang ``inst_at``) and the
 bricks are walked there as usual. Moving mesh triangles are procedural boxes the same way, intersected at the ray's
-moment (scene.slang).
+moment (scene.slang); those of a solid piece (``Mesh.parts``) share one box, and the ray goes on in the piece's own space, where
+the hardware finds the triangle (``solids``).
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -233,5 +235,105 @@ def vertex_keys(vertices, prev, nxt, shutter: float) -> np.ndarray | None:
     return np.stack(keys)
 
 
-__all__ = ["KEYS", "Shutter", "at", "camera_keys", "compose", "decompose", "interp", "keys_f4", "shutter_of", "slerp", "swept_boxes",
+def solid_moves(rest, other, part, n: int) -> np.ndarray:
+    """(n, 3, 4): the turn and shift that takes each of ``n`` pieces from ``rest`` to ``other`` (points of all of them, ``part``
+    says whose), by least squares (Kabsch 1976)."""
+    rest, other = np.asarray(rest, np.float64), np.asarray(other, np.float64)
+    count = np.maximum(np.bincount(part, minlength=n), 1)[:, None]
+    mid = lambda x: np.stack([np.bincount(part, x[:, k], n) for k in range(3)], 1) / count  # noqa: E731
+    a, b = mid(rest), mid(other)
+    p, q = rest - a[part], other - b[part]
+    H = np.stack([np.bincount(part, p[:, i] * q[:, j], n) for i in range(3) for j in range(3)], 1).reshape(n, 3, 3)
+    U, _, Vt = np.linalg.svd(H)
+    flip = np.ones((n, 3))
+    flip[:, 2] = np.sign(np.linalg.det(U) * np.linalg.det(Vt))
+    R = np.einsum("nji,nj,nkj->nik", Vt, flip, U)
+    return np.concatenate([R, (b - np.einsum("nij,nj->ni", R, a))[:, :, None]], 2)
+
+
+@dataclass
+class Solids:
+    """Moving pieces that keep their shape, each a box in the scene and its triangles in a space of their own, side by side."""
+
+    tris: np.ndarray  # (t,) scene triangles, piece after piece
+    rest: np.ndarray  # (t, 3, 3) their corners in that space, every piece in its own cell
+    rows: np.ndarray  # (n * SOLID_F4, 4) per piece: KEYS 3x4 matrices from the cell's middle to the world, then the cell's middle
+    lo: np.ndarray  # (n, 3) boxes around each piece all shutter long
+    hi: np.ndarray
+
+
+SOLID_F4 = 3 * KEYS + 1
+CELL = 1.25  # how far apart the pieces' cells are; a piece is 1 at its longest
+
+
+def solids(moving, shutter) -> tuple[Solids | None, np.ndarray]:
+    """The pieces (``Mesh.parts``) among ``moving``: [(mesh, its first scene triangle, its triangles that move)]. Returns them and the
+    scene triangles they hold; a piece that does not keep its shape is left to be met triangle by triangle."""
+    ids, at, now, ends = [], [], [], {-1: [], 1: []}
+    for m, first, t in moving:
+        if m.parts is None or not len(t):
+            continue
+        T, part = m.triangles[t], np.asarray(m.parts, np.int64)
+        own = part[T]
+        ok = (own[:, 0] >= 0) & (own == own[:, :1]).all(1)
+        T = T[ok]
+        ids.append(own[ok, 0])
+        at.append(first + t[ok])
+        v = np.asarray(m.vertices, np.float64)
+        now.append(v[T])
+        for side, o in ((-1, m.vertices_prev), (1, m.vertices_next)):
+            ends[side].append((v if o is None else np.asarray(o, np.float64))[T])
+    none = np.zeros(0, np.int64)
+    if not ids or not sum(map(len, ids)):
+        return None, none
+    ids, at, now = np.concatenate(ids), np.concatenate(at), np.concatenate(now)
+    ends = {k: np.concatenate(v) for k, v in ends.items()}
+    order = np.argsort(ids, kind="stable")
+    ids, at, now, ends = ids[order], at[order], now[order], {k: v[order] for k, v in ends.items()}
+    _, part = np.unique(ids, return_inverse=True)
+    n = int(part[-1]) + 1
+    corner = np.repeat(part, 3)
+    flat = now.reshape(-1, 3)
+    # where the piece is at each key: as vertex_keys has its corners, which is linear in the matrix too
+    eye = np.broadcast_to(np.eye(4)[:3], (n, 3, 4))
+    to = {k: solid_moves(flat, v.reshape(-1, 3), corner, n) for k, v in ends.items()}
+    M = np.stack([eye if t == 0.0 else eye + abs(t) * (to[1 if t > 0 else -1] - eye) for t in _moments(shutter)], 1)
+    bad = np.zeros(n, bool)
+    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+    starts = np.flatnonzero(np.r_[True, part[1:] != part[:-1]])
+    size = np.abs(flat).max()
+    for k, t in enumerate(_moments(shutter)):
+        real = now if t == 0.0 else now + abs(t) * (ends[1 if t > 0 else -1] - now)
+        fit = np.einsum("nij,ncj->nci", M[part, k, :, :3], now) + M[part, k, None, :, 3]
+        off = np.maximum.reduceat(np.abs(fit - real).max((1, 2)), starts)
+        bad |= off > 3e-6 * max(size, float(np.abs(real).max()))
+        lo, hi = np.minimum(lo, np.minimum.reduceat(real.min(1), starts)), np.maximum(hi, np.maximum.reduceat(real.max(1), starts))
+    # (a turn of a good part of a circle in one shutter: the straight way between its ends squeezes the piece flat)
+    bad |= np.abs(np.linalg.det(M[..., :3])).min(1) < 1e-3
+    bad |= np.linalg.det(M[:, 0, :, :3] + M[:, 1, :, :3]) < 8e-3
+    bad |= np.linalg.det(M[:, 1, :, :3] + M[:, 2, :, :3]) < 8e-3
+    keep = ~bad
+    if not keep.any():
+        return None, none
+    a, b = np.minimum.reduceat(now.min(1), starts), np.maximum.reduceat(now.max(1), starts)
+    c, s = 0.5 * (a + b), 1.0 / np.maximum((b - a).max(1), 1e-9)
+    new = np.cumsum(keep) - 1
+    m = int(keep.sum())
+    side = int(np.ceil(m ** (1 / 3) - 1e-9))
+    j = np.arange(m)
+    cell = (np.stack([j % side, j // side % side, j // side**2], 1) - 0.5 * (side - 1)) * CELL
+    rows = np.zeros((m, SOLID_F4, 4))
+    L, mid = M[keep], c[keep]
+    rows[:, :-1, :3] = (L[..., :3] / s[keep][:, None, None, None]).reshape(m, -1, 3)
+    rows[:, :-1, 3] = (np.einsum("nkij,nj->nki", L[..., :3], mid) + L[..., 3]).reshape(m, -1)
+    rows[:, -1, :3] = cell
+    mine = keep[part]
+    p = part[mine]
+    rest = (now[mine] - c[p][:, None]) * s[p][:, None, None] + cell[new[p]][:, None]
+    pad = 1e-5 * np.maximum(np.abs(lo).max(1), np.abs(hi).max(1))[:, None] + 1e-7
+    return Solids(at[mine], rest.astype(np.float32), rows.reshape(-1, 4).astype(np.float32), (lo - pad)[keep].astype(np.float32),
+                  (hi + pad)[keep].astype(np.float32)), at[mine]
+
+
+__all__ = ["KEYS", "SOLID_F4", "Shutter", "Solids", "at", "camera_keys", "compose", "decompose", "interp", "keys_f4", "shutter_of", "slerp", "solids", "swept_boxes",
            "transform_keys", "vertex_keys"]
