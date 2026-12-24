@@ -83,13 +83,20 @@ class _Tabs(QTabBar):
         f = caps_font(self.font())
         return QSize(QFontMetrics(f).horizontalAdvance(self.tabText(i)) + 9, super().tabSizeHint(i).height())
 
+    def minimumTabSizeHint(self, i: int) -> QSize:  # a wide font: the tabs share the room there is
+        h = self.tabSizeHint(i)
+        return QSize(h.width() // 2, h.height())
+
     def paintEvent(self, _e) -> None:  # the style keeps more air round a label than there is, and cut the words
         p = QStylePainter(self)
         for i in range(self.count()):
             opt = QStyleOptionTab()
             self.initStyleOption(opt, i)
             p.drawControl(QStyle.ControlElement.CE_TabBarTabShape, opt)
-            p.setFont(caps_font(self.font()))
+            f, room = caps_font(self.font()), self.tabRect(i).width() - 4
+            if (need := QFontMetrics(f).horizontalAdvance(self.tabText(i))) > room:
+                f.setStretch(max(100 * room // need, 50))  # narrower letters instead of a cut word
+            p.setFont(f)
             p.setPen(QColor(TOKENS["text.hi" if i == self.currentIndex() else "text.dim"]))
             p.setOpacity(1.0 if self.isTabEnabled(i) else 0.4)
             p.drawText(self.tabRect(i), Qt.AlignmentFlag.AlignCenter, self.tabText(i))

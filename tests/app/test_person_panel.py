@@ -246,6 +246,27 @@ def test_every_tab_lies_inside_the_sidebar(empty):
     assert bar.count() == 5 and bar.tabRect(4).right() <= empty.person_panel.tabs.width()
 
 
+def test_a_wide_font_squeezes_the_tabs_instead_of_pushing_one_out(empty, app, monkeypatch):
+    from orrunfx.app import person_panel as PP
+
+    caps = PP.caps_font
+
+    def wide(font):  # Windows without the app's own font: 332 px of words in a 244 px sidebar
+        f = caps(font)
+        f.setStretch(170)
+        return f
+
+    monkeypatch.setattr(PP, "caps_font", wide)
+    tabs = empty.person_panel.tabs
+    bar, before = tabs.tabBar(), tabs.width()
+    for i in range(bar.count()):
+        bar.setTabText(i, bar.tabText(i))  # lays the bar out again
+    app.processEvents()
+    assert sum(bar.tabSizeHint(i).width() for i in range(5)) > before  # wider than there is room for
+    assert tabs.width() == before and bar.tabRect(4).right() <= before
+    assert min(bar.tabRect(i).width() for i in range(5)) > 25
+
+
 def test_a_waiting_direction_never_goes_to_someone_else_or_keeps_the_mouse(page, monkeypatch):
     w, p, v, sent = page, page.person_panel, page.viewport, []
     w.send("create_object", kind="rigid_box", name="box", position=[1, -1, 0.25], half_extents=[0.3, 0.3, 0.25])
