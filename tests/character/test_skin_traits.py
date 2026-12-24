@@ -345,6 +345,15 @@ def test_the_store_holds_what_was_asked(body):
     epi = np.asarray(st.tile_channels["skin_epi"].default, float)
     assert np.allclose(epi, np.median(want[:, [R.NAMES.index(c) for c in SB.CHANNELS["skin_epi"]]], 0), rtol=1e-3)
     assert "colour" not in st.tile_channels
+    # what a renderer reads, the bricks alone, is open in front of the eyes and closed beside them
+    assert not st.layers
+    from orrunfx.character.stores import EYE_R, SIDES, eye_frame
+
+    for side in SIDES:
+        xf = eye_frame(b.src, side)
+        for x, free in ((0.0, True), (0.022, False)):
+            q = np.stack([np.full(40, x), np.zeros(40), np.linspace(EYE_R - 0.002 if free else -0.01, 0.03, 40)], 1) @ xf[:, :3].T + xf[:, 3]
+            assert (st.distance(q).min() > 0) == free, (side, x)
     green = b.store(skin.with_layer(R.Layer("pigment", {"colour": (0.2, 0.8, 0.2), "strength": 1.0})))
     assert "colour" in green.tile_channels
     key = b.key(skin, 0)
@@ -374,7 +383,7 @@ def test_an_orc_is_blotchy_with_pale_palms_and_dark_lips(body):
     assert np.median(green) > 1.3  # green, not grey
     dark = got.mean(1)
     trunk, palm, lips = (dark[R.PARTS[k](at.weights) > 0.9] for k in ("torso", "palms", "lips"))
-    assert trunk.std() > 0.05 and palm.mean() > trunk.mean() + 0.1 and lips.mean() < trunk.mean()
+    assert trunk.std() > 0.1 * trunk.mean() and palm.mean() > trunk.mean() + 0.1 and lips.mean() < trunk.mean()
 
 
 def test_details_go_with_the_pigment_they_belong_to(body):

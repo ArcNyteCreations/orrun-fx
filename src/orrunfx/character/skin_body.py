@@ -26,7 +26,7 @@ from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 3  # of what the cache holds: raise it when the bake changes
+VERSION = 4  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
@@ -64,6 +64,25 @@ def is_creator_body(ch) -> bool:
     b = ch.body
     return len(b.face_indices) == 3 * len(human_species().faces) and np.array_equal(
         np.asarray(b.face_indices).reshape(-1, 3), human_species().faces)
+
+
+def open_lids(src):
+    """The skin's distance with the lids open: the solver's skin is closed over the eyes, and its shape there is the lids. Part
+    of the bricks and not an edit over them, because a renderer reads the bricks alone."""
+    from .stores import FISSURE, SIDES, _inverse, eye_frame, fissure_sdf
+
+    frames = [eye_frame(src, side) for side in SIDES if src.has(f"{side}_eye")]
+
+    def distance(p: np.ndarray) -> np.ndarray:
+        d = np.array(src.distance(p), np.float64)
+        for xf in frames:
+            on = np.nonzero(np.linalg.norm(p - xf[:, 3], axis=1) < FISSURE[0] + 0.03)[0]
+            if len(on):
+                cut = np.maximum(fissure_sdf(_inverse(xf, p[on])), np.linalg.norm(p[on] - xf[:, 3], axis=1) - FISSURE[0] - 0.02)
+                d[on] = -B._smin(-d[on], cut, 0.0012)
+        return d
+
+    return distance
 
 
 @lru_cache(maxsize=1)
@@ -157,18 +176,17 @@ class SkinBody:
 
     def _bake_shape(self):
         from ..unified.colour_quality import Tiles
-        from .stores import _open_eyes, frame_xf, skin_samples
+        from .stores import frame_xf, skin_samples
 
         src, cell, xf = self.src, self.cell, frame_xf(np.zeros(3), np.eye(3))
         s = src.surface
         box = np.stack([s.points.min(0) - 0.004, s.points.max(0) + 0.004])
-        st = B.BrickStore.from_distance(src.distance, box, cell, edges=None, name="skin")
+        st = B.BrickStore.from_distance(open_lids(src), box, cell, edges=None, name="skin")
         side = B.BRICK * cell
         smp = skin_samples(src, st, xf, box, side / TILE_R)
         # each texel's own place: the samples' places in their bricks, fitted like any other texture
         local = (smp.rel / side - np.floor(smp.rel / side)) * 200.0 + 25.0
         t = Tiles(side, TILE_R).fit(smp.rel, smp.facing, local.astype(np.float32), iters=8)
-        _open_eyes(src, st, xf)  # the solver's skin is closed over them; its shape there is the lids
         bp = t.keys >> 10
         coord = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
         facing, brick = (t.keys & 1023).astype(np.int64), st.levels[0].find(coord)

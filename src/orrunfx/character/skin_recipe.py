@@ -295,7 +295,7 @@ def place(layer: Layer, ref: Reference, mask: Callable[[np.ndarray, np.ndarray],
 # fitted to palm against ventral forearm L* of 15 people (docs/plans/skin-traits.md, Sources)
 PALM_PIGMENT = 0.0030
 # what a mark adds to the pigment (melanin fraction, share of the skin's own) at darkness 1, and how brown-black it is
-MARK_LOOK = {"freckles": (0.055, 0.55), "moles": (0.28, 0.5), "age spots": (0.06, 0.45)}
+MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 0.45)}
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
 _ROUGH_MEAN = -0.22 * 0.15 - 0.12 * 0.08 + 0.22 * 0.15  # at the film of plain skin
 

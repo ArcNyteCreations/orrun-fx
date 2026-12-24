@@ -70,3 +70,13 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
   Asian, Middle Eastern and Southeast Asian tones start from it, with the instrument's surface reflection (0.035) taken off.
 - Skin does not define a people: Lu et al. 2026, doi 10.1111/srt.70343. Its published means check the tones of all six groups.
 - The Skin Spectra Archive states no license: nothing of it is in the repo or the app.
+
+## Results (2026-12-24)
+- **A1** in white light from everywhere, middle of the forehead, against what the skin's own values say there: tone 0.3 is off by
+  3.2 (CIEDE2000), tone 0.8 by 2.1. The light one misses the 3 it was meant to hold by a little: renders are redder than the
+  color model on light skin. That is the renderer's walk against the table, as before this change.
+- **The renders found a bug**: the face, lips and nails set their own epidermis thickness, so on them every tone past 0.8 looked
+  the same. The thickness of a darker skin now scales theirs (`test_every_tone_reaches_the_face`).
+- **A12** orc, seed 0, median display color (sRGB): torso 87 106 60, palms 113 118 82, lips 80 75 53, knuckles 67 76 39.
+- **Time**: a body's shape bakes once in about 13 s at 2 mm; each new skin on it takes seconds. A render's first shader compile
+  on a CPU takes about 15 minutes, as for every film render.
