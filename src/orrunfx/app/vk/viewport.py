@@ -760,7 +760,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         from ...look import LIBRARY  # noqa: F401 - Lit's fabric sheen reads it (film pass)
 
         away = self.undrawn
-        cloth = {n: c for n, c in self.cloth().items() if n not in away and c.get("of") not in away}
+        cloth = {n: c for n, c in self.cloth().items() if n not in away and c.get("of", n) not in away}
         if not cloth:
             return
         st = self._mesh_state

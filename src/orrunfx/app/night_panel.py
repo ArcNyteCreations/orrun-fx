@@ -112,6 +112,13 @@ class Swatch(QToolButton):
             self.changed(_to_light(c))
 
 
+def _form(parent: QWidget | None = None) -> QFormLayout:
+    """A form whose fields go under their labels where the two don't fit side by side (a wide font, a narrow sidebar)."""
+    form = QFormLayout(parent) if parent is not None else QFormLayout()
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    return form
+
+
 class NightTab(QWidget):
     """The Night tab of ``panel`` (a LightingPanel)."""
 
@@ -180,9 +187,10 @@ class NightTab(QWidget):
         row.addWidget(self.add_btn)
         row.addWidget(self.remove_btn)
         p.body_layout.addLayout(row)
+        self.look_btn.setMinimumWidth(90)
         p.body_layout.addWidget(self.look_btn)
         self.moon_box = QWidget()
-        form = QFormLayout(self.moon_box)
+        form = _form(self.moon_box)
         form.setContentsMargins(0, 0, 0, 0)
         self.name_edit = QLineEdit()
         self.name_edit.setObjectName("nightMoonName")
@@ -209,7 +217,7 @@ class NightTab(QWidget):
 
     def _stars(self) -> PropPanel:
         p = PropPanel("Stars")
-        form = QFormLayout()
+        form = _form()
         self.stars_on = QCheckBox("Stars")
         self.stars_on.toggled.connect(lambda on: self._night(stars=bool(on)))
         form.addRow(self.stars_on)
@@ -223,7 +231,7 @@ class NightTab(QWidget):
         form.addRow("Sky", self.catalog)
         self._rows(form, "night", STAR_FIELDS + BAND_FIELDS, NIGHT_LIMITS, self._night)
         self._colour(form, "night", "milky_way_color", "Band colour", "The colour of the milky band", self._night)
-        self.below = QCheckBox("Under the horizon too")
+        self.below = QCheckBox("Below horizon")
         self.below.setToolTip("For a scene in space, or high up: stars and moons are drawn below as well")
         self.below.toggled.connect(lambda on: self._night(below_horizon=bool(on)))
         form.addRow(self.below)
@@ -237,8 +245,8 @@ class NightTab(QWidget):
     def _place(self) -> PropPanel:
         from .lighting_panel import _spin
 
-        p = PropPanel("Real Sky of a Place", open_=False)
-        form = QFormLayout()
+        p = PropPanel("Real Sky", open_=False)
+        form = _form()
         self.lat = _spin(-90.0, 90.0, 1.0, 3, "°", "North is positive")
         self.lon = _spin(-180.0, 180.0, 1.0, 3, "°", "East is positive")
         self.lat.setValue(45.0)
