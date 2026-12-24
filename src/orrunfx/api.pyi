@@ -861,7 +861,8 @@ def animate_move(name: str, to: list | None = None, by: list | None = None, star
     goes. ``repeat``: once, "there and back" or "again and again". ``bob`` floats it up and down by so many metres every
     ``bob_seconds``. Call it again on something nodes make to change only what you give; for a
     camera, box or character a new call takes the place of what it did from ``start_frame`` on. A camera keeps looking at its
-    target; a character slides (its legs do not walk). Simulated bodies are moved by forces instead. One undo step.
+    target; a character slides (its legs do not walk). For something attached to another object, ``to`` is still the point in the
+    world where it is when it arrives; ``turn``, ``face`` and ``bob`` go by what it is attached to. Simulated bodies are moved by forces instead. One undo step.
 
     [group: move; changes the scene (undoable)]
     """
