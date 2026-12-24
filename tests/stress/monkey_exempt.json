@@ -7,6 +7,7 @@
   "main_window:act_quit": "closes the window under test",
   "main_window:act_about": "opens a modal About box",
   "main_window:act_components": "opens the components dialog, which can start downloads",
+  "library_panel:library_missing_btn": "downloads models; tests/app/test_library_panel.py presses it with the download replaced",
   "main_window:act_import_character": "opens a modal file dialog",
   "main_window:act_import_scene": "opens a modal file dialog (the monkey's 'scene_file' step imports a test file by path)",
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
