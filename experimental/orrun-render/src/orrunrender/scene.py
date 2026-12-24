@@ -373,6 +373,7 @@ class Lamp:
     spread: float = math.pi  # area lamps: Blender's Spread (radians, full angle; pi = no grid)
     link: int = -1  # light linking (controls.Visibility.lights): its group, 0 to 30; -1 = it lights everything
     seen: Visibility | None = None  # which rays its light reaches: diffuse, glossy, transmission, volume
+    volume: float = 1.0  # how much it lights fog, smoke and clouds, times what it gives things (Blender's Volume Scatter; not the sun's)
 
     def __post_init__(self) -> None:
         if self.kind not in LAMP_KINDS:
@@ -578,9 +579,27 @@ class Scene:
         self.lamps.append(lamp)
         return lamp
 
-    def with_lamp_geometry(self) -> LampGeometry:
+    def _air_lamps(self) -> list[Lamp]:
+        """The lamps, those with a ``volume`` factor as two in one place: one that lights things, one that lights the air. The
+        second ones come last, so a lamp's number stays."""
+        if not self.volumes:
+            return list(self.lamps)
+        out, air = [], []
+        for la in self.lamps:
+            if la.volume == 1.0 or la.kind == "sun":
+                out.append(la)
+                continue
+            seen = la.seen or Visibility()
+            out.append(replace(la, seen=replace(seen, volume=False)))
+            if la.volume > 0.0 and seen.volume:
+                air.append(replace(la, power=la.power * la.volume, seen=replace(
+                    seen, camera=False, diffuse=False, glossy=False, transmission=False, shadow=False)))
+        return out + air
+
+    def with_lamp_geometry(self, air: bool = False) -> LampGeometry:
         """A copy of the scene whose point, spot and area lamps are emissive meshes (spheres, rectangles,
-        ellipses) that emit what the Cycles lamp emits, plus the sun's parameters."""
+        ellipses) that emit what the Cycles lamp emits, plus the sun's parameters. ``air``: lamps light volumes by their
+        ``volume`` factor (for a renderer that draws volumes and reads ``Lamp.seen``)."""
         if not self.lamps and not self.glows and not self.energy:
             return LampGeometry(self, set(), {}, None)
         spread: dict[int, tuple] = {}
@@ -590,7 +609,7 @@ class Scene:
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
-        for i, la in enumerate(self.lamps):
+        for i, la in enumerate(self._air_lamps() if air else self.lamps):
             name = la.name or f"lamp{i}"
             col = np.asarray(la.color, dtype=np.float64) * la.power
             R = la.matrix()

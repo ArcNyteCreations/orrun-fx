@@ -133,22 +133,26 @@ def test_equiangular_lamp_light_in_fog_is_the_same_light_with_less_noise(monkeyp
 
 
 def test_a_lamp_lights_the_air_more_or_less_than_things():
-    """A look lamp's ``volume`` factor (Blender's Volume Scatter): one lamp for things, one for the air."""
-    lamp = {"name": "key", "kind": "spot", "power": 100.0, "position": (0.0, 0.0, 3.0)}
+    """A look lamp's ``volume`` factor (Blender's Volume Scatter): in a scene with a volume the film kernel gets one lamp for things
+    and one for the air; the live view, which draws no volumes, and the scene's own list keep the one lamp."""
     fog = {"visibility": 15.0, "lo": (-1.0, -1.0, 0.0), "hi": (1.0, 1.0, 2.0)}
 
-    def lamps(volume, **look):
+    def lit(*volumes, kind="spot", **look):
         sc = Scene()
-        _, notes = apply_look(sc, {"lights": [{**lamp, "volume": volume}], **look})
-        assert not notes
-        return sc.lamps
+        lights = [{"name": f"key{i}", "kind": kind, "power": 100.0, "position": (i, 0.0, 3.0), "volume": v} for i, v in enumerate(volumes)]
+        _, notes = apply_look(sc, {"lights": lights, **look})
+        assert len(sc.lamps) == len(volumes) == len(sc.with_lamp_geometry().scene.meshes) or kind == "sun"
+        return sc, notes
 
-    plain, = lamps(1.0, atmosphere=fog)
-    assert plain.seen is None
-    things, air = lamps(2.5, atmosphere=fog)
-    assert things.power == 100.0 and not things.seen.volume and things.seen.diffuse
-    assert air.power == 250.0 and air.seen.volume and not (air.seen.diffuse or air.seen.glossy or air.seen.transmission)
-    assert [la.name for la in (things, air)] == ["key", "key"]  # light linking finds both by the name
-    only, = lamps(0.0, atmosphere=fog)
-    assert not only.seen.volume
-    assert lamps(2.5)[0].seen is None and len(lamps(2.5)) == 1  # clear air: nothing to split
+    sc, notes = lit(2.5, 1.0, 0.0, atmosphere=fog)
+    assert not notes
+    things, plain, only, air = sc._air_lamps()  # the numbers of the first three stay
+    assert plain.seen is None and [la.power for la in (things, plain, only)] == [100.0] * 3
+    assert things.seen.diffuse and not things.seen.volume and not only.seen.volume
+    assert air.name == "key0" and air.power == 250.0 and air.seen.volume and not (air.seen.diffuse or air.seen.glossy or air.seen.shadow)
+    assert len(sc.with_lamp_geometry(air=True).scene.meshes) == 4
+    clear, _ = lit(2.5)
+    assert len(clear._air_lamps()) == 1 and clear._air_lamps()[0].seen is None  # nothing in the air: nothing to split
+    clear.add_volume(sc.volumes[0])  # smoke that comes after the look
+    assert len(clear._air_lamps()) == 2
+    assert any("volume" in n for n in lit(0.0, kind="sun", atmosphere=fog)[1])  # said: the sun has no such factor yet

@@ -17,11 +17,10 @@ volume). ``apply_look`` lists what it skipped.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, is_dataclass, replace
+from dataclasses import asdict, is_dataclass
 
 import numpy as np
 
-from .controls import Visibility
 from .principled import Principled
 from .scene import MAX_VOLUMES, EnvMap, Gaussians, Lamp, Material, Scene, Sky, quat_shining
 
@@ -225,14 +224,12 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
         scene.materials.append(material_from_look({**_as_dict(bm), "name": "backdrop"}, space))
         v, t = sweep_mesh(bd)
         scene.add_mesh("backdrop", v, t, len(scene.materials) - 1)
-    air = d.get("atmosphere")
-    foggy = bool(scene.volumes) or bool(air and _as_dict(air).get("enabled", True))
     for li in d.get("lights", []) or []:
         lamp = lamp_from_look(li, space)
         li_d = _as_dict(li)
         later = [k for k, dv in (("cast_shadow", True), ("camera", True)) if li_d.get(k, dv) != dv]
-        in_air = float(li_d.get("volume", 1.0)) if foggy else 1.0
-        if in_air > 0.0 and in_air != 1.0 and lamp.kind == "sun":
+        lamp.volume = max(float(li_d.get("volume", 1.0)), 0.0)
+        if lamp.volume != 1.0 and lamp.kind == "sun":
             later.append("volume")
         if later:
             notes.append(f"light {lamp.name!r}: {', '.join(later)} kept in the scene but not drawn by film yet")
@@ -240,11 +237,6 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
             notes.append(f"light {lamp.name!r}: only one sun is drawn; this one is left out")
             continue
         scene.lamps.append(lamp)
-        if in_air != 1.0 and "volume" not in later:  # Blender's Volume Scatter factor: one lamp for things, one for the air
-            lamp.seen = Visibility(volume=False)
-            if in_air > 0.0:
-                scene.lamps.append(replace(lamp, power=lamp.power * in_air, seen=Visibility(
-                    camera=False, diffuse=False, glossy=False, transmission=False)))
     a = d.get("atmosphere")
     if a:
         a = _as_dict(a)
