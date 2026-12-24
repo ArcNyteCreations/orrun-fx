@@ -92,3 +92,42 @@ def test_a_wrong_row_count_is_refused():
     sc = Scene()
     with pytest.raises(ValueError, match="one row for each"):
         sc.add_mesh("x", np.eye(3), [[0, 1, 2]], copies=_some(3), copy_attrs={"tone": np.zeros(2)})
+
+
+def test_a_renderer_looks_from_another_camera():
+    """``look_from``: only the camera moved, so the picture is a new renderer's, with nothing built again; anything else that
+    differs is refused."""
+    from orrunrender.slang.film import FilmRenderer
+
+    def scene(x, back=None):
+        sc = _scene()
+        sc.camera = Camera(position=(x, -4.5, 1.6), target=(0.0, 0.0, 0.8), fov_deg=40.0 + x, width=64, height=48)
+        sc.shutter = 0.5
+        sc.camera_prev = Camera(position=(x - 0.4, -4.5, 1.6), target=(0.0, 0.0, 0.8), fov_deg=40.0 + x, width=64, height=48)
+        return sc
+
+    try:
+        r = FilmRenderer(scene(0.0), passes=True)
+    except RuntimeError as e:
+        pytest.skip(f"no Vulkan device ({e})")
+    r.render(4, seed=1)
+    first, tlas = np.asarray(r.image("acescg"), float), r.tlas
+    assert r.look_from(scene(1.0)) and r.tlas is tlas
+    r.render(4, seed=1)
+    got, passes = np.asarray(r.image("acescg"), float), r.light_passes()
+    other = scene(1.0)
+    other.meshes[1].copies = _some(40, 9)
+    small = scene(1.0)
+    small.camera.width = 32
+    held = scene(1.0)
+    held.shutter = 0.0
+    assert not any(r.look_from(sc) for sc in (other, small, held))
+    r.close()
+    fresh = FilmRenderer(scene(1.0), passes=True)
+    fresh.render(4, seed=1)
+    want = np.asarray(fresh.image("acescg"), float)
+    assert np.abs(first - want).max() > 0.05
+    np.testing.assert_array_equal(got, want)
+    for k, p in fresh.light_passes().items():
+        np.testing.assert_array_equal(passes[k], p)
+    fresh.close()

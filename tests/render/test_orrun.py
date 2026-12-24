@@ -160,6 +160,46 @@ def test_render_final_with_motion_blur(engine, tmp_path):
     assert out["frames"] == [3] and (tmp_path / "m_03.png").exists()
 
 
+def test_still_scene_builds_once_for_motion_blur(engine, monkeypatch):
+    """Where nothing is simulated only the camera can move, so the sides of the shutter are not built."""
+    engine.build()
+    a, b = (O.ShotCamera((x, -2.0, 1.5), (0.0, 0.0, 0.4), fov=0.6) for x in (3.0, 3.2))
+    shot = O.shot_from_engine(engine, camera=a)
+    shot.cameras = {shot.frame - 1: a, shot.frame + 1: b}
+    built, build = [], O.build_scene
+    monkeypatch.setattr(O, "build_scene", lambda *x: built.append(1) or build(*x))
+    sc, notes = O.build_motion_scene(shot, 64, 48, 0.5, shot.snap, shot.snap)
+    assert len(built) == 1 and sc.shutter == 0.5
+    assert np.allclose(sc.camera_prev.position, a.eye) and np.allclose(sc.camera_next.position, b.eye)
+    assert not any("changed shape" in n for n in notes)
+
+
+def test_one_renderer_for_pictures_that_differ_in_their_camera():
+    class R:
+        def __init__(self, same):
+            self.same, self.open = same, True
+
+        def look_from(self, scene):
+            return scene in self.same
+
+        def close(self):
+            self.open = False
+
+    kept = O.Kept()
+    a = kept.renderer("a", False, False, lambda: R({"b"}))
+    kept.done()
+    assert a.open and kept.renderer("b", False, False, None) is a and kept.used == 1
+    kept.done()
+    c = kept.renderer("c", False, False, lambda: R({"d"}))  # something else changed: from here on each has its own
+    assert not a.open and c.open
+    kept.done()
+    assert not c.open
+    d = kept.renderer("d", False, False, lambda: R(set()))
+    assert d is not c
+    kept.close()
+    assert not d.open
+
+
 def test_old_scene_opens_with_blur_off_and_agx():
     """Format 13 files (before motion blur and colour) open with blur off and AgX on sRGB (format 14)."""
     e = Engine()

@@ -1182,6 +1182,11 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
         if snap is None:
             sides.append(None)
             continue
+        if snap is shot.snap and (cam := shot.cameras.get(shot.frame + df, shot.camera)) is not None:
+            # nothing is simulated: all that can move is the camera, so nothing is built again for this side
+            options = getattr(getattr(shot.scene, "render", None), "options", None)
+            sides.append(type(scene)(camera=render_camera(cam, width, height, options)))
+            continue
         other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
@@ -1249,16 +1254,45 @@ def glare_of(settings):
                  angle=float(settings.glare_angle))
 
 
+class Kept:
+    """The renderer of one picture, kept for the next: where only the camera moved in between, everything on the graphics
+    card (shapes, copies, the trees rays walk, the program) is used again. Once a picture needed a renderer of its own, none
+    are kept any more, so a simulation's frames don't hold memory the simulation wants."""
+
+    def __init__(self):
+        self.r, self._how, self.used, self._alike = None, None, 0, True
+
+    def renderer(self, scene, passes: bool, spectral: bool, make):
+        how = (bool(passes), bool(spectral))
+        if self.r is not None and self._how == how and self.r.look_from(scene):
+            self.used += 1
+            return self.r
+        self._alike = self.r is None and self._alike
+        self.close()
+        self.r, self._how = make(), how
+        return self.r
+
+    def done(self) -> None:
+        """This picture is finished: keep its renderer only while pictures are alike."""
+        if not self._alike:
+            self.close()
+
+    def close(self) -> None:
+        r, self.r = self.r, None
+        if r is not None:
+            r.close()
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
-                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None) -> dict:
+                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None, kept: Kept | None = None) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
     groups, Depth, Normal, Albedo, Cryptomatte; with glare a Glare pass, what it changed) to ``exr`` and the display picture (the Look's OCIO view, display and
     exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
     ``cancelled()`` True stops the render (raises ``Cancelled``). ``info``: what the files and burned-in text say (scene,
     frame, time, camera, lens ...). ``whole``: the whole picture's size when ``scene`` renders a region of it that isn't
-    cropped. A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
+    cropped. ``kept``: the renderer of the picture before, used again where only the camera moved. A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
     import time
 
     from ..core import render_options as RO
@@ -1268,7 +1302,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     g = RO.full(settings.options)
     lens3d = getattr(scene, "stereo", None)
     if lens3d and lens3d.get("stereo", "off") != "off" and not getattr(scene, "_one_eye", False):
-        return _render_pair(scene, settings, lens3d, exr, png, exposure, view, device, progress, cancelled, display, info, whole)
+        return _render_pair(scene, settings, lens3d, exr, png, exposure, view, device, progress, cancelled, display, info, whole, kept)
     notes: list[str] = []
     t0 = time.perf_counter()
     apply_options(scene, g)
@@ -1283,8 +1317,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
-    r = FilmRenderer(scene, "vulkan", device=device, passes=layers_wanted,
-                     spectral=spectral)
+    one = kept is None
+    kept = Kept() if kept is None else kept
+    r = kept.renderer(scene, layers_wanted, spectral, lambda: FilmRenderer(scene, "vulkan", device=device, passes=layers_wanted, spectral=spectral))
     r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
     r.clamp_direct = max(float(settings.clamp_direct), 0.0)
@@ -1394,8 +1429,11 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             out["png"] = str(png)
         out["image"] = shown
         out["alpha"] = cover
+    except BaseException:
+        kept.close()
+        raise
     finally:
-        r.close()
+        kept.close() if one else kept.done()
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
     return out
 
@@ -1444,7 +1482,7 @@ def burned_cover(alpha, picture, g: dict):
     return np.maximum(alpha, (picture.max(-1) > 0.9) * (np.arange(n)[:, None] > n * (1.0 - 0.03 * g["burn_size"])))
 
 
-def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole) -> dict:
+def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole, kept=None) -> dict:
     """Both eyes of a 3D pair: separate files with _L and _R before the ending, or one display picture made of both."""
     from ..camera import optics
     from ..core import render_options as RO
@@ -1456,6 +1494,8 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
     beside = {s: eye_cameras(c, lens) if (c := getattr(scene, f"camera_{s}", None)) is not None else None for s in ("prev", "next")}
     got: dict[str, dict] = {}
     spp = int(settings.spp)
+    mine = kept is None
+    kept = Kept() if kept is None else kept
     for k, side in enumerate(("left", "right")):
         sc = copy.copy(scene)
         sc.camera, sc._one_eye = eyes[side], True
@@ -1465,7 +1505,9 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
         tag = "_L" if side == "left" else "_R"
         step = None if progress is None else (lambda d, n, k=k: progress((k * n + d) // 2, n))
         got[side] = render_scene(sc, settings, _tagged(exr, tag), _tagged(png, tag) if how == "separate files" else None, exposure, view, device, step,
-                                 cancelled, display, {**(info or {}), "eye": side}, whole)
+                                 cancelled, display, {**(info or {}), "eye": side}, whole, kept)
+    if mine:
+        kept.close()
     one, two = got["left"], got["right"]
     out = {**one, "spp": spp, "seconds": round(one["seconds"] + two["seconds"], 2), "notes": list(dict.fromkeys([*one["notes"], *two["notes"]])),
            "right": {k: two[k] for k in ("exr", "png") if k in two}, "eyes": (one["image"], two["image"])}
@@ -1880,7 +1922,7 @@ def worker_main(argv: list[str]) -> int:
     if not argv:
         print("usage: --render <job.pkl> [...]", file=sys.stderr)
         return 2
-    failed = 0
+    failed, kept = 0, Kept()
     for i, path in enumerate(argv):
         try:
             made = []
@@ -1894,7 +1936,7 @@ def worker_main(argv: list[str]) -> int:
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
                                                                               flush=True),
-                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"))
+                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"), kept=kept)
             for k in ("image", "alpha", "eyes"):
                 res.pop(k, None)
             if job.get("video"):  # the last frame of a video: put it together
@@ -1905,4 +1947,5 @@ def worker_main(argv: list[str]) -> int:
             failed += 1
             RO.unclaim(made)
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
+    kept.close()
     return 1 if failed else 0

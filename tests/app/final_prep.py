@@ -104,6 +104,7 @@ def wood(out: Path) -> None:
     render(e, "wood_first", out, True, **small)  # (compiles)
     render(e, "wood_again", out, **small)
     render(e, "wood_profile", out, True, **small)
+    render(e, "wood_three", out, frames="1-3", **small)  # (three frames in one go: only the first is prepared from scratch)
     if not QUICK:
         render(e, "wood", out, width=1600, height=900, spp=64)
 

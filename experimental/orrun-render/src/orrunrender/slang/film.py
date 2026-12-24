@@ -386,6 +386,29 @@ class FilmRenderer(SlangRenderer):
             a["g_cam"] = L.rows(scene.camera)
             self._camera_code = film.code if film.kind == "custom" else ""
 
+    def look_from(self, scene) -> bool:
+        """Draw ``scene`` from here on, when it differs from the one drawn in its cameras alone (the frames of a flight
+        through a wood, a second camera, the other eye): everything on the card stays, the samples start over. False, with
+        nothing changed: it differs in more, and needs a renderer of its own."""
+        from .. import motion as M
+        from .renderer import _same, _same_but_tiles
+
+        src = self._src
+        a, b = src.camera, scene.camera
+        if (int(b.width), int(b.height)) != (self.width, self.height) or _moves(scene) != self.has_motion:
+            return False
+        if self.has_lines and (a.fov_deg, whole_width(a)) != (b.fov_deg, whole_width(b)):  # drawn lines are that many pixels wide
+            return False
+        if not _same_but_tiles(src, scene) or not _same([f.bricks for f in src.fields], [f.bricks for f in scene.fields]):
+            return False
+        if not self.move_camera(scene.camera):
+            return False
+        for sc in {id(x): x for x in (self.scene, self._geo.scene)}.values():
+            sc.camera, sc.camera_prev, sc.camera_next = scene.camera, scene.camera_prev, scene.camera_next
+        self._src = scene
+        self._cam_keys = M.camera_keys(scene)
+        return True
+
     def move_camera(self, cam) -> bool:
         """Look through ``cam`` from here on (same picture size); its samples start over. False: this camera needs a
         renderer of its own, because it has other code or tables."""
