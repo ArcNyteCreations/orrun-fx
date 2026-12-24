@@ -317,6 +317,7 @@ def _drop(dev, name, h, dx=0.03, side=0.4, T=0.3):
     return sizes.max(), 1 - keep.mean(), dust, p, keep
 
 
+@pytest.mark.timeout(1200)  # 4 to 10 minutes on GitHub's machines, by processor type
 def test_block_drop(dev):
     out = {h: _drop(dev, "packed_snow", h) for h in (0.05, 0.3, 1.0)}
     # 5 cm: one piece, but for the layer crushed against the rigid floor (two cells)
@@ -332,6 +333,7 @@ def test_block_drop(dev):
     assert max(dust, *(out[h][2] for h in out)) <= 0.15
 
 
+@pytest.mark.timeout(1200)  # 4 to 10 minutes on GitHub's machines, by processor type
 def test_powder_drop_settles_to_a_snow_heap(dev):
     """Powder dropped 30 cm settles to a heap at or above its friction angle, not a sand-like skirt (Gus, snow look
     round 3: flank >= 30 degrees, footprint <= 2.2x the block)."""

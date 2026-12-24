@@ -228,7 +228,7 @@ def test_speech_and_hair_are_saved(scene, tmp_path):
 
 
 def test_older_scenes_open_without_lines_or_hair():
-    old = Path(__file__).parents[1] / "data" / "scenes" / "format34-character-without-speech.orrun"
+    old = Path(__file__).parents[1] / "data" / "scenes" / "format35-character-without-speech.orrun"
     e = Engine()
     assert e.load_scene(str(old))["upgraded"]
     c = e.scene.find("hero")

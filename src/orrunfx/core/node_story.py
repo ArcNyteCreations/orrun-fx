@@ -10,7 +10,7 @@ Display only. Nothing here changes how a node cooks or what a scene file holds.
 * ``{name:pos}`` writes a vector as a place, ``(0, 0, 0.5) m``.
 * ``[ ... ]`` is dropped when a value inside it is empty, zero or off; ``{?name}`` tests a value without
   writing it (``[, denser near the impact{?impact_focus}]``); ``{?name!=1}`` counts 1 as empty too (a scale left
-  at 1 says nothing).
+  at 1 says nothing), ``{?name==word}`` everything but that choice.
 
 Values come out marked (``parts``: ``[text, is_value]``), so the node editor can set them in bold.
 
@@ -26,7 +26,7 @@ import math
 import re
 from typing import Any
 
-_FIELD = re.compile(r"\{(\?)?([A-Za-z_]\w*)(?:\*([0-9.]+))?(?::(\w+))?(?:!=(-?[0-9.]+))?\}")
+_FIELD = re.compile(r"\{(\?)?([A-Za-z_]\w*)(?:\*([0-9.]+))?(?::(\w+))?(?:!=(-?[0-9.]+))?(?:==(\w+))?\}")
 
 
 def number(v: float, decimals: int = 3) -> str:
@@ -100,11 +100,11 @@ def _render(template: str, params: dict, specs: dict) -> tuple[list[list], bool]
         if m.start() > pos:
             parts.append([template[pos:m.start()], False])
         pos = m.end()
-        test, name, scale, fmt, neq = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+        test, name, scale, fmt, neq, eq = m.groups()
         if name not in params:
             continue
         v = params[name]
-        empty = empty or _empty(v) or (neq is not None and _equals(v, float(neq)))
+        empty = empty or _empty(v) or (neq is not None and _equals(v, float(neq))) or (eq is not None and str(v) != eq)
         if test:
             continue
         unit = getattr(specs.get(name), "unit", "") or ""

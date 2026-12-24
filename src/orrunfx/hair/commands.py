@@ -26,8 +26,8 @@ class HairCommands:
         g = self.scene.graph
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
-        if g["nodes"][node]["type"] != "groom_strokes":
-            raise _err(f"{node!r} is not a Groom Strokes node")
+        if g["nodes"][node]["type"] not in ("groom_strokes", "curves_brush"):
+            raise _err(f"{node!r} is not a Groom Strokes node (or a Curve Brush)")
         try:
             return list(json.loads(g["nodes"][node]["params"].get("strokes", "[]") or "[]"))
         except ValueError:
@@ -40,17 +40,22 @@ class HairCommands:
         below 0), density (thins), puff (lifts off the skin), clump (gathers locks; below 0 loosens) or smooth
         (evens out neighbouring fibre shapes); radius (m) and strength default to the node's
         brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
-        step."""
+        step. A Curve Brush node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...)."""
         from .nodes import BRUSHES, MAX_STROKE_POINTS, MAX_STROKES
 
         strokes = self._strokes_node(node)
+        curves = self.scene.graph["nodes"][node]["type"] == "curves_brush"
+        if curves:
+            from ..core.strand_ops import BRUSHES
         params = self.scene.graph["nodes"][node]["params"]
         brush = brush or params.get("brush", "comb")
         if brush not in BRUSHES:
             raise _err(f"brush must be one of {', '.join(BRUSHES)}; got {brush!r}")
         radius = float(params.get("radius", 0.03) if radius is None else radius)
         strength = float(params.get("strength", 1.0) if strength is None else strength)
-        if invert:
+        if invert and curves and brush in ("grow", "shrink"):
+            brush = "shrink" if brush == "grow" else "grow"
+        elif invert:
             strength = -strength
         if not 0.001 <= radius <= 1.0:
             raise _err(f"radius = {radius} is outside its limits [0.001, 1] m")
@@ -72,7 +77,7 @@ class HairCommands:
         return {"node": node, "strokes": len(strokes), "brush": brush, "points": len(P)}
 
     def groom_clear(self, node: str) -> dict:
-        """Remove every stroke from a Groom Strokes node (one undo step)."""
+        """Remove every stroke from a Groom Strokes or Curve Brush node (one undo step)."""
         self._strokes_node(node)
         self.set_node_param(node, "strokes", "[]")
         return {"node": node, "strokes": 0}

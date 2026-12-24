@@ -514,6 +514,11 @@ class Patches:
         full[: cells.size] = cells.ravel()
         return full.view(np.uint8)
 
+    def refit(self) -> None:
+        """The core has more particles than when this call began."""
+        self._room(0)
+        self._write_info(len(self._now.layer))
+
     def rewind(self) -> None:
         self.bufs["count"].copy_from_numpy(np.array([(self.calls * 4096) & 0x3FFFFFFF, 0, 0, 0], np.uint32).view(np.uint8))
 
