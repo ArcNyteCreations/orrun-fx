@@ -139,7 +139,7 @@ class PropRow(QWidget):
         if k == "colour":
             col = QColor.fromRgbF(*v)
             ce = QLineEdit(col.name(QColor.NameFormat.HexArgb))
-            ce.setToolTip("Object colour as #AARRGGBB")
+            ce.setToolTip("Tint in the Color view, as #AARRGGBB")
             ce.editingFinished.connect(lambda: self._colour(ce.text()))
             return ce
         te = QLineEdit(str(v))

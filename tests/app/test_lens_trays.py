@@ -117,6 +117,8 @@ def test_coverage_every_schema_setting_is_reachable_in_the_lens(win, kind):
     info = {"values": OP.resolved({}, "x", kind), "changed": [], "trays": {}}
     t = LensTrays("x", kind, info, lambda v: None, {})
     for p in OP.props_for(kind):
+        if p.hidden:  # written by Attach, shown by the rows beside it
+            continue
         tray = t.trays_of(p.key)
         assert tray == p.tray, (kind, p.key)
         t.show_tray(tray)

@@ -107,4 +107,5 @@ line on the right picture but does not stretch the voice.
 
 ## Not there yet
 
-Sound while the timeline plays, and outfits that swing by cloth simulation.
+Buttons and panels for these commands (the window is being rebuilt), sound while the timeline plays, outfits that
+swing by cloth simulation.

@@ -992,9 +992,28 @@ def a_benches(r, w):
                 p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
-            elif k < 0.7 and p.light_name:
+            elif k < 0.67 and p.night_tab.boxes:  # the Night page: a moon more or less, its settings, the stars
+                t = p.night_tab
+                p.tabs.setCurrentWidget(t)
+                n = r.random()
+                if n < 0.2:
+                    t.on_box.toggle()
+                elif n < 0.45:
+                    t.add_btn.click()
+                elif n < 0.6 and t.remove_btn.isEnabled():
+                    t.remove_btn.click()
+                elif n < 0.8 and t.moon():
+                    b = t.boxes[("moon", r.choice(["size", "phase", "azimuth", "elevation"]))]
+                    b.setValue(r.uniform(b.minimum(), b.maximum()))
+                elif n < 0.9:  # the real sky of some place and hour
+                    t.lat.setValue(r.uniform(-90.0, 90.0))
+                    t.lon.setValue(r.uniform(-180.0, 180.0))
+                    t.place_btn.click()
+                else:
+                    t.stars_on.toggle()
+            elif k < 0.75 and p.light_name:
                 p.lamp_boxes["power"].setValue(r.uniform(0.0, 500.0))
-            elif k < 0.8:  # fog on or off, or thicker / thinner
+            elif k < 0.85:  # fog on or off, or thicker / thinner
                 if r.random() < 0.5 or not p.fog_box.isChecked():
                     p.fog_box.toggle()
                 else:
@@ -2236,7 +2255,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2655,6 +2674,52 @@ def a_match_points(r, w):
         mw.close()
 
 
+def a_several_objects(r, w):
+    """Pick several, attach, detach and group them by the menus and the list, and move them together."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtWidgets import QMenu
+
+    o = w.ops
+    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot"])
+    keys = o.seen()
+    if op == "all":
+        w.act_select_all.trigger()
+    elif op == "some" and keys:
+        for k in r.sample(keys, min(3, len(keys))):
+            o.toggle(k)
+    elif op == "invert":
+        w.act_select_invert.trigger()
+    elif op == "box":
+        w.act_select_box.trigger()
+        o.box.end()
+        x, y = r.randrange(max(1, w.viewport.width())), r.randrange(max(1, w.viewport.height()))
+        o.box.take(QRectF(x, y, 300, 200), r.choice([Qt.NoModifier, Qt.ShiftModifier, Qt.ControlModifier]))
+    elif op in ("grouped", "attach", "detach", "group", "pivot"):
+        m = QMenu(w)
+        {"grouped": o.fill_grouped, "attach": o.fill_attach, "detach": o.fill_detach, "group": o.fill_group, "pivot": o.fill_pivot}[op](m)
+        acts, todo = [], [m]
+        while todo:
+            for a in todo.pop().actions():
+                if a.menu():
+                    todo.append(a.menu())
+                elif a.isEnabled() and not a.isSeparator():
+                    acts.append(a)
+        if acts:
+            r.choice(acts).trigger()
+        m.deleteLater()
+    elif op == "row":
+        rows = [it for it in w._list_rows() if it.flags() & Qt.ItemIsSelectable]
+        for it in r.sample(rows, min(2, len(rows))):
+            it.setSelected(not it.isSelected())
+    elif op == "move" and o.several():
+        if o.start(r.choice(["move", "turn", "scale"])):
+            r.choice([o.finish, o.cancel])()
+    elif op == "copy" and 0 < len(o.several()) < 5 and len(keys) < 12:
+        o.duplicate()
+    elif op == "empty" and len(keys) < 12:
+        w.act_add_empty.trigger()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -2673,6 +2738,7 @@ ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
+ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 

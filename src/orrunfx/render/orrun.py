@@ -1817,10 +1817,13 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
 
+    from ..core.attach import carry_look
+
     sim = engine.sim
     snap = snapshot(engine, full=True)
-    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
-                frame=int(getattr(sim, "frame", 0) or 0) if frame is None else int(frame))
+    now = int(getattr(sim, "frame", 0) or 0) if frame is None else int(frame)
+    look = carry_look(look if look is not None else scene_look(engine.scene), engine.scene, now, engine.motion)
+    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look, snap), camera=camera, frame=now)
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()

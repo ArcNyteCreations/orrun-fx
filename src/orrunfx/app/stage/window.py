@@ -769,7 +769,7 @@ class StageChrome(QObject):
             self.jobs_btn.mapToGlobal(self.jobs_btn.rect().topLeft())))
         self.jobs: list = []
         bl.addWidget(self.jobs_btn)
-        self.cancel_btn = StageButton("Cancel", "Stop cooking; the frames done so far are kept  (Esc)")
+        self.cancel_btn = StageButton("Cancel", "Stop what is running; the frames done so far are kept  (Esc)")
         self.cancel_btn.setObjectName("stageCancel")
         self.cancel_btn.setVisible(False)  # only while a cook runs
         bl.addWidget(self.cancel_btn)

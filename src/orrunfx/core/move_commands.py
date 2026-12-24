@@ -14,9 +14,10 @@ import numpy as np
 from . import move_nodes as M
 from . import nets as N
 from . import nodegraph as G
+from . import scene_objects as SO
 from . import validate as V
 
-MOVE_COMMANDS = ("animate_move",)
+MOVE_COMMANDS = ("animate_move", "stop_moving")
 _FAR = 1e6
 
 
@@ -32,6 +33,7 @@ class MoveCommands:
     geometry: Any
     field: Any
     pose_key: Any
+    _is_land: Any
 
     def animate_move(self, name: str, to: list | None = None, by: list | None = None, start: list | None = None,
                      seconds: float | None = None, start_frame: float | None = None, bend: list | None = None,
@@ -71,7 +73,7 @@ class MoveCommands:
             raise CommandError("name is the name of a node, camera, animated box or character")
 
         g = G.Graph(self.scene.graph)
-        node = name if name in g.nodes else self._report["makers"].get(name)
+        node = SO.end_of(g.data, name) or (name if name in g.nodes else self._report["makers"].get(name))
         if node not in g.nodes and name in N.nets(self.scene.graph):
             node = _last_of(g, name, N.inside(self.scene.graph, name))
         if node in g.nodes:
@@ -88,6 +90,37 @@ class MoveCommands:
             raise CommandError(_SIMULATED.format(name=name))
         raise CommandError(f"nothing in the scene is called {name!r}")
 
+    def stop_moving(self, name: str) -> dict:
+        """Take away the move that animate_move gave to something nodes make: it stands where it was made again, and what was
+        done with it (a cut, a join) stays. ``name`` is the thing or its Move node. One undo step. What a camera, box or
+        character does is keys: take those away instead."""
+        from .commands import CommandError, _drop_props
+
+        g = G.Graph(self.scene.graph)
+        node = (SO.end_of(g.data, name) or name) if isinstance(name, str) else None
+        if node not in g.nodes:
+            raise CommandError(f"nothing nodes make is called {name!r}")
+        out = next((s for s in g.type_of(node).outputs if s.type in M.TYPES), None)
+        move, _, have = _end(g, node, out.name, out.type) if out is not None else (node, "", False)
+        if not have:
+            raise CommandError(f"{name!r} has no Move From Here To There to take away")
+        before = next(((e["from"], e["out"]) for e in g.links if e["to"] == move), None)
+
+        def change(g: G.Graph) -> None:
+            shown = g.data.get("display") == move
+            if before is not None:  # what came after the move takes what came before it
+                g.data["links"] = [{**e, "from": before[0], "out": before[1]} if e["from"] == move else e for e in g.links]
+                for k, r in SO.records(g.data).items():
+                    if r.get("node") == move:
+                        SO.put(g.data, k, node=before[0])
+            g.remove_node(move)
+            _drop_props(g.data, [move])
+            if shown and before is not None:
+                g.set_flag(before[0], "display", True)
+
+        self._edit(f"stop moving {name}", change)
+        return {"name": name, "removed": move}
+
     # -- what nodes make ----------------------------------------------------------------------------------------
     def _move_node(self, name: str, node: str, to, by, given: dict) -> dict:
         from .commands import CommandError
@@ -98,6 +131,8 @@ class MoveCommands:
             kinds = {s.type for s in g.type_of(node).outputs}
             raise CommandError(_SIMULATED.format(name=name) if "objects" in kinds
                                else f"{name!r} makes nothing that can move (a surface, points or a field)")
+        if self._is_land(node):
+            raise CommandError("The land stays where it is; move the other things over it")
         last, socket, have = _end(g, node, out.name, out.type)
         if have:
             p = g.params_at(last, 0.0, self.scene.settings.fps)
@@ -121,6 +156,9 @@ class MoveCommands:
                 g.data["links"] = [{**e, "from": new, "out": kind} if (e["from"], e["out"]) == (last, socket) else e
                                    for e in g.links]
                 g.connect(last, socket, new, kind)
+                for k, r in SO.records(g.data).items():
+                    if r.get("node") == last:  # an object goes on being the end of its chain
+                        SO.put(g.data, k, node=new)
                 if g.data.get("display") in (last, None):
                     g.set_flag(new, "display", True)
                 net = g.nodes[last].get(N.KEY)

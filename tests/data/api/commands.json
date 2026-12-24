@@ -1,5 +1,5 @@
 {
- "api": "1.27",
+ "api": "1.29",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -69,6 +69,12 @@
    "garment": "required",
    "panel": "required",
    "width": "optional"
+  },
+  "add_empty": {
+   "at": "optional",
+   "holds": "optional",
+   "name": "optional",
+   "size": "optional"
   },
   "add_fastener": {
    "at": "required",
@@ -371,6 +377,16 @@
    "stiffness": "optional",
    "target": "optional",
    "where": "required"
+  },
+  "attach_object": {
+   "frame": "optional",
+   "from_here": "optional",
+   "keep": "optional",
+   "objects": "required",
+   "part": "optional",
+   "stretch": "optional",
+   "takes": "optional",
+   "to": "required"
   },
   "auto_sew": {
    "apply": "optional",
@@ -1237,6 +1253,9 @@
    "settings": "optional",
    "style": "optional"
   },
+  "character_joints": {
+   "character": "required"
+  },
   "character_look_at": {
    "blink": "optional",
    "frame": "optional",
@@ -1596,6 +1615,13 @@
    "object": "required",
    "where": "optional"
   },
+  "detach_object": {
+   "frame": "optional",
+   "from_here": "optional",
+   "keep": "optional",
+   "objects": "required",
+   "stretch": "optional"
+  },
   "direct_camera": {
    "camera": "required",
    "shot": "required"
@@ -1628,6 +1654,10 @@
   "duplicate_object": {
    "move": "optional",
    "object": "required"
+  },
+  "duplicate_objects": {
+   "move": "optional",
+   "objects": "required"
   },
   "duplicate_panel": {
    "garment": "required",
@@ -2096,6 +2126,11 @@
    "radius": "optional",
    "start": "optional"
   },
+  "find_objects": {
+   "of": "optional",
+   "pattern": "optional",
+   "what": "optional"
+  },
   "finish_asset_edit": {
    "library": "optional",
    "net": "required",
@@ -2224,6 +2259,12 @@
    "radius": "optional",
    "strength": "optional"
   },
+  "group_objects": {
+   "inside": "optional",
+   "move": "optional",
+   "name": "optional",
+   "objects": "optional"
+  },
   "import_body": {
    "height_m": "optional",
    "look": "optional",
@@ -2280,6 +2321,11 @@
   "key_object": {
    "frame": "required",
    "object": "required",
+   "what": "optional"
+  },
+  "key_objects": {
+   "frame": "required",
+   "objects": "required",
    "what": "optional"
   },
   "land_draw": {
@@ -2379,6 +2425,7 @@
   "list_face_expressions": {},
   "list_fastener_styles": {},
   "list_force_presets": {},
+  "list_groups": {},
   "list_hairstyles": {},
   "list_joints": {},
   "list_light_presets": {
@@ -2525,6 +2572,10 @@
   },
   "nurbs_points": {
    "node": "required"
+  },
+  "object_attachment": {
+   "frame": "optional",
+   "object": "required"
   },
   "object_collides": {
    "friction": "optional",
@@ -2940,6 +2991,10 @@
    "garment": "required",
    "index": "optional"
   },
+  "remove_group": {
+   "name": "required",
+   "objects": "optional"
+  },
   "remove_joint": {
    "name": "required"
   },
@@ -2954,6 +3009,9 @@
   },
   "remove_object": {
    "object": "required"
+  },
+  "remove_objects": {
+   "objects": "required"
   },
   "remove_panel": {
    "garment": "required",
@@ -3387,6 +3445,15 @@
    "style": "optional",
    "to": "optional"
   },
+  "set_group": {
+   "colour": "optional",
+   "inside": "optional",
+   "name": "required",
+   "pick": "optional",
+   "rename": "optional",
+   "render": "optional",
+   "view": "optional"
+  },
   "set_joint": {
    "name": "required",
    "settings": "required"
@@ -3555,6 +3622,11 @@
    "render": "optional",
    "view": "optional"
   },
+  "show_objects": {
+   "objects": "required",
+   "render": "optional",
+   "view": "optional"
+  },
   "sim_health": {},
   "sim_report": {},
   "skel_export": {
@@ -3569,6 +3641,9 @@
   },
   "step": {
    "frames": "optional"
+  },
+  "stop_moving": {
+   "name": "required"
   },
   "story_add": {
    "**": "optional",
@@ -3730,6 +3805,14 @@
    "scale": "optional",
    "turn": "optional"
   },
+  "transform_objects": {
+   "frame": "optional",
+   "move": "optional",
+   "objects": "required",
+   "pivot": "optional",
+   "scale": "optional",
+   "turn": "optional"
+  },
   "transform_panel": {
    "flip": "optional",
    "garment": "required",
@@ -3742,6 +3825,10 @@
    "offset": "required"
   },
   "undo": {},
+  "ungroup_objects": {
+   "name": "optional",
+   "objects": "required"
+  },
   "unpromote_param": {
    "name": "required",
    "net": "required"

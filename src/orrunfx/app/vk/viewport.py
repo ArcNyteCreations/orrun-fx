@@ -33,6 +33,7 @@ from .. import object_marks as MK
 from .. import shader_check as SC
 from .. import view_modes as VM
 from ..stage.selection import sel_colour
+from ..stage.glass import colour
 from ..theme import TOKENS
 from ..ui_results import UiResults
 from ...solvers.weather import owner
@@ -66,8 +67,20 @@ def _rgb(token: str) -> tuple[float, float, float]:
     return c.redF(), c.greenF(), c.blueF()
 
 
+class _AllBut:
+    """The names left out while only ``kept`` is drawn: ``x in _AllBut(...)`` for every other name."""
+
+    def __init__(self, kept: frozenset, away: frozenset):
+        self.kept, self.away = kept, away
+
+    def __contains__(self, name) -> bool:
+        return name in self.away or name not in self.kept
+
+
 class VulkanViewport(ViewportControls, VkSurfaceWidget):
     """Drop-in replacement for the GL viewport, drawn with Vulkan."""
+
+    draws_outline = True  # the selected object has its line in the picture: no brackets round it (stage/editbox.py)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -162,7 +175,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._targets = None
         self._overlay_tex = None
         self._text = None
-        self._fx_tmp = self._fx_kernel = self._camera_fx_pass = None
+        self._fx_tmp = self._fx_kernel = self._camera_fx_pass = self._mask = None
 
     # -- the frame -----------------------------------------------------------------------------------------------
     @property
@@ -543,7 +556,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return out
 
     def _draw_boxes(self):
-        base = _rgb("char.clay" if self._film is not None else "solver.rigid")
+        base = _rgb("solver.rigid") if self._film is None else _gamma(self.render_look().material("plastic").base_color)  # as it is rendered
         if self._edges_only and self._film is None:  # Wire and X-ray: colliders as their outlines
             alpha = 1.0 if self.shading == "wire" else VM.XRAY_EDGE_ALPHA * 2
             for name, m in self._boxes():
@@ -1151,9 +1164,70 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._lines(CUBE_EDGES * s + c, (r, g, b, 0.22), depth=False)
         self._lines(CUBE_EDGES * s + c, (r, g, b, 0.7))
 
+    def _outline_selected(self) -> None:
+        """A line round what is selected, whatever it is made of: that is drawn alone into a mask of its own, and the
+        mask's edge goes over the shot (judges, 2026-12-24: boxes had brackets, other shapes had nothing)."""
+        names = self.outlined
+        if not names or self.plain:
+            return
+        R, (col, nrm, dep) = self.raster, self.targets
+        size = (col.width, col.height)
+        if self._mask is None or (self._mask[0].width, self._mask[0].height) != size:
+            self._mask = make_targets(self.device, *size)
+        enc, view = R.enc, R._viewport
+        mode, film, lives, state = self.shading, self._film, getattr(self, "_mpm_lives", {}), self._mesh_state
+        R.end()
+        R.begin(enc, *self._mask)
+        R._viewport = view
+        self.shading, self._film, self._mesh_state = "solid", None, State()
+        bare: frozenset = frozenset()  # what draws nothing
+        try:
+            for alone in self.outlined_each:
+                self._alone = alone
+                before = R.draws
+                if self.show_bodies:
+                    self._draw_boxes()
+                    self._draw_pieces()
+                    self._draw_sheets()
+                self._draw_characters({"mesh"}, surfels=False)
+                self._draw_cloth()
+                self._draw_mpm_surfaces()
+                traced = self.traced_field()
+                for lv in (traced, *self.overlay_object_fields):
+                    if lv is not None and lv.node in self._alone:
+                        self._trace(lv, (1.0, 1.0, 1.0), "geo")
+                for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
+                    if m is not None and m.label in self._alone and len(m.tris):
+                        self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
+                if R.draws == before:
+                    bare |= self._alone
+        finally:
+            self._alone, self.shading, self._film, self._mpm_lives, self._mesh_state = None, mode, film, lives, state
+            R.end()
+            R.begin(enc, col, nrm, dep, load=True)
+            R._viewport = view
+        self.unlined = bare
+        if bare == names:
+            return
+        line, key = colour(str(TOKENS["sel.outline"])), sel_colour("sel.keyline")
+        R.fullscreen("outline", State(blend=True, depth_test=False, depth_write=False, normals=False), {"OutlineIn": {
+            "mask": self._mask[1], "line": (line.redF(), line.greenF(), line.blueF(), 1.0),
+            "key": (key.redF(), key.greenF(), key.blueF(), 0.8 * key.alphaF()),
+            "width": max(1.0, 2.0 * getattr(self, "_frame_scale", 1.0)), "pad": 0.0}})
+
+    _mask: Any = None
+    unlined: frozenset = frozenset()  # what is selected and had nothing to draw a line round: it keeps its brackets
+    _alone: Any = None  # while the mask is drawn: the only names there are
+
+    @property
+    def undrawn(self) -> Any:
+        away = super().undrawn
+        return away if self._alone is None else _AllBut(self._alone, away)
+
     def _draw_selection(self):
+        self._outline_selected()
         for name, m in self._boxes():
-            if name != self.selected:
+            if name != self.selected or name in self.outlined - self.unlined:
                 continue
             pts = (CUBE_EDGES * 1.02) @ m[:3, :3].T + m[:3, 3]
             line = sel_colour("sel.line")

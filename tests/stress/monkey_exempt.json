@@ -4,7 +4,6 @@
   "person_panel:make_btn": "makes a body, 15 s to minutes; tests/app/test_person_panel.py presses it with the maker replaced",
   "person_panel:say_btn": "needs the voice and lip sync models; tests/app/test_person_panel.py presses it with the command replaced",
   "person_panel:sound_btn": "opens a modal file dialog, which blocks the monkey",
-  "library_panel:library_missing_btn": "downloads models; shown only when a scene lacks some (tests/app/test_library_panel.py presses it)",
   "terrain_panel:export_btn": "opens a modal folder dialog, which blocks the monkey (export runs as terrain_export)",
   "main_window:act_open": "opens a modal file dialog, which blocks the monkey",
   "main_window:act_save": "opens a modal Save As dialog, which blocks the monkey",

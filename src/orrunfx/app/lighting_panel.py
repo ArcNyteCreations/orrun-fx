@@ -5,7 +5,7 @@ the same thing in the Activity list.
 
 Tabs (the bible's tabbed trays): Presets (Studio, Real world, Epic, Magical: a click lights the shot around the
 selected object, or the whole scene), Lamps (the list, Add, and the selected lamp's Blender settings), World (sky,
-HDRI, gradient or a flat colour, the sweep) and Camera (exposure and the view transform).
+HDRI, gradient or a flat colour, the sweep), Night (moons, stars: night_panel.py) and Camera (exposure and the view transform).
 """
 
 from __future__ import annotations
@@ -80,7 +80,12 @@ class LightingPanel(QWidget):
         self.tabs.addTab(self._presets_tab(), "Presets")
         self.tabs.addTab(self._lamps_tab(), "Lamps")
         self.tabs.addTab(self._world_tab(), "World")
+        from .night_panel import NightTab
+
+        self.night_tab = NightTab(self)
+        self.tabs.addTab(self.night_tab, "Night")
         self.tabs.addTab(self._camera_tab(), "Camera")
+        self.tabs.currentChanged.connect(lambda _i: self.win._refresh_handles())  # a lamp's handle, or a moon's
 
     # -- the engine ------------------------------------------------------------------------------------------------
     def _send(self, command: str, **args) -> None:
@@ -445,6 +450,7 @@ class LightingPanel(QWidget):
                                (self.fog_noise, "noise", 0.0), (self.fog_g, "anisotropy", 0.5)):
                 box.setValue(float(a.get(k, dv)))
                 box.setEnabled(bool(a))
+            self.night_tab.reload()
             self.exposure.setValue(float(d.get("exposure", 0.0)))
             self.view.setCurrentText(str(self.win.engine.scene.render.view))
         finally:

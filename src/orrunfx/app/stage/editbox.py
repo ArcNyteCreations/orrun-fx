@@ -9,6 +9,7 @@ data only). Every target is at least 32 px.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QDoubleValidator, QPainter, QPen
@@ -277,7 +278,9 @@ class StageSelection(QObject):
         if not self.enabled or not self.viewport.isVisible():
             return
         self.marks.setGeometry(self.viewport.rect())
-        rects = [r for r in (self.rect_of(n) for n in self.names) if r is not None]
+        v: Any = self.viewport
+        lined = v.outlined - v.unlined if getattr(v, "draws_outline", False) else ()  # (water has no shape of its own to line)
+        rects = [r for r in (self.rect_of(n) for n in self.names if n not in lined) if r is not None]
         self.marks.set_marks(rects, self.rect_of(self.hover) if self.hover else None)
         self.marks.show()
         kids = [c for c in self.viewport.children()  # (a Vulkan view's own native window doesn't count)

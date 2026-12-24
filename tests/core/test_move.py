@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from orrunfx.core import move_nodes as M
+from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import CommandError, Engine
 
 
@@ -180,3 +181,71 @@ def test_a_moving_mesh_carries_its_speed_for_motion_blur():
     r = e.animate_move("ship", to=[10, 0, 0], seconds=1, ease="steady")
     speed = e.geometry(r["node"], frame=e.scene.settings.fps / 2).read("point", "velocity")
     assert np.allclose(speed, [10, 0, 0], atol=1e-6)
+
+
+def _place(e, name, frame):
+    return np.array(e.object_place(name, frame)["location"])
+
+
+@pytest.mark.parametrize("type_", ["field_box", "box_mesh"])
+def test_an_object_of_the_scene_moves_and_is_still_that_object(type_):
+    e = Engine()
+    a, b = e.add_shape(type_, name="Ship")["id"], e.add_shape("field_sphere", name="Moon")["id"]
+    fps = e.scene.settings.fps
+    r = e.animate_move(a, by=[4, 0, 0], seconds=1, ease="steady")
+    assert next(o for o in e.list_objects()["objects"] if o["id"] == a)["node"] == r["node"] and e.list_objects()["active"] == b
+    c = _place(e, a, 0)
+    assert np.allclose(_place(e, a, fps) - c, [4, 0, 0], atol=1e-6)
+    # dragged half way along: the whole way goes with it, and it stays one Move
+    e.transform_object(a, move=[0, 2, 0], frame=fps / 2)
+    assert np.allclose(_place(e, a, 0), c + [0, 2, 0], atol=1e-6) and np.allclose(_place(e, a, fps), c + [4, 2, 0], atol=1e-6)
+    # a turn and an even scale about its middle leave the way where it is
+    e.transform_object(a, turn=[0, 0, 30], scale=2.0, frame=fps / 2)
+    p = e.object_place(a, fps / 2)
+    assert np.allclose(p["location"], c + [2, 2, 0], atol=1e-6) and np.allclose(p["rotation"], [0, 0, 30]) and np.allclose(p["scale"], 2)
+    assert np.allclose(e.object_middle(a, fps / 2), c + [2, 2, 0], atol=1e-3)
+    e.place_object(a, location=[0, 0, 5], frame=fps)
+    assert np.allclose(_place(e, a, fps), [0, 0, 5], atol=1e-6) and np.allclose(_place(e, a, 0), [-4, 0, 5], atol=1e-6)
+    e.place_object(a, rotation=[0, 0, 90], frame=fps)
+    p = e.object_place(a, fps)
+    assert np.allclose(p["location"], [0, 0, 5], atol=1e-6) and np.allclose(p["rotation"], [0, 0, 90])
+    again = e.animate_move(a, to=[9, 0, 0])
+    assert again["node"] == r["node"] and np.allclose(_place(e, a, fps), [9, 0, 0], atol=1e-6)
+    with pytest.raises(CommandError, match="already moves"):
+        e.key_object(a, 3)
+
+
+def test_a_turned_moving_object_scales_and_turns_about_a_far_point():
+    e = Engine()
+    a = e.add_shape("field_box")["id"]
+    e.animate_move(a, start=[0, 0, 0], to=[6, 0, 0], seconds=1, ease="steady", turn=[0, 0, 90])
+    f = e.scene.settings.fps
+    e.transform_object(a, turn=[0, 0, 90], pivot=[0, 0, 0], frame=f)
+    assert np.allclose(e.object_middle(a, f), [0, 6, 0], atol=1e-3)
+    e.transform_object(a, scale=0.5, pivot=[0, 0, 0], frame=f)
+    assert np.allclose(e.object_middle(a, f), [0, 3, 0], atol=1e-3)
+
+
+def test_taking_a_move_away_keeps_what_was_done_with_the_thing():
+    e = Engine()
+    box, ball = e.add_shape("field_box", name="Box")["id"], e.add_shape("field_sphere", name="Ball")["id"]
+    e.combine_objects(box, ball, "cut")
+    before = {(k["from"], k["to"], k["in"]) for k in e.scene.graph["links"]}
+    records = {k: dict(r) for k, r in SO.records(e.scene.graph).items()}
+    move = e.animate_move(ball, by=[1, 0, 0])["node"]
+    assert e.stop_moving(ball)["removed"] == move
+    assert {(k["from"], k["to"], k["in"]) for k in e.scene.graph["links"]} == before
+    assert {k: dict(r) for k, r in SO.records(e.scene.graph).items()} == records
+    e.undo()
+    assert move in e.scene.graph["nodes"], "one undo step"
+    e.redo()
+    with pytest.raises(CommandError, match="no Move"):
+        e.stop_moving(ball)
+
+
+def test_a_rock_moves_and_the_land_does_not():
+    e = Engine()
+    rock = e.add_shape("rock")["id"]
+    a = _place(e, rock, 0)
+    e.animate_move(rock, by=[3, 0, 0], seconds=1)
+    assert np.allclose(_place(e, rock, e.scene.settings.fps) - a, [3, 0, 0], atol=1e-6)

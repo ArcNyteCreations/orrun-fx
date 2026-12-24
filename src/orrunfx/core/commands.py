@@ -97,9 +97,10 @@ from . import nodegraph as G
 from ..camera import solve
 from ..camera.motion import Motion
 from ..camera.nodes import without
+from . import places
 from . import params as P
 from . import progress
-from . import scene_objects, scene_view
+from . import attach, scene_objects, scene_view
 from . import validate as V
 from . import checkpoint as sim_checkpoint
 from . import simcache
@@ -110,6 +111,7 @@ from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
+from .attach_commands import ATTACH_COMMANDS, ATTACH_READS, AttachCommands
 from .move_commands import MOVE_COMMANDS, MoveCommands
 from .window_commands import WINDOW_COMMANDS, WINDOW_READS, WindowCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
@@ -178,7 +180,7 @@ _BUILDERS = {
     "garment": garment_from_dict, "animated_box": animated_box_from_dict, "hardware": hardware_from_dict,
     "mesh_collider": mesh_collider_from_dict, "character": character_from_dict,
 }  # fmt: skip
-PRESETS = presets.PRESETS
+PRESETS = {**presets.PRESETS, **places.PLACES}  # simulation templates, then finished places
 TANK_SOLVERS = ("rigid", "fluid")  # solvers a tank is wired into (the gas has its own domain box)
 UNDO_LIMIT = 200
 
@@ -519,7 +521,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
@@ -546,6 +548,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
+        self.own_space: frozenset[str] = frozenset()  # attached objects left at their own place: one that is being modelled
         self.motion = Motion(self.scene)  # where simulated objects were, for cameras (camera/motion.py)
         # The frame of a sim this engine does not run itself (the app plays sims in their own process,
         # app/worker.py): drag and pinch act at that frame, and the play process runs the change again
@@ -797,7 +800,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if _sim_changed(old, scene):
             self._invalidate()
         elif self.sim is not None:
-            self.sim.scene = scene
+            self.sim.scene = attach.for_sim(scene)
         return result
 
     @staticmethod
@@ -857,6 +860,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def _restore(self, snap: _Snap, now: _Snap) -> bool:
         """Make the frozen scene ``snap`` the live one; ``now`` is the live scene frozen."""
         data = _thaw(snap)
+        before = self.scene
         changed = _sim_part(data) != _sim_part(_thaw(now))  # view-only edits keep the sim
         from ..unified.gen import remember
 
@@ -869,6 +873,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
             self._adopt(self.scene, check=False)
             self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
+        if not changed and (attach.attached(before.graph) or attach.attached(self.scene.graph)):
+            changed = _sim_changed(before, self.scene)  # what hangs on something acts from where that is
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
         elif self.sim is not None:
@@ -934,8 +940,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=False)
     def describe_presets(self) -> list[dict]:
-        """Every preset with its display label and a one-line description."""
-        return [{"name": n, "label": p.label, "description": p.description} for n, p in PRESETS.items()]
+        """Every preset with its display label, a one-line description and its group: Simulations, or Places (finished scenes)."""
+        return [{"name": n, "label": p.label, "description": p.description, "group": p.group} for n, p in PRESETS.items()]
 
     @_guarded(mutates=True)
     def set_settings(self, **values) -> dict:
@@ -1125,6 +1131,11 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def delete_object(self, name: str) -> dict:
+        self._find(name)
+        if attach.children(self.scene.graph, name):
+            with self._as_one(f"delete {name}"):
+                self._drop_children(name)
+                return self.delete_object(name)
         if self._in_scene(self._find(name)):
             self._checkpoint(f"delete {name}")
             self.scene.remove(name)
@@ -1153,15 +1164,51 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         get_object_props(name)."""
         from ..scene import object_props as OP
 
-        kind = _kind_of(self._find(name))
+        name, kind = self._props_of(name)
         if not isinstance(values, dict) or not values:
             raise CommandError("values must be a non-empty {setting: value} map")
+        if set(values) & {"parent", "parent_type", "parent_part", "parent_takes"}:
+            return self._set_parent(name, dict(values))
         probe = {"props": copy.deepcopy(self.scene.graph.get("props") or {})}
         try:
             OP.apply(probe, name, kind, values)  # checked before anything changes
         except OP.PropError as e:
             raise CommandError(str(e)) from None
-        self._edit(f"settings of {name}", lambda g: OP.apply(g.data, name, kind, values))
+
+        def change(g: G.Graph) -> None:
+            if kind == "shape":
+                scene_objects.adopt(g, name)
+            OP.apply(g.data, name, kind, values)
+            attach.check(g.data)
+
+        self._edit(f"settings of {scene_objects.label(self.scene.graph, name)}", change)
+        return self.get_object_props(name)
+
+    def _props_of(self, name: str) -> tuple[str, str]:
+        """(id, kind) of an object with small settings: a simulated one, a shape, a camera or a lamp."""
+        if name in self.scene.object_names():
+            return name, _kind_of(self._find(name))
+        try:
+            key, kind = self._child(name)
+        except CommandError:
+            self._find(name)  # says which objects there are
+            raise
+        return key, kind
+
+    def _set_parent(self, name: str, values: dict) -> dict:
+        """The Parent settings, as the sidebar sets them: the object stays where it is."""
+        was = self.get_object_props(name)["values"]
+        given = "parent_part" in values
+        up = {k: values.pop(k, was[k]) for k in ("parent", "parent_type", "parent_part", "parent_takes")}
+        later = bool(((self.scene.graph.get("props") or {}).get(name) or {}).get("parent_later"))
+        with self._as_one(f"parent of {scene_objects.label(self.scene.graph, name)}"):
+            if up["parent"]:
+                part = "" if up["parent"] != was["parent"] and not given else up["parent_part"]
+                self.attach_object([name], up["parent"], part=part or "", takes=up["parent_takes"], stretch=True)
+            elif was["parent"]:
+                self.detach_object([name], stretch=later)
+            if values:
+                self.set_object_props(name, values)
         return self.get_object_props(name)
 
     @_guarded(mutates=False)
@@ -1170,7 +1217,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         trays: {tray: {section: [keys]}}}."""
         from ..scene import object_props as OP
 
-        kind = _kind_of(self._find(name))
+        name, kind = self._props_of(name)
         g = self.scene.graph
         return {"values": OP.resolved(g, name, kind), "changed": OP.changed(g, name),
                 "trays": {t.key: {s: [p.key for p in ps] for s, ps in t.sections.items()} for t in OP.trays(kind)}}
@@ -2346,13 +2393,13 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                     rec.pop(k, None)
                 N.tidy(g)
 
-            self._edit(f"delete {name}", change)
+            self._delete_nodes_letting_go(f"delete {name}", change)
             return {"deleted": name, "nodes": held}
         def change_one(g):
             g.remove_node(name)
             _drop_props(g.data, [name])
 
-        self._edit(f"delete {name}", change_one)
+        self._delete_nodes_letting_go(f"delete {name}", change_one)
         return {"deleted": name}
 
     @_guarded(mutates=False)
@@ -2868,7 +2915,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             cache = dict(self._geo_cache)
-        shown = scene_view.for_picture(g.data, self.scene, frame, self.motion)
+        shown = scene_view.for_picture(g.data, self.scene, frame, self.motion, self.own_space)
         value = (g if shown is g.data else G.Graph(shown)).evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
         with self._geo_lock:
             self._geo_cache.update(cache)
@@ -2939,7 +2986,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     def node_key(self, node: str, frame: float, graph: dict) -> str:
         """The content key of a node's result in ``graph`` ("" when it has none): another key, another result."""
-        graph = scene_view.for_picture(graph, self.scene, frame, self.motion)
+        graph = scene_view.for_picture(graph, self.scene, frame, self.motion, self.own_space)
         try:
             return G._Run(G.Graph(graph), {}, G.Cooked(), frame, self.scene.settings.fps).key(node)
         except (G.GraphError, ValueError, TypeError, KeyError):
@@ -2964,7 +3011,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from ..fields.model import FieldModel
         from ..paint import quick
 
-        graph = self.scene.graph if graph is None else graph
+        graph = scene_view.for_picture(self.scene.graph if graph is None else graph, self.scene, frame, self.motion, self.own_space)
         g = G.Graph(graph)
         if node not in graph["nodes"] or not any(s.type == "field" for s in g.type_of(node).outputs):
             return None
@@ -3277,7 +3324,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
                 self._record_frame(sim)
-            if solve.needs_motion(self.scene):  # a camera follows, focuses on or shakes with what is simulated
+            if solve.needs_motion(self.scene) or attach.needs_motion(self.scene):  # something follows, or is shaken by, what is simulated
                 self._note_motion()
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
@@ -3611,7 +3658,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
             # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
             self._invalidate()
-            self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
+            self.sim = Simulation(attach.for_sim(self.scene), preview=self.preview and not self._resume_recording)
             return False
         self.resumed_from = frame
         self._checkpoint_frame = frame
@@ -3719,7 +3766,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if not self.scene.object_names() and not self.effect_outputs():  # (effects alone play too)
                 raise CommandError("scene is empty")
             try:
-                self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
+                self.sim = Simulation(attach.for_sim(self.scene), preview=self.preview and not self._resume_recording)
             except (ValueError, TypeError, NotImplementedError) as e:  # solver refused this scene
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:
@@ -3768,6 +3815,10 @@ _GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to 
 
 def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
+    a, b = attach.for_sim(a), attach.for_sim(b)  # with what hangs on something along its path
+    if attach.gas_paths(a) != attach.gas_paths(b):
+        return True
+    reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) or any(w.shape == "model" for w in s.liquid_bodies)
                 for s in (a, b))
     keys = _SIM_KEYS + (("graph",) if reads else ())
@@ -3776,7 +3827,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 def _cooks(graph: dict | None) -> dict:
     """The graph without the cameras and what only says how objects are named, shown and coloured."""
-    return {k: v for k, v in (without(graph) or {}).items() if k not in ("objects", "display", "templates")}
+    return {k: v for k, v in (without(graph) or {}).items() if k not in ("objects", "display", "templates", "sets", "props")}
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
@@ -3969,6 +4020,8 @@ for _name in WINDOW_COMMANDS:  # windows in the scene (docs/WINDOWS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in WINDOW_READS)(getattr(Engine, _name)))
 for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (docs/SCENE_OBJECTS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
+for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
 for _name in MOVE_COMMANDS:  # from here to there (docs/MOVE.md)
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
@@ -4040,7 +4093,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

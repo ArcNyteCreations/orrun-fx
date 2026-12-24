@@ -1613,6 +1613,21 @@
    "strength": 1.0
   }
  },
+ "empty@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "show": "axes",
+   "size": 0.25
+  }
+ },
  "energy_surface@1": {
   "inputs": [
    "geometry",
