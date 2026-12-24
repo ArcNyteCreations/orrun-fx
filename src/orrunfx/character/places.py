@@ -66,6 +66,49 @@ def crossed(solid: Solid, off: np.ndarray, line: np.ndarray, low: float, high: f
     return bool(len(p)) and bool((KDTree(line).query(p[:, :2])[0] < 2 * CELL).any())
 
 
+def _steps(middles: np.ndarray, path: np.ndarray):
+    """(frame, the way a person goes past a moving thing until the next frame, as seen from the thing) for each frame."""
+    for i in range(len(path) - 1):
+        to = path[i + 1] - (middles[i + 1] - middles[i])
+        n = max(2, int(np.linalg.norm(to - path[i]) / 0.01) + 1)
+        yield i, path[i] + np.linspace(0.0, 1.0, n)[:, None] * (to - path[i])
+
+
+def box_meets(corners: np.ndarray, path: np.ndarray, low: float, high: float) -> bool:
+    """Whether a moving box (its corners (F, 8, 3) at each frame) and someone on a path (F, 2) meet between two heights."""
+    middles = corners.mean(1)[:, :2]
+    reach = np.linalg.norm(corners[..., :2] - middles[:, None], axis=-1).max(1)
+    for i, line in _steps(middles, path):
+        q = corners[i]
+        if np.linalg.norm(line - middles[i], axis=1).min() > reach[i] or q[:, 2].max() < low or q[:, 2].min() > high:
+            continue
+        if inside(hull(q[:, :2]), line).any():
+            return True
+    return False
+
+
+def shape_meets(solid: Solid, off: np.ndarray, moves: np.ndarray, path: np.ndarray, low: float, high: float) -> bool:
+    """The same for a shape: ``moves`` (F, 4, 4) carry it from where ``solid`` has it to where it is at each frame."""
+    p = _tops(solid, None, off)
+    mid = 0.5 * (p.min(0) + p.max(0))
+    size = 0.5 * float(np.linalg.norm(np.ptp(p, axis=0)))
+
+    def at(M, x):
+        return (x + off) @ M[:3, :3].T + M[:3, 3] - off
+
+    middles = np.array([at(M, mid) for M in moves])[:, :2]
+    for i, line in _steps(middles, path):
+        reach = size * float(np.linalg.norm(moves[i][:3, :3], 2)) + 2 * CELL
+        if np.linalg.norm(line - middles[i], axis=1).min() > reach:
+            continue
+        q = at(moves[i], p)
+        q = q[(q[:, 2] > low) & (q[:, 2] < high)]
+        q = q[((q[:, :2] > line.min(0) - 2 * CELL) & (q[:, :2] < line.max(0) + 2 * CELL)).all(1)]
+        if len(q) and (KDTree(line).query(q[:, :2])[0] < 2 * CELL).any():
+            return True
+    return False
+
+
 def hull(p) -> np.ndarray:
     """The convex outline (K, 2) of points, counter-clockwise."""
     p = np.unique(np.round(np.asarray(p, float).reshape(-1, 2), 6), axis=0)

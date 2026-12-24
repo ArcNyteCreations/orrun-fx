@@ -3356,7 +3356,7 @@ def character_pose(name: str, pose: str = 'relaxed', frame: float | None = None,
 
 def character_walk_to(name: str, target: list | str, frame: float | None = None, gait: str = 'walk', speed: float = 1.0, via: list | None = None, facing: float | list | str | None = None, distance: float | None = None) -> dict[str, Any]:
     """
-    Person ``name`` walks to ``target`` ([x, y] in metres, an object or another person) from ``frame`` (None: when
+    Person ``name`` walks to ``target`` ([x, y] in metres, an object or another person, where it is then) from ``frame`` (None: when
     their motion so far ends), and stands there: the strides are fitted so that they arrive exactly. ``gait``: walk,
     run, sneak, limp... (the motions of ``list_character_motions`` with a speed); ``speed`` 0.5 to 2 times its own.
     ``via``: points to pass on the way. ``facing`` at the end: degrees (0 looks along -Y, 90 along +X), or a point,

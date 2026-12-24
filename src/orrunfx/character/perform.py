@@ -126,6 +126,7 @@ class PerformCommands(DressCommands):
         scene: Any
         _undo: list
 
+        def _box_at(self, b, frame: float) -> Any: ...
         def _find(self, name: str) -> Any: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
         def _creator_label(self, label: str) -> None: ...
@@ -387,7 +388,9 @@ class PerformCommands(DressCommands):
 
             made = None if target in self.scene.object_names() else places.shape(self, target, float(frame))
             obj = made[0] if made else self._find(target)
-            at = 0.5 * (made[1].lo + made[1].hi) if made else getattr(obj, "position", None)
+            boxed = any(obj is b for b in (*self.scene.rigid_boxes, *self.scene.animated_boxes))
+            corners = self._box_at(obj, float(frame)) if boxed else None  # where it is then
+            at = 0.5 * (made[1].lo + made[1].hi) if made else corners.mean(0) if corners is not None else getattr(obj, "position", None)
             if at is None:
                 raise _err(f"{target!r} has no place to look at; give [x, y, z]")
             if any(obj is c for c in self.scene.characters):
