@@ -89,6 +89,8 @@ class Mesh:
     copies: np.ndarray | None = None
     copy_attrs: dict | None = None  # name -> (k,) or (k, up to 4) numbers a copy; they stand before ``attrs`` of that name
     copy_move: np.ndarray | None = None  # (k, 3): how far each copy moves in a frame, for motion blur
+    # the colour this mesh has on the whole where its material's graph isn't run (the moving view); None = the material's
+    seen: tuple | None = None
 
     def real(self) -> Mesh:
         """The mesh with every copy as triangles of its own."""
@@ -108,7 +110,7 @@ class Mesh:
         if self.copy_move is not None:
             d = np.repeat(np.asarray(self.copy_move, float), n, 0)
             before, after = (v if before is None else before) - d, (v if after is None else after) + d
-        return Mesh(self.name, v, t, self.material, before, after, attrs=at or None)
+        return Mesh(self.name, v, t, self.material, before, after, attrs=at or None, seen=self.seen)
 
 
 @dataclass

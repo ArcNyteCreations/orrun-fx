@@ -334,6 +334,9 @@ def crowd(e: Engine, node: str, yaw: float, pitch: float, most: float) -> None:
     mid, large = 0.5 * (lo + hi), float(np.median(np.linalg.norm(hi - lo, axis=1)))
     gap = cKDTree(mid).query(mid, k=min(4, len(mid)))[0].reshape(len(mid), -1)[:, -1]
     at = int(np.argmin(gap + 0.4 * np.linalg.norm((mid - np.median(mid, 0))[:, :2], axis=1)))
+    across = hi[at] - lo[at]
+    if across[1] > 1.5 * across[0]:  # a long thing is seen from its side
+        yaw += 90.0
     look(e, mid[at].tolist(), float(np.clip(2.2 * large + min(1.2 * gap[at], 2.5 * large), 0.8, most)), yaw, pitch)
     e.apply_light_preset("partly_cloudy")
 

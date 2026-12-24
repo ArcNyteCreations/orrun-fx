@@ -61,8 +61,14 @@ def final(e, name: str, out: Path, rep: dict, **settings) -> None:
     _log_shot(name, QImage(str(r["image"])))
 
 
-def stand_in(e, node: str, yaw: float, light: str, high: float = 1.7, down: float = 0.02, clear: float = 1.0) -> None:
-    """Look from where a person would stand among what ``node`` grew: the widest gap between its larger plants near the middle."""
+# the workflow gives a script no arguments: what to make when it is given none
+ONLY = ("app_forest", "app_kilometre", "windfall", "library")  # () for all of them
+LIBRARY = ("life:burrows", "life:old_logs", "life:felled_trees", "life:fresh_windfall")  # ("growth:", "life:") for all of them
+
+
+def gap_in(e, node: str, clear: float = 1.0) -> tuple[np.ndarray, float]:
+    """Where a person would stand among what ``node`` grew, and the ground's height there: the widest gap between its larger
+    plants near the middle."""
     from scipy.spatial import cKDTree
 
     from orrunfx.core import instances
@@ -73,19 +79,24 @@ def stand_in(e, node: str, yaw: float, light: str, high: float = 1.7, down: floa
     x = np.linspace(-14.0, 14.0, 57) * clear
     spots = np.stack(np.meshgrid(x, x), -1).reshape(-1, 2) + np.median(mid, 0)
     at = spots[np.argmax(np.minimum(cKDTree(big).query(spots)[0], 4.0) - 0.05 * np.linalg.norm(spots - np.median(mid, 0), axis=1))]
-    floor = float(np.median(lo[cKDTree(mid).query(at, k=min(20, len(mid)))[1], 2]))
+    return at, float(np.median(lo[cKDTree(mid).query(at, k=min(20, len(mid)))[1], 2]))
+
+
+def stand_in(e, node: str, yaw: float, light: str, high: float = 1.7, down: float = 0.02, clear: float = 1.0) -> None:
+    """Look from where a person would stand among what ``node`` grew."""
+    at, floor = gap_in(e, node, clear)
     y = np.radians(yaw)
     e.set_render_settings(camera={"eye": [*at.tolist(), floor + high], "fov": 55.0,
                                   "target": [at[0] + 10 * np.sin(y), at[1] + 10 * np.cos(y), floor + high - 10 * down]})
     e.apply_light_preset(light)
 
 
-def landscape(kind: str, size: float, grass: float):
+def landscape(kind: str, size: float, grass: float, **more):
     from orrunfx.core.commands import Engine
 
     e = Engine()
     LP.earth(e, grass)
-    return e, e.plants_add(kind, size=size)["nodes"]["plants"]
+    return e, e.plants_add(kind, size=size, **more)["nodes"]["plants"]
 
 
 def finals(out: Path, rep: dict) -> dict:
@@ -102,19 +113,19 @@ def finals(out: Path, rep: dict) -> dict:
     def windfall(name):
         from orrunfx.core import instances
 
-        e, plants = landscape("mixed forest", size, 0.3)
+        e, plants = landscape("mixed forest", size, 0.3, density=0.3)  # (a storm leaves a clearing)
         for what in ("leaf litter", "old logs", "fresh windfall"):
             e.life_add(what, size=size, density=1.0 if what == "leaf litter" else 2.0)
         lo, hi = instances.bounds(e.geometry(plants))
-        big = (0.5 * (lo + hi))[hi[:, 2] - lo[:, 2] > 3.0, :2]
-        free = {}
-        for yaw in range(0, 360, 15):  # from where no trunk stands before the camera
+        tall = hi[:, 2] - lo[:, 2] > 0.8
+        lo, hi, free = lo[tall], hi[tall], {}
+        for yaw in range(0, 360, 10):  # from where the fewest plants stand before the camera
             LP.crowd(e, LP.newest(e, "scatter_things"), yaw, 16.0, 11.0)
             c = e.scene.render.camera
-            a, b = (np.asarray(c[k], float)[:2] for k in ("eye", "target"))
-            t = np.clip(((big - a) @ (b - a)) / max(float((b - a) @ (b - a)), 1e-9), 0.0, 0.8)
-            free[yaw] = np.linalg.norm(big - (a + t[:, None] * (b - a)), axis=1).min()
-        LP.crowd(e, LP.newest(e, "scatter_things"), max(free, key=free.get), 16.0, 11.0)
+            a, b = (np.asarray(c[k], float) for k in ("eye", "target"))
+            on = a + np.linspace(0.0, 0.85, 40)[:, None, None] * (b - a)
+            free[yaw] = int(((on > lo) & (on < hi)).all(2).sum())  # steps of the way that are inside a plant's box
+        LP.crowd(e, LP.newest(e, "scatter_things"), min(free, key=free.get), 16.0, 11.0)
         final(e, name, out, rep)
 
     def other(name):
@@ -186,6 +197,12 @@ def windows(out: Path, rep: dict) -> dict:
         w.set_shading(shading)
         quiet(w)
         vulkan = hasattr(vp, "gpu_ms")
+        end = time.perf_counter() + 600.0
+        while vulkan and shading == "rendered" and getattr(vp._rendered, "sv", None) is None:  # (its programs are made the first time)
+            vp.request_frame()
+            pump(0.2)
+            if time.perf_counter() > end or vp._rendered is not None and vp._rendered.failed:
+                raise RuntimeError(f"Rendered did not start: {vp.rendered_status()}")
         for i in range((8 if QUICK else 240) if vulkan else 1):
             if vulkan:
                 vp.timing = True
@@ -233,12 +250,16 @@ def windows(out: Path, rep: dict) -> dict:
     def forest(w, name: str) -> None:
         ground(w, 256.0, 1.0)
         do(w, "plants_add", what="mixed forest", size=40.0 if QUICK else 160.0)
-        look_at(w, middle(w, LP.newest(w.engine, "plant_community")), 60.0, 0.3)
         do(w, "create_node", type="plant", name="my_oak", params={"species": "oak"})
         w._on_node_select("my_oak")
         quiet(w)
+        at, floor = gap_in(w.engine, LP.newest(w.engine, "plant_community"))
+        c = w.viewport.camera
+        c.distance, c.pitch = 10.0, 0.0
+        c.target = np.array([*at, floor + 1.7]) + np.asarray(c.target, float) - np.asarray(c.eye(), float)
         pump(1.0)
-        grab(w, name, "rendered")
+        for shading in ("lit", "rendered"):
+            grab(w, f"{name}_{shading}", shading)
 
     def kilometre(w, name: str) -> None:
         ground(w, 256.0 if QUICK else 1024.0, 2.0)
@@ -293,7 +314,7 @@ def windows(out: Path, rep: dict) -> dict:
 
 def library(_name: str) -> None:
     """The Library's own pictures of landscapes and signs of life, made again (the workflow gives a script no arguments)."""
-    if LP.main(["growth:", "life:"]):
+    if LP.main(list(LIBRARY)):
         raise RuntimeError("some Library pictures failed")
 
 
@@ -304,7 +325,7 @@ def main(argv: list[str]) -> int:
     rep: dict = {}
     jobs = windows(out, rep) | finals(out, rep) | {"library": library}
     bad = 0
-    for name in want or jobs:
+    for name in want or ONLY or jobs:
         t = time.perf_counter()
         try:
             jobs[name](name)

@@ -481,15 +481,14 @@ def _heap(s, name, r, high, seed, colour, long=1.0, rings=60, hole=0.0) -> Piece
         z = z * (1 - k) - 2.2 * hole * k
         z = np.where(x < at, z * (0.25 + 0.75 * np.clip(1 - (at - x) / (0.5 * r), 0, 1)), z)
         c = c * (1 - 0.95 * k)[:, None]
-    z = z - 0.16 * r * f**5  # it thins out into the ground, which is seldom flat
-    z[f >= 1] = -0.35 * r
+    z = z - 0.42 * r * f**3  # it thins out into the ground, which is seldom flat
     return _painted(s, name, np.stack([x, y, z], 1), _disc(rings, around), c)
 
 
 def burrow(s: Species, size: float = 0.12, seed: int = 0, earth=(0.16, 0.10, 0.055)) -> list[Piece]:
     """The mouth of a burrow with the earth thrown out of it, looking to -x. ``size``: radius of the hole (0.08 rabbit, 0.15 fox or badger, 0.4 a den)."""
-    fan = _heap(s, "earth", size * 3.4, size * 0.8, seed + 1, earth, 1.5)
-    return [_heap(s, "burrow", size * 4.5, size * 2.3, seed, earth, 1.1, 72, size), replace(fan, P=fan.P + [-size * 5.2, 0, 0])]
+    fan = _heap(s, "earth", size * 4.6, size * 0.95, seed + 1, earth, 1.5)
+    return [_heap(s, "burrow", size * 5.8, size * 2.5, seed, earth, 1.1, 72, size), replace(fan, P=fan.P + [-size * 5.2, 0, 0])]
 
 
 def nest(s: Species, size: float = 0.09, seed: int = 0) -> list[Piece]:

@@ -28,7 +28,7 @@ class Level:
     twigs: bool
     wood: int  # joints of thin wood at most; fewer are thicker ones. 0: all of it
     apart: bool = False  # each leaf a copy of a finely made one
-    held: bool = False  # wood, leaves and flowers stay things of their own, each with only the attributes it needs
+    held: bool = False  # wood, leaves and flowers stay things of their own, each with only the attributes it needs (apart: always)
 
 
 LEVELS = {
@@ -98,7 +98,7 @@ def geometry(p: Plant, level: str | Level = "near", thinner: float = np.inf):
         return Geometry()
     if len(parts) == 1:
         return parts[0]
-    if L.held:
+    if L.held or L.apart:
         from ..core import instances as I
 
         return I.make(Geometry.from_points(np.zeros((len(parts), 3))), parts, np.arange(len(parts)), np.eye(3))

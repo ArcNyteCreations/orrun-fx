@@ -461,6 +461,14 @@ def core_scene(scene):
         sc.materials = mats
         sc.fields = [replace(f, material=unlit[f.material]) if f.material in unlit else f for f in sc.fields]
         notes.append("glowing field surfaces: unlit while the view moves")
+    if any(m.seen is not None for m in sc.meshes):  # no graphs here: things that share one differ by their colour as a whole
+        mats, own = list(sc.materials), {}
+        for m in sc.meshes:
+            if m.seen is not None and (key := (m.material, *np.round(m.seen, 2).tolist())) not in own:
+                own[key] = len(mats)
+                mats.append(replace(sc.materials[m.material], albedo=key[1:]))
+        sc.materials = mats
+        sc.meshes = [m if m.seen is None else replace(m, material=own[(m.material, *np.round(m.seen, 2).tolist())]) for m in sc.meshes]
     return sc, notes
 
 

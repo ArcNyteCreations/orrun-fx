@@ -380,3 +380,27 @@ def finish(b) -> None:
         elif s.emit is not None:
             mat.emission = (0.0, 0.0, 0.0)
         mat.graph = look_code.matgraph(s, sizes, rows, field, g)
+    colours: dict[int, tuple] = {}
+    for me in b.sc.meshes:
+        if me.material in b.looks and (me.attrs or me.copy_attrs):
+            if me.material not in colours:
+                text, _sizes, _field, own = b.looks[me.material]
+                # (half of what goes through a sheet is on its far side)
+                v = L.seen_colour(L.Shader([x.times(V.const(0.5)) if x.mode == "translucent" else x for x in L.load(text)[0].lobes]))
+                colours[me.material] = V.with_attrs([v], {k: V.const(x) for k, x in {**given, **own}.items()})[0], V.attrs_of([v])
+            me.seen = seen_on(me, *colours[me.material])
+
+
+def seen_on(me, colour: Value, asks, most: int = 256) -> tuple | None:
+    """A mesh's own colour on the whole, where its look reads the colour from numbers that stand on the mesh or its copies."""
+    n, k = len(me.vertices), 1 if me.copies is None else len(me.copies)
+    each, some = np.linspace(0, n - 1, most).astype(int), np.arange(most) * 7919 % k
+    env = {a: np.asarray(x)[each] for a, x in (me.attrs or {}).items() if a in asks}
+    env |= {a: np.asarray(x)[some] for a, x in (me.copy_attrs or {}).items() if a in asks}
+    if not env:
+        return None
+    try:
+        c = np.nan_to_num(np.asarray(V.evaluate([colour], most, env)[0], float)).mean(0)
+    except (V.ValueError_, KeyError):
+        return None
+    return tuple(float(x) for x in np.clip(np.broadcast_to(c, 3), 0.0, 1.0))

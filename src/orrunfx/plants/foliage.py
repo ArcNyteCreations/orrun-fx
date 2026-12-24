@@ -51,6 +51,9 @@ def shoot_joints(sk: Skeleton, tip: float, thin: float = 3.2) -> np.ndarray:
     return np.flatnonzero(ok)
 
 
+FEW = 8_000  # shoots of a tree that isn't seen up close
+
+
 @lru_cache(maxsize=64)
 def spray(L: Leaf, per: int, tip: float) -> Sheet:
     """One shoot with ``per`` of its needles, in metres: from the origin along x, its side along z. Fewer than it has are larger,
@@ -135,6 +138,8 @@ def leaves(s: Species, sk: Skeleton, reach: float, seed: int, amount: float = 1.
         sides.append(side)
     if shoots:
         some = per if grow < 2.0 else max(per // 3, min(per, 5))
+        if budget and budget <= FEW * per:  # seen from some way off: a few larger needles do, and every tree of a forest holds these
+            some = min(some, max(per // 6, 5))
         size = length / L.shoot
         size *= np.sqrt(area / max(float((size**2).sum()) * per * each, 1e-12))
         X = unit(nodes[-1] - p0)
