@@ -93,7 +93,7 @@ def command(blender: str, cache: str, *, out: str, frames: str = "all", samples:
     return cmd
 
 
-def with_night(look: str, folder: Path) -> str:
+def with_night(look: str, folder: Path, width: int = 4096) -> str:
     """A look file for Blender with its night sky in it: the moons' light as sun lamps, and the moons, stars and milky
     band as a picture beside the file (Blender has neither). The same path back when the look has no night."""
     import json
@@ -111,7 +111,7 @@ def with_night(look: str, folder: Path) -> str:
     from .orrun import night_picture
 
     d = lk.to_dict()
-    lamps, picture = night_picture(night, any(x.kind == "sun" for x in lk.lights))
+    lamps, picture = night_picture(night, any(x.kind == "sun" for x in lk.lights), width)
     d["lights"] = [*d["lights"], *lamps]
     path = folder / "night.f32"
     picture.astype("<f4").tofile(path)
