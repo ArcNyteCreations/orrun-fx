@@ -84,11 +84,11 @@ class ObjectCommands:
         for k, r in rec.items():
             n = SO.end_of(data, k)
             if n is not None:
-                out.append({"id": k, "name": SO.label(data, k), "node": n, "kind": self._kind_of(data, n), "view": r.get("view", True),
+                out.append({"id": k, "name": SO.shown_name(data, k), "node": n, "kind": self._kind_of(data, n), "view": r.get("view", True),
                             "render": r.get("render", True), "inside": inside.get(k)})  # fmt: skip
         lone = data.get("display")
         if lone and lone in data["nodes"] and SO.of_node(data, lone) is None:
-            out.append({"id": lone, "name": lone, "node": lone, "kind": self._kind_of(data, lone), "view": True, "render": True, "inside": None})
+            out.append({"id": lone, "name": SO.shown_name(data, lone), "node": lone, "kind": self._kind_of(data, lone), "view": True, "render": True, "inside": None})
         hid, unrendered = gone(self.scene, view=True), gone(self.scene, view=False)
         for k in self.scene.object_names():
             if k.endswith(SO.COLLIDER):  # a shape's own Collides switch

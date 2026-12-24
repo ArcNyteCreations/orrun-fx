@@ -295,6 +295,8 @@ class ViewportControls:
         self.view_options: dict = {}
         self.free_camera = self.camera
         self.one_view = lambda: False  # True while a mode (edit, sculpt, paint ...) needs the whole view
+        self.outlined: frozenset = frozenset()  # the selected object: its id and its nodes' (set_outlined)
+        self.outlined_each: tuple = ()  # the same, one set of names for each selected thing
         self.plain = False  # True while the view is taken as pictures: no handles, camera frames or names over it
         self.picture_area = None  # set by the Stage: () -> QRect of the view that nothing covers
         self.picture_ratio = None  # set by the window: () -> width / height of a render to outline in the free view, or None
@@ -571,6 +573,14 @@ class ViewportControls:
             if self.on_left_camera:
                 self.on_left_camera()
 
+    def set_outlined(self, *things) -> None:
+        """What is selected, each thing by every name the view may draw it under: an outline goes round them."""
+        each = tuple(t for t in (frozenset(n for n in names if n) for names in things) if t)
+        if each != self.outlined_each:
+            self.outlined_each = each
+            self.outlined = frozenset().union(*each)
+            self.update()
+
     @property
     def unseen(self) -> frozenset:
         """Objects that are not shown: the outliner's eye, and "In viewport" switched off in the Lens."""
@@ -792,7 +802,8 @@ class ViewportControls:
             lo.append(np.array(self.scene.tank.lo, float))
             hi.append(np.array(self.scene.tank.hi, float))
         elif self.scene.rigid_boxes or self.scene.fluids:
-            pts = [np.array(b.position) for b in self.scene.rigid_boxes]
+            # each box by the ball round it: right however it is turned, and never a view from inside it
+            pts = [np.array(b.position) + s * float(np.linalg.norm(b.half_extents)) / 3**0.5 for b in self.scene.rigid_boxes for s in (-1, 1)]
             pts += [np.array(f.lo) for f in self.scene.fluids] + [np.array(f.hi) for f in self.scene.fluids]
             lo.append(np.min(pts, 0) - 0.1)
             hi.append(np.max(pts, 0) + 0.1)

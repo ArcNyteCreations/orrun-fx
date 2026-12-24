@@ -114,18 +114,26 @@ def _field(win, key: str, what: str, i: int | None, at: dict, unit: str, step: f
     s.setAccessibleName(what + ("" if i is None else f" {'XYZ'[i]}"))
     if what in at["keyed"]:
         s.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {TOKENS['state.cached']}; }}")
-    was = s.value()  # as the field rounds it: leaving it alone changes nothing
+    axis = None if i is None else "xyz"[i]
+    was = win._sent.get((key, what, axis), s.value()) if win.pending else s.value()  # as the field rounds it: leaving it alone changes nothing
 
     def commit() -> None:
+        nonlocal was
         if s.value() == was:
             return
-        now = at if win.pending else win.engine.object_place(key, float(win.slider.value()))  # (the panel may be a step behind)
+        was = s.value()
+        try:
+            now = at if win.pending else win.engine.object_place(key, float(win.slider.value()))  # (the panel may be a step behind)
+        except CommandError:  # it was deleted meanwhile
+            win.notice(f"{win.ops.label(key)} no longer exists")
+            return
         new = float(s.value()) if i is None else win.typed_over(key, what, now[what], i, s.value())
         win._graph_edit("place_object", object=key, frame=float(win.slider.value()), **{what: new})
 
     s.editingFinished.connect(commit)
+    win.show_sent(s, key, what, axis)
     win._lens_spins = getattr(win, "_lens_spins", {})
-    win._lens_spins[(key, what, None if i is None else "xyz"[i])] = s
+    win._lens_spins[(key, what, axis)] = s
     return s
 
 

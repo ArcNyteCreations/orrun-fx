@@ -96,7 +96,7 @@ class Playblast(QObject):
             if self.source == "pose":
                 w.viewport.live_characters = self._posed(self.frame)
             w.viewport.update()
-            img = view_image(w.viewport)
+            img = view_image(w.viewport, plain=True)
             path = self.folder / f"{self.stem}_{self.frame:04d}.png"
             if not img.save(str(path)):
                 raise OSError(f"could not write {path}")

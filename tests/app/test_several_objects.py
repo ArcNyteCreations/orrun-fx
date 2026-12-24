@@ -35,7 +35,8 @@ def test_shift_click_adds_and_takes_away(app, w):
     assert w.ops.several() == [a]
     click(app, w, b, Qt.ShiftModifier)
     assert w.ops.several() == [a, b] and lit(w) == {a, b}
-    assert len(w.sel_layer.marks.rects) == 2, "both are marked in the view"
+    w._stage_sync()
+    assert len(w.viewport.outlined_each) == 2 and {a, b} <= w.viewport.outlined, "both are lined in the view"
     click(app, w, a, Qt.ShiftModifier)
     assert w.ops.several() == [b, a], "one that is picked already becomes the active one"
     click(app, w, a, Qt.ShiftModifier)

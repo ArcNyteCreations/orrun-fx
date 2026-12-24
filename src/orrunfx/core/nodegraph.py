@@ -42,6 +42,7 @@ from ..scene.scene import (Breakable, FluidBlock, ForceObject, GasDomain, GasSou
                            TAP_FLOWS, Tank, Weather)
 from . import animation as A
 from . import instances, scene_view
+from . import scene_objects as SO
 from . import params as P
 from .geometry import GeometryError
 from .params import ParamSpec
@@ -1999,7 +2000,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "text", "material") else t.label, "class": t.cls,
+             "title": SO.node_name(self.data, k) if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain", "value", "text", "material") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],

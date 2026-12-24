@@ -69,7 +69,7 @@ names a Blender property this table does not list.
 | Viewport display | `display_bounds_type` | Have | Lens > Display > Look: Bounds shape (`bounds_type`, stored) |
 | Viewport display | `show_in_front` | Have | Lens > Display > Show: In front (`show_in_front`, the viewport) |
 | Viewport display | `display_type` | Have | Lens > Display > Look: Display as (`display_as`, the viewport) |
-| Viewport display | `color` | Have | Lens > Display > Look: Object colour (`colour`, the viewport) |
+| Viewport display | `color` | Have | Lens > Display > Look: Color view tint (`colour`, the viewport) |
 | Viewport display | `show_texture_space` | Not needed | not needed: no texture space on fields (parity map: field UV-free texturing) |
 | Viewport display | `show_all_edges` | Not needed | not needed: polygon display |
 | Line art | `lineart` | Gap | gap: per-object line art; the Drawn Lines look node inks a material's outline and edges |
