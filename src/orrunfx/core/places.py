@@ -328,12 +328,13 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     slab = k.dress(k.box("slab", (1.3, 1.3, 0.22), (0.0, 0.0, 0.0), 0.03), stone, show=False)
     k.copies("paving", slab, at=(x0 - 1.4, y0 - 1.2, z0 - 0.07), layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[1.6, 1.6, 5.0], seed=8)
     k.put(e, "raise the ruin")
-    _shot(e, (x0 + 0.6, y0 - 7.2, z0 + 1.65), (x0 - 0.1, y0 + 6.0, z0 + 2.15), 58.0, Look(
+    _shot(e, (x0 + 0.6, y0 - 7.2, z0 + 1.9), (x0 - 0.1, y0 + 6.0, z0 + 2.2), 58.0, Look(
         exposure=-2.7, world=World(kind="sky", sun_elevation=14.0, sun_rotation=38.0, aerosol=1.6),
-        atmosphere=Atmosphere(visibility=170.0, color=(0.95, 0.94, 0.9), anisotropy=0.65, height=7.0, base=z0, noise=0.3, noise_scale=6.0,
+        atmosphere=Atmosphere(visibility=380.0, color=(0.95, 0.94, 0.9), anisotropy=0.65, height=7.0, base=z0, noise=0.3, noise_scale=6.0,
                               lo=(x0 - 60.0, y0 - 25.0, z0 - 3.0), hi=(x0 + 60.0, y0 + 110.0, z0 + 30.0))))
     _land(e, "river_plain", 512.0, 2.0, 0.03)
-    e.plants_add("meadow", density=0.8, size=90.0, center=[x0, y0 + 20.0], seed=2, name="meadow")
+    e.plants_add("lawn grass", density=0.7, size=34.0, center=[x0, y0 + 4.0], seed=2, name="short_grass")  # the hall stays open to see
+    e.plants_add("meadow", density=0.7, size=60.0, center=[x0, y0 + 46.0], seed=2, name="meadow")
     e.plants_add("mixed forest", density=0.7, size=130.0, center=[x0, y0 + 95.0], seed=4, name="wood_behind")
     return _done(e)
 
@@ -344,7 +345,7 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
     level = LAKE
     a = math.radians(205.0)  # the way out over the water
     out, side = (math.sin(a), math.cos(a)), (math.cos(a), -math.sin(a))
-    at = lambda f, s, z: (-17.0 + out[0] * f + side[0] * s, 114.0 + out[1] * f + side[1] * s, level + z)  # noqa: E731
+    at = lambda f, s, z: (-21.2 + out[0] * f + side[0] * s, 104.9 + out[1] * f + side[1] * s, level + z)  # noqa: E731
     wood = k.wood("grey_wood", (0.07, 0.06, 0.05), (0.2, 0.17, 0.14), along="x", roughness=0.8, bump=0.006)
     iron = k.stuff("iron", (0.02, 0.02, 0.022), (0.06, 0.058, 0.055), scale=9.0, roughness=0.5, bump=0.001, metallic=0.8)
     # water: a sheet with small ripples; the ground's shape makes the shore
@@ -385,14 +386,15 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
     k.node("stars_shown", "effect_output")
     k.wire("stars.geometry stars_shown.geometry")
     k.put(e, "build the jetty")
-    moon = _light("moon", "sun", at(200.0, -120.0, 110.0), at(0.0, 0.0, 0.0), 0.32, 0.6, (0.62, 0.76, 1.0))
+    moon = _light("moon", "sun", at(200.0, -120.0, 110.0), at(0.0, 0.0, 0.0), 0.9, 0.6, (0.62, 0.76, 1.0))
     _shot(e, at(-3.5, -0.6, 2.15), at(16.0, 0.4, 1.5), 56.0, Look(
-        exposure=2.2, lights=[moon, *lamps], world=World(kind="gradient", zenith=(0.0035, 0.006, 0.015), horizon=(0.011, 0.017, 0.032), ground=(0.002, 0.003, 0.004)),
+        exposure=2.8, lights=[moon, *lamps], world=World(kind="gradient", zenith=(0.0035, 0.006, 0.015), horizon=(0.011, 0.017, 0.032), ground=(0.002, 0.003, 0.004)),
         atmosphere=Atmosphere(visibility=420.0, color=(0.9, 0.93, 1.0), anisotropy=0.5, height=2.5, base=level, noise=0.5, noise_scale=14.0,
                               lo=(-260.0, -260.0, level - 1.0), hi=(220.0, 180.0, level + 25.0))), spp=512)
     _land(e, "glacial_valley", 2048.0, 4.0, 0.04)
-    e.plants_add("reeds", density=1.0, size=60.0, center=[-17.0, 114.0], seed=2, name="reeds")
-    e.plants_add("boreal forest", climate="boreal", density=0.6, size=900.0, center=[-60.0, 60.0], seed=6, name="woods")
+    for name, f, s, wide in (("reeds_left", 4.0, -8.0, 9.0), ("reeds_right", 6.0, 8.5, 8.0)):  # beside the jetty, not before the camera
+        e.plants_add("reeds", density=0.8, size=wide, center=list(at(f, s, 0.0)[:2]), seed=2, name=name)
+    e.plants_add("boreal forest", climate="boreal", density=0.6, size=440.0, center=list(at(470.0, 0.0, 0.0)[:2]), seed=6, name="far_woods")
     return _done(e)
 
 
@@ -456,7 +458,7 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
 
 
 RUIN = (-200.0, -200.0, 3.5)  # the hall's near end on river_plain (seed 1), metres: the ground there is 3.2 to 3.9 m high
-LAKE = -13.0  # the lake's level in glacial_valley (seed 1), metres: its shore is then about 50 m from (0, 150)
+LAKE = -13.0  # the lake's level in glacial_valley (seed 1), metres: its shore is then 4 m out from the start of the jetty
 
 
 def _place(label: str, build: Callable[..., Scene]) -> Preset:
