@@ -107,7 +107,11 @@ class CreatorCommands(SkinCommands):
         return g
 
     def _creator_publish(self, name: str, genome, label: str) -> str:
-        path = build_package(name, genome)
+        from .skin_look import write
+
+        path, skin = build_package(name, genome), self._package_skin(name)
+        if skin is not None:  # a published character brought its skin beside its package
+            write(path, skin)
         self._creator_live.pop(name, None)
         self.character_preview.pop(name, None)
         self.set_param(name, "package", path)
@@ -196,7 +200,8 @@ class CreatorCommands(SkinCommands):
                 g = apply_preset(g, preset)["genome"]
             except ValueError as e:
                 raise _err(str(e)) from None
-        before = len(self._undo)
+        before = self._undo[-1] if self._undo else None
+        self._drop_left([name])
         who = self._draw(people, seed, age)
         if who and who["shape"]:
             g = solve(g, who["shape"])["genome"]
@@ -349,7 +354,7 @@ class CreatorCommands(SkinCommands):
             raise _err(f"unknown sliders {sorted(unknown)} in ranges; sliders: {[s[0] for s in SLIDERS]}")
         mix = mix_of(people) if self._draw(people, int(seed), 30.0) else []
         taken = set(self.scene.object_names())
-        before = len(self._undo)
+        before = self._undo[-1] if self._undo else None
         summaries = []
         for i in range(int(count)):
             n = 1
@@ -358,15 +363,18 @@ class CreatorCommands(SkinCommands):
             name = f"{prefix}{n}"
             taken.add(name)
             g = random_genome(int(seed) + i, None if sex < 0 else float(sex))
+            shape = PE.draw_mix(mix, own_seed(int(seed), name))["shape"] if mix else {}
+            if shape:
+                g = solve(g, shape)["genome"]
             now = read(g)
             fix = {k: float(np.clip(now[k], lo, hi)) for k, (lo, hi) in ranges.items() if not lo <= now[k] <= hi}
-            shape = PE.draw_mix(mix, own_seed(int(seed), name))["shape"] if mix else {}
-            if fix or shape:
-                g = solve(g, {**shape, **fix})["genome"]
+            if fix:
+                g = solve(g, fix)["genome"]
             path = build_package(name, g)
             self.create_object("character", name, package=path, tier=tier, position=[spacing * i, 0.0, 0.0])
             summaries.append({"name": name, "seed": int(seed) + i, "sex": g.sex,
                               "height_cm": round(100.0 * g.skeleton().stature, 1)})
+        self._drop_left([str(s["name"]) for s in summaries])
         if mix:
             self._crowd_skin([str(s["name"]) for s in summaries], mix, int(seed), prefix)
         self._one_step(before, f"batch of {count} characters")

@@ -569,6 +569,8 @@ def _worn_skin(b: _Builder, name: str, look, points) -> bool:
     if places:
         from ..character.skin_eyes import cornea
 
+        b.worn.append(ball)
+
         if (id(ball), True) not in b.sets:
             b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
         eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(

@@ -91,6 +91,10 @@ def check(d) -> dict:
         if not sum(r["share"] for r in out[k]):
             raise ValueError(f"{k}: one share must be over 0")
     p = d.get("pigment") or {"colour": [1, 1, 1], "mean": 0, "spread": 0}
+    if not isinstance(p, dict):
+        raise ValueError("pigment has a colour, a mean and a spread")
+    if not isinstance(d.get("details") or [], list):
+        raise ValueError("details is a list")
     out["pigment"] = {"colour": _colour(p.get("colour"), "pigment"), "mean": _number(p, "mean", "pigment"),
                       "spread": _number(p, "spread", "pigment")}  # fmt: skip
     out["details"] = [_detail(y) for y in d.get("details") or []]

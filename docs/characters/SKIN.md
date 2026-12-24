@@ -61,7 +61,8 @@ apply_people("mira", "orc", seed=2)            # draws a new person into the sam
 create_character_batch(20, "crowd", people={"african": 1, "european": 1})   # one People node, twenty different people
 ```
 
-`character_skin` lists the sliders with the node and setting each one is. A published package carries its skin (`skin.json`).
+`character_skin` lists the sliders with the node and setting each one is. Moving a slider whose setting has keyframes sets a key at the current frame. A setting that an expression or a wire
+drives is changed there. Sliders leave nodes alone that reach only part of the body, by Part, Mask or an Amount under 1. A published package carries its skin (`skin.json`).
 
 ## Rendering
 

@@ -160,8 +160,9 @@ class Skin:
         return replace(self, layers=(*(y for y in self.layers if y.kind != layer.kind), layer, *own))
 
     def base(self, kind: str) -> Layer | None:
-        """The whole body's own layer of a kind: the last one that is not a people's detail."""
-        return next((y for y in reversed(self.layers) if y.kind == kind and y.part == "whole body" and not y.p.get("detail")), None)
+        """The whole body's own layer of a kind: the last one in full that is not a people's detail."""
+        return next((y for y in reversed(self.layers) if y.kind == kind and y.part == "whole body"
+                     and y.amount >= 1.0 and y.mask is None and not y.p.get("detail")), None)  # fmt: skip
 
     @property
     def masked(self) -> bool:

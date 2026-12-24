@@ -16,6 +16,7 @@ from . import skin_recipe as R
 from .skin_nodes import Worn, worn
 
 TIER_MM = {"background": 2.0, "crowd": 3.0, "far": 4.0}  # the finest skin a character of a lesser tier is given
+NOT_OURS = "skin nodes dress characters made in the creator; an imported body has its file's skin"
 FILE = "skin.json"  # in a published package: the skin it wears where no node says otherwise
 
 
@@ -99,6 +100,15 @@ def _wearable(package: str, _stamp: int) -> bool:
     return is_creator_body(read_character(package))
 
 
+def wearable(package: str | Path) -> bool:
+    """Whether skin nodes can dress this body."""
+    return _wearable(str(package), os.stat(package).st_mtime_ns)
+
+
+class NotOurs(ValueError):
+    """The body has a look of its own."""
+
+
 def kept(package: str | Path) -> R.Skin | None:
     """The skin a package was published with."""
     f = Path(package).parent / FILE
@@ -136,8 +146,8 @@ def looks(engine) -> dict[str, SkinLook | Exception]:
                 if own is None:
                     continue
                 on = Worn(own)
-            if not package or not _wearable(package, os.stat(package).st_mtime_ns):
-                raise ValueError("skin nodes dress characters made in the creator; an imported body has its file's skin")
+            if not package or not wearable(package):
+                raise NotOurs(NOT_OURS)
             out[name] = SkinLook(package, replace(on, detail_mm=max(on.detail_mm, TIER_MM.get(tiers[name], 0.0))))
         except (OSError, ValueError, KeyError) as e:
             out[name] = e

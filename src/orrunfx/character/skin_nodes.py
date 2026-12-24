@@ -185,6 +185,7 @@ def _pigment(ctx, skin, p):
     "people_2": (_words("Mixed with", most=64), ""), "weight_2": (_n("Share of the second", 0.0, 1.0), 0.0),
     "people_3": (_words("And with", most=64), ""), "weight_3": (_n("Share of the third", 0.0, 1.0), 0.0),
     "amount": (_n("Amount", 0.0, 1.0), 1.0), "seed": (_whole("Seed", 0, _SEED, (0, 100)), 0),
+    "instead": (_yes("Instead of the details so far", "Off adds to them"), False),
 }, wired=("weight_1", "weight_2", "weight_3", "amount"), summary="{people_1}[ + {people_2}|people_2][ + {people_3}|people_3]")  # fmt: skip
 def _details(ctx, skin, p):
     """What a people has here or there beyond its tone and marks: an orc's dark blotches, pale palms and dark lips. The People node
@@ -194,7 +195,8 @@ def _details(ctx, skin, p):
         who = PE.blend([(PE.load(n), w) for n, w in mix if n and w > 0]) if any(n and w > 0 for n, w in mix) else {"details": []}
     except ValueError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
-    return replace(skin, layers=(*skin.layers, *PE.details(who, p["seed"], p["amount"])))
+    old = [y for y in skin.layers if not (p["instead"] and y.p.get("detail"))]
+    return replace(skin, layers=(*old, *PE.details(who, p["seed"], p["amount"])))
 
 
 @skin_node("skin_shine", "Skin Shine", {"roughness": (_n("Roughness", 0.05, 1.0, help="Lower is oilier"), 0.4)},
@@ -203,6 +205,20 @@ def _shine(ctx, skin, p):
     """How shiny one part of the skin is: an oily nose, dry elbows, wet lips."""
 
 
+def _files(run, node_id: str) -> str:
+    """The peoples' files as they are now: saving one again draws its people anew."""
+    p, out = run.params_of(node_id), []
+    for i in (1, 2, 3):
+        f = PE.path_of(str(p[f"people_{i}"]).strip())
+        try:
+            s = f.stat() if f is not None else None
+        except OSError:
+            s = None
+        out.append(f"{f}:{s.st_mtime_ns}:{s.st_size}" if s else "")
+    return "|".join(out)
+
+
+G.KEY_EXTRA["skin_people"] = G.KEY_EXTRA["skin_details"] = _files
 _S = R.SURFACE
 
 
@@ -249,7 +265,7 @@ def _hair(ctx, skin, p):
 
 
 @node(OUTPUT, "Character Skin", "skin", "output", inputs=[SKIN_IN], outputs=[SKIN_OUT],
-      params={"character": _words("Characters", "Who wears it: names with commas between; crowd* is every name that starts with crowd"),
+      params={"character": _words("Characters", "Who wears it: names with commas between; crowd* is every name that starts with crowd", 8000),
               "each": _yes("Everyone different", "Each character is another person from the same nodes"),
               "detail_mm": _n("Detail", 0.5, 4.0, (0.7, 2.0), 0.1, 2, "mm", "The skin's smallest feature in renders; finer needs more memory"),
               "seed": _whole("Seed", 0, _SEED, (0, 100), "Where the skin's natural unevenness falls")},
@@ -296,7 +312,10 @@ def _hair_colour(ctx, inputs, p):
     skin = inputs.get("skin")
     own = {**p, **(skin.hair if skin is not None else {})}
     if own["curl"] > 0:
-        g = curl(Strands.from_geometry(g), own["curl"], int(p["seed"])).to_geometry()
+        try:
+            g = curl(Strands.from_geometry(g), own["curl"], int(p["seed"])).to_geometry()
+        except ValueError as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
         n = g.count("prim")
     u = np.random.default_rng([int(p["seed"]), 0x4A1]).random((n, 4))
     mel = np.clip(own["melanin"] * (1 + p["random_colour"] * (2 * u[:, 0] - 1)), 0, 1)
@@ -348,8 +367,11 @@ def outputs(graph: dict | None) -> dict[str, dict]:
 
 
 def wearers(params: dict, names) -> list[str]:
-    asked = [a.strip() for a in str(params.get("character", "")).split(",") if a.strip()]
-    return [n for n in names if any(fnmatch.fnmatchcase(n, a) for a in asked)]
+    text = str(params.get("character", "")).strip()
+    if text in names:  # one character, whatever is in its name
+        return [text]
+    asked = [a.strip() for a in text.split(",") if a.strip()]
+    return [n for n in names if f", {n}, " in f", {text}, " or any(fnmatch.fnmatchcase(n, a) for a in asked)]
 
 
 def own_seed(seed: int, name: str) -> int:

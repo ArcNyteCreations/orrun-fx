@@ -70,10 +70,10 @@ def _add_look(entry: dict, package: str) -> None:
 
 def _skins(engine) -> dict:
     """The skins the scene's characters wear (character.skin_look.looks); none when that fails as a whole."""
-    from ..character.skin_look import looks
+    from ..character.skin_look import NotOurs, looks
 
     try:
-        return looks(engine)
+        return {k: v for k, v in looks(engine).items() if not isinstance(v, NotOurs)}
     except Exception:  # noqa: BLE001 - a view never fails for a skin
         return {}
 

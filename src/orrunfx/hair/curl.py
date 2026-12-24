@@ -16,6 +16,8 @@ from .strands import Strands
 WIDE, TIGHT = 0.08, 0.004  # m across one coil at the least and the most curl
 STEEP = np.radians(55.0)  # how far a fully curled hair leans from its path
 POINTS_A_TURN = 10
+MAX_TOTAL = 40_000_000  # as Groom Fibres
+A_TIME = 1_000_000  # points made at once
 MAX_POINTS = 512  # a fibre; a longer one gets wider coils
 
 
@@ -49,37 +51,52 @@ def curl(st: Strands, amount, seed: int = 0) -> Strands:
     r = np.where(turns > 0, length * np.sin(lean) / (2 * np.pi * np.maximum(turns, 1e-9)), 0.0)
     n = np.where(amount > 0, np.maximum(np.ceil(turns * POINTS_A_TURN).astype(np.int64) + 1, st.counts), st.counts)
 
-    of = np.repeat(np.arange(s), n)
-    first = np.cumsum(n) - n
-    u = (np.arange(len(of)) - first[of]) / np.maximum(n[of] - 1, 1)
-    same = amount[of] <= 0
-    at = u * reach[of]
-    # where each new point falls on the old path; every fibre gets its own stretch of one long axis
-    span = length.max() + 1.0
-    seg = np.searchsorted((far + span * np.arange(s)[:, None]).ravel(), at + span * of, side="right") - 1 - of * k
-    seg = np.clip(seg, 0, np.maximum(st.counts[of] - 2, 0))
-    a, b = far[of, seg], far[of, seg + 1]
-    w = ((at - a) / np.maximum(b - a, 1e-12)).clip(0, 1)
-    local = np.arange(len(of)) - first[of]
-    seg[same] = np.minimum(local[same], np.maximum(st.counts[of[same]] - 2, 0))
-    w[same] = (local[same] - seg[same]).astype(np.float64)
-
-    def on(v: np.ndarray) -> np.ndarray:
-        x = w.reshape(-1, *([1] * (v.ndim - 2)))
-        return v[of, seg] * (1 - x) + v[of, seg + 1] * x
-
+    if int(n.sum()) > MAX_TOTAL:
+        raise ValueError(f"{s:,} fibres curled this tightly need {int(n.sum()):,} points, over {MAX_TOTAL:,}; use fewer or shorter "
+                         "fibres, or less curl")  # fmt: skip
     lead = st.prim_extra.get("clump")
     ids = np.asarray(st.ids if lead is None else st.ids[np.clip(np.asarray(lead, np.int64), 0, s - 1)])
     phase = 2 * np.pi * (hash01(ids, seed * 7 + 11) + 0.12 * (hash01(st.ids, seed * 7 + 12) - 0.5))
-    ang = phase[of] + 2 * np.pi * turns[of] * u
-    grown = r[of] * np.clip(at / np.maximum(2 * r[of], 1e-9), 0, 1)  # the root stays on the skin
-    n1, n2, up = on(b1), on(b2), _unit(on(nrm))
-    # out by its own radius as well, so that a coil never dips below the path it goes around
-    q = on(p) + grown[:, None] * (np.cos(ang)[:, None] * n1 + np.sin(ang)[:, None] * n2 + up)
-    extra = {}
-    for name, v in st.point_extra.items():
-        x = on(np.asarray(v)[pad])
-        extra[name] = np.rint(x).astype(v.dtype) if v.dtype.kind in "iu" else x.astype(v.dtype)
-    return Strands(points=q.astype(np.float32), counts=n.astype(np.int32), width=on(st.width[pad]).astype(np.float32),
-                   normal=up.astype(np.float32), kind=st.kind, root_tri=st.root_tri, root_uvw=st.root_uvw, ids=st.ids,
+    span = length.max() + 1.0
+    up_at = {name: np.asarray(v)[pad] for name, v in st.point_extra.items()}
+    width = st.width[pad]
+
+    def some(lo: int, hi: int) -> tuple:
+        """Fibres ``lo`` to ``hi``, coiled: (points, width, normal, the extras)."""
+        m = n[lo:hi]
+        of = np.repeat(np.arange(lo, hi), m)
+        local = np.arange(len(of)) - np.repeat(np.cumsum(m) - m, m)
+        u = local / np.maximum(n[of] - 1, 1)
+        same = amount[of] <= 0
+        at = u * reach[of]
+        # where each new point falls on the old path; every fibre gets its own stretch of one long axis
+        seg = np.searchsorted((far[lo:hi] + span * np.arange(hi - lo)[:, None]).ravel(), at + span * (of - lo), side="right") - 1 - (of - lo) * k
+        seg = np.clip(seg, 0, np.maximum(st.counts[of] - 2, 0))
+        a, b = far[of, seg], far[of, seg + 1]
+        w = ((at - a) / np.maximum(b - a, 1e-12)).clip(0, 1)
+        seg[same] = np.minimum(local[same], np.maximum(st.counts[of[same]] - 2, 0))
+        w[same] = (local[same] - seg[same]).astype(np.float64)
+
+        def on(v: np.ndarray) -> np.ndarray:
+            x = w.reshape(-1, *([1] * (v.ndim - 2)))
+            return v[of, seg] * (1 - x) + v[of, seg + 1] * x
+
+        ang = phase[of] + 2 * np.pi * turns[of] * u
+        grown = r[of] * np.clip(at / np.maximum(2 * r[of], 1e-9), 0, 1)  # the root stays on the skin
+        up = _unit(on(nrm))
+        # out by its own radius as well, so that a coil never dips below the path it goes around
+        q = on(p) + grown[:, None] * (np.cos(ang)[:, None] * on(b1) + np.sin(ang)[:, None] * on(b2) + up)
+        extra = {}
+        for name, v in up_at.items():
+            x = on(v)
+            extra[name] = np.rint(x).astype(v.dtype) if v.dtype.kind in "iu" else x.astype(v.dtype)
+        return q.astype(np.float32), on(width).astype(np.float32), up.astype(np.float32), extra
+
+    # a few fibres at a time: the steps between hold many times what comes out
+    cuts = np.unique(np.r_[0, np.searchsorted(np.cumsum(n), np.arange(A_TIME, int(n.sum()), A_TIME)), s])
+    got = [some(int(lo), int(hi)) for lo, hi in zip(cuts, cuts[1:], strict=False)]
+    q, wide, up = (np.concatenate([x[i] for x in got]) for i in range(3))
+    extra = {name: np.concatenate([x[3][name] for x in got]) for name in up_at}
+    return Strands(points=q, counts=n.astype(np.int32), width=wide,
+                   normal=up, kind=st.kind, root_tri=st.root_tri, root_uvw=st.root_uvw, ids=st.ids,
                    prim_extra=dict(st.prim_extra), point_extra=extra)  # fmt: skip

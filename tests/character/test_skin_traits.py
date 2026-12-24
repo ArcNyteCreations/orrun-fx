@@ -421,7 +421,7 @@ def test_broken_details_are_refused():
     assert PE.check(d)["details"] == [] and PE.check(d)["curl"]["mean"] == 0
 
 
-def test_curl_keeps_length_root_and_skin():
+def test_curl_keeps_length_root_and_skin(monkeypatch):
     from orrunfx.hair.curl import curl, diameter
     from orrunfx.hair.strands import Strands
 
@@ -443,6 +443,13 @@ def test_curl_keeps_length_root_and_skin():
         assert c.points[:, 1].max() < 1.1 * diameter(a)
         reach.append(np.linalg.norm(c.points[c.offsets[1:] - 1] - first, axis=1).mean())
     assert reach[0] > reach[1] > reach[2] > 0.05
+    whole = curl(st, 1.0)
+    monkeypatch.setattr("orrunfx.hair.curl.A_TIME", 500)  # a few fibres at a time makes the same ones
+    assert np.array_equal(curl(st, 1.0).points, whole.points) and len(whole.points) > 2000
+    monkeypatch.setattr("orrunfx.hair.curl.MAX_TOTAL", 1000)
+    with pytest.raises(ValueError, match="need"):
+        curl(st, 1.0)
+    monkeypatch.undo()
     some = curl(st, np.r_[np.zeros(n - 1), 1.0])
     assert np.allclose(some.points[: (n - 1) * k], st.points[: (n - 1) * k], atol=1e-6)
 
@@ -453,3 +460,171 @@ def test_every_tone_reaches_the_face(body):
     for t in (0.0, 0.3, 0.8, 1.0):
         got = SO.lab(R.values(R.Skin((tone(tone=t),)), at).v[on][:, :6])[:, 0]
         assert abs(np.median(got) - SO.lab(R.tone_values(t))[0]) < 3, t
+
+
+# -- what the review found -------------------------------------------------------------------------------------------------
+def values(e: Engine, name: str) -> dict:
+    return {r["id"]: r["value"] for r in e.character_skin(name)["sliders"]}
+
+
+def test_a_new_shape_keeps_the_skin_of_a_package(tmp_path):
+    from orrunfx.character.skin_look import kept
+
+    e = Engine()
+    e.new_character("hero", people="orc", seed=1)
+    p = e.publish_character("hero", str(tmp_path))["package"]
+    other = Engine()
+    other.create_object("character", "guest", package=p)
+    other.set_character_sliders("guest", {"height": 1})
+    now = other.scene.characters[0].package
+    assert now != p and kept(now).key() == kept(p).key()
+
+
+def test_a_body_with_a_look_of_its_own_keeps_it(monkeypatch):
+    from orrunfx.character import skin_look
+    from orrunfx.core import character_view as CV
+
+    e = Engine()
+    e.new_character("scan", seed=1)
+    monkeypatch.setattr(skin_look, "_wearable", lambda *_a: False)
+    assert isinstance(skin_look.looks(e)["scan"], skin_look.NotOurs) and CV._skins(e) == {}
+    for edit in (lambda: e.set_character_skin("scan", {"tone": 0.5}), lambda: e.apply_people("scan", "elf")):
+        with pytest.raises(CommandError, match="its file's skin"):
+            edit()
+
+
+def test_another_people_leaves_nothing_of_the_last_one():
+    e = Engine()
+    e.create_character_batch(2, "bg", people="orc")
+    e.apply_people("bg1", "elf", shape=False)
+    skin = e._worn("bg1")[2].skin
+    assert len([y for y in skin.layers if y.p.get("detail")]) == len(PE.load("elf")["details"])
+    e.apply_people("bg1", "orc", shape=False)
+    assert len([y for y in e._worn("bg1")[2].skin.layers if y.p.get("detail")]) == len(PE.load("orc")["details"])
+
+
+def test_names_of_any_kind_and_a_full_crowd():
+    names = [f"a_rather_long_name_for_a_guard_{i}" for i in range(32)]
+    assert SN.wearers({"character": ", ".join(names)}, names) == names
+    SN.G.NODE_TYPES[SN.OUTPUT].params["character"].check("character", ", ".join(names))
+    assert SN.wearers({"character": "Smith, Jo"}, ["Smith, Jo", "Jo"]) == ["Smith, Jo"]
+    assert SN.wearers({"character": "a, Smith, Jo"}, ["Smith, Jo", "b"]) == ["Smith, Jo"]
+    assert SN.wearers({"character": "x[1], crowd*"}, ["x[1]", "x1", "crowd7"]) == ["x[1]", "x1", "crowd7"]
+    e = Engine()
+    for n in ("Dr. Smith", "Smith, Jo"):
+        e.new_character(n)
+        assert e.set_character_skin(n, {"tone": 0.7, "coat": 0.2})["node"]
+        assert values(e, n)["tone"] == 0.7
+
+
+def test_a_batch_keeps_to_its_ranges_whatever_the_people():
+    e = Engine()
+    e.create_character_batch(2, "o", people="orc", ranges={"height": [-1, 0]})
+    for c in e.scene.characters:
+        h = next(s["value"] for s in e.character_sliders(c.name)["sliders"] if s["id"] == "height")
+        assert -1.05 <= h <= 0.05
+
+
+@pytest.mark.parametrize("pattern", ["bg1", "bg*"])
+def test_the_only_one_of_a_crowd_keeps_its_marks(pattern):
+    e = Engine()
+    e.create_character_batch(1, "bg", people="european", seed=3)
+    out = e.character_skin("bg1")["node"]
+    e.set_node_param(out, "character", pattern)
+    before = e._worn("bg1")[2]
+    moles = before.skin.base("moles").p
+    e.set_character_skin("bg1", {"moles": 40})
+    after = e._worn("bg1")[2]
+    assert after.skin.base("moles").p == {**moles, "count": 40} and after.seed == before.seed
+    e.set_character_skin("bg1", {"mole_seed": 5})
+    assert values(e, "bg1")["mole_seed"] == 5
+
+
+def test_one_undo_step_with_a_full_history(monkeypatch):
+    e = Engine()
+    for i in range(6):
+        e.create_object("force", f"n{i}") if i % 2 == 0 else e.delete_object(f"n{i - 1}")
+    full = len(e._undo)
+    trim = e._trim_undo
+    monkeypatch.setattr(e, "_trim_undo", lambda: (trim(), e._undo.__delitem__(slice(0, max(len(e._undo) - full, 0)))))
+    e.new_character("hero")
+    e.undo()
+    assert not e.scene.characters and "hero_skin" not in (e.scene.graph.get("nets") or {})
+    assert sum("hero" in s[0] for s in e._undo) == 0
+
+
+def test_a_skin_and_what_only_feeds_it_leave_the_simulation_alone():
+    from orrunfx.camera.nodes import without
+
+    e = Engine()
+    e.new_character("hero", people="")
+    plain = without(e.scene.graph)
+    e.set_character_skin("hero", {"moles": 5})
+    assert without(e.scene.graph) == plain
+    kind = next(k for k, t in G.NODE_TYPES.items() if any(o.type == "value" for o in t.outputs) and not any(i.required for i in t.inputs)
+                and t.category not in ("skin", "camera"))  # fmt: skip
+    e.create_node(kind, "patchy")
+    kept = without(e.scene.graph)
+    assert "patchy" in kept["nodes"]
+    mole = next(r["node"] for r in e.character_skin("hero")["sliders"] if r["id"] == "moles")
+    e.connect("patchy", next(o.name for o in G.NODE_TYPES[kind].outputs if o.type == "value"), mole, "mask")
+    assert "patchy" not in without(e.scene.graph)["nodes"]
+
+
+def test_a_changed_people_file_changes_who_is_drawn_from_it():
+    d = PE.load("elf")
+    PE.save("wood_elf", d)
+    g = chain(("skin_people", {"people_1": "wood_elf", "variation": 0.0}))
+    before = SN.worn(g.data, ["a"])["a"].skin.base("tone").p["tone"]
+    PE.save("wood_elf", {**d, "note": "darker", "tone": {"mean": 0.9, "spread": 0, "low": 0, "high": 1}})
+    assert SN.worn(g.data, ["a"])["a"].skin.base("tone").p["tone"] == pytest.approx(0.9) != before
+
+
+def test_a_driven_setting_is_keyed_or_refused():
+    e = Engine()
+    e.new_character("hero")
+    node = next(r["node"] for r in e.character_skin("hero")["sliders"] if r["id"] == "tone")
+    e.set_keyframe(node, "tone", 0, 0.1)
+    e.set_keyframe(node, "tone", 24, 0.7)
+    e.set_character_skin("hero", {"tone": 0.4})
+    assert values(e, "hero")["tone"] == pytest.approx(0.4) and len(e.scene.graph["nodes"][node]["anim"]["tone"]) == 2
+    e.set_expression(node, "redness", "1 + 0.5")
+    with pytest.raises(CommandError, match="an expression sets Redness"):
+        e.set_character_skin("hero", {"redness": 2.0})
+
+
+def test_a_slider_skips_nodes_that_reach_a_part_of_the_body():
+    e = Engine()
+    e.new_character("hero")
+    first = next(r["node"] for r in e.character_skin("hero")["sliders"] if r["id"] == "tone")
+    out = e.character_skin("hero")["node"]
+    last = next(x["from"] for x in e.scene.graph["links"] if x["to"] == out)
+    e.create_node("skin_tone", "half", params={"tone": 0.9, "amount": 0.5})
+    e.connect(last, "skin", "half", "skin")
+    e.connect("half", "skin", out, "skin")
+    got = e.set_character_skin("hero", {"tone": 0.2})
+    assert next(r for r in got["sliders"] if r["id"] == "tone") | {"node": first, "value": 0.2} == next(r for r in got["sliders"] if r["id"] == "tone")
+    assert e.scene.graph["nodes"]["half"]["params"]["tone"] == 0.9
+
+
+def test_a_wrong_people_file_is_named(folders):
+    d = PE.load("elf")
+    for bad in ({"pigment": "green"}, {"details": 5}, {"eyes": 3}, {"shape": [1]}, {"tone": 1}):
+        with pytest.raises(ValueError):
+            PE.check({**d, **bad})
+    (folders / "peoples" / "broken.json").write_text(json.dumps({**d, "pigment": "green"}))
+    got = Engine().list_peoples()
+    (folders / "peoples" / "broken.json").unlink()
+    assert "broken" in got["errors"] and "orc" in got["peoples"]
+
+
+def test_a_new_character_never_wears_an_old_ones_skin():
+    e = Engine()
+    e.new_character("hero", people="orc")
+    e.delete_object("hero")
+    e.new_character("hero", people="")
+    assert e._worn("hero") == ("", [], None) and not e.scene.graph["nodes"] and not e.scene.graph.get("nets")
+    e.create_character_batch(2, "bg", people="orc")
+    e.delete_object("bg1")
+    e.new_character("bg1", people="")
+    assert e._worn("bg1")[0] == "" and e._worn("bg2")[0]

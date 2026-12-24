@@ -5,6 +5,7 @@ a wire in the graph and an agent change the same thing."""
 from __future__ import annotations
 
 import copy
+import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -74,11 +75,41 @@ def _count(params: dict, k: str, v):
     return list(v) if isinstance(v, (list, tuple)) else v
 
 
+def node_name(name: str) -> str:
+    """A character's name as the start of a node's id, which takes no dots."""
+    return re.sub(r"[^\w-]+", "_", name).strip("_") or "character"
+
+
+def whole(nodes: dict, links, k: str, type_: str) -> bool:
+    """Whether node ``k`` sets the whole body: of this type, on, for every part, in full and with no mask."""
+    n = nodes[k]
+    p = n["params"]
+    return (n["type"] == type_ and not n.get("flags", {}).get("bypass") and p.get("part", "whole body") == "whole body"
+            and p.get("amount", 1.0) >= 1.0 and not any(e["to"] == k and e["in"] in ("mask", "amount") for e in links))  # fmt: skip
+
+
+def _drop_nodes(g, gone) -> None:
+    """Takes nodes out, with their sliders on a subnet and the subnets that are then empty."""
+    from ..core import nets as N
+
+    held = {g.nodes[k][N.KEY] for k in gone if N.KEY in g.nodes[k]}
+    for k in gone:
+        g.remove_node(k)
+    if not held:
+        return
+    rec = N.editable(g)
+    for i in held & set(rec):
+        rec[i]["params"] = [q for q in rec[i].get("params", ()) if str(q["target"]).partition(".")[0] not in gone]
+        if not any(n.get(N.KEY) == i for n in g.nodes.values()) and not any(r.get(N.KEY) == i for r in rec.values()):
+            del rec[i]
+
+
 class SkinCommands:
     """Mixed into CreatorCommands."""
 
     if TYPE_CHECKING:
         scene: Any
+        sim: Any
         _undo: list
         _edit: Any
         _creator_obj: Any
@@ -87,18 +118,60 @@ class SkinCommands:
         _creator_publish: Any
 
     # -- helpers --------------------------------------------------------------------------------------------------
-    def _one_step(self, before: int, label: str) -> None:
-        """Everything since ``before`` as one undo step."""
-        if len(self._undo) > before:
-            del self._undo[before + 1 :]
+    def _one_step(self, before: Any, label: str) -> None:
+        """Everything since ``before`` (the newest undo step then, or None) as one undo step. The history has a limit, so its
+        length can't tell what is new."""
+        at = next((i for i in range(len(self._undo) - 1, -1, -1) if self._undo[i] is before), -1) + 1
+        if len(self._undo) > at:
+            del self._undo[at + 1 :]
             self._creator_label(label)
+
+    def _skin_frame(self) -> float:
+        sim = self.sim
+        return round(float(sim.time) * float(self.scene.settings.fps), 6) if sim is not None else 0.0
+
+    def _takes_skin(self, name: str) -> None:
+        """Refuses a body that skin nodes can't dress."""
+        from .skin_look import NOT_OURS, wearable
+
+        package = getattr(self._creator_obj(name), "package", "")
+        try:
+            ok = not package or wearable(package)
+        except (OSError, ValueError, KeyError):
+            return  # the look says what is wrong with it
+        if not ok:
+            raise _err(f"{name}: {NOT_OURS}")
+
+    def _drop_left(self, names: list[str]) -> None:
+        """Skins still set out for characters that are gone, before new ones take their names."""
+        from .skin_nodes import KINDS, OUTPUT
+
+        def change(g) -> None:
+            for k in [k for k, n in g.nodes.items() if n["type"] == OUTPUT]:
+                text = g.nodes[k]["params"].get("character", "")
+                asked = [text] if text in names else [a.strip() for a in text.split(",") if a.strip()]
+                left = [a for a in asked if a not in names]
+                if len(left) == len(asked):
+                    continue
+                if left:
+                    g.set_param(k, "character", ", ".join(left))
+                    continue
+                gone = {k}
+                while more := {n for n, v in g.nodes.items() if v["type"] in KINDS and n not in gone
+                               and (to := [e["to"] for e in g.links if e["from"] == n]) and set(to) <= gone}:  # fmt: skip
+                    gone |= more
+                _drop_nodes(g, gone)
+
+        at = [n["params"].get("character", "") for n in (self.scene.graph or {}).get("nodes", {}).values() if n["type"] == OUTPUT]
+        if any(t in names or {a.strip() for a in t.split(",")} & set(names) for t in at):
+            self._edit("clear old skins", change)
 
     def _worn(self, name: str):
         """(the Character Skin node a character has, who else has it, what it wears): "" and None when it has none."""
         from .skin_nodes import outputs, wearers, worn
 
         names = [c.name for c in self.scene.characters]
-        on = worn(self.scene.graph, names, 0.0, float(self.scene.settings.fps)).get(name)
+        on = worn(self.scene.graph, names, self._skin_frame(), float(self.scene.settings.fps)).get(name)
         if isinstance(on, Exception):
             raise _err(str(on))
         if on is None:
@@ -114,7 +187,7 @@ class SkinCommands:
         keys = [n[0] for n in nodes]
         links = [(a, "skin", b, "skin") for a, b in zip(keys, keys[1:], strict=False)]
         sliders = [(f"{SLIDERS[k][0].removeprefix('skin_')}.{SLIDERS[k][1]}", label) for k, label in ON_NET]
-        add_recipe(self, SimpleNamespace(nodes=nodes, links=links, sliders=sliders), f"{name}_skin", f"Skin of {name}")
+        add_recipe(self, SimpleNamespace(nodes=nodes, links=links, sliders=sliders), f"{node_name(name)}_skin", f"Skin of {name}")
 
     def _own_skin(self, name: str) -> str:
         """The Character Skin node only this character wears; one it shares is copied for it, looking the same."""
@@ -126,9 +199,10 @@ class SkinCommands:
         if not node:
             self._add_skin(name, on.skin if on is not None else self._package_skin(name) or R.Skin())
             return self._worn(name)[0]
-        if not others:
+        own = self.scene.graph["nodes"][node]["params"]
+        each, only = bool(own.get("each")), own.get("character") == name
+        if not others and not each:
             return node
-        each = bool(self.scene.graph["nodes"][node]["params"].get("each"))
 
         def change(g) -> str:
             up: dict[str, list] = {}
@@ -140,6 +214,12 @@ class SkinCommands:
                     if e["from"] not in ids and g.nodes[e["from"]]["type"] in KINDS:
                         ids.append(e["from"])
                         todo.append(e["from"])
+            if only and all(e["to"] in ids for e in g.links if e["from"] in ids and e["from"] != node):  # nobody else's: as it is
+                for k in ids:
+                    if "seed" in g.nodes[k]["params"]:
+                        g.set_param(k, "seed", own_seed(g.nodes[k]["params"]["seed"], name))
+                g.set_param(node, "each", False)
+                return node
             new = {}
             for k in reversed(ids):
                 n = g.nodes[k]
@@ -149,13 +229,15 @@ class SkinCommands:
                 if n["type"] == OUTPUT:
                     p |= {"character": name, "each": False}
                 x, y = n["pos"]
-                new[k] = g.add_node(n["type"], g.unique_id(f"{name}_{n['type']}"), p, [x + 40.0, y + 90.0])
+                new[k] = g.add_node(n["type"], g.unique_id(f"{node_name(name)}_{n['type']}"), p, [x + 40.0, y + 90.0])
                 for f in ("anim", "expr", "flags", KEY):
                     if f in n:
                         g.edit_node(new[k])[f] = copy.deepcopy(n[f])
             for k in ids:
                 for e in up.get(k, ()):
                     g.connect(new.get(e["from"], e["from"]), e["out"], new[k], e["in"])
+            if only:
+                _drop_nodes(g, {node})
             return new[node]
 
         return self._edit(f"own skin for {name}", change)
@@ -166,13 +248,15 @@ class SkinCommands:
         return kept(self._creator_obj(name).package)
 
     def _set_skin(self, name: str, values: dict[str, dict]) -> None:
-        """Settings by node type, on the last node of each type in the character's chain; a type it lacks is put in."""
+        """Settings by node type, on the last node of each type that sets the whole body in the character's chain; a type it
+        lacks is put in. A setting that moves is keyed at the current frame."""
         from ..core.camera_commands import put
         from ..core.nets import KEY
-        from ..core.nodegraph import NODE_TYPES
+        from ..core.nodegraph import NODE_TYPES, GraphError
 
         out = self._own_skin(name)
         _n, _o, on = self._worn(name)
+        frame = self._skin_frame()
 
         def change(g) -> None:
             chain = [out]
@@ -183,14 +267,13 @@ class SkinCommands:
                 chain.append(e["from"])
             for type_, params in values.items():
                 spec = NODE_TYPES[type_].params
-                node = next((k for k in chain[1:] if g.nodes[k]["type"] == type_ and not g.nodes[k].get("flags", {}).get("bypass")
-                             and g.nodes[k]["params"].get("part", "whole body") == "whole body"), None)  # fmt: skip
+                node = next((k for k in chain[1:] if whole(g.nodes, g.links, k, type_)), None)
                 if node is None:  # it goes in at the end, saying first what was already so
                     p = settings_of(on.skin, type_)
                     if "instead" in spec:
                         p["instead"] = True
                     x, y = g.nodes[out]["pos"]
-                    node = g.add_node(type_, g.unique_id(f"{name}_{type_}"), p, [x - 60.0, y + 80.0])
+                    node = g.add_node(type_, g.unique_id(f"{node_name(name)}_{type_}"), p, [x - 60.0, y + 80.0])
                     if KEY in g.nodes[out]:
                         g.edit_node(node)[KEY] = g.nodes[out][KEY]
                     e = next(e for e in g.links if e["to"] == out and e["in"] == "skin")
@@ -198,7 +281,11 @@ class SkinCommands:
                     g.connect(node, "skin", out, "skin")
                     chain.insert(1, node)
                 for k, v in params.items():
-                    put(g, node, k, _count(spec, k, v), None)
+                    by = "an expression" if any(c.partition(".")[0] == k for c in g.nodes[node].get("expr") or {}) else (
+                        "a wire" if any(e["to"] == node and e["in"] == k for e in g.links) else "")  # fmt: skip
+                    if by:
+                        raise GraphError(f"{by} sets {spec[k].label} of the node {node!r}; change it there, or take it off")
+                    put(g, node, k, _count(spec, k, v), frame)
 
         self._edit(f"skin of {name}", change)
 
@@ -207,7 +294,10 @@ class SkinCommands:
         who = PE.draw_mix(mix_of(people), seed, variation)
         skin = PE.skin_of(who, seed, age)
         if self._worn(name)[0]:
-            self._set_skin(name, {t: settings_of(skin, t) for t in CHAIN if t != "skin_surface"})
+            from ..core.nodegraph import NODE_TYPES
+
+            self._set_skin(name, {t: settings_of(skin, t) | ({"instead": True} if "instead" in NODE_TYPES[t].params else {})
+                                  for t in CHAIN if t != "skin_surface"})  # fmt: skip
         else:
             self._add_skin(name, skin)
         return who
@@ -233,7 +323,7 @@ class SkinCommands:
         r = SimpleNamespace(nodes=[("people", "skin_people", p, {}), ("worn", "skin_output", {"character": ", ".join(names), "each": True}, {})],
                             links=[("people", "skin", "worn", "skin")],
                             sliders=[("people.people_1", "People"), ("people.seed", "Person"), ("people.variation", "Variation")])  # fmt: skip
-        add_recipe(self, r, f"{base}_skin", f"Skin of {base}")
+        add_recipe(self, r, f"{node_name(base)}_skin", f"Skin of {base}")
 
     # -- reads ----------------------------------------------------------------------------------------------------
     def character_skin(self, name: str) -> dict[str, Any]:
@@ -257,13 +347,13 @@ class SkinCommands:
         rows = []
         for sid, (type_, param, group) in SLIDERS.items():
             spec = NODE_TYPES[type_].params[param]
-            node = next((k for k in chain if k and g["nodes"][k]["type"] == type_ and g["nodes"][k]["params"].get("part", "whole body") == "whole body"), "")
+            node = next((k for k in chain if k and whole(g["nodes"], g["links"], k, type_)), "")
             now = settings_of(skin, type_).get(param, NODE_TYPES[type_].defaults[param])
             if spec.integer:
                 now = int(now)
             rows.append({"id": sid, "group": group, "label": spec.label, "value": list(now) if isinstance(now, tuple) else now, "unit": spec.unit,
                          "min": spec.soft_min, "max": spec.soft_max, "help": spec.help, "colour": spec.vector, "node": node, "param": param})  # fmt: skip
-        tone = next((y for y in reversed(skin.layers) if y.kind == "tone" and y.part == "whole body"), None)
+        tone = skin.base("tone")
         sk = R.layer_skin(tone) if tone is not None else R.SO.Skin()
         return {"name": name, "node": out, "shared_with": others, "sliders": rows,
                 "colour": [round(float(c), 4) for c in np.asarray(lab_to_srgb(lab(sk))).reshape(3)]}  # fmt: skip
@@ -288,7 +378,7 @@ class SkinCommands:
         change one part of the body only, put a skin node with that Part in the chain. One undo step."""
         from ..core.nodegraph import NODE_TYPES
 
-        self._creator_obj(name)
+        self._takes_skin(name)
         if not isinstance(values, dict) or not values:
             raise _err("values must be a non-empty {slider: value} map")
         by: dict[str, dict] = {}
@@ -304,7 +394,7 @@ class SkinCommands:
             by.setdefault(type_, {})[param] = v
         if any(k in values for k in ("tone", "undertone", "redness")):
             by["skin_tone"]["by"] = "tone"
-        before = len(self._undo)
+        before = self._undo[-1] if self._undo else None
         self._set_skin(name, by)
         self._one_step(before, f"skin of {name}")
         return self.character_skin(name)
@@ -314,10 +404,10 @@ class SkinCommands:
         """Draw a character's skin, marks, eyes and hair from a people, or from up to three blended ({"elf": 1, "european": 2}); see
         list_peoples. The same seed draws the same person; variation 0 gives the average. shape also moves the body sliders
         a people has (an orc's shoulders). Every value lands on the character's sliders, to change further. One undo step."""
-        self._creator_obj(name)
+        self._takes_skin(name)
         if not 0 <= float(variation) <= 2 or not 1 <= float(age) <= 110:
             raise _err("variation is 0 to 2 and age 1 to 110")
-        before = len(self._undo)
+        before = self._undo[-1] if self._undo else None
         try:
             who = self._dress(name, people, int(seed), float(variation), float(age))
         except ValueError as e:
