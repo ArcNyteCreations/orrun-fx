@@ -4,11 +4,66 @@ from above unless a height is named. Used by ``acting_commands.py``."""
 
 from __future__ import annotations
 
+import dataclasses
+from typing import Any
+
 import numpy as np
+from scipy.spatial import KDTree
 
 NOT_SOLID = ("fluid_block", "gas_domain", "gas_source", "mpm_domain", "weather", "force", "hair", "garment", "strap")
 CELL = 0.02  # metres between the points an object's top is read at
 LEVEL = 0.025  # metres a seat may be uneven either way
+MESH_CELLS = 96  # along a shape's longest side when it is read
+ENDLESS = 50.0  # metres: a shape wider than this is ground, not a thing in the way
+
+
+@dataclasses.dataclass
+class Solid:
+    """A shape of the object list (core/object_commands.py) as triangles in the world, at one frame."""
+
+    name: str
+    points: np.ndarray
+    triangles: np.ndarray
+
+
+def shape(engine, what: str, frame: float) -> tuple[Solid, Any] | None:
+    """(solid, its proxy) of a shape by its id or the name in the list; None when there is no such shape or it is empty."""
+    from ..core import scene_objects as SO
+    from ..fields.mesh import mesh_field
+    from ..scene import scene_map as SM
+
+    data = engine.scene.graph
+    if not data:
+        return None
+    known = SO.records(data)
+    key = what if what in known else next((k for k in known if SO.label(data, k) == what), None)
+    node = SO.end_of(data, key) if key else None
+    if node is None:
+        return None
+    f = engine.field(node, frame)
+    if f is not None:
+        lo, hi = (np.asarray(x, float) for x in f.bounds())
+        if not np.all(np.isfinite([lo, hi])) or not np.all(hi > lo):
+            return None
+        pad = 0.02 * float((hi - lo).max())
+        pts, quads, _ = mesh_field(f.distance, f.gradient, lo - pad, hi + pad, MESH_CELLS, lipschitz=f.lipschitz())
+        tri = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
+    else:
+        geo = engine.geometry(node, frame=frame)
+        if geo is None:
+            return None
+        pts, tri = np.asarray(geo.P, float), geo.triangles()[0]
+    if not len(pts) or not len(tri):
+        return None
+    proxy = SM.Proxy(what, "shape", SM.box(pts.min(0), pts.max(0)), parts=SM.shape_boxes(pts))
+    return Solid(what, pts, tri), proxy
+
+
+def crossed(solid: Solid, off: np.ndarray, line: np.ndarray, low: float, high: float) -> bool:
+    """Whether a path (N, 2) goes through a shape between two heights."""
+    p = _tops(solid, None, off)
+    p = p[(p[:, 2] > low) & (p[:, 2] < high)]
+    return bool(len(p)) and bool((KDTree(line).query(p[:, :2])[0] < 2 * CELL).any())
 
 
 def hull(p) -> np.ndarray:

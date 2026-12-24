@@ -330,3 +330,28 @@ def test_way_round():
     line = np.concatenate([p + np.linspace(0, 1, 50)[:, None] * (q - p) for p, q in zip(pts, pts[1:], strict=False)])
     assert way and not places.inside(places.wider(square, 0.15), line).any()
     assert places.around(np.array([3.0, -3.0]), np.array([3.0, 3.0]), square, 0.3) == []
+
+
+@pytest.mark.parametrize("type_", ["field_box", "box_mesh"])
+def test_the_list_s_own_shapes_can_be_walked_to_sat_on_and_looked_at(scene, type_):
+    """Shapes made in the window (Add > Shape) are nodes, not simulated objects; people know them by id or by name."""
+    made = scene.add_shape(type_, "Bench")
+    lo, hi = (np.array(x) for x in scene.shape_boxes()[made["id"]])
+    size = hi - lo
+    scene.transform_object(made["id"], scale=(np.array([0.8, 0.8, 0.45]) / size).tolist())
+    lo, hi = (np.array(x) for x in scene.shape_boxes()[made["id"]])
+    scene.transform_object(made["id"], move=(np.array([-1.0, -1.5, 0.225]) - (lo + hi) / 2).tolist())
+    lo, hi = (np.array(x) for x in scene.shape_boxes()[made["id"]])
+    assert np.allclose([lo, hi], [[-1.4, -1.9, 0.0], [-0.6, -1.1, 0.45]], atol=0.03)
+    got = scene.character_sit_on("Ann", "Bench", seconds=0.2)
+    assert got["seat"][2] == pytest.approx(0.45, abs=0.01)
+    assert -1.4 < got["seat"][0] < -0.6 and -1.9 < got["seat"][1] < -1.1
+    walked = scene.character_walk_to("Ann", made["id"], frame=0)
+    at = np.array(walked["at"][:2]) if "at" in walked else played(scene)[1].pel[-1, :2] + [1.0, 0.5]
+    out = np.maximum(np.maximum(lo[:2] - at, at - hi[:2]), 0.0)
+    assert np.linalg.norm(out) == pytest.approx(0.45, abs=0.05)
+    scene.character_look_at("Ann", "Bench", 0)
+    through = scene.character_walk_to("Ann", [-3.0, -3.5], frame=0)
+    assert through["in_the_way"] == ["Bench"]
+    with pytest.raises(CommandError):
+        scene.character_walk_to("Ann", "Nothing")

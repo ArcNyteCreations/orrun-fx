@@ -55,6 +55,7 @@ class ActingCommands:
         def _find(self, name: str) -> Any: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
         def _map_proxies(self) -> list: ...
+        def shape_boxes(self) -> dict: ...
 
     # -- reads ----------------------------------------------------------------------------------------------------
     def list_character_motions(self) -> dict[str, Any]:
@@ -190,8 +191,11 @@ class ActingCommands:
 
                 r = root_at(other, m.time) or (0.0, 0.0, 0.0, 0.0)
                 return np.asarray(other.position, float) + np.asarray(r[:3], float) - off, other
-            self._find(what)
             got = next((p for p in self._map_proxies() if p.name == what), None)
+            if got is None:
+                got = (places.shape(self, what, self._scene_frame(m)) or (None, None))[1]
+            if got is None:
+                self._find(what)
             if got is None:
                 raise _err(f"{what!r} has no place in the scene; give [x, y]")
             return 0.5 * (got.lo + got.hi) - off, got
@@ -202,6 +206,9 @@ class ActingCommands:
         if len(p) not in (2, 3):
             raise _err(f"{label} is [x, y] or [x, y, z] in metres, or an object's name")
         return np.array([*p, off[2]][:3]) - off, None
+
+    def _scene_frame(self, m: _Mover) -> float:
+        return m.time * float(self.scene.settings.fps)
 
     def _facing(self, m: _Mover, facing, at: np.ndarray) -> float | None:
         """Radians for ``facing``: None, degrees, a point or an object seen from ``at``."""
@@ -373,6 +380,19 @@ class ActingCommands:
                 if places.inside(places.hull(q[:, :2]), line).any():
                     out.append(p.name)
                     break
+        from ..core import scene_objects as SO
+
+        for key, (lo, hi) in self.shape_boxes().items():
+            label = SO.label(self.scene.graph, key)
+            if key in skip or label in skip or max(hi - lo) > places.ENDLESS:
+                continue
+            a0, a1 = lo - off, hi - off
+            near = ((line > a0[:2] - 0.05) & (line < a1[:2] + 0.05)).all(1).any()
+            if not near or a1[2] < 0.12 or a0[2] > m.body.height:
+                continue
+            made = places.shape(self, key, self._scene_frame(m))
+            if made and places.crossed(made[0], off, line, 0.12, m.body.height):
+                out.append(label)
         return out
 
     def character_turn_to(self, name: str, target: float | list | str, frame: float | None = None) -> dict[str, Any]:
@@ -417,7 +437,8 @@ class ActingCommands:
         else:
             if not hasattr(obj, "lo"):
                 raise _err("people can't sit on people")
-            solid, off = self._find(str(seat)), np.asarray(m.c.position, float)
+            made = places.shape(self, str(seat), self._scene_frame(m)) if obj.kind == "shape" else None
+            solid, off = made[0] if made else self._find(str(seat)), np.asarray(m.c.position, float)
             got = places.seat(solid, obj, off, here, lowest, highest, b, None)
             if got is not None and facing is not None:
                 yaw = self._facing(m, facing, got[0])

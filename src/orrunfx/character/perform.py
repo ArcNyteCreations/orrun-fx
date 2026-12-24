@@ -377,11 +377,14 @@ class PerformCommands:
             raise _err(f"{name}: its face can't be read: {e}") from None
         s = float(c.fps) / float(self.scene.settings.fps)
         if isinstance(target, str):
-            obj = self._find(target)
-            at = getattr(obj, "position", None)
+            from . import places
+
+            made = None if target in self.scene.object_names() else places.shape(self, target, float(frame))
+            obj = made[0] if made else self._find(target)
+            at = 0.5 * (made[1].lo + made[1].hi) if made else getattr(obj, "position", None)
             if at is None:
                 raise _err(f"{target!r} has no place to look at; give [x, y, z]")
-            if obj in self.scene.characters:
+            if any(obj is c for c in self.scene.characters):
                 at = gaze.head_place(obj, float(frame) / float(self.scene.settings.fps))
         else:
             at = target
