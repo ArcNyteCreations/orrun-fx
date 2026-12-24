@@ -49,7 +49,7 @@ from .widgets import PropPanel
 PERSON_EDITS = tuple(dict.fromkeys((*(n for n in PERFORM_COMMANDS if n not in PERFORM_READS), *ACT_EDITS, *DRESS_EDITS)))
 NEW = "New person…"
 TICKS = 1000  # of a slider
-GROUND = 0.15  # metres: a click lower than this is a place to walk to, not a thing
+GROUND = 0.15  # metres: a click no higher than this over where they stand is a place to walk to, not a thing
 KINDS = {"standing": "Standing", "hands": "Hands", "work": "Work", "feelings": "Feelings", "sitting": "Sitting", "fight": "Fight",
          "going": "Walking and running"}  # fmt: skip
 HAIR = (("length", "Length", "How long, by the style's own measure"), ("fringe", "Fringe", "None to cut from deep behind the hairline"),
@@ -106,6 +106,7 @@ class PersonPanel(QWidget):
         self.name: str | None = None  # the person worked on; None: a new one
         self.busy = ""  # the command being worked on
         self.busy_word = ""
+        self.busy_who: str | None = None  # who it is for (None: someone new); another person may be picked meanwhile
         self.asked: str | None = None  # the direction that waits for a click in the view
         self._loading = False
         self._filled = False
@@ -618,7 +619,8 @@ class PersonPanel(QWidget):
 
     def _show_busy(self) -> None:
         on = bool(self.busy)
-        self.note.setText(f"{self.busy_word}…" if on else "" if self.name else "Say who they are, then Add person.")
+        whose = f"{self.busy_who}: " if self.busy_who not in (None, self.name) else ""
+        self.note.setText(f"{whose}{self.busy_word}…" if on else "" if self.name else "Say who they are, then Add person.")
         self.note.setVisible(bool(self.note.text()))
         for i in range(self.tabs.count()):
             scroll: Any = self.tabs.widget(i)
@@ -678,7 +680,11 @@ class PersonPanel(QWidget):
 
     def _changes(self) -> dict[str, Any]:
         was = getattr(self, "_asked_body", {})
-        return {k: v for k, v in self._body_values().items() if v != was.get(k)}
+        now = self._body_values()
+        out = {k: v for k, v in now.items() if v != was.get(k)}
+        if ("age" in out or "sex" in out) and now["height_m"]:
+            out["height_m"] = now["height_m"]  # else a new age or sex takes its usual height, and the form shows this one
+        return out
 
     def _body_changed(self) -> None:
         if self._loading or not hasattr(self, "make_btn"):
@@ -820,12 +826,12 @@ class PersonPanel(QWidget):
         mine = name == self.busy
         if mine:
             self.busy = ""
-            if name == "new_person":
+            if name == "new_person" and self.name is None:
                 self.name = result["name"]
             if name in ACT_EDITS and result.get("in_the_way"):
-                self.win.notice(f"{self.name} walks through {', '.join(result['in_the_way'])}: go round it with two walks", 8000)
+                self.win.notice(f"{self.busy_who} walks through {', '.join(result['in_the_way'])}: go round it with two walks", 8000)
         if self.isVisible():
-            self.reload(mine and name in ("new_person", "change_person"))
+            self.reload(mine and name in ("new_person", "change_person") and self.busy_who in (None, self.name))
 
     def on_failed(self, message: str) -> None:
         name, _, why = message.partition(":")
@@ -833,6 +839,9 @@ class PersonPanel(QWidget):
             self.busy = ""
             if self.isVisible():
                 self.reload()
+            if self.busy_who != self.name:  # someone else's page is open
+                self.win.notice(f"{self.busy_who or 'New person'}: {why.strip()}", 8000)
+                return
             self.note.setText(why.strip())
             self.note.show()
 
@@ -841,7 +850,7 @@ class PersonPanel(QWidget):
         if self.name is None or self.busy or self._loading:
             return
         self.cancel()
-        self.busy, self.busy_word = command, word
+        self.busy, self.busy_word, self.busy_who = command, word, self.name
         self.win.send(command, name=self.name, **args)
         self._show_busy()
 
@@ -853,7 +862,7 @@ class PersonPanel(QWidget):
             self.send("change_person", f"Changing {self.name}{slow}", look=self.look.isChecked(), **self._changes())
             return
         d = self._body_values()
-        self.busy, self.busy_word = "new_person", f"Making {self.new_name.text().strip()}{slow}"
+        self.busy, self.busy_word, self.busy_who = "new_person", f"Making {self.new_name.text().strip()}{slow}", None
         at = [round(x, 3) for x in self.win.viewport.middle_point()] if self.win.engine.scene.characters else [0.0, 0.0, 0.0]
         self.win.send("new_person", name=self.new_name.text().strip(), look=self.look.isChecked(), position=at, **d)
         self._show_busy()
@@ -946,7 +955,9 @@ class PersonPanel(QWidget):
         elif command == "character_sit_on":
             self._go(command, thing if named else p)
         else:
-            self._go(command, thing if named and p[2] > GROUND else p[:2])
+            c = self.person()
+            floor = float(c.position[2]) if c is not None else 0.0
+            self._go(command, thing if named and p[2] > floor + GROUND else p[:2])
 
     def _go(self, command: str, target) -> None:
         if command == "character_look_at":

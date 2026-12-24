@@ -5930,7 +5930,7 @@ class MainWindow(QMainWindow):
         if end is not None and round(end) > self.slider.range_out:
             self.set_play_range(self.slider.range_in, round(end))
         self._scene_changed(self.slider.value())
-        if name == "new_person":
+        if name == "new_person" and self.person_panel.name is None:  # (someone else was picked while it was made)
             self.select(result["name"])
 
     def _on_create_done(self, name: str, result) -> None:

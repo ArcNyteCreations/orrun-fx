@@ -1290,10 +1290,11 @@ class ViewportControls:
             node, t = pick_field(live, o, d)
             if node is not None and t is not None:
                 out.append((float(t), of_node(data, live.node) or live.node, False))
-        shown = self.overlay_display
-        if self.overlay_field is None and shown is not None and len(getattr(shown, "tris", ())):
-            if (got := ray_triangle_hit(o, d, shown.points, shown.tris)) is not None:
-                out.append((got[0], of_node(data, data.get("display")) or data.get("display"), False))
+        for m in (self.overlay_display, *self.overlay_effects):  # every object of triangles, the displayed one or not
+            if m is None or not len(m.tris) or (got := ray_triangle_hit(o, d, m.points, m.tris)) is None:
+                continue
+            node = m.label or data.get("display")
+            out.append((got[0], of_node(data, node) or node, False))
         for n, c in self.characters().items():
             mesh = c.get("mesh")
             if mesh and (got := ray_triangle_hit(o, d, mesh["points"], mesh["triangles"])) is not None:

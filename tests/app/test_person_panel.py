@@ -270,3 +270,59 @@ def test_every_named_age_can_be_picked(empty):
         p.age_name.setCurrentIndex(i)
         p.age_name.activated.emit(i)
         assert p.age.value() == p.age_name.itemData(i) and p.age_name.currentIndex() == i
+
+
+def test_a_set_height_stays_with_a_new_age(page, monkeypatch):
+    w, p, sent = page, page.person_panel, []
+    monkeypatch.setattr(w, "send", lambda c, **a: sent.append(a))
+    p.age.setValue(63)
+    p.make_btn.click()
+    assert "height_m" not in sent[0]  # usual for the age, as the form says
+    p.on_failed("change_person: no")
+    p._asked_body["height_m"] = 1.7  # someone who was given 170 cm
+    p.height_cm.setValue(170)
+    p.make_btn.click()
+    assert sent[1]["age"] == 63 and sent[1]["height_m"] == 1.7
+
+
+def test_an_answer_goes_to_who_it_was_asked_for(page, package, monkeypatch):
+    w, p, said, sent = page, page.person_panel, [], []
+    w.send("create_object", kind="character", name="Bob", package=package, tier="far", output="mesh")
+    go(w)
+    monkeypatch.setattr(w, "notice", lambda text, *a: said.append(text))
+    monkeypatch.setattr(w, "send", lambda c, **a: sent.append((c, a)))
+    p.pick("Man")
+    p.tabs.setCurrentIndex(3)
+    p.play()
+    w.select("Bob")
+    assert sent[0][1]["name"] == "Man" and p.name == "Bob" and p.note.text().startswith("Man: ")
+    p.on_done("character_motion", {"in_the_way": ["wall"]})
+    assert said == ["Man walks through wall: go round it with two walks"] and not p.busy
+    p.pick("Man")
+    p.play()
+    w.select("Bob")
+    p.on_failed("character_motion: no room")
+    assert said[-1] == "Man: no room" and "no room" not in p.note.text() and not p.busy
+
+
+def test_on_a_stage_its_floor_is_a_place(page, monkeypatch):
+    w, p, sent = page, page.person_panel, []
+    w.send("set_param", name="Man", param="position", value=[0.0, 0.0, 0.2])
+    go(w)
+    monkeypatch.setattr(p, "send", lambda c, word, **a: sent.append(a["target"]))
+    for z in (0.2, 0.7):
+        p.go["character_walk_to"].click()
+        p.clicked([1.0, 2.0, z], "stage")
+    assert sent == [[1.0, 2.0], "stage"]
+
+
+def test_mesh_objects_that_are_not_displayed_are_under_the_mouse_too(empty):
+    from orrunfx.app.geo_overlay import OverlayMesh
+
+    v = empty.viewport
+    o, d = v._ray(pos := QPointF(v.width() / 2, v.height() / 2))
+    mid = np.asarray(o, float) + 1.5 * np.asarray(d, float) / np.linalg.norm(d)
+    pts = mid + [[-1, -1, 0], [1, -1, 0], [0, 1.5, 0]]
+    v.overlay_effects = (OverlayMesh(points=pts, tris=np.array([[0, 1, 2]]), label="chair"),)
+    at, name = v.thing_at(pos)
+    assert name == "chair" and np.allclose(at, mid, atol=1e-6)
