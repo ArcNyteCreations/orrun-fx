@@ -22,7 +22,7 @@ def refresh(story: M.Story, base) -> list[str]:
     known: dict = {}
     out = []
     for x in (*story.cards, *story.sounds):
-        if not x.get("file"):
+        if not x.get("file") or M.full(x).get("mute"):  # (what is left out may be gone)
             continue
         kind = x.get("kind", "sound")
         path = M.full_path(x["file"], base)
@@ -118,6 +118,8 @@ def export(story: M.Story, story_path, output: str = "", draft: bool = False, pr
     out = output_of(story, story_path, output, draft)
     film = out.suffix.lower() in RO.VIDEOS
     options = {k: story.setting(k) for k in FILE_OPTIONS}
+    if out.suffix.lower() == ".webm" and "video_codec" not in story.settings:
+        options["video_codec"] = "vp9"  # it can't hold the usual one
     if film and (why := P.video_problem(str(out), RO.full(options))):
         raise M.StoryError(why)
     ready(story, lay, base)
@@ -125,6 +127,8 @@ def export(story: M.Story, story_path, output: str = "", draft: bool = False, pr
     beside = Beside(story, story_path, shots.root)
     if beside.theirs & {_same(out), *(() if film else (_same(S.sources.numbered(out, i)) for i in range(lay.frames)))}:
         raise M.StoryError(f"{out.name} is one of the story's own files: choose another name for the film")
+    if film and not output and not str(story.setting("output")).strip():  # nobody chose this name
+        out = beside.free(out)
     todo = shots.missing(lay)
     scene_frames = sum(len(f) for _, f in todo)
     total = scene_frames + lay.frames
@@ -152,6 +156,7 @@ def export(story: M.Story, story_path, output: str = "", draft: bool = False, pr
             if film:
                 P.write_video(part, frames(), lay.fps, {**options, "video_sound": "" if mute else str(track)})
                 os.replace(part, out)
+                beside.note(out)
             else:
                 for i, img in enumerate(frames()):
                     P.write(S.sources.numbered(out, i), img, options)

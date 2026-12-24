@@ -211,3 +211,51 @@ def test_new_facts_are_true_of_the_steps_back_too(engine, files):
 def test_captions_still_read_back(engine, files):
     rows = [(0.0, 1.0, "a"), (1.0, 2.0, "b")]
     assert captions.read(captions.write(files / "x.srt", rows)) == rows
+
+
+def test_what_is_left_out_may_be_gone(engine, files):
+    e = engine
+    e.story_add("a.png", seconds=0.25)
+    e.story_add("b.png")
+    e.story_change("card2", mute=True)
+    (files / "b.png").unlink()
+    assert e.story_export()["frames"] == 6
+
+
+def test_a_film_nobody_named_leaves_other_files_alone(engine, files):
+    (files / "film.mp4").write_bytes(b"mine")
+    engine.story_add("a.png", seconds=0.25)
+    assert engine.story_export()["output"].endswith("film_story.mp4") and (files / "film.mp4").read_bytes() == b"mine"
+    assert engine.story_export()["output"].endswith("film_story.mp4")
+    assert engine.story_export("film.mp4")["output"].endswith("film.mp4")  # asked for by name
+
+
+def test_webm_needs_no_setting(engine, files):
+    engine.story_add("a.png", seconds=0.25)
+    assert engine.story_export("x.webm")["frames"] == 6
+
+
+def test_a_split_within_a_change_is_refused(engine):
+    e = engine
+    e.story_add("a.png", seconds=2)
+    e.story_add("b.png", seconds=2, change="crossfade", change_seconds=0.8)
+    for card, at in (("card1", 1.7), ("card2", 0.4)):
+        with pytest.raises(CommandError, match="changing with the card"):
+            e.story_split(card, at)
+    frames = e.story_info()["frames"]
+    e.story_split("card1", 0.9)
+    e.story_split("card2", 1.0)
+    assert e.story_info()["frames"] == frames
+
+
+def test_words_in_angle_brackets_are_no_marks(files):
+    rows = [(0.0, 1.0, "<sigh> Hello [i]you[/i]")]
+    for name in ("x.srt", "x.vtt"):
+        assert captions.read(captions.write(files / name, rows)) == rows
+
+
+def test_a_locked_card_stays_where_it_is(engine):
+    engine.story_add("a.png", lock=True)
+    engine.story_add("b.png")
+    with pytest.raises(CommandError, match="locked"):
+        engine.story_move("card1", 1)

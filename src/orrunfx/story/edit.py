@@ -275,7 +275,7 @@ class Editor:
     @_step("move")
     def move(self, id: str, at: int) -> None:
         """A card to place ``at`` (from 0; -1 the end); its texts and sounds go along."""
-        what, x = self.story.find(id)
+        what, x = self._open(id)
         if what != "cards":
             raise M.StoryError(f"{x['id']} is not a card: change its start")
         cards = self.story.cards
@@ -418,7 +418,8 @@ class Editor:
 
     @_step("split")
     def split(self, id: str, at: float) -> str:
-        """Cuts a card in two ``at`` seconds into it; both together look and sound as it did. The id of the second."""
+        """Cuts a card in two ``at`` seconds into it; both together look and sound as it did, but for a fade or a
+        title's way in or out that the cut goes through: it stops there. The id of the second."""
         what, x = self._open(id)
         if what != "cards":
             raise M.StoryError(f"{x['id']} is not a card")
@@ -427,6 +428,11 @@ class Editor:
         t = round(at * fps) / fps
         if not 0.0 < t < round(k.seconds * fps) / fps:
             raise M.StoryError(f"{x['id']} is {k.seconds:.2f} seconds long: split it between its start and its end")
+        lay = M.layout(self.story)
+        if (slot := lay.slot(x["id"])) is not None:  # half a change can't be: the film would get longer
+            i, k_after = round(t * fps), next((n.over for n in lay.slots if n.at + n.over == slot.at + slot.n and n is not slot), 0)
+            if (slot.over and i <= slot.over) or (k_after and i >= slot.n - k_after):
+                raise M.StoryError(f"{x['id']} is changing with the card {'before' if slot.over and i <= slot.over else 'after'} it there: split it between {(slot.over + 1) / fps:.2f} and {(slot.n - k_after - 1) / fps:.2f} seconds")
         a, b = {"fade_out": 0.0}, {"change": "cut", "fade_in": 0.0}
         if "sound_fade_in" in s:
             a["sound_fade_out"] = 0.0

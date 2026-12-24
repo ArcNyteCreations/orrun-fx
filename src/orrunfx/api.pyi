@@ -5563,7 +5563,8 @@ def story_move(id: str, at: int) -> dict:
 
 def story_split(id: str, at: float) -> dict:
     """
-    Cut a card in two ``at`` seconds into it; together they look and sound as before. Returns {id (the second), start, seconds, story_seconds}.
+    Cut a card in two ``at`` seconds into it; together they look and sound as before (a fade the cut goes
+    through stops there; not within a change). Returns {id (the second), start, seconds, story_seconds}.
 
     [group: story; never changes the scene]
     """

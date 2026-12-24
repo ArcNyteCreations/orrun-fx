@@ -11,7 +11,7 @@ from .model import StoryError
 
 _TIME = re.compile(r"\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})")
 _KEEP = re.compile(r"<(/?)([bBiIuU])(?:\.[^>]*)?>")
-_TAG = re.compile(r"</?[a-zA-Z][^>]*>|<\d[\d:.]*>|\{\\[^}]*\}")
+_TAG = re.compile(r"</?(?:[bius]|font|c|v|lang|ruby|rt)(?:[ .=][^>]*)?/?>|<\d[\d:.]*>|\{\\[^}]*\}", re.IGNORECASE)
 MOST = 16 * 2**20
 
 

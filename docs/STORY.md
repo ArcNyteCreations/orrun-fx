@@ -37,8 +37,8 @@ The preview shows final frames where there are any, draft frames where there are
 | Pictures | numbered pictures, `name_####.png` | first and last number, pictures a second |
 | Title | words | font, size, place, colours, background |
 
-All of them can be fitted, cropped, moved, turned and mirrored, coloured (exposure, contrast, white balance, colour balance, curves), faded,
-and left out without being removed. Shots, videos and numbered pictures can go faster, slower or backwards, hold their first and last picture,
+All of them can be faded, and left out without being removed. All but titles can be fitted, cropped, moved, turned and mirrored, and coloured
+(contrast, white balance, colour balance, curves). Shots, videos and numbered pictures can go faster, slower or backwards, hold their first and last picture,
 and change speed on the way (**Speed changes**: `0:0 2:1 3:4` is seconds of the card and seconds of its source).
 
 **Change** says how a card takes over from the one before: cut, crossfade, light crossfade, dip to a colour, wipe, double wipe, iris, clock,
@@ -56,14 +56,15 @@ subtitles by themselves, where nothing else is written.
 
 ## Sound
 
-Scenes bring their lines, videos their own sound. A sound can fade, loop, change speed with or without its pitch, go left or right, and
+Scenes bring the lines their characters say (once talking characters are in the app), videos their own sound. A sound can fade, loop, change speed with or without its pitch, go left or right, and
 **give way to speech**: it gets quieter while someone speaks. **Loudness** in the story's settings brings the whole film to one level (-14 for
 the web, -23 for television).
 
 ## Files
 
 `.mp4`, `.mov`, `.mkv` and `.webm`, with the same codecs and quality settings as a rendered animation, or numbered pictures
-(`film_####.png`) with a `.wav` beside them.
+(`film_####.png`) with a `.wav` beside them. Without a name of your own the film goes beside the story; a file there that Orrun FX did not make
+is kept, and the film gets another name. A name you give is written over.
 
 ## Scripts and agents
 
