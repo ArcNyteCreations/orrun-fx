@@ -22,7 +22,7 @@ from pathlib import Path
 
 RESOLUTIONS = ("1k", "2k", "4k")
 DETAIL = "2k"
-SITES = {"polyhaven": ("Poly Haven", "https://dl.polyhaven.org/file/ph-assets/Models/")}
+SITES = {"polyhaven": ("Poly Haven", "https://dl.polyhaven.org/file/ph-assets/Models/"), "grab3d": ("Grab3D", "https://grab3d.com/dl/")}
 KIND_WORDS = {"seat", "table", "bed", "storage", "container", "kitchen", "food", "light", "fire", "tool", "weapon", "building", "book", "decoration", "boat",
               "animal", "monster"}  # what a thing is, for those who furnish by rule
 PACKED = "looks.json"

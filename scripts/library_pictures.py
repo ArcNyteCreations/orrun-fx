@@ -431,7 +431,11 @@ def prop(e: Engine, key: str) -> None:
     from orrunfx.library import props as P
 
     w, d, h = P.prop(key)["size"]
-    e.library_place(f"prop:{key}", resolution="1k")
+    beast = bool(P.prop(key).get("clips"))
+    made = e.library_place(f"prop:{key}", resolution="1k")["nodes"][0]
+    if beast:  # seen in a stride, from its side
+        e.set_node_param(made, "motion", "walk")
+        e.set_node_param(made, "rotation", [0.0, 0.0, 20.0])
     flat = h < 0.35 * max(w, d)
     yaw, pitch = math.radians(28.0), math.radians(48.0 if flat else 16.0)
     wide = w * math.cos(yaw) + d * math.sin(yaw)

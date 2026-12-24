@@ -3,7 +3,7 @@
 
     python scripts/library_props.py --cache /tmp/props [--hashes sha256.json]
 
-``MODELS`` below says which of Poly Haven's CC0 models are in, under which heading and what each one is. The script asks the site
+``MODELS`` below says which of Poly Haven's CC0 models are in and ``RIGGED`` which of Grab3D's animals and monsters, under which heading and what each one is. The script asks the site
 for their files, downloads the 1k ones into ``--cache`` to measure them, and records every file's address, size and sha256
 (``--hashes`` keeps the sums between runs: working them out reads every file, 5 GB). Look at a new model before adding it."""
 
@@ -70,7 +70,17 @@ MODELS: dict[str, tuple[str, str]] = {
         gothic_statue; lion_head=Stone lion head; horse_statue_01; carved_wooden_elephant; mantel_clock_01; vintage_grandfather_clock_01=Grandfather clock;
         seadogs_compass=Ship's compass; round_spectacles; standing_chalkboard_01"""),
     "Boats": ("boat", "ship_pinnace=Pinnace, a small sailing ship; dutch_ship_medium=Dutch sailing ship"),
-    "Animals": ("animal", "street_rat=Rat, standing still"),
+    "Animals": ("animal", "street_rat=Rat"),
+}  # fmt: skip
+GRAB = "https://grab3d.com/"  # rigged animals and monsters, CC0 (https://grab3d.com/license/)
+GRAB_NOTE = "Began as an AI-made mesh, reworked by hand"  # as the maker says of these
+# left out as too cartoon-like: krampus, yeti, stylized-zombie, orc, goblin, skeleton-warrior
+RIGGED: dict[str, tuple[str, str]] = {  # heading: (what, "page/id=Name ...")
+    "Animals": ("animal", """animals/alpaca; animals/arabian-horse; animals/arctic-wolf; animals/crested-porcupine; animals/dachshund; animals/dromedary-camel;
+        animals/european-badger; animals/golden-hamster; animals/golden-retriever; animals/grizzly-bear; animals/jaguar; animals/labrador-retriever;
+        animals/maine-coon-cat; animals/north-american-beaver=Beaver; animals/red-deer-stag; animals/river-otter; animals/snow-leopard;
+        animals/striped-hyena; animals/wild-boar"""),
+    "Monsters": ("monster", """creatures/mummy; creatures/stone-golem; creatures/werewolf; characters/troll; characters/dragonkin"""),
 }  # fmt: skip
 SCALE = {"food_ginger_01": 0.28, "street_rat": 2.0}  # the two that are not the size of the real thing
 LIES = ("tool", "weapon", "kitchen")  # what falls over when it is taller than it is wide: these lie on their flat side
@@ -87,8 +97,8 @@ def entries():
 
 
 def get(url: str) -> bytes:
-    if not url.startswith((API, SITE)):
-        raise SystemExit(f"{url}: not one of Poly Haven's addresses")
+    if not url.startswith((API, SITE, GRAB)):
+        raise SystemExit(f"{url}: not one of the sites' addresses")
     ask = urllib.request.Request(url, headers={"User-Agent": "library-list"})  # noqa: S310 (https, the host is checked above)
     with urllib.request.urlopen(ask, timeout=60) as r:  # noqa: S310
         return r.read()
@@ -111,6 +121,23 @@ def summed(f: dict, known: dict) -> str:
             raise SystemExit(f"{f['url']}: not what the site says it is")
         known[f["url"]] = hashlib.sha256(data).hexdigest()
     return known[f["url"]]
+
+
+def rigged(row: tuple[str, str, str, str]) -> tuple[str, dict, dict]:
+    """(id, item, files) of one of Grab3D's rigged models; its page must say CC0."""
+    group, what, page, name = row
+    slug = page.split("/")[1]
+    if "License CC0 1.0" not in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", get(f"{GRAB}models/{page}/").decode())):
+        raise SystemExit(f"{page}: its page does not say CC0")
+    tail = f"{slug}-rigged/{slug}-rigged.glb"
+    data = get(f"{GRAB}dl/{tail}")
+    head = json.loads(data[20 : 20 + int.from_bytes(data[12:16], "little")])
+    clips = sorted((a["name"] for a in head["animations"]), key=lambda c: (c != "idle", c != "walk", c))
+    item = {"name": name or plain(slug.replace("-", " ")), "group": group, "what": what, "files": slug.replace("-", "_"), "tags": [what, "rigged", *slug.split("-")],
+            "by": ["Grab3D"], "page": f"{GRAB}models/{page}/", "licence": "CC0", "note": GRAB_NOTE, "clips": clips if "idle" in clips else ["idle", *clips]}  # fmt: skip
+    if "idle" not in clips:
+        item["stand"] = "walk"  # it has none: standing is made from its walk (core/model_nodes.py)
+    return item["files"], item, {"site": "grab3d", "res": {"2k": [[f"{slug}.glb", tail, len(data), hashlib.sha256(data).hexdigest()]]}}
 
 
 def plain(name: str) -> str:
@@ -144,8 +171,9 @@ def main() -> None:
             sets[key] = {"site": "polyhaven", "res": {r: [[f["path"], f["url"].removeprefix(SITE), f["size"], next(s)] for f in fs] for r, fs in found.items()}}
     if a.hashes:
         a.hashes.write_text(json.dumps(known))
-    kept = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {"items": {}, "files": {}}
-    others = {k for k, f in kept["files"].items() if f["site"] != "polyhaven"}
+    beasts = [(g, w, *(x.strip() for x in f"{ln}=".split("=")[:2])) for g, (w, t) in RIGGED.items() for ln in t.split(";")]
+    with ThreadPoolExecutor(6) as ex:
+        beasts = list(ex.map(rigged, beasts))
     items, names = {}, set()
     for group, what, key, parts, name in rows:
         d = listed[key]
@@ -157,18 +185,18 @@ def main() -> None:
         ref = key if not parts else parts if "*" not in parts else f"{key}_{re.sub(r'[^a-z]', '', parts.split('_')[-1]) or parts.split('_')[-2]}"
         items[ref] = {"name": name, "group": group, "what": what, "files": key, **({"parts": parts} if parts else {}),
                       "tags": sorted({t.lower() for t in d["tags"]})[:12], "by": sorted(d["authors"]), "page": f"https://polyhaven.com/a/{key}", "licence": "CC0"}
-    whole = {"items": {**items, **{k: v for k, v in kept["items"].items() if v["files"] in others}}, "files": {**sets, **{k: kept["files"][k] for k in others}}}
+    items |= {ref: it for ref, it, _f in beasts}
+    whole = {"items": items, "files": {**sets, **{ref: f for ref, _it, f in beasts}}}
     P._catalogue.cache_clear()
     P._catalogue = lambda: whole
     for ref, it in items.items():
         if it["files"] in SCALE:
             it["scale"] = SCALE[it["files"]]
-        w, d, h = size_of(MN.model(P.fetch(ref, "1k"), it).at(0.0))
+        w, d, h = size_of(MN.model(P.fetch(ref, "1k"), it, it.get("clips", [""])[0]).at(0.0))
         if it["what"] in LIES and h > 2.0 * max(w, d) and not ref.startswith(("wine_bottles", "wooden_ladder")):
             it["rest"] = [0.0, 90.0, 90.0] if w < d else [-90.0, 0.0, 0.0]
-        g = MN.model(P.fetch(ref, "1k"), it).at(0.0)
+        g = MN.model(P.fetch(ref, "1k"), it, it.get("clips", [""])[0]).at(0.0)
         it["size"], it["faces"] = [round(v, 4) for v in size_of(g)], len(g.prim_start) - 1
-    whole["items"].update(items)
     text = json.dumps(whole, ensure_ascii=False, separators=(",", ":"))
     OUT.write_text(text.replace('},"', '},\n"').replace(']],"', ']],\n "') + "\n", encoding="utf-8")
     print(f"{len(whole['items'])} models from {len(whole['files'])} downloads")

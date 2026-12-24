@@ -9,6 +9,8 @@ building parts, then rigged animals and monsters, each dropped on the ground at 
 - **Animals and monsters: Grab3D** (its licence page says CC0 1.0 for every model). They began as AI-made meshes that were reworked
   by hand, so each says so in its description. Realistic rigged animals under CC0 were not found elsewhere: Quaternius and Kenney are
   low-poly and cartoon-like, and are left out (Arc wants things to look real).
+- Its cartoon-like monsters (krampus, yeti, zombie, orc, goblin, skeleton warrior) were looked at and left out. The monsters come
+  with a walk and a run only, so their idle is made here: the middle of the walk, breathing.
 - Every item records its source, page, authors and licence. `tests/library/test_props.py` refuses an item that is not CC0.
 
 ## Scope

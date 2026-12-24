@@ -28,6 +28,7 @@ from .pictures import source
 from .values import Value, to
 
 KEEP = 24  # models held in memory, without their pictures
+FEET = 12  # frames of a motion looked at to find the ground under it
 CUT = 0.5  # a cut-out picture is there above this alpha
 _KEPT: OrderedDict[tuple, _Model] = OrderedDict()
 _LOCK = threading.Lock()
@@ -99,7 +100,7 @@ class _Model:
     lie: np.ndarray  # (3, 3) how it is turned and sized from its file, so that it lies or stands as such a thing does
     low: np.ndarray  # what stands at the origin: the middle of its underside
     looks: dict[str, dict]
-    skins: list[tuple[int, slice, slice]]  # (node, its points, its corners) of what a skeleton bends
+    skins: list[tuple[_Skin, slice, slice]]  # (what a skeleton bends, its points, its corners)
     moves: bool
 
     def at(self, frame: float) -> Geometry:
@@ -109,8 +110,8 @@ class _Model:
             if len(self.skins) < sum(isinstance(n.data, M.Mesh) for n in self.doc.nodes):
                 g = doc_geometry(s, 0.0)
             P, N = np.array(g.P), np.array(g.read("vertex", "N"))
-            for i, pts, cor in self.skins:
-                P[pts], N[cor] = bend(s, self.doc, i)
+            for x, pts, cor in self.skins:
+                P[pts], N[cor] = x.posed(s)
             g.attribs["point"]["P"] = P
             g.set_attrib("vertex", "N", N)
         g.attribs["point"]["P"] = np.asarray(g.P) @ self.lie.T - self.low
@@ -119,15 +120,30 @@ class _Model:
         return g
 
 
-def bend(s: M.Doc, rest: M.Doc, i: int) -> tuple[np.ndarray, np.ndarray]:
-    """(points, corner normals) of the skinned mesh ``i`` in the pose of ``s``. The file's normals turn with the bones."""
-    x = rest.nodes[i].data
-    sk = s.nodes[x.skin.skeleton].data
-    m = s.world(x.skin.skeleton) @ sk.posed() @ np.linalg.inv(sk.bind) @ x.skin.bind
-    B = np.einsum("nk,nkij->nij", np.asarray(x.skin.weights, float), m[np.asarray(x.skin.joints)][..., :3, :])
-    p = np.einsum("nij,nj->ni", B[..., :3], np.asarray(x.points, float).reshape(-1, len(B), 3)[0]) + B[..., 3]
-    n = np.einsum("nij,nj->ni", B[np.asarray(x.indices)][..., :3], np.asarray(x.normals, float))
-    return p, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+class _Skin:
+    """A skinned mesh made ready to be posed often: its weights as one sparse matrix, and each different normal once."""
+
+    def __init__(self, x: M.Mesh):
+        from scipy.sparse import csr_matrix
+
+        self.skin, joints, w = x.skin, np.asarray(x.skin.joints), np.asarray(x.skin.weights, np.float32)
+        n = len(joints)
+        self.weights = csr_matrix((w.ravel(), (np.repeat(np.arange(n), joints.shape[1]), joints.ravel())), shape=(n, int(joints.max()) + 1))
+        self.weights.eliminate_zeros()
+        self.points = np.asarray(x.points, float).reshape(-1, n, 3)[0]
+        at, normals = np.asarray(x.indices, np.int64), np.asarray(x.normals, np.float32)
+        key = np.concatenate([at[:, None].astype(np.int32), normals.view(np.int32)], 1)
+        _, first, back = np.unique(key.view(np.dtype((np.void, 16))).ravel(), return_index=True, return_inverse=True)
+        self.normals, self.owner, self.back = normals[first], at[first], back.ravel()
+
+    def posed(self, s: M.Doc) -> tuple[np.ndarray, np.ndarray]:
+        """(points, corner normals) in the pose of ``s``. The file's normals turn with the bones."""
+        sk = s.nodes[self.skin.skeleton].data
+        m = s.world(self.skin.skeleton) @ sk.posed() @ np.linalg.inv(sk.bind) @ self.skin.bind
+        B = (self.weights @ m[: self.weights.shape[1], :3, :].reshape(-1, 12)).reshape(-1, 3, 4)
+        p = np.einsum("nij,nj->ni", B[..., :3], self.points) + B[..., 3]
+        n = np.einsum("nij,nj->ni", B[self.owner, :, :3], self.normals)
+        return p, (n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12))[self.back]
 
 
 def model(file: Path, item: dict, clip: str = "") -> _Model:
@@ -141,7 +157,10 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
             return _KEPT[key]
     from ..interchange import read
 
-    doc = read(file, fps=30.0, **({"clip": clip} if clip else {}))
+    standing = clip == "idle" and "stand" in item
+    doc = read(file, fps=30.0, **({"clip": item["stand"] if standing else clip} if clip else {}))
+    if standing:
+        stand(doc)
     if parts:
         on = set(_wanted(doc, parts))
         for i, n in enumerate(doc.nodes):
@@ -157,7 +176,7 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
         size, corners = np.shape(x.points)[-2], len(x.indices)
         if x.skin is not None and x.normals is not None:
             n.data = M.facing(x, doc.at(doc.frames[0]).world(x.skin.skeleton) @ x.skin.bind)
-            skins.append((i, slice(pt, pt + size), slice(c, c + corners)))
+            skins.append((_Skin(n.data), slice(pt, pt + size), slice(c, c + corners)))
         pt, c = pt + size, c + corners
     if not len(g.P):
         raise LP.PropError(f"{file.name} has nothing called {parts!r}" if parts else f"{file.name} holds no mesh")
@@ -165,11 +184,42 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
     used = g.P[np.unique(g.vertex_point)] @ lie.T
     low, high = used.min(0), used.max(0)
     out = _Model(doc, g, lie, np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]]), LP.looks_of(file), skins, len(doc.frames) > 1)
+    if out.moves:  # the ground is where the lowest foot comes down; the middle stays the file's, so that every motion shares it
+        out.low = np.zeros(3)
+        out.low[2] = min(float(out.at(f).P[:, 2].min()) for f in np.linspace(doc.frames[0], doc.frames[-1], FEET, endpoint=False))
     with _LOCK:
         _KEPT[key] = out
         while len(_KEPT) > KEEP:
             _KEPT.popitem(last=False)
     return out
+
+
+def stand(doc: M.Doc, seconds: float = 4.0, breath: float = 1.2) -> None:
+    """Make ``doc``, which walks, stand and breathe: every joint at the middle of its walk (the legs come together under the body and
+    the arms hang), and the back moving by ``breath`` degrees."""
+    n = round(seconds * doc.fps)
+    wave = np.sin(np.linspace(0.0, 2.0 * np.pi, n + 1)) * breath
+    for x in doc.nodes:
+        x.matrix = _middle(x.matrix)
+        if isinstance(x.data, M.Skeleton) and np.ndim(x.data.local) == 4:
+            local = np.repeat(_middle(x.data.local)[None], n + 1, 0)
+            for j, name in enumerate(x.data.names):
+                if "spine" in name.lower():
+                    local[:, j, :3, :3] = local[:, j, :3, :3] @ np.stack([_rotation((a, 0.0, 0.0)) for a in wave])
+            x.data.local = local
+    doc.frames = np.arange(n + 1, dtype=float)
+
+
+def _middle(m: np.ndarray) -> np.ndarray:
+    """The mean of matrices (F, ..., 4, 4) over F, its turn made a turn again; one that does not move stays."""
+    m = np.asarray(m, float)
+    if m.ndim == 2 or len(m) == 0:
+        return m
+    m = m[:-1].mean(0) if len(m) > 1 else m[0]  # (a loop's last frame is its first)
+    size = np.linalg.norm(m[..., :3, :3], axis=-2, keepdims=True)
+    u, _s, v = np.linalg.svd(m[..., :3, :3] / np.where(size > 0, size, 1.0))
+    m[..., :3, :3] = (u @ v) * size
+    return m
 
 
 def loop(doc: M.Doc, seconds: float) -> float:
