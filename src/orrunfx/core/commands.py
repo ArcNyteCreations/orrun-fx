@@ -94,6 +94,7 @@ from . import nodegraph as G
 from ..camera import solve
 from ..camera.motion import Motion
 from ..camera.nodes import without
+from . import places
 from . import params as P
 from . import progress
 from . import scene_view
@@ -173,7 +174,7 @@ _BUILDERS = {
     "garment": garment_from_dict, "animated_box": animated_box_from_dict, "hardware": hardware_from_dict,
     "mesh_collider": mesh_collider_from_dict, "character": character_from_dict,
 }  # fmt: skip
-PRESETS = presets.PRESETS
+PRESETS = {**presets.PRESETS, **places.PLACES}  # simulation templates, then finished places
 TANK_SOLVERS = ("rigid", "fluid")  # solvers a tank is wired into (the gas has its own domain box)
 UNDO_LIMIT = 200
 
@@ -924,8 +925,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     @_guarded(mutates=False)
     def describe_presets(self) -> list[dict]:
-        """Every preset with its display label and a one-line description."""
-        return [{"name": n, "label": p.label, "description": p.description} for n, p in PRESETS.items()]
+        """Every preset with its display label, a one-line description and its group: Simulations, or Places (finished scenes)."""
+        return [{"name": n, "label": p.label, "description": p.description, "group": p.group} for n, p in PRESETS.items()]
 
     @_guarded(mutates=True)
     def set_settings(self, **values) -> dict:

@@ -313,7 +313,11 @@ def rock(e: Engine, key: str) -> None:
 
 
 def start(e: Engine, key: str) -> None:
+    from orrunfx.core.places import PLACES
+
     e.library_place(f"start:{key}")
+    if key in PLACES:  # a finished scene, seen by its own camera
+        return
     frame, target, distance = STARTS.get(key, (30, None, 0.0))
     e.step(frame)
     if target is not None:
