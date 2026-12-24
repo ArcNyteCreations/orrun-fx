@@ -18,12 +18,20 @@ rays, Stormy, Stage beams) come out milky, with the subject lost.
 - Generic on purpose: no Orrun story scene. Parts other work is making (houses, props, night sky, animals) are not copied here; each
   place names the node to swap for them.
 - Only what the app has or makes: no new downloads. *Ground textures* makes the ground better when it is installed.
-- A **new version of a light preset** changes what it lights from now on. A saved scene holds its lamps, not the preset's
-  name alone, so old files look as they did.
+- A **retuned light preset** changes what it lights from now on. A saved scene holds its lamps, not the preset's name alone, so
+  old files look as they did.
+- What made the four milky is thick fog between camera and subject. Thin fog clears it but loses the beams. Blender's answer is a
+  lamp's *Volume Scatter* factor, which our lamps had as a setting and the final render left out. It works now
+  (`orrunrender.scene.Lamp.volume`): a beam can light the air more than it lights things, and a fill light not at all.
+
+Compared with Blender 5: it opens on a cube and has no finished scenes built in (its demo files are downloads), and no light
+presets beyond a few studio HDRIs for the viewport. Nothing here does less. Its lamps also have Diffuse, Glossy and Transmission
+factors; ours have those as on/off per lamp only, not in this change.
 
 ## Out of scope
 
-The village and its houses, props and animals, stars and moons, new lamp kinds, glare settings, the stage UI, main window and keymap.
+The village and its houses, props and animals, moons (Star Sky is used as it is), new lamp kinds, glare in presets, colour moods, the
+sun's Volume Scatter factor (the render says so when one is set), the stage UI, main window and keymap.
 
 ## Acceptance
 

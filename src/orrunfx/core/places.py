@@ -30,7 +30,7 @@ class _Set:
         self.wires: list[str] = []
         self.shown: list[str] = []
 
-    def node(self, name: str, type_: str, **params: Any) -> str:
+    def node(self, name: str, type_: str, /, **params: Any) -> str:
         if name in self.nodes:
             raise ValueError(f"two nodes named {name!r}")
         self.nodes[name] = (type_, params)
@@ -113,11 +113,11 @@ class _Set:
         return name
 
     # -- into the scene --------------------------------------------------------------------------------------------------
-    def put(self, e: Engine, label: str) -> None:
+    def put(self, e: Engine, label: str, all_of_it: str = "everything") -> None:
         if self.shown:
-            self.node("everything", "merge_geometry")
-            self.node("everything_shown", "effect_output")
-            self.wire(*(f"{s}.geometry everything.geometry" for s in self.shown), "everything.geometry everything_shown.geometry")
+            self.node(all_of_it, "merge_geometry")
+            self.node(f"{all_of_it}_shown", "effect_output")
+            self.wire(*(f"{s}.geometry {all_of_it}.geometry" for s in self.shown), f"{all_of_it}.geometry {all_of_it}_shown.geometry")
 
         def change(g):
             for n, (type_, params) in self.nodes.items():
@@ -381,19 +381,27 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
         k.node(f"lantern_{name}", "transform_geometry", translate=list(p), rotate=[0.0, 0.0, turn + 12.0])
         k.wire(f"lantern_lit.geometry lantern_{name}.geometry")
         k.shown.append(f"lantern_{name}")
-        lamps.append(_light(f"lantern_{name}", "point", (p[0], p[1], p[2] - 0.03), (p[0], p[1], p[2] - 1.0), 14.0, 0.045, (1.0, 0.5, 0.17), volume=1.5))
-    k.node("stars", "star_sky", density=1.0, brightness=0.9)
+        lamps.append(_light(f"lantern_{name}", "point", (p[0], p[1], p[2] - 0.03), (p[0], p[1], p[2] - 1.0), 45.0, 0.045, (1.0, 0.5, 0.17), volume=1.5))
+    k.node("stars", "star_sky", density=0.4, brightness=0.8, size=0.03)
     k.node("stars_shown", "effect_output")
     k.wire("stars.geometry stars_shown.geometry")
     k.put(e, "build the jetty")
-    moon = _light("moon", "sun", at(200.0, -120.0, 110.0), at(0.0, 0.0, 0.0), 0.9, 0.6, (0.62, 0.76, 1.0))
+    moon = _light("moon", "sun", at(200.0, -120.0, 110.0), at(0.0, 0.0, 0.0), 0.6, 0.6, (0.62, 0.76, 1.0))
     _shot(e, at(-3.5, -0.6, 2.15), at(16.0, 0.4, 1.5), 56.0, Look(
-        exposure=2.8, lights=[moon, *lamps], world=World(kind="gradient", zenith=(0.0035, 0.006, 0.015), horizon=(0.011, 0.017, 0.032), ground=(0.002, 0.003, 0.004)),
-        atmosphere=Atmosphere(visibility=420.0, color=(0.9, 0.93, 1.0), anisotropy=0.5, height=2.5, base=level, noise=0.5, noise_scale=14.0,
+        exposure=1.5, lights=[moon, *lamps], world=World(kind="gradient", zenith=(0.0035, 0.006, 0.015), horizon=(0.011, 0.017, 0.032), ground=(0.002, 0.003, 0.004)),
+        atmosphere=Atmosphere(visibility=1300.0, color=(0.9, 0.93, 1.0), anisotropy=0.5, height=2.5, base=level, noise=0.5, noise_scale=14.0,
                               lo=(-260.0, -260.0, level - 1.0), hi=(220.0, 180.0, level + 25.0))), spp=512)
     _land(e, "glacial_valley", 2048.0, 4.0, 0.04)
-    for name, f, s, wide in (("reeds_left", 4.0, -8.0, 9.0), ("reeds_right", 6.0, 8.5, 8.0)):  # beside the jetty, not before the camera
-        e.plants_add("reeds", density=0.8, size=wide, center=list(at(f, s, 0.0)[:2]), seed=2, name=name)
+    # reeds beside the jetty: put down as things, since the ground does not know of a lake that is only a sheet
+    r = _Set()
+    r.node("reed", "plant", species="reed")
+    r.node("reed_grown", "grow_plant", trunk=False)
+    r.wire("reed.plant reed_grown.plant")
+    for name, f, s, wide in (("reeds_left", 5.0, -6.5, 7.0), ("reeds_right", 6.5, 7.5, 7.0)):
+        r.node(name, "scatter_things", name=name, density=5.0, size=wide, center=list(at(f, s, 0.0)), scale_low=0.6, scale_high=1.1, clump=0.6, clump_size=2.0, lean=6.0)
+        r.wire(f"reed_grown.geometry {name}.things", f"land.terrain {name}.terrain")
+        r.shown.append(name)
+    r.put(e, "plant the reeds", "reeds")
     e.plants_add("boreal forest", climate="boreal", density=0.6, size=440.0, center=list(at(470.0, 0.0, 0.0)[:2]), seed=6, name="far_woods")
     return _done(e)
 
