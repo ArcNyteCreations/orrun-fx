@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stage's tool shelf: with a big panel open (Pattern) the verb's tools sit in a labelled row at its foot; with no
-panel they fly out beside the active verb (panels rounds 1-2, owner 2026-12-13). Every tool stays whole (handoff
-ui-stage-export: Pinch was cut off)."""
+"""The shelf's tools in Stage: icons in the tool column on the left L (owner 2026-12-23), one press each, and the whole
+labelled shelf as a window of its own when someone asks for it."""
 
 import os
 
@@ -9,7 +8,6 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 
 from orrunfx.app.main_window import MainWindow
@@ -20,94 +18,84 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def _dress(app, width, height):
+def _window(app, width, height, verb):
     w = MainWindow(layout="stage")
     w.show()
     app.processEvents()
     w.resize(width, height)  # after show: showing restores the saved size
     app.processEvents()
-    w._stage_verb("Dress")
+    w._stage_verb(verb)
     for _ in range(20):
         app.processEvents()
     return w
 
 
 @pytest.mark.parametrize("size", [(1366, 768), (1440, 900), (1920, 1080)])
-def test_cloth_tools_sit_at_the_pattern_panels_foot(app, size):
-    """Panels round 2 (owner chose Vael's layout): with the Pattern window open, Dress's tools sit in a labelled row
-    at the panel's foot, as if they grew out of it; nothing flies out beside the verb leg."""
-    from orrunfx.app.stage.selection import centre_third
-
-    w = _dress(app, *size)
-    sh, st = w.shelf, w.stage
-    assert sh.isVisible() and sh.current_tab() == "Cloth" and sh.flyout
-    assert sh.tabs.isHidden() and sh.grip.isHidden(), "the verb picks the tab: no title row"
-    pattern = st.slots()["Pattern"]
-    assert pattern.left() == st.leg_x() and st.tooth == 0
-    assert sh.x() == pattern.left() and sh.width() == pattern.width()
-    assert 0 < sh.y() - pattern.bottom() <= 12 and sh.geometry().bottom() <= st.free_floor()
-    assert not sh.compact, "labelled tiles"
-    box = QRect(0, 0, sh.width(), sh.height())
-    for key, b in sh.buttons.items():
-        if b.tool.tab == "Cloth":
-            assert box.contains(b.geometry().translated(sh.pages["Cloth"].pos())), key  # every tool whole
-    combo = w.pattern_garment  # empty: "No garment yet" whole, not cut to "No garme" at 1366
-    assert combo.width() >= combo.fontMetrics().horizontalAdvance(combo.placeholderText()) + 16
-    if size == (1366, 768):
-        mid = centre_third(w.viewport.width(), w.viewport.height())
-        assert not sh.geometry().intersects(mid) and not pattern.intersects(mid)
-    w._stage_sync()
-    assert st.tool_btn.isVisible() and st.tool_btn.isChecked()
-    st.tool_btn.click()  # the foot hides the tools; the Pattern window takes the room back
-    app.processEvents()
-    assert sh.isHidden() and not st.tool_btn.isChecked() and st.slots()["Pattern"].bottom() > pattern.bottom()
+def test_every_cloth_tool_is_an_icon_in_the_column(app, size):
+    w = _window(app, *size, "Dress")
+    st = w.stage
+    assert not w.shelf_visible(), "no labelled shelf beside the column"
+    for key in w.shelf.order("Cloth"):
+        b = st.tool_buttons[key]
+        assert b.toolTip() and b.accessibleName(), key  # an icon says its name
+        assert b.isVisible() and not b.icon().isNull(), key
+        assert st.host.rect().contains(b.rect().translated(b.mapTo(st.host, b.rect().topLeft()))), key
     w.close()
 
 
-def test_tools_fly_out_beside_the_verb_with_no_panel(app):
-    w = _dress(app, 1920, 1080)
+def test_an_icon_does_what_the_shelf_button_does(app):
+    w = _window(app, 1440, 900, "Dress")
+    hit = []
+    key = w.shelf.order("Cloth")[-1]
+    w.shelf.buttons[key].clicked.connect(lambda *_: hit.append(key))
+    w.stage.tool_buttons[key].click()
+    assert hit == [key]
+    w.close()
+
+
+def test_the_column_follows_the_workspace(app):
+    w = _window(app, 1440, 900, "Dress")
+    cloth = set(w.stage.tool_buttons)
     w._stage_verb("Animate")
     for _ in range(5):
         app.processEvents()
-    sh, st = w.shelf, w.stage
-    assert sh.isVisible() and sh.current_tab() == "Rig" and sh.x() == st.leg_x()
-    assert st.tooth == sh.width() + 8 and st.left_x() > sh.geometry().right()
+    assert set(w.shelf.order("Rig")) <= set(w.stage.tool_buttons) != cloth
     w.close()
 
 
-def test_flyout_keeps_order_and_drag_reorder(app):
-    w = _dress(app, 1440, 900)
+def test_the_shelf_tears_off_whole_and_keeps_its_order(app):
+    w = _window(app, 1440, 900, "Dress")
     sh = w.shelf
     before = sh.order("Cloth")
     sh.move_tool(before[-1], 0)  # the last tool to the front
     assert sh.order("Cloth") == [before[-1], *before[:-1]]
+    w._stage_sync()
+    column = [t.key for t in w.stage.tools if t.section]
+    assert column == sh.order("Cloth"), "the column keeps the shelf's order"
     sh.reset_order("Cloth")
     assert sh.order("Cloth") == before
-    w.set_shelf_floating(True)  # torn off: one row, with its tabs
-    app.processEvents()
-    assert len({b.y() for b in sh.buttons.values() if b.tool.tab == "Cloth"}) == 1 and not sh.tabs.isHidden()
-    w.set_shelf_floating(False)  # back beside the verb: a column again
-    app.processEvents()
-    assert sh.flyout and sh.width() == w.stage.slots()["Pattern"].width(), "back at the Pattern panel's foot"
     w.set_shelf_floating(True)
+    app.processEvents()
+    assert sh.isWindow() and w.shelf_visible()
+    assert len({b.y() for b in sh.buttons.values() if b.tool.tab == "Cloth"}) == 1 and not sh.tabs.isHidden()
     w.set_shelf_floating(False)
+    assert not w.shelf_visible(), "put back: the column has its tools"
     w.close()
 
 
 def test_wide_system_fonts_put_the_tabs_on_their_own_row(app, monkeypatch):
-    """Windows fonts run wider: the tabs did not fit beside the grip and buttons even compact (CI on PR 299). The
-    tabs show on a torn-off shelf (the Stage fly-out has none)."""
+    """Windows fonts run wider: the tabs did not fit beside the grip and buttons even compact (CI on PR 299)."""
     from orrunfx.app import shelf as SH
 
     wide = SH.STYLE.replace("font-size: 12px", "font-size: 20px")
     monkeypatch.setattr(SH, "STYLE", wide)
-    w = _dress(app, 1366, 768)
+    w = _window(app, 1366, 768, "Dress")
     sh, tabs = w.shelf, w.shelf.tabs
-    sh.set_flyout(False)
+    w.set_shelf_floating(True)
     sh.set_max_width(320)  # a narrow shelf
     assert sh._tab_row.indexOf(tabs) >= 0  # under the grip row
     assert all(tabs.tabRect(i).right() <= tabs.width() for i in range(tabs.count()) if tabs.isTabVisible(i)), \
         ([tabs.tabRect(i).right() for i in range(tabs.count())], tabs.width(), sh.width())
-    sh.set_max_width(None)  # torn off: back on one row
+    sh.set_max_width(None)
     assert sh._tab_row.indexOf(tabs) < 0
     w.close()

@@ -38,7 +38,7 @@ def main() -> dict:
     w.send("create_node", type="field_box", name="crate", params={"size": [0.3, 0.3, 0.3]})
     w.send("set_node_flag", node="crate", flag="display")
     B.wait(w)
-    w.stage.mode_buttons["paint"].click()
+    w.stage.mode_actions["paint"].trigger()
     B.wait(w)
     pm, box = w.paint_mode, w.paint_mode.panel
     plain = pm.send

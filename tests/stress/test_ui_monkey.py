@@ -816,10 +816,10 @@ def a_stage_bits(r, w):
         rank(r.choice(["garment", "sew a shirt", "water", "zz", ""]), w.palette_entries())
     elif op == "keys":
         QTest.keyClick(w.node_view, r.choice([Qt.Key_A, Qt.Key_H, Qt.Key_Home]))
-    elif op == "mode":  # the mode row (M1): Object, Edit (needs a shown field), Sculpt and Rig say they are not ready
-        b = r.choice(list(st.mode_buttons.values()))
-        if b.isVisible() and b.isEnabled():
-            b.click()
+    elif op == "mode":  # the mode menu (M1): Object, Edit (needs a shown field), Sculpt and Rig say they are not ready
+        a = r.choice(list(st.mode_actions.values()))
+        if a.isVisible() and a.isEnabled():
+            a.trigger()
 
 
 def a_lens_trays(r, w):

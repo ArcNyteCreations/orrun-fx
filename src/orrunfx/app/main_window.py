@@ -522,6 +522,7 @@ class MainWindow(QMainWindow):
         None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
         None = factory defaults kept in memory only). layout: ignored (Stage is the only layout)."""
         super().__init__()
+        self.stage: StageChrome | None = None  # built last (_enter_stage); restoring the settings already asks for it
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
         self.layout_mode = "stage"  # the only layout; `layout` is accepted for old callers and ignored
@@ -683,7 +684,6 @@ class MainWindow(QMainWindow):
         if why := getattr(self.viewport, "fallback", ""):
             QTimer.singleShot(1500, self, lambda: self.notice(
                 f"Simple view: the renderer couldn't start here ({why})", 12_000))  # fmt: skip
-        self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
         self._stage_timer = QTimer(self)
@@ -5695,7 +5695,6 @@ class MainWindow(QMainWindow):
     def set_shelf_floating(self, on: bool) -> None:
         """Tear the shelf off into its own small window, or put it back over the viewport."""
         pos = self.shelf.mapToGlobal(self.shelf.rect().topLeft())
-        self.shelf.set_flyout(False)  # torn off it is a window of its own again, with its tabs (Stage re-docks it)
         if on:
             self.shelf.setParent(self, Qt.Tool | Qt.WindowStaysOnTopHint)
             self.shelf.set_max_width(None)  # its own window: one row
