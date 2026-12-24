@@ -230,7 +230,7 @@ def _render(e: dict, detail: str):
 def stub_entry(e: dict) -> str:
     doc = e["doc"].replace("\\", "\\\\").replace('"""', "'''")
     body = "\n".join(("    " + ln) if ln else "" for ln in doc.splitlines()) or "    ..."
-    tags = [f"group: {e['group']}", "changes the scene (undoable)" if e["changes_scene"] else "reads only"]
+    tags = [f"group: {e['group']}", "changes the scene (undoable)" if e["changes_scene"] else "never changes the scene" if e["group"] == "story" else "reads only"]
     if not e["in_scripts"]:
         tags.append("not callable from run_script")
     return f'def {e["signature"]}:\n    """\n{body}\n\n    [{"; ".join(tags)}]\n    """'

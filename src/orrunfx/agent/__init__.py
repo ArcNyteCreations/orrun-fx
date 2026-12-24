@@ -125,6 +125,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "foley": ("foley_spot", "foley_render", "foley_build_dataset", "foley_train_plan"),
     "voice": ("voice_fx", "voice_clean", "voice_profiles", "voice_lines", "voice_design_reference", "voice_a2f_importer"),
     "assembly": ("assembly_new", "assembly_elements", "assembly_render", "assembly_change", "assembly_edit", "assembly_undo"),
+    # shots of any scenes, videos, pictures and titles as one film with sound and subtitles (docs/STORY.md)
+    "story": ("story_new", "story_open", "story_save", "story_info", "story_options", "story_add", "story_text", "story_sound", "story_subtitle", "story_read_subtitles",
+              "story_set", "story_change", "story_exchange", "story_move", "story_split", "story_duplicate", "story_remove", "story_undo", "story_redo",
+              "story_picture", "story_export"),
     # anatomical characters (packages/splatchar): body, look (appearance, painting) and field modeling
     **CHAR_GROUPS,
 }  # fmt: skip

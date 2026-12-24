@@ -1,5 +1,5 @@
 {
- "api": "1.17",
+ "api": "1.18",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -3273,6 +3273,90 @@
   "step": {
    "frames": "optional"
   },
+  "story_add": {
+   "**": "optional",
+   "at": "optional",
+   "file": "optional",
+   "name": "optional"
+  },
+  "story_change": {
+   "**": "optional",
+   "card": "optional",
+   "id": "required",
+   "keys": "optional",
+   "name": "optional"
+  },
+  "story_duplicate": {
+   "id": "required"
+  },
+  "story_exchange": {
+   "file": "required",
+   "id": "required"
+  },
+  "story_export": {
+   "draft": "optional",
+   "output": "optional"
+  },
+  "story_info": {},
+  "story_move": {
+   "at": "required",
+   "id": "required"
+  },
+  "story_new": {
+   "**": "optional",
+   "path": "optional"
+  },
+  "story_open": {
+   "path": "required"
+  },
+  "story_options": {
+   "kind": "optional"
+  },
+  "story_picture": {
+   "draft": "optional",
+   "output": "required",
+   "seconds": "required"
+  },
+  "story_read_subtitles": {
+   "path": "required",
+   "replace": "optional"
+  },
+  "story_redo": {},
+  "story_remove": {
+   "id": "required"
+  },
+  "story_save": {
+   "path": "optional"
+  },
+  "story_set": {
+   "**": "optional",
+   "look": "optional"
+  },
+  "story_sound": {
+   "**": "optional",
+   "card": "optional",
+   "file": "required",
+   "name": "optional",
+   "start": "optional"
+  },
+  "story_split": {
+   "at": "required",
+   "id": "required"
+  },
+  "story_subtitle": {
+   "card": "optional",
+   "seconds": "optional",
+   "start": "required",
+   "text": "required"
+  },
+  "story_text": {
+   "**": "optional",
+   "card": "optional",
+   "seconds": "optional",
+   "start": "optional",
+   "text": "required"
+  },
+  "story_undo": {},
   "strike_panel": {
    "edges": "optional",
    "height": "required",
