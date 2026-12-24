@@ -12,6 +12,7 @@ from PySide6.QtCore import QDate, QTime
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QScrollArea
 
+from orrunfx.core.commands import CommandError
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import night_handles as NH
 from orrunfx.app import night_panel as NP
@@ -67,6 +68,11 @@ def test_moons_and_stars_from_the_page(app, w):
     t.name_edit.setText("Ember")
     t.name_edit.editingFinished.emit()
     wait(lambda: now()["moons"][1]["name"] == "Ember" and t.moon_name == "Ember" and t.moon_list.item(1).text() == "Ember")
+    t.name_edit.setText("Moon")  # taken: it keeps its own
+    t.name_edit.editingFinished.emit()
+    assert t.name_edit.text() == "Ember" and t.moon_name == "Ember"
+    with pytest.raises(CommandError, match="already a moon"):
+        w.engine.set_moon("Ember", rename="Moon")
     t.boxes[("night", "density")].setValue(0.5)
     wait(lambda: now()["density"] == 0.5)
     t.remove_btn.click()

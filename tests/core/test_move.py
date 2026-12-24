@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from orrunfx.core import move_nodes as M
+from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import CommandError, Engine
 
 
@@ -223,3 +224,28 @@ def test_a_turned_moving_object_scales_and_turns_about_a_far_point():
     assert np.allclose(e.object_middle(a, f), [0, 6, 0], atol=1e-3)
     e.transform_object(a, scale=0.5, pivot=[0, 0, 0], frame=f)
     assert np.allclose(e.object_middle(a, f), [0, 3, 0], atol=1e-3)
+
+
+def test_taking_a_move_away_keeps_what_was_done_with_the_thing():
+    e = Engine()
+    box, ball = e.add_shape("field_box", name="Box")["id"], e.add_shape("field_sphere", name="Ball")["id"]
+    e.combine_objects(box, ball, "cut")
+    before = {(k["from"], k["to"], k["in"]) for k in e.scene.graph["links"]}
+    records = {k: dict(r) for k, r in SO.records(e.scene.graph).items()}
+    move = e.animate_move(ball, by=[1, 0, 0])["node"]
+    assert e.stop_moving(ball)["removed"] == move
+    assert {(k["from"], k["to"], k["in"]) for k in e.scene.graph["links"]} == before
+    assert {k: dict(r) for k, r in SO.records(e.scene.graph).items()} == records
+    e.undo()
+    assert move in e.scene.graph["nodes"], "one undo step"
+    e.redo()
+    with pytest.raises(CommandError, match="no Move"):
+        e.stop_moving(ball)
+
+
+def test_a_rock_moves_and_the_land_does_not():
+    e = Engine()
+    rock = e.add_shape("rock")["id"]
+    a = _place(e, rock, 0)
+    e.animate_move(rock, by=[3, 0, 0], seconds=1)
+    assert np.allclose(_place(e, rock, e.scene.settings.fps) - a, [3, 0, 0], atol=1e-6)

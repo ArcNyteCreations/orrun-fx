@@ -275,6 +275,10 @@ class NightTab(QWidget):
     def _rename(self) -> None:
         new = self.name_edit.text().strip()
         if new and self.moon_name and new != self.moon_name and not self.panel._loading:
+            if any(m["name"] == new for m in (self.night() or {}).get("moons", [])):  # taken: it keeps its own
+                self.name_edit.setText(self.moon_name)
+                self.panel.win.notice(f"There is already a moon named {new}", 4000)
+                return
             self.panel._send("set_moon", name=self.moon_name, rename=new)
             self.moon_name = new
 

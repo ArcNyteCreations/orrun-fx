@@ -426,7 +426,8 @@ class ObjectCommands:
 
     def _is_land(self, node: str) -> bool:
         """A built terrain: the view, water and scatters read it from its own node, so a transform step after it would hide it."""
-        return any(G.type_for(self.scene.graph["nodes"][k]).category == "terrain" for k in self._chain(node))
+        types = [G.type_for(self.scene.graph["nodes"][k]) for k in self._chain(node)]  # (a rock is a shape like any other)
+        return any(t.category == "terrain" and any(s.type == "terrain" for s in (*t.inputs, *t.outputs)) for t in types)
 
     def _base(self, node: str) -> str:
         """The shape an object's chain starts from: back along each step's first input."""

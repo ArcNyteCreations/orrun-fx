@@ -90,6 +90,22 @@ def test_pick_a_place_and_it_goes_there(app, w):
     assert np.allclose(middle(w, k, 0), at, atol=1e-3)
 
 
+def test_a_new_place_for_something_that_bobs_is_not_raised_by_the_bob(app, w):
+    w.add_shape("field_box")
+    settle(app, w)
+    k, _ = w.ops.current()
+    w.engine.animate_move(k, by=[2, 0, 0], seconds=2, bob=1.0, bob_seconds=4)
+    fps = w.engine.scene.settings.fps
+    settle(app, w)
+    end = w.engine.get_node(w.ops.end(k))["params"]["end"]
+    w.slider.setValue(int(fps))  # the top of its bob
+    settle(app, w)
+    x = middle(w, k, fps)[0]
+    travel(app, w)
+    new = w.engine.get_node(w.ops.end(k))["params"]["end"]
+    assert np.allclose(new, [x + 3, end[1], end[2]], atol=1e-3)
+
+
 def test_the_sidebar_has_its_settings_and_takes_it_away(app, w):
     w.add_shape("field_sphere")
     settle(app, w)

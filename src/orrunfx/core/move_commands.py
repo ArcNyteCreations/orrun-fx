@@ -17,7 +17,7 @@ from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
 
-MOVE_COMMANDS = ("animate_move",)
+MOVE_COMMANDS = ("animate_move", "stop_moving")
 _FAR = 1e6
 
 
@@ -89,6 +89,37 @@ class MoveCommands:
         if name in self.scene.object_names():
             raise CommandError(_SIMULATED.format(name=name))
         raise CommandError(f"nothing in the scene is called {name!r}")
+
+    def stop_moving(self, name: str) -> dict:
+        """Take away the move that animate_move gave to something nodes make: it stands where it was made again, and what was
+        done with it (a cut, a join) stays. ``name`` is the thing or its Move node. One undo step. What a camera, box or
+        character does is keys: take those away instead."""
+        from .commands import CommandError, _drop_props
+
+        g = G.Graph(self.scene.graph)
+        node = (SO.end_of(g.data, name) or name) if isinstance(name, str) else None
+        if node not in g.nodes:
+            raise CommandError(f"nothing nodes make is called {name!r}")
+        out = next((s for s in g.type_of(node).outputs if s.type in M.TYPES), None)
+        move, _, have = _end(g, node, out.name, out.type) if out is not None else (node, "", False)
+        if not have:
+            raise CommandError(f"{name!r} has no Move From Here To There to take away")
+        before = next(((e["from"], e["out"]) for e in g.links if e["to"] == move), None)
+
+        def change(g: G.Graph) -> None:
+            shown = g.data.get("display") == move
+            if before is not None:  # what came after the move takes what came before it
+                g.data["links"] = [{**e, "from": before[0], "out": before[1]} if e["from"] == move else e for e in g.links]
+                for k, r in SO.records(g.data).items():
+                    if r.get("node") == move:
+                        SO.put(g.data, k, node=before[0])
+            g.remove_node(move)
+            _drop_props(g.data, [move])
+            if shown and before is not None:
+                g.set_flag(before[0], "display", True)
+
+        self._edit(f"stop moving {name}", change)
+        return {"name": name, "removed": move}
 
     # -- what nodes make ----------------------------------------------------------------------------------------
     def _move_node(self, name: str, node: str, to, by, given: dict) -> dict:

@@ -90,7 +90,7 @@ def section(win, key: str):
     b = QPushButton("Take the Move Away")
     b.setObjectName("moveRemove")
     b.setToolTip("It stays where it was made, and moves no more")
-    b.clicked.connect(lambda: win._graph_edit("delete_node", name=node))
+    b.clicked.connect(lambda: win._graph_edit("stop_moving", name=node))
     panel.body_layout.addWidget(b)
     return panel
 

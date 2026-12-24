@@ -333,11 +333,17 @@ class ObjectOps(QObject):
 
     def _send_off(self, key: str, d) -> None:
         """The place was picked: it goes there from the frame on screen; one that has a move already goes there instead."""
+        from ..core import move_nodes as M
         from .move_view import carrier
 
         w = self.win
-        args: dict = {"by": [float(x) for x in d]} if not self.shape else {"to": [round(float(x), 6) for x in self.pivot + d]}
-        if not self.shape or carrier(w, key) is None:
+        move = carrier(w, key) if self.shape else None
+        place = self.pivot + d
+        if move is not None:  # the place is meant without what the floating up and down adds on this frame
+            p, fps = w._values_now(move, w.engine.get_node(move)["params"]), w.engine.scene.settings.fps
+            place = place - (M.at(p, self.frame, fps)[1] - M.at({**p, "bob": 0.0}, self.frame, fps)[1])
+        args: dict = {"to": [round(float(x), 6) for x in place]} if self.shape else {"by": [float(x) for x in d]}
+        if move is None:
             args |= {"start_frame": self.frame, "seconds": 2.0}
         w._graph_edit("animate_move", name=key, **args)
         w.notice(f"{self.label(key)} goes there. Play shows it; its time and easing are in the sidebar, and the dots on its way can be "

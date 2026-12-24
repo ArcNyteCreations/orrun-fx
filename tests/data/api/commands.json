@@ -1,5 +1,5 @@
 {
- "api": "1.25",
+ "api": "1.26",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -3497,6 +3497,9 @@
   },
   "step": {
    "frames": "optional"
+  },
+  "stop_moving": {
+   "name": "required"
   },
   "story_add": {
    "**": "optional",

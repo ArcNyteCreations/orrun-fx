@@ -10,7 +10,7 @@ animate_move("lantern", by=[0, 0, 0], bob=0.05, bob_seconds=4)      # floats on 
 
 In the app: pick the thing, choose **Object > Move From Here To There** (F3 finds it too), then click where it should go. The
 path shows in the view with three dots to drag (start, bend, end), and the sidebar has the time, the easing and the rest.
-Dragging the thing itself later carries its whole path along. **Take the Move Away** in that section puts it back as it was.
+Dragging the thing itself later carries its whole path along. **Take the Move Away** in that section puts it back as it was (`stop_moving("ship")`).
 
 Call it again on something that nodes make to change only what you give. A camera, box or character has keys instead: a new call
 takes the place of what it did from its start frame on. Each call is one undo step.
