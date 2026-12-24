@@ -178,7 +178,7 @@ def spans_under(w: Wall, lo: float, hi: float, step=0.02) -> list[tuple[float, f
     u = np.arange(0.5 * step, L, step)
     ok = w.high(u) > (hi - 0.35 * (hi - lo) if not w.ragged else hi - 0.01)
     e = np.flatnonzero(np.diff(np.concatenate([[False], ok, [False]]).astype(int)))
-    return [(max(0.0, a * step), min(L, b * step)) for a, b in zip(e[::2], e[1::2], strict=True) if (b - a) * step > 0.08]
+    return [(float(max(0.0, a * step)), float(min(L, b * step))) for a, b in zip(e[::2], e[1::2], strict=True) if (b - a) * step > 0.08]
 
 
 def less(spans, blocks, least=0.045):

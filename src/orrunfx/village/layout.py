@@ -95,8 +95,8 @@ class Layout:
     circuit: Circuit | None = None
     fences: list = field(default_factory=list)  # (points (n, 2), kind)
     left_out: list = field(default_factory=list)  # needs with no fitting spot
-    style: Style | None = None
-    ground: Callable | None = field(default=None, repr=False)  # (x, y) -> height of the untouched land
+    style: Style = field(default_factory=Style)
+    ground: Callable = field(default=lambda x, y: np.zeros(len(x)), repr=False)  # (x, y) -> height of the untouched land
     wear: tuple | None = field(default=None, repr=False)
 
     def grading(self) -> dict:
@@ -123,6 +123,7 @@ class Layout:
         """How bare the earth is, 0 grass to 1 trodden mud."""
         if self.wear is None:
             self._wear()
+        assert self.wear is not None
         G, x0, y0, c = self.wear
         i, j = (np.asarray(x, float) - x0) / c, (np.asarray(y, float) - y0) / c
         from ..terrain.fmath import bilinear
@@ -322,12 +323,12 @@ class _Net:
 
     def nearest(self, xy):
         """Distance to the edge of the nearest way, and its point."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         if not len(self.pts):
             return np.full(len(xy), 1e6), np.zeros((len(xy), 3))
         if self.tree is None:
-            self.tree = cKDTree(self.pts[:, :2])
+            self.tree = KDTree(self.pts[:, :2])
         d, i = self.tree.query(xy)
         return np.maximum(d - 0.5 * self.wide[i], 0), self.pts[i]
 
@@ -516,12 +517,12 @@ def _streets(net: _Net, s, centre, square, R, zc, crowd, rng, size, half) -> flo
     if not crowd:  # a road through the place, and maybe one more that meets it
         n = 2 if s.count < 150 else 3
         a0 = rng.uniform(0, 2 * np.pi)
-        best = None
+        best = (math.inf, a0)
         for t in np.linspace(0, np.pi, 9)[:-1]:  # the road runs where the land is easiest
             q = c + np.outer(np.linspace(-R, R, 25), [math.cos(a0 + t), math.sin(a0 + t)])
             z = net.L.read(net.L.z, q[:, 0], q[:, 1])
             cost = float(np.abs(np.diff(z)).sum()) + 40 * float(net.L.read(net.L.wet, q[:, 0], q[:, 1], 1.0).sum())
-            if best is None or cost < best[0] - 0.5:
+            if cost < best[0] - 0.5:
                 best = (cost, a0 + t)
         ways = [best[1], best[1] + np.pi + rng.normal(0, 0.25), best[1] + 0.5 * np.pi + rng.normal(0, 0.3)][:n]
         for k, a in enumerate(ways):
@@ -953,7 +954,7 @@ def _inside(ring, x, y) -> np.ndarray:
 
 def overlaps(out: Layout) -> list[tuple[str, str]]:
     """Pairs of buildings that cover the same ground (there should be none)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     if len(out.places) < 2:
         return []
@@ -961,7 +962,7 @@ def overlaps(out: Layout) -> list[tuple[str, str]]:
     M = np.array([q.mean(0) for q in Q])
     r = np.array([np.hypot(*(q - m).T).max() for q, m in zip(Q, M, strict=True)])
     bad = []
-    for i, j in cKDTree(M).query_pairs(2 * r.max()):
+    for i, j in KDTree(M).query_pairs(2 * r.max()):
         if math.dist(M[i], M[j]) < r[i] + r[j] and not _apart(Q[i], Q[j]):
             bad.append((out.places[i].need.name, out.places[j].need.name))
     return bad

@@ -86,7 +86,7 @@ def stone(size, seed, cell=0.005, rounding=0.022, rough=1.0, chips=16) -> Geomet
     rng = np.random.default_rng(seed)
     h = np.asarray(size, float) / 2
     ax = [np.arange(-a - 4 * cell, a + 4.5 * cell, cell) for a in h]
-    X = np.stack(np.meshgrid(*ax, indexing="ij"), -1)
+    X = np.stack(np.meshgrid(*ax, indexing="ij"), -1).astype(float)
     p = X.reshape(-1, 3)
     slow = noise(p, 7.0, 2, seed) * 0.010 * rough
     q = p.copy()

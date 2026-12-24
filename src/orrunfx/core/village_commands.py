@@ -134,7 +134,7 @@ class VillageCommands:
         b = up(layout, "buildings")
         if b is None or nodes[b]["type"] != "village_buildings":
             raise _refuse("the layout has no What They Build node wired in")
-        return up(b, "people"), b, layout
+        return str(up(b, "people") or ""), str(b), str(layout)
 
     def village_read(self, node: str) -> dict:
         """What stands in a village: every building with its kind, the reason it is there, its place and the way it faces, what found no
@@ -205,7 +205,7 @@ class VillageCommands:
         if at is not None or turn is not None:
             if place is None and at is None:
                 raise _refuse(f"{building} has no place yet: give 'at' too")
-            xy = [float(v) for v in (at or place["at"])[:2]]
+            xy = [float(v) for v in (at or (place or {})["at"])[:2]]
             t = float(turn if turn is not None else place["turn"] if place else 0.0)
             if not np.isfinite([*xy, t]).all():
                 raise _refuse("at is [x, y] in metres and turn is degrees")

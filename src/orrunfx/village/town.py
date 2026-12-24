@@ -256,12 +256,18 @@ def _clutter(k: Kit, o: Layout) -> None:
                 continue
             c = p.out(x, q.y0 - (0.50 if f is not F.hay else 1.0))
             z = float(o.height(np.array([c[0]]), np.array([c[1]]))[0])
-            f(F.Spot(k, (*c, z), p.turn, g), *((1,) if f is F.cask and rng.random() < 0.5 else ()))
+            spot = F.Spot(k, (*c, z), p.turn, g)
+            if f is F.cask and rng.random() < 0.5:
+                F.cask(spot, 1)
+            else:
+                f(spot)
 
 
 # -- the wall round it ------------------------------------------------------------------------------------------------------------
 def _circuit(o: Layout, age, seed, fine) -> list:
     c = o.circuit
+    if c is None:
+        return []
     items = []
     n = len(c.line)
     ring = np.vstack([c.line, c.line[:1]])
@@ -413,9 +419,9 @@ def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.035) -> Geom
     for way in o.ways:
         if way.kind != "street" or len(o.ways) > 400:
             continue
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
-        tree = cKDTree(way.points[:, :2])
+        tree = KDTree(way.points[:, :2])
         d, k = tree.query(P, distance_upper_bound=0.5 * way.width)
         m = np.isfinite(d)
         k = np.clip(k[m], 1, len(way.points) - 2)

@@ -542,9 +542,9 @@ class _Maker:
                 return
         k.bear(w.name, "wall", ((self.ids.get(f"{p.name} floor {q.storey}", GROUND),),), w.at(w.length / 2, z0 + 1), 0.8)
         if w.kind == "panel":
-            W.core(k, w, 0.0, t, ("paint",) * 3, ((*self.plaster, 0.0),) * 3, 0.0, 0.0, (0, 0), cell=0.3)
+            W.core(k, w, 0.0, t, ("paint", "paint", "paint"), ((*self.plaster, 0.0),) * 3, 0.0, 0.0, (0, 0), cell=0.3)
         else:
-            W.core(k, w, 0.02, t - 0.02, ("lime_in",) * 3, ((*self.plaster, 0.0),) * 3, 0.0, 0.0, (0.004, 0.004), cell=max(k.cell, 0.02))
+            W.core(k, w, 0.02, t - 0.02, ("lime_in", "lime_in", "lime_in"), ((*self.plaster, 0.0),) * 3, 0.0, 0.0, (0.004, 0.004), cell=max(k.cell, 0.02))
             if w.kind in ("frame", "plank", "brick"):
                 W.timber(k, w, "square", OAK_IN, True, 0.13)
         for h in w.holes:

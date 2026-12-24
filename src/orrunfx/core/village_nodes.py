@@ -293,7 +293,7 @@ def _building(G, S, p, ctx):
         R = rot(2, math.radians(p["turn"]))
         g = plan(d)
         if g.count("point"):
-            g.P = np.asarray(g.P, float) @ R.T + np.asarray(p["at"], float)
+            g.attribs["point"]["P"] = np.asarray(g.P, float) @ R.T + np.asarray(p["at"], float)
         return assemble([(b, R, tuple(p["at"]))], p["fine"]), g
 
     return said(ctx, make)

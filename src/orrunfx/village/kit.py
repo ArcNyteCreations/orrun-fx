@@ -222,7 +222,7 @@ class Kit:
 
     def bear(self, name, kind, holds=((GROUND,),), at=(0, 0, 0), weak=0.5) -> int:
         """A new member; what is added next belongs to it."""
-        self.members.append(Member(name, kind, tuple(tuple(h) for h in holds), tuple(float(x) for x in at), weak))
+        self.members.append(Member(name, kind, tuple(tuple(h) for h in holds), (float(at[0]), float(at[1]), float(at[2])), weak))
         self.now = len(self.members) - 1
         return self.now
 

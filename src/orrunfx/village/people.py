@@ -261,7 +261,8 @@ def rule_from(d: dict) -> Rule:
     bad = [k for k in d if k not in known]
     if bad or "kind" not in d:
         raise ValueError(f"a rule needs a kind and has only {', '.join(sorted(known))}" + (f", not {bad[0]!r}" if bad else ""))
-    return Rule(**{"why": "", **{k: tuple(tuple(x) for x in v) if k == "near" else v for k, v in d.items()}})
+    given: dict = {"why": "", **{k: tuple(tuple(x) for x in v) if k == "near" else v for k, v in d.items()}}
+    return Rule(**given)
 
 
 def changed(s: Settlement, **kw) -> Settlement:

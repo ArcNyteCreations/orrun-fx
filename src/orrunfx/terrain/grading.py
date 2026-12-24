@@ -103,7 +103,7 @@ def check(f: dict) -> dict:
     pads = [[float(v) for v in p] for p in f.get("pads", ())]
     if any(len(p) != 7 for p in pads):
         raise TerrainError("a pad is [x, y, turn, half wide, half deep, height, blend]")
-    paths = [{"points": [[float(v) for v in q] for q in p["points"]], "width": float(p["width"]), "blend": float(p.get("blend", 1.5))} for p in f.get("paths", ())]
+    paths: list[dict] = [{"points": [[float(v) for v in q] for q in p["points"]], "width": float(p["width"]), "blend": float(p.get("blend", 1.5))} for p in f.get("paths", ())]
     if not np.isfinite([v for p in pads for v in p] + [v for p in paths for q in p["points"] for v in q]).all():
         raise TerrainError("levelled ground needs real numbers")
     return {"kind": "grading", "pads": pads, "paths": paths}

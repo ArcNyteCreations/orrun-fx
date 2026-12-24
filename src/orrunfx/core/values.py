@@ -302,7 +302,7 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "", pix
     is missing gives its default. Every step is worked out once. ``prefix`` keeps parameters of joined programs apart.
     Without ``pixels`` a picture's parameter is only its size."""
     roots = list(outs.values())
-    params: dict[str, tuple | np.ndarray] = {}
+    params: dict = {}  # name -> table, pixels or Picture
     now: dict[int, tuple] = {}
     body: list = []
     local: dict[str, int] = {}
