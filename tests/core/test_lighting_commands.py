@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The lighting commands (docs/plans/lighting.md): presets, lamps, world, sweep and fog on scene.lighting."""
 
+import json
+
 import pytest
 
 from orrunfx.core.commands import CommandError, Engine
@@ -93,3 +95,20 @@ def test_final_renders_use_the_scene_lighting(e):
     assert shot_from_engine(e).look.preset in ("", None, "studio")
     e.apply_light_preset(name="window", subject="box")
     assert shot_from_engine(e).look.preset == "window"
+
+
+@pytest.mark.parametrize("where", [("floor", "base_color"), ("exposure",), ("world", "altitude")])
+def test_a_file_with_an_infinite_number_in_its_lighting_is_refused(tmp_path, where):
+    """It used to load, and then the scene could not be saved."""
+    e = Engine()
+    e.apply_light_preset("golden_hour")
+    e.save_scene(str(tmp_path / "a.orrun"))
+    data = json.loads((tmp_path / "a.orrun").read_text())
+    at = data["lighting"]
+    for k in where[:-1]:
+        at = at[k]
+    at[where[-1]] = [float("inf")] * 3 if isinstance(at[where[-1]], list) else float("inf")
+    (tmp_path / "b.orrun").write_text(json.dumps(data))
+    with pytest.raises(CommandError, match="finite number"):
+        e.load_scene(str(tmp_path / "b.orrun"))
+    e.save_scene(str(tmp_path / "a.orrun"))

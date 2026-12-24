@@ -43,6 +43,7 @@ def check_lighting(d: dict) -> None:
 
     if not isinstance(d, dict):
         raise ValueError("lighting is a Look as a dict (get_lighting shows one)")
+    _all_finite(d, "lighting")
     try:
         look = look_from_dict(d)
     except (TypeError, ValueError) as e:
@@ -74,6 +75,14 @@ def check_lighting(d: dict) -> None:
             _three(a.hi, "fog box hi", -1.0e6, 1.0e6)
             if not all(x < y for x, y in zip(a.lo, a.hi, strict=True)):
                 raise ValueError("fog box: lo must be under hi on every axis")
+
+
+def _all_finite(v, where: str) -> None:
+    """Every number is one a scene file can hold; the limits below name only some of them."""
+    if isinstance(v, float) and not math.isfinite(v):
+        raise ValueError(f"{where} is {v}, not a finite number")
+    for k, x in v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, (list, tuple)) else ():
+        _all_finite(x, f"{where} {k}")
 
 
 def _num(v, what: str, lo: float, hi: float) -> None:

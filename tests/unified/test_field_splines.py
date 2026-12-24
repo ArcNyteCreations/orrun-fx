@@ -144,3 +144,18 @@ def test_curve_deform_lays_a_cylinder_on_the_curve():
     on = P[(s > 0.02) & (s < 0.18)]
     cell = 0.3 / 128
     assert np.abs(f.distance(on) + 0.01).max() < cell
+
+
+@pytest.mark.parametrize("bad", [None, [None, 0, 0], [0, 0], [0, 0, float("nan")], "abc"])
+def test_a_point_that_is_no_place_is_refused(bad):
+    e = Engine()
+    with pytest.raises(CommandError, match="three numbers"):
+        e.curve_new("c", [bad, [1, 0, 0]])
+    assert not (e.scene.graph or {}).get("nodes")
+    e.curve_new("c")
+    before = e.curve_points("c")
+    for op in ({"op": "add", "co": bad}, {"op": "move", "indices": [0], "co": bad}, {"op": "move", "indices": [0], "left": bad}):
+        if bad is not None:  # (None: not given)
+            with pytest.raises(CommandError, match="three numbers|must be list"):
+                e.curve_edit("c", **op)
+    assert e.curve_points("c") == before
