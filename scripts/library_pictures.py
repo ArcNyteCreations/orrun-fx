@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import math
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -30,6 +32,7 @@ from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx.library import sources as SRC  # noqa: E402
 
 W, H = 480, 320
+MINUTES = 25  # a run on a PC runner starts no picture after this; the next run on the same commit goes on from there
 SPP = int(os.environ.get("ORRUNFX_PICTURE_SPP", "128"))
 SMOKE = ("smoke_column", "smoke_trail", "dust_puff", "steam_vent")  # seen by daylight; fire and spells by night
 FRAMES = {"explosion": 8, "spell_burst": 4, "dust_puff": 10, "candle": 24, "torch": 30, "thruster": 24}  # else 48
@@ -552,6 +555,14 @@ def surfaces() -> None:
         store.activate()
 
 
+def kept() -> Path | None:
+    """On a PC runner: where this commit's finished pictures wait for the next run, which makes the ones still missing."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return None
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
+    return Path.home() / ".cache" / "orrunfx-library-pictures" / head
+
+
 def main(want: list[str]) -> int:
     skies()
     surfaces()
@@ -561,8 +572,15 @@ def main(want: list[str]) -> int:
     else:
         rows = [r for r in rows if not SRC.lookup(r)["picture"]]
     bad = 0
-    for ref in rows:
+    keep = kept()
+    started = time.monotonic()
+    if keep:
+        rows = [r for r in rows if not (keep / (r.replace(":", "/", 1) + ".jpg")).exists()]
+    for i, ref in enumerate(rows):
         t0 = time.monotonic()
+        if keep and t0 - started > 60 * MINUTES:  # others use this graphics card too
+            sys.stdout.write(f"{len(rows) - i} pictures left for the next run: {' '.join(rows[i:])}\n")
+            break
         out = SRC.PICTURES / ref.replace(":", "/", 1)
         out = out.with_name(out.name + ".jpg")
         try:
@@ -571,8 +589,11 @@ def main(want: list[str]) -> int:
             traceback.print_exc()
             bad += 1
             continue
-        if os.environ.get("GITHUB_ACTIONS"):  # made on a PC runner: the job log carries the picture out
+        if keep:  # made on a PC runner: the job log carries the picture out
             sys.stdout.write(f"VK_SHOT {out.parent.name}/{out.name} {base64.b64encode(out.read_bytes()).decode()}\n")
+            done = keep / out.parent.name / out.name
+            done.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(out, done)
         sys.stdout.write(f"{ref}: saved in {time.monotonic() - t0:.0f} s\n")
         sys.stdout.flush()
     return 1 if bad else 0
