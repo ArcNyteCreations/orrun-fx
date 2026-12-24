@@ -83,6 +83,11 @@ def _field_shape(*more):
     return (_move("center", "Drag to move the shape"), _turn(), *more)
 
 
+_MOVE = (  # from here to there (core/move_nodes.py)
+    _move("start", "Drag to where it sets off"), _move("end", "Drag to where it goes"),
+    HandleSpec("bend", "move", ("bend",), "Drag to bend the way into an arc", origin=("start", "end"), extra={"weight": 0.5}),
+)
+
 # node type -> its handles. Add an entry when a node gets a position, size or direction worth dragging.
 HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "rigid_box": (_move("position"), _box_centre("position", "half_extents", half=True)),
@@ -128,6 +133,8 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "field_profile": _field_shape(),
     "field_lattice": _field_shape(),
     "field_transform": (_move("translate", "Drag to move the whole field"), _turn("rotate", ("translate",))),
+    "geometry_move": _MOVE,
+    "field_move": _MOVE,
     "transform_geometry": (
         HandleSpec("translate", "move", ("translate",), "Drag to move the geometry", origin=("pivot",)),
         HandleSpec("rotate", "rotate", ("rotate",), "Drag a ring to turn about that axis",
@@ -158,7 +165,7 @@ def _v(x) -> np.ndarray:
 def _origin(s: HandleSpec, p: dict) -> np.ndarray:
     o = np.zeros(3)
     for name in s.origin:
-        o = o + _v(p[name])
+        o = o + _v(p[name]) * s.extra.get("weight", 1.0)
     return o
 
 

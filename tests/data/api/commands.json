@@ -1,5 +1,5 @@
 {
- "api": "1.16",
+ "api": "1.17",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -126,6 +126,10 @@
    "frame": "required",
    "name": "optional",
    "note": "optional"
+  },
+  "add_moon": {
+   "**": "optional",
+   "name": "optional"
   },
   "add_node_example": {
    "pos": "optional",
@@ -264,6 +268,23 @@
    "joints": "optional",
    "mode": "optional",
    "name": "required"
+  },
+  "animate_move": {
+   "bend": "optional",
+   "bob": "optional",
+   "bob_seconds": "optional",
+   "by": "optional",
+   "ease": "optional",
+   "ease_at": "optional",
+   "face": "optional",
+   "front": "optional",
+   "name": "required",
+   "repeat": "optional",
+   "seconds": "optional",
+   "start": "optional",
+   "start_frame": "optional",
+   "to": "optional",
+   "turn": "optional"
   },
   "api_docs": {
    "names": "required"
@@ -2641,6 +2662,9 @@
   "remove_marker": {
    "frame": "required"
   },
+  "remove_moon": {
+   "name": "required"
+  },
   "remove_panel": {
    "garment": "required",
    "panel": "required"
@@ -3073,10 +3097,16 @@
    "backdrop": "optional",
    "exposure": "optional",
    "floor_color": "optional",
+   "night": "optional",
    "no_atmosphere": "optional",
    "no_backdrop": "optional",
    "no_floor": "optional",
+   "no_night": "optional",
    "world": "optional"
+  },
+  "set_moon": {
+   "**": "optional",
+   "name": "required"
   },
   "set_network_box": {
    "box": "optional",
@@ -3164,6 +3194,14 @@
   "set_sky_cover": {
    "cover": "required",
    "name": "optional"
+  },
+  "set_sky_time": {
+   "date": "required",
+   "expose": "optional",
+   "latitude": "required",
+   "longitude": "required",
+   "time": "required",
+   "utc_offset": "optional"
   },
   "set_sticky_note": {
    "colour": "optional",

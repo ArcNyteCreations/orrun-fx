@@ -19,6 +19,7 @@ import hair;
 import lights;
 import restir;
 import diffusion;
+import night;
 
 static const float RAY_EPS = 1.0e-4;
 
@@ -30,6 +31,7 @@ extern static const bool PT_LIVE = true;       // the viewport's frame (RT: G-bu
 extern static const bool PT_STRANDS = true;    // some strand piece (R.g_n_pieces)
 extern static const bool PT_PRINCIPLED = true; // some Principled material (R.g_mat_pidx)
 extern static const bool PT_SSS = true;        // some subsurface or skin material (R.g_mat_sss, R.g_mat_skb)
+extern static const bool PT_NIGHT = true;      // a night sky (R.g_night)
 extern static const bool PT_THIN = true;       // some thin-walled glass (R.g_thin)
 
 struct Frame
@@ -467,6 +469,11 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             {
                 if (PT_LIVE && bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * sky_rgb(d, env);
+                if (PT_NIGHT && R.g_night[0].w > 0.0 && (bounce == 0 || pdf_bsdf > 10.0))  // as film.slang
+                {
+                    NightRes nr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                    radiance += beta * night_rgb(nr, d, 2.0 * fr.cam_pos.w / float(fr.width));
+                }
                 if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
                     radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf, p_sun_prev);
                 break;

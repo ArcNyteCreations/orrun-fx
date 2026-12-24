@@ -17,7 +17,7 @@ from .values import Matrix, attr, vec
 REF = "instance"
 AXES = ("axes_x", "axes_y", "axes_z")
 OWN = (REF, *AXES)  # attributes that say what a copy is; the rest go onto its real geometry
-TAKES = {"merge_geometry", "transform_geometry", "attribute_create", "attribute_randomize", "group_create", "blast", "point_code", "point_noise",
+TAKES = {"merge_geometry", "transform_geometry", "geometry_move", "attribute_create", "attribute_randomize", "group_create", "blast", "point_code", "point_noise",
          "point_math", "point_remap", "look_output", "sim_begin", "foreach_begin", "repeat_begin"}
 MAX_DEPTH = 16
 

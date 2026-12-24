@@ -658,3 +658,26 @@ def test_window_sheets_sit_right_in_every_view_beside(vk_app):
             assert len(rows) > 100 and abs(rows.mean() - h / 2) < 3 and abs(cols.mean() - w / 2) < 3, (x, y, w, h)
     finally:
         vp.close()
+
+
+def test_lit_draws_the_moon_where_it_stands(vk_app):
+    """The night sky (docs/plans/night-sky-and-move.md) through the view's camera, over a black world."""
+    from orrunfx.look import Look, Moon, Night, World
+
+    vp = _view(size=(480, 320))
+    vp.set_shading("lit")
+    vp.camera.target, vp.camera.pitch = np.array([0.0, 0.0, 2.0]), float(np.radians(-12.0))  # above the floor, looking up a little
+    moon = Moon(surface="smooth", size=6.0, brightness=3.0, glow=0.0)
+    eye, view, proj, _, _ = vp._camera(480, 320)
+    f = -np.asarray(view)[2, :3]
+    moon = Moon(surface="smooth", size=6.0, brightness=3.0, glow=0.0, azimuth=float(np.degrees(np.arctan2(f[0], f[1]))) + 5.0,
+                elevation=float(np.degrees(np.arcsin(f[2]))) + 4.0)
+    vp.set_look(Look(world=World(kind="const", color=(0.0, 0.0, 0.0)), night=Night(moons=(moon,), milky_way=0.0, faintest=4.0)))
+    vp.render_to_image(480, 320)
+    vp._film_pass.night.wait = True
+    lum = _rgb(vp.render_to_image(480, 320)).mean(-1)
+    p = np.asarray(proj) @ np.asarray(view) @ np.array([*(np.asarray(eye) + 1e5 * np.array(moon.towards())), 1.0])
+    x, y = (p[0] / p[3] * 0.5 + 0.5) * 480, (0.5 - 0.5 * p[1] / p[3]) * 320
+    ys, xs = np.nonzero(lum > 120)
+    assert len(xs) > 200 and abs(xs.mean() - x) < 3 and abs(ys.mean() - y) < 3
+    vp.close()

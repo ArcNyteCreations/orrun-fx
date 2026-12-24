@@ -23,6 +23,7 @@ import hair;
 import hole;
 import glow;
 import portal;
+import night;
 import lens;
 
 #ifndef FEAT_SSS
@@ -65,6 +66,9 @@ import lens;
 #endif
 #ifndef FEAT_ENERGY  // energy surfaces (glow.py EnergySurface)
 #define FEAT_ENERGY 0
+#endif
+#ifndef FEAT_NIGHT  // the night sky: stars, milky way, moons (night.py)
+#define FEAT_NIGHT 0
 #endif
 #ifndef FEAT_STARS  // stars behind everything (hole.py Stars)
 #define FEAT_STARS 0
@@ -1683,6 +1687,21 @@ void film_body(uint3 tid)
 #else
                         c += beta * stc;
                         if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, beta * stc, 0.0);
+#endif
+                    }
+#endif
+#if FEAT_NIGHT
+                    // what is drawn in the sky lights nothing (the moons' lamps do), so only the camera and surfaces
+                    // sampled as sharply as a mirror see it, by their own rays
+                    if (bounce == 0 || pdf_bsdf > SHARP_PDF)
+                    {
+                        NightRes nr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                        float3 nc = night_rgb(nr, d, R.g_px_angle);
+#if FEAT_SPEC
+                        c += beta * rgb_emit4(nc, lam);
+#else
+                        c += beta * nc;
+                        if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, beta * nc, 0.0);
 #endif
                     }
 #endif

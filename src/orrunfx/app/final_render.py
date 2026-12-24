@@ -91,7 +91,9 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
     as a quick picture is cooked in full first (not for the view's own frames)."""
     snap = getattr(viewport, "snapshot", None)
     from ..core.effects import carried
+    from ..core.move_nodes import unmoved
     from ..weather.cover import adapted
+    from .field_store import VIEW_CELLS, bake
 
     shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
                   camera=camera if camera is not None else view_camera(viewport),
@@ -107,8 +109,13 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             raise ValueError("the paint could not be worked out in full detail; its node says why")
     if live is not None:
         parts = textured_parts(live)
+        store, matrix = live.store, None
+        if parts is None and live.fine:  # what Move carries is baked once for the whole shot and placed at each frame
+            still, matrix = unmoved(live.field)
+            if matrix is not None:
+                store = bake(still, VIEW_CELLS, True)
         shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
-                                       store=live.store if parts is None else None, parts=parts,
+                                       store=store if parts is None else None, parts=parts, matrix=matrix,
                                        colour=display_colour(viewport)))
     else:
         m = getattr(viewport, "overlay_display", None)

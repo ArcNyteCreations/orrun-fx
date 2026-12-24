@@ -93,6 +93,34 @@ def command(blender: str, cache: str, *, out: str, frames: str = "all", samples:
     return cmd
 
 
+def with_night(look: str, folder: Path) -> str:
+    """A look file for Blender with its night sky in it: the moons' light as sun lamps, and the moons, stars and milky
+    band as a picture beside the file (Blender has neither). The same path back when the look has no night."""
+    import json
+
+    from ..look import load_look
+    from ..look.lighting import render_night
+
+    try:
+        lk = load_look(look)
+    except (OSError, ValueError):
+        return look  # the script inside Blender says what is wrong with the file
+    night = render_night(lk)
+    if night is None:
+        return look
+    from .orrun import night_picture
+
+    d = lk.to_dict()
+    lamps, picture = night_picture(night, any(x.kind == "sun" for x in lk.lights))
+    d["lights"] = [*d["lights"], *lamps]
+    path = folder / "night.f32"
+    picture.astype("<f4").tofile(path)
+    d["night_picture"] = {"path": str(path.resolve()), "width": picture.shape[1], "height": picture.shape[0]}
+    out = folder / "look_night.json"
+    out.write_text(json.dumps(d), encoding="utf-8")
+    return str(out)
+
+
 def main(argv: list[str] | None = None, run=subprocess.run) -> int:
     p = argparse.ArgumentParser(prog="orrunfx-blender", description="Render an orrun-fx cache in Blender Cycles.")
     p.add_argument("cache", help="a .usda cache from export_cache, or a smoke and fire folder from export_baked_gas or export_gas_sequence")
@@ -127,6 +155,8 @@ def main(argv: list[str] | None = None, run=subprocess.run) -> int:
 
         look = str(Path(out).parent / "look.json")
         studio_look().to_json(look)
+    if look and not Path(a.cache).is_dir():
+        look = with_night(look, Path(out).parent)
     cmd = command(blender, a.cache, out=str(Path(out).resolve()), frames=a.frames, samples=a.samples, res=a.res,
                   device=a.device, blend=a.blend, no_render=a.no_render, look=look)  # fmt: skip
     return run(cmd).returncode

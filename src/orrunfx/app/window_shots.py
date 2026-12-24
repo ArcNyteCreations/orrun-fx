@@ -40,7 +40,7 @@ def _stage(send) -> None:
         send("connect", source=f"thing{i}", output="field", target="things", input="a" if i == 0 else "b")
     send("set_node_flag", node="things", flag="display", on=True)
     send("apply_light_preset", name="moonlit", set_view=False)
-    send("set_light", name="moon", power=0.25)
+    send("set_moon", name="Moon", light=0.25)
     send("set_lighting", exposure=-0.3)
 
 

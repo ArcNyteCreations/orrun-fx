@@ -1570,6 +1570,50 @@
    "keep_volume": true
   }
  },
+ "field_move@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "bend": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "bob": 0.0,
+   "bob_seconds": 3.0,
+   "ease": "sine",
+   "ease_at": "both",
+   "end": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "face": "no",
+   "front": "-Y",
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "repeat": "once",
+   "seconds": 2.0,
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "start_frame": 0.0,
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "field_nurbs_surface@1": {
   "inputs": [],
   "outputs": [
@@ -3038,6 +3082,50 @@
   "params": {
    "everywhere": false,
    "strength": 0.3
+  }
+ },
+ "geometry_move@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bend": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "bob": 0.0,
+   "bob_seconds": 3.0,
+   "ease": "sine",
+   "ease_at": "both",
+   "end": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "face": "no",
+   "front": "-Y",
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "repeat": "once",
+   "seconds": 2.0,
+   "start": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "start_frame": 0.0,
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
   }
  },
  "glow_look@1": {

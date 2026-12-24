@@ -55,6 +55,7 @@ class FieldItem:
     material: str | None = None
     roughness: float | None = None
     look: str = ""  # a look made of nodes (core/looks.py dump)
+    matrix: Any = None  # (4, 4) where the store stands, for a field that moves as a whole (core/move_nodes.py)
 
 
 @dataclass
@@ -664,7 +665,7 @@ def _fields(b: _Builder) -> None:
             continue
         mat = b.material(f.material or "clay", colour=None if f.material else _linear(f.colour),
                          roughness=f.roughness)
-        b.field(f.name, f.store, mat, look=f.look)
+        b.field(f.name, f.store, mat, matrix=f.matrix, look=f.look)
 
 
 def _geometry(b: _Builder) -> None:
@@ -971,6 +972,9 @@ def _look(b: _Builder) -> None:
         from ..look.lighting import render_dict
 
         look_d, more = render_dict(look)
+        if look_d["night"]:  # the stars turn and twinkle with the shot
+            fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+            look_d["night"]["time"] = b.shot.frame / max(fps, 1e-6)
         b.notes += more
         _, notes = apply_look(b.sc, look_d, names=[])
     else:
@@ -1111,7 +1115,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
 
 def has_content(scene) -> bool:
     return bool(scene.fields or scene.meshes or scene.volumes or scene.strands or scene.glows or scene.energy
-                or scene.portals or scene.hole or scene.stars)
+                or scene.portals or scene.hole or scene.stars or scene.night)
 
 
 # -- rendering ------------------------------------------------------------------------------------------------------
@@ -1424,7 +1428,7 @@ def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.nd
             sc = copy.copy(scene)
             sc.materials = [replace(dark, name=m.name, graph=mats[i][k]) if i in mats else replace(dark, name=m.name, opacity=m.opacity)
                             for i, m in enumerate(scene.materials)]
-            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars = [], [], [], [], [], None, None
+            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars, sc.night = [], [], [], [], [], None, None, None
             sc.environment, sc.env_map, sc.sky, sc.wet, sc.max_bounces = (0.0, 0.0, 0.0), None, None, None, -1  # (nothing past the first hit)
             r = FilmRenderer(sc, "vulkan", device=device)
             try:
@@ -1584,10 +1588,20 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     return shot
 
 
+def night_picture(night: dict, sun_taken: bool, width: int = 4096) -> tuple[list[dict], np.ndarray]:
+    """What a renderer without our night sky needs of it: (the moons' light as lamps of a look, the sky as an equirect
+    picture (h, w, 3) in linear light, rows from the top)."""
+    from orrunrender import night as N
+
+    n = N.plain(night)
+    return N.lamps(n, sun_taken), N.picture(n, width)
+
+
 def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:
     """The field that ``node`` makes at ``frame`` (its full bake); None when it makes none."""
     from ..core.field_nodes import view_bricks
     from ..core.import_nodes import store_instances, textured_parts
+    from ..core.move_nodes import unmoved
     from ..paint.export import whole_picture
 
     try:
@@ -1599,7 +1613,8 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
     parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
     if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
         return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
-    return [FieldItem(node, store=view_bricks(f, field_cells, True))]
+    f, matrix = unmoved(f)  # what Move carries is baked once and placed, not baked again at every frame
+    return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix)]
 
 
 def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:

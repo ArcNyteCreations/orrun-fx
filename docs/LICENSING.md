@@ -78,6 +78,8 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
    exact build recipe is the `pyav-ffmpeg` repository of the PyAV project.
 10. **Shake recordings** (`src/orrunfx/camera/data`): curves from Camera Shakify, given to the public domain (CC0-1.0) by Ian
    Hubert and Nathan Vegdahl. Its Blender add-on is GPL-3.0-or-later; none of its code is used.
+11. **Stars** (`experimental/orrun-render/src/orrunrender/data/stars.npz`): positions, brightness and colours from the d3-celestial
+   catalogue (BSD-3-Clause, Olaf Frohn). The `NOTICE.md` beside it holds the licence and ships in the app.
 
 ### Components downloaded after install (not in the installer)
 
