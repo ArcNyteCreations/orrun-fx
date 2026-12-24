@@ -285,6 +285,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Blender area | Status | Orrun FX note and home |
 | --- | --- | --- |
 | Principled BSDF (base colour, roughness, metallic, IOR, subsurface, transmission, coat, sheen, emission) | Have | `look.Material` uses Blender's input names. OpenPBR in `look/openpbr.py`. Home: Materials tray. |
+| Skin: subsurface, specular, coat, sheen, thin film on a character | Have | Skin nodes ([SKIN.md](characters/SKIN.md)); Blender has no tone, freckle or mole controls. Missing: anisotropic rotation, subsurface anisotropy. |
 | Material library by physical name | Have | `LIBRARY` (cotton, leather, steel, concrete, glass, skin). Better than Blender here. |
 | Per-part material on a model | Have | Field Material node. |
 | Material slots on an object | Different | Per-part materials. |

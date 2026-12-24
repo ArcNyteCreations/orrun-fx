@@ -290,6 +290,7 @@ class _Builder:
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
+        self.worn: list = []  # the skin stores characters wear, kept while this builds
         self.width, self.height = int(width), int(height)
         self.aspect = self.width / max(self.height, 1)
         self.lo = np.full(3, np.inf)
@@ -611,7 +612,7 @@ def _characters(b: _Builder) -> None:
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
                 continue
             if c.get("look_error"):
-                b.notes.append(f"{name}: drawn without its textures ({c['look_error']})")
+                b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
         elif c.get("surfels") is not None:
             b.notes.append(f"{name}: surfels only (splats are import/export only); not rendered")
@@ -641,6 +642,45 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
+def _worn_skin(b: _Builder, name: str, look, points) -> bool:
+    """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
+    from orrunrender.principled import Principled
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+
+    try:
+        store, shell = look.posed(points, ShellMap)
+    except (OSError, ValueError, KeyError) as e:
+        b.notes.append(f"{name}: drawn without its skin ({e})")
+        return False
+    b.worn.append(store)  # sets go by the store's id, which a store let go of would give away
+    m = look.material()
+    mat = b.sc.add_material(albedo=(1.0, 1.0, 1.0), subsurface=1.0, skin=SkinParams(**m["skin"]), name=f"{name}.skin",
+                            bsdf=Principled(**m["bsdf"]))
+    key = (id(store), True)
+    if key not in b.sets:
+        b.sets[key] = brickset_from_store(store, tiles=True)
+    b.sc.add_field(f"{name}.skin"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
+    b._grow(shell.posed_shell)
+    ball, places = look.eyes()
+    if places:
+        from ..character.skin_eyes import cornea
+
+        b.worn.append(ball)
+
+        if (id(ball), True) not in b.sets:
+            b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
+        eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(
+            roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336))
+        clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
+            roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
+        P, T, N = cornea()
+        for j, m in enumerate(places):
+            b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
+            b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+    return True
+
+
 def _character_look(b: _Builder, name: str, look, points) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
     shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
@@ -648,6 +688,10 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
     from orrunrender.shell import ShellMap
     from orrunrender.skin import SkinParams
 
+    from ..character.skin_look import SkinLook
+
+    if isinstance(look, SkinLook):
+        return _worn_skin(b, name, look, points)
     try:
         parts = look.posed_parts(points, ShellMap)
     except (OSError, ValueError, KeyError) as e:
@@ -1746,6 +1790,17 @@ def strands_from_segments(segs, width: float = 7.0e-5, name: str = "hair"):
     return Strands(pts, np.asarray(counts), np.full(len(pts), float(width)), basis="linear", name=name)
 
 
+def own_pigment(strands, geo) -> None:
+    """Gives fibres the pigment and shine a Hair Color node set (fibres without one keep the renderer's own hair)."""
+    from ..character.skin_nodes import HAIR_ATTRS
+
+    if geo is None or not all(geo.has_attrib("prim", k) for k in HAIR_ATTRS):
+        return
+    of = np.stack([np.asarray(geo.read("prim", k), float).reshape(-1) for k in HAIR_ATTRS], 1)
+    if len(of) == len(strands.counts):
+        strands.hair = of
+
+
 # -- headless: the engine's own state ---------------------------------------------------------------------------------
 def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256,
                      frame: int | None = None) -> Shot:
@@ -1934,6 +1989,7 @@ def geometry_items(shot: Shot, name: str, geo) -> None:
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
         st = strands_from_segments(fibre_segments(geo, geo.count("point"))[0], name=name)
         if st is not None:
+            own_pigment(st, geo)
             shot.strands.append(st)
     elif geo.count("prim"):
         if geo.has_attrib("prim", "look"):

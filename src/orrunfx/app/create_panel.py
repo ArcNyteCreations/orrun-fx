@@ -4,7 +4,8 @@ make background batches.
 
 The panel only shows data and emits intent; the window turns intent into engine commands
 (``set_character_sliders``, ``apply_character_preset``, ``set_character_outputs``,
-``create_character_batch``, ``reroll_character``, ``promote_character``), so an agent can do over MCP
+``create_character_batch``, ``reroll_character``, ``promote_character``, ``set_character_skin``,
+``apply_people``), so an agent can do over MCP
 exactly what a person does here. Sliders are in population sigmas (0 = average, -3..3); while one is
 dragged the panel emits live edits (no undo step), and one final edit on release.
 """
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import pixmap
+from .skin_page import SkinPage
 from .widgets import PropPanel
 
 STEPS = 100  # slider ticks per sigma
@@ -117,7 +119,7 @@ class SliderRow:
 
 
 class CreatePanel(QWidget):
-    """Body, Face, Tier and Batch pages for the character picked in the Character area."""
+    """Body, Face, Skin, Tier and Batch pages for the character picked in the Character area."""
 
     newRequested = Signal()
     slidersEdited = Signal(str, dict, bool)  # character, {slider id: sigmas}, final
@@ -128,7 +130,7 @@ class CreatePanel(QWidget):
     promoteRequested = Signal(str)
     publishRequested = Signal(str)
 
-    PAGES = ("Body", "Face", "Tier", "Batch")
+    PAGES = ("Body", "Face", "Skin", "Tier", "Batch")
 
     def __init__(self):
         super().__init__()
@@ -192,6 +194,8 @@ class CreatePanel(QWidget):
         for p in ("Body", "Face"):
             self.pages[p] = self._shape_page(p.lower())
             hl.addWidget(self.pages[p])
+        self.skin = self.pages["Skin"] = SkinPage()
+        hl.addWidget(self.skin)
         self.pages["Tier"] = self._tier_page()
         hl.addWidget(self.pages["Tier"])
         self.pages["Batch"] = self._batch_page()
@@ -372,6 +376,10 @@ class CreatePanel(QWidget):
         finally:
             self.updating = False
         self._page(self.tabs.currentIndex())
+
+    def set_skin(self, skin: dict, peoples: dict) -> None:
+        """skin: character_skin(name), or {"error": why} for a body the skin nodes don't dress; peoples: list_peoples()["peoples"]."""
+        self.skin.set_skin(self.name, skin, peoples)
 
     def update_values(self, values: dict[str, float]) -> None:
         """Move sliders to new values (after a preset, reroll or undo) without emitting edits."""

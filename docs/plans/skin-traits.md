@@ -1,0 +1,88 @@
+# Characters: skin tone, marks, eyes and peoples as nodes
+
+Asked 2026-12-24 01:40 UTC ("make every new character able to have things like freckles, lighter skin or darker"),
+approved 01:52 UTC ("Build it"), as nodes 01:53 UTC ("Node base is good. We could have the body ones, face ones, for
+different parts of the body"). One PR.
+
+## Goal
+Every character made in the creator has its own skin: tone, undertone, freckles, moles, age spots, eye and hair colour,
+as nodes that can be stacked, masked and set per part of the body. The creator's sliders change the same nodes. Renders
+show the biophysical skin, not one painted colour.
+
+## Scope
+1. **Wire type `skin`**: an ordered list of layers. Nodes, each with a *Part* (whole body, face, hands, ...), an amount
+   and an optional value mask: People, Skin Tone, Freckles, Moles, Age Spots, Skin Pigment (non-human colour), Skin
+   Surface, Eyes, Hair Color, and **Character Skin**, which gives the skin to one or more characters.
+2. **Tone**: one slider, even steps of lightness, from the lightest to the darkest measured groups. Past melanin 0.43 the
+   epidermis thickens; melanin alone stops at about L* 34.
+3. **Palms and soles** stay light on dark skin: their pigment levels off as measured.
+4. **Marks** are placed one by one on the skin, so a count is a count. The same seed keeps the same marks when the body
+   or the amount changes. Freckles work on any tone.
+5. **Peoples**: spreads of values in editable JSON files (humans by measured tone range, elf, orc, own); three can be
+   blended by weight; a seed draws a person from the blend; any later node overrides it. A people can have *details*:
+   layers on one part or in patches. The orc (asked 2026-12-24 02:38 UTC, "build a good orc skin") uses them.
+6. **Pigment** in the renderer: a colour over the epidermis. Off by default, and then old renders keep their bits.
+7. **Characters**: `new_character` and batches add the nodes; a published package carries its skin for other scenes; the
+   live view shows the colours at once; a render bakes the skin once and keeps it.
+8. **Panel** (Skin, Marks, Hair and eyes, Pigment, Advanced, People): a Skin page in the Create area, which the new stage UI leaves as it is.
+
+9. **Hair curl** beside its color: 0 straight to 1 tight coils, from the people, given to a groom by *Hair Color and Curl*.
+
+10. **Skin definition** (asked 2026-12-23, "we need skin definition"): pores, fine wrinkles, creases and fingerprints of the detail
+    recipe on every creator character, with a slider each for pores and wrinkles.
+
+## Out of scope
+Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair styles, painting masks on creator bodies.
+
+## Blender's settings
+| Blender | Here |
+| --- | --- |
+| Subsurface weight, radius, scale | Skin Surface: Scatter distance; the weight is always 1 and the radius follows from the skin's values |
+| Subsurface method | the random walk only (Arc, 2026-12-20: no quality-lowering methods, so no Burley) |
+| Subsurface IOR | Skin Surface: IOR (one for the surface and the walk, as real skin) |
+| Subsurface anisotropy | missing: the walk uses reduced scattering, which already contains it |
+| Roughness, IOR, specular level, tint, anisotropy | Skin Surface |
+| Anisotropic rotation, tangent | missing for characters |
+| Diffuse roughness | does not apply: the walk replaces the diffuse lobe |
+| Coat weight, roughness, IOR, tint | Skin Surface |
+| Sheen weight, roughness, tint | Skin Surface |
+| Thin film thickness, IOR | Skin Surface |
+| Base color, metallic, transmission, emission, alpha | do not apply to skin: the color comes from pigment and blood |
+| Hair: melanin, redness, random color, roughness, radial roughness, random roughness, offset | Hair Color and Curl |
+| Hair: coat, IOR, direct color, tint, absorption, cross-section shape (Huang) | missing: the renderer's fibres have a fixed IOR, round section and pigment only |
+
+## Acceptance
+- **A1** a new character's render shows its tone: the rendered skin within 3 dE of the color its nodes ask for.
+- **A2** the tone slider reaches L* 20 and 74, in even steps (each tenth within 1 L* of an even step).
+- **A3** palms on the measured pairs (below): mean error under 5 L*; on light skin they stay within 2 L* of today's.
+- **A4** moles: the count asked for is the count placed; default counts in 12 to 58.
+- **A5** marks stay where they are when the amount rises or the body changes.
+- **A6** each part choice changes that part and leaves the rest alone.
+- **A7** a scene without these nodes: same picture, same bits; pigment off: same bits.
+- **A8** a blend of peoples lies between them; the same seed gives the same person; a node after People overrides it.
+- **A9** save and reopen; package in another scene; a missing cache is baked again.
+- **A10** every Blender setting above is there or listed as missing.
+- **A11** an orc reads as skin: blotches, paler palms and soles, darker lips and nails, not one flat green.
+- **A12** Arc looks at real app pictures before it merges.
+
+## Sources
+- Palm and ventral forearm L*, 15 people, CR-400: J. Biomed. Opt. 27(3) 036002 (2022), table 1,
+  doi 10.1117/1.JBO.27.3.036002. Only the fitted line (palm = 46.5 + 0.262 forearm) is used.
+- Moles of 2 mm and more, mean per body 12 to 58 by study: Jayasinghe et al. 2022, doi 10.1007/s13555-022-00806-x.
+- Inner arm L*a*b* of four groups (187, 202, 145 and 426 people): Xiao et al. 2017, doi 10.1111/srt.12295. The European, East
+  Asian, Middle Eastern and Southeast Asian tones start from it, with the instrument's surface reflection (0.035) taken off.
+- Skin does not define a people: Lu et al. 2026, doi 10.1111/srt.70343. Its published means check the tones of all six groups.
+- The Skin Spectra Archive states no license: nothing of it is in the repo or the app.
+
+## Results (2026-12-24)
+- **A1** in white light from everywhere, middle of the forehead, against what the skin's own values say there: tone 0.3 is off by
+  3.2 (CIEDE2000), tone 0.8 by 2.1. The light one misses the 3 it was meant to hold by a little: renders are redder than the
+  color model on light skin. That is the renderer's walk against the table, as before this change.
+- **The renders found a bug**: the face, lips and nails set their own epidermis thickness, so on them every tone past 0.8 looked
+  the same. The thickness of a darker skin now scales theirs (`test_every_tone_reaches_the_face`).
+- **A11** orc, seed 0, median display color (sRGB): torso 87 106 60, palms 113 118 82, lips 80 75 53, knuckles 67 76 39.
+- **Eyes**: the renders also showed skin over the eyes, since the renderer never read the edit that opened the lids. The lids are
+  now open in the baked skin itself (`skin_body.open_lids`), and the fold of the closed lid under them no longer leaves cracks.
+- **Freckles** were hard to see in the first close-up, so each spot is darker now.
+- **Time**: a body's shape bakes once in about 13 s at 2 mm; each new skin on it takes seconds. A render's first shader compile
+  on a CPU takes about 15 minutes, as for every film render.

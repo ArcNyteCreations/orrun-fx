@@ -1,5 +1,5 @@
 {
- "api": "1.22",
+ "api": "1.23",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -311,6 +311,15 @@
    "name": "required",
    "set_view": "optional",
    "subject": "optional"
+  },
+  "apply_people": {
+   "age": "optional",
+   "frame": "optional",
+   "name": "required",
+   "people": "optional",
+   "seed": "optional",
+   "shape": "optional",
+   "variation": "optional"
   },
   "arrange_panel": {
    "gap": "optional",
@@ -1236,6 +1245,10 @@
    "voice": "optional",
    "volume": "optional"
   },
+  "character_skin": {
+   "frame": "optional",
+   "name": "required"
+  },
   "character_sliders": {
    "name": "required"
   },
@@ -1306,6 +1319,7 @@
   },
   "create_character_batch": {
    "count": "optional",
+   "people": "optional",
    "prefix": "optional",
    "ranges": "optional",
    "seed": "optional",
@@ -2298,6 +2312,7 @@
   "list_markers": {},
   "list_materials": {},
   "list_objects": {},
+  "list_peoples": {},
   "list_presets": {},
   "list_pyro_presets": {},
   "list_shots": {},
@@ -2384,8 +2399,10 @@
    "nodes": "required"
   },
   "new_character": {
+   "age": "optional",
    "name": "required",
    "output": "optional",
+   "people": "optional",
    "position": "optional",
    "preset": "optional",
    "seed": "optional",
@@ -3135,6 +3152,10 @@
    "type": "required",
    "version": "optional"
   },
+  "save_people": {
+   "data": "required",
+   "people": "required"
+  },
   "save_scene": {
    "path": "required"
   },
@@ -3237,6 +3258,11 @@
    "name": "required",
    "output": "optional",
    "tier": "optional"
+  },
+  "set_character_skin": {
+   "frame": "optional",
+   "name": "required",
+   "values": "required"
   },
   "set_character_sliders": {
    "final": "optional",

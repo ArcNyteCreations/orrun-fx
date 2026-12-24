@@ -36,6 +36,10 @@ Shots are cameras made of nodes: `create_camera(shot="giant", subject="troll")` 
 steps to it (`[{"do": "move", "move": "push in", "amount": 2}]`), `focus_camera` sets what is sharp, `cut_to_camera` cuts and `render_takes` renders every camera from one
 simulation. Moving a camera never re-runs a simulation. Settings: `set_view_settings` (guides, safe areas) and `set_render_settings`.
 
+Characters wear skins made of nodes: `new_character("mira", seed=4, people={"elf": 1, "european": 2})` draws a person (`list_peoples`), `character_skin`
+lists the sliders with the node each one is, `set_character_skin("mira", {"tone": 0.6, "freckles": 3})` sets them and `apply_people` draws another. For one part
+of the body, put a skin node with that Part (`skin_tone`, `skin_freckles`, `skin_shine`...) in the chain before `skin_output`. Skin never re-runs a simulation.
+
 After stepping, call `sim_health()`: it gives a verdict (ok, warning, problem), and each issue names the
 object, what is wrong (overstretched cloth, open seams, a body through the floor, leaking or compressing fluid,
 NaN), the measured value, the limit and a hint for the fix. `contact_sheet` includes it. Long `step` and

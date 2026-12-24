@@ -2528,6 +2528,8 @@ void film_body(uint3 tid)
                         epi4 = float4(c0.x, c1.x, c2.x, c3.x) * skb.x;
                         es4 = float4(skin_epi_musp(lam.x), skin_epi_musp(lam.y), skin_epi_musp(lam.z),
                                      skin_epi_musp(lam.w)) * min(skb.x, R.g_skin_tb[0].w);
+                        float pig = R.g_mat_skb[m].w;  // an added pigment (SkinParams.pigment): half on the way in, half out
+                        if (pig > 0.0) epi4 = epi4 - 0.5 * pig * log(clamp(albedo, float4(0.004), float4(1.0)));
                     }
 #else
                     float3 rad = R.g_mat_sss_r[m].xyz;
@@ -2548,6 +2550,8 @@ void film_body(uint3 tid)
                         es4 = float4(skin_epi_musp(SKIN_RGB_NM.x), skin_epi_musp(SKIN_RGB_NM.y),
                                      skin_epi_musp(SKIN_RGB_NM.z), skin_epi_musp(SKIN_RGB_NM.x)) *
                               min(skb.x, R.g_skin_tb[0].w);
+                        float pig = R.g_mat_skb[m].w;
+                        if (pig > 0.0) epi4 = epi4 - 0.5 * pig * log(clamp(albedo.xyzx, float4(0.004), float4(1.0)));
                     }
 #endif
                     epi_on = 0;

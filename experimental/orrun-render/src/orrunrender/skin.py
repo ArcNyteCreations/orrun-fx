@@ -69,6 +69,9 @@ class SkinParams:
     oxygenation: float = 0.75
     epidermis_mm: float = 0.06
     scatter: float = 1.0
+    # an added pigment over the epidermis (0 none .. 1): what it lets through is the surface's colour (its tiles' or the
+    # material's albedo), reached by light that goes in and comes out again
+    pigment: float = 0.0
 
     def as_array(self) -> np.ndarray:
         return np.array([self.melanin, self.eumelanin, self.blood, self.oxygenation, self.epidermis_mm, self.scatter])
@@ -185,12 +188,13 @@ def epidermis_buffer() -> np.ndarray:
 
 def skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
     """Per-material biophysical skin parameters for the shaders (zeros = not skin): a = (melanin, eumelanin,
-    blood, oxygenation), b = (epidermis thickness in scene units, scatter multiplier, on)."""
+    blood, oxygenation), b = (epidermis thickness in scene units, scatter multiplier, on,
+    added pigment)."""
     a = np.zeros((max(len(skins), 1), 4), dtype=np.float32)
-    b = np.zeros((max(len(skins), 1), 3), dtype=np.float32)
+    b = np.zeros((max(len(skins), 1), 4), dtype=np.float32)
     for i, p in enumerate(skins):
         if p is None:
             continue
         a[i] = (p.melanin, p.eumelanin, p.blood, p.oxygenation)
-        b[i] = (p.epidermis_mm * 1e-3 / unit_scale, p.scatter, 1.0)
+        b[i] = (p.epidermis_mm * 1e-3 / unit_scale, p.scatter, 1.0, p.pigment)
     return a, b

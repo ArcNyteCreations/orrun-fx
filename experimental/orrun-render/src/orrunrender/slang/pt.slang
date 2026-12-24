@@ -609,6 +609,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             if (PT_SSS && sss_w > 0.0)
             {
                 bp = bssrdf_params(albedo, R.g_mat_sss_r[m].xyz, ska, skb);
+                float pig = R.g_mat_skb[m].w;  // an added pigment (SkinParams.pigment): half on the way in, half out
+                if (skb.z > 0.0 && pig > 0.0) bp.epi = bp.epi - 0.5 * pig * log(clamp(albedo, float3(0.004), float3(1.0)));
                 float3 aeff = bp.a * epidermis(bp, 1.0);
                 if (PT_LIVE && bounce >= 1 && RT.on == 1)
                 {

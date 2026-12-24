@@ -229,7 +229,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     a["g_mat_sss_r"] = _f4([m.subsurface_radius for m in ms])
     ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
     a["g_mat_ska"] = ska.astype(np.float32)
-    a["g_mat_skb"] = _f4(skb)
+    a["g_mat_skb"] = skb.astype(np.float32)
     tab = skin_mod.tables(us, getattr(scene, "skin_model", "layered"))
     # a = (baseline, eumelanin, pheomelanin, epidermis reduced scattering: 0 = the "absorbing" model)
     # b = (oxy-blood, deoxy-blood, dermis reduced scattering, how much of the epidermis scatters)
