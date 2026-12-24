@@ -486,7 +486,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "add_shape": "Adding a shape", "place_object": "Placing it", "transform_object": "Moving it", "duplicate_object": "Duplicating it",
+              "add_shape": "Adding a shape", "place_object": "Placing it", "transform_object": "Moving it", "duplicate_object": "Duplicating it", "combine_objects": "Cutting it",
               "remove_object": "Deleting it", "rename_object": "Renaming it", "object_look": "Changing its look", "object_collides": "Changing what it stops",
               "show_object": "Showing or hiding it", "activate_object": "Selecting it", "key_object": "Keying it", "build": "Updating the scene",
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
@@ -956,8 +956,12 @@ class MainWindow(QMainWindow):
         self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
         self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
+        self.cut_menu, self.join_menu, self.overlap_menu = (
+            self._combine_menu(*m) for m in (("Cut Hole With", "cut", "The picked shape loses what is inside another one"),
+                                             ("Join With", "join", "The picked shape and another one become one shape"),
+                                             ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
         self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, None, self.act_duplicate, self.act_rename, self.act_key,
-                                           self.act_delete, None, self.act_hide, self.act_show_all, None, self.act_props])
+                                           self.act_delete, None, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -4900,6 +4904,8 @@ class MainWindow(QMainWindow):
             *[Entry(f"Add {word.lower()}", "Shape", lambda k=k: self.add_shape(k), hint=tip) for k, word, _i, tip, _p, _u in self.SHAPES],
             Entry("Duplicate object", "Object", self.ops.duplicate, "Shift+D"),
             Entry("Rotate object", "Object", lambda: self.ops.start("turn"), "R"),
+            *(Entry(m.title(), "Object", lambda m=m: m.popup(QCursor.pos()), "", m.menuAction().toolTip())
+              for m in (self.cut_menu, self.join_menu, self.overlap_menu)),
             Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
             Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
@@ -5904,6 +5910,25 @@ class MainWindow(QMainWindow):
             self.outliner.clearSelection()
             it.setSelected(True)
             self.outliner.blockSignals(was)
+
+    def _combine_menu(self, title: str, how: str, tip: str) -> QMenu:
+        """Object > Cut Hole With and its two sisters: the other shapes of the scene, listed as it opens."""
+        m = QMenu(title, self)
+        m.menuAction().setToolTip(tip)
+
+        def fill() -> None:
+            m.clear()
+            others = self.ops.others()
+            for key, name in others:
+                m.addAction(name, lambda key=key: self.ops.combine(key, how))
+            if not others:
+                got = self.ops.current()
+                m.addAction("Pick a shape first" if got is None or not got[1] else
+                            "Add another shape first (Add > Shape)").setEnabled(False)  # fmt: skip
+
+        m.aboutToShow.connect(fill)
+        m.addAction("Pick a shape first").setEnabled(False)  # an empty menu does not open
+        return m
 
     def rename_selected(self) -> None:
         """F2: type a new name in the picked object's row."""
@@ -9424,7 +9449,7 @@ class MainWindow(QMainWindow):
 
     def _look_along(self, axis: str, sign: int) -> None:
         """A click on the axis ball: look at the scene from that end of the axis, as in Blender."""
-        cam = self.viewport.camera
+        cam, axis = self.viewport.camera, axis.lower()
         if axis == "z":
             cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
         else:

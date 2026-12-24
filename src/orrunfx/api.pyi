@@ -982,6 +982,15 @@ def duplicate_object(object: str, move: list | None = None) -> dict:
     [group: other; changes the scene (undoable)]
     """
 
+def combine_objects(object: str, other: str, how: str = 'cut') -> dict:
+    """
+    Cut one shape with another, or join them: ``how`` is "cut" (``object`` loses what is inside ``other``), "join" (they
+    become one) or "overlap" (only what is in both stays). ``object`` keeps its name, look and place; ``other`` becomes a part of
+    it, listed under it, and can still be moved. One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
 def remove_object(object: str) -> dict:
     """
     Delete an object: a simulated one, or a shape with every step that made it and that nothing else uses.

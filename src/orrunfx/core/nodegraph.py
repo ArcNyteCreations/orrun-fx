@@ -69,6 +69,7 @@ ADDED_PARAMS = {"field_transform": ("pivot",), "rigid_box": ("sound_material", "
                 "field_retopo": ("radial", "radial_axis"),
                 "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
                 "energy_surface": ("tinted",),
+                "instance_on_points": ("random_turn", "random_size", "seed", "point_size"),
                 "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")

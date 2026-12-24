@@ -1267,7 +1267,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (w, h)
-        if not self.shows_floor():  # the floor has the grid on it; without it the see-through one shows where it was
+        if not self.floor_seen():  # the floor has the grid on it; without it the see-through one shows where it was
             self._paint_grid()
         tank = self.scene.tank if self.scene is not None else None
         if tank is not None and self.show_tank:

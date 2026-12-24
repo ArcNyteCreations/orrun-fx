@@ -3386,6 +3386,9 @@
   ],
   "params": {
    "pick": -1,
+   "point_size": false,
+   "random_size": 0.0,
+   "random_turn": 0.0,
    "rotation": [
     0.0,
     0.0,
@@ -3396,6 +3399,7 @@
     1.0,
     1.0
    ],
+   "seed": 0,
    "together": false
   }
  },

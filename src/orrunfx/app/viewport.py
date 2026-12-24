@@ -732,6 +732,10 @@ class ViewportControls:
 
         return bool(RO.of(getattr(self.scene, "render", None))["floor"])
 
+    def floor_seen(self) -> bool:
+        """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""
+        return self.shows_floor() and float(self.camera.eye()[2]) > self.ground_height()
+
     def ground_height(self) -> float:
         tank = self.scene.tank if self.scene is not None else None
         return min(0.0, float(tank.lo[2])) - 1e-4 if tank is not None else 0.0
