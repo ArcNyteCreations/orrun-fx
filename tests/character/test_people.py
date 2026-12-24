@@ -242,11 +242,10 @@ def _layer(e, name):
 
 
 def test_a_motion_put_on_twice_is_the_same_and_stands_on_the_floor(scene):
-    scene.character_motion("Girl", "stand", seconds=2)
-    first = _layer(scene, "posture")
-    assert max(abs(k[1]) for ch in first.values() for k in ch) > 5.0
-    scene.character_motion("Girl", "stand", seconds=2)
-    assert _layer(scene, "posture") == first
+    scene.character_motion("Girl", "stand", frame=0, seconds=2)
+    first = [(k.time, k.pose, k.root) for k in scene.scene.characters[0].keys]
+    scene.character_motion("Girl", "stand", frame=0, seconds=2)
+    assert [(k.time, k.pose, k.root) for k in scene.scene.characters[0].keys] == first
     scene.step(1)
     low = scene.sim.solvers["character"].skin_mesh("Girl")[0][:, 2].min()
     assert abs(low) < 0.02

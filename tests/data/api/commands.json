@@ -1,5 +1,5 @@
 {
- "api": "1.26",
+ "api": "1.27",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1228,9 +1228,23 @@
    "target": "required"
   },
   "character_motion": {
+   "blend": "optional",
    "frame": "optional",
+   "in_place": "optional",
+   "mirror": "optional",
    "motion": "optional",
    "name": "required",
+   "reverse": "optional",
+   "seconds": "optional",
+   "speed": "optional"
+  },
+  "character_pose": {
+   "amount": "optional",
+   "frame": "optional",
+   "mirror": "optional",
+   "name": "required",
+   "part": "optional",
+   "pose": "optional",
    "seconds": "optional"
   },
   "character_presets": {},
@@ -1245,11 +1259,23 @@
    "voice": "optional",
    "volume": "optional"
   },
+  "character_sit_on": {
+   "facing": "optional",
+   "frame": "optional",
+   "gait": "optional",
+   "name": "required",
+   "seat": "required",
+   "seconds": "optional"
+  },
   "character_skin": {
    "frame": "optional",
    "name": "required"
   },
   "character_sliders": {
+   "name": "required"
+  },
+  "character_stand_up": {
+   "frame": "optional",
    "name": "required"
   },
   "character_stop_saying": {
@@ -1258,6 +1284,21 @@
   },
   "character_tiers": {
    "name": "optional"
+  },
+  "character_turn_to": {
+   "frame": "optional",
+   "name": "required",
+   "target": "required"
+  },
+  "character_walk_to": {
+   "distance": "optional",
+   "facing": "optional",
+   "frame": "optional",
+   "gait": "optional",
+   "name": "required",
+   "speed": "optional",
+   "target": "required",
+   "via": "optional"
   },
   "clear_animation": {
    "component": "optional",
@@ -2304,6 +2345,7 @@
    "frame": "optional"
   },
   "list_character_motions": {},
+  "list_character_poses": {},
   "list_effects": {},
   "list_face_expressions": {},
   "list_fastener_styles": {},
