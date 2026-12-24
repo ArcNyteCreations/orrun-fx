@@ -101,10 +101,14 @@ class _Set:
             self.shown.append(out)
         return out
 
-    def copies(self, name: str, of: str, **params: Any) -> str:
-        """Copies of a dressed shape, shown."""
-        self.node(name, "copies_array", **params)
-        self.wire(f"{of}.geometry {name}.things")
+    def copies(self, name: str, of: str, at=None, turn: float = 0.0, **params: Any) -> str:
+        """Copies of a dressed shape, shown. Copies turn and scale about the zero point, so a shape made there is copied first and
+        the row put in its place (``at``) after."""
+        row = self.node(name if at is None else f"{name}_row", "copies_array", **params)
+        self.wire(f"{of}.geometry {row}.things")
+        if at is not None:
+            self.node(name, "transform_geometry", translate=list(at), rotate=[0.0, 0.0, turn])
+            self.wire(f"{row}.geometry {name}.geometry")
         self.shown.append(name)
         return name
 
@@ -114,11 +118,10 @@ class _Set:
             self.node("everything", "merge_geometry")
             self.node("everything_shown", "effect_output")
             self.wire(*(f"{s}.geometry everything.geometry" for s in self.shown), "everything.geometry everything_shown.geometry")
-        pos = _laid_out(self.nodes, self.wires)
 
         def change(g):
             for n, (type_, params) in self.nodes.items():
-                g.add_node(type_, n, params, pos=pos[n])
+                g.add_node(type_, n, params, pos=[0.0, 0.0])
             for w in self.wires:
                 (a, out), (b, into) = (x.split(".") for x in w.split())
                 g.connect(a, out, b, into)
@@ -132,8 +135,7 @@ def _laid_out(nodes: dict, wires: list[str]) -> dict[str, list[float]]:
     goes: dict[str, list[str]] = {n: [] for n in nodes}
     for w in wires:
         a, b = (x.split(".")[0] for x in w.split())
-        if b in goes and a in goes:
-            goes[a].append(b)
+        goes[a].append(b)
     depth: dict[str, int] = {}
 
     def far(n: str) -> int:
@@ -169,6 +171,8 @@ def _shot(e: Engine, eye, target, fov: float, look: Look, spp: int = 256) -> Non
 
 
 def _done(e: Engine) -> Scene:
+    g = e.scene.graph
+    e.set_node_layout(_laid_out(g["nodes"], [f"{ln['from']}.{ln['out']} {ln['to']}.{ln['in']}" for ln in g["links"]]))
     return e.scene
 
 
@@ -183,7 +187,7 @@ def _land(e: Engine, preset: str, size: float, cell: float, fine: float) -> None
 def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
     """A lip above a high valley just after sunrise: peaks behind, mist lying in the valley, spruces and boulders close by."""
     e = _start(seed, device)
-    eye, target = (553.0, 100.0, 202.7), (400.0, 100.0, 199.5)
+    eye, target = (553.0, 100.0, 203.7), (400.0, 100.0, 199.5)
     _shot(e, eye, target, 54.0, Look(
         exposure=-2.6, world=World(kind="sky", sun_elevation=9.0, sun_rotation=205.0, altitude=1800.0, aerosol=1.4),
         atmosphere=Atmosphere(visibility=2600.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=22.0, base=184.0, noise=0.35, noise_scale=90.0,
@@ -230,10 +234,10 @@ def cottage_interior(spacing: float | None = None, seed: int = 0, device: str | 
     k.dress(k.box("chimney", (0.5, 1.4, 1.25), (2.2, 0.55, 1.9), 0.03), plaster)
     k.dress(k.box("mantel", (0.85, 1.9, 0.12), (2.03, 0.55, 1.34), 0.015), dark_oak)
     k.dress(k.box("hearth_slab", (0.55, 1.8, 0.07), (1.6, 0.55, 0.05), 0.02), stone)
-    log = k.dress(k.rod("log", 0.055, 0.62, (1.95, 0.55, 0.16), (90.0, 0.0, 0.0), 0.01), dark_oak, show=False)
-    k.copies("logs", log, count=3, move=[0.09, 0.0, 0.035], vary_turn=[6.0, 0.0, 22.0], seed=4)
-    ember = k.dress(k.node("ember", "sphere_mesh", radius=0.035, center=[1.86, 0.35, 0.12]), k.glowing("ember_glow", (1.0, 0.25, 0.04), 30.0), show=False)
-    k.copies("embers", ember, count=14, move=[0.012, 0.03, 0.0], vary_move=[0.08, 0.03, 0.02], vary_scale=0.6, seed=9)
+    log = k.dress(k.rod("log", 0.055, 0.62, (0.0, 0.0, 0.0), (90.0, 0.0, 0.0), 0.01), dark_oak, show=False)
+    k.copies("logs", log, at=(1.88, 0.55, 0.15), count=3, move=[0.09, 0.0, 0.035], vary_turn=[6.0, 0.0, 22.0], seed=4)
+    ember = k.dress(k.node("ember", "sphere_mesh", radius=0.035, center=[0.0, 0.0, 0.0]), k.glowing("ember_glow", (1.0, 0.25, 0.04), 30.0), show=False)
+    k.copies("embers", ember, at=(1.84, 0.33, 0.11), count=14, move=[0.012, 0.03, 0.0], vary_move=[0.08, 0.03, 0.02], vary_scale=0.6, seed=9)
     # the table by the window, laid
     k.dress(k.box("table_top", (1.5, 0.8, 0.055), (0.15, 1.1, 0.755), 0.012), pale)
     leg = k.dress(k.box("table_leg", (0.075, 0.075, 0.7), (-0.5, 0.8, 0.38), 0.01), pale, show=False)
@@ -321,8 +325,8 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     k.node("break_left", "field_sphere", radius=2.5, center=[x0 - 4.2, y0 + 13.6, z0 + 5.2])
     k.node("break_right", "field_sphere", radius=1.7, center=[x0 + 3.9, y0 + 14.0, z0 + 5.4])
     k.dress(k.mesh(k.cut("end_wall", "wall_block", "arch_door", "arch_round", "break_left", "break_right"), 200), stone)
-    slab = k.dress(k.box("slab", (1.3, 1.3, 0.22), (x0 - 1.4, y0 - 1.2, z0 - 0.02), 0.03), stone, show=False)
-    k.copies("paving", slab, layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[2.5, 2.5, 5.0], seed=8)
+    slab = k.dress(k.box("slab", (1.3, 1.3, 0.22), (0.0, 0.0, 0.0), 0.03), stone, show=False)
+    k.copies("paving", slab, at=(x0 - 1.4, y0 - 1.2, z0 - 0.07), layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[1.6, 1.6, 5.0], seed=8)
     k.put(e, "raise the ruin")
     _shot(e, (x0 + 0.6, y0 - 7.2, z0 + 1.65), (x0 - 0.1, y0 + 6.0, z0 + 2.15), 58.0, Look(
         exposure=-2.7, world=World(kind="sky", sun_elevation=14.0, sun_rotation=38.0, aerosol=1.6),
@@ -397,28 +401,28 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     e, k = _start(seed, device), _Set()
     rock = k.stuff("cave_rock", (0.1, 0.085, 0.07), (0.27, 0.235, 0.195), scale=0.9, roughness=0.72, bump=0.09, vary=0.15, detail=10.0)
     # the rock, and the rooms cut out of it, run together
-    k.node("rock_mass", "field_box", size=[25.0, 30.0, 14.0], center=[0.0, 3.0, 3.5], corner_radius=0.5)
-    for name, r, c in (("hall", 6.6, (0.0, 4.5, 1.6)), ("near_hall", 4.3, (-0.6, -3.6, 1.2)), ("side_hall", 4.0, (5.4, 7.0, 0.8)), ("back_hall", 3.4, (-4.6, 11.0, 0.9))):
+    k.node("rock_mass", "field_box", size=[27.0, 34.0, 14.0], center=[0.0, 4.5, 3.5], corner_radius=0.5)
+    for name, r, c in (("hall", 7.4, (0.0, 6.0, 0.9)), ("near_hall", 4.6, (-0.6, -3.4, 1.0)), ("side_hall", 4.4, (6.0, 9.5, 0.6)), ("back_hall", 4.0, (-5.0, 13.5, 0.7))):
         k.node(name, "field_sphere", radius=r, center=list(c))
     k.cut("rooms", "hall", "near_hall", "side_hall", "back_hall", mode="union", seam="smooth", radius=1.6)
-    k.node("floor_level", "field_box", size=[26.0, 31.0, 12.0], center=[0.0, 3.0, 5.6])
+    k.node("floor_level", "field_box", size=[28.0, 35.0, 12.0], center=[0.0, 4.5, 5.6])
     k.cut("rooms_flat", "rooms", "floor_level", mode="intersect", seam="smooth", radius=0.7)
-    k.node("roof_hole", "field_cylinder", radius=1.5, height=9.0, center=[0.6, 5.6, 9.5], edge_radius=0.3)
-    k.node("pool_bed", "field_sphere", radius=3.6, center=[-1.9, 3.6, 2.6])
+    k.node("roof_hole", "field_cylinder", radius=1.7, height=9.0, center=[0.6, 7.4, 10.0], edge_radius=0.3)
+    k.node("pool_bed", "field_sphere", radius=5.4, center=[-2.2, 4.2, 3.9])
     k.cut("hollow", "rooms_flat", "roof_hole", "pool_bed", mode="union", seam="smooth", radius=0.8)
     k.mesh(k.cut("cavern", "rock_mass", "hollow"), 288)
     # broken rock: big bulges and small ones, as real shape
     k.node("rock_place", "value_position")
-    k.node("bulges", "value_noise", scale=0.33, detail=8.0, roughness=0.58, distortion=0.5)
+    k.node("bulges", "value_noise", scale=0.3, detail=6.0, roughness=0.5, distortion=0.3)
     k.node("bulges_even", "value_vector_math", operation="subtract", b=[0.5, 0.5, 0.5])
-    k.node("bulges_size", "value_vector_math", operation="scale", scale=2.6)
+    k.node("bulges_size", "value_vector_math", operation="multiply", b=[2.4, 2.4, 1.3])
     k.node("cavern_rough", "value_position_set")
     k.wire("rock_place.position bulges.at", "bulges.colour bulges_even.a", "bulges_even.value bulges_size.a", "bulges_size.value cavern_rough.offset",
            "cavern_mesh.geometry cavern_rough.geometry")
     k.dress("cavern_rough", rock, "cavern_look")
     # stalactites: cones whose tops are lost in the roof, so each comes out as far as the roof there lets it
     k.node("stalactite", "field_cone", bottom_radius=0.025, top_radius=0.42, height=4.6, center=[0.0, 0.0, 2.3])
-    k.node("stalactite_rings", "field_displace", pattern="ripples", amplitude=0.02, scale=0.22)
+    k.node("stalactite_rings", "field_displace", pattern="bumps", amplitude=0.018, scale=0.14)
     k.wire("stalactite.field stalactite_rings.field")
     cone = k.dress(k.mesh("stalactite_rings", 128), rock, "stalactite_look", show=False)
     for i, (x, y, z, n) in enumerate(((-4.2, 3.2, 4.9, 6), (-3.4, 7.4, 5.3, 7), (1.8, 9.2, 4.7, 5), (-2.4, -0.6, 4.7, 4))):
@@ -426,7 +430,7 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
         k.node(f"stalactites_{i + 1}", "transform_geometry", translate=[x, y, z])
         k.wire(f"{cone}.geometry stalactites_{i + 1}_row.things", f"stalactites_{i + 1}_row.geometry stalactites_{i + 1}.geometry")
         k.shown.append(f"stalactites_{i + 1}")
-    k.node("pool", "grid", size=[8.0, 8.0, 0.0], rows=2, columns=2, center=[-1.9, 3.6, -0.62])
+    k.node("pool", "grid", size=[11.0, 11.0, 0.0], rows=2, columns=2, center=[-2.2, 4.2, -0.6])
     k.node("pool_place", "look_place")
     k.node("ripples", "value_noise", scale=2.2, detail=3.0)
     k.node("ripple_relief", "look_bump", distance=0.004, strength=0.5)
@@ -436,18 +440,18 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     k.put(e, "hollow out the cave")
     # boulders under the hole, shown with their own surface
     e.create_node("rock_preset", "boulders", {"preset": "mossy_boulder", "count": 5, "variants": 4, "spread": 2.4, "scale": 0.8, "seed": 4}, pos=[0.0, -260.0])
-    e.create_node("field_transform", "boulders_placed", {"translate": [1.9, 5.4, -0.75]}, pos=[240.0, -260.0])
+    e.create_node("field_transform", "boulders_placed", {"translate": [1.9, 7.2, -0.75]}, pos=[240.0, -260.0])
     e.connect("boulders", "field", "boulders_placed", "field")
     e.set_node_flag("boulders_placed", "display", True)
     lights = [
-        _light("daylight", "spot", (2.3, 7.6, 15.5), (0.9, 5.2, -0.4), 9000.0, 0.35, (1.0, 0.94, 0.82), spot_angle=26.0, spot_blend=0.3, volume=1.6),
-        _light("sky_through_the_hole", "area", (0.6, 5.6, 8.6), (0.6, 5.6, 0.0), 260.0, 2.4, (0.62, 0.8, 1.0), shape="disk", camera=False, volume=0.4),
+        _light("daylight", "spot", (2.3, 9.6, 15.5), (0.9, 7.0, -0.4), 9000.0, 0.35, (1.0, 0.94, 0.82), spot_angle=26.0, spot_blend=0.3, volume=1.6),
+        _light("sky_through_the_hole", "area", (0.6, 7.4, 9.0), (0.6, 7.4, 0.0), 260.0, 2.4, (0.62, 0.8, 1.0), shape="disk", camera=False, volume=0.4),
         _light("from_the_entrance", "area", (-1.4, -6.6, 2.4), (0.0, 4.0, 1.0), 55.0, 2.4, (0.6, 0.76, 1.0), camera=False, volume=0.0),
     ]
-    _shot(e, (-1.6, -5.2, 1.35), (0.35, 5.0, 1.75), 64.0, Look(
+    _shot(e, (-1.4, -5.0, 1.4), (0.3, 6.0, 2.5), 70.0, Look(
         exposure=0.4, lights=lights, world=World(kind="const", color=(0.002, 0.003, 0.004)),
         atmosphere=Atmosphere(visibility=75.0, color=(0.93, 0.95, 0.95), anisotropy=0.55, noise=0.3, noise_scale=2.0,
-                              lo=(-9.0, -8.0, -1.2), hi=(11.0, 15.0, 9.0))), spp=512)
+                              lo=(-10.0, -8.0, -1.4), hi=(11.0, 18.0, 10.0))), spp=512)
     return _done(e)
 
 
