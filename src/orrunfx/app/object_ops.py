@@ -184,13 +184,15 @@ class ObjectOps(QObject, Picks):
         w, v = self.win, self.win.viewport
         self.key_, self.shape = got
         sc = w.engine.scene
-        if travel and not self.shape and got[0] not in {x.name for x in (*sc.animated_boxes, *sc.characters)}:
-            w.notice(f"{self.label(got[0])} is simulated, so the simulation decides where it goes. Push it with Add > Force, or move a "
+        many = self.several()
+        led = set(sc.object_names()) - {x.name for x in (*sc.animated_boxes, *sc.characters)}
+        stuck = next((k for k in (many or [got[0]]) if k in led), None) if travel else None
+        if stuck is not None:
+            w.notice(f"{self.label(stuck)} is simulated, so the simulation decides where it goes. Push it with Add > Force, or move a "
                      "shape instead", 6000)  # fmt: skip
             return False
         w.stop()
         self.frame = float(w.slider.value())
-        many = self.several()
         self.many = many if len(many) > 1 else []
         self.about: np.ndarray | None = None  # the point several turn about (None: each its own middle)
         try:
@@ -303,7 +305,7 @@ class ObjectOps(QObject, Picks):
         d, R, s, text = self.amounts()
         self.now = (d, R, s)
         typed = f"   [{self.typed}]" if self.typed else ""
-        word = f"Pick where {self.label(self.key_)} goes" if self.travel else f"{WORDS[self.kind]} {self._who()}"
+        word = f"Pick where {self._who()} {'go' if self.many else 'goes'}" if self.travel else f"{WORDS[self.kind]} {self._who()}"
         w.notice(f"{word}   {text}{typed}   ·   click or Return keeps it, Esc or right-click "
                  "cancels, X Y Z an axis, digits an amount", 600000)  # fmt: skip
         if self.many:
@@ -364,7 +366,7 @@ class ObjectOps(QObject, Picks):
             self.win.notice("Nothing changed", 1500)
             return
         if travel:
-            self._send_off(key, d)
+            self._send_off([key], d)
             return
         if kind == "move" and not self.shape:
             self.win.viewport.on_move(key, [float(x) for x in d])
@@ -374,23 +376,11 @@ class ObjectOps(QObject, Picks):
         self.win._graph_edit("transform_object", object=key, pivot=[float(x) for x in self.pivot], frame=self.frame, **args)
         self.win.notice(f"{ {'move': 'Moved', 'turn': 'Rotated', 'scale': 'Scaled'}[kind]} {self.label(key)}", 2500)
 
-    def _send_off(self, key: str, d) -> None:
-        """The place was picked: it goes there from the frame on screen; one that has a move already goes there instead."""
-        from ..core import move_nodes as M
-        from .move_view import carrier
-
-        w = self.win
-        move = carrier(w, key) if self.shape else None
-        place = self.pivot + d
-        if move is not None:  # the place is meant without what the floating up and down adds on this frame
-            p, fps = w._values_now(move, w.engine.get_node(move)["params"]), w.engine.scene.settings.fps
-            place = place - (M.at(p, self.frame, fps)[1] - M.at({**p, "bob": 0.0}, self.frame, fps)[1])
-        args: dict = {"to": [round(float(x), 6) for x in place]} if self.shape else {"by": [float(x) for x in d]}
-        if move is None:
-            args |= {"start_frame": self.frame, "seconds": 2.0}
-        w._graph_edit("animate_move", name=key, **args)
-        w.notice(f"{self.label(key)} goes there. Play shows it; its time and easing are in the sidebar, and the dots on its way can be "
-                 "dragged", 8000)  # fmt: skip
+    def _send_off(self, keys: list[str], d) -> None:
+        """The place was picked: they go there from the frame on screen; one that has a move already goes there instead."""
+        self.win._graph_edit("animate_objects", objects=keys, by=[round(float(x), 6) for x in d], frame=self.frame)
+        who = f"{len(keys)} objects go" if len(keys) > 1 else f"{self.label(keys[0])} goes"
+        self.win.notice(f"{who} there. Play shows it; the time and easing are in the sidebar, and the dots on the way can be dragged", 8000)
 
     @staticmethod
     def _args(kind: str, d, R, s) -> dict:
@@ -407,11 +397,14 @@ class ObjectOps(QObject, Picks):
             self.cancel()
             self.win.notice(str(e), 6000)
             return
-        kind, keys, about = self.kind, self.many, self.about
+        kind, keys, about, travel = self.kind, self.many, self.about, self.travel
         self._end()
         if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
             self.win._refresh_flags()
             self.win.notice("Nothing changed", 1500)
+            return
+        if travel:
+            self._send_off(keys, d)
             return
         self.win._graph_edit("transform_objects", objects=keys, pivot="own" if about is None else [float(x) for x in about], frame=self.frame,
                              **self._args(kind, d, R, s))

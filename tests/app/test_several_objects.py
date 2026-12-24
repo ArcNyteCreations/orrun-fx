@@ -228,3 +228,21 @@ def test_the_sidebar_changes_one_stretch(app, w):
     settle(app, w)
     assert [c["frame"] for c in w.engine.object_attachment(a, 20)["changes"]] == [None, 12.0]
     assert w.engine.object_attachment(a, 20)["takes"] == [True, False, True]
+
+
+def test_several_go_from_here_to_there(app, w):
+    a, b = two(app, w)
+    key(w, Qt.Key_A)
+    settle(app, w)
+    was = middle(w, a), middle(w, b)
+    n = len(w.engine.get_history()["undo"])
+    assert w.ops.start("move", travel=True)
+    key(w, Qt.Key_Y)
+    type_(w, "2")
+    key(w, Qt.Key_Return)
+    settle(app, w)
+    end = 2 * w.engine.scene.settings.fps
+    for k, m in zip((a, b), was, strict=True):
+        assert np.allclose(w.engine.object_middle(k, 0), m, atol=1e-3), "nothing jumps"
+        assert np.allclose(w.engine.object_middle(k, end), m + [0, 2, 0], atol=1e-3)
+    assert len(w.engine.get_history()["undo"]) == n + 1
