@@ -32,7 +32,7 @@ order or shortening a card never renders a frame again.
 4. Titles, texts over the picture, subtitles (typed, from an .srt or .vtt file, from what characters say; burned in, and as a file).
 5. Sound: scene lines, videos' own sound, music and effects; fades, music that gives way to speech, loudness.
 6. One video out, or numbered pictures and a WAV.
-7. The strip of cards in the app, on the new layout, once the UI rebuild is on main.
+7. The strip of cards in the app: a window of its own (Render > Story), so it doesn't depend on the layout being rebuilt meanwhile.
 
 ## Blender's settings (video sequencer, read from Blender 5.3.1 itself) and ours
 
@@ -53,7 +53,7 @@ order or shortening a card never renders a frame again.
 | Proxies, prefetch, cache | done differently: drafts, and kept frames |
 | Output: format, codec, quality, key frames, 10 bits, sound | done: the render settings' own file options |
 | Ripple insert and delete, gaps | cards always close up; an empty title card is a gap |
-| Waveforms, thumbnails, markers in the strip | with the strip: pictures and waveforms; card names in place of markers |
+| Waveforms, thumbnails, markers in the strip | done: pictures and waveforms; card names in place of markers |
 
 What is not here, on purpose (compositing stays in Blender, Arc's choice): blend modes between strips, add/subtract/multiply/colour
 mix, alpha over and under, glow, gaussian blur, masks, compositor strips, adjustment layers, mask modifiers, the tone map modifier
@@ -68,6 +68,7 @@ What does less than Blender, to be said in the guide:
 | Equalizer | Three bands, not a drawn curve. |
 | Metas | No groups of cards; a finished story is a video, which can be a card in another one. |
 | Multicam strip | A scene card has a camera, and cameras cut inside a scene. |
+| Selecting several | The window moves and changes one thing at a time. |
 | 3D pairs | The left eye. |
 | Deinterlace, older containers (AVI, DV, Ogg, MPEG-1/2, Flash), surround sound | not built |
 

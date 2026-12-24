@@ -2405,6 +2405,86 @@ def _test_bodies() -> tuple[str, str]:
     return _BODIES[0]
 
 
+_STORY: list[Path] = []
+
+
+def _story_files() -> Path:
+    """A folder with a picture and a sound, written once per run."""
+    if not _STORY:
+        from orrunfx.audio import wav
+        from orrunfx.render import picture
+
+        d = Path(tempfile.mkdtemp(prefix="monkey-story-"))
+        picture.write_png(d / "a.png", np.full((36, 64, 3), 120, np.uint8))
+        wav.write(d / "tone.wav", 0.2 * np.sin(np.arange(24_000) * 0.05))
+        _STORY.append(d)
+    return _STORY[0]
+
+
+def a_story(r, w):
+    """Render > Story: cards, texts and sounds by path (no dialogs), drags on the strip, settings, playing, undo, a film started and
+    stopped, while the rest of the app goes on."""
+    if w.story_window is None or not w.story_window.isVisible():
+        w.act_story.trigger()
+        w.story_window.sound.play = lambda *a: None
+    s, d = w.story_window, _story_files()
+    if s.editor.path is None:
+        s.save_as(str(d / f"film{r.randrange(10**9)}"))
+        s.do(s.editor.settings, width=64, height=36)
+        return
+    op = r.choice(["add", "title", "text", "subtitle", "sound", "drag", "drag", "drag", "pick", "wheel", "setting", "typed", "key", "play", "undo", "redo",
+                   "cut", "copy", "remove", "scrub", "scene", "film", "shots", "new", "fit", "close"])  # fmt: skip
+    if op in ("add", "title", "scene") and len(s.now.cards) > 12:
+        op = "remove"
+    if op == "add":
+        s.add_files([str(d / "a.png")])
+    elif op == "sound" and len(s.now.sounds) < 6:
+        s.add_files([str(d / "tone.wav")])
+    elif op in ("title", "text", "subtitle"):
+        {"title": s.add_title, "text": s.add_text, "subtitle": s.add_subtitle}[op]()
+    elif op == "scene":
+        s.scene_btn.click()
+    elif op == "drag":
+        a, b = rand_point(r, s.strip), rand_point(r, s.strip)
+        if s.strip.boxes and r.random() < 0.8:
+            box = s.strip.box_rect(r.choice(s.strip.boxes))
+            a = QPoint(int(r.choice([box.left() + 1, box.center().x(), box.right() - 1])), int(box.center().y()))
+            b = QPoint(a.x() + r.randint(-300, 300), a.y())
+        QTest.mousePress(s.strip, Qt.LeftButton, pos=a)
+        QTest.mouseMove(s.strip, b)
+        QTest.mouseRelease(s.strip, Qt.LeftButton, pos=b)
+    elif op == "wheel":
+        s.zoom(r.choice([0.5, 0.8, 1.25, 3.0]), r.random() * s.strip.width())
+    elif op == "pick":
+        s.pick(r.choice([b.id for b in s.strip.boxes] + [""]))
+    elif op == "setting" and s.form is not None:
+        k = r.choice([k for k, o in s.form.options.items() if k not in ("width", "height", "output", "video_codec")])
+        o = s.form.options[k].spec
+        v = r.choice(list(o.choices)) if o.choices else r.random() < 0.5 if o.toggle else r.choice(["", "x", "#ff8800"]) if o.text else r.uniform(o.soft_min, o.soft_max)
+        s.form._set(k, int(v) if o.integer else v)
+    elif op == "typed" and s.words is not None:
+        s.words.setPlainText(r.choice(["", "Hello", "Two\nlines", "[b]x"]))
+    elif op == "key":
+        QTest.keyClick(s, r.choice([Qt.Key_Space, Qt.Key_Left, Qt.Key_Right, Qt.Key_S, Qt.Key_Delete, Qt.Key_Home, Qt.Key_Escape]))
+    elif op == "play":
+        s.story_play_btn.click()
+    elif op in ("undo", "redo"):
+        (s.story_undo_btn if op == "undo" else s.story_redo_btn).click()
+    elif op in ("cut", "copy", "remove", "fit"):
+        getattr(s, op)()
+    elif op == "scrub":
+        s.scrub(r.uniform(-1.0, s.lay.seconds + 1.0))
+    elif op in ("film", "shots"):
+        if s.job is not None:
+            s.stop_btn.click()
+        elif s.lay.seconds < 30.0:
+            (s.film_btn if op == "film" else s.shots_btn).click()
+    elif op == "new" and r.random() < 0.2:
+        s.new()
+    elif op == "close":
+        s.close()
+
+
 def a_match_points(r, w):
     """File > Match Points: start a match by path (no dialogs), then place, drag, remove and pick points, turn and
     zoom the bodies, undo, set a height, check, and close, while the rest of the app goes on."""
@@ -2476,6 +2556,7 @@ ACTIONS = [
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
+ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
