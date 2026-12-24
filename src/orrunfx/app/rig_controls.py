@@ -409,7 +409,8 @@ class RigControls:
         mesh = self.flesh.mesh
         vp = self.w.viewport
         if mesh is not None:
-            vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose", "hair": mesh.get("hair")}}
+            vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose", "hair": mesh.get("hair"),
+                                              "outfit": mesh.get("outfit")}}
         self._set_ghost_meshes(self.flesh.ghosts if self.onion else [])
         vp.update()
 
@@ -1090,9 +1091,10 @@ class LiveFlesh:
             self.ms = ms
             self.mesh = {"points": _placed(pts, self.position, act_at, root), "triangles": tris}
             if act_at[0] is not None:
-                from ..solvers.character import live_head
+                from ..solvers.character import live_head, live_outfit
 
                 self.mesh["points"], self.mesh["hair"] = live_head(act_at[0], act_at[1], euler, self.mesh["points"], root)
+                self.mesh["outfit"] = live_outfit(act_at[0], act_at[1], euler, root)
             self.done, self.done_at = n, time.perf_counter()
             if not self._emit():
                 return

@@ -114,6 +114,27 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     return points, hairdo.Mover(got, ch.skeleton.bind[head], still=True).pose(world[head], points - at, ch.body.points, at).segments()
 
 
+def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray] | None:
+    """The outfit in a pose shown live: (its pieces as the viewports' cloth, the skin points hidden under it), or None.
+    ``root`` as in ``live_head``."""
+    from splatchar.flesh.pose import world_from_spec
+
+    from ..character import wardrobe
+
+    if not c.outfit:
+        return None
+    try:
+        outfit = wardrobe.make(c.package, c.outfit)
+    except (OSError, ValueError, KeyError):  # the cooked frame says why
+        return None
+    if outfit is None:
+        return None
+    world, root = world_from_spec(load_character(c), euler), root_at(c, t) if root is None else root
+    if root is not None:
+        world = np.einsum("ab,jbc->jac", root_matrix(root), world)
+    return outfit.pose(world, np.asarray(c.position, float)).cloth(c.name), outfit.hidden
+
+
 def first_boxes(scene: Scene, origin) -> np.ndarray:
     """(n, 10) centre, turn (xyzw) and half size of the scene's boxes when the shot starts, seen from ``origin``: the
     MOST_BOXES nearest."""

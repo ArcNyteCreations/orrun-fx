@@ -263,3 +263,20 @@ def test_older_scenes_open_undressed():
     assert e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format36-character-before-outfits.orrun"))["upgraded"]
     c = _who(e, "hero")
     assert c.outfit == {} and H.settings_of(c.hairstyle)["style"] == "bob"
+
+
+def test_clothes_come_along_in_a_live_pose(people):
+    """What the Pose tool and the playblast draw is what the cooked frame draws."""
+    from orrunfx.solvers.character import live_outfit, pose_at
+
+    e = Engine()
+    e.create_object("character", "Kid", package=people["Kid"], tier="far", output="mesh", position=[0.5, 0.0, 0.0])
+    e.character_outfit("Kid", "villager")
+    e.character_motion("Kid", "stand", seconds=1)
+    e.step(5)
+    c, so = e.scene.characters[0], e.sim.solvers["character"]
+    pieces, hidden = live_outfit(c, 5 / 24, pose_at(c, 5 / 24))
+    cooked = so.outfit("Kid").cloth("Kid")
+    assert list(pieces) == list(cooked) and hidden.any()
+    for n, p in pieces.items():
+        assert np.abs(p["points"] - cooked[n]["points"]).max() < 2e-3, n

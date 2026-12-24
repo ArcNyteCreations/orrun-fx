@@ -84,7 +84,7 @@ def _dress(entry: dict, name: str, solver) -> None:
     if entry["mesh"] is not None:
         entry["hidden"] = now.outfit.hidden
         tris, look = entry["mesh"]["triangles"], entry.get("look")
-        entry["mesh"]["triangles"] = _shown(tris if look is None else look.live(tris), entry["hidden"])
+        entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), entry["hidden"])
 
 
 def outfits(characters: dict[str, dict]) -> dict[str, dict]:
@@ -92,7 +92,7 @@ def outfits(characters: dict[str, dict]) -> dict[str, dict]:
     return {k: v for c in characters.values() for k, v in (c.get("outfit") or {}).items()}
 
 
-def _shown(tris: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+def shown_triangles(tris: np.ndarray, hidden: np.ndarray) -> np.ndarray:
     """The triangles with a point that isn't hidden; the same array each frame (the viewports keep what they made of it)."""
     key = (tris.shape, hash(tris.tobytes()), hash(hidden.tobytes()))
     if key not in _SHOWN:

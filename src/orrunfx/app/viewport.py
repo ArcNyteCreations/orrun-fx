@@ -21,6 +21,7 @@ from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPe
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
+from ..core.character_view import shown_triangles
 from . import cloth_view as ClothV
 from . import object_marks as MK
 from . import shader_check as SC
@@ -584,6 +585,10 @@ class ViewportControls:
         if live:  # only the mesh: a cooked entry keeps its surfels
             chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
+            for n, c in live.items():
+                if c.get("outfit"):  # the skin under the clothes isn't drawn
+                    mesh = c["mesh"]
+                    chars[n]["mesh"] = {**mesh, "triangles": shown_triangles(mesh["triangles"], c["outfit"][1])}
         return {n: c for n, c in chars.items() if n not in self.unseen}
 
     def hair_lines(self) -> list:
@@ -642,6 +647,11 @@ class ViewportControls:
     def cloth(self) -> dict:
         snap = self.snapshot
         cloth = snap.cloth if snap is not None and getattr(snap, "cloth", None) else {}
+        live = {n: c for n, c in (getattr(self, "live_characters", None) or {}).items() if c.get("outfit")}
+        if live:  # posed live: the clothes come along
+            cloth = {n: c for n, c in cloth.items() if c.get("of") not in live}
+            for c in live.values():
+                cloth |= c["outfit"][0]
         return {n: c for n, c in cloth.items() if n not in self.unseen and c.get("of") not in self.unseen}
 
     def set_display(self, what: str, on: bool) -> None:
