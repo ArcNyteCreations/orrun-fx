@@ -32,6 +32,8 @@ def made(place: Place, level: str, age=0.0, cause="time", seed=1, keep=(), fine=
     if cache is not None and key in cache:
         return cache[key]
     b = build(d, level, wear(d, age, cause, seed, keep) if age > 0 else None, furnish, fine)
+    b.cloths()  # joined here once: an opened copy of the building shares them
+    b.sheets = []
     if cache is not None:
         cache[key] = b
     return b
