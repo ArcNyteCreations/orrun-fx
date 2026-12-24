@@ -116,6 +116,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
                 store = bake(still, VIEW_CELLS, True)
         shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
                                        store=store if parts is None else None, parts=parts, matrix=matrix,
+                                       near=O.field_near(engine, live.node, shot.frame) if matrix is not None and engine is not None else None,
                                        colour=display_colour(viewport)))
     else:
         m = getattr(viewport, "overlay_display", None)

@@ -58,6 +58,7 @@ class FieldItem:
     roughness: float | None = None
     look: str = ""  # a look made of nodes (core/looks.py dump)
     matrix: Any = None  # (4, 4) where the store stands, for a field that moves as a whole (core/move_nodes.py)
+    near: tuple | None = None  # its matrices a frame before and a frame after, for motion blur
 
 
 @dataclass
@@ -1170,14 +1171,18 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
         # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
-    if shutter <= 0.0 or (prev_snap is None and next_snap is None):
+    carried = any(f.near is not None for f in shot.fields)  # what Move carries moves without a simulation too
+    if shutter <= 0.0 or (prev_snap is None and next_snap is None and not carried):
         return scene, notes
     sides = []
     for snap, df in ((prev_snap, -1), (next_snap, 1)):
-        if snap is None:
+        if snap is None and carried:
+            snap = shot.snap
+        elif snap is None:
             sides.append(None)
             continue
-        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
+        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap) if snap is not None else None,
+                                    fields=[replace(f, matrix=f.near[(df + 1) // 2]) if f.near is not None else f for f in shot.fields], frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
@@ -1688,7 +1693,19 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
     if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
         return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)])]
     f, matrix = unmoved(f)  # what Move carries is baked once and placed, not baked again at every frame
-    return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix)]
+    near = field_near(engine, node, frame) if matrix is not None else None
+    return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix, near=near)]
+
+
+def field_near(engine, node: str, frame: float) -> tuple | None:
+    """Where Move has the node's field a frame before and a frame after ``frame``."""
+    from ..core.move_nodes import unmoved
+
+    try:
+        a, b = (unmoved(engine.field(node, frame=float(frame) + d))[1] for d in (-1.0, 1.0))
+    except Exception:  # noqa: BLE001 - it doesn't cook there: drawn sharp
+        return None
+    return None if a is None or b is None else (a, b)
 
 
 def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:

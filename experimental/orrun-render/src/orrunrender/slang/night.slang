@@ -94,6 +94,14 @@ float3 n_stars(NightRes n, float3 q, float px, float twinkle, float t)
     return sum;
 }
 
+// Whether the moon that a lamp stands for is in direction d (its lamp's own middle).
+public bool night_moon_lamp(NightRes n, float3 d)
+{
+    for (int i = 0; i < int(n.rows[0].z); i++)
+        if (dot(n.rows[9 + MOON_ROWS * i].xyz, d) > 0.99999) return true;
+    return false;
+}
+
 // The night's light towards d (unit), a pixel being px radians wide
 public float3 night_rgb(NightRes n, float3 d, float px)
 {

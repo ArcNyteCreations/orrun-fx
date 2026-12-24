@@ -1505,6 +1505,9 @@ void film_body(uint3 tid)
                         if ((vis_lamp(lm) & vray) != 0 || !vis_lit(vis_v, lm)) c = c * 0.0;
 #endif
                         if (vev.kind != 0) c = c * 0.0;
+#if FEAT_NIGHT
+                        if (pdf_bsdf > SHARP_PDF && lq.t > 5.0e5) c = c * 0.0;  // a mirror sees the moon itself (night_rgb), not its lamp
+#endif
                         float cos_l = abs(dot(lq.normal, d));
                         #if FEAT_PORTAL
                         float pdf_l = tri_light_pdf(mo, mn, lp, length(o + d * lq.t - mo), cos_l) * portal_sel(pt_n, pt_nee);
@@ -1745,6 +1748,10 @@ void film_body(uint3 tid)
                         Col cs2 = beta * sun_emit4(lam) * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
 #else
                         Col cs2 = beta * la.sun_rgb.xyz * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
+#endif
+#if FEAT_NIGHT
+                        NightRes mr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                        if (pdf_bsdf > SHARP_PDF && night_moon_lamp(mr, la.sun_dir.xyz)) cs2 = cs2 * 0.0;  // a mirror sees the moon itself
 #endif
                         add_light(radiance, cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
                     }

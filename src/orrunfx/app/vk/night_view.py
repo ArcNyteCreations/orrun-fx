@@ -23,6 +23,7 @@ class NightPass:
         self._made: tuple | None = None  # (arrays, the night they are for), as the buffers hold them
         self._next: tuple | None = None  # the same, just made by the thread
         self._thread: threading.Thread | None = None
+        self._failed: tuple | None = None  # the key of a night that could not be made: not tried again
 
     def _make(self, night: dict) -> None:
         from .rendered import night_sky
@@ -31,6 +32,7 @@ class NightPass:
             self._next = (night_sky().heavy(night), night)
         except Exception as e:  # noqa: BLE001 - the view goes on with the sky it has
             logging.getLogger(__name__).warning("Lit: the night sky could not be made: %s", e)
+            self._failed = night_sky().heavy_key(night)
 
     def draw(self, look, inv_view_proj, px: float, time: float, view=None) -> None:
         """Add ``look``'s night to the target being drawn (over the sky, under everything else)."""
@@ -47,15 +49,16 @@ class NightPass:
             self._upload(*self._next)
             self._next = None
         if self._made is None or sky.heavy_key(self._made[1]) != want:
-            if self.wait:
+            wait = self.wait or bool(getattr(view, "_picture", False))  # a picture asked for has its sky
+            if wait:
                 self._make(night)
                 if self._next is not None:
                     self._upload(*self._next)
                     self._next = None
-            elif self._thread is None or not self._thread.is_alive():
+            elif want != self._failed and (self._thread is None or not self._thread.is_alive()):
                 self._thread = threading.Thread(target=self._make, args=(night,), name="night-sky", daemon=True)
                 self._thread.start()
-            if not self.wait and view is not None:
+            if not wait and view is not None and want != self._failed:
                 from PySide6.QtCore import QTimer
 
                 QTimer.singleShot(150, view, view.update)  # look again when it may be ready

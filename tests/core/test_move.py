@@ -128,3 +128,64 @@ def test_an_older_moonlit_scene_keeps_its_own_lamp_and_gets_no_moon():
     e = Engine()
     e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format35-moonlit-before-moons.orrun"))
     assert [x["name"] for x in e.scene.lighting["lights"]][0] == "moon" and not e.scene.lighting.get("night")
+
+
+def test_a_ready_effect_moves_once():
+    e = Engine()
+    for kind in ("force_field", "shockwave"):
+        e.create_effect(kind, name=kind)
+        r = e.animate_move(kind, by=[30, 0, 0])
+        out = [k for k in e.effect_outputs() if k.startswith(kind)]
+        assert len(out) == 1 and any(x["from"] == r["node"] and x["to"] == out[0] for x in e.scene.graph["links"])
+
+
+def test_a_subnet_that_makes_two_things_asks_which():
+    from orrunfx.core import nets as N
+
+    e = Engine()
+    _box(e, "a")
+    _box(e, "b", (5, 0, 0))
+    e._edit("net", lambda g: (N.editable(g).__setitem__("pair", {"label": "pair", "pos": [0, 0], "params": []}),
+                              [g.edit_node(k).__setitem__(N.KEY, "pair") for k in ("a", "b")]))
+    e.set_node_flag("b", "display", False)
+    with pytest.raises(CommandError, match="a, b"):
+        e.animate_move("pair", by=[1, 0, 0])
+
+
+def test_a_shorter_second_move_takes_the_place_of_the_first():
+    e = Engine()
+    e.create_camera("cam")
+    e.animate_move("cam", to=[9, 9, 9], seconds=4)
+    r = e.animate_move("cam", to=[5, -5, 2], seconds=1)
+    assert np.allclose(e.list_cameras(frame=r["frames"][1] + 60)["cameras"][0]["at"]["eye"], [5, -5, 2], atol=1e-6)
+
+
+def test_an_animated_box_keeps_its_turn_and_goes_on_from_where_it_is():
+    from orrunfx.solvers.animated import sample
+
+    e = Engine()
+    e.create_object("animated_box", "box", half_extents=[1, 1, 1], keys=[{"time": 0.0, "position": [0, 0, 1], "rotation": [0, 0, 45]}])
+    e.animate_move("box", to=[1, 0, 1], seconds=1)
+    fps = e.scene.settings.fps
+    e.animate_move("box", to=[1, 5, 1], seconds=1, start_frame=2 * fps)
+    box = e.scene.find("box")
+    for t, want in ((0, (0, 0, 1)), (1, (1, 0, 1)), (2, (1, 0, 1)), (3, (1, 5, 1))):
+        assert np.allclose(sample(box, t)[0], want, atol=1e-6), t
+    assert all(np.allclose(k.rotation, (0, 0, 45), atol=1e-6) for k in box.keys)
+
+
+def test_motion_blur_follows_a_move():
+    from orrunfx.render import orrun as O
+
+    e = Engine()
+    _box(e, at=(0, 0, 0))
+    fps = e.scene.settings.fps
+    r = e.animate_move("ship", to=[10, 0, 0], seconds=1, ease="steady")
+    assert np.allclose(e.geometry(r["node"], frame=fps / 2).read("point", "velocity"), [10, 0, 0], atol=1e-6)
+    e.create_node("field_box", name="hull")
+    r = e.animate_move("hull", by=[10, 0, 0], seconds=1, ease="steady")
+    e.set_node_flag(r["node"], "display")
+    shot = O.shot_from_engine(e, frame=int(fps / 2), field_cells=32)
+    scene, _ = O.build_motion_scene(shot, 64, 36, 0.5)
+    f = scene.fields[0]
+    assert np.allclose([f.matrix_next[0, 3] - f.matrix[0, 3], f.matrix[0, 3] - f.matrix_prev[0, 3]], 10 / fps, atol=1e-6)

@@ -45,8 +45,9 @@ class MoveCommands:
         quart, quint, expo, circ, back, elastic or bounce, ``ease_at`` start, end or both. ``turn`` is how far it turns on
         the way [x, y, z] in degrees; ``face`` "turn" or "turn and tilt" points its ``front`` (-Y, +X, +Y, -X) the way it
         goes. ``repeat``: once, "there and back" or "again and again". ``bob`` floats it up and down by so many metres every
-        ``bob_seconds``. Call it again on the same thing to change only what you give. A camera keeps looking at its target;
-        a character slides (its legs do not walk). Simulated bodies are moved by forces instead. One undo step."""
+        ``bob_seconds``. Call it again on something nodes make to change only what you give; for a
+        camera, box or character a new call takes the place of what it did from ``start_frame`` on. A camera keeps looking at its
+        target; a character slides (its legs do not walk). Simulated bodies are moved by forces instead. One undo step."""
         from .commands import CommandError, _check
 
         if to is not None and by is not None:
@@ -72,7 +73,7 @@ class MoveCommands:
         g = G.Graph(self.scene.graph)
         node = name if name in g.nodes else self._report["makers"].get(name)
         if node not in g.nodes and name in N.nets(self.scene.graph):
-            node = _last_of(g, N.inside(self.scene.graph, name))
+            node = _last_of(g, name, N.inside(self.scene.graph, name))
         if node in g.nodes:
             if any(s.type == "camera" for s in g.type_of(node).outputs):
                 return self._move_camera(name, node, to, by, given)
@@ -106,9 +107,10 @@ class MoveCommands:
         else:
             if to is None and by is None:
                 raise CommandError("say where it goes: to (a point) or by (an offset)")
-            at = self._middle(last, socket, out.type, float(given.get("start_frame", 0.0)))
+            first = float(given.get("start_frame", 0.0))  # (an effect may need some frames before there is anything)
+            at = next((m for f in (0, 6, 12, 24, 48) if (m := self._middle(last, socket, out.type, first + f)) is not None), None)
             if at is None:
-                raise CommandError(f"{name!r} is empty at that frame, so it has no place to move from")
+                raise CommandError(f"{name!r} is empty around that frame, so it has no place to move from")
             values = {"start": at, **given, "pivot": at}
             values |= _ends(to, by, values["start"])
 
@@ -163,12 +165,11 @@ class MoveCommands:
         places = [M.at(p, f, fps)[1] for f in frames]
 
         def change(g: G.Graph) -> None:
-            for i, axis in enumerate("xyz"):
-                channel = f"position.{axis}"
-                old = (g.nodes[body].get("anim") or {}).get(channel) or []
-                from ..anim.keys import frame as frame_of
+            from ..anim.keys import frame as frame_of
 
-                g.set_keys(body, channel, [k for k in old if not frames[0] <= frame_of(k) <= frames[-1]]
+            for i, axis in enumerate("xyz"):
+                old = (g.nodes[body].get("anim") or {}).get(f"position.{axis}") or []
+                g.set_keys(body, f"position.{axis}", [k for k in old if frame_of(k) < frames[0]]
                            + [[f, float(q[i]), "linear"] for f, q in zip(frames, places, strict=True)])
 
         self._edit(f"move {name}", change)
@@ -180,15 +181,17 @@ class MoveCommands:
 
         _only(given, "an animated box", ("repeat",))
         fps = self.scene.settings.fps
-        p = _way(to, by, given, box.keys[0].position if box.keys else (0.0, 0.0, 0.0))
+        from ..solvers.animated import sample
+
+        here, q = sample(box, float(given.get("start_frame", 0.0)) / fps) if box.keys else (np.zeros(3), (0.0, 0.0, 0.0, 1.0))
+        p, turned = _way(to, by, given, here), _matrix(q)
         keys = []
         for f in _frames(p, fps):
             R, at = M.at(p, f, fps)
-            (x, y, z), (a, b, c) = at.tolist(), _euler(R)
+            (x, y, z), (a, b, c) = at.tolist(), _euler(R @ turned)
             keys.append(Keyframe(f / fps, (x, y, z), (a, b, c)))
         self._checkpoint(f"move {box.name}")
-        box.keys = [k for k in box.keys if not keys[0].time <= k.time <= keys[-1].time] + keys
-        box.keys.sort(key=lambda k: k.time)
+        box.keys = [k for k in sorted(box.keys, key=lambda k: k.time) if k.time < keys[0].time - 1e-9] + keys
         self._invalidate()
         return {"name": box.name, "keys": len(keys), **_said(p, fps)}
 
@@ -205,19 +208,31 @@ class MoveCommands:
         r0 = np.asarray(root_at(c, float(given.get("start_frame", 0.0)) / fps) or (0.0,) * 4, float)
         p = _way(to, by, given, base + r0[:3])
         own = p["face"] == "no"
-        steps, yaw = len(self._undo), None
-        frames = _frames(p, fps, 6.0)
-        for f in frames:
-            R, at = M.at(p, f, fps)
-            a = math.degrees(math.atan2(R[1, 0], R[0, 0])) + (r0[3] if own else 0.0)
-            yaw = a if yaw is None else yaw + (a - yaw + 180.0) % 360.0 - 180.0
-            self.pose_key(c.name, f, root=[*(float(x) for x in at - base), float(yaw)])
-        del self._undo[steps + 1 :]  # the first of them holds the scene as it was: one undo step for all
+        frames, yaw = _frames(p, fps, 6.0), None
+        # the poses keyed from here on stay, on the new way; those after it stand where it ends
+        posed = [round(float(k.time) * fps, 4) for k in c.keys if k.time * fps > frames[0]]
+        frames = sorted({*frames, *(f for f in posed if min(abs(f - x) for x in frames) > 0.01)})
+        self._checkpoint(f"move {c.name}")
+        self._checkpoint = lambda label: None  # one undo step for all of its keys
+        try:
+            for f in frames:
+                R, at = M.at(p, f, fps)
+                a = math.degrees(math.atan2(R[1, 0], R[0, 0])) + (r0[3] if own else 0.0)
+                yaw = a if yaw is None else yaw + (a - yaw + 180.0) % 360.0 - 180.0
+                self.pose_key(c.name, f, root=[*(float(x) for x in at - base), float(yaw)])
+        finally:
+            del self._checkpoint
         return {"name": c.name, "keys": len(frames), **_said(p, fps), "note": "it slides: its legs do not walk"}
 
 
 _SIMULATED = ("{name!r} is simulated, so the simulation decides where it goes: push it with a Force (create_force), or move an "
               "animated_box or the shape it is made from")  # fmt: skip
+
+
+def _matrix(q) -> np.ndarray:
+    from scipy.spatial.transform import Rotation
+
+    return Rotation.from_quat(np.asarray(q, float)).as_matrix()
 
 
 def _only(given: dict, what: str, refused: tuple) -> None:
@@ -256,19 +271,30 @@ def _said(p: dict, fps: float) -> dict:
     return {"start": [float(x) for x in p["start"]], "end": [float(x) for x in p["end"]], "frames": [a, a + float(p["seconds"]) * float(fps)]}
 
 
-def _last_of(g: G.Graph, inside) -> str | None:
-    """The node of a subnet whose geometry or field leaves it (or goes nowhere)."""
-    inside = set(inside)
-    for k in inside:
-        outs = {s.name for s in g.type_of(k).outputs if s.type in M.TYPES}
-        ways = [e for e in g.links if e["from"] == k and e["out"] in outs]
-        if outs and not any(e["to"] in inside for e in ways):
-            return k
-    return None
+def _last_of(g: G.Graph, name: str, inside) -> str | None:
+    """The one node of a subnet that hands on what the subnet makes: its Effect Output, or its one loose end."""
+    from .commands import CommandError
+
+    inside = sorted(inside)
+    ends = [k for k in inside if g.nodes[k]["type"] == "effect_output"]
+    if not ends:
+        for k in inside:
+            outs = {s.name for s in g.type_of(k).outputs if s.type in M.TYPES}
+            if outs and not any(e["to"] in inside for e in g.links if e["from"] == k and e["out"] in outs):
+                ends.append(k)
+        used = [k for k in ends if g.data.get("display") == k or any(e["from"] == k for e in g.links)]
+        ends = used if used else ends
+    if len(ends) > 1:
+        raise CommandError(f"{name!r} makes {len(ends)} separate things; move one of them: {', '.join(ends)}")
+    return ends[0] if ends else None
 
 
 def _end(g: G.Graph, node: str, out: str, kind: str) -> tuple[str, str, bool]:
     """(node, its output, is it a Move already): the last thing that shapes only this object, down its one wire."""
+    if g.nodes[node]["type"] == "effect_output":  # what is wired into it is drawn, so the move goes before it
+        up = next((e for e in g.links if e["to"] == node), None)
+        if up is not None:
+            node, out = up["from"], up["out"]
     seen = {node}
     while g.nodes[node]["type"] != M.TYPES[kind]:
         ways = [e for e in g.links if e["from"] == node and e["out"] == out]
@@ -278,7 +304,7 @@ def _end(g: G.Graph, node: str, out: str, kind: str) -> tuple[str, str, bool]:
         t = g.type_of(nxt)
         takes = [s for s in t.inputs if s.type == kind]
         gives = [s for s in t.outputs if s.type == kind]
-        if len(takes) != 1 or takes[0].multi or len(gives) != 1 or t.category in ("solver", "output") or "_begin" in t.name:
+        if len(takes) != 1 or takes[0].multi or len(gives) != 1 or t.category in ("solver", "output") or t.name == "effect_output" or "_begin" in t.name:
             break
         node, out = nxt, gives[0].name
         seen.add(node)

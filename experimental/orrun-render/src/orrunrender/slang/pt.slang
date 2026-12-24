@@ -460,7 +460,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (dot(ln, d) < 0.0)
                 {
                     int lm = R.g_tris[hh.lamp].w;
-                    if (!tri_off)
+                    bool moon = PT_NIGHT && pdf_bsdf > 10.0 && t_v + hh.lamp_t > 5.0e5 && R.g_night[0].w > 0.0;  // as film.slang
+                    if (!tri_off && !moon)
                         radiance += beta * R.g_mat_emit[lm].xyz * lamp_factor(lm, o_v, d)
                                     * tri_mis(o_v, n_prev, hh.lamp, t_v + hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
                 }
@@ -474,7 +475,13 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     NightRes nr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
                     radiance += beta * night_rgb(nr, d, 2.0 * fr.cam_pos.w / float(fr.width));
                 }
-                if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
+                bool moon_lamp = false;
+                if (PT_NIGHT && R.g_night[0].w > 0.0 && pdf_bsdf > 10.0)  // a mirror sees the moon itself, not its lamp
+                {
+                    NightRes mr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                    moon_lamp = night_moon_lamp(mr, fr.sun_dir.xyz);
+                }
+                if (fr.sun_on != 0 && bounce > 0 && !moon_lamp && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
                     radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf, p_sun_prev);
                 break;
             }

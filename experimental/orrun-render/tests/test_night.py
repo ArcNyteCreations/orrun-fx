@@ -159,3 +159,23 @@ def test_a_moon_lights_a_floor_by_what_was_asked(sun_taken):
     sc.lamps = [look.lamp_from_look(x) for x in night.lamps(n, sun_taken)]
     got = np.asarray(FilmRenderer(sc, "vulkan").render(256, seed=2))[..., :3].mean()
     assert got == pytest.approx(0.5 / math.pi * 2.0 * math.sin(math.radians(40.0)), rel=0.02)
+
+
+@pytest.mark.parametrize("sun_taken", [False, True])
+def test_a_mirror_shows_the_moon_as_the_camera_sees_it(sun_taken):
+    """The lamp that carries a moon's light is far brighter than its face; a mirror shows the face."""
+    pytest.importorskip("slangpy")
+    from orrunrender.principled import Principled
+    from orrunrender.slang import FilmRenderer
+
+    n = night.plain({"stars": False, "moons": [_moon(name="a", light=2.0, elevation=45.0, size=10.0, brightness=1.0)]})
+    c = np.asarray(night.direction(n["moons"][0]["azimuth"], 45.0), float)
+    down = c * [1, 1, -1]
+    sc = Scene(camera=Camera(position=tuple(-3 * down), target=(0, 0, 0), fov_deg=20.0, width=32, height=32), environment=(0, 0, 0), night=n)
+    chrome = sc.add_material(albedo=(1.0, 1.0, 1.0), bsdf=Principled(metallic=1.0, roughness=0.0))
+    P = np.array([[-90, -90, 0], [90, -90, 0], [90, 90, 0], [-90, 90, 0]], np.float32)
+    sc.add_mesh("floor", P, np.array([[0, 1, 2], [0, 2, 3]], np.int32), material=chrome)
+    sc.lamps = [look.lamp_from_look(x) for x in night.lamps(n, sun_taken)]
+    got = np.asarray(FilmRenderer(sc, "vulkan").render(32, seed=2))[..., :3]
+    seen = night.radiance(n, c[None], math.radians(20 / 32)).mean()
+    assert got[12:20, 12:20].mean() == pytest.approx(seen, rel=0.3)

@@ -132,10 +132,16 @@ def _geometry_move(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'geometry'")
     g = g.copy()
     R, move = at(p, ctx.frame, ctx.fps)
+    # how fast each point goes, for motion blur: across half a frame on either side
+    (Ra, a), (Rb, b) = (at(p, ctx.frame + d, ctx.fps) for d in (-0.5, 0.5))
+    speed = (g.P @ (Rb - Ra).T + (b - a)) * ctx.fps
+    own = g.read("point", "velocity") if g.has_attrib("point", "velocity") else None
+    if own is not None or np.abs(speed).max(initial=0.0) > 1e-9:
+        g.set_attrib("point", "velocity", speed if own is None else native.transform_points(own, R, mask=None) + speed, type="float")
     g.attribs["point"]["P"] = native.transform_points(g.P, R, (0.0, 0.0, 0.0), move, None)
     for vec in ("v", "N"):
         if g.has_attrib("point", vec) and g.read("point", vec).shape[1:] == (3,):
-            g.attribs["point"][vec] = native.transform_points(g.read("point", vec), R, mask=None)
+            g.attribs["point"][vec] = native.transform_points(g.read("point", vec), R, mask=None) + (speed if vec == "v" else 0.0)
     if g.refs:
         from . import instances
 

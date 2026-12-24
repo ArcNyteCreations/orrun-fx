@@ -8,7 +8,8 @@ animate_move("ship", bend=[0, 0, 12], face="turn and tilt", front="+X")  # same 
 animate_move("lantern", by=[0, 0, 0], bob=0.05, bob_seconds=4)      # floats on the spot
 ```
 
-Call it again on the same thing to change only what you give. Each call is one undo step.
+Call it again on something that nodes make to change only what you give. A camera, box or character has keys instead: a new call
+takes the place of what it did from its start frame on. Each call is one undo step.
 
 | What moves | How |
 |---|---|

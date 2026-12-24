@@ -110,8 +110,13 @@ def with_night(look: str, folder: Path, width: int = 4096) -> str:
         return look
     from .orrun import night_picture
 
+    print("orrunfx-blender: drawing the night sky for Blender (about half a minute)", file=sys.stderr)
     d = lk.to_dict()
-    lamps, picture = night_picture(night, any(x.kind == "sun" for x in lk.lights), width)
+    try:
+        lamps, picture = night_picture(night, any(x.kind == "sun" for x in lk.lights), width)
+    except ImportError:
+        print("orrunfx-blender: the look's night sky is left out: Orrun Render (orrunrender) is not installed", file=sys.stderr)
+        return look
     d["lights"] = [*d["lights"], *lamps]
     path = folder / "night.f32"
     picture.astype("<f4").tofile(path)

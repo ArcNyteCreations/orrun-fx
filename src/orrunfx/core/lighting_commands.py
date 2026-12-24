@@ -392,7 +392,7 @@ class LightingCommands:
                      expose: bool = True) -> dict:
         """The real sky of a place on Earth (north and east positive) at a moment (``date`` "2026-06-21", ``time`` "21:30"
         by a clock ``utc_offset`` hours ahead of UTC, daylight saving included): Blender's physical sky with the sun in its
-        place, the real stars, and the Moon where it stood with its phase. Everything stays adjustable. ``expose`` sets the
+        place, the real stars, and the Moon where it stood with its phase. The first time it replaces the look's lamps and sweep. Everything stays adjustable. ``expose`` sets the
         exposure from the light there is. One undo step. Returns the lighting plus "sky_time" (where sun and Moon are)."""
         from ..look import Moon, Night
         from ..look import ephemeris as EP
@@ -411,6 +411,9 @@ class LightingCommands:
         world = replace(look.world, kind="sky", sun_elevation=round(sun["elevation"], 3), sun_rotation=round(sun["azimuth"], 3),
                         sun_size=round(sun["size"], 3))
         n = look.night or Night()
+        if look.world.kind != "sky":  # from a studio or another place: its lamps, sweep and sky settings go
+            look = replace(look, lights=[], backdrop=None)
+            n = replace(n, below_horizon=False, fade_in_daylight=True, haze=n.haze or Night().haze)
         old = next((m for m in n.moons if m.surface == "moon"), None) or Moon()
         dark = LT.star_fade(replace(look, world=world, night=replace(n, fade_in_daylight=True)))
         day = 0.6 * LT._sky_mean(LT.sky_settings(world)) if dark < 1.0 else 0.0  # by day the Moon is about as bright as the sky
@@ -419,7 +422,7 @@ class LightingCommands:
         moon = replace(old, surface="moon", enabled=True, brightness=round(max(2.0, day), 3),
                        light=round(dark * 3.0 * 10.0 ** (-0.4 * (0.026 * i + 4.0e-9 * i**4)), 4),
                        **{k: round(mo[k], 4) for k in ("azimuth", "elevation", "size", "phase", "tilt", "roll")})
-        others = tuple(m for m in n.moons if m.surface != "moon" and m.name != moon.name)
+        others = tuple(m for m in n.moons if m.name != moon.name)
         night = replace(n, enabled=True, catalog="earth", latitude=float(latitude), turn=round(at["turn"], 4), moons=(moon, *others))
         look = replace(look, world=world, night=night, lights=[x for x in look.lights if x.kind != "sun"])
         if expose:
