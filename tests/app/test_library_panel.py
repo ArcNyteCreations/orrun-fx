@@ -306,3 +306,16 @@ def test_a_ready_made_model_is_fetched_first_and_then_placed(app, window, monkey
     assert asked == [("wine_barrel_01", "1k")]
     assert sent == [("library_place", {"ref": "prop:wine_barrel_01", "resolution": "1k", "position": [1.0, 2.0, 0.0]})]
     assert not p.busy
+
+
+def test_a_scene_gets_the_models_it_lacks(app, window, monkeypatch):
+    from orrunfx.library import props as P
+
+    p, asked = window.library_panel, []
+    monkeypatch.setattr(P, "missing", lambda graph: [] if asked else [("wine_barrel_01", "2k")])
+    monkeypatch.setattr(P, "fetch", lambda key, res, progress=None, cancel=None: asked.append((key, res)))
+    p._show_missing()
+    assert p.library_missing_btn.isVisibleTo(p) and p.library_missing_btn.text() == "Get 1 missing model"
+    p.library_missing_btn.click()
+    wait(app, lambda: asked and not p.busy, what="the download")
+    assert asked == [("wine_barrel_01", "2k")] and not p.library_missing_btn.isVisibleTo(p)

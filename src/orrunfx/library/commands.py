@@ -337,21 +337,21 @@ class LibraryCommands:
 
     def library_fetch(self, ref: str = "", resolution: str = "2k") -> dict:
         """Download a ready-made model (``prop:...``) without placing it, at ``resolution`` (1k, 2k or 4k). Without ``ref``: every
-        model the open scene uses and this computer lacks, at the detail the scene asks for. Returns {fetched: names}."""
+        model the open scene uses and this computer lacks, at the detail the scene asks for. Returns {fetched: names, unknown: the
+        names in the scene that the Library does not list, if any}."""
         if ref:
             prefix, _, key = str(ref).partition(":")
             if prefix != "prop":
                 raise _err("only ready-made models (their refs begin with prop:) are fetched")
-            want = [(key, resolution)]
+            want, unknown = [(key, resolution)] if _refuse(P.path, key, resolution) is None else [], []
         else:
-            nodes = (self.scene.graph or {}).get("nodes", {}).values()
-            want = [(n["params"].get("item", ""), n["params"].get("detail", P.DETAIL)) for n in nodes if n["type"] == "library_model"]
+            used = {str(n["params"].get("item", "")).strip() for n in (self.scene.graph or {}).get("nodes", {}).values() if n["type"] == "library_model"}
+            want, unknown = P.missing(self.scene.graph), sorted(used - {""} - set(P.props()))
         out = []
-        for key, res in dict.fromkeys(want):
-            if key and _refuse(P.path, key, res) is None:
-                _refuse(P.fetch, key, res)
-                out.append(P.prop(key)["name"])
-        return {"fetched": out}
+        for key, res in want:
+            _refuse(P.fetch, key, res)
+            out.append(P.prop(key)["name"])
+        return {"fetched": out, **({"unknown": unknown} if unknown else {})}
 
     def _place_smart(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"smart:{key}")

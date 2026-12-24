@@ -208,3 +208,69 @@ def test_the_library_lists_them(shop):
     assert r["ref"] == "prop:crate" and r["licence"] == "CC0" and r["source"] == "Test site" and not r["here"]
     P.fetch("crate", "1k")
     assert e.library_info("prop:crate")["here"]
+
+
+def test_a_damaged_download_is_fetched_again(shop):
+    f = P.fetch("crate", "1k")
+    (f.parent / "0_colour.png").unlink()
+    assert P.here("crate") == []
+    assert P.fetch("crate", "1k") == f and (f.parent / "0_colour.png").exists()
+
+
+def test_a_scene_says_what_it_lacks_and_one_unknown_name_stops_nothing(shop):
+    e = Engine()
+    for i, k in enumerate(("nonsense", "crate")):
+        e.create_node("library_model", f"m{i}", {"item": k, "detail": "1k"})
+    assert P.missing(e.scene.graph) == [("crate", "1k")]
+    assert e.library_fetch() == {"fetched": ["Crate"], "unknown": ["nonsense"]}
+    assert P.missing(e.scene.graph) == []
+
+
+def test_a_saved_scene_brings_its_model_back(shop, tmp_path):
+    e = Engine()
+    n = e.library_place("prop:crate", position=[1.0, 2.0, 3.0], resolution="1k")["nodes"][0]
+    was = e.geometry(n)
+    e.save_scene(str(tmp_path / "a.orrun"))
+    again = Engine()
+    again.load_scene(str(tmp_path / "a.orrun"))
+    now = again.geometry(n)
+    assert np.allclose(now.P, was.P) and np.allclose(now.read("vertex", "N"), was.read("vertex", "N"))
+
+
+def test_see_through_pictures_beside_the_file(shop, tmp_path):
+    png(tmp_path / "crate_alpha.jpg", (64, 64, 64, 255))
+    doc = M.Doc(materials=[M.Material("wood", images={"colour": M.Image("c", str(tmp_path / "c.png"))}), M.Material("flame", images={"colour": M.Image("c", str(tmp_path / "c.png"))})])
+    png(tmp_path / "c.png", (200, 100, 50, 255))
+    m = box()
+    m.material = np.array([0, 0, 0, 1, 1, 1])
+    doc.add(M.Node("crate", data=m))
+    gltf_io.write(doc, tmp_path / "x.gltf")
+    g = json.loads((tmp_path / "x.gltf").read_text())
+    for x in g["materials"]:
+        x["alphaMode"] = "BLEND"
+    (tmp_path / "x.gltf").write_text(json.dumps(g))
+    looks = P.pack(tmp_path / "x.gltf", tmp_path, {"wood": {"alpha": "crate_alpha"}, "flame": {"alpha": "bright", "glow": 6.0}})
+    from PySide6.QtGui import QImage
+
+    at = lambda k: QImage(str(tmp_path / looks[k]["pictures"]["clear"])).pixelColor(1, 1).alpha()  # noqa: E731
+    assert abs(at("wood") - 64) <= 2 and abs(at("flame") - 200) <= 2
+    from orrunfx.core import model_nodes as MN
+
+    P_ = {k: {**v, "pictures": {n: str(tmp_path / p) for n, p in v["pictures"].items()}} for k, v in looks.items()}
+    assert MN.surface(P_["wood"]).through is not None and MN.surface(P_["flame"]).emit is not None
+
+
+@pytest.mark.parametrize(("turns", "frames", "comes_round"), [((0, 30, 60, 30), 5, True), ((0, 30, 60, 30, 0), 5, True), ((0, 5, 10, 15, 20, 25, 30, 35, 40), 9, False)])
+def test_a_motion_comes_round_or_plays_once(turns, frames, comes_round):
+    from orrunfx.core import model_nodes as MN
+    from orrunfx.core.geo_nodes import _rotation
+
+    local = np.tile(np.eye(4), (len(turns), 1, 1, 1))
+    local[:, 0, :3, :3] = [_rotation((float(a), 0.0, 0.0)) for a in turns]
+    doc = M.Doc(frames=np.arange(len(turns), dtype=float), fps=30.0)
+    sk = doc.add(M.Node("bones", data=M.Skeleton(["one"], np.array([-1]), np.eye(4)[None], local)))
+    assert MN.close(doc) is comes_round and len(doc.frames) == frames
+    if comes_round:
+        got = doc.nodes[sk].data.local
+        assert np.allclose(got[-1], got[0], atol=1e-6)
+    assert MN.loop(doc, 1e3, not comes_round) == (doc.frames[-1] if not comes_round else pytest.approx((1e3 * 30) % (frames - 1)))

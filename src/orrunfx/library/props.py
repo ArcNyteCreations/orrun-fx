@@ -108,16 +108,30 @@ def on_disk() -> set[str]:
 
 
 def _ready(home: Path) -> bool:
+    """Whether a download is whole: every file it had when it arrived is there, at its size. (One that isn't is fetched again.)"""
     try:
-        return json.loads((home / PACKED).read_text(encoding="utf-8")).get("format") == FORMAT
-    except (OSError, ValueError):
+        d = json.loads((home / PACKED).read_text(encoding="utf-8"))
+        return d["format"] == FORMAT and all((home / f).stat().st_size == n for f, n in d["files"].items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
+
+
+def _finish(home: Path, looks: dict) -> None:
+    files = {p.relative_to(home).as_posix(): p.stat().st_size for p in sorted(home.rglob("*")) if p.is_file() and p.name != PACKED}
+    (home / PACKED).write_text(json.dumps({"format": FORMAT, "looks": looks, "files": files}), encoding="utf-8")
 
 
 def path(key: str, res: str = DETAIL) -> Path | None:
     """The model's file on this computer, or None before it was fetched."""
     home = _home(key, res)
     return home / _files(_set(key)[1], res)[1][0][0] if _ready(home) else None
+
+
+def missing(graph: dict | None) -> list[tuple[str, str]]:
+    """(name, detail) of the models that a scene's node network uses and this computer lacks."""
+    nodes = (graph or {}).get("nodes", {}).values()
+    want = [(str(n["params"].get("item", "")).strip(), n["params"].get("detail", DETAIL)) for n in nodes if n["type"] == "library_model"]
+    return [(k, r) for k, r in dict.fromkeys(want) if k in props() and path(k, r) is None]
 
 
 def nearest(key: str, res: str = DETAIL) -> tuple[str, Path] | None:
@@ -156,14 +170,17 @@ def fetch(key: str, res: str = DETAIL, progress=None, cancel=None) -> Path:
             except DownloadError as e:
                 raise PropError(f"could not fetch {prop(key)['name']} from {SITES[entry['site']][0]} (offline?): {e}") from None
             before += size
-        looks = pack(tmp / files[0][0], tmp)
-        (tmp / PACKED).write_text(json.dumps({"format": FORMAT, "looks": looks}), encoding="utf-8")
+        _finish(tmp, pack(tmp / files[0][0], tmp, entry.get("looks")))
         with _LOCK:
             if _ready(home):  # another window was quicker
                 return home / files[0][0]
             if home.exists():
                 shutil.rmtree(home, ignore_errors=True)
-            os.replace(tmp, home)
+            try:
+                os.replace(tmp, home)
+            except OSError:  # another program of ours put it there in this moment, or has it open
+                if not _ready(home):
+                    raise PropError(f"{home} is in use by another program: close it and try again") from None
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return home / files[0][0]
@@ -178,8 +195,10 @@ def _json_of(file: Path) -> dict:
     return json.loads(file.read_text(encoding="utf-8"))
 
 
-def pack(file: Path, into: Path) -> dict[str, dict]:
-    """{material: how it looks} of a glTF model, its pictures written beside it two a material."""
+def pack(file: Path, into: Path, extra: dict | None = None) -> dict[str, dict]:
+    """{material: how it looks} of a glTF model, its pictures written beside it two a material. ``extra`` ({material: ...}, of
+    ``props.json``) has what the file leaves out: ``alpha``, the picture that says where it is see-through ("bright": where its colour
+    is dark), ``opacity``, and ``glow`` for a flame, how many times its colour it shines."""
     from ..interchange import read
 
     g, doc = _json_of(file), read(file)
@@ -193,6 +212,13 @@ def pack(file: Path, into: Path) -> dict[str, dict]:
              "normal": float(raw.get("normalTexture", {}).get("scale", 1.0)), "alpha": {"MASK": "cut", "BLEND": "clear"}.get(raw.get("alphaMode", ""), "")}  # fmt: skip
         ims = {k: _image(v) for k, v in m.images.items()}
         colour, mr, normal = ims.get("colour"), ims.get("metal_rough"), ims.get("normal")
+        more = (extra or {}).get(m.name, {})
+        if "opacity" in more:
+            d["opacity"] *= more["opacity"]
+        if "alpha" in more and colour is not None:
+            colour = _with_alpha(colour, (colour, None) if more["alpha"] == "bright" else (_read(into / f"{more['alpha']}.jpg"), 0))
+        if more.get("glow"):
+            d["emission"], d["glows"] = [more["glow"]] * 3, True
         see_through = bool(d["alpha"]) and colour is not None and colour.hasAlphaChannel()
         d["pictures"] = {}
 
@@ -221,18 +247,27 @@ def pack(file: Path, into: Path) -> dict[str, dict]:
 
 
 def _image(im):
-    from PySide6.QtGui import QImage
-
     from ..interchange.images import data_of
 
-    q = QImage.fromData(data_of(im))
+    return _picture(data_of(im), im.name)
+
+
+def _read(file: Path):
+    return _picture(file.read_bytes(), file.name)
+
+
+def _picture(data: bytes, name: str):
+    from PySide6.QtGui import QImage
+
+    q = QImage.fromData(data)
     if q.isNull():
-        raise PropError(f"the picture {im.name!r} can't be read")
+        raise PropError(f"the picture {name!r} can't be read")
     return q
 
 
 def _with_alpha(rgb, alpha):
-    """``rgb`` with channel ``alpha[1]`` of the picture ``alpha[0]`` as its alpha; without one, as it is."""
+    """``rgb`` with channel ``alpha[1]`` of the picture ``alpha[0]`` as its alpha (None: its brightest
+    colour); without one, as it is."""
     import numpy as np
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
@@ -246,7 +281,7 @@ def _with_alpha(rgb, alpha):
     rgb, im = rgb.convertToFormat(F), im.convertToFormat(F)  # (named: their arrays below look into them)
     out, b = (np.frombuffer(x.constBits(), np.uint8, count=x.sizeInBytes()).reshape(x.height(), x.width(), 4) for x in (rgb, im))
     out = out.copy()
-    out[..., 3] = b[..., ch]
+    out[..., 3] = b[..., :3].max(-1) if ch is None else b[..., ch]
     return QImage(out.data, out.shape[1], out.shape[0], 4 * out.shape[1], F).copy()
 
 
@@ -256,4 +291,4 @@ def looks_of(file: Path) -> dict[str, dict]:
     return {k: {**m, "pictures": {n: str(file.parent / p) for n, p in m["pictures"].items()}} for k, m in d.items()}
 
 
-__all__ = ["DETAIL", "KIND_WORDS", "RESOLUTIONS", "PropError", "bytes_of", "fetch", "fetched_as", "folder", "here", "looks_of", "nearest", "on_disk", "path", "prop", "props", "site_of"]
+__all__ = ["DETAIL", "KIND_WORDS", "RESOLUTIONS", "PropError", "bytes_of", "fetch", "fetched_as", "folder", "here", "looks_of", "missing", "nearest", "on_disk", "path", "prop", "props", "site_of"]

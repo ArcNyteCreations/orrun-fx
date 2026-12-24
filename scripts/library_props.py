@@ -104,14 +104,33 @@ def get(url: str) -> bytes:
         return r.read()
 
 
-def files_of(key: str) -> dict[str, list[dict]]:
-    """{detail: files}, the model's own first."""
-    out = {}
-    for res, kinds in json.loads(get(f"{API}files/{key}")).get("gltf", {}).items():
+def files_of(key: str) -> tuple[dict[str, list[dict]], dict[str, dict]]:
+    """({detail: files}, the model's own first; what its glTF does not say of its see-through materials). The site's glTF names JPEG
+    colour pictures, which have no alpha, for glass, sails, labels and flames; their opacity is a picture of its own beside them."""
+    out, extra, listed = {}, {}, json.loads(get(f"{API}files/{key}"))
+    for res, kinds in listed.get("gltf", {}).items():
         f = kinds["gltf"]
         if res in ("1k", "2k", "4k"):
             out[res] = [{"path": Path(f["url"]).name, **f}, *({"path": p, **x} for p, x in f["include"].items())]
-    return dict(sorted(out.items()))
+    out = dict(sorted(out.items()))
+    g = json.loads(get(next(iter(out.values()))[0]["url"]))
+    for m in g.get("materials", ()):
+        flat = m.get("pbrMetallicRoughness", {})
+        if m.get("alphaMode") not in ("MASK", "BLEND") or flat.get("baseColorFactor", [1, 1, 1, 1])[3] < 1:
+            continue
+        pic = g["images"][g["textures"][flat["baseColorTexture"]["index"]]["source"]]["uri"] if "baseColorTexture" in flat else ""
+        kind = re.sub(r"_?diff_\dk\.\w+$", "", Path(pic).name).removeprefix(key).strip("_")
+        of = next((k for w in ("alpha", "opacity") if (k := f"{kind}_{w}".strip("_")) in listed), "")
+        flame = m["name"].endswith("_flame")
+        e = {"alpha": of or "bright"} if of or flame else {"opacity": 0.12} if m["name"].endswith("_glass") and "KHR_materials_transmission" not in m.get("extensions", {}) else {}
+        if flame:
+            e["glow"] = 6.0
+        if e:
+            extra[m["name"]] = e
+        for res, files in out.items() if of else ():
+            if all(f["path"] != f"{of}.jpg" for f in files):
+                files.append({"path": f"{of}.jpg", **listed[of][res]["jpg"]})
+    return out, extra
 
 
 def summed(f: dict, known: dict) -> str:
@@ -165,10 +184,11 @@ def main() -> None:
     rows, sets = list(entries()), {}
     with ThreadPoolExecutor(8) as ex:
         ids = list(dict.fromkeys(r[2] for r in rows))
-        for key, found in zip(ids, ex.map(files_of, ids), strict=True):
+        for key, (found, extra) in zip(ids, ex.map(files_of, ids), strict=True):
             sums = list(ex.map(lambda f: summed(f, known), [f for fs in found.values() for f in fs]))
             s = iter(sums)
-            sets[key] = {"site": "polyhaven", "res": {r: [[f["path"], f["url"].removeprefix(SITE), f["size"], next(s)] for f in fs] for r, fs in found.items()}}
+            sets[key] = {"site": "polyhaven", "res": {r: [[f["path"], f["url"].removeprefix(SITE), f["size"], next(s)] for f in fs] for r, fs in found.items()},
+                         **({"looks": extra} if extra else {})}
     if a.hashes:
         a.hashes.write_text(json.dumps(known))
     beasts = [(g, w, *(x.strip() for x in f"{ln}=".split("=")[:2])) for g, (w, t) in RIGGED.items() for ln in t.split(";")]

@@ -27,7 +27,7 @@ from .params import ParamSpec
 from .pictures import source
 from .values import Value, to
 
-KEEP = 24  # models held in memory, without their pictures
+KEEP = 1 << 30  # bytes of models held in memory, without their pictures; the last one used always stays
 FEET = 12  # frames of a motion looked at to find the ground under it
 CUT = 0.5  # a cut-out picture is there above this alpha
 _KEPT: OrderedDict[tuple, _Model] = OrderedDict()
@@ -77,6 +77,8 @@ def surface(m: dict, tint=(1.0, 1.0, 1.0)) -> L.Shader:
         if "emission" in has:
             e = pic("emission", "colour")
             glow = glow * V.vec(e[0], e[1], e[2])
+        elif m.get("glows"):  # a flame shines with its own colour
+            glow = (glow * rgb).as_("colour")
         s.emit = (glow * op).as_("colour")
     return s
 
@@ -102,22 +104,30 @@ class _Model:
     looks: dict[str, dict]
     skins: list[tuple[_Skin, slice, slice]]  # (what a skeleton bends, its points, its corners)
     moves: bool
+    once: bool = False  # its motion doesn't come round to where it began: it plays once and holds its end
+    held: int = 0  # bytes
 
-    def at(self, frame: float) -> Geometry:
-        g = self.still.copy()
-        if self.moves:
-            s = self.doc.at(frame)
-            if len(self.skins) < sum(isinstance(n.data, M.Mesh) for n in self.doc.nodes):
-                g = doc_geometry(s, 0.0)
-            P, N = np.array(g.P), np.array(g.read("vertex", "N"))
-            for x, pts, cor in self.skins:
-                P[pts], N[cor] = x.posed(s)
-            g.attribs["point"]["P"] = P
-            g.set_attrib("vertex", "N", N)
-        g.attribs["point"]["P"] = np.asarray(g.P) @ self.lie.T - self.low
-        n = np.asarray(g.read("vertex", "N")) @ self.lie.T
-        g.set_attrib("vertex", "N", n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12))
+    def at(self, frame: float, turn=None, size: float = 1.0, place=(0.0, 0.0, 0.0)) -> Geometry:
+        """Its geometry at ``frame``, then turned (3, 3), sized and moved. (All in one go: an animal has a million corners to turn.)"""
+        g, turn = self.still.copy(), np.eye(3) if turn is None else turn
+        to = turn @ self.lie
+        s = self.doc.at(frame) if self.moves else None
+        if s is not None and len(self.skins) < sum(isinstance(n.data, M.Mesh) for n in self.doc.nodes):
+            g = doc_geometry(s, 0.0)
+        P = np.array(g.P)
+        if s is not None and self.skins and sum(c.stop - c.start for _x, _p, c in self.skins) == len(g.vertex_point):
+            N = np.empty((len(g.vertex_point), 3), np.float32)  # (all of it is posed below)
+        else:
+            N = _unit(np.asarray(g.read("vertex", "N"), np.float32) @ to.T.astype(np.float32))
+        for x, pts, cor in self.skins if s is not None else ():
+            P[pts], N[cor] = x.posed(s, to)
+        g.attribs["point"]["P"] = P @ (size * to).T + (np.asarray(place, float) - size * (turn @ self.low))
+        g.set_attrib("vertex", "N", N)
         return g
+
+
+def _unit(n: np.ndarray) -> np.ndarray:
+    return n / np.maximum(np.sqrt(np.einsum("ij,ij->i", n, n)), 1e-12)[:, None].astype(n.dtype)
 
 
 class _Skin:
@@ -136,14 +146,14 @@ class _Skin:
         _, first, back = np.unique(key.view(np.dtype((np.void, 16))).ravel(), return_index=True, return_inverse=True)
         self.normals, self.owner, self.back = normals[first], at[first], back.ravel()
 
-    def posed(self, s: M.Doc) -> tuple[np.ndarray, np.ndarray]:
-        """(points, corner normals) in the pose of ``s``. The file's normals turn with the bones."""
+    def posed(self, s: M.Doc, to: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(points, corner normals turned by ``to``) in the pose of ``s``. The file's normals turn with the bones."""
         sk = s.nodes[self.skin.skeleton].data
         m = s.world(self.skin.skeleton) @ sk.posed() @ np.linalg.inv(sk.bind) @ self.skin.bind
         B = (self.weights @ m[: self.weights.shape[1], :3, :].reshape(-1, 12)).reshape(-1, 3, 4)
         p = np.einsum("nij,nj->ni", B[..., :3], self.points) + B[..., 3]
-        n = np.einsum("nij,nj->ni", B[self.owner, :, :3], self.normals)
-        return p, (n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12))[self.back]
+        n = np.einsum("nij,nj->ni", np.einsum("ij,njk->nik", to, B[..., :3]).astype(np.float32)[self.owner], self.normals)
+        return p, np.take(_unit(n), self.back, axis=0)
 
 
 def model(file: Path, item: dict, clip: str = "") -> _Model:
@@ -158,7 +168,9 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
     from ..interchange import read
 
     standing = clip == "idle" and "stand" in item
-    doc = read(file, fps=30.0, **({"clip": item["stand"] if standing else clip} if clip else {}))
+    name = item["stand"] if standing else clip
+    doc = read(file, fps=_rate(file, name), **({"clip": name} if name else {}))
+    once = not close(doc, 15 if clip.lower().startswith("idle") else 4, clip.lower().startswith("idle"))
     if standing:
         stand(doc)
     if parts:
@@ -183,15 +195,67 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
     lie = _rotation(turn) * grown
     used = g.P[np.unique(g.vertex_point)] @ lie.T
     low, high = used.min(0), used.max(0)
-    out = _Model(doc, g, lie, np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]]), LP.looks_of(file), skins, len(doc.frames) > 1)
+    out = _Model(doc, g, lie, np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]]), LP.looks_of(file), skins, len(doc.frames) > 1, once and not standing)
+    out.held = _bytes(out)
     if out.moves:  # the ground is where the lowest foot comes down; the middle stays the file's, so that every motion shares it
         out.low = np.zeros(3)
         out.low[2] = min(float(out.at(f).P[:, 2].min()) for f in np.linspace(doc.frames[0], doc.frames[-1], FEET, endpoint=False))
     with _LOCK:
         _KEPT[key] = out
-        while len(_KEPT) > KEEP:
+        while len(_KEPT) > 1 and sum(m.held for m in _KEPT.values()) > KEEP:
             _KEPT.popitem(last=False)
     return out
+
+
+def _bytes(m: _Model) -> int:
+    """About what a model takes in memory."""
+    of = lambda *a: sum(x.nbytes for x in a if isinstance(x, np.ndarray))  # noqa: E731
+    n = of(*(a for owner in m.still.attribs.values() for a in owner.values()), m.still.vertex_point, m.still.prim_start)
+    n += sum(of(*vars(x.data).values()) for x in m.doc.nodes if x.data is not None)
+    return n + sum(of(s.points, s.normals, s.owner, s.back, s.weights.data, s.weights.indices, s.weights.indptr) for s, _p, _c in m.skins)
+
+
+def _rate(file: Path, clip: str, near: float = 30.0) -> float:
+    """Samples a second for a motion, about ``near``, so that its end falls on one."""
+    g = LP._json_of(file)
+    a = next((a for a in g.get("animations", ()) if a.get("name") == clip), None)
+    end = max((float(g["accessors"][s["input"]].get("max", [0.0])[0]) for s in a["samplers"]), default=0.0) if a else 0.0
+    return max(1, round(end * near)) / end if end > 0 else near
+
+
+def _moving(doc: M.Doc) -> list[np.ndarray]:
+    """What turns and moves in ``doc``: matrices (F, ..., 4, 4)."""
+    of = [x.matrix for x in doc.nodes if np.ndim(x.matrix) == 3]
+    return of + [x.data.local for x in doc.nodes if isinstance(x.data, M.Skeleton) and np.ndim(x.data.local) == 4]
+
+
+def close(doc: M.Doc, most: int = 4, always: bool = False) -> bool:
+    """Make a motion come round: many leave out the step from their last pose to their first, and that is added at the pace the motion
+    has there. False (and unchanged) when more than ``most`` steps are missing: such a motion, a death or a jump, plays once.
+    ``always``: it comes round in ``most`` steps then (what stands goes on standing)."""
+    n = len(doc.frames)
+    tracks = _moving(doc)
+    if n < 3 or not tracks:
+        return True
+
+    def way(i: int, j: int) -> float:  # how far all joints turn between two samples
+        return sum(float(np.linalg.norm(t[i][..., :3, :3] - t[j][..., :3, :3], axis=(-2, -1)).sum()) for t in tracks)
+
+    gap, step = way(-1, 0), 0.5 * (way(1, 0) + way(-1, -2))
+    if gap <= max(0.25 * step, 1e-3):
+        return True
+    k = max(1, round(gap / max(step, 1e-9)))
+    if k > most and not always:
+        return False
+    k = min(k, most)
+    more = lambda a: np.concatenate([a, [M.between(a[-1], a[0], (i + 1) / k) for i in range(k)]])  # noqa: E731
+    for x in doc.nodes:
+        if np.ndim(x.matrix) == 3:
+            x.matrix = more(np.asarray(x.matrix, float))
+        if isinstance(x.data, M.Skeleton) and np.ndim(x.data.local) == 4:
+            x.data.local = more(np.asarray(x.data.local, float))
+    doc.frames = np.concatenate([doc.frames, doc.frames[-1] + 1.0 + np.arange(k)])
+    return True
 
 
 def stand(doc: M.Doc, seconds: float = 4.0, breath: float = 1.2) -> None:
@@ -222,9 +286,11 @@ def _middle(m: np.ndarray) -> np.ndarray:
     return m
 
 
-def loop(doc: M.Doc, seconds: float) -> float:
-    """The frame of a motion that starts over when it ends."""
+def loop(doc: M.Doc, seconds: float, once: bool = False) -> float:
+    """The frame of a motion that starts over when it ends, or with ``once`` holds its end."""
     first, last = float(doc.frames[0]), float(doc.frames[-1])
+    if once:
+        return min(max(first + seconds * doc.fps, first), last)
     return first + (seconds * doc.fps) % (last - first) if last > first else first
 
 
@@ -269,7 +335,7 @@ def _library_model(ctx, inputs, p):
         it = LP.prop(key)
         got = LP.nearest(key, p["detail"])
         if got is None:
-            raise LP.PropError(f"{it['name']} is not on this computer yet: place it from the Library, or run library_fetch({key!r})")
+            raise LP.PropError(f"{it['name']} is not on this computer yet: press Get missing models in the Library")
         res, file = got
         clips = it.get("clips") or []
         want = str(p["motion"]).strip()
@@ -277,12 +343,10 @@ def _library_model(ctx, inputs, p):
         if clip is None:
             raise LP.PropError(f"{it['name']} has no motion {want!r}; " + (f"it has {', '.join(clips)}" if clips else "it stands still"))
         m = model(file, it, clip)
-        g = dressed(m, m.at(loop(m.doc, ctx.time * p["speed"] + p["offset"])), p["tint"])
+        g = m.at(loop(m.doc, ctx.time * p["speed"] + p["offset"], m.once), _rotation(p["rotation"]), float(p["scale"]), p["position"])
+        g = dressed(m, g, p["tint"])
     except (LP.PropError, M.InterchangeError, V.ValueError_, OSError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
-    R = _rotation(p["rotation"])
-    g.attribs["point"]["P"] = np.asarray(g.P) * float(p["scale"]) @ R.T + np.asarray(p["position"], float)
-    g.set_attrib("vertex", "N", np.asarray(g.read("vertex", "N")) @ R.T)
     if res != LP.fetched_as(key, p["detail"]):
         g.set_attrib("detail", "note", np.array([f"{key}: shown at {res} until {p['detail']} is fetched"], object), type="string")
     return {"geometry": g}
