@@ -227,18 +227,18 @@ class _PlaceTile(QToolButton):
 
         super().__init__()
         self.setObjectName("recentTile")
-        self.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.setIconSize(QSize(*PLACE_SIZE))
         pm = QPixmap(str(PICTURES / "start" / f"{key}.jpg"))
         if not pm.isNull():
-            pm = pm.scaled(*PLACE_SIZE, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            pm = pm.scaled(*PLACE_SIZE, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
             self.setIcon(pm.copy(0, 0, *PLACE_SIZE))
         words = label.split()  # on two lines: five tiles stand beside each other
         self.setText("\n".join(filter(None, (" ".join(words[:(len(words) + 1) // 2]), " ".join(words[(len(words) + 1) // 2:])))))
         self.setToolTip(f"{label}: {about}")
         self.setAccessibleName(label)
         self.setFixedSize(PLACE_SIZE[0] + 10, PLACE_SIZE[1] + 2 * self.fontMetrics().lineSpacing() + 24)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
 
 class StartScreen(QWidget):
