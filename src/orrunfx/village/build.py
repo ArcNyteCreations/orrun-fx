@@ -46,9 +46,12 @@ class Wear:
         """Whether a piece like a beam, a stair or a door is still in its place."""
         return True
 
-    def floor(self, name):
-        """Which boards of a floor are left: a function of (x, y), or None."""
+    def floor(self, name, box=None, lines=(), long_x=True):
+        """Which boards of a floor are left: a function of (x, y), or None. ``lines``: where the beams under it are."""
         return None
+
+    def finish(self, k: Kit, d: Design, m) -> None:
+        """What has fallen, once everything that stands is made."""
 
 
 def build(d: Design, level: str = "village", wear: Wear | None = None, furnish: bool = True, fine: float = 1.0) -> Built:
@@ -58,6 +61,7 @@ def build(d: Design, level: str = "village", wear: Wear | None = None, furnish: 
     k = Kit((d.seed, d.kind), CELL[level] / max(fine, 0.05), level == "hero")
     m = _Maker(k, d, wear or Wear(), level != "far")
     m.make()
+    m.wear.finish(k, d, m)
     if level == "hero" and furnish:
         from .furnish import furnish as fill
 
@@ -468,7 +472,17 @@ class _Maker:
         if s is not None:
             head = 1.12 * self.d.people.height / (s.rise / s.going) if not s.ladder else 0.9
             hole = (max(s.x0 - 0.05, s.x1 - head - 0.25), s.y0 - 0.04, s.x1 - 0.02, s.y1 + 0.05)
-        keep = self.wear.floor(name)
+        long_x = x1 - x0 >= y1 - y0
+        bays = max(0, round((max(x1 - x0, y1 - y0)) / 3.4) - 1)
+        lines = []
+        for q in range(bays):  # the great beams, across the short way
+            t = (q + 1) / (bays + 1)
+            c = x0 + (x1 - x0) * t if long_x else y0 + (y1 - y0) * t
+            if hole is not None and long_x and hole[0] - 0.12 < c < hole[2] + 0.12:
+                c = hole[0] - 0.14 if c < 0.5 * (hole[0] + hole[2]) else hole[2] + 0.14
+            lines.append(c)
+        lines.sort()
+        keep = self.wear.floor(name, (x0, y0, x1, y1, z), lines, long_x)
         inr = 0.5 * (p.x1 - p.x0) - p.storeys[0].thick + 0.05
         round_ = (lambda x, y: math.hypot(x - 0.5 * (p.x0 + p.x1), y - 0.5 * (p.y0 + p.y1)) < inr) if p.round_ else None
         if not k.rooms:  # dark behind the windows, and a floor under what stands out
@@ -478,15 +492,9 @@ class _Maker:
                 k.sheet("board", P, np.array([[0, 1, 2], [0, 2, 3]]), tuple(self.oak * 0.7))
             return
         ok = keep if round_ is None else (round_ if keep is None else (lambda x, y: keep(x, y) and round_(x, y)))
-        long_x = x1 - x0 >= y1 - y0
-        bays = max(0, round((max(x1 - x0, y1 - y0)) / 3.4) - 1)
-        for q in range(bays):  # the great beams, across the short way
-            t = (q + 1) / (bays + 1)
-            c = x0 + (x1 - x0) * t if long_x else y0 + (y1 - y0) * t
-            if hole is not None and long_x and hole[0] - 0.12 < c < hole[2] + 0.12:
-                c = hole[0] - 0.14 if c < 0.5 * (hole[0] + hole[2]) else hole[2] + 0.14
+        for c in lines:
             a, b = ((c, y0 - 0.2, z - 0.29), (c, y1 + 0.2, z - 0.29)) if long_x else ((x0 - 0.2, c, z - 0.29), (x1 + 0.2, c, z - 0.29))
-            if ok is None or ok(0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])):
+            if keep is None or keep(0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), True):
                 k.beam(a, b, 0.22, 0.24, tone=OAK_IN)
         # joists run the long way of the building, over the great beams
         a0, a1, b0, b1 = (x0, x1, y0, y1) if long_x else (y0, y1, x0, x1)
@@ -497,9 +505,8 @@ class _Maker:
                 if h[2] - 0.05 < c < h[3] + 0.05:
                     spans = W.less(spans, [(h[0], h[1])])
             for u, v in spans:
-                m = max(1, math.ceil((v - u) / 3.6))
-                for e in range(m):
-                    g, f = u + (v - u) * e / m, u + (v - u) * (e + 1) / m
+                cuts = [u, *[x for x in lines if u + 0.3 < x < v - 0.3], v]
+                for g, f in zip(cuts[:-1], cuts[1:], strict=True):
                     P, Q = ((g, c, z - 0.10), (f, c, z - 0.10)) if long_x else ((c, g, z - 0.10), (c, f, z - 0.10))
                     if ok is None or (ok(0.5 * (P[0] + Q[0]), 0.5 * (P[1] + Q[1]))):
                         k.beam(P, Q, 0.10, 0.13, tone=OAK_IN)
@@ -507,8 +514,7 @@ class _Maker:
             hx0, hy0, hx1, _ = hole
             for a, b in (((hx0, hy0 - 0.05, z - 0.10), (hx1, hy0 - 0.05, z - 0.10)), ((hx0 - 0.04, hy0, z - 0.1), (hx0 - 0.04, y1, z - 0.1))):
                 k.beam(a, b, 0.09, 0.14, tone=OAK_IN)
-            if not last or True:  # a rail round it
-                rail(k, [(hx0 - 0.02, y1 - 0.05), (hx0 - 0.02, hy0 - 0.03), (hx1 - 0.05, hy0 - 0.03)], z, 0.52 * self.d.people.height, OAK_IN)
+            rail(k, [(hx0 - 0.02, y1 - 0.05), (hx0 - 0.02, hy0 - 0.03), (hx1 - 0.05, hy0 - 0.03)], z, 0.52 * self.d.people.height, OAK_IN)
         self.boards((x0 - 0.02, y0 - 0.02, x1 + 0.02, y1 + 0.02), z - 0.012, hole, 1 if long_x else 0, ok)
         self.ids[name] = me
 
