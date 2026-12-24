@@ -155,6 +155,12 @@ Every night the whole suite also runs in a new shuffled order (pytest-randomly, 
 number), so a test that only passes after another one shows up. CI fails if line coverage drops
 below the floor, 77% since 2026-12-20 (measured without the ZOZO, Blender and GPU jobs, which test their code separately).
 
+**Memory.** A test process runs hundreds of files. After each file `tests/orrunfx_memory.py` empties the app's large
+caches and gives freed memory back to the system, and `tests/app/conftest.py` deletes the windows a test made. A new
+cache that keeps big things between scenes goes in the `CACHES` list there. The Linux parts' logs have a `[memory]`
+line each minute: memory left, and each process's size and test (`tests/orrunfx_trail.py watch`). A job that ends in
+"The runner has received a shutdown signal" ran out: read the last of those lines.
+
 ## Self-healing CI
 
 CI should not need a person, or a Claude thread, to nurse it. What does the nursing instead:
