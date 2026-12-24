@@ -31,7 +31,7 @@ def tone_colours() -> tuple[tuple[float, float, float], ...]:
     from ..character.skin_optics import lab, lab_to_srgb
 
     got = [np.asarray(lab_to_srgb(lab(R.layer_skin(R.Layer("tone", {**R.TONE, "tone": t, "by": "tone"}))))).reshape(3) for t in TONES]
-    return tuple(tuple(float(c) for c in rgb) for rgb in got)
+    return tuple((float(r), float(g), float(b)) for r, g, b in got)
 
 
 def _chip(colour: QColor, size: int = 14) -> QIcon:
@@ -71,8 +71,9 @@ def wear_now(kept: dict, now: dict, worn: dict | None = None) -> None:
             if hasattr(look, "world"):
                 look = entry["look"] = copy.copy(look)
                 look.world = world
-                if hasattr((worn or {}).get(name), "skin"):
-                    look.on = worn[name]
+                there = (worn or {}).get(name)
+                if hasattr(there, "skin"):
+                    look.on = there
 
 
 class SkinRow:
@@ -83,14 +84,16 @@ class SkinRow:
         text = label_of(spec)
         self.label = QLabel(text)
         self.label.setObjectName("fieldLabel")
-        self.label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(self.label, row, 0)
-        self.slider = self.button = self.number = None
+        self.slider: QSlider | None = None
+        self.button: QToolButton | None = None
+        self.number: QSpinBox | None = None
         if spec["colour"]:
             self.button = QToolButton()
-            self.button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             self.button.setIconSize(QSize(14, 14))
-            self.button.setCursor(Qt.PointingHandCursor)
+            self.button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.button.setToolTip(spec["help"] or text)
             self.button.setAccessibleName(text)
             self.button.clicked.connect(self._pick)
@@ -104,7 +107,7 @@ class SkinRow:
             self.number.valueChanged.connect(self._numbered)
             grid.addWidget(self.number, row, 1, 1, 2)
         else:
-            self.slider = QSlider(Qt.Horizontal)
+            self.slider = QSlider(Qt.Orientation.Horizontal)
             self.slider.setObjectName("shape")
             self.slider.setRange(0, round(spec["max"] - spec["min"]) if spec["whole"] else TICKS)
             self.slider.setToolTip(spec["help"] or text)
@@ -112,7 +115,7 @@ class SkinRow:
             self.reading = QLabel()
             self.reading.setObjectName("mono")
             self.reading.setMinimumWidth(56)
-            self.reading.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.reading.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             grid.addWidget(self.slider, row, 1)
             grid.addWidget(self.reading, row, 2)
             self.slider.valueChanged.connect(self._moved)
@@ -130,6 +133,8 @@ class SkinRow:
             self.number.setValue(int(value))
             self.number.blockSignals(False)
             return
+        if self.slider is None:
+            return
         s = self.spec
         self.slider.blockSignals(True)
         self.slider.setValue(round((value - s["min"]) / (s["max"] - s["min"]) * self.slider.maximum()))
@@ -141,11 +146,13 @@ class SkinRow:
         self.reading.setText((str(v) if isinstance(v, int) else f"{v:.0f}" if self.spec["max"] > 20 else f"{v:.2f}") + (f" {unit}" if unit else ""))
 
     def _moved(self, tick: int) -> None:
-        s = self.spec
-        v = s["min"] + (s["max"] - s["min"]) * tick / max(self.slider.maximum(), 1)
+        s, slider = self.spec, self.slider
+        if slider is None:
+            return
+        v = s["min"] + (s["max"] - s["min"]) * tick / max(slider.maximum(), 1)
         self.value = round(v) if s["whole"] else round(v, 4)
         self._read()
-        if not self.slider.isSliderDown():  # keyboard, wheel or a click on the track
+        if not slider.isSliderDown():  # keyboard, wheel or a click on the track
             self._send()
 
     def _numbered(self, value: int) -> None:
@@ -158,7 +165,7 @@ class SkinRow:
     def _pick(self) -> None:
         d = QColorDialog(_shown(self.value), self.page)
         d.setWindowTitle(self.label.text())
-        d.setAttribute(Qt.WA_DeleteOnClose)
+        d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         d.colorSelected.connect(self.picked)
         d.open()
 
@@ -210,7 +217,7 @@ class SkinPage(QWidget):
         self.people = [QComboBox(), QComboBox(), QComboBox()]
         self.weights = [QSpinBox(), QSpinBox(), QSpinBox()]
         for i, (c, w) in enumerate(zip(self.people, self.weights, strict=True)):
-            c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             c.setMinimumContentsLength(8)
             text = ("People", "Blend with", "And with")[i]
             c.setToolTip("Who to draw the skin, marks, eyes and hair from")
@@ -253,7 +260,7 @@ class SkinPage(QWidget):
     def _field(self, text: str) -> QLabel:
         lab = QLabel(text)
         lab.setObjectName("fieldLabel")
-        lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return lab
 
     def _swatches(self) -> QHBoxLayout:
@@ -263,10 +270,10 @@ class SkinPage(QWidget):
         for i, t in enumerate(TONES, 1):
             b = QToolButton()
             b.setIconSize(QSize(16, 16))
-            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             b.setMinimumWidth(18)
             b.setStyleSheet("padding: 2px 0;")
-            b.setCursor(Qt.PointingHandCursor)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(f"Skin tone {i} of {len(TONES)}")
             b.setAccessibleName(f"Skin tone {i} of {len(TONES)}")
             b.clicked.connect(lambda _=False, t=t: self.edit({"tone": t}))
