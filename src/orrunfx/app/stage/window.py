@@ -554,6 +554,7 @@ MODE_ROW = (
     ("curve", "Curve Mode", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
     ("land", "Land Mode", "Land mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
+    ("plant", "Plant Mode", "Plant mode: draw branches onto a tree, or trim them off"),
 )
 
 # the bottom arm's panel buttons: drawer -> (icon, the name people look for)
@@ -1657,6 +1658,9 @@ class StageChrome(QObject):
         if main_low + MARGIN > H - MARGIN - arm_h:
             start = max(start, self.leg_x())
         foot_w = side - 2 * PAD if on else 250
+        if W > 1100:  # a wide font: the foot reaches past the sidebar before the status loses its shortest words
+            fm = self.cook_label.fontMetrics()
+            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not cooked") + 8)
         need = self._bottom_lay.minimumSize().width() + foot_w + cut + 4 * PAD
         start = max(self.leg_x() if main_low + MARGIN > H - MARGIN - arm_h else MARGIN, min(start, W - MARGIN - need))
         vw = W - MARGIN - start

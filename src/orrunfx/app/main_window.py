@@ -4103,6 +4103,10 @@ class MainWindow(QMainWindow):
         h = self.engine.get_history()
         stack = h[verb][self._undo_floor(h):] if verb == "undo" else h[verb]
         n = queued[verb]
+        if n == 0:
+            self._history_stack = stack
+        elif len(self._history_stack) > len(stack):
+            stack = self._history_stack  # the worker has taken a step whose answer isn't here yet: it is in n too
         if len(stack) <= n:
             if n:
                 self.notice(f"Nothing more to {verb}: {n} step{'s' * (n != 1)} already waiting")
@@ -4116,6 +4120,8 @@ class MainWindow(QMainWindow):
         word = "Undoing" if verb == "undo" else "Redoing"
         more = f" ({n + 1} steps queued)" if n else ""
         self.notice(f"{word} {label}…{more}" + (" after the running job" if waiting else ""), 8000)
+
+    _history_stack: Any = ()  # the steps there were at the first of the presses that still wait
 
     def _undo_floor(self, h: dict) -> int:
         """Undo steps the user cannot see: the first scene picked on a fresh start (Empty scene, a preset) left

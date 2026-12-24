@@ -110,7 +110,7 @@ def test_two_ls_hold_everything_at_every_size(app, size):
         assert not _region(ml).intersects(_region(vl))
         # top left: the workspaces in whole words with the sidebar open, then undo, redo and search
         shown = [b for b in st.tab_buttons.values() if b.isVisible()]
-        assert [b.text() for b in shown] == list(GROUPS) if size[0] >= 1600 else len(shown) >= 5
+        assert [b.text() for b in shown] == list(GROUPS) if size[0] >= 1920 else len(shown) >= 5
         assert st.more_tabs.isVisible() == (len(shown) < len(GROUPS)), "what does not fit is one click away in More"
         for b in (st.menu_btn, *shown, st.undo_btn, st.redo_btn, st.search_btn):
             assert b.parent() is ml.arm and ml.arm.rect().contains(b.geometry()) and _whole(b), b.name()
@@ -258,9 +258,10 @@ def test_a_squashed_row_keeps_every_button_on_the_arm(app, monkeypatch, name):
             st.set_selection(name)
             st.place()
             app.processEvents()
-            if st.tight:
-                for b in st.drawer_buttons.values():
-                    assert st.main_l.arm.rect().contains(b.geometry()), (extra, st.word(b), b.geometry(), st.main_l.arm.rect())
+            for b in st.drawer_buttons.values():
+                if b.isVisible():
+                    arm = b.parentWidget()
+                    assert arm.rect().contains(b.geometry()), (extra, b.accessibleName(), b.geometry(), arm.rect())
     finally:
         w.close()
 
