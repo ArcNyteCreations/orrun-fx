@@ -146,12 +146,15 @@ def test_the_real_sky_of_a_place_and_time(e):
             e.set_sky_time(**{"latitude": 1.0, "longitude": 2.0, "date": "2026-06-21", "time": "10:00", **bad})
 
 
-def test_night_settings_and_the_renderers_are_the_same():
+def test_night_settings_and_the_renderers_are_the_same(monkeypatch):
     from dataclasses import asdict
+    from pathlib import Path
 
     from orrunfx.look import MOON_SURFACES, STAR_CATALOGS, Moon, Night
 
-    R = pytest.importorskip("orrunrender.night")
+    # its settings need numpy alone, so this runs where the renderer isn't installed
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "experimental" / "orrun-render" / "src"))
+    import orrunrender.night as R
 
     ours = asdict(Night())
     assert {k: v for k, v in R.DEFAULTS.items() if k != "time"} == {k: v for k, v in ours.items() if k in R.DEFAULTS}
