@@ -28,3 +28,14 @@ def test_the_line_names_each_process_its_size_and_its_test(tmp_path):
 def test_no_trail_yet_still_says_what_is_left(tmp_path):
     left, line = trail.memory_line(tmp_path / "not there", _proc(tmp_path, {}))
     assert left == 2.5 and line.startswith("[memory] 2.5 GB left")
+
+
+def test_a_finished_test_file_hands_its_caches_back(monkeypatch):
+    import orrunfx_memory
+
+    from orrunfx.plants import plant, shape
+
+    monkeypatch.setitem(shape._MADE, "a tree", object())
+    monkeypatch.setitem(plant._WOOD, "its wood", object())
+    orrunfx_memory.release()
+    assert not shape._MADE and not plant._WOOD

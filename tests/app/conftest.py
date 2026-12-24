@@ -52,6 +52,11 @@ def _free_windows_made_here():
             if timer is not None:
                 timer.stop()
             w.close()
+        for _ in range(3 if new else 0):  # (one timer may start the next)
+            # PySide never lets go of QTimer.singleShot(0, widget, slot) when the widget is deleted before it fires, and
+            # through the slot the whole window stays, about 60 MB each: fire what a closed window left waiting first
+            app.processEvents()
+        for w in new:
             w.deleteLater()
         if new:
             w = None

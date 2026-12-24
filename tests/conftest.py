@@ -85,6 +85,9 @@ def pytest_configure(config):
     import orrunfx_trail  # ORRUNFX_TEST_TRAIL: which test each process was in when it died
 
     orrunfx_trail.register(config)
+    from orrunfx_memory import MemoryPlugin  # each test file hands back the memory it took
+
+    config.pluginmanager.register(MemoryPlugin(), "orrunfx-memory")
     # The memory guard stops a bake or play early, without an error, when the machine is short of RAM, and several test
     # workers on one 16 GB runner make it so (issue 655). Tests of the guard pass their own limits.
     os.environ.setdefault("ORRUNFX_RAM_RESERVE_GB", "0")
