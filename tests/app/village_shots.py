@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
 import sys
 import time
 import traceback
@@ -18,6 +19,7 @@ from pathlib import Path
 import plant_shots as PS  # (also makes Qt draw off the screen, so nothing appears on a PC that someone is using)
 
 LP = PS.LP
+MINUTES = 20
 
 
 def view(e, eye, target, fov=55.0, light="partly_cloudy") -> None:
@@ -39,6 +41,16 @@ def down_the_street(e, layout: str, far: float = 26.0):
     return (p[a][0], p[a][1], p[a][2] + 1.7), (p[b][0], p[b][1], p[b][2] + 2.6)
 
 
+def lit(e, name: str, out: Path, rep: dict, exposure: float) -> None:
+    """A final at an exposure measured before: measuring it again takes three times as long as the picture."""
+    meter = PS.meter
+    PS.meter = lambda e, out: e.set_lighting(exposure=exposure) and exposure
+    try:
+        PS.final(e, name, out, rep)
+    finally:
+        PS.meter = meter
+
+
 def finals(out: Path, rep: dict) -> dict:
     from orrunfx.core.commands import Engine
 
@@ -46,7 +58,7 @@ def finals(out: Path, rep: dict) -> dict:
         e = Engine()
         r = e.village_add(count=160, seed=2, settings={"wealth": 0.7}, style="half timber")
         view(e, *down_the_street(e, r["nodes"]["layout"]), 68.0)
-        PS.final(e, name, out, rep)
+        lit(e, name, out, rep, -1.1)
 
     def hills(name):
         e = Engine()
@@ -77,7 +89,7 @@ def finals(out: Path, rep: dict) -> dict:
         LP.earth(e, 0.8)
         e.building_add("house", seed=3)
         view(e, (-6.5, -9.0, 1.7), (0.0, 0.0, 2.4), 55.0)
-        PS.final(e, name, out, rep)
+        lit(e, name, out, rep, -0.28)
 
     def town(name):
         e = Engine()
@@ -164,10 +176,18 @@ def main(argv: list[str]) -> int:
     rep: dict = {}
     jobs = finals(out, rep) | {"app_village": window(out, rep)}
     bad = 0
-    for name in want or jobs:
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
+    keep = Path.home() / ".cache" / "orrunfx-village-shots" / head  # what earlier runs on this commit have shown already
+    keep.mkdir(parents=True, exist_ok=True)
+    start = time.perf_counter()
+    for name in want or [n for n in jobs if not (keep / n).exists()]:
+        if not want and time.perf_counter() - start > 60 * MINUTES:  # others use this graphics card too
+            print(f"{name} and what follows are left for the next run", flush=True)
+            break
         t = time.perf_counter()
         try:
             jobs[name](name)
+            (keep / name).touch()
         except Exception:  # noqa: BLE001  (the other pictures still come)
             traceback.print_exc()
             bad += 1
