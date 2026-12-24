@@ -26,12 +26,12 @@ from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 4  # of what the cache holds: raise it when the bake changes
+VERSION = 5  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
 SHELL_STEPS = 2  # Loop steps of the shell over the solver's skin
-SHELL_LEAST = 3e-4  # m, as body_look's
+SHELL_LEAST = 1e-3  # m, a skin cell: any thinner and specks of the fold under the closed lid fall outside
 KEEP_BODIES, KEEP_SKINS = 12, 4
 _lock = threading.RLock()
 
@@ -66,16 +66,43 @@ def is_creator_body(ch) -> bool:
         np.asarray(b.face_indices).reshape(-1, 3), human_species().faces)
 
 
+def _depth_in_skin(q: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """How many times each point is inside the skin: crossings of a ray along +z, front faces less back faces. Right also where
+    the skin folds onto itself, where the nearest point's normal can't tell the sides apart. ``tri`` (t, 3, 3)."""
+    a, b, c = (tri[:, k, :] for k in range(3))
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    ok = np.abs(area) > 1e-16
+    a, b, c, area = a[ok], b[ok], c[ok], area[ok]
+    out = np.zeros(len(q), np.int64)
+    for i in range(0, len(q), 2000):
+        x, y, z = (q[i : i + 2000, k, None] for k in range(3))
+        u = ((b[:, 0] - x) * (c[:, 1] - y) - (b[:, 1] - y) * (c[:, 0] - x)) / area
+        v = ((c[:, 0] - x) * (a[:, 1] - y) - (c[:, 1] - y) * (a[:, 0] - x)) / area
+        w = 1 - u - v
+        hit = (u >= 0) & (v >= 0) & (w > 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > z)
+        out[i : i + 2000] = (hit * np.sign(area)).sum(1)
+    return out
+
+
 def open_lids(src):
     """The skin's distance with the lids open: the solver's skin is closed over the eyes, and its shape there is the lids. Part
     of the bricks and not an edit over them, because a renderer reads the bricks alone."""
     from .stores import FISSURE, SIDES, _inverse, eye_frame, fissure_sdf
 
     frames = [eye_frame(src, side) for side in SIDES if src.has(f"{side}_eye")]
+    near = FISSURE[0] + 0.015
+    folds = []  # the skin round each eye, in its frame
+    for xf in frames:
+        t = _inverse(xf, src.surface.points)[src.surface.faces]
+        folds.append(t[(np.abs(t[..., :2]).min(1) < near + 0.002).all(1) & (t[..., 2].max(1) > 0)])
 
     def distance(p: np.ndarray) -> np.ndarray:
         d = np.array(src.distance(p), np.float64)
-        for xf in frames:
+        for xf, tri in zip(frames, folds, strict=True):
+            q = _inverse(xf, p)
+            on = np.nonzero((np.abs(q[:, :2]) < near).all(1) & (q[:, 2] > 0.006) & (q[:, 2] < 0.05) & (np.abs(d) < 0.02))[0]
+            if len(on):  # the closed lids' fold has the wrong side in front of it
+                d[on] = np.where(_depth_in_skin(q[on], tri) > 0, -1.0, 1.0) * np.abs(d[on])
             on = np.nonzero(np.linalg.norm(p - xf[:, 3], axis=1) < FISSURE[0] + 0.03)[0]
             if len(on):
                 cut = np.maximum(fissure_sdf(_inverse(xf, p[on])), np.linalg.norm(p[on] - xf[:, 3], axis=1) - FISSURE[0] - 0.02)

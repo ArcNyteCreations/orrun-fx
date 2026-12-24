@@ -78,5 +78,8 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 - **The renders found a bug**: the face, lips and nails set their own epidermis thickness, so on them every tone past 0.8 looked
   the same. The thickness of a darker skin now scales theirs (`test_every_tone_reaches_the_face`).
 - **A12** orc, seed 0, median display color (sRGB): torso 87 106 60, palms 113 118 82, lips 80 75 53, knuckles 67 76 39.
+- **Eyes**: the renders also showed skin over the eyes, since the renderer never read the edit that opened the lids. The lids are
+  now open in the baked skin itself (`skin_body.open_lids`), and the fold of the closed lid under them no longer leaves cracks.
+- **Freckles** were hard to see in the first close-up, so each spot is darker now.
 - **Time**: a body's shape bakes once in about 13 s at 2 mm; each new skin on it takes seconds. A render's first shader compile
   on a CPU takes about 15 minutes, as for every film render.
