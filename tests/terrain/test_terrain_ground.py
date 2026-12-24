@@ -208,6 +208,7 @@ def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     np.testing.assert_allclose(_top(ref, gx[calm], gy[calm], lo, hi), _top(plain, gx[calm], gy[calm], lo, hi), atol=0.25)
 
 
+@pytest.mark.skipif(not native.has("cliff_cut"), reason="needs the compiled core (its CI job runs this): minutes with the twins")
 def test_cracks_of_whole_cliffs_are_shape_on_the_faces_and_leave_no_holes(mesas):
     x, y = HERE
     box, spec = (x - 40, y - 40, x + 40, y + 40), {"path": [([[x, y]], 0.0)], "near": 0.5, "radius": 200.0}
