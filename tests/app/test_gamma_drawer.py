@@ -76,8 +76,8 @@ def test_timeline_drawer_rises_from_the_bottom_arm(wide, app):
     H = wide.viewport.height()
     assert d.is_open and d.body is wide.timeline
     assert r.left() == st.view_l.x(), "the drawer starts where the bottom arm starts"
-    assert r.bottom() + 1 == st.floor_y(), "it sits right on top of the bottom arm"
-    assert r.right() < st.region().right(), "it ends before the sidebar"
+    assert r.bottom() + 1 == st.floor_y() + MARGIN, "it comes straight out of the bottom arm"
+    assert r.right() <= st.region().right(), "it ends at the sidebar"
     assert r.height() <= H * DRAWER_MAX + 1, "at most a quarter of the window"
     assert st.drawer_buttons["Timeline"].isChecked(), "its button shows it latched"
     assert st.ruler.isVisible(), "the playhead never leaves the bottom arm"
@@ -209,3 +209,39 @@ def test_list_and_settings_share_the_sidebar_and_the_grip_moves_the_line(wide, a
     assert side.split.sizes()[0] > top + 60
     side.split.usual()
     assert abs(side.split.sizes()[0] - top) <= 2
+
+
+@pytest.mark.parametrize("name", [n for n in DRAWERS if DRAWERS[n][0] == "bottom"])
+def test_panels_come_out_of_the_bottom_arm_and_the_sidebar_stays_beside_them(wide, app, name):
+    """Owner, 2026-12-23: the graph and the like open from the bottom of the L, so settings can be edited meanwhile."""
+    st = wide.stage
+    for n in [n for n in wide.stage_open if DRAWERS[n][0] == "bottom"]:
+        _toggle(wide, app, n, False)
+    _toggle(wide, app, name, True)
+    d = st.drawers[name]
+    arm = st.view_l.arm_rect().toRect().translated(st.view_l.pos())
+    assert d.is_open and st.side_on() and st.sidebar.isVisible()
+    assert d.geometry().bottom() + 1 == arm.top() and not d.geometry().intersects(arm)
+    side = st.sidebar.geometry().translated(st.view_l.pos())
+    assert not d.geometry().intersects(side), "the settings are never covered"
+    usual = d.target.height()
+    st.resize_drawer(name, usual + 150)  # its top edge drags it taller, whatever it shows
+    assert d.target.height() == usual + 150
+    st.resize_drawer(name, 10_000)
+    assert d.target.top() >= st.top_y() + 100, "some of the view always stays"
+    assert not d.target.intersects(side)
+    st.resize_drawer(name, None)
+    assert d.target.height() == usual
+    assert d.on_grip(200, 2) and not d.on_grip(200, 60)
+
+
+def test_the_library_and_the_graph_share_the_bottom_side_by_side(wide, app):
+    st = wide.stage
+    for n in ("Library", "Graph"):
+        _toggle(wide, app, n, True)
+    a, b = st.drawers["Library"].target, st.drawers["Graph"].target
+    assert not a.intersects(b) and a.top() == b.top() and a.right() < b.left()
+    _toggle(wide, app, "Timeline", True)  # another editor takes the Graph's place, the Library stays
+    assert not st.drawers["Graph"].is_open and st.drawers["Library"].is_open and st.drawers["Timeline"].is_open
+    for n in ("Library", "Timeline"):
+        _toggle(wide, app, n, False)

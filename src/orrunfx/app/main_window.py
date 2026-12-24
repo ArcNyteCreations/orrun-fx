@@ -120,6 +120,7 @@ from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
+from .stage.window import drawer_slot
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
@@ -8620,7 +8621,7 @@ class MainWindow(QMainWindow):
             return
         if on and not is_open:
             for other in list(self.stage_open):  # one floating drawer per side (the pinned frame is not a side)
-                if STAGE_DRAWERS[other][0] == STAGE_DRAWERS[name][0] and other not in held:
+                if drawer_slot(other) == drawer_slot(name) and other not in held:
                     self.stage_open.remove(other)
             self.stage_open.append(name)
             if STAGE_DRAWERS[name][0] == "side":
@@ -8765,8 +8766,8 @@ class MainWindow(QMainWindow):
             pinned = []
             for a in b.active:
                 n = st.drawer_of(a)
-                if n in STAGE_DRAWERS and STAGE_DRAWERS[n][0] not in sides:
-                    sides.add(STAGE_DRAWERS[n][0])
+                if n in STAGE_DRAWERS and drawer_slot(n) not in sides:
+                    sides.add(drawer_slot(n))
                     pinned.append(n)
         else:
             pinned = []
