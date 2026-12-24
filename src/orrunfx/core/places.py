@@ -236,13 +236,13 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
     e = _start(seed, device)
     eye, target = (553.0, 100.0, 203.7), (400.0, 100.0, 199.5)
     _shot(e, eye, target, 54.0, Look(
-        exposure=-2.6, world=World(kind="sky", sun_elevation=9.0, sun_rotation=205.0, altitude=1800.0, aerosol=1.4),
+        exposure=-2.1, world=World(kind="sky", sun_elevation=9.0, sun_rotation=205.0, altitude=1800.0, aerosol=1.4),
         atmosphere=Atmosphere(visibility=2600.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=22.0, base=184.0, noise=0.35, noise_scale=90.0,
                               lo=(-900.0, -900.0, 150.0), hi=(620.0, 1100.0, 420.0))))
-    _land(e, "granite_peaks", 2048.0, 4.0, 0.03)
+    _land(e, "granite_peaks", 2048.0, 2.0, 0.03)
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
-    e.plants_add("boreal forest", climate="alpine", density=0.55, size=700.0, center=[330.0, 100.0], seed=3, name="woods")
+    e.plants_add("boreal forest", climate="alpine", density=0.55, size=460.0, center=[300.0, 100.0], seed=3, name="woods")  # they end before the lip
     e.plants_add("meadow grass", climate="alpine", density=0.8, size=60.0, center=[540.0, 100.0], seed=5, name="grass")
     return _done(e)
 
@@ -336,7 +336,7 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     """What is left of a stone hall in a meadow: two rows of columns, some broken, an arch at the end, morning haze between them."""
     e, k = _start(seed, device), _Set()
     x0, y0, z0 = RUIN
-    stone = k.weathered("old_stone", (0.15, 0.135, 0.105), (0.4, 0.365, 0.29), moss=0.35)
+    stone = k.weathered("old_stone", (0.15, 0.135, 0.105), (0.4, 0.365, 0.29), moss=0.12)
     k.node("drum_round", "field_cylinder", radius=0.42, height=0.86, center=[0.0, 0.0, 0.43], edge_radius=0.035)
     k.node("flute", "field_cylinder", radius=0.06, height=1.2, center=[0.44, 0.0, 0.43])
     k.node("flutes", "field_radial", count=16)
@@ -376,7 +376,7 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     k.copies("paving", slab, at=(x0 - 1.4, y0 - 1.2, z0 - 0.07), layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[1.6, 1.6, 5.0], seed=8)
     k.put(e, "raise the ruin")
     _shot(e, (x0 + 0.6, y0 - 7.2, z0 + 1.9), (x0 - 0.1, y0 + 6.0, z0 + 2.2), 58.0, Look(
-        exposure=-2.7, world=World(kind="sky", sun_elevation=14.0, sun_rotation=38.0, aerosol=1.6),
+        exposure=-2.4, world=World(kind="sky", sun_elevation=14.0, sun_rotation=38.0, aerosol=1.6),
         atmosphere=Atmosphere(visibility=380.0, color=(0.95, 0.94, 0.9), anisotropy=0.65, height=7.0, base=z0, noise=0.3, noise_scale=6.0,
                               lo=(x0 - 60.0, y0 - 25.0, z0 - 3.0), hi=(x0 + 60.0, y0 + 110.0, z0 + 30.0))))
     _land(e, "river_plain", 512.0, 2.0, 0.03)
@@ -479,7 +479,7 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     k.mesh(k.cut("cavern", "rock_mass", "hollow"), 384)
     # broken rock: big bulges and small ones, as real shape
     k.node("rock_place", "value_position")
-    k.node("bulges", "value_noise", scale=0.3, detail=8.0, roughness=0.6, distortion=0.5)
+    k.node("bulges", "value_noise", scale=0.3, detail=6.0, roughness=0.5, distortion=0.3)
     k.node("bulges_even", "value_vector_math", operation="subtract", b=[0.5, 0.5, 0.5])
     k.node("bulges_size", "value_vector_math", operation="multiply", b=[2.4, 2.4, 1.3])
     k.node("cavern_rough", "value_position_set")
