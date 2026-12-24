@@ -130,3 +130,25 @@ def test_equiangular_lamp_light_in_fog_is_the_same_light_with_less_noise(monkeyp
     (m0, n0), (m1, n1) = out[False], out[True]
     assert m1 == pytest.approx(m0, rel=0.03), (m0, m1)
     assert n1 < 0.8 * n0, (n0, n1)
+
+
+def test_a_lamp_lights_the_air_more_or_less_than_things():
+    """A look lamp's ``volume`` factor (Blender's Volume Scatter): one lamp for things, one for the air."""
+    lamp = {"name": "key", "kind": "spot", "power": 100.0, "position": (0.0, 0.0, 3.0)}
+    fog = {"visibility": 15.0, "lo": (-1.0, -1.0, 0.0), "hi": (1.0, 1.0, 2.0)}
+
+    def lamps(volume, **look):
+        sc = Scene()
+        _, notes = apply_look(sc, {"lights": [{**lamp, "volume": volume}], **look})
+        assert not notes
+        return sc.lamps
+
+    plain, = lamps(1.0, atmosphere=fog)
+    assert plain.seen is None
+    things, air = lamps(2.5, atmosphere=fog)
+    assert things.power == 100.0 and not things.seen.volume and things.seen.diffuse
+    assert air.power == 250.0 and air.seen.volume and not (air.seen.diffuse or air.seen.glossy or air.seen.transmission)
+    assert [la.name for la in (things, air)] == ["key", "key"]  # light linking finds both by the name
+    only, = lamps(0.0, atmosphere=fog)
+    assert not only.seen.volume
+    assert lamps(2.5)[0].seen is None and len(lamps(2.5)) == 1  # clear air: nothing to split

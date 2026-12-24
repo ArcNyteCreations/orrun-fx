@@ -206,7 +206,7 @@ def cottage_interior(spacing: float | None = None, seed: int = 0, device: str | 
     oak = k.wood("oak", (0.13, 0.07, 0.035), (0.33, 0.19, 0.1), along="y")
     dark_oak = k.wood("dark_oak", (0.05, 0.028, 0.016), (0.13, 0.075, 0.042), along="x", bump=0.006)
     pale = k.wood("pale_wood", (0.22, 0.13, 0.07), (0.42, 0.27, 0.15), along="x")
-    plaster = k.stuff("plaster", (0.5, 0.45, 0.37), (0.68, 0.63, 0.54), scale=1.7, roughness=0.92, bump=0.02)
+    plaster = k.stuff("plaster", (0.36, 0.31, 0.245), (0.56, 0.505, 0.42), scale=1.7, roughness=0.92, bump=0.02)
     stone = k.stuff("hearth_stone", (0.12, 0.11, 0.1), (0.32, 0.3, 0.27), scale=5.0, roughness=0.88, bump=0.03, vary=0.45)
     clay = k.stuff("clay", (0.24, 0.1, 0.05), (0.42, 0.2, 0.11), scale=6.0, roughness=0.45, bump=0.001, vary=0.6)
     wool = k.stuff("wool", (0.2, 0.035, 0.03), (0.36, 0.08, 0.055), scale=26.0, roughness=1.0, bump=0.006, detail=3.0, sheen=0.4)
@@ -217,7 +217,7 @@ def cottage_interior(spacing: float | None = None, seed: int = 0, device: str | 
     k.node("window_hole", "field_box", size=[1.1, 1.2, 1.05], center=[0.15, 2.2, 1.5], corner_radius=0.05)
     k.dress(k.mesh(k.cut("walls", "outside", "inside", "window_hole"), 256), plaster)
     # floorboards, each its own shade
-    board = k.dress(k.box("board", (0.19, 4.0, 0.03), (0.0, 0.0, 0.015), 0.004), oak, show=False)
+    board = k.dress(k.box("board", (0.19, 4.0, 0.03), (-2.35, 0.0, 0.015), 0.004), oak, show=False)
     k.copies("floorboards", board, count=25, move=[0.196, 0.0, 0.0], first=0, vary_move=[0.0, 0.0, 0.002], seed=3)
     # window frame and bars, outside of the middle of the wall
     k.dress(k.box("window_sill", (1.3, 0.34, 0.05), (0.15, 2.06, 0.985)), pale)
@@ -273,15 +273,15 @@ def cottage_interior(spacing: float | None = None, seed: int = 0, device: str | 
     k.put(e, "furnish the room")
     # sun and sky come through the window; a lamp in the opening is the sky's share, so few samples are enough
     lights = [
-        _light("sun", "sun", (1.6, 6.0, 5.2), (0.1, 0.6, 0.6), 26.0, 0.8, (1.0, 0.82, 0.6)),
-        _light("window_sky", "area", (0.15, 2.5, 1.55), (0.0, 0.0, 0.9), 55.0, 1.05, (0.72, 0.84, 1.0), size_y=1.0, shape="rectangle", camera=False),
-        _light("hearth_fire", "point", (1.75, 0.55, 0.3), (0.0, 0.0, 0.3), 16.0, 0.09, (1.0, 0.42, 0.13)),
+        _light("sun", "sun", (1.6, 6.0, 5.2), (0.1, 0.6, 0.6), 30.0, 0.8, (1.0, 0.8, 0.56)),
+        _light("window_sky", "area", (0.15, 2.5, 1.55), (0.0, 0.0, 0.9), 42.0, 1.05, (0.72, 0.84, 1.0), size_y=1.0, shape="rectangle", camera=False, volume=2.0),
+        _light("hearth_fire", "point", (1.75, 0.55, 0.3), (0.0, 0.0, 0.3), 24.0, 0.09, (1.0, 0.42, 0.13)),
         _light("candle_light", "point", (0.2, 0.93, 0.99), (0.0, 0.0, 0.0), 1.2, 0.012, (1.0, 0.55, 0.2)),
-        _light("room_bounce", "area", (-0.6, -1.7, 2.2), (0.2, 0.8, 0.8), 7.0, 1.6, (1.0, 0.88, 0.74), size_y=1.0, shape="rectangle", camera=False, volume=0.0),
+        _light("room_bounce", "area", (-0.6, -1.7, 2.2), (0.2, 0.8, 0.8), 2.5, 1.6, (1.0, 0.88, 0.74), size_y=1.0, shape="rectangle", camera=False, volume=0.0),
     ]
     _shot(e, (-1.75, -1.75, 1.45), (0.55, 1.3, 0.98), 62.0, Look(
         exposure=0.0, lights=lights, world=World(kind="const", color=(0.55, 0.7, 0.95), strength=1.6),
-        atmosphere=Atmosphere(visibility=55.0, color=(0.95, 0.93, 0.9), anisotropy=0.5, lo=(-2.4, -2.0, 0.0), hi=(2.4, 2.0, 2.5))), spp=512)
+        atmosphere=Atmosphere(visibility=190.0, color=(0.95, 0.93, 0.9), anisotropy=0.5, lo=(-2.4, -2.0, 0.0), hi=(2.4, 2.0, 2.5))), spp=512)
     return _done(e)
 
 

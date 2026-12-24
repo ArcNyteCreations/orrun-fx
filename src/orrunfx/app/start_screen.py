@@ -233,9 +233,11 @@ class _PlaceTile(QToolButton):
         if not pm.isNull():
             pm = pm.scaled(*PLACE_SIZE, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             self.setIcon(pm.copy(0, 0, *PLACE_SIZE))
-        self.setText(label)
+        words = label.split()  # on two lines: five tiles stand beside each other
+        self.setText("\n".join(filter(None, (" ".join(words[:(len(words) + 1) // 2]), " ".join(words[(len(words) + 1) // 2:])))))
         self.setToolTip(f"{label}: {about}")
         self.setAccessibleName(label)
+        self.setFixedSize(PLACE_SIZE[0] + 10, PLACE_SIZE[1] + 2 * self.fontMetrics().lineSpacing() + 24)
         self.setCursor(Qt.PointingHandCursor)
 
 

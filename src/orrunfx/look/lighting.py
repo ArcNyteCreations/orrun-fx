@@ -322,16 +322,16 @@ _add(Preset("sunset_battlefield", "Sunset battlefield", "Epic",
 _add(Preset("scifi_hangar", "Sci-fi hangar", "Epic",
             "A long cyan strip light rims the subject from behind, a low orange one lights the other side; dark blue space.",
             (Lamp("cyan_strip", az=128.0, el=28.0, dist=1.4, size=0.08, size_y=1.6, color=(0.25, 0.8, 1.0),
-                  spread=100.0, e=9.0, volume=1.6),
+                  spread=100.0, e=10.0, volume=0.5),
              Lamp("orange_strip", az=-62.0, el=6.0, dist=1.4, size=0.08, size_y=1.6, color=(1.0, 0.45, 0.12),
-                  spread=90.0, e=2.4, volume=0.4),
+                  spread=90.0, e=3.0, volume=0.3),
              Lamp("top", az=180.0, el=70.0, dist=1.5, size=0.5, size_y=0.5, color=(0.5, 0.65, 1.0), e=1.2, volume=0.5)),
-            World(kind="const", color=(0.0015, 0.0025, 0.006)), backdrop=(0.018, 0.021, 0.028),
+            World(kind="const", color=(0.0015, 0.0025, 0.006)), backdrop=(0.01, 0.012, 0.017),
             fog=Fog(visibility=60.0, anisotropy=0.5)))
 _add(Preset("stormy", "Stormy", "Epic", "Under a heavy dark sky, a cold hard rim from behind cuts the subject out.",
-            (Lamp("rim", az=-150.0, el=28.0, dist=1.5, size=0.2, size_y=0.6, color=(0.7, 0.82, 1.0), spread=70.0,
-                  e=6.5, volume=0.5),),
-            World(kind="hdri", hdri="overcast", strength=0.3), backdrop=None, floor=(0.09, 0.09, 0.095), exposure=None,
+            (Lamp("rim", az=-138.0, el=34.0, dist=1.5, size=0.2, size_y=0.6, color=(0.7, 0.82, 1.0), spread=70.0,
+                  e=16.0, volume=0.5),),
+            World(kind="hdri", hdri="overcast", strength=0.22), backdrop=None, floor=(0.07, 0.07, 0.075), exposure=None,
             mood=-1.3, fog=Fog(visibility=90.0, color=(0.6, 0.65, 0.72), anisotropy=0.4)))
 # Magical
 _FIREFLIES = tuple(
@@ -381,23 +381,23 @@ _add(Preset("misty_morning", "Misty morning", "Real world",
 _add(Preset("god_rays", "God rays", "Epic",
             "A hard shaft of sunlight falls through hazy air from high behind the subject (a narrow spot in fog), "
             "a cool sky fill in front.",
-            (Lamp("shaft", kind="spot", az=-155.0, el=52.0, dist=4.0, size=0.02, kelvin=4300.0, e=11.0,
-                  spot_angle=13.0, spot_blend=0.25, volume=2.0),
-             Lamp("fill", az=35.0, el=12.0, dist=2.0, size=1.0, size_y=1.0, color=(0.5, 0.62, 0.95), e=0.4, volume=0.0)),
-            World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=(0.09, 0.085, 0.08), exposure=0.0,
-            fog=Fog(visibility=40.0, color=(0.92, 0.9, 0.85), anisotropy=0.6)))
+            (Lamp("shaft", kind="spot", az=-128.0, el=50.0, dist=4.0, size=0.02, kelvin=4300.0, e=8.0,
+                  spot_angle=12.0, spot_blend=0.2, volume=1.3),
+             Lamp("fill", az=35.0, el=12.0, dist=2.0, size=1.0, size_y=1.0, color=(0.5, 0.62, 0.95), e=0.22, volume=0.0)),
+            World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=(0.05, 0.047, 0.044), exposure=-0.3,
+            fog=Fog(visibility=48.0, color=(0.92, 0.9, 0.85), anisotropy=0.4)))
 _add(Preset("stage_beams", "Stage beams", "Epic",
             "Three narrow coloured beams cut through thin smoke from above, like a concert stage; a soft front light "
             "keeps the subject readable.",
-            (Lamp("beam_left", kind="spot", az=110.0, el=55.0, dist=3.0, size=0.02, color=(0.15, 0.35, 1.0), e=9.0,
-                  spot_angle=11.0, spot_blend=0.2, volume=2.5),
-             Lamp("beam_top", kind="spot", az=180.0, el=68.0, dist=3.0, size=0.02, color=(1.0, 0.95, 0.9), e=8.0,
-                  spot_angle=10.0, spot_blend=0.2, volume=1.6),
-             Lamp("beam_right", kind="spot", az=-110.0, el=55.0, dist=3.0, size=0.02, color=(1.0, 0.12, 0.45), e=9.0,
-                  spot_angle=11.0, spot_blend=0.2, volume=2.5),
-             Lamp("front", az=20.0, el=25.0, dist=2.0, size=0.6, size_y=0.6, color=(1.0, 0.9, 0.8), e=0.7, volume=0.0)),
-            World(kind="const", color=(0.0, 0.0, 0.0)), backdrop=(0.012, 0.012, 0.014),
-            fog=Fog(visibility=36.0, anisotropy=0.55, noise=0.4, noise_scale=0.8)))
+            (Lamp("beam_left", kind="spot", az=110.0, el=55.0, dist=3.0, size=0.02, color=(0.12, 0.3, 1.0), e=6.0,
+                  spot_angle=10.0, spot_blend=0.2, volume=1.4),
+             Lamp("beam_top", kind="spot", az=180.0, el=68.0, dist=3.0, size=0.02, color=(1.0, 0.95, 0.9), e=5.0,
+                  spot_angle=9.0, spot_blend=0.2, volume=0.8),
+             Lamp("beam_right", kind="spot", az=-110.0, el=55.0, dist=3.0, size=0.02, color=(1.0, 0.1, 0.4), e=6.0,
+                  spot_angle=10.0, spot_blend=0.2, volume=1.4),
+             Lamp("front", az=20.0, el=25.0, dist=2.0, size=0.6, size_y=0.6, color=(1.0, 0.9, 0.8), e=0.35, volume=0.0)),
+            World(kind="const", color=(0.0, 0.0, 0.0)), backdrop=(0.01, 0.01, 0.012),
+            fog=Fog(visibility=42.0, anisotropy=0.55, noise=0.4, noise_scale=0.8)))
 
 # The original viewport studio stays a preset (the default for scenes without lighting)
 STUDIO = "studio"
