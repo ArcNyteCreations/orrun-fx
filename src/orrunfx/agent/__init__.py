@@ -113,7 +113,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
                "character_stand_up", "list_face_expressions",
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
-               "character_stop_saying"),
+               "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person"),
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
     "objects": ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
                 "object_place", "place_object", "duplicate_object", "combine_objects", "remove_object", "key_object"),

@@ -123,7 +123,10 @@ def test_hair_grows_on_the_scalp_and_off_the_face(girl, style):
     rel = (h.guides - m.eye) / [m.half, 1, 1]
     before = (np.abs(rel[..., 0]) < 1.5) & (rel[..., 1] < 0.0) & (h.guides[..., 2] < m.brow)
     assert not before.any()
-    d, _n, _p = MeshSurface(*h.surface).query(h.guides.reshape(-1, 3))
+    q = h.guides.reshape(-1, 3)
+    q = q[q[:, 2] > h.surface[0][:, 2].min() + 0.01]  # the head is open at the neck: no inside or outside below that
+    assert len(q) > 0.5 * h.guides.shape[0] * h.guides.shape[1]
+    d, _n, _p = MeshSurface(*h.surface).query(q)
     assert np.quantile(d, 0.01) > -2e-3  # not inside the head
 
 
@@ -370,16 +373,17 @@ def test_no_hair_in_the_nape_when_she_looks_up(scene):
     scene.step(40)
     so = scene.sim.solvers["character"]
     run, hair = so.runs[0], so.hair("Girl")
-    ids, tris = run.hair.hairdo.neck
-    skin = so.skin_mesh("Girl")[0][ids].astype(float)
-    n = P.quad_normals(skin, tris[:, [0, 1, 2, 2]])
+    ids, _tris = run.hair.hairdo.neck
+    skin = so.skin_mesh("Girl")[0].astype(float)
     h = hair.hairdo
     p = ((h.guides + hair.guides) @ hair.head[:3, :3].T + hair.head[:3, 3])[:, 2:].reshape(-1, 3)
-    far, i = KDTree(skin).query(p, distance_upper_bound=0.015)
-    on = np.isfinite(far)
-    assert on.sum() > 100
-    up = np.einsum("ij,ij->i", p[on] - skin[i[on]], n[i[on]])
-    assert up.min() > -1e-3
+    p = p[KDTree(skin[ids]).query(p, distance_upper_bound=0.015)[0] < 0.015]
+    assert len(p) > 100
+    t = np.asarray(so.skin_faces("Girl")[1]).reshape(-1, 3)
+    t = t[(np.abs(skin - p.mean(0)) < 0.25).all(1)[t].all(1)]
+    used, small = np.unique(t, return_inverse=True)
+    d = MeshSurface(skin[used], small.reshape(-1, 3)).query(p)[0]  # to the skin itself: 8 % are inside without the push
+    assert np.mean(d < -1e-3) < 0.01 and d.min() > -5e-3
     assert hair.segments()[0].shape[1] == 3
 
 

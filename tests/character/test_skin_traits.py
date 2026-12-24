@@ -676,3 +676,19 @@ def test_a_keyed_setting_is_keyed_where_the_playhead_is():
     assert at == pytest.approx({0: 0.2, 8: 1.0, 10: 0.8}) and isinstance(at[8], float)
     e.set_character_skin("ada", {"redness": 1})
     assert isinstance(e.scene.graph["nodes"][node]["params"]["redness"], float)
+
+
+def test_the_skin_under_an_outfit_is_left_out(body):
+    """A creator character's skin goes round a ready outfit in a render: no shell under the clothes, all of it elsewhere."""
+    ShellMap = pytest.importorskip("orrunrender.shell").ShellMap
+    from orrunfx.character import wardrobe as WD
+
+    package = body[0]
+    outfit = WD.make(package, {"outfit": "shirt and trousers"})
+    b = SB.body(str(package), 4.0)
+    rest = np.asarray(b.src.mesh_points, float)
+    whole, bare = b.posed_shell(rest, ShellMap), b.posed_shell(rest, ShellMap, outfit.hidden)
+    assert outfit.hidden.shape == (len(rest),)
+    assert 0.1 * len(whole.tets) < len(bare.tets) < 0.7 * len(whole.tets)
+    head = lambda sh: (sh.posed_shell[sh.tets].mean(1)[:, 2] > rest[:, 2].max() - 0.15).sum()  # noqa: E731
+    assert head(bare) == head(whole) > 0

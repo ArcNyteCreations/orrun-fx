@@ -747,7 +747,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         from ...look import LIBRARY  # noqa: F401 - Lit's fabric sheen reads it (film pass)
 
         away = self.undrawn
-        cloth = {n: c for n, c in self.cloth().items() if n not in away}
+        cloth = {n: c for n, c in self.cloth().items() if n not in away and c.get("of") not in away}
         if not cloth:
             return
         st = self._mesh_state
@@ -760,7 +760,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
                     continue
-                base = self.object_rgb(name, ClothV.shade_rgb(fabric))
+                base = self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
                 if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
                     rgb = self._colour(base, "cloth", name, selected=True)

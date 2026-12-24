@@ -21,6 +21,7 @@ from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPe
 from PySide6.QtWidgets import QLabel, QWidget
 
 from . import character_view as CV
+from ..core.character_view import shown_triangles
 from . import cloth_view as ClothV
 from . import object_marks as MK
 from . import shader_check as SC
@@ -648,6 +649,11 @@ class ViewportControls:
         if live:  # only the mesh: a cooked entry keeps its surfels
             chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
+            for n, c in live.items():
+                if c.get("outfit"):  # the skin under the clothes isn't drawn
+                    mesh, look = c["mesh"], chars[n].get("look")
+                    tris = mesh["triangles"] if look is None else look.live(mesh["triangles"])
+                    chars[n]["mesh"] = {**mesh, "triangles": shown_triangles(tris, c["outfit"][1])}
         return {n: c for n, c in chars.items() if n not in self.unseen}
 
     def hair_lines(self) -> list:
@@ -706,7 +712,13 @@ class ViewportControls:
     def cloth(self) -> dict:
         snap = self.snapshot
         cloth = snap.cloth if snap is not None and getattr(snap, "cloth", None) else {}
-        return {n: c for n, c in cloth.items() if n not in self.unseen}
+        live = {n: c for n, c in (getattr(self, "live_characters", None) or {}).items() if c.get("outfit")}
+        if live:  # posed live: the clothes come along
+            cloth = {n: c for n, c in cloth.items() if c.get("of") not in live}
+            for c in live.values():
+                cloth |= c["outfit"][0]
+        bare = {n for n, shows in self.flesh_layers.items() if not shows.get("skin", True)}  # looked at under the skin
+        return {n: c for n, c in cloth.items() if n not in self.unseen and c.get("of") not in self.unseen | bare}
 
     def set_display(self, what: str, on: bool) -> None:
         setattr(self, f"show_{what}", bool(on))
@@ -1974,7 +1986,7 @@ class Viewport(ViewportControls, QWidget):
             visible = (z[tris] > 0.01).all(1)
             flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = flat or self.object_rgb(name, ClothV.shade_rgb(fabric))
+                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))

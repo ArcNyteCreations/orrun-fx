@@ -16,12 +16,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .creator_commands import characters_dir
+from .dressing import DRESS_EDITS, DRESS_READS, DressCommands, age_of
 
-PERFORM_READS = ("list_face_expressions", "list_character_motions", "list_hairstyles", "character_face")
+PERFORM_READS = ("list_face_expressions", "list_character_motions", "list_hairstyles", "character_face", *DRESS_READS)
 PERFORM_EDITS = ("new_person", "character_motion", "face_expression", "face_shapes", "face_blink", "character_look_at",
-                 "character_say", "character_stop_saying", "character_hair")  # fmt: skip
+                 "character_say", "character_stop_saying", "character_hair", *DRESS_EDITS)  # fmt: skip
 PERFORM_COMMANDS = PERFORM_READS + PERFORM_EDITS
 MOTIONS = Path(__file__).parent / "data" / "motions"
+FACE_KEYS = ("melanin", "redness", "beard", "beard_length", "brows")  # what a new hairstyle leaves as it was
 LOOK, BLINK, POSTURE = "look at", "blinks", "posture"
 
 
@@ -117,7 +119,7 @@ def _first_seconds(path: Path, seconds: float) -> Path:
     return out
 
 
-class PerformCommands:
+class PerformCommands(DressCommands):
     """Mixed into the Engine."""
 
     if TYPE_CHECKING:
@@ -164,11 +166,12 @@ class PerformCommands:
         return {"motions": json.loads((MOTIONS / "motions.json").read_text(encoding="utf-8"))}
 
     def list_hairstyles(self) -> dict[str, Any]:
-        """The hairstyles for ``character_hair`` with their usual settings, and the named hair colours (melanin and
-        redness, 0 to 1)."""
-        from .hairdo import COLOURS, COUNT, STYLES
+        """The hairstyles for ``character_hair`` with their usual settings, the named hair colours (melanin and redness, 0 to
+        1), and the beards and brows for ``character_facial_hair``."""
+        from .hairdo import BEARDS, BROWS, COLOURS, COUNT, STYLES
 
-        return {"styles": STYLES, "colours": {k: {"melanin": m, "redness": r} for k, (m, r) in COLOURS.items()}, "count": COUNT}
+        return {"styles": STYLES, "colours": {k: {"melanin": m, "redness": r} for k, (m, r) in COLOURS.items()}, "count": COUNT,
+                "beards": list(BEARDS), "brows": list(BROWS)}  # fmt: skip
 
     def character_face(self, name: str, frame: float = 0.0) -> dict[str, Any]:
         """The face of character ``name`` at ``frame``: the shapes that are on and how much, the layers that move it,
@@ -182,12 +185,12 @@ class PerformCommands:
                 "speech": [{**x, "start": x["start"] / s} for x in c.speech]}  # fmt: skip
 
     # -- who ------------------------------------------------------------------------------------------------------
-    def new_person(self, name: str, age: float = 25.0, sex: str = "female", weight: float = 0.5, height_m: float = 0.0,
+    def new_person(self, name: str, age: float | str = 25.0, sex: str = "female", weight: float = 0.5, height_m: float = 0.0,
                    face: dict | None = None, tone: float = 0.3, eyes: str = "brown", shirt: list | None = None,
                    shorts: list | None = None, base_layer: bool = True, position: list | None = None,
                    skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
-        """Make a posable person of any ``age`` (1 to 90 years) with a face that moves: ``sex`` female or male,
-        ``weight`` 0 thin to 1 heavy, ``height_m`` (0: as the artists' shapes come out, a little short for the age: 1.26 m at 10), ``face`` a blend of face types such as
+        """Make a posable person of any ``age`` (1 to 90 years, or by name: ``list_ages``) with a face that moves: ``sex`` female or male,
+        ``weight`` 0 thin to 1 heavy, ``height_m`` (0: usual for the age), ``face`` a blend of face types such as
         {"african": 1, "asian": 1}, ``tone`` 0 the palest skin to 1 the darkest, ``eyes`` brown, hazel, green, blue,
         grey or dark. They wear a T-shirt and shorts (``shirt`` and ``shorts``: colours, 0 to 1 each) that are part of
         the body; an adult can go without (``base_layer`` false), someone under 18 can't. ``skin_mm``: the skin's
@@ -200,16 +203,16 @@ class PerformCommands:
             raise _err(f"object {name!r} already exists")
         if skin_mm and not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
             raise _err(f"skin_mm must be {SKIN_MM_RANGE[0]} to {SKIN_MM_RANGE[1]}, or 0")
-        colours = {}
+        colours: dict[str, Any] = {}
         for k, v in (("shirt", shirt), ("shorts", shorts)):
             if v is not None:
                 if len(v) != 3:
                     raise _err(f"{k} is a colour: three numbers from 0 to 1")
                 colours[k] = tuple(_number(k, x, 0.0, 1.0) for x in v)
         try:
-            spec = P.Spec(float(age), str(sex), float(weight), float(height_m), dict(face or {}), float(tone), str(eyes),
-                          bool(base_layer), **colours)  # fmt: skip
-            package, report = P.build(name, spec, characters_dir(), look=bool(look), skin_mm=float(skin_mm))
+            spec = P.Spec(age_of(age), str(sex), float(weight), float(height_m), dict(face or {}), float(tone), str(eyes),
+                          bool(base_layer), skin_mm=float(skin_mm), **colours)  # fmt: skip
+            package, report = P.build(name, spec, characters_dir(), look=bool(look))
         except (ValueError, TypeError) as e:
             raise _err(str(e)) from None
         self.create_object("character", name, package=package, tier="far", output="mesh",
@@ -220,25 +223,28 @@ class PerformCommands:
 
     def character_hair(self, name: str, style: str = "bob", colour: str = "", settings: dict | None = None) -> dict[str, Any]:
         """Give character ``name`` a hairstyle (``list_hairstyles``; "none" takes it off) in a named ``colour``.
-        ``settings`` change the style: ``length`` (in eye-to-crown heights: of a hair for "short", how far the ends hang
-        under the eyes for "bob"), ``fringe`` 0 none to 1 deep, ``part`` -1 to 1 where the parting is, ``wave`` 0 to 1,
+        ``settings`` change the style: ``length`` (in eye-to-crown heights: of a hair for short and tied styles, how far the
+        ends hang under the eyes for the others), ``fringe`` 0 none to 1 deep, ``part`` -1 to 1 where the parting is, ``wave`` and ``curl`` 0 to 1,
         ``volume``, ``melanin`` and ``redness`` 0 to 1, ``count`` of hairs, ``seed``. It moves with the head, by the hair
         solver. Settings not named keep what they were. One undo step."""
         from .hairdo import COLOURS, settings_of
+        from .person import spec_of
 
         c, _face, _s = self._face_of(name)
         if style == "none":
-            new: dict = {}
+            face = {"beard", "beard_length", "brows"} & set(c.hairstyle)  # a beard or shaped brows stay, in their colour
+            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS} if face else {}
         else:
             new = {**(c.hairstyle if c.hairstyle.get("style") == style else
-                      {k: v for k, v in c.hairstyle.items() if k in ("melanin", "redness", "count")}), "style": style}  # fmt: skip
+                      {k: v for k, v in c.hairstyle.items() if k in ("count", *FACE_KEYS)}), "style": style}  # fmt: skip
             if colour:
                 if colour not in COLOURS:
                     raise _err(f"no hair colour {colour!r}; there is {', '.join(COLOURS)}")
                 new["melanin"], new["redness"] = COLOURS[colour]
             new |= dict(settings or {})
         try:
-            full = settings_of(new)
+            who = spec_of(c.package)
+            full = settings_of(new, who.age if who else 0.0)
         except (TypeError, ValueError) as e:
             raise _err(str(e)) from None
         self._tools_write(f"hair of {name}", c, hairstyle=new)
