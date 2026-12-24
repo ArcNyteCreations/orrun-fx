@@ -42,6 +42,9 @@ def test_boxes_sheets_floor_and_sky(engine):
     shot.hidden = frozenset({"crate"})
     sc2, _ = O.build_scene(shot, 64, 48)
     assert "crate" not in _by_name(sc2) and len(sc2.meshes) == len(sc.meshes) - 1
+    shot.fields.append(O.FieldItem("hills", parts=[], land=True))  # terrain is its own floor
+    assert not any("floor" in m.name for m in O.build_scene(shot, 64, 48)[0].meshes)
+    shot.fields.pop()
     shot.ground = None
     sc3, _ = O.build_scene(shot, 64, 48)
     assert not any("floor" in m.name for m in sc3.meshes)

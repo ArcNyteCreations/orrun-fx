@@ -119,6 +119,7 @@ def test_time_left_reads_as_a_person_says_it():
 
 
 def test_the_floor_can_be_switched_off_for_the_view_and_the_render(win):
+    pytest.importorskip("orrunrender")
     from orrunfx.render import orrun as O
 
     def floors():

@@ -73,7 +73,7 @@ ADDED_PARAMS = {"field_transform": ("pivot",), "rigid_box": ("sound_material", "
                 "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
                 "energy_surface": ("tinted",),
                 "instance_on_points": ("random_turn", "random_size", "seed", "point_size"),
-                "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
 SWITCHES = (("liquid_body", "on"), ("force", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
@@ -2361,6 +2361,8 @@ from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stac
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import follow_nodes  # noqa: E402,F401  (registers Follow Camera)
+from . import rock_nodes  # noqa: E402,F401  (registers the rock nodes: docs/ROCKS.md)
 from . import scatter_nodes  # noqa: E402,F401  (registers scatter, your own maps and trails: docs/PLANTS.md)
 from . import plant_nodes  # noqa: E402,F401  (registers plants, climate and signs of life: docs/PLANTS.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)

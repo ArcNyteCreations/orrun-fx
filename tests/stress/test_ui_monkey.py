@@ -1044,6 +1044,9 @@ def a_benches(r, w):
         tp.preset_box.setCurrentIndex(r.randrange(tp.preset_box.count()))
         tp.tile_box.setCurrentIndex(0)  # the smallest tile and the coarsest cell: the monkey stays quick
         tp.detail_box.setCurrentIndex(tp.detail_box.count() - 1)
+        tp.fine_box.setCurrentIndex(r.choice([0, 1]))  # off or the coarsest
+        tp.follow_box.setChecked(r.random() < 0.5)
+        tp.fly_box.setChecked(r.random() < 0.3)
         if w.terrain_watch.terrain is None or r.random() < 0.2:
             tp.preset_btn.click()
         else:

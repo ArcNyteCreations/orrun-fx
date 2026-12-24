@@ -580,3 +580,381 @@ url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/photo_studio_loft_ha
 sha256 = "2eadabfce70a1f27d958aa18b2572d75883f9964f4656c10e706a44cafe129d0"
 size = 6432146
 path = "photo_studio_loft_hall_2k.hdr"
+
+[[component]]
+id = "ground-textures"
+name = "Ground and rock surfaces (photo scans, Poly Haven)"
+purpose = "The scanned rock, scree, soil, grass, sand and snow that terrain and rocks are made of, with their real depth (CC0)."
+group = "Interface"
+product = "orrun-fx"
+required = false
+version = "2k"
+licence = "CC0-1.0"
+licence_url = "https://polyhaven.com/license"
+homepage = "https://polyhaven.com/textures/rock"
+redistribute = true
+bundle = false
+source = "url"
+dest = "{components}/ground"
+env = { ORRUNFX_GROUND_DIR = "{dest}" }
+modules = ["orrunfx.look.ground"]
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_mud_rocks_01/brown_mud_rocks_01_diff_2k.jpg"
+sha256 = "aa4b314c8e488c2d3d0db399e1023420ffb2198293f7ed07441bde7e70c8c57e"
+size = 3144138
+path = "brown_mud_rocks_01_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_mud_rocks_01/brown_mud_rocks_01_nor_gl_2k.jpg"
+sha256 = "23bdf3ea51a396379183e01e5899e62cedcda151c5eb1cd9af95330330feca82"
+size = 4213708
+path = "brown_mud_rocks_01_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_mud_rocks_01/brown_mud_rocks_01_arm_2k.jpg"
+sha256 = "602c47068ca113726f70259bd6ea12fcdfa3b9034e2cfed9012c27bde8f5ae2c"
+size = 1880570
+path = "brown_mud_rocks_01_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_mud_rocks_01/brown_mud_rocks_01_disp_2k.jpg"
+sha256 = "d0fa5d1baeeb62c54eb99a05947336b9fd91e19d7ce9a58c8dcc2c6c807622d4"
+size = 635930
+path = "brown_mud_rocks_01_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/cliff_side/cliff_side_diff_2k.jpg"
+sha256 = "bc6f92d72eb6383ecc3a1094ed9f5b37efb36ccf83cf29699bb5990e6775afee"
+size = 3387348
+path = "cliff_side_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/cliff_side/cliff_side_nor_gl_2k.jpg"
+sha256 = "eec5c0bb3daa1ad72f0f9c1d19caf78e84dfedcf3283b35b5a5dcf163718025f"
+size = 3585856
+path = "cliff_side_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/cliff_side/cliff_side_arm_2k.jpg"
+sha256 = "4c7eda3983f14892717baea852690840e6b4f6e7f30fb95f4f2c7c25b1856230"
+size = 2130381
+path = "cliff_side_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/cliff_side/cliff_side_disp_2k.jpg"
+sha256 = "33ee73491688bccbdf6c23098c6357c1fa866007859e31a708aa50e1b70e1b7a"
+size = 628945
+path = "cliff_side_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_diff_2k.jpg"
+sha256 = "e4d557ff61a0b42712a58e8a2e91c6010738977d4e172b7af47abd7d406ae735"
+size = 3077552
+path = "forrest_ground_01_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_nor_gl_2k.jpg"
+sha256 = "aa23fa930c6303490f842f7c016c19d838263e8e4538d42508a9332e3fd76b69"
+size = 5551101
+path = "forrest_ground_01_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_arm_2k.jpg"
+sha256 = "abc91717bc60c831f2cd86ad06a5c575ac0e5bd11870b1e7b6dcefc122fc64db"
+size = 1160819
+path = "forrest_ground_01_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_disp_2k.jpg"
+sha256 = "1d5c63d39e67af44e96cc9d5752273982bc5c82c9855695dada4abc2fc20575d"
+size = 1036491
+path = "forrest_ground_01_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_diff_2k.jpg"
+sha256 = "cdab7130a67bc70f8c241b9ab2cd41b731d2baf1ec533939a333573b80070dd6"
+size = 4402825
+path = "gravelly_sand_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_nor_gl_2k.jpg"
+sha256 = "191985454de9403961aab2a6ffd33b6ca1e4c2715712e03f3c928a8140322719"
+size = 5955314
+path = "gravelly_sand_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_arm_2k.jpg"
+sha256 = "ebbb750c2112813901f424e83c901a0bb103276755beb4fb9b7df7ab0e0732fc"
+size = 3413124
+path = "gravelly_sand_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_disp_2k.jpg"
+sha256 = "1708db581f6a915b25af3711a923e4b7e7da79ba0828f113797e42d4bd308a08"
+size = 1266994
+path = "gravelly_sand_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/lichen_rock/lichen_rock_diff_2k.jpg"
+sha256 = "f2ec7a10c6cb929653278e00dcfb0e7e07aea178136a37eac7478d2b9cdd5e96"
+size = 4010129
+path = "lichen_rock_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/lichen_rock/lichen_rock_nor_gl_2k.jpg"
+sha256 = "89b28336282a07492080a20725d18c7649ae69b1d8e10187ffe143c804bd6d2c"
+size = 4844348
+path = "lichen_rock_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/lichen_rock/lichen_rock_arm_2k.jpg"
+sha256 = "957b2195e9c9addbec23add8b05315d9e9e5b4ab301c2f1f0595db4f6bca982e"
+size = 2978561
+path = "lichen_rock_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/lichen_rock/lichen_rock_disp_2k.jpg"
+sha256 = "f1e7b11ae7f95250b62fb39006b5ae7f5e46db800bfa4a6cccc3f9d320132443"
+size = 961417
+path = "lichen_rock_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_rock_02/marble_rock_02_diff_2k.jpg"
+sha256 = "8c3d7103368ac77ec1b94bc2079c9d6ca3480759ed5cf46993d0b657b0b4c98e"
+size = 2786292
+path = "marble_rock_02_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_rock_02/marble_rock_02_nor_gl_2k.jpg"
+sha256 = "6e11308d187988f8c33aa7bab1268a69d4c47ba658350b56d842d8972496bdf6"
+size = 3006687
+path = "marble_rock_02_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_rock_02/marble_rock_02_arm_2k.jpg"
+sha256 = "2d3e3df4adf471169e450ef74d5bdf3f57f5471ccff4ccf017310b084bb7c9be"
+size = 1573321
+path = "marble_rock_02_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_rock_02/marble_rock_02_disp_2k.jpg"
+sha256 = "48c73a9163cd24af8748a932daffa587e5304ce4e7fe53eacacb5939b4aca706"
+size = 527110
+path = "marble_rock_02_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/mossy_rock/mossy_rock_diff_2k.jpg"
+sha256 = "98ecbd1d19953433f5909b79958992b1da2b45addbee772d1d4c27287f368499"
+size = 4535360
+path = "mossy_rock_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/mossy_rock/mossy_rock_nor_gl_2k.jpg"
+sha256 = "78c05b52eb78617fcce4fde7a9ac4872a9725fb2d13aff33248cbdb9c6330563"
+size = 4033031
+path = "mossy_rock_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/mossy_rock/mossy_rock_arm_2k.jpg"
+sha256 = "fa508677559b4848a514a91428917a1545ef16d303fba2931e0c0abbbb32309d"
+size = 3799947
+path = "mossy_rock_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/mossy_rock/mossy_rock_disp_2k.jpg"
+sha256 = "cc9a0ef96a0912c93fc8447f9a702a00fe3c442c36ed5999dbac5f7013ac5dde"
+size = 644550
+path = "mossy_rock_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_08/rock_08_diff_2k.jpg"
+sha256 = "1d55cc7c6357ad30b9486c38f280c6da095a0a07246b2659403a3a36006db521"
+size = 2633011
+path = "rock_08_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_08/rock_08_nor_gl_2k.jpg"
+sha256 = "5577d9766de427110c43b4d50be021389599421fd3f0249b1ee07e40bf27738e"
+size = 3406692
+path = "rock_08_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_08/rock_08_arm_2k.jpg"
+sha256 = "303b3a9a760e15c45e1edb80c662f2b26def2423d84fafa725e425ba7aeabd96"
+size = 679783
+path = "rock_08_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_08/rock_08_disp_2k.jpg"
+sha256 = "d4d42a7932ebee4cf450fce48825e6a52dd7873cbf1ba0512d7e5100275d8584"
+size = 531552
+path = "rock_08_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_2/rock_2_diff_2k.jpg"
+sha256 = "278c51452d739b3c33dc2b5e48a11868f7b784e081de148c6a262b9d8a2c9d6e"
+size = 3363219
+path = "rock_2_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_2/rock_2_nor_gl_2k.jpg"
+sha256 = "ff073cfaaca9f79aac47916a9f17c9068503eb538b356ea983bf2da46752d492"
+size = 4111940
+path = "rock_2_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_2/rock_2_arm_2k.jpg"
+sha256 = "06b69cfd764f7ba6edf2e4d75f1fa7b1c3926324b396c922d0a8f8db748211ca"
+size = 716740
+path = "rock_2_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_2/rock_2_disp_2k.jpg"
+sha256 = "2fc1263ef968300f15f2a076102acae250253fa4f2a42b24cd295fe415c4021b"
+size = 627253
+path = "rock_2_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_3/rock_3_diff_2k.jpg"
+sha256 = "2e7d3905a272ac7a83b0011e8d453909a6a69bb020bfa99ea1e203c9f7d549df"
+size = 3274198
+path = "rock_3_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_3/rock_3_nor_gl_2k.jpg"
+sha256 = "018b06ff3c50f5bfca8619bd6807d20a35186fea8e02b18e85d0564932beade6"
+size = 4268677
+path = "rock_3_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_3/rock_3_arm_2k.jpg"
+sha256 = "a28aafa9b206d7cc0805c4403a01091bdbd9ee6cc13ee8cb113b234bba58be11"
+size = 792712
+path = "rock_3_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_3/rock_3_disp_2k.jpg"
+sha256 = "446022b51bb0e887d9ad97d9b6c3d309998280a3276cb68610ebab648313cb76"
+size = 640465
+path = "rock_3_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_dry/rock_boulder_dry_diff_2k.jpg"
+sha256 = "c66de7f7b48ef1ba542c17af780787ca6d43da2160a46ff3544dd9fcdf65ca30"
+size = 3437626
+path = "rock_boulder_dry_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_dry/rock_boulder_dry_nor_gl_2k.jpg"
+sha256 = "72a3c96d563fc17ac36c568802e106222e6480512d98e07318e1f431cea33dd6"
+size = 3307320
+path = "rock_boulder_dry_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_dry/rock_boulder_dry_arm_2k.jpg"
+sha256 = "9ef398eebef2a9477daa6a260ebe85003de0790bb7d8f7e5fd0d80b6943ea70e"
+size = 3164814
+path = "rock_boulder_dry_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_dry/rock_boulder_dry_disp_2k.jpg"
+sha256 = "e8ef6d94411f6b8396425426c08d9848feb0c81ac29c4a6acae28342786f17a1"
+size = 785931
+path = "rock_boulder_dry_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_04/rock_face_04_diff_2k.jpg"
+sha256 = "297035d0c9c92ae8d8e17952ca527105916e06bb3160adfa4ceaa2689750688d"
+size = 3929674
+path = "rock_face_04_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_04/rock_face_04_nor_gl_2k.jpg"
+sha256 = "56541dd68f7a6a4d135ffb1a4bb52fbb49d55d500026376f52f1cb8dd346e804"
+size = 4439404
+path = "rock_face_04_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_04/rock_face_04_arm_2k.jpg"
+sha256 = "37698fe51b60a59e36a8c8ff7ea679cbb150574d9da602a19985957ae00dab93"
+size = 2512407
+path = "rock_face_04_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_04/rock_face_04_disp_2k.jpg"
+sha256 = "b2b9aecb368a44f5e2fc72c72ef020bff7886229e573d748d0f891768b00ca9a"
+size = 751476
+path = "rock_face_04_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocks_ground_09/rocks_ground_09_diff_2k.jpg"
+sha256 = "cf93419edfeb18b8d1d82b033d8dd5010d5b7dceb996d9871471fefeea3cca87"
+size = 3545539
+path = "rocks_ground_09_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocks_ground_09/rocks_ground_09_nor_gl_2k.jpg"
+sha256 = "34fb9d9aca12ac7cdca6d4ddc491c7fe17b82bf641c7be129a922677d5dc51e8"
+size = 5003330
+path = "rocks_ground_09_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocks_ground_09/rocks_ground_09_arm_2k.jpg"
+sha256 = "a4d2377653213195ea15ef50524780cd573c7eade6997afb23211ae53fbe9421"
+size = 842148
+path = "rocks_ground_09_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocks_ground_09/rocks_ground_09_disp_2k.jpg"
+sha256 = "7a3a0bd31cc9b5b9ad1574478e9d9e1c6da94535616d61ca67dd69b90c83f4fd"
+size = 660922
+path = "rocks_ground_09_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/seaside_rock/seaside_rock_diff_2k.jpg"
+sha256 = "a0e01ad03110a84046c0e7ee611cd6d20bf11a9001e96dfa6e92ac6b59989d83"
+size = 3883057
+path = "seaside_rock_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/seaside_rock/seaside_rock_nor_gl_2k.jpg"
+sha256 = "4e067c8f418bb9f2fd5b6fd4bb018ad00a99e70076cf302c1a5581787e2ab8df"
+size = 4527854
+path = "seaside_rock_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/seaside_rock/seaside_rock_arm_2k.jpg"
+sha256 = "1ea4852f5c0744839d97e2c20f307e9c48ee791812659ca8a131b6dc189199b7"
+size = 2590567
+path = "seaside_rock_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/seaside_rock/seaside_rock_disp_2k.jpg"
+sha256 = "8610c998b66eaf6bf2a3bf905e469b4824a480236723ef660ab7ed7209f9a2e7"
+size = 870843
+path = "seaside_rock_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_diff_2k.jpg"
+sha256 = "d185c2853c7e674161789db4eed1c5708d85e4f6e3dcb5698209568adf02aa98"
+size = 1314409
+path = "snow_02_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_nor_gl_2k.jpg"
+sha256 = "288539ee33387e91035be4dc8d10da574bf6a95c8374d33b6b1dc465c6949e8f"
+size = 4761595
+path = "snow_02_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_arm_2k.jpg"
+sha256 = "b17b8e2f1be87aa72e024993b4353a897af041fb76e6a9b31887fb0c09eac2d2"
+size = 390341
+path = "snow_02_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_disp_2k.jpg"
+sha256 = "c3fe9fe26907138e23e685c53c43152858f27042b802931e0f71bc0c62286fdd"
+size = 432399
+path = "snow_02_disp_2k.jpg"

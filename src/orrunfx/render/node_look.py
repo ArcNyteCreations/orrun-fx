@@ -51,7 +51,7 @@ NODE_TOKENS = {
     "nodecard.slab.ink": "#070a0e", "nodecard.slab.sub": "#1d2530", "nodecard.medal.cut": "#06080c",
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
-    "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
+    "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a", "wire.terrain_focus": "#c2e85a",
     "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.value": "#b7c4cf", "wire.shader": "#5fe08a",
     "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0", "wire.camera": "#c3a6ff",
     "wire.plant": "#5cc46a", "wire.climate": "#79b8e8", "wire.own_map": "#c58cff", "wire.scatter_rule": "#d8b36a",
@@ -409,7 +409,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 
 # -- sockets -----------------------------------------------------------------------------------------------
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
-                "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
+                "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon", "terrain_focus": "pin",
                 "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack",
                 "plant": "leaf", "climate": "dome", "own_map": "flag", "scatter_rule": "funnel", "camera": "lens"}
 
@@ -429,6 +429,9 @@ def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
         r *= 1.15
         path.addPolygon(QPolygonF([QPointF(c.x(), c.y() - r), QPointF(c.x() + r, c.y() + r * 0.8),
                                    QPointF(c.x() - r, c.y() + r * 0.8)]))
+        path.closeSubpath()
+    elif shape == "pin":  # points at a place on the ground
+        path.addPolygon(QPolygonF([QPointF(c.x() + x, c.y() + y) for x, y in ((-0.6 * r, -r), (0.6 * r, -r), (r, -0.3 * r), (0.0, 1.1 * r), (-r, -0.3 * r))]))
         path.closeSubpath()
     elif shape == "pentagon":
         r *= 1.08

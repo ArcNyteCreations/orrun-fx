@@ -108,7 +108,10 @@ def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
     assert panel.build_btn.isEnabled() and "height" in panel.status.text()
     panel.tile_box.setCurrentIndex(panel.tile_box.findData(128.0))
     panel.detail_box.setCurrentIndex(panel.detail_box.findData(8.0))
+    panel.fine_box.setCurrentIndex(panel.fine_box.findData(0.1))
+    panel.follow_box.setChecked(True)
     panel.build_btn.click()
     wait_until(lambda: not win.busy and BUILD_NODE in win.engine.scene.graph["nodes"], 60, pump=app.processEvents)
     g = win.engine.scene.graph
     assert g.get("display") == BUILD_NODE and g["nodes"][BUILD_NODE]["params"]["size"] == 128.0
+    assert g["nodes"][BUILD_NODE]["params"]["near"] == 0.1 and "terrain_follow_camera" in g["nodes"]

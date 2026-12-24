@@ -11,6 +11,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from orrunfx.app.main_window import MainWindow
+from orrunfx_testing import wait_until
 
 
 @pytest.fixture(scope="module")
@@ -57,9 +58,8 @@ def test_the_column_follows_the_workspace(app):
     w = _window(app, 1440, 900, "Dress")
     cloth = set(w.stage.tool_buttons)
     w._stage_verb("Animate")
-    for _ in range(5):
-        app.processEvents()
-    assert set(w.shelf.order("Rig")) <= set(w.stage.tool_buttons) != cloth
+    wait_until(lambda: set(w.shelf.order("Rig")) <= set(w.stage.tool_buttons), 60, pump=app.processEvents, what="the Rig tools")
+    assert set(w.stage.tool_buttons) != cloth
     w.close()
 
 

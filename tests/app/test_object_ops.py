@@ -13,6 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from orrunfx.app.main_window import MainWindow
+from orrunfx_testing import wait_until
 
 
 @pytest.fixture(scope="module")
@@ -245,5 +246,4 @@ def test_undo_history_goes_back_several_steps(app, w):
     assert [a.text() for a in m.actions()][:2] == ["Undo add Sphere", "Undo add Cube"]
     m.actions()[1].trigger()
     m.close()
-    settle(app, w)
-    assert rows(w) == {}
+    wait_until(lambda: rows(w) == {}, 60, pump=app.processEvents, what="both steps undone")
