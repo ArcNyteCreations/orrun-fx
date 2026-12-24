@@ -58,9 +58,9 @@ Those under *going* are also the gaits of `character_walk_to`. Poses: `relaxed`,
 
 ## How it fits a body
 
-The clips hold where a captured person's joints were. The arms, legs, trunk and head of your character are turned the same way on their
-own bone lengths, a standing foot is held at one place, and no joint goes past the body's limits. Where hips can't bend as far as
-the captured person's did, the feet stand a little further apart or the squat is less deep. `feet_off_mm` says how far a standing foot
+The clips hold where a captured person's joints were. The arms, trunk and head of your character are turned the same way on their
+own bone lengths, the legs reach from the hips to the feet, a standing foot is held at one place, and no joint goes past the body's limits. Where hips can't bend as far as
+the captured person's did, the feet stand elsewhere, up to 20 cm, or the squat is less deep. `feet_off_mm` says how far a standing foot
 moved at most.
 
 ## Not there yet

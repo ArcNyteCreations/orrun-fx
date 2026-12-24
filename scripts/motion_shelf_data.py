@@ -274,6 +274,22 @@ def hug(stand: np.ndarray) -> np.ndarray:
     return p
 
 
+def over_legs(p: np.ndarray, legs: np.ndarray) -> np.ndarray:
+    """Trunk, arms and head of a clip on the hips and legs of another (for one whose person stood with crossed feet)."""
+    q = legs[: len(p)].copy()
+    turned = []
+    for x in (p, q):
+        d = x[:, POINTS.index("l_hip")] - x[:, POINTS.index("r_hip")]
+        turned.append(np.arctan2(d[:, 1], d[:, 0]))
+    a = turned[1] - turned[0]
+    R = np.zeros((len(p), 3, 3))
+    R[:, 0, 0] = R[:, 1, 1] = np.cos(a)
+    R[:, 1, 0], R[:, 0, 1], R[:, 2, 2] = np.sin(a), -np.sin(a), 1.0
+    top = POINTS.index("chest")
+    q[:, top:] = q[:, :1] + np.einsum("fab,fkb->fka", R, p[:, top:] - p[:, :1])
+    return q
+
+
 def close(p: np.ndarray, travel: bool) -> np.ndarray:
     """A loop: the difference between its first and last frame is spread over it (its travel kept, straight ahead)."""
     F = len(p) - 1
@@ -355,6 +371,9 @@ def main(folder: Path) -> None:
             p = close(best_loop(p, 0.6), False)
         clips[name] = level(p, whole, heading(p)[0])
         about["motions"].append({"name": name, "group": group, "seconds": round((len(p) - 1) / FPS, 3), "loop": bool(loop), "about": text, "source": src, **build(whole)})
+    clips["wave"] = over_legs(clips["wave"], clips["stand"])
+    by = {m["name"]: m for m in about["motions"]}
+    by["wave"].update(ankle=by["stand"]["ankle"], source=f"{by['wave']['source']} over {by['stand']['source']}")
     clips["hug"] = hug(clips["stand"])
     about["motions"].append({**about["motions"][0], "name": "hug", "group": "hands", "seconds": round((len(clips["hug"]) - 1) / FPS, 3), "loop": False,
                              "about": "Arms round someone standing in front, held, and let go", "source": "Orrun FX over Neutral_ID"})  # fmt: skip

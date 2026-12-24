@@ -284,6 +284,17 @@ def test_sit_on_a_chair_and_up_again(scene, turn):
         scene.character_stand_up("Ann")
 
 
+@pytest.mark.parametrize("who", ["man", "old"])
+def test_adults_sit_down_all_the_way(package, who):
+    e = Engine()
+    e.create_object("character", "Ann", package=package(who), tier="far", output="mesh")
+    e.create_object("rigid_box", "Box", half_extents=[0.3, 0.3, 0.225], position=[0.0, -1.5, 0.225])
+    e.character_sit_on("Ann", "Box", seconds=0.5)
+    _Q, a, b = played(e)
+    assert a.pel[-1, 2] == pytest.approx(M.hips_over(b, 0.45), abs=0.02)
+    assert np.abs(a.ball[-1, :, 2] - b.ball_z).max() < 0.005  # feet on the floor
+
+
 def test_a_seat_must_be_one(scene):
     scene.create_object("rigid_box", "Tower", half_extents=[0.3, 0.3, 1.0], position=[0.0, -2.0, 1.0])
     with pytest.raises(CommandError, match="no level part"):

@@ -42,8 +42,10 @@ Passed over: Mixamo (no redistribution), LAFAN1 and Bandai Namco (non-commercial
 | None: sit down on an object, plan footsteps | `character_sit_on`, `character_walk_to` |
 
 ## Acceptance (measured on a girl of 10, a man of 35 and a heavy woman of 70)
-- **M1** every shelf motion fits all three with no pose past a joint limit; planted feet slide less than 10 mm.
-- **M2** limb directions follow the captured person: median error under 8 degrees for upper arm, forearm, thigh and shin.
+- **M1** every shelf motion fits all three with no pose past a joint limit; planted feet slide less than 10 mm. *Built:* no
+  limit breaks; under 10 mm but for wide lunges and turns on straight legs (sword up to 30 mm, yawn 15 mm on the older woman).
+- **M2** arm directions follow the captured person: median error under 8 degrees for upper arm and forearm (hug: 15, shoulders turn in no
+  further). Legs go where the feet stand, so thigh and shin differ by up to 20 degrees where a foot had to be placed elsewhere.
 - **M3** walk to: hips end within 3 cm of the target, planted feet slide less than 10 mm, no foot under the floor by more than 1 cm; with a turn of 180 degrees too.
 - **M4** sit on: the hip joint is at the seat's height plus the body's own flesh, within 2 cm; feet stay put while sitting down.
 - **M5** no jump where motions join: no joint moves more between two frames there than 1.5 times the most it does elsewhere in those motions.

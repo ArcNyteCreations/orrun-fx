@@ -52,6 +52,8 @@ def poses() -> dict[str, dict]:
 
 
 def _credit(source: str) -> str:
+    if " over " in source and source[0].isdigit():  # the arms of one on the legs of another
+        return " ".join(_credit(x) for x in source.split(" over "))
     if source[0].isdigit():
         return ("The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding "
                 "from NSF EIA-0196217.")  # fmt: skip
@@ -135,6 +137,7 @@ class Acting:
     fist: np.ndarray  # (F, 2) 0 open to 1 closed
     down: np.ndarray  # (F, 2) the foot stands
     low: np.ndarray  # (F, 2) metres over the floor the wrists are meant to be: what someone picks up is there
+    seat: np.ndarray  # (F,) 0 to 1: how much a seat carries the hips, which then stay at its height
 
     def __len__(self) -> int:
         return len(self.yaw)
@@ -177,7 +180,7 @@ class Acting:
 
 
 VECTORS = ("pel", "up", "wide", "head_up", "head_on", "upper", "fore", "hand", "thumb", "ball", "foot", "knee")
-PLACES = ("pel", "ball", "yaw", "lift", "fist", "low")
+PLACES = ("pel", "ball", "yaw", "lift", "fist", "low", "seat")
 
 
 def cat(parts: list[Acting]) -> Acting:
@@ -327,7 +330,7 @@ def now(b: Body, q: np.ndarray, root) -> Acting:
            "head_on": H @ [0.0, -1.0, 0.0], "lift": (sh - bare) @ (C @ Z), "upper": _unit(el - sh), "fore": _unit(wr - el),
            "hand": hand, "thumb": _across(idx - mid, hand), "ball": ball, "foot": _unit(ball - ankle),
            "knee": _points(knee, hip, ankle, -M[:, 1]), "fist": np.clip(fist, 0.0, 1.0),
-           "down": ball[:, 2] - b.ball_z < 0.02, "low": wr[:, 2]}  # fmt: skip
+           "down": ball[:, 2] - b.ball_z < 0.02, "low": wr[:, 2], "seat": 0.0}  # fmt: skip
     return Acting(**{k: np.asarray(v)[None] for k, v in one.items()})
 
 
@@ -388,7 +391,7 @@ def carry(b: Body, name: str) -> tuple[Acting, float]:
         lift=s * (((sh - P("chest")[:, None]) * up[:, None]).sum(-1) - about["shoulder"]),
         upper=_unit(el - sh), fore=_unit(wr - el), hand=hand, thumb=_across(th - wr, hand), ball=out, foot=foot,
         knee=bend, fist=np.full((len(p), 2), FISTS.get(name, 0.0)), down=down,
-        low=s * wr[..., 2]), fps  # fmt: skip
+        low=s * wr[..., 2], seat=np.zeros(len(p))), fps  # fmt: skip
 
 
 def repeat(a: Acting, times: float) -> Acting:
@@ -823,7 +826,8 @@ def sit(b: Body, was: Acting, seat: np.ndarray, fps: float) -> Acting:
         np.clip((a.pel[0, 2] - a.pel[:, 2]) / max(float(a.pel[0, 2] - a.pel[-1, 2]), 1e-6), 0, 1)
     )
     a.pel = a.pel + fall[:, None] * (np.array([seat[0], seat[1], z]) - a.pel[-1])
-    hang = max(0.0, z - b.shin - b.ankle_z - 0.05 * b.leg)
+    a.seat = smooth((fall - 0.5) / 0.5)
+    hang = max(0.0, z - b.shin - b.ankle_z - 0.35 * b.thigh)  # (thighs may slope down to the knees)
     if hang > 0:
         rise = smooth((fall - 0.6) / 0.4)
         a.ball[..., 2] += (hang * rise)[:, None]
@@ -841,6 +845,7 @@ def stay_seated(b: Body, was: Acting, seconds: float, fps: float) -> Acting:
     a.ball, a.down = np.repeat(was.ball, len(a), 0), np.repeat(was.down, len(a), 0)
     a.foot = np.repeat(was.foot, len(a), 0)
     a.yaw = np.full(len(a), was.yaw[0])
+    a.seat = np.ones(len(a))
     return a
 
 
@@ -856,6 +861,7 @@ def rise(b: Body, was: Acting, fps: float) -> Acting:
     a = mix(was, c, smooth(np.arange(len(c)) / (0.4 * fps)), skip=("ball", "down", "pel"))
     a.pel = c.pel + (1 - up)[:, None] * (was.pel[0] - c.pel[0])
     a.ball, a.down = np.repeat(was.ball, len(a), 0), np.ones((len(a), 2), bool)
+    a.seat = 1.0 - smooth(up / 0.5)
     floor = smooth(np.arange(len(a)) / (0.3 * len(a)))[:, None]
     a.ball[..., 2] = (1 - floor) * was.ball[..., 2] + floor * b.ball_z
     a.down &= a.ball[..., 2] < b.ball_z + 0.01
@@ -918,7 +924,7 @@ def fit(
         held[..., None], ankle, hips - [0.0, 0.0, 0.5 * b.leg]
     )  # a foot in the air doesn't pull the body down
     pel[:, 2] -= pelvis_drop(hips, far, np.full(2, 0.997 * b.leg))
-    pel[:, 2] += _room(b, pel[:, None] + np.einsum("fab,kb->fka", R, side), ankle, a.down)
+    pel[:, 2] += (1.0 - a.seat) * _room(b, pel[:, None] + np.einsum("fab,kb->fka", R, side), ankle, a.down)
     root = pel - np.einsum("fab,b->fa", R, b.pelvis)
     loc = lambda x: np.einsum("fba,f...b->f...a", R, x - root.reshape(F, *([1] * (x.ndim - 2)), 3))  # noqa: E731  world to body
     turn = lambda v: np.einsum("fba,f...b->f...a", R, v)  # noqa: E731
@@ -1120,6 +1126,7 @@ def fit(
         if higher.any():
             rises, drops = (maximum_filter1d(np.maximum(x, 0.0), 7, mode="nearest") for x in (higher, -higher))
             higher = gaussian_filter1d(rises - drops, 2, mode="nearest")
+            higher *= 1.0 - a.seat
             pel[:, 2] += higher
             root[:, 2] += higher
     if first is not None:
