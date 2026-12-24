@@ -632,7 +632,8 @@ def walk(
     g = g.moved(0.0, (-g.pel[:, 0].mean(), -g.pel[0, 1], 0.0))
     L = way.long
     if L < 0.3 * D / max(len(_steps(g, D)[0]), 1):
-        return step_over(b, was, way.x[-1], float(was.yaw[0]) if yaw is None else yaw, fps, stand)
+        turn = 0.0 if yaw is None else wrap(yaw - float(was.yaw[0]))
+        return step_over(b, was, way.x[-1], float(was.yaw[0]) + turn, fps, stand)
     parts = []
     first = wrap(float(way.angle[0]) - float(was.yaw[0]))
     if abs(first) > np.radians(50):
@@ -654,8 +655,10 @@ def walk(
     back = (was.ball[0, :, :2] - here) @ [np.sin(yaw0), -np.cos(yaw0)]
     k0 = 0 if back[0] < back[1] - 0.02 else 1
     p0 = steps[k0][0].off
+    # the foot each stands on now is on the ground until it would leave in the capture, also where it is in the air there
+    stood = [min(s.off + m for s in steps[k] for m in (-1, 0, 1, 2) if s.off + m >= p0 - 1e-9) for k in (0, 1)]
     falls = sorted((s.on + m, k, s.ahead + m * D - D * p0, i) for k in (0, 1) for i, s in enumerate(steps[k])
-                   for m in range(-1, int(L / D / 0.5) + 4) if s.on + m > p0 + 0.02)  # fmt: skip
+                   for m in range(-1, int(L / D / 0.5) + 4) if s.on + m > max(p0 + 0.02, stood[k]))  # fmt: skip
     fits = [(abs(np.log((L + reach[k]) / x / stride)), j) for j, (_on, k, x, _i) in enumerate(falls) if x > 0.05]
     j = min(fits)[1]
     on_end, k_end, x, _i = falls[j]

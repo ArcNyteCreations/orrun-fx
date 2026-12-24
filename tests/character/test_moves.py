@@ -153,6 +153,32 @@ def test_poses(scene):
     assert abs(a.pel[-1, 2] - a.pel[0, 2]) < 0.01  # the legs still stand
 
 
+def test_an_upper_body_pose_leaves_the_legs(scene):
+    scene.character_pose("Ann", "relaxed")
+    scene.character_pose("Ann", "reaching_down", part="upper", seconds=0.5)
+    _Q, a, _b = played(scene)
+    assert a.pel[0, 2] - a.pel[-1, 2] < 0.03
+
+
+def test_spans_are_cut_where_a_direction_starts(scene):
+    scene.character_motion("Ann", "stand", seconds=2)
+    c = scene.scene.characters[0]
+    c.contacts = [{"joint": "l_ball", "start": 0.0, "end": 40.0, "state": "hold"}]
+    c.live = [{"start": 0.0, "end": 40.0}, {"start": 41.0, "end": 45.0}]
+    scene.character_motion("Ann", "wave", frame=20)
+    assert [x["end"] for x in c.contacts] == [20.0] and [(x["start"], x["end"]) for x in c.live] == [(0.0, 20.0)]
+
+
+def test_a_body_that_is_not_a_person(scene, monkeypatch):
+    def no(lim):
+        raise M.CantMove("these motions are for people")
+
+    monkeypatch.setattr(M, "body", no)
+    assert scene.character_motion("Ann", "stand", seconds=1)["keys"] > 20  # limb by limb, as before
+    with pytest.raises(CommandError, match="for people"):
+        scene.character_motion("Ann", "wave")
+
+
 # -- directions --------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("who", list(PEOPLE))
 def test_walk_to_arrives_and_faces(package, who):
@@ -175,6 +201,47 @@ def test_they_go_round_what_they_are_sent_to_and_say_what_is_in_the_way(scene):
     assert got["in_the_way"] == [] and -0.9 < got["at"][1] < -0.6
     with pytest.raises(CommandError, match="no way of walking"):
         scene.character_walk_to("Ann", [0, 0], gait="wave")
+
+
+@pytest.mark.parametrize("gait", ["walk_rushed", "walk_happy", "skip", "run", "walk_old"])
+def test_every_way_of_walking_starts_and_stops_with_planted_feet(package, gait):
+    b = M.body(rig_limits(package("girl")))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    for to in ([0.5, -3.0], [0.0, -1.2]):
+        a = M.walk(b, was, np.array([to]), None, 24.0, gait)
+        step = np.linalg.norm(np.diff(a.ball[..., :2], axis=0), axis=-1)
+        assert (step * (a.down[1:] & a.down[:-1])).max() < 1e-6 and step.max() < 0.35
+        assert np.linalg.norm(a.pel[-1, :2] - to) < 1e-3
+
+
+def test_facing_is_from_where_they_stop_and_the_short_way(scene):
+    got = scene.character_walk_to("Ann", [1.0, -4.0], distance=2.0, facing=[1.0, -3.0])
+    assert got["at"] == pytest.approx([1.0, -2.0], abs=0.03) and abs(got["facing"]) < 3
+    scene.character_turn_to("Ann", 170)
+    yaw = scene.scene.characters[0].keys[-1].root[3]
+    scene.character_walk_to("Ann", [1.05, -2.0], facing=-170)
+    assert abs(scene.scene.characters[0].keys[-1].root[3] - yaw) < 30
+
+
+def test_who_and_what_they_would_walk_through(scene, package):
+    scene.create_object("character", "Bob", package=package("girl"), tier="far", output="mesh", position=[1.0, -1.5, 0.0])
+    scene.create_object("rigid_box", "Wall", half_extents=[1.0, 0.02, 1.0], position=[1.0, -3.0, 1.0])
+    assert scene.character_walk_to("Ann", [1.0, -5.0], gait="run")["in_the_way"] == ["Bob", "Wall"]
+
+
+def test_by_way_of_the_far_side_they_go_round_too(scene):
+    scene.create_object("rigid_box", "Crate", half_extents=[0.4, 0.4, 0.4], position=[1.0, -1.5, 0.4])
+    scene.character_walk_to("Ann", "Crate", via=[[1.0, -3.0]])
+    _Q, a, _b = played(scene)
+    assert not places.inside(places.hull(np.array([[0.6, -1.9], [1.4, -1.9], [1.4, -1.1], [0.6, -1.1]])), a.pel[:, :2]).any()
+
+
+def test_up_from_a_high_stool(package):
+    e = Engine()
+    e.create_object("character", "Ann", package=package("man"), tier="far", output="mesh")
+    e.create_object("rigid_box", "Stool", half_extents=[0.2, 0.2, 0.39], position=[0.0, -1.5, 0.39])
+    e.character_sit_on("Ann", "Stool", seconds=0.5)
+    assert e.character_stand_up("Ann")["feet_off_mm"] < 10
 
 
 def test_walk_up_to_a_person(scene, package):

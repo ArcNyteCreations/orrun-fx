@@ -148,8 +148,10 @@ class MoveCommands:
                 ly["channels"] = {n: _put(ch, [K.make(at, float(value_at(ch, at)), "ease"), K.make(end, 0.0, "ease")], at, 1e12)
                                   for n, ch in ly["channels"].items()}  # fmt: skip
             layers.append(ly)
-        contacts = [x for x in c.contacts if float(x["start"]) < at]
-        live = [x for x in c.live if float(x["end"]) <= at]
+        contacts, live = (
+            [{**x, "end": min(float(x["end"]), at)} for x in spans if float(x["start"]) < at - 1e-6]
+            for spans in (c.contacts, c.live)
+        )
         fields: dict[str, Any] = {"keys": [*kept, *new], "layers": layers, "contacts": contacts, "live": live}
         if c.blend not in ("limits", "channels"):
             fields["blend"] = "limits"
@@ -282,6 +284,8 @@ class MoveCommands:
             for f in dataclasses.fields(M.Acting):
                 if (f.name in lower) == (part == "upper"):
                     setattr(a, f.name, getattr(m.was, f.name).copy())
+        if part == "upper":
+            a.low[:] = 100.0  # the hands stay as high as the legs leave them
         if w < 1.0:
             a = M.mix(m.was, a, w)
             a.down[:] = a.ball[..., 2] < m.body.ball_z + 0.02
@@ -312,7 +316,6 @@ class MoveCommands:
         here = m.was.pel[0, :2]
         to, obj = self._place(m, target)
         way = [self._place(m, p, "via")[0][:2] for p in (via or [])]
-        yaw = self._facing(m, facing, to)
         come = way[-1] if way else here
         if obj is not None:
             boxed = hasattr(obj, "lo")
@@ -320,10 +323,14 @@ class MoveCommands:
             if boxed:
                 foot = places.footprint(obj, np.asarray(m.c.position, float))
                 spot = places.beside(foot, come, gap)
-                way += places.around(come, spot, foot, min(gap, 0.3))
+                legs, way = [here, *way, spot], []
+                for p, q in zip(legs, legs[1:], strict=False):
+                    way += [*places.around(p, q, foot, min(gap, 0.3)), q]
+                way.pop()
             else:
                 d = come - to[:2]
                 spot = to[:2] + d * min(1.0, gap / max(float(np.linalg.norm(d)), 1e-9))
+            yaw = self._facing(m, facing, spot)
             if yaw is None and np.linalg.norm(to[:2] - spot) > 0.02:
                 yaw = float(np.arctan2(to[0] - spot[0], spot[1] - to[1]))
         else:
@@ -333,23 +340,37 @@ class MoveCommands:
                 spot = spot + d * min(
                     1.0, _number("distance", distance, 0.0, 100.0) / max(float(np.linalg.norm(d)), 1e-9)
                 )
+            yaw = self._facing(m, facing, spot)
         a = M.walk(m.body, m.was, np.array([*way, spot]), yaw, m.fps, gait, k)
         out = self._move(m, a, f"{name} goes to {target if isinstance(target, str) else 'a place'}", release=True)
         skip = {name, *([target] if isinstance(target, str) else [])}
         return {**out, "gait": gait, "credit": M.shelf()[gait]["credit"], "in_the_way": self._in_the_way(m, a, skip)}
 
     def _in_the_way(self, m: _Mover, a: M.Acting, skip: set) -> list[str]:
-        """Objects someone walks through (boxes that start under their hips' height and rise over a step's)."""
+        """Who and what someone walks through (objects higher than a step and lower than their head)."""
+        from ..solvers.character import root_at
+
         off = np.asarray(m.c.position, float)
-        out = []
+        path = a.pel[:, :2]
+        gone = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+        fine = np.linspace(0.0, gone[-1], max(2, int(gone[-1] / 0.01)))  # a thin wall between two frames counts too
+        line = np.stack([np.interp(fine, gone, path[:, i]) for i in (0, 1)], 1)
+        out, people = [], {c.name for c in self.scene.characters}
+        for other in self.scene.characters:
+            if other.name in skip:
+                continue
+            at = np.array([(root_at(other, m.time + i / m.fps) or (0.0, 0.0))[:2] for i in range(len(a))])
+            apart = at + np.asarray(other.position, float)[:2] - off[:2] - path
+            if (np.linalg.norm(apart, axis=1) < 0.35).any():
+                out.append(other.name)
         for p in self._map_proxies():
-            if p.name in skip or p.kind in places.NOT_SOLID or p.name in {c.name for c in self.scene.characters}:
+            if p.name in skip or p.name in people or p.kind in places.NOT_SOLID:
                 continue
             for box in p.boxes:
                 q = box - off
                 if q[:, 2].max() < 0.12 or q[:, 2].min() > m.body.height:
                     continue
-                if places.inside(places.hull(q[:, :2]), a.pel[:, :2]).any():
+                if places.inside(places.hull(q[:, :2]), line).any():
                     out.append(p.name)
                     break
         return out
@@ -383,7 +404,7 @@ class MoveCommands:
             b.ankle_z + 0.3 * b.leg - 0.05 * b.height,
             1.08 * float(M.stand_at(b, "stand", (0, 0), 0.0).pel[0, 2]) - 0.05 * b.height,
         )
-        yaw = self._facing(m, facing, to)
+        yaw = self._facing(m, facing, to) if obj is None else None
         way: list[np.ndarray] = []
         if obj is None:
             if not isinstance(seat, str) and len(seat) != 3:
@@ -396,9 +417,11 @@ class MoveCommands:
         else:
             if not hasattr(obj, "lo"):
                 raise _err("people can't sit on people")
-            got = places.seat(
-                self._find(str(seat)), obj, np.asarray(m.c.position, float), here, lowest, highest, b, yaw
-            )
+            solid, off = self._find(str(seat)), np.asarray(m.c.position, float)
+            got = places.seat(solid, obj, off, here, lowest, highest, b, None)
+            if got is not None and facing is not None:
+                yaw = self._facing(m, facing, got[0])
+                got = places.seat(solid, obj, off, here, lowest, highest, b, yaw)
             if got is None:
                 raise _err(
                     f"{seat} has no level part between {lowest:.2f} and {highest:.2f} m high to sit on; give a point [x, y, z]"
@@ -434,8 +457,8 @@ class MoveCommands:
         """Person ``name`` gets up from their seat from ``frame`` (None: when their motion so far ends) and stands at
         ease. Keys after ``frame`` are replaced. One undo step."""
         m = self._mover(name, frame)
-        high = float(M.stand_at(m.body, "stand", (0, 0), 0.0).pel[0, 2])
-        if m.fresh or m.was.pel[0, 2] > 0.93 * high:
+        bent = [float(m.q[m.body.dof[f"{s}_upleg", "flexion"]]) - m.body.front for s in M.SIDES]
+        if m.fresh or min(bent) < 35.0:  # degrees the thighs are lifted
             raise _err(f"{name} isn't sitting at that frame")
         return self._move(m, M.rise(m.body, m.was, m.fps), f"{name} stands up")
 

@@ -253,7 +253,7 @@ class PerformCommands:
         from . import gaze
         from .motion_import import motion_of
 
-        shelf = {m["name"]: m for m in self.list_character_motions()["motions"]}
+        shelf = {m["name"]: m for m in PerformCommands.list_character_motions(self)["motions"]}
         if motion not in shelf:
             raise _err(f"no motion {motion!r}; there is {', '.join(sorted(shelf))}")
         m = shelf[motion]
