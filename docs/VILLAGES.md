@@ -74,6 +74,9 @@ Measured with the nodes' own settings on four cores of a cloud machine without a
 | Village of 100 people | 27 | 699,000 | 0.4 s | 44 s | 2.2 GB |
 | Town of 1,000 people | 251 | 2.1 million | 7 s | 72 s | 4.2 GB |
 
+Layout alone, with every building placed on flat ground: a town of 5,000 (1,244 buildings) 82 s, a city of 10,000 (2,391) about 60 s, a
+capital of 40,000 (8,553) 290 s. Their geometry has not been built and measured; *By distance* is meant for them.
+
 *Stones to* and *Fineness* bring the pieces and the memory down. Pieces are copies of shared shapes. Pictures in looks are kept packed, once for the whole scene.
 
 ## Next to Blender

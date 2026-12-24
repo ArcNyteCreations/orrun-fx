@@ -219,7 +219,7 @@ class _Land:
 
     def __init__(self, ground, centre, half):
         self.g = ground
-        self.c = c = max(1.0, half / 700)
+        self.c = c = max(1.0, half / 1100)
         x0, y0, x1, y1 = ground.box
         self.x0, self.y0 = max(centre[0] - half, x0), max(centre[1] - half, y0)
         self.nx = max(int((min(centre[0] + half, x1) - self.x0) / c), 8)
@@ -471,7 +471,7 @@ def layout(s: Settlement, ground, needs: list[Need] | None = None, centre=None, 
     area = float(((size[:, 0] + 5.0 * tight) * (size[:, 1] + 16.0 * tight) * np.sqrt(room)).sum())
     square = 0.0 if len(needs) < 8 else {0: 9.0, 1: 19.0, 2: 27.0, 3: 38.0}[crowd] * math.sqrt(spread)
     R = math.sqrt((area / (0.50 if crowd else 0.42) + math.pi * square**2) / math.pi) + 6.0
-    half = 1.35 * R + 70.0
+    half = (1.35 if crowd < 3 else 1.6) * R + 70.0
     farm = s.share("farming")
     if fields and farm > 0 and crowd < 2:
         half += 60.0
