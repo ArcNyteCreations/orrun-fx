@@ -902,7 +902,7 @@ def fit(
 
     lim, F, ix = b.lim, len(a), b.ix
     G = lambda j, chain, weight=1.0, offset=(0.0, 0.0, 0.0): Goal(
-        j, (0.0, 0.0, 0.0), tuple(float(x) for x in offset), None, weight, chain
+        j, (0.0, 0.0, 0.0), (float(offset[0]), float(offset[1]), float(offset[2])), None, weight, chain
     )  # noqa: E731
     R = rz(a.yaw)
     pel = a.pel.copy()
@@ -921,12 +921,16 @@ def fit(
     turn = lambda v: np.einsum("fba,f...b->f...a", R, v)  # noqa: E731
     Q = np.zeros((F, lim.D))
 
-    def go(goals, targets, iters=16):
+    def go(goals, targets, iters=16, at=None, cost=None):
+        """Solve all frames, or the frames ``at`` (``cost``: what the last call returned for the others)."""
         nonlocal Q
         T = np.stack(targets, 1)
-        Q, err = solve_frames(lim, goals, T, Q, iters=iters, tol=5e-4, slide="joints")
+        at = np.arange(F) if at is None else at
+        cost = np.zeros(F) if cost is None else cost
         w = np.array([g.weight for g in goals])
-        cost = (err**2 * w).sum(1)
+        if len(at):
+            Q[at], err = solve_frames(lim, goals, T[at], Q[at], iters=iters, tol=5e-4, slide="joints")
+            cost[at] = (err**2 * w).sum(1)
         moving = set()
         for g in goals:
             j = ix[g.joint]
@@ -939,7 +943,7 @@ def fit(
             bad = np.flatnonzero(cost > 4 * near + 1e-5)
             if not len(bad):
                 break
-            src = np.array([min((f for f in (f - 1, f + 1) if 0 <= f < F), key=lambda g: cost[g]) for f in bad])
+            src = np.array([min((f for f in (f - 1, f + 1) if 0 <= f < F), key=lambda g: float(cost[int(g)])) for f in bad])
             q0 = Q[bad]
             q0[:, mine] = Q[src][:, mine]  # (the rest of the body stays this frame's)
             q2, e2 = solve_frames(lim, goals, T[bad], q0, iters=iters, tol=5e-4, slide="joints")
@@ -948,6 +952,7 @@ def fit(
             Q[bad[won]], cost[bad[won]] = q2[won], c2[won]
             if not won.any():
                 break
+        return cost
 
     def even(joints, sigma):
         """The solved angles of these joints without the solver's own jitter (kept inside the limits)."""
@@ -1036,11 +1041,17 @@ def fit(
     # place moves to where they can
     balls_at = a.ball.copy()
     bare, down = Q, a.down.copy()
-    for turn_ in range(5):
-        Q = bare
+    costs: dict[str, np.ndarray] = {}
+    was_at = np.full((F, 2, 7), np.nan)
+    for turn_ in range(TRIES):
         ankle = balls_at - b.sole * soles
         ankles, balls = loc(ankle), loc(balls_at)
         foot, knees = turn(soles), turn(a.knee)
+        now_at = np.concatenate([ankles, balls, down[..., None]], -1)
+        new = np.flatnonzero(~(np.abs(now_at - was_at).max((1, 2)) < 1e-5))  # the others are solved already
+        was_at = now_at
+        Q = Q.copy()
+        Q[new] = bare[new]
         for k, s in enumerate(SIDES):
             hip = b.hips[k]
             d = ankles[:, k] - hip
@@ -1053,20 +1064,15 @@ def fit(
                 np.arccos(np.clip((b.thigh**2 + b.shin**2 - n**2) / (2 * b.thigh * b.shin), -1, 1))
             )
             th = _unit(knee - hip)
-            Q = _set(
-                lim,
-                Q,
-                {
-                    b.dof[f"{s}_lowleg", "flexion"]: bent - b.bent,
-                    b.dof[f"{s}_upleg", "flexion"]: np.degrees(np.arctan2(-th[:, 1], -th[:, 2])) - b.front,
-                },
-            )
+            lifted = np.degrees(np.arctan2(-th[:, 1], -th[:, 2])) - b.front
+            Q[new] = _set(lim, Q[new], {b.dof[f"{s}_lowleg", "flexion"]: (bent - b.bent)[new],
+                                        b.dof[f"{s}_upleg", "flexion"]: lifted[new]})  # fmt: skip
             flat = _unit(np.cross(Z, foot[:, k]))
             jb = ix[f"{s}_ball"]
             rest = b.t0[jb] - b.t0[ix[f"{s}_talocrural"]]
             out = _unit(np.cross(Z, rest))
-            go([G(f"{s}_talocrural", 2, 0.25), G(f"{s}_ball", 4), G(f"{s}_lowleg", 1, 0.02), G(f"{s}_ball", 4, 0.1, b.R0[jb].T @ (0.06 * out))],
-               [ankles[:, k], balls[:, k], knee, balls[:, k] + 0.06 * flat], 20)  # fmt: skip
+            costs[s] = go([G(f"{s}_talocrural", 2, 0.25), G(f"{s}_ball", 4), G(f"{s}_lowleg", 1, 0.02), G(f"{s}_ball", 4, 0.1, b.R0[jb].T @ (0.06 * out))],
+                          [ankles[:, k], balls[:, k], knee, balls[:, k] + 0.06 * flat], 20, new, costs.get(s))  # fmt: skip
             # the ball of a standing foot counts most: where the ankle can't bend that far, the heel comes up
             sole_first = [G(f"{s}_ball", 4), G(f"{s}_talocrural", 2, 0.004), G(f"{s}_lowleg", 1, 0.004)]
             want = np.stack([balls[:, k], ankles[:, k], knee], 1)
@@ -1100,8 +1106,8 @@ def fit(
             if dof is not None:  # the toes stay on the floor while the heel is up
                 pitch = np.degrees(b.pitch - np.arcsin(np.clip(soles[:, k, 2], -1, 1)))
                 low = np.clip(1.0 - (a.ball[:, k, 2] - b.ball_z) / 0.05, 0.0, 1.0)
-                Q = _set(lim, Q, {dof: b.toes * pitch * low})
-        if turn_ == 4:
+                Q[new] = _set(lim, Q[new], {dof: (b.toes * pitch * low)[new]})
+        if turn_ == TRIES - 1:
             break
         again, higher = _give_way(b, down, a.yaw, balls_at, a.ball, Q, root, fps, first is not None)
         if not again:
@@ -1145,12 +1151,12 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
     quick, moved = max(3, round(0.30 * fps)), False
     F = len(ball)
     up = np.zeros(F)
-    low = root[:, 2] + b.pelvis[2] < b.ankle_z + 0.8 * b.leg
+    low = root[:, 2] + b.pelvis[2] < b.ankle_z + 0.97 * b.leg
     for k in (0, 1):
         off = (got - ball)[:, k]
         miss = np.linalg.norm(off, axis=1)
         under = np.maximum(b.ball_z - 0.004 - got[:, k, 2], 0.0)
-        up = np.maximum(up, np.where(low, np.maximum(np.where(down[:, k], miss - 0.02, 0.0), 1.5 * under), 0.0))
+        up = np.maximum(up, np.where(low, np.maximum(np.where(down[:, k], 1.5 * (miss - MISS), 0.0), 1.5 * under), 0.0))
         for lo, hi in _runs(down[:, k]):
             edge = min(quick, (hi - lo) // 2)
             for f, way, inside in ((hi, -1, hi < F - 1), (lo, 1, lo > 0)):
@@ -1189,6 +1195,7 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
 
 
 MISS = 0.006  # metres
+TRIES = 7  # rounds of finding places the feet can stand
 LEGS = ("upleg", "lowleg", "talocrural", "subtalar", "ball")
 
 

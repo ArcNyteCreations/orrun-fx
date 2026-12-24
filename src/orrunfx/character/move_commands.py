@@ -126,7 +126,7 @@ class MoveCommands:
         except M.CantMove as e:
             raise _err(f"{c.name}: {e}") from None
         poses = _key_poses(m.lim, Q, c.blend == "channels")
-        new = [{"time": round(m.time + i / m.fps, 7), "pose": p, "root": [round(float(x), 6) for x in r]}
+        new: list[dict[str, Any]] = [{"time": round(m.time + i / m.fps, 7), "pose": p, "root": [round(float(x), 6) for x in r]}
                for i, (p, r) in enumerate(zip(poses, root, strict=True))]  # fmt: skip
         old = [dataclasses.asdict(k) for k in c.keys]
         kept = [k for k in old if k["time"] < m.time - 1e-6]
@@ -228,7 +228,7 @@ class MoveCommands:
         k = _number("speed", speed, 0.25, 4.0)
         over = _number("blend", blend, 0.0, 10.0)
         if motion == "stand" and self._another_kind(name):  # an animal: the clip retargeted limb by limb, as before
-            return super().character_motion(name, motion, frame or 0.0, seconds)  # type: ignore[misc]
+            return super().character_motion(name, motion, frame or 0.0, seconds)  # ty: ignore[missing-attribute]
         m = self._mover(name, frame, clean=True)
         a, fps = M.carry(m.body, motion)
         if mirror:
@@ -391,7 +391,7 @@ class MoveCommands:
         else:
             if not hasattr(obj, "lo"):
                 raise _err("people can't sit on people")
-            got = places.seat(self._find(seat), obj, np.asarray(m.c.position, float), here, lowest, highest, b, yaw)
+            got = places.seat(self._find(str(seat)), obj, np.asarray(m.c.position, float), here, lowest, highest, b, yaw)
             if got is None:
                 raise _err(
                     f"{seat} has no level part between {lowest:.2f} and {highest:.2f} m high to sit on; give a point [x, y, z]"

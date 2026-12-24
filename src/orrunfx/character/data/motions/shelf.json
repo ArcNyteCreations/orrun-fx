@@ -91,16 +91,6 @@
    "shoulder": 0.073
   },
   {
-   "name": "look_around",
-   "group": "standing",
-   "seconds": 9.2,
-   "loop": false,
-   "about": "Looking round, on guard",
-   "source": "77_04",
-   "ankle": 0.0651,
-   "shoulder": 0.0242
-  },
-  {
    "name": "wave",
    "group": "hands",
    "seconds": 2.4,

@@ -42,7 +42,6 @@ ACTIONS = {
     "arms_folded": ("ArmsFolded_ID", 0, 12, 1, "standing", "Standing with folded arms"),
     "hands_on_hips": ("Akimbo_ID", 0, 11, 1, "standing", "Standing with hands on the hips"),
     "wait": ("141_20", 0.6, 6.2, 0, "standing", "Waiting, looking at the time"),
-    "look_around": ("77_04", 4.4, 13.6, 0, "standing", "Looking round, on guard"),
     "wave": ("141_16", 0.0, 2.4, 0, "hands", "A friendly wave, right hand"),
     "wave_big": ("143_25", 0.2, 5.2, 0, "hands", "Waving with both arms to be seen from far away"),
     "bow": ("113_02", 0.1, 3.4, 0, "hands", "A deep bow"),
