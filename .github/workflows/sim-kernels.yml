@@ -32,6 +32,11 @@ jobs:
       - uses: ./.github/actions/lock-constraints  # the Warp in uv.lock: the one the app freezes
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - name: More swap
+        # out of memory shuts the machine down partway (2026-12-24, at 69 %); swap rides out the peaks, as in tests.yml
+        run: |
+          sudo fallocate -l 8G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
+          free -m
       - name: Solver tests, recording every Warp module they load
         # a failing test still recorded what it loaded: the folder is what this job is for (tests.yml judges tests)
         env:

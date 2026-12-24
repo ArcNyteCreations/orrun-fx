@@ -308,6 +308,7 @@ class ViewportControls:
         self.on_camera_moved = None  # (ShotCamera, orbit camera, final): with the lock on
         self.on_view_zoom = self.on_view_pan = None  # the wheel and a pan while looking through a camera
         self._locked = None  # the orbit camera a locked move works on
+        self.on_spot = None  # (world point | None, object there | None): the one click a panel waits for
         self.on_focus_pick = None  # (world point, camera of the view): Ctrl+Alt+click while looking through a camera
         self._handle_drag = None  # (handles_view.Drag, last args, virtual mouse, last real mouse)
         self.setMouseTracking(True)  # hover lights up handle parts
@@ -1052,6 +1053,9 @@ class ViewportControls:
             if e.button() != Qt.LeftButton:
                 self.cancel_handle_drag()
             return
+        if self.on_spot is not None and e.button() == Qt.LeftButton and not e.modifiers() & Qt.KeyboardModifier.AltModifier:
+            self.on_spot(*self.thing_at(e.position()))
+            return
         if e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier and e.modifiers() & Qt.ControlModifier and self.on_focus_pick \
                 and hasattr(self.pane_at(e.position())[5], "pose") and not self.one_view():
             at = self.surface_at(e.position())
@@ -1266,6 +1270,53 @@ class ViewportControls:
             hits.append(float((np.asarray(g, float) - o) @ d))
         return None if not hits else [float(x) for x in np.asarray(o, float) + min(hits) * d]
 
+    def _things(self, pos) -> list[tuple[float, str | None, bool]]:
+        """(distance, the object's name in the scene, is a person) of all a ray under a screen point meets; no name: the ground."""
+        from ..core.scene_objects import of_node
+        from .field_store import pick as pick_field
+        from .picking import object_boxes, ray_obb, ray_plane_z, ray_triangle_hit
+
+        if self.scene is None:
+            return []
+        o, d = self._ray(pos)
+        o, d = np.asarray(o, float), np.asarray(d, float) / np.linalg.norm(d)
+        data = self.scene.graph
+        forces = {f.name for f in getattr(self.scene, "forces", ())}  # drawn, but nothing lies on them
+        out: list[tuple[float, str | None, bool]] = []
+        for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen):
+            if n not in forces and (t := ray_obb(o, d, c, R, h)) is not None:
+                out.append((float(t), n, False))
+        for live in self.shown_fields():
+            node, t = pick_field(live, o, d)
+            if node is not None and t is not None:
+                out.append((float(t), of_node(data, live.node) or live.node, False))
+        for m in (self.overlay_display, *self.overlay_effects):  # every object of triangles, the displayed one or not
+            if m is None or not len(m.tris) or (got := ray_triangle_hit(o, d, m.points, m.tris)) is None:
+                continue
+            node = m.label or data.get("display")
+            out.append((got[0], of_node(data, node) or node, False))
+        for n, c in self.characters().items():
+            mesh = c.get("mesh")
+            if mesh and (got := ray_triangle_hit(o, d, mesh["points"], mesh["triangles"])) is not None:
+                out.append((got[0], n, True))
+        if (g := ray_plane_z(o, d, max(0.0, self.ground_height()))) is not None:
+            out.append((float((np.asarray(g, float) - o) @ d), None, False))
+        return [x for x in out if np.isfinite(x[0]) and x[0] > 0]
+
+    def thing_at(self, pos) -> tuple[list[float] | None, str | None]:
+        """The world point under a screen point and the object it is on (None: the ground); (None, None) in the empty sky."""
+        near = min(self._things(pos), key=lambda x: x[0], default=None)
+        if near is None:
+            return None, None
+        o, d = self._ray(pos)
+        d = np.asarray(d, float) / np.linalg.norm(d)
+        return [float(x) for x in np.asarray(o, float) + near[0] * d], near[1]
+
+    def person_at(self, pos) -> str | None:
+        """The person under a screen point, when nothing is in front of them."""
+        near = min(self._things(pos), key=lambda x: x[0], default=None)
+        return near[1] if near is not None and near[2] else None
+
     def middle_point(self) -> list[float]:
         """Where something added without a place goes: on the ground under what the camera looks at."""
         t = self.camera.target
@@ -1373,6 +1424,9 @@ class ViewportControls:
                 self.on_drag_object(self.tool)
             return
         name = pick(self.scene, self.snapshot, o, d, skip)
+        if self.tool == "select" and self.on_pick and self.characters() and (who := self.person_at(e.position())) is not None and who not in skip:
+            self.on_pick(who)
+            return
         self._keep_anchor(name, o, d)
         if choosing and self.on_pick_node is not None:
             from .picking import object_boxes, pick_shape, ray_obb
